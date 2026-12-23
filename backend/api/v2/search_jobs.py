@@ -416,7 +416,7 @@ def recover(app):
             continue
         try:
             resumable = recover_project(directory, resume=True)
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover searches in %s", directory)
             continue
         if not resumable:

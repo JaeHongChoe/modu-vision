@@ -170,19 +170,9 @@ def test_two_withdrawals_across_resort(line, monkeypatch):  # noqa: F811
         until(lambda: not inspection._workers)
     reject(api, run, project)
     assert not copy.exists() and status_of_copy(project)[0] == "moved"
-    # Reconciliation has consumed the first plan. Stop before the new sort can complete.
-    attempted = Event()
-
-    def read_only(*args):
-        attempted.set()
-        raise OSError(errno.EROFS, "read-only output")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(inspection, "copy_file", read_only)
-        api.post(run + "/watch/resume").raise_for_status()
-        assert attempted.wait(20)
-        until(lambda: not inspection._workers)
-    assert receipt(project, run) == (0, None, None)
+    # Adjusted: the photo has one file, which follows its verdict both ways. It is in 불합격 now and on record there, so
+    # there is no second sort that could be stopped, and the pass below brings the same file back.
+    assert receipt(project, run) == (1, "불합격", None)
     decide(api, run, api.get(run).json(), 1, "OK", 1, override=True).raise_for_status()
     api.post(run + "/watch/resume").raise_for_status()
     until(lambda: receipt(project, run)[0] == 1)

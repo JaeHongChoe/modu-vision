@@ -29,9 +29,9 @@ const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
 const keyOf = (item: PassCopyIssue) => `${item.run}-${item.photoId}-${item.publication ?? ''}`;
 
 /**
- * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못했거나 아직 옮기지 못한 것.
+ * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못한 것과, 현재 판정의 폴더로 아직 옮기지 못한 사본.
  * 합격 폴더에 없던 사본은 부품이 이미 넘어갔을 수 있으므로, 담당자나 관리자가 확인한 내용을
- * 적어야만 알림에서 빠진다. 아직 옮기지 못한 사본은 합격 폴더에 그대로 있으므로 기록할 수 없다.
+ * 적어야만 알림에서 빠진다. 아직 옮기지 못한 사본은 다른 폴더에 그대로 있으므로 기록할 수 없다.
  * 등록을 해제한 폴더의 사본과 넣었던 폴더인지 알 수 없는 사본은 사람만 꺼낼 수 있다. 꺼냈다고 따로 표시하고
  * 기록해야 빠진다. 사람이 처리할 사본이 먼저 나오고, 나머지는 다음 목록에서 모두 볼 수 있다.
  */
@@ -124,10 +124,19 @@ export function PassCopyNotice({
   const unclear = issues.unclear ?? 0;
   const forPerson = issues.missing + released + unsure + unclear;
   const shown = forPerson + issues.waiting;
-  const title = shown === unclear ? M.titleUnclear : M.title;
+  const unread = issues.settingsUnreadSince;
+  const title =
+    forPerson > 0
+      ? forPerson === unclear
+        ? M.titleUnclear
+        : M.title
+      : issues.waiting > 0 || !unread
+        ? M.titleWaiting
+        : M.titleUnread;
   return (
     <div className="warn" role="group" aria-label={title}>
       <b>{title}</b>
+      {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {released > 0 && <p>{M.released(released)}</p>}
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
@@ -139,14 +148,16 @@ export function PassCopyNotice({
         <p className="small">{M.acknowledged(issues.acknowledged ?? 0)}</p>
       )}
       <p className="small">{clock ? overview.today.zone(clock.timeZone, clock.legacy) : 'UTC'}</p>
-      <ul aria-label={M.listLabel}>
+      <ul aria-label={M.listLabel} hidden={items.length === 0}>
         {items.map((item) => (
+          // 한 사진의 사본이 여럿일 수 있다 (실시간 검사의 사본과 판정별 복사)
           <li key={keyOf(item)}>
             <strong>{item.folderChanged ? M.stateFolderChanged : STATE[item.state]}</strong>
             {' · '}
             {M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
             {' · '}
-            {number(item)}{' '}
+            {number(item)}
+            {item.target && ` · ${M.way(item.place, item.target)}`}{' '}
             <Link
               className="link"
               to={operatePath(project.id, `inspect/${encodeURIComponent(item.run)}`)}

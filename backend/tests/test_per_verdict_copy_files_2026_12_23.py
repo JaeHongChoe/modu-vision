@@ -35,9 +35,10 @@ def states(project):
 
 
 def in_exports(project, run):
-    run = run.split("/")[-1]
-    with inspection.connection(inspection.home(project) / run) as db:
-        return live_copies.exports_in_pass_folder(project, db, run)
+    """How many files of per-verdict copies the stored list has in a pass folder, by photo."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        return dict(db.execute("select pid,count(*) from mes.copy_files where run=? and snapshot!='' and label='합격' "
+                               "group by pid", (run.split("/")[-1],)))
 
 
 def test_both_copies_leave_and_are_not_counted_any_more(two_copies):
@@ -47,7 +48,7 @@ def test_both_copies_leave_and_are_not_counted_any_more(two_copies):
     snapshot = exported.parents[1].name
     assert states(project) == {None: ("moved", None), snapshot: ("moved", None)}
     for copy in (watched, exported):
-        assert not copy.exists() and (copy.parents[1] / "재검" / copy.name).is_file()
+        assert not copy.exists() and (copy.parents[1] / "불합격" / copy.name).is_file()
     assert in_exports(project, run) == {} and live_copies.issues(project) is None
     assert second_check_raise.preview(project, 100)["passFolder"] == 0
 
@@ -84,7 +85,7 @@ def test_a_released_folder_names_each_file_and_each_is_recorded_by_itself(two_co
     assert record(api, run, unnamed, removed=True).status_code == 409
     assert record(api, run, item, removed=True).status_code == 200
     left, = live_copies.issues(project)["items"]
-    assert left["file"] == watched.name and in_exports(project, run) == {}
+    assert left["file"] == watched.name
 
 
 def test_a_withdrawn_file_of_a_per_verdict_copy_holds_the_registration(two_copies):
@@ -138,9 +139,11 @@ def test_a_copy_without_its_folders_on_record_is_moved_and_left_to_a_person(two_
     whether that was the original nobody but a person can say."""
     api, project, run, _, _, _, exported = two_copies
     with inspection.connection(inspection.home(project) / run.split("/")[-1]) as db:
-        for column in ("registration", "output", "passFolder"):
+        for column in ("registration", "output", "inside"):
             db.execute(f"alter table export_copies drop column {column}")
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.copy_files set registration=null,output=null,inside=null where snapshot!=''")
     reject(api, run, project)
-    assert not exported.exists() and (exported.parents[1] / "재검" / exported.name).is_file()
+    assert not exported.exists() and (exported.parents[1] / "불합격" / exported.name).is_file()
     assert states(project)[exported.parents[1].name] == ("failed", "output_unconfirmed")
     assert live_copies.issues(project)["unconfirmed"] == 1

@@ -59,34 +59,36 @@ def records(response):
 
 @pytest.mark.parametrize("path", ["claimed", "pending", "counts", "filter", "csv", "ledger", "export", "assistant"])
 def test_second_reviewer_cannot_read_first_verdict(blind, path):
+    """Adjusted by the worker (ruling of 2026-12-23): the current verdict and every count are the same for every reader,
+    and a reject is one at once. What the first person said (name, opinion, time, history) stays hidden."""
     core, api, pid, base, run, summary, photo, item, user = blind
     if path in ("claimed", "pending"):
         params = {"after": photo - 1, "limit": 1} if path == "claimed" else {"awaitingSecond": True}
         row, = api.get(run + "/photos", params=params).json()["items"]
         assert row["id"] == photo
-        require(row.get("decision") != "NG", row.get("decision"))
+        require(row["decision"] == "NG" and not any(row.get(key) for key in ("reviewer", "reviewedAt", "previousDecision")), row)
     elif path == "counts":
         status = api.get(run).json()
-        assert status["secondChecks"]["pending"] == 1
-        require(not status["counts"].get("NG"), status["counts"])
+        # Adjusted by the worker (ruling of 2026-12-23, 11:36): how many photos wait for a second person is told to an
+        # inspector nowhere.
+        require(status["counts"] == {"NG": 1} and not {"unconfirmedPassCount", "secondChecks"} & set(status), status["counts"])
     elif path == "filter":
         matches = api.get(run + "/photos?current=true&verdict=NG").json()["items"]
-        require(not matches, [r["id"] for r in matches])
+        require([r["id"] for r in matches] == [photo] and not matches[0]["reviewer"], matches)
     elif path == "csv":
         row, = records(api.get(run + "/results.csv"))
-        require("불합격" not in (row["수정 판정"], row["현재 판정"]), row["수정 판정"])
+        require(row["현재 판정"] == "불합격" and not row["검토자"] and not row["두 사람 확인"], row)
     elif path == "ledger":
         row, = api.get(base + "/decisions").json()["items"]
-        require(row["verdict"] != "불합격" and not any(
-            e.get("decision") == "NG" for e in row["overrideHistory"]), row["verdict"])
+        require(row["verdict"] == "불합격" and not row.get("humanVerdict") and row["overrideHistory"] == [{"revision": 1}], row)
     elif path == "export":
         row, = records(api.get(base + "/decisions?format=csv"))
-        require(row["판정"] != "불합격" and "NG" not in row["판정 변경 이력"], row["판정"])
+        require(row["판정"] == "불합격" and "NG" not in row["판정 변경 이력"] and "admin" not in row["판정 변경 이력"], row)
     else:
         target = dict(project_id=pid, jid=item["run"], pid=photo, revision=1, override=True,
                       policyRevision=summary["policyRevision"], decision="OK", closureReason=None)
         preview = decision_preview(core, user, "review_inspection", target)
-        require(preview["review"].get("previous") != "NG", preview["review"].get("previous"))
+        require(preview["review"]["previous"] == "NG" and "admin" not in json.dumps(preview["review"]), preview["review"])
 
 
 def test_second_pass_must_dispute_the_first_reject(blind):
@@ -101,19 +103,18 @@ def test_second_pass_must_dispute_the_first_reject(blind):
             (status["counts"], status.get("secondChecks"), row["현재 판정"]))
 
 
-def test_blind_search_and_aggregate_cannot_reconstruct_the_first_verdict(blind):
+def test_blind_search_and_aggregate_say_the_current_verdict_and_not_who_gave_it(blind):
+    """Adjusted by the worker (ruling of 2026-12-23): before, the verdict was hidden and the counts refused."""
     _, api, _, base, *_ = blind
     search = base + "/decision-search"
     row, = api.get(search, params={"q": "a.png"}).json()["items"]
-    assert row["verdict"] == "재검" and row.get("humanVerdict") is None
-    assert "visibleMs" not in json.dumps(row)
-    for verdict in ("불합격", "합격"):
-        assert api.get(search, params={"verdict": verdict}).json()["items"] == []
+    assert row["verdict"] == "불합격" and row.get("humanVerdict") is None
+    assert "visibleMs" not in json.dumps(row) and "admin" not in json.dumps(row)
+    assert [len(api.get(search, params={"verdict": verdict}).json()["items"]) for verdict in ("불합격", "합격", "재검")] == [1, 0, 0]
     bounds = dict(start="2026-12-01T00:00:00Z", end="2026-12-02T00:00:00Z")
-    response = api.get(base + "/decision-summary", params=bounds)
-    assert response.status_code == 403 and response.json()["code"] == "blind_second_check"
+    counted = api.get(base + "/decision-summary", params=bounds).raise_for_status().json()
     api.headers.update(login(api, "admin"))
-    api.get(base + "/decision-summary", params=bounds).raise_for_status()
+    assert api.get(base + "/decision-summary", params=bounds).raise_for_status().json() == counted
     row, = api.get(search, params={"verdict": "불합격"}).json()["items"]
     assert row["verdict"] == "불합격"
     assert row["overrideHistory"][-1]["decision"] == "NG" and row["overrideHistory"][-1]["visibleMs"] == 617
@@ -282,6 +283,7 @@ def test_changed_site_zone_and_csv_midnight(server, monkeypatch):
 
 def test_csv_from_remote_browser_keeps_site_zone(blind, monkeypatch):
     _, api, _, _, run, *_ = blind
+    api.headers.update(login(api, "admin"))   # the time of the first opinion is hidden from the second person
     monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     local, = records(api.get(run + "/results.csv"))
     assert local["검토 시각(Asia/Seoul)"]

@@ -183,7 +183,8 @@ def test_a_statement_about_copies_that_are_gone_from_the_list_is_not_recorded(lo
     record()
     out = (share / "out").stat()
     with decision_records.connection(store.v2_dir(project)) as db:  # the folder it was put in is on record
-        db.execute("update mes.live_copy_returns set output=?", (f"{out.st_dev}:{out.st_ino}",))
+        live_copies.plan(db, "a" * 32, "검사", [(1, copy.name, "part.png", "합격")], output=f"{out.st_dev}:{out.st_ino}")
+        live_copies.published(db, "a" * 32)
     seen = api.delete(registration).json()["details"]["copies"]
     live_copies.settle(project, retry=True, wait=None)  # the server took the copy out in the meantime
     assert not copy.exists()
@@ -286,7 +287,7 @@ def test_registering_the_same_folder_again_takes_the_copy_out(released):
         added = admin.post(REG, json=dict(name="다시 등록", input=str(inbox), output=str(copies.folder)))
         assert added.status_code == 201, added.text
         live_copies.settle(project, retry=True, wait=None)
-    assert copies() == {"재검": ["a.png"]} and notice(api, base) is None
+    assert copies() == {"불합격": ["a.png"]} and notice(api, base) is None
 
 
 def test_another_folder_under_the_released_name_does_not_hide_the_copy(released):

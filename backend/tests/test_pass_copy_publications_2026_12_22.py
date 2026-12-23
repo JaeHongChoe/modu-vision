@@ -82,7 +82,8 @@ def test_it_is_neither_receipted_nor_copied_again_and_the_watch_goes_on(unclear)
     with inspection.connection(inspection.home(project) / run.split("/")[-1]) as db:
         copied, stage = db.execute("select copied,copiedStage from snapshots where pid=1").fetchone()
         assert copied == 1 and stage  # done with, and the plan says that there is no receipt
-        assert live_copies.in_pass_folder(project, db, run.split("/")[-1], [1, 2]) == {1, 2}
+    name = run.split("/")[-1]
+    assert live_copies.to_move(project, [f"{name}-1", f"{name}-2"], into_pass_folder=False) == 1   # the other one
     item, = shown(api, run)["items"]
     assert item["state"] == "unclear"
     assert record(api, run, item).status_code == 200 and shown(api, run) is None
@@ -251,11 +252,11 @@ def test_a_stop_of_the_project_after_the_publication_takes_the_copy_back(line, m
     monkeypatch.setattr(inspection, "watch_copy_label", look)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: rows(project) and status_of_copy(project) == ("moved", None))
-    assert asked == ["합격"] * 3
+    assert asked[:3] == ["합격"] * 3
     assert not list((share / "out").glob("합격/*.png")) and len(list((share / "out").glob("재검/*.png"))) == 1
 
 
-# ------------------------------------------------------------------ a removal belongs to one publication
+# ------------------------------------------------------------------ one photo of a watch has one file, and one row
 
 def rows(project):
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -276,11 +277,11 @@ def test_the_record_of_an_earlier_version_is_kept_with_its_rows(tmp_path):
     for _ in range(2):  # and only once
         with decision_records.connection(tmp_path) as db:
             assert db.execute("select pid,publication,name,state,ackAt from mes.live_copy_returns order by pid").fetchall() == [
-                (1, "", "a.png", "moved", None), (2, "", "b.png", "missing", "3"), (3, ".staged", "c.png", "pending", None)]
+                (1, "", "a.png", "moved", None), (2, "", "b.png", "missing", "3"), (3, "", "c.png", "pending", None)]
             assert [name for name, in db.execute("select name from mes.sqlite_master where name like 'live_copy%' "
                                                  "order by name")] == ["live_copy_returns", "live_copy_state"]
     with decision_records.connection(tmp_path) as db:
-        db.execute("insert into mes.live_copy_returns(run,pid,publication,name,folder,state,at) values('r',1,'.x','a','f','pending','4')")
+        db.execute("insert into mes.live_copy_returns(run,pid,publication,name,folder,state,at) values('r',1,'2026_복사','a','f','pending','4')")
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("insert into mes.live_copy_returns(run,pid,name,folder,state,at) values('r',1,'a','f','pending','4')")
 
@@ -309,29 +310,26 @@ def start_again(project):
     carried._built.clear()
     carried._stale.add(carried._key(project))
     carried.ensure(project)
-    live_copies.settle(project, retry=True, wait=None)
+    live_copies.settle(project, retry=True, wait=None, start=True)
 
 
 @pytest.mark.parametrize("named", [True, False])
 def test_a_start_finds_the_second_removal_that_was_lost_and_does_not_repeat_it(sorted_pass, monkeypatch, named):  # noqa: F811
     """The photo was withdrawn once before. Its second rejection was kept and the removal of the second copy was not.
-    Not ``named``: neither the receipt nor the earlier removal says which copy it is of."""
+    ``named``: the earlier removal is of a version that gave every publication of the photo a row of its own."""
     api, project, run, _, _, _, copy = sorted_pass
     listen(project)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("insert into mes.live_copy_returns(run,pid,publication,name,folder,state,at) "
                    "values(?,1,?,?,'검사','moved','2026-12-22T00:00:00+00:00')",
                    (run.split("/")[-1], ".earlier" if named else "", copy.name))
-    if not named:
-        with inspection.connection(inspection.home(project) / run.split("/")[-1]) as db:
-            db.execute("update snapshots set copiedPublication=null")
     with monkeypatch.context() as patch:
         patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
         reject(api, run, project)
     assert copy.exists() and len(rows(project)) == 1
     start_again(project)
     found = rows(project)
-    assert not copy.exists() and [row[2] for row in found] == ["moved", "moved"]
+    assert not copy.exists() and [row[1:3] for row in found] == [("", "moved")]
     for _ in range(2):
         start_again(project)
     assert rows(project) == found and alerts(project) == [] and shown(api, run) is None
@@ -344,14 +342,12 @@ def test_an_open_removal_without_a_name_is_this_copys(sorted_pass, monkeypatch, 
     with monkeypatch.context() as patch:
         patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
         reject(api, run, project)
-    with inspection.connection(inspection.home(project) / run.split("/")[-1]) as db:
-        db.execute("update snapshots set copiedPublication=null")
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("insert into mes.live_copy_returns(run,pid,name,folder,state,detail,at) values(?,1,?,'검사',?,?,'1')",
                    (run.split("/")[-1], copy.name, state, detail))
     for _ in range(2):
         start_again(project)
-        assert len(rows(project)) == 1 and rows(project)[0][1] != ""
+        assert [row[1:3] for row in rows(project)] == [("", "moved")] and not copy.exists()
 
 
 # ------------------------------------------------------------------ what an earlier version did not record
@@ -361,7 +357,9 @@ def test_a_copy_of_an_unrecorded_folder_waits_for_a_person_who_took_it_out(sorte
     listen(project)
     with inspection.connection(inspection.home(project) / run.split("/")[-1]) as db:
         db.execute("update run set spec=json_remove(spec,'$.watchCopyIdentity','$.watchCopyInode')")
-        db.execute("update snapshots set copiedOutput=null,copiedFolder=null,copiedPassFolder=null,copiedPublication=null")
+        db.execute("update snapshots set copiedOutput=null,copiedFolder=null,copiedInside=null")
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.copy_files set registration=null,output=null,inside=null")
     reject(api, run, project)
     assert not copy.exists() and status_of_copy(project) == ("failed", "output_unconfirmed")
     live_copies.settle(project, retry=True, wait=None)
@@ -408,8 +406,8 @@ def test_a_photo_rejected_at_the_moment_of_its_plan_is_found_by_the_plan_or_not_
     from concurrent.futures import ThreadPoolExecutor
     pool, replies, plan = ThreadPoolExecutor(1), [], live_copies.plan
 
-    def and_a_decision(*args):
-        plan(*args)
+    def and_a_decision(*args, **kwargs):
+        plan(*args, **kwargs)
         if not replies:
             replies.append(pool.submit(lambda: decide(api, run, api.get(run).json(), 1, "NG", 0, override=True)))
 

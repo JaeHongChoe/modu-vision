@@ -260,7 +260,7 @@ def test_double_rename_without_reuse(sorted_pass):
     for name in ("중간", "마지막"):
         api.patch(registration, json=dict(name=name)).raise_for_status()
     reject(api, run, project)
-    assert not copy.exists() and (copy.parents[1] / "재검" / copy.name).exists()
+    assert not copy.exists() and (copy.parents[1] / "불합격" / copy.name).exists()   # adjusted: a reject is in 불합격
 
 
 @pytest.mark.parametrize("how", ["current", "former", "reregister"])

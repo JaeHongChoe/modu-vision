@@ -176,9 +176,11 @@ def test_a_share_connected_again_is_known_by_both_of_its_folders(sorted_pass, re
     api, project, run, share, _, _, copy = sorted_pass
     output = share / "out"
     root = inspection.home(project) / run.split("/")[-1]
+    place = f"1:{output.stat().st_ino}", f"1:{copy.parent.stat().st_ino}" if recorded else None
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.copy_files set output=?,inside=?", place)
     with inspection.connection(root) as db:
-        db.execute("update snapshots set copiedOutput=?,copiedPassFolder=?", (
-            f"1:{output.stat().st_ino}", f"1:{copy.parent.stat().st_ino}" if recorded else None))
+        db.execute("update snapshots set copiedOutput=?,copiedInside=?", place)
         (output / "불합격").mkdir()
         (output / "불합격" / "other.png").write_bytes(b"x")
         db.execute("insert into snapshots(pid,copied,copiedLabel,copiedName) values(99,1,'불합격','other.png')")
@@ -251,13 +253,13 @@ def test_a_retry_while_the_earlier_move_is_still_ending_does_not_finish_it(sorte
     reject(api, run, project)
     assert reached.wait(10) and not copy.exists()
     until(lambda: status_of_copy(project) == ("failed", "timeout"))
-    live_copies.settle(project, retry=True, wait=None)  # finds the file in the review folder, but the move has not ended
+    live_copies.settle(project, retry=True, wait=None)  # finds the file in the reject folder, but the move has not ended
     assert status_of_copy(project) == ("failed", "timeout") and shown(api, run)["waiting"] == 1
     go.set()
     until(lambda: not any(thread.is_alive() for thread in live_copies._stuck.values()))
     live_copies.settle(project, retry=True, wait=None)
-    assert status_of_copy(project) == ("moved", "already_in_review_folder") and shown(api, run) is None
-    assert not copy.exists() and len(list((share / "out" / "재검").glob("*.png"))) == 1
+    assert status_of_copy(project) == ("moved", "already_there") and shown(api, run) is None
+    assert not copy.exists() and len(list((share / "out" / "불합격").glob("*.png"))) == 1
 
 
 # ------------------------------------------------------------------ a look at a folder and a release

@@ -33,6 +33,8 @@ export interface HomeOverview {
   /** 학습을 시작할 수 없게 하는 장치 문제. 문제가 없으면 null */
   trainingDevice: TrainingDeviceState | null;
   storageWarning?: HomeSummary['storageWarning'];
+  /** 시작하지 못했거나 읽을 수 없는 프로젝트와 읽을 수 없는 검사가 있는 프로젝트. 이전 서버에는 없다 */
+  stoppedProjects?: HomeSummary['stoppedProjects'];
 }
 
 /** 학습 작업이 대기하는 이유 (서버가 대기 중인 작업의 waitReason으로 준다) */

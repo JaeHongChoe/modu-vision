@@ -413,6 +413,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       at,
       file: `${run}-${photoId}-${name}`,
       path,
+      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
     });
     const few = scene.has('pass-copy-missing')
       ? [
@@ -1440,6 +1441,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                     source: 'inspection' as const,
                     firstReviewer: '민수',
                     decision: r.decision ?? '',
+                    confirmsReject: r.decision === 'NG' && run.mode !== 'sorting',
                     sorting: run.mode === 'sorting',
                     run: run.id,
                     photoId: String(r.id),
@@ -2224,6 +2226,42 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         lineKeys: [],
         ...(scene.has('returned-inherited')
           ? { returnedInheritedDecisions: { count: 3, at: '2026-12-01T05:10:00Z' } }
+          : {}),
+        ...(scene.has('unlinked-reject')
+          ? {
+              unlinkedRejects: {
+                count: 22,
+                items: [
+                  {
+                    decisionId: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b-14',
+                    run: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b',
+                    photoId: 14,
+                    name: 'part-000731.png',
+                    why: 'picture' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: true,
+                  },
+                  {
+                    decisionId: '19d0b3c4e5f6478899aabbccddeeff00-3',
+                    run: '19d0b3c4e5f6478899aabbccddeeff00',
+                    photoId: 3,
+                    name: null,
+                    why: 'record' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: false,
+                  },
+                  {
+                    decisionId: 'line-0f3a',
+                    run: null,
+                    photoId: null,
+                    name: 'part-000698.png',
+                    why: 'line' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: true,
+                  },
+                ],
+              },
+            }
           : {}),
         ...(scene.has('line-pass-withdrawn')
           ? {

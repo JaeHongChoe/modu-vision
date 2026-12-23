@@ -48,9 +48,16 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
   const [note, setNote] = useState('');
   /** 이번에 이어서 확인한 장수 (다음 사진으로 넘어갈 때 화면 상태로 넘긴다) */
   const checked = (useLocation().state as { checked?: number } | null)?.checked ?? 0;
-  const key = ['review-queue', projectId, 'second'];
-  const loadChecks = () =>
-    access!.queue(projectId, { kind: 'second', source: 'inspection', summary: true });
+  // 오늘의 '불합격 두 번째 확인'에서 시작했으면 그 목록만 이어 간다.
+  const rejects = item.confirmsReject === true;
+  const key = ['review-queue', projectId, rejects ? 'rejects' : 'second'];
+  const loadChecks = async (): Promise<{ items: QueueItem[] }> => {
+    if (!rejects)
+      return access!.queue(projectId, { kind: 'second', source: 'inspection', summary: true });
+    const list = (await access!.today([projectId])).groups[projectId];
+    if (!list) throw new Error(M.stale);
+    return { items: list.filter((one) => one.confirmsReject) };
+  };
   const sending = useRef(false);
   // 한 장씩 확인 화면의 확정 보호를 함께 쓴다: 사진이 다 그려져 0.4초 보인 뒤, 키를 뗀 뒤의 누름만 받는다.
   const guard = useConfirmGuard();
