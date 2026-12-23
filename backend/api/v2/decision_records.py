@@ -1750,6 +1750,8 @@ def _next_notice(db, now, decisions):
 
     while row := first(turn) or first(1 - turn):
         notice = unread_notices.read(row[1])
+        if notice is None and row[5] is None and (said := record_recovery.readable(row[1])) is not None and said.get("type") is None:
+            notice = said   # an object that names nothing and was numbered for no decision is sent as ever
         if notice is None:
             _put_aside(db, row[0], row[2])
             continue

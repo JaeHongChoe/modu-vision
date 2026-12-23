@@ -140,6 +140,16 @@ it('오늘 요약은 뒤쪽에만 있는 멈춘 프로젝트의 알림도 준다
   ).toEqual([notice('멈춤')]);
 });
 
+it('쪽을 읽는 사이에 멈춘 프로젝트가 돌아와 목록이 밀려도 프로젝트는 한 번씩만 준다', async () => {
+  const ids = Array.from({ length: 105 }, (_, i) => String(i));
+  const read = [ids.slice(1, 101), ids.slice(100)];
+  const api = createHttpApi({
+    fetch: async () => Response.json({ items: read.shift()!.map((projectId) => ({ projectId })) }),
+  });
+  const { items } = await api.site!.getHome!();
+  expect(items.map((p) => p.projectId)).toEqual(ids.slice(1));
+});
+
 it('여러 쪽에 온 한 프로젝트의 알림은 이름을 알 수 없어도 한 번만, 다른 프로젝트의 알림은 내용이 같아도 따로 준다', async () => {
   const [a, b] = [notice(null, 'a'), notice(null, 'b')];
   const later = { ...a, since: '2026-12-23T09:00:00Z' };

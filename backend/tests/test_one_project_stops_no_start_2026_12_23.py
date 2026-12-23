@@ -10,6 +10,7 @@ from collections import Counter
 from contextlib import closing
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -431,6 +432,12 @@ def test_a_stopped_project_is_one_notice_for_every_reader_on_every_page(plant, m
         assert len(items) == len(set(items))
         return set(items), [{said["noticeKey"]: said for said in page["stoppedProjects"]} for page in pages]
 
+    def back(project):   # (while it comes back between two pages, the later projects move on by one place)
+        try:
+            return project in {item["projectId"] for page in pages_of_home(plant.client, 100) for item in page["items"]}
+        except httpx.HTTPStatusError:   # its records are being compared
+            return False
+
     def told(stopped, reason):
         for name, client in readers.items():
             items, pages = read(client)
@@ -450,10 +457,10 @@ def test_a_stopped_project_is_one_notice_for_every_reader_on_every_page(plant, m
         plant.restarted(lambda: [no_json(part) for part in (first, second)])
         told(tuple(mine), unstarted.SETTINGS)
         put_back(first, kept[id(first)])
-        until(lambda: newest in read(plant.client)[0], 60)
+        until(lambda: back(newest), 60)
         told((plant.odd.project["id"],), unstarted.SETTINGS)
         put_back(second, kept[id(second)])
-        until(lambda: plant.odd.project["id"] in read(plant.client)[0], 60)
+        until(lambda: back(plant.odd.project["id"]), 60)
         told((), None)
 
         real = carried.start_check
@@ -465,7 +472,7 @@ def test_a_stopped_project_is_one_notice_for_every_reader_on_every_page(plant, m
             broken.setattr(carried, "start_check", raises)
             plant.restarted(lambda: None)
             told((plant.odd.project["id"],), unstarted.START)
-        until(lambda: plant.odd.project["id"] in read(plant.client)[0], 60)
+        until(lambda: back(plant.odd.project["id"]), 60)
         told((), None)
     finally:
         for name, client in readers.items():
