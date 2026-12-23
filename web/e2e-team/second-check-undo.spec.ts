@@ -160,6 +160,8 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
 
     /** 검사 표에서 사진을 연다 */
     const openPhoto = async (as: Page, run: string) => {
+      // 마친 확인의 화면은 새로 고쳐도 남는다. 같은 주소를 바로 열면 새로 고침이 되므로 오늘 화면을 거친다.
+      await as.goto('/');
       await as.goto(`/p/${id}/operate/inspect/${run}`);
       await as.locator('[data-inspection-row="1"]').getByRole('button').first().click();
       const review = as.locator('.review');
