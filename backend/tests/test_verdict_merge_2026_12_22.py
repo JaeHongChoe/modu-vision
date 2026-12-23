@@ -123,7 +123,9 @@ def test_a_line_part_is_not_passed_on_a_persons_pass_of_identical_pixels_from_an
         # record's own verdict (a held model pass: re-check), and a folder inspection of the photo is no pass.
         assert unnamed["verdict"] == "재검" and unnamed["carriedDecision"] is None, unnamed
     else:
-        assert unnamed["verdict"] == "불합격" and unnamed["carriedDecision"]["decision"] == vote, unnamed
+        # The line is told the reject and the inspection it comes from, and nothing about the decision itself (ruling R3).
+        assert unnamed["verdict"] == "불합격" and unnamed["carriedDecision"] is None, unnamed
+        assert unnamed["decisionSourceRun"] == first.rsplit("/", 1)[1], unnamed
     api.headers.update(login(api, "admin"))
     again = upload(api, base, ["part.png"])
     assert terminal(api, again) and passed(api, again) == 0, api.get(again).json()["counts"]

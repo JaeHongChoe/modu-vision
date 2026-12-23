@@ -1710,6 +1710,7 @@ def _line_records(project, monkeypatch, count):
         digest = hashlib.sha256(data).hexdigest()
         item = dict(decisionId=f"line-{index}", source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                     modelId="model", modelVersion=None, policyVersion=None, name=f"part-{index}.png", photoHash=digest,
+                    lineKey=dict(id="line", name="라인"),  # every answer has it; a record without it reads as a re-check
                     overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                     fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
         line_inference.record_line(project, item, data=data, normal_revision=state.get("normalRevision", 0),
