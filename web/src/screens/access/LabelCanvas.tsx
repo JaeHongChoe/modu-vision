@@ -77,6 +77,8 @@ export function useMaskOutline(url: string | null | undefined, width: number, he
 /** 비교 그림에서 먼저 표시와 내 표시의 윤곽이 겹치지 않게 두는 틈 (화면 픽셀) */
 const FIRST_GAP = 3;
 const MINE_GAP = 7;
+/** 화면에서 이보다 작은 표시에는 긴 점선을 쓰지 않는다 (화면 픽셀) */
+const SMALL = 24;
 
 /**
  * 독립 표시를 그리는 판. 공통 사진 보기(ZoomStage)의 사진 위에 놓이며 좌표는 원본 픽셀이다 (viewBox = 원본 크기).
@@ -281,11 +283,13 @@ export function LabelCanvas({
   /** 비교 그림의 박스: 윤곽을 박스 바깥에 틈을 두고 그린다 */
   const around = (b: PlainBox, key: string, cls: string, gap: number, extra: object = {}) => {
     const out = (gap + 1) * px;
+    // 화면에서 작은 박스에 긴 점선을 두르면 조각만 남아 윤곽으로 읽히지 않는다
+    const small = gap === FIRST_GAP && Math.max(b.w, b.h) * scale < SMALL;
     return box(
       { ...b, x: b.x - out, y: b.y - out, w: b.w + out * 2, h: b.h + out * 2 },
       key,
       cls,
-      extra,
+      small ? { ...extra, style: { strokeDasharray: '3 2' } } : extra,
     );
   };
   const ring = (path: string, key: string, who: 'first' | 'mine', bounds: MarkRect) => (
@@ -297,7 +301,7 @@ export function LabelCanvas({
         scale={scale}
         color={who === 'first' ? 'var(--mark-amber)' : 'var(--mark-blue)'}
         gap={who === 'first' ? FIRST_GAP : MINE_GAP}
-        dashed={who === 'first'}
+        dashed={who === 'first' && Math.max(bounds.width, bounds.height) * scale >= SMALL}
       />
     </g>
   );

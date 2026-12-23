@@ -117,6 +117,8 @@ async function defectPixels(page: Page) {
   const to = await onScreen(page, DEFECT.x + DEFECT.w, DEFECT.y + DEFECT.h);
   const x = Math.ceil(from.x);
   const y = Math.ceil(from.y);
+  // 원본 해상도가 두 그림 사이에 들어오면 덮은 것이 없어도 픽셀이 달라진다
+  await expect(page.getByText(/^(사진을|원본 해상도를) 불러오는 중…$/)).toHaveCount(0);
   // 포인터와 읽는 값이 그림에 남지 않게 한다
   await page.mouse.move(2, 2);
   return page.screenshot({
@@ -148,7 +150,7 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
 const capture = async (page: Page, name: string) => {
   const dir = process.env.MV_SECONDLABEL_SHOTS;
   if (!dir) return;
-  await expect(page.getByText('원본 해상도를 불러오는 중…')).toHaveCount(0);
+  await expect(page.getByText(/^(사진을|원본 해상도를) 불러오는 중…$/)).toHaveCount(0);
   await page.screenshot({ path: `${dir}/${page.viewportSize()!.width}-${name}.png` });
 };
 
@@ -449,6 +451,8 @@ for (const size of SIZES) {
         // 박스는 잠시 모았다가 저장하므로 저장할 시간을 준 뒤 서버에서 읽는다
         await second.waitForTimeout(2_000);
         await expect(outline).toBeVisible();
+        // 고른 박스에도 표시를 덮는 손잡이가 없다
+        if (task === 'detection') expect((await defectPixels(second)).equals(shown)).toBe(true);
         expect((await stored(page, plate)).revision).toBe(before.revision);
         const open = (await send(page, plate.project + '/label-requests')).value.items;
         expect(open).toHaveLength(1);
@@ -511,6 +515,7 @@ for (const size of SIZES) {
       await second.getByRole('button', { name: '내 이름표 제출' }).click();
       await second.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
       const bar = second.locator('.claim-bar');
+      await expect(second.locator('.lq-result')).toBeVisible();
       await plain(bar.getByRole('button', { name: '동의', exact: true }));
       await plain(bar.getByRole('button', { name: '반려…', exact: true }));
       await capture(second, 'class-1-result');

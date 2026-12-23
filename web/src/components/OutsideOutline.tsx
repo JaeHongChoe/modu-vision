@@ -46,9 +46,16 @@ export function OutsideOutline({
           fill="none"
           stroke="#fff"
           strokeWidth={2 * (gap + OUTLINE_WIDTH) * px}
-          strokeDasharray={dashed ? `${7 * px} ${4 * px}` : undefined}
+          strokeDasharray={dashed ? `${7 * px} ${4 * px}` : 'none'}
         />
-        <path {...shape} fill="#000" stroke="#000" strokeWidth={2 * gap * px} />
+        {/* 바깥 묶음의 점선을 물려받으면 틈이 끊겨 윤곽이 표시에 닿는다 */}
+        <path
+          {...shape}
+          fill="#000"
+          stroke="#000"
+          strokeWidth={2 * gap * px}
+          strokeDasharray="none"
+        />
       </mask>
       <rect {...area} fill={color} mask={`url(#${id})`} />
     </g>

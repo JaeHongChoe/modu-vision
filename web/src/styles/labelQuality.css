@@ -685,6 +685,10 @@ g.lq-mark {
 .stage.marks-outside .layer > .box[data-box-id].sel {
   outline-style: dashed;
 }
+/* 결정할 때까지 고칠 수 없으므로, 표시의 모서리를 덮는 손잡이도 두지 않는다 */
+.stage.marks-outside .corner-handle {
+  display: none;
+}
 /* 이름은 윤곽 밖으로 더 띄운다 */
 .stage.marks-outside .box[data-box-id]:not(.sel) .box-caption {
   margin-top: -7px;
