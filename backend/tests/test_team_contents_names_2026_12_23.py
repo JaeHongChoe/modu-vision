@@ -41,6 +41,7 @@ INSIDE = {
     "thumbs": "v2-*.jpg v2-*-*.png",
     "state/getitune-weights": "*.approval.json",
     "state/getitune-weights/.uploads/u": "data.part meta.json",
+    "server-settings": "copy-retention-confirm.json",
 }
 # Not in the data folder, or gone when the step that wrote it ends: {why: names}.
 NOT_DATA = {
