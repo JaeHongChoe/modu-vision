@@ -11,6 +11,7 @@ import { decisionWord } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
+import { ArmedNote } from './ArmedNote';
 import type { ConfirmToken } from './confirmGate';
 import { confirmButtonHandlers, usePendingPass, type ConfirmGuard } from './useConfirmGate';
 
@@ -267,17 +268,13 @@ export function SettlePanel({
           {busy ? M.settle.saving : armed ? M.settle.submitAgain : M.settle.submit}
         </Button>
       </div>
-      <div className="small" role="status">
-        {armed ? (
-          <span className="decide-armed" id={hint + '-armed'}>
-            {M.settle.passArmed(state?.rejects ?? 0)}
-          </span>
-        ) : pass && guard.covered ? (
-          <span className="muted">{RF.notInView}</span>
-        ) : pass && guard.early ? (
-          <span className="muted">{RF.tooEarly}</span>
-        ) : null}
-      </div>
+      {armed ? (
+        <ArmedNote id={hint + '-armed'} text={M.settle.passArmed(state?.rejects ?? 0)} />
+      ) : (
+        <div className="small muted" role="status">
+          {pass && guard.covered ? RF.notInView : pass && guard.early ? RF.tooEarly : null}
+        </div>
+      )}
     </form>
   );
 }

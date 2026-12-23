@@ -683,10 +683,11 @@ function ClaimedReview({
   const location = useLocation();
   const opened = location.state as { assignment?: QueueItem; ownAnswer?: boolean } | null;
   const item = opened?.assignment;
+  const [answered, setAnswered] = useState(false);
   if (
     isInspectionCheck(item) &&
     // 방금 본인이 답했거나 그 답을 되돌린 사진은 확정 차례가 본인의 기록만큼 달라져 있다. 판정은 서버가 다시 확인한다.
-    !opened?.ownAnswer &&
+    !(answered || opened?.ownAnswer) &&
     // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
     ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
@@ -711,7 +712,13 @@ function ClaimedReview({
           rows={[claimed]}
           startId={claimed.id}
           rank={rank}
-          check={<SecondInspectionCheck projectId={project.id} item={item} />}
+          check={
+            <SecondInspectionCheck
+              projectId={project.id}
+              item={item}
+              onAnswered={() => setAnswered(true)}
+            />
+          }
           ownDecision={item.blind === true}
           returnToToday
           onClose={() => navigate('/')}

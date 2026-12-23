@@ -15,6 +15,7 @@ import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
+import { ArmedNote } from '../inspection/ArmedNote';
 import {
   confirmButtonHandlers,
   useConfirmGuard,
@@ -85,7 +86,16 @@ export function nextCheck(items: readonly QueueItem[], done: string): QueueItem 
  * 맡아 바로 연다 (첫 화면으로 돌아가지 않는다). 남은 것이 없으면 마지막 사진에 머물러 마쳤다고 알리고, 오늘로 가는
  * 단추를 둔다. 합격으로 기록하는 답은 첫 확인과 같은 조건에서 한 번 더 누르고, 방금 기록한 답은 Z로 되돌린다.
  */
-export function SecondInspectionCheck({ projectId, item }: { projectId: string; item: QueueItem }) {
+export function SecondInspectionCheck({
+  projectId,
+  item,
+  onAnswered,
+}: {
+  projectId: string;
+  item: QueueItem;
+  /** 이 사진에 답을 기록했다: 이 뒤의 사진 기록은 본인의 답으로 바뀐 것이다 */
+  onAnswered?: () => void;
+}) {
   const api = useApi();
   const access = api.projectAccess;
   const cache = useQueryClient();
@@ -94,8 +104,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
   const person = usePersonName();
   const noteId = useId();
   const [note, setNote] = useState('');
-  const location = useLocation();
-  const passed = (location.state as Passed | null) ?? {};
+  const passed = (useLocation().state as Passed | null) ?? {};
   const checked = passed.checked ?? 0;
   const finished = passed.finished === true;
   /** 합격 답을 한 번 더 기다린다 */
@@ -112,14 +121,6 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
     return { items: list.filter((one) => one.confirmsReject) };
   };
   const sending = useRef(false);
-  /** 이 칸이 아직 화면에 있다 */
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
   // 한 장씩 확인 화면의 확정 보호를 함께 쓴다: 사진이 다 그려져 0.4초 보인 뒤, 키를 뗀 뒤의 누름만 받는다.
   const guard = useConfirmGuard();
   const photo = guard?.photo ?? null;
@@ -196,9 +197,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       ),
     onSuccess: () => {
       // 이 사진의 기록은 이제 본인의 답으로 바뀐다. 다음 사진이 열릴 때까지 다른 사람이 바꾼 것으로 보지 않는다.
-      // 그사이 다른 화면으로 옮긴 사람을 다시 데려오지 않는다.
-      if (here.current)
-        navigate(location, { replace: true, state: { ...passed, ownAnswer: true } });
+      onAnswered?.();
       if (item.run) settleDecision(cache, projectId, item.run, undefined);
     },
     onError: (error) => {
@@ -349,7 +348,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
   }, [act, blind, save.isSuccess, guard, photo, finished, last, undoLast]);
   if (!access) return null;
   const line = last && lastPhoto && (
-    <div className="review-last small" role="status">
+    <div className="review-last check-last small" role="status">
       <span>{undo.isPending ? M.undoing : M.recorded(I.rowNo(lastPhoto.id), last.choice)}</span>
       <Button size="sm" disabled={undo.isPending || advance.isPending} onClick={undoLast}>
         {M.undo} <kbd aria-hidden="true">Z</kbd>
@@ -415,22 +414,6 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         )
       )}
       <p>{blind ? M.blind.question : M.question}</p>
-      <div className="field">
-        <label className="flabel" htmlFor={noteId}>
-          {C.note}
-        </label>
-        <input
-          id={noteId}
-          className="input"
-          value={note}
-          maxLength={1000}
-          aria-describedby={noteId + '-hint'}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <span className="hint" id={noteId + '-hint'}>
-          {C.noteHint}
-        </span>
-      </div>
       <div className="row decide-buttons">
         {choices.map(({ choice, label, key, primary }) => (
           <Button
@@ -452,14 +435,32 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         ))}
       </div>
       {armed && passAsks && (
-        <p className="small decide-armed" id={noteId + '-armed'} role="status">
-          {passAsks(
+        <ArmedNote
+          id={noteId + '-armed'}
+          text={passAsks(
             blind
               ? { key: M.blind.passKey, label: M.blind.pass }
               : { key: M.agreeKey, label: M.agree },
           )}
-        </p>
+        />
       )}
+      {line}
+      <div className="field">
+        <label className="flabel" htmlFor={noteId}>
+          {C.note}
+        </label>
+        <input
+          id={noteId}
+          className="input"
+          value={note}
+          maxLength={1000}
+          aria-describedby={noteId + '-hint'}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <span className="hint" id={noteId + '-hint'}>
+          {C.noteHint}
+        </span>
+      </div>
       <p className="small muted" role="status">
         {save.isPending
           ? M.saving
@@ -478,7 +479,6 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       </div>
       {release.error && <FormError>{release.error.message}</FormError>}
       {save.error && <FormError>{save.error.message}</FormError>}
-      {line}
     </div>
   );
 }
