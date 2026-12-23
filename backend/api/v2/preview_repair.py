@@ -192,7 +192,9 @@ def receipts(db, root, stored):
                           WHERE p.id IN ({INVALIDATED})""")
     while batch := rows.fetchmany(256):
         for pid, decision, raw, snapshot in batch:
-            details = json.loads(raw)
+            details, whole = inspection_evidence.interpreted(raw)
+            if not whole:
+                continue   # nothing can be restored from it
             issue = details.get("inputIssue")
             model = inspection.photo_recipe(db, spec, pid).get("modelId")
             if issue not in (None, "multiple_frames") or (details.get("modelInputIssue") and model not in repaired):

@@ -56,13 +56,14 @@ JUDGED_REASONS = frozenset({
     "confirmed_pass_miss", "conflicting_decisions", "decision_undone", "drift_calculation_failed", "drift_collecting",
     "drift_hold", "drift_no_reference", "drift_recheck", "field_confirmation", "first_answer_unknown",
     "independent_defect_missed", "inherited_review", "inspection_region_changed", "inspection_region_hidden",
-    "insufficient_good_score_variation", "learned_enhancement_requires_review", "legacy_history",
-    "legacy_model_reviewed", "low_confidence", "miss_bound_exceeded", "model_files_unconfirmed",
+    "inspection_unavailable", "insufficient_good_score_variation", "learned_enhancement_requires_review",
+    "legacy_history", "legacy_model_reviewed", "low_confidence", "miss_bound_exceeded", "model_files_unconfirmed",
     "no_independent_defect_check", "normal_label_changed", "normal_label_required", "not_delivered",
     "operator_decision", "outside_inspection_region", "overdue_audit", "pass_basis_unknown", "pass_candidate_held",
-    "pass_rule_changed", "pass_unconfirmed", "redesignation_confirmation_required", "region_defect", "reject_sample",
-    "reject_suspended", "same_photo_other_part", "second_check_pending", "settlement_open", "sorted_by_model",
-    "source_decision_changed", "source_decision_waiting", "stop_unconfirmed", "suspected_capture_fault", "trial_run",
+    "pass_rule_changed", "pass_unconfirmed", "record_behind", "record_unmatched",
+    "redesignation_confirmation_required", "region_defect", "reject_sample", "reject_suspended",
+    "same_photo_other_part", "second_check_pending", "settlement_open", "sorted_by_model", "source_decision_changed",
+    "source_decision_waiting", "stop_unconfirmed", "suspected_capture_fault", "trial_run", "unlinked_reject",
     "unmeasured_pass_miss", "unverifiable_inputs", "unverified_empty_detection", "unverified_source"})
 VERDICTS = ("OK", "NG", "REVIEW")  # of the model
 # Refusals of ``reserve`` that mean: the request key was used before and its decision cannot be given yet.
@@ -337,7 +338,8 @@ class Recorder:
                     _gap(db, project, 60 * minute, 60 * minute + 60, reason)
                 self._clean(db, path)
                 arrivals = [event["at"] for kind, event in batch if kind == "request"]
-                ahead = max(db.execute("select max(through,coalesce((select max(at) from requests),0)) from state").fetchone()[0],
+                # Text sorts after every number: an arrival that is none must not end the notes.
+                ahead = max(db.execute("select max(through,coalesce((select max(at) from requests where at<1e12),0)) from state").fetchone()[0],
                             *(60 * mark[2] for mark in marks), 0)
                 if ahead > time.time() + CLOCK_SLACK:
                     # A minute early: a period that ended just before this look touches it as well.
@@ -508,7 +510,8 @@ def read(projects_dir, project, since, until=None):
 
     ``incomplete``: the intervals of the period in which requests may be missing, as ``start``, ``end`` and a reason
     of ``GAPS``. Empty is the only case in which the rows are all requests of the period. ``known``: the project has
-    a note at all, in the period or outside it."""
+    a note at all, in the period or outside it. A note that cannot be used is left out and its minute named as one in
+    which a request is missing; the others are given."""
     path = store_path(projects_dir)
     # In this order: what is over by ``ready`` is in the queue, the marks or the file; what leaves the marks is in the file.
     ready = settled(path)
@@ -519,14 +522,24 @@ def read(projects_dir, project, since, until=None):
     if path.is_file():
         with closing(sqlite3.connect(path, timeout=5)) as db:
             db.execute("pragma query_only=on")
+            db.text_factory = lambda text: text.decode("utf-8", "replace")
             if db.execute("pragma user_version").fetchone()[0] != FORMAT:
                 raise sqlite3.DatabaseError("not a file of this format")
             db.execute("begin")
-            rows = [dict(zip(COLUMNS, row)) for row in db.execute(
-                """select project,key,at,ms,deadline,outcome,reason,commissioning,slot_ms from requests
-                   where project=? and at>=? and at<=? order by at""", (project, since, until))]
+            for row in db.execute(
+                    """select project,key,at,ms,deadline,outcome,reason,commissioning,slot_ms from requests
+                       where project=? and at>=? and at<=? order by at""", (project, since, until)):
+                note = dict(zip(COLUMNS, row))
+                if _usable(note):
+                    rows.append(note)
+                else:
+                    gaps.append((*_minute(note["at"]), "unwritten"))
             known = bool(rows) or db.execute("select 1 from requests where project=? limit 1", (project,)).fetchone() is not None
-            gaps += db.execute("select start,end,reason from gaps where project in ('',?)", (project,)).fetchall()
+            # An arrival or an interval that is no number could lie anywhere: then it touches every period.
+            if db.execute("select 1 from requests where project=? and typeof(at)!='real' limit 1", (project,)).fetchone():
+                gaps.append((since, until, "unwritten"))
+            for gap in db.execute("select start,end,reason from gaps where project in ('',?)", (project,)):
+                gaps.append(gap if _number(gap[0]) and _number(gap[1]) and gap[2] in GAPS else (since, until, "unwritten"))
     else:
         gaps.append((0, max(ready, since), "start"))
     if not done:
@@ -535,6 +548,16 @@ def read(projects_dir, project, since, until=None):
         gaps.append((ready, until, "writing"))
     gaps.append((0, _oldest(), "expired"))
     return dict(rows=rows, known=known, until=until, incomplete=_within(gaps, since, until))
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _usable(note):
+    return (_number(note["ms"]) and note["outcome"] in OUTCOMES and isinstance(note["key"], str)
+            and all(note[name] is None or _number(note[name]) for name in ("deadline", "slotMs"))
+            and (note["reason"] is None or isinstance(note["reason"], str)))
 
 
 def _within(gaps, since, until):

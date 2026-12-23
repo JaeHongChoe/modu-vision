@@ -1,5 +1,4 @@
 import { isActiveRun, type InspectionRun } from '../../api/inspection';
-import { openReviewCount } from '../../domain/inspection';
 
 const count = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
@@ -37,7 +36,7 @@ export function inspectionWork(available: InspectionRun[], deleted: InspectionRu
     if (!run.deletedAt) {
       if (!count(run.reviewCount) || (count(run.processed) && run.reviewCount > run.processed))
         unknownReviews = true;
-      else if (openReviewCount(run) > 0) open.push(run);
+      else if (run.reviewCount > 0) open.push(run);
     }
     if (isActiveRun(run.state)) {
       active = true;

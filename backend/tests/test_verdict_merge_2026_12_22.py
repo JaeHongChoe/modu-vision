@@ -36,15 +36,16 @@ def _waiting_pass(team, monkeypatch, name):  # noqa: F811
     return api, run, rows
 
 
-def test_a_blind_reader_counts_a_pass_waiting_for_its_second_person_once_as_waiting(team, monkeypatch):  # noqa: F811
+def test_a_blind_reader_counts_like_everybody(team, monkeypatch):  # noqa: F811
     api, run, _ = _waiting_pass(team, monkeypatch, "가린 확인의 대기 합격 집계")
     first = api.get(run)
     assert first.status_code == 200, first.text
     assert first.json()["counts"] == {"REVIEW": 1, "NG": 1}, first.json()["counts"]
-    api.headers.update(login(api, "member"))   # the blind reader: someone else's decisions are hidden
+    api.headers.update(login(api, "member"))   # the second person: the numbers are the same (ruling of 2026-12-23)
     second = api.get(run)
     assert second.status_code == 200, second.text
-    assert second.json()["counts"] == {"REVIEW": 2}, second.json()["counts"]
+    assert second.json()["counts"] == {"REVIEW": 1, "NG": 1}, second.json()["counts"]
+    assert first.json()["unconfirmedPassCount"] == 1 and "unconfirmedPassCount" not in second.json()
 
 
 def test_the_current_verdict_filter_lists_a_pass_waiting_for_its_second_person_as_waiting(team, monkeypatch):  # noqa: F811
@@ -55,14 +56,13 @@ def test_the_current_verdict_filter_lists_a_pass_waiting_for_its_second_person_a
                   for verdict in ("OK", "NG", "REVIEW")}
         assert (listed["OK"]["items"], listed["OK"]["total"]) == ([], 0), (reader, listed["OK"])
         assert rows["a.png"]["id"] in [item["id"] for item in listed["REVIEW"]["items"]], (reader, listed["REVIEW"])
-        hidden = reader == "member"
-        assert listed["NG"]["total"] == (0 if hidden else 1), (reader, listed["NG"])
+        assert listed["NG"]["total"] == 1, (reader, listed["NG"])
 
 
 def test_b2_the_review_screens_pass_over_someone_elses_hidden_reject_is_a_disagreement(team, monkeypatch):  # noqa: F811
-    """B2 through the ordinary screen (review guard author's note). The blind check shows the second person the
-    model's reject without the first person's confirmation (``decision`` null), so the screen offers a pass and
-    sends it as an override (``useDecisions``: ``override`` when ``canOverride``, the shown ``decisionRevision``,
+    """B2 through the ordinary screen (review guard author's note). The blind check shows the second person the reject
+    of now without who gave it (since the ruling of 2026-12-23; before, ``decision`` was null), and a pass is sent as
+    an override (``useDecisions``: ``override`` when ``canOverride``, the shown ``decisionRevision``,
     the measured ``visibleMs``). The request is the screen's own; the answer is a disagreement, never a pass."""
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -75,7 +75,7 @@ def test_b2_the_review_screens_pass_over_someone_elses_hidden_reject_is_a_disagr
     decide(api, run, summary, 1, "NG", 0, override=True, visibleMs=617).raise_for_status()   # the first person
     api.headers.update(login(api, "member"))
     shown, = api.get(run + "/photos").json()["items"]
-    assert (shown["verdict"], shown["decision"], shown["secondCheck"]) == ("NG", None, "pending"), shown
+    assert (shown["verdict"], shown["decision"], shown["reviewer"], shown.get("secondCheck")) == ("NG", "NG", None, None), shown
     sent = decide(api, run, summary, 1, "OK", shown["decisionRevision"], override=True, visibleMs=550)
     assert sent.status_code == 200, sent.text
     api.headers.update(login(api, "admin"))

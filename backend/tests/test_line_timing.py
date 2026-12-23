@@ -45,7 +45,9 @@ FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "to
             "inference_busy", "timeout", "model_not_designated", "model_evidence_unavailable", "legacy_model_inputs",
             "training_history_unavailable", "duplicate_content", "derived_image", "synthetic", "unsupported_format",
             "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
-            "removed_before_inspection", "replaced_before_inspection", *INPUT_GUIDANCE}
+            "removed_before_inspection", "replaced_before_inspection",
+            "record_damaged",  # nobody can read what was decided: not known is not judged
+            *INPUT_GUIDANCE}
 # Placed before the work that brings them is merged; there each of them has a message.
 ARRIVING = {"capture_unproven", "drift_calculation_failed", "drift_collecting", "drift_no_reference", "drift_recheck",
             "inspection_region_hidden", "model_files_unconfirmed", "not_delivered", "same_photo_other_part",
@@ -709,6 +711,40 @@ def test_a_damaged_file_is_said_and_answers_go_on(line):
     assert (refused.status_code, refused.json()["code"]) == (503, "line_response_unavailable")
 
 
+@pytest.mark.parametrize("damage", ["outcome='nothing'", "ms='soon'", "deadline=9e999", "reason=x'ff'", "key=x'ff'",
+                                    "outcome=cast(x'ff' as text)"])
+def test_a_note_that_cannot_be_used_is_left_out_and_named(line, damage):
+    for _ in range(3):
+        line.send()
+    before = line.numbers()
+    assert before["totals"]["requests"] == 3 and before["incomplete"] == []
+    path = T.store_path(line.core.state.project_dir)
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.execute(f"update requests set {damage} where id=(select id from requests order by at limit 1)")
+    out = line.numbers()
+    # The page answers with the other two; it gives no total and says when a request is missing.
+    assert (out["totals"]["judged"], out["totals"]["requests"]) == (2, None)
+    assert [gap["reason"] for gap in out["incomplete"]] == ["unwritten"]
+    file = line.api.get(line.base + "/line-response", params={"format": "csv"})
+    assert file.status_code == 200 and file.headers["X-Record-Count"] == "2"
+
+
+@pytest.mark.parametrize("damage", ["update requests set at='x'||at where id=(select id from requests limit 1)",
+                                    "insert into gaps select '',at,at,'nothing' from requests limit 1",
+                                    "insert into gaps values('','a','b','cut')"])
+def test_a_note_or_mark_that_cannot_be_placed_makes_the_whole_period_incomplete(line, damage):
+    for _ in range(2):
+        line.send()
+    assert line.numbers()["incomplete"] == []
+    with closing(sqlite3.connect(T.store_path(line.core.state.project_dir), timeout=10)) as db, db:
+        db.execute(damage)
+    out = line.numbers(hours=1)
+    assert out["totals"]["requests"] is None and [gap["reason"] for gap in out["incomplete"]] == ["unwritten"]
+    assert (out["incomplete"][0]["start"], out["incomplete"][0]["end"]) == (out["start"], out["end"])
+    line.send()  # what is there does not keep the next one from being noted
+    assert line.numbers()["totals"]["judged"] == out["totals"]["judged"] + 1
+
+
 # ------------------------------------------------------------------------------------------------ never in the way
 
 VOLATILE = {"decisionId", "time"}
@@ -805,6 +841,37 @@ def test_the_server_marks_its_start_and_its_clean_stop(line):
 
     assert not path.exists()
     assert asyncio.run(life()) == 1 and running() == 0
+
+
+def test_a_failing_recorder_stops_neither_the_start_nor_the_stop_of_the_server(line, monkeypatch):
+    """The server starts, answers the line and, when it stops, still closes the assistant and the training jobs."""
+    from backend.api.routes_training import training_job_manager
+    asked, closed = [], []
+
+    def broken(name):
+        def fail(*_, **__):
+            asked.append(name)
+            raise RuntimeError(name)
+        return fail
+
+    close = line.app.state.assistant.close
+
+    async def close_assistant():
+        closed.append("assistant")
+        await close()
+
+    monkeypatch.setattr(T.RECORDER, "flush", broken("flush"))
+    monkeypatch.setattr(T.RECORDER, "close", broken("close"))
+    monkeypatch.setattr(line.app.state.assistant, "close", close_assistant)
+    monkeypatch.setattr(training_job_manager, "abort_all", lambda: closed.append("training"))
+
+    async def life():
+        async with line.app.router.lifespan_context(line.app):
+            assert (asked, closed) == (["flush"], [])
+            return await asyncio.to_thread(line.send)
+
+    assert asyncio.run(life()).json()["reasons"] == ["low_confidence"]
+    assert asked == ["flush", "close"] and closed == ["assistant", "training"]
 
 
 def test_a_stuck_recorder_delays_no_answer(line, monkeypatch):

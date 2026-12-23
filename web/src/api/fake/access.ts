@@ -178,9 +178,13 @@ export function fakeProjectAccess(
         secondCheckPercent: percent,
         current,
         waiting: 0,
+        fallen: 0,
+        ended: 0,
+        standing: 0,
         passFolder: 0,
         copies: 0,
         lineAnswers: 0,
+        notices: 0,
       };
     },
     async reviewPace(_id, start, end) {

@@ -108,10 +108,10 @@ def line_response(project_id: str, request: Request, hours: int = Query(24, ge=1
     since = end - hours * 3600
     try:
         kept = line_timing.read(folder, project_id, since, end)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, OSError) as exc:
         raise ApiV2Error(503, "line_response_unavailable",
                          "라인 응답 기록을 읽을 수 없습니다. 라인 판정에는 영향이 없습니다. 관리자에게 알리십시오.") from exc
-    names = {row[0]: row[5] if row[5] and line_keys.readable_name(row[5]) else None
+    names = {row[0]: row[5] if isinstance(row[5], str) and row[5] and line_keys.readable_name(row[5]) else None
              for row in line_keys.input_sources(folder, project_id)}
     if format == "csv":
         return _csv(kept["rows"], names, assumedSeconds, kept["incomplete"])

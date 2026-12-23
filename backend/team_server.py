@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import time
 import getpass
+import logging
 import os
 import secrets
 import sqlite3
@@ -111,6 +112,15 @@ ACCOUNT_SPACE = "서버 저장 공간이 부족해 계정 요청을 처리하지
 
 def account_error(status, code, message, **details):
     return JSONResponse(dict(code=code, message=message, details=details), status)
+
+
+async def beside(step, *args):
+    """Run a step of the measuring at the start or the stop of the server. Whatever becomes of it, the server starts
+    and serves, and its stop goes on to what follows."""
+    try:
+        await asyncio.to_thread(step, *args)
+    except Exception:
+        logging.exception("Line response notes: %s failed", getattr(step, "__name__", "a step"))
 
 
 LINE_INFER = re.compile(r"/api/v2/projects/([0-9a-f]{8})/models/[^/]+/infer")
@@ -415,11 +425,11 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     @asynccontextmanager
     async def lifespan(app):
         async with core.router.lifespan_context(core):
-            await asyncio.to_thread(line_timing.start, core.state.project_dir)
+            await beside(line_timing.start, core.state.project_dir)
             try:
                 yield
             finally:
-                await asyncio.to_thread(line_timing.stop, core.state.project_dir)
+                await beside(line_timing.stop, core.state.project_dir)
                 await app.state.assistant.close()
                 from backend.api.routes_training import training_job_manager
                 training_job_manager.abort_all()
