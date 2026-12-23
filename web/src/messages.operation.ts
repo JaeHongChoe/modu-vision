@@ -394,6 +394,12 @@ export const overview = {
   todo: {
     title: '지금 할 일',
     review: (n: number) => `재검 ${ko(n)}장`,
+    /** 재검 전체를 나눈 수. 담당자와 보기 전용에게만 보인다. */
+    parts: (first: number, waiting: number) =>
+      first
+        ? `이 가운데 첫 판정이 필요한 사진 ${ko(first)}장, 두 번째 확인을 기다리는 사진 ${ko(waiting)}장`
+        : '모두 두 번째 확인을 기다리는 사진입니다.',
+    startFirstAria: (start: string, n: number) => `${start} · 첫 판정이 필요한 사진 ${ko(n)}장`,
     linePhotos: (n: number) => `라인 재검 ${ko(n)}장`,
     linePhotoScope: '사진을 보관한 라인 판정 중 다른 사람이 맡은 건은 뺍니다.',
     /** 사진을 보관하지 않은 기록이 섞이면 장이 아니라 건으로 세고, 그 수를 따로 밝힌다. */
@@ -403,7 +409,7 @@ export const overview = {
     lineStart: '라인 재검 확인 시작',
     second: (n: number) => `두 사람 확인 ${ko(n)}장`,
     secondScope: '직접 판정한 사진과 다른 사람이 맡은 사진은 제외합니다.',
-    /** 두 번째로 확인할 사람에게는 기다리는 합격이 평소의 재검이다. 그래서 위의 재검 수에도 들어 있다. */
+    /** 두 번째 확인을 기다리는 합격은 현재 판정이 재검이다. 그래서 위의 재검 수에도 들어 있다. */
     secondIncluded: '이 가운데 재검으로 표시된 사진은 위의 재검 수에도 들어 있습니다.',
     secondStart: '두 사람 확인 시작',
     secondStartAria: (n: number) => `두 사람 확인 ${ko(n)}장 시작`,

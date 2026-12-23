@@ -635,7 +635,12 @@ def _daily_rows(directory, lower, upper):
                 -- After an undo or a disagreement, the decision it let stand (``checked_entry``).
                 case when json_extract(body, '$.overrideHistory[#-1].event') in ('undo','disagreement') then json((
                     select value from json_each(body, '$.overrideHistory')
-                    where json_extract(value, '$.stands') order by key desc limit 1)) end
+                    where json_extract(value, '$.stands') order by key desc limit 1)) end,
+                -- A pass whose history holds a manager's settlement is checked by who stands behind it (J5): the
+                -- whole record, for these few only.
+                case when json_extract(body, '$.humanVerdict') = 'OK' and exists (
+                    select 1 from json_each(body, '$.overrideHistory')
+                    where json_extract(value, '$.event') = 'settlement') then json(body) end
             ) end
             from mes.decisions where at >= ? and at < ? order by at, id
         """, (f"$.{verdicts.CAPTURE_FIELD}", lower, upper)).fetchall()
@@ -676,7 +681,7 @@ def decision_summary(project_id: str, request: Request,
     for at, identifier, payload in rows:
         if not payload:
             raise _summary_unavailable()
-        fields, has_verdicts, history_valid, standing = json.loads(payload)
+        fields, has_verdicts, history_valid, standing, settled = json.loads(payload)
         if not history_valid:
             raise _summary_unavailable()
         (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
@@ -716,8 +721,9 @@ def decision_summary(project_id: str, request: Request,
             verdict = record["verdict"]
         counts.inspected += 1
         if (checks is not None and verdict in ("합격", "OK") and human == "OK"
-                and unconfirmed_pass(source, run, identifier, prior, carried,
-                                     standing if isinstance(standing, dict) else latest, human, checks)):
+                and (current_check(settled, checks) in review_claims.UNCONFIRMED if isinstance(settled, dict)
+                     else unconfirmed_pass(source, run, identifier, prior, carried,
+                                           standing if isinstance(standing, dict) else latest, human, checks))):
             counts.waiting += 1   # a pass that waits for its second person is no pass yet
             continue
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
@@ -818,8 +824,12 @@ def current_check(row, state):
     run, pid = row.get("runId"), row.get("rowId")
     history = row.get("overrideHistory") or []
     last = history[-1] if history else None
-    if isinstance(last, dict) and (last.get("closureReason") or last.get("event") == "settlement"):
-        return None   # a closure, and a manager's settlement of a disagreement, are not sampled again
+    if isinstance(last, dict) and last.get("closureReason"):
+        return None   # a closure is not sampled again
+    if (outcome := settled_check(row, state)) is not None:
+        return outcome
+    if isinstance(last, dict) and last.get("event") == "settlement":
+        return None   # a manager's settlement as reject stands at once
     last = checked_entry(history)
     if isinstance(last, dict) and last.get("event") == "settlement":
         return None   # the same settlement, which stands again or only now
@@ -828,6 +838,33 @@ def current_check(row, state):
             or not last.get("revision") or not last.get("actor") or not last.get("at")):
         return "unmatched"
     return review_claims.inspection_check_outcome(state, run, last)
+
+
+def settled_check(row, state):
+    """J5: a person's pass on a photo whose history holds a manager's settlement that nobody took back is checked by
+    who stands behind it, not by one exact revision: ``agreed`` once two different identified people's own stated goods
+    stand (the settlement is the manager's one good; a dispute, an undo and an agreement without its own verdict are
+    none, and a person whose last action is an undo has no standing good), ``pending`` before. None: not such a pass
+    (no settlement stands, or the record is no pass). The whole history is needed: a record given with its last entry
+    only (``decision_summary``) is read again in full there."""
+    return _settled(row, state)[0]
+
+
+def settled_goods(row, state):
+    """The people whose own good stands on such a settled pass (``settled_check``), or an empty set."""
+    return _settled(row, state)[1]
+
+
+def _settled(row, state):
+    """``opinions.settled`` of a person's pass on a record whose history holds a settlement, else ``(None, set())``."""
+    history = row.get("overrideHistory") or []
+    if (row.get("humanVerdict") != "OK" or row.get("sorting")
+            or not any(isinstance(entry, dict) and entry.get("event") == "settlement" for entry in history)):
+        return None, set()
+    from . import opinions
+
+    record = dict(row, decisionId=row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
+    return opinions.settled_reading(record, state)
 
 
 def checked_entry(history):

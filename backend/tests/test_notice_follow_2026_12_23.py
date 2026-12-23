@@ -320,8 +320,9 @@ def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_c
     percent(case.api, case.base, 100)
     drain(case)
     assert told(case, before) == [REVIEW]
-    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-    assert (row["verdict"], row["recordedVerdict"]) == ("REVIEW", "OK")
+    row, = [row for row in case.api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
+            if row["decisionId"] == case.record_id]   # the model's own part of this pass is written in the ledger only
+    assert (row["verdict"], row["recordedVerdict"]) == (REVIEW, PASS)
     assert ask(0) == (0, 0, 0, 1, 1)
     percent(case.api, case.base, 0)
     drain(case)

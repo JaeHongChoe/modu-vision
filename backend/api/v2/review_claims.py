@@ -101,13 +101,15 @@ def active_claim(state, item, at=None):
 def consents(check, first):
     """Whether a recorded second opinion is a second person's agreement with ``first``'s decision, read
     strictly: two account names, each present and not empty after trimming, that differ after trimming, and an
-    agreement whose own verdict (when the second person gave one) is the first decision. Anything else is no
-    agreement: the decision still waits for its second person."""
+    agreement that carries the second person's own verdict, equal to the first decision. An agreement without a
+    verdict of its own proves nothing (J2): it cannot be compared, and the decision waits as ``unmatched``. An
+    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``)."""
     from .verdicts import two_people
 
     if not isinstance(check, dict) or not two_people(first, check.get("who")):
         return False
-    return check.get("action") == "disagree" or check.get("verdict") in (None, check.get("decision"))
+    return check.get("action") == "disagree" or (check.get("verdict") is not None
+                                                 and check.get("verdict") == check.get("decision"))
 
 
 def second_check_matches(check, key, jid, row):
@@ -256,16 +258,51 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     if "decisions" not in tables:
         yield from unread
         return
+    # J5: a pass on a photo whose history holds a manager's settlement is checked by who stands behind it, as the
+    # decision record says (``decision_records.settled_check``); its exact revision is not asked about.
+    settled = {pid: (outcome, own) for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids,
+                                                                              exclude_actor) if outcome is not None}
+    unread += [(pid, outcome) for pid, (outcome, own) in settled.items() if not own]
     if unread and ordered:
         # One stream ordered by photo, as the caller asked.
-        found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor)])
+        found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor,
+                                                    skip=settled)])
         yield from found
         return
     yield from unread
-    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor)
+    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled)
 
 
-def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor):
+def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
+    """``(pid, outcome, own)`` for every photo of the run that a person passed and whose history holds a settlement:
+    the outcome of ``opinions.settled`` (None: no settlement stands; the exact check applies then). ``own``: the
+    pass stands on the good of ``exclude_actor`` too, so it is neither hidden from them nor asked of them."""
+    import json
+
+    from . import opinions, photo_history
+    from .inspection_evidence import read as details_of
+
+    sql = """select distinct d.pid from decisions d join photos p on p.id=d.pid join status_items s on s.id=d.pid
+             where d.event='settlement' and p.decision='OK' and s.blocked=0 and s.pending=0 and s.processed=1"""
+    if photo_ids is not None:
+        sql += " and d.pid in (" + ",".join("?" for _ in photo_ids) + ")"
+    if "photos" not in tables:
+        return
+    pids = [row[0] for row in db.execute(sql, photo_ids or ())]
+    if not pids:
+        return
+    spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
+    if spec.get("mode") == "sorting":
+        return
+    for pid in pids:
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
+                                        tables=tables)
+        outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(history.actions(), run_id, pid,
+                                                                                      state)))
+        yield pid, outcome, exclude_actor is not None and exclude_actor in people
+
+
+def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=()):
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0
@@ -299,6 +336,8 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if row["pid"] in skip:
+            continue   # a settled pass, asked about above (``_settled_outcomes``)
         if not (row["actor"] or "").strip():
             # A decision row without its author cannot be matched with a second person: the ledger says the same
             # (``decision_records.current_check``), so the summary counts it as waiting too (R6-13).
@@ -349,13 +388,16 @@ def inspection_check_version(state, run_id):
     return sum(key.startswith(prefix) for key in results) if isinstance(results, dict) else 0
 
 
-def inspection_claims(state, run_id, username):
-    """Only disclose this run's effective locks, never the identities of coworkers."""
+def inspection_claims(state, run_id, username, *, second=False):
+    """Only disclose this run's effective locks, never the identities of coworkers. ``second``: for a person whose list
+    holds the second checks as ordinary re-checks (``review_queue.as_recheck``), also the locks of those."""
     now = utc_now()
     prefix = f"{run_id}-"
     result = {}
     for key in state.get("reviewClaims", {}):
         kind, _, reference = key.partition("/")
+        if second and key.startswith("second/inspection/"):
+            kind, reference = "inspection", key.removeprefix("second/inspection/").rpartition("/")[0]
         if kind not in ("inspection", "blocked") or not reference.startswith(prefix):
             continue
         photo = reference[len(prefix):]

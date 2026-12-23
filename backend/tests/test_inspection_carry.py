@@ -362,6 +362,7 @@ def field_numbers(directory, key, without=None):
 
 
 def test_held_model_carries_identical_decision_without_new_evidence(server, monkeypatch):
+    from backend.api.v2 import carried
     from backend.tests.test_api_v2 import png
     from backend.tests.test_field_evidence import config
     cfg = config("held", n=12)
@@ -405,6 +406,7 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
 
     # A person decides the waiting photo; that is their own decision on this run.
     api.post(second + f"/photos/{rows['y.png']['id']}/decision", json=dict(decision="NG")).raise_for_status()
+    assert carried.idle(30)   # the same picture in the first run is returned in the background after this reject
     redecided = ledger_rows()[f"{second_id}-{rows['y.png']['id']}"]
     assert redecided["carriedDecision"] is None and redecided["decisionSourceRun"] is None
     stored, recomputed, _ = field_numbers(directory, cfg["key"])

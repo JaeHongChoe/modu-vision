@@ -158,9 +158,13 @@ def test_a_repeated_reject_is_a_defect_opinion_and_a_repeated_pass_is_nobodys_wo
 
 
 def check(who, first="a", action="agree", **more):
+    # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with (``review_queue.review_action``);
+    # one without a verdict of its own is no agreement (test_join_fixes_2026_12_23.py). These cases are about where an
+    # agreement stands, so theirs is stored as the product stores it now.
+    agreed = dict(verdict=more.get("decision", "OK")) if action == "agree" else {}
     key = "second/inspection/r-1/1"
     return {"reviewResults": {key: dict(dict(id=key, item=key, run="r", photoId="1", kind="second", source="inspection",
-            decision="OK", firstReviewer=first, action=action, who=who, at=at(30)), **more)}}
+            decision="OK", firstReviewer=first, action=action, who=who, at=at(30)), **agreed, **more)}}
 
 
 def test_the_time_of_a_second_check_alone_is_no_second_person():

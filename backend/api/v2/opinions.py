@@ -140,6 +140,35 @@ def settlement_state(said):
         decision=last.decision, reason=last.reason, by=last.person, at=last.at, disputedSince=last.disputed_since))
 
 
+def goods(said):
+    """The identified people whose own stated good stands on the record now, one each (a ``Reading``). A dispute, an
+    undo, an agreement without a verdict of its own and an entry that names nobody are no good of anybody's."""
+    return {o.person for o in said.opinions if o.opinion == GOOD and o.stated and o.identified}
+
+
+def settled(events):
+    """The two-person check of a pass on a record a manager settled (J5), from the record's actions in their order:
+    ``(outcome, people)``. ``people``: the identified people whose own stated good stands now (``goods``) and whose last
+    action is not an undo. After an undo a person has no standing statement: an undo restores nothing, also as an
+    opinion (the ruling of 07:42), and an earlier version's entry that may have been an undo is read the same way.
+    ``outcome``: ``agreed`` with two of them (the settlement is the manager's one good), ``pending`` with fewer, None
+    when no settlement stands (``people`` is then empty). Asked only while the check is on."""
+    said = read(events)
+    if said.settlement is None:
+        return None, set()
+    last = {}
+    for event in events:
+        if (name := _name(event.get("actor"))) is not None:
+            last[name] = event["kind"]
+    people = {person for person in goods(said) if last.get(person) not in (UNDO, LEGACY)}
+    return ("agreed" if len(people) >= 2 else "pending"), people
+
+
+def settled_reading(record, state):
+    """``settled`` of a whole record of the decision ledger (``reading``)."""
+    return settled(_events(record, state))
+
+
 def standing_opinions(record, state):
     """Each person's opinion that stands on ``record``, in the order they gave it (a tuple of ``Opinion``)."""
     return reading(record, state).opinions

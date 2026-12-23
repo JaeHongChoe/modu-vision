@@ -193,14 +193,15 @@ export function useDecisions(
         .then(
           (recorded) => {
             settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
-            if (recorded.needsReview && recorded.disputedOpinion === choice.decision)
-              // 다른 사람의 판정이 남아 있어 확정이 아니라 다른 의견으로 기록되었다.
+            const disputed = recorded.needsReview && recorded.disputedOpinion === choice.decision;
+            if (disputed)
+              // 다른 사람의 판정이 남아 있어 확정이 아니라 다른 의견으로 기록되었다. '방금 확정'에는 올리지 않는다.
               notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
             if (rowNotice.current?.id === row.id) {
               rowNotice.current.dismiss();
               rowNotice.current = null;
             }
-            if (request === order.current)
+            if (request === order.current && !disputed)
               setLast({ rowId: row.id, label: choice.label, row: recorded });
             setSaved((m) => new Map(m).set(row.id, recorded));
           },

@@ -1148,7 +1148,9 @@ export function ReviewMode({
                           void notify(
                             settled.decision === decision
                               ? M.settle.done(decisionWord(decision))
-                              : (recheckReason(settled) ?? carryNotice.unknownReason),
+                              : settled.reasonCode === 'second_check_pending'
+                                ? M.settle.waiting
+                                : (recheckReason(settled) ?? carryNotice.unknownReason),
                           ),
                       },
                     )

@@ -1342,7 +1342,7 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
         if action == "resume":
             launch(request, project, root)
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     reader=getattr(request.state, "blind_reader", None)), display_names.display_zone(request))
+                                     tell_waiting=getattr(request.state, "tell_waiting", True)), display_names.display_zone(request))
 
 
 def context(request, jid):
@@ -1571,7 +1571,7 @@ def watch_changes(db, latest_policy):
     return changes[::-1]
 
 
-def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, reader=None):
+def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True):
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
@@ -1635,7 +1635,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         # A run without its decision history (an earlier version's) is still counted: its persons' passes are
         # unmatched, as the ledger says of them (R6-12).
         if check_state is not None:
-            if checks := review_claims.inspection_check_progress(db, check_state, root.name):
+            if tell_waiting and (checks := review_claims.inspection_check_progress(db, check_state, root.name)):
                 recipe["secondChecks"] = checks
             if recipe["mode"] != "sorting" and (waiting := review_claims.unconfirmed_passes(db, check_state, root.name)):
                 # A pass that waits for its second person is counted as waiting, never as a pass.
@@ -1669,9 +1669,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 review_count += n
             if recipe["mode"] != "sorting" or not pending:
                 counts[bucket] = counts.get(bucket, 0) + n
-        if waiting and not reader:
-            # The part of reviewCount that nobody has to decide first. A blind reader is not told: the number would
-            # say how many of the photos had been passed.
+        if waiting and tell_waiting:
+            # The part of reviewCount that nobody has to decide first. A person who decides photos is not told: the
+            # number would say how many of them had been passed.
             recipe["unconfirmedPassCount"] = len(waiting)
         if recipe["mode"] == "sorting":
             # Keep the historical counts wire format. A customer's own "NG" class and
@@ -1774,7 +1774,7 @@ def list_inspections(project_id: str, request: Request,
                     if not re.fullmatch("[a-f0-9]{32}", jid):
                         raise not_found("검사 작업")
                     launch(request, project, root)
-                    summary = status(root, project=project, check_state=state, reader=getattr(request.state, "blind_reader", None))
+                    summary = status(root, project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
             except (ApiV2Error, sqlite3.OperationalError):
                 if (root / "run.sqlite").is_file():
                     raise
@@ -1797,7 +1797,7 @@ def list_inspections(project_id: str, request: Request,
 @router.get("/inspections/{jid}", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("read"))
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
-    summary = status(context(request, jid), project=routes._project(request), check_state=state, reader=getattr(request.state, "blind_reader", None))
+    summary = status(context(request, jid), project=routes._project(request), check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
     summary["secondCheckVersion"] = review_claims.inspection_check_version(state, jid)
     claims = getattr(request.state, "inspection_claims", None)
     if claims is not None:
@@ -1821,7 +1821,7 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
         elif state == "running":
             transition(jid, "stop")
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     reader=getattr(request.state, "blind_reader", None)), display_names.display_zone(request))
+                                     tell_waiting=getattr(request.state, "tell_waiting", True)), display_names.display_zone(request))
 
 
 def attach_undo_records(db, request, items):
@@ -1908,6 +1908,14 @@ def attach_region_answers(db, request, items):
         item["regionDecisions"] = [dict(region, defectStands=bool(holders.get(region["evidenceHash"])),
                                         ownDefect=user in holders.get(region["evidenceHash"], ()))
                                    for region in item["regionDecisions"]]
+
+
+def checks_now(request, project):
+    """J1: the two-person check an answer to a change shows is the setting read inside that change, after its records
+    were written, not the one read when the request was let in: the response says what was stored. Later reads of the
+    same request use it too."""
+    state = getattr(request.state, "inspection_check_state", None)
+    request.state.inspection_check_state = review_claims.read_after(project, state if state is not None else {})
 
 
 def attach_second_checks(db, request, jid, items):
@@ -2523,6 +2531,7 @@ def photo_action(db, project, jid, pid, spec, trial, user, *, decision=None, clo
 def shown_photo(db, project, request, root, project_id, pid):
     """One photo as the answer to a decision on it. ``db``: the run with the ledger attached."""
     result = photo_view(db, root, project_id, photo(db, pid))
+    checks_now(request, project)
     attach_settlements(db, request, root.name, [result])
     attach_region_answers(db, request, [result])
     attach_second_checks(db, request, root.name, [result])
@@ -2682,6 +2691,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         # A region a person confirms as a defect ends the photo's pass like any other change.
         live_copies.take_back(project, db, root, pid, "region_decision_changed", user)
         result = photo_view(db, root, project_id, photo(db, pid))
+        checks_now(request, project)
         attach_settlements(db, request, jid, [result])
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])

@@ -148,6 +148,7 @@ it('현장 재검을 비운영 검사보다 먼저 열고 시험 건수를 별�
   expect(reviewQueue([trial, old, first, deleted, archived])).toEqual({
     first,
     total: 8,
+    waiting: 0,
     trialCount: 5,
     runs: 3,
   });
@@ -157,15 +158,32 @@ it('현장 재검을 비운영 검사보다 먼저 열고 시험 건수를 별�
   ).toEqual({
     first: required,
     total: 6,
+    waiting: 0,
     trialCount: 5,
     runs: 2,
   });
   expect(reviewQueue([trial, run({ reviewCount: 0 })])).toEqual({
     first: trial,
     total: 5,
+    waiting: 0,
     trialCount: 5,
     runs: 1,
   });
+});
+
+it('재검 수는 두 번째 확인을 기다리는 합격까지 센 전체이고, 첫 판정이 남은 검사를 먼저 엽니다', () => {
+  const waits = run({ id: 'w', createdAt: '2026-12-03', reviewCount: 9, unconfirmedPassCount: 9 });
+  const mixed = run({ id: 'm', createdAt: '2026-12-02', reviewCount: 8, unconfirmedPassCount: 1 });
+  expect(reviewQueue([waits, mixed])).toEqual({
+    first: mixed,
+    total: 17,
+    waiting: 10,
+    trialCount: 0,
+    runs: 2,
+  });
+  // 판정하는 검사자에게는 나눈 수가 오지 않는다: 같은 17장이고 나눈 수는 없다.
+  const told = [waits, mixed].map((r) => ({ ...r, unconfirmedPassCount: undefined }));
+  expect(reviewQueue(told)).toMatchObject({ total: 17, waiting: 0 });
 });
 
 describe('검사 목록의 판정 출처', () => {

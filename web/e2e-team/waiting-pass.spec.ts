@@ -248,7 +248,12 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         return (await send(page, path + '/photos')).value.items[0];
       };
       const agreed = await answer(runs[0]!, '합격으로 확정');
-      expect([agreed.verdict, agreed.decision, agreed.secondCheck]).toEqual(['OK', 'OK', 'agreed']);
+      // 모델의 판정(verdict)은 학습마다 다르다. 사람의 판정과 두 번째 확인의 결과를 본다.
+      expect([agreed.decision, agreed.needsReview, agreed.secondCheck]).toEqual([
+        'OK',
+        false,
+        'agreed',
+      ]);
       const disputed = await answer(runs[1]!, '불합격으로 확정');
       expect([disputed.verdict, disputed.needsReview, disputed.disputedOpinion]).toEqual([
         'REVIEW',
@@ -256,6 +261,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         'NG',
       ]);
       await expect(second.getByText('다른 의견으로 기록했습니다')).toBeVisible();
+      // 화면은 한 가지만 말한다: 확정했다는 말도 되돌리기도 없다.
+      await expect(second.getByText('확정해 서버에 기록했습니다')).toHaveCount(0);
+      await expect(second.getByRole('button', { name: /확정 되돌리기/ })).toHaveCount(0);
     });
   } finally {
     await ctx.close();

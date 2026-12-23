@@ -502,9 +502,10 @@ class CheckedPhoto(Photo):
             drawn = review_claims.second_key("inspection", f"{RUN}-1", event["rev"], review_claims.percent(self.state()))
             key = f"second/{drawn}"
             self.seq += 1
+            # J2 (fx-verdict-6, 118fc10ac): the agreement is stored with the value agreed with, as review_queue does.
             self.results[key] = dict(who=user, action="agree", kind="second", source="inspection", id=key, item=key,
-                                     run=RUN, photoId="1", decision=event["verdict"], firstReviewer=event["actor"],
-                                     at=_at(self.seq))
+                                     run=RUN, photoId="1", decision=event["verdict"], verdict=event["verdict"],
+                                     firstReviewer=event["actor"], at=_at(self.seq))
             return True
         if name == "copy":
             # Another inspection repeats this photo's decision: only a person's pass that counts (``carried.apply``).

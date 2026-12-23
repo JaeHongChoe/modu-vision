@@ -69,8 +69,9 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
         require(row["decision"] == "NG" and not any(row.get(key) for key in ("reviewer", "reviewedAt", "previousDecision")), row)
     elif path == "counts":
         status = api.get(run).json()
-        assert status["secondChecks"]["pending"] == 1
-        require(status["counts"] == {"NG": 1} and "unconfirmedPassCount" not in status, status["counts"])
+        # Adjusted by the worker (ruling of 2026-12-23, 11:36): how many photos wait for a second person is told to an
+        # inspector nowhere.
+        require(status["counts"] == {"NG": 1} and not {"unconfirmedPassCount", "secondChecks"} & set(status), status["counts"])
     elif path == "filter":
         matches = api.get(run + "/photos?current=true&verdict=NG").json()["items"]
         require([r["id"] for r in matches] == [photo] and not matches[0]["reviewer"], matches)

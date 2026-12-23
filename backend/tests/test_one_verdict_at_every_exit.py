@@ -694,19 +694,23 @@ READERS = ("manager", "decides second", "viewer")
 SAID_FIRST = {"reviewer", "reviewedAt", "previousDecision", "humanVerdict", "recordedVerdict"}   # what the first person said
 
 
-def _readers(case):
-    """The project's manager, the inspector who did not decide, and a person who may only look."""
+def _person(case, name, role):
     from fastapi.testclient import TestClient
 
     from backend.tests.test_team_server import ORIGIN, PASSWORD, login
 
     app = case.api.app
-    app.state.accounts.create_user("looker", PASSWORD)
-    user = next(user["id"] for user in app.state.accounts.users() if user["username"] == "looker")
-    case.api.put(case.base + "/access/assignment", json=dict(userId=user, role="viewer")).raise_for_status()
-    looker = TestClient(app, base_url=ORIGIN)
-    looker.headers.update(login(looker, "looker"))
-    return dict(zip(READERS, (case.api, case.other, looker)))
+    app.state.accounts.create_user(name, PASSWORD)
+    user = next(user["id"] for user in app.state.accounts.users() if user["username"] == name)
+    case.api.put(case.base + "/access/assignment", json=dict(userId=user, role=role)).raise_for_status()
+    client = TestClient(app, base_url=ORIGIN)
+    client.headers.update(login(client, name))
+    return client
+
+
+def _readers(case):
+    """The project's manager, the inspector who did not decide, and a person who may only look."""
+    return dict(zip(READERS, (case.api, case.other, _person(case, "looker", "viewer"))))
 
 
 def _photos(api, run, **params):
@@ -838,6 +842,82 @@ def test_that_a_first_opinion_waits_is_told_to_everyone_but_the_person_who_can_g
         told[reader] = {place: answers[0] for place, answers in found.items()}
         assert not (reader == "decides second" and review_claims.CHECK_LABELS["pending"] in json.dumps((rows, records), ensure_ascii=False))
     assert told == {reader: dict.fromkeys(told["manager"], reader != "decides second") for reader in READERS}
+
+
+@pytest.fixture
+def shift(reviewers, monkeypatch):
+    """Seventeen photos of one inspection wait: eight nobody decided, nine the first inspector passed (the check is on)."""
+    case = Case(reviewers, monkeypatch)
+    percent(case.api, case.base, 100)
+    stand_in(monkeypatch, held_pass)
+    first = _person(case, "firsthand", "inspector")
+    case.run = upload(case.api, case.base, [f"part-{index}.png" for index in range(17)])
+    summary = terminal(case.api, case.run)
+    for pid in range(9, 18):
+        stand.decide(first, case.run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
+    return case, {"manager": case.api, "first inspector": first, "second inspector": case.other,
+                  "viewer": _person(case, "looker", "viewer")}
+
+
+def test_every_page_says_one_re_check_number_and_the_parts_only_to_who_does_not_decide(shift):
+    """The number under 재검 is the photos whose current verdict is a re-check, whoever asks and wherever. How many of
+    them only wait for a second person is told to managers and viewers, and to an inspector nowhere."""
+    case, people = shift
+    project, homes = case.base.rsplit("/", 1)[1], {}
+    for name, api in people.items():
+        run = api.get(case.run).raise_for_status().json()
+        listed, = api.get(case.base + "/inspections").raise_for_status().json()["items"]   # what the overview adds up
+        homes[name], = [item for item in api.get("/api/v2/home?limit=100").raise_for_status().json()["items"]
+                        if item["projectId"] == project]
+        home = homes[name]
+        found = len(api.get(case.base + "/decision-search", params=dict(verdict=REVIEW, limit=200)).raise_for_status().json()["items"])
+        assert (run["reviewCount"], run["counts"], listed["reviewCount"], found) == (17, dict(REVIEW=17), 17, 17), name
+        assert (home["awaitingReviewCount"], home["reviewCount"], home["reviewRun"]["reviewCount"],
+                home["latestRun"]["reviewCount"]) == (17, 17, 17, 17), name
+        for summary in (run, listed):
+            parts = (summary.get("unconfirmedPassCount"), (summary.get("secondChecks") or {}).get("pending"))
+            assert parts == ((None, None) if "inspector" in name else (9, 9)), (name, parts)
+    for home in homes.values():
+        home.pop("access")   # what this person may do
+    assert homes["manager"] == homes["viewer"]
+
+
+def _today(api, base):
+    """The person's own list: how many photos of each kind they can decide."""
+    answer = api.get(base + "/review?summary=true&includeOtherProjects=true").raise_for_status().json()
+    return {item["kind"]: item["group"]["total"] for item in answer["items"]}, answer["items"]
+
+
+def test_today_holds_what_the_person_can_decide(shift):
+    case, people = shift
+    assert _today(people["manager"], case.base)[0] == dict(inspection=8, second=9)
+    assert _today(people["first inspector"], case.base)[0] == dict(inspection=8)   # not their own waiting passes
+    counts, items = _today(people["second inspector"], case.base)
+    assert counts == dict(inspection=17)   # one list; which of them a colleague passed is not told
+    said = json.dumps(items, ensure_ascii=False)
+    assert "firsthand" not in said and "second" not in said and all(not item.get("decision") and not item.get("at") for item in items)
+
+
+def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinion(shift):
+    case, people = shift
+    second, act = people["second inspector"], case.base + "/review/actions"
+    item = f"inspection/{run_id(case.run)}-9"
+    taken = second.post(act, json=dict(item=item, action="claim")).raise_for_status().json()
+    assert (taken["item"], taken["claimedBy"]) == (item, "member")
+    assert second.get(case.run).raise_for_status().json()["reviewClaims"] == {"9": "mine"}
+    theirs = people["manager"].post(act, json=dict(item=f"second/inspection/{run_id(case.run)}-9/1", action="claim"))
+    assert (theirs.status_code, theirs.json()["code"]) == (409, "claimed")
+    second.post(act, json=dict(item=item, action="release")).raise_for_status()
+    people["manager"].post(act, json=dict(item=f"second/inspection/{run_id(case.run)}-9/1", action="claim")).raise_for_status()
+    assert second.post(act, json=dict(item=item, action="claim")).status_code == 409
+    assert second.get(case.run).raise_for_status().json()["reviewClaims"] == {"9": "other"}
+    item = f"inspection/{run_id(case.run)}-10"
+    second.post(act, json=dict(item=item, action="claim")).raise_for_status()
+    policy = second.get(case.run).json()["policyRevision"]
+    answer = second.post(case.run + "/photos/10/decision", json=dict(decision="OK", revision=1, policyRevision=policy, visibleMs=700))
+    assert answer.raise_for_status().json()["secondCheck"] == "agreed"
+    assert second.get(case.run).json()["reviewClaims"] == {"9": "other"}
+    assert _today(second, case.base)[0] == dict(inspection=15)   # one agreed, one taken by the manager
 
 
 def test_the_second_opinion_ends_the_hiding(twelve):

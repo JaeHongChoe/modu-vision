@@ -945,7 +945,7 @@ function Todo({
     runs.isSuccess ? runs.data : [],
     removed.isSuccess ? removed.data : [],
   );
-  const { total, trialCount, first, runs: openCount } = reviewQueue(open);
+  const { total, waiting, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
   const linePending = line.enabled && line.query.isPending;
@@ -955,7 +955,9 @@ function Todo({
   const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
-  const otherChecks = field?.secondChecksPending ?? 0;
+  // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
     !linePending &&
     !lineError &&
@@ -1015,6 +1017,7 @@ function Todo({
               {M.todo.reviewRuns(openCount)}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
+            {waiting > 0 && <p className="small">{M.todo.parts(total - waiting, waiting)}</p>}
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
             {!inspect && <p className="small muted">{M.todo.readOnly}</p>}
             {trialCount > 0 && (
@@ -1023,11 +1026,20 @@ function Todo({
               </p>
             )}
           </div>
-          {inspect ? (
+          {inspect && waiting === total ? null : inspect ? (
             <Button
               variant="primary"
               size="big"
-              aria-label={trialOnly ? M.todo.startTrialAria(total) : M.todo.startAria(total)}
+              aria-label={
+                waiting > 0
+                  ? M.todo.startFirstAria(
+                      trialOnly ? M.todo.startTrial : M.todo.start,
+                      total - waiting,
+                    )
+                  : trialOnly
+                    ? M.todo.startTrialAria(total)
+                    : M.todo.startAria(total)
+              }
               onClick={() =>
                 navigate(operatePath(project.id, `inspect/${first.id}`), {
                   state: reviewEntryState,
@@ -1083,7 +1095,7 @@ function Todo({
               </p>
             </div>
             <Button
-              variant={total ? 'default' : 'primary'}
+              variant={total > waiting ? 'default' : 'primary'}
               size="big"
               aria-label={(line.withoutPhoto ? M.todo.lineRecordsStartAria : M.todo.lineStartAria)(
                 line.total,
@@ -1114,12 +1126,12 @@ function Todo({
             <p className="op-big">{M.todo.second(second.total)}</p>
             <p className="small muted">
               {M.todo.secondScope}
-              {total > 0 && second.first.blind && <> {M.todo.secondIncluded}</>}
+              {total > 0 && <> {M.todo.secondIncluded}</>}
             </p>
             {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
           </div>
           <Button
-            variant={total || line.total ? 'default' : 'primary'}
+            variant={total > waiting || line.total ? 'default' : 'primary'}
             size="big"
             aria-label={M.todo.secondStartAria(second.total)}
             disabled={second.open.isPending}

@@ -210,7 +210,12 @@ def test_disagreement_and_settlement(one, monkeypatch):
     # A pass over another person's standing reject is one more disagreement; a manager settles it.
     row, = api.get(run + "/photos").json()["items"]
     assert (trends(api, base)["passed"], trends(api, base)["pending"]) == (0, 1)
-    settle(api, run, summary, "OK", row["decisionRevision"]).raise_for_status()
+    # J5 (fx-verdict-6, 9b39f43d5): with the check on, a settlement is the settling person's one good beside first's.
+    # This server has no sign-in, so its own token would settle, which names nobody and is no good; the manager who
+    # settles is therefore named, as on a team server.
+    with monkeypatch.context() as person:
+        person.setattr(inspection, "actor", lambda request: "manager")
+        settle(api, run, summary, "OK", row["decisionRevision"]).raise_for_status()
     counts = trends(api, base)
     assert (counts["passed"], counts["pending"]) == (1, 0)
 

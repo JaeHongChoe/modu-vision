@@ -6,6 +6,15 @@ import { num } from './domain/num';
 import { particle } from './domain/josa';
 import type { KeyRow } from './messages.editor';
 
+/**
+ * 재검은 언제나 현재 판정이 재검인 사진 전체의 수다. 그 가운데 첫 판정만 가리킬 때는 전체에서 떼어 낸 수임을 밝힌다
+ * (나머지는 두 번째 사람의 확인만 남은 합격).
+ */
+export const recheckPart = (first: number, total: number) =>
+  first === total
+    ? `재검 ${num(total)}장`
+    : `재검 ${num(total)}장 가운데 첫 판정이 필요한 ${num(first)}장`;
+
 export const watchHistory = {
   title: '운영 모델 및 검사 기준 변경 기록',
   period: (n: number) => `구간 ${num(n)}`,
@@ -166,13 +175,13 @@ export const stoppedRun = {
   allProcessed:
     '검사를 중지했습니다. 접수한 사진의 처리를 마쳤습니다. 결과는 아래에서 볼 수 있습니다.',
   /** 실시간 검사를 멈출 때 폴더에 들어왔지만 아직 판정하지 않은 파일이 있었다 (판정이 없으므로 통과한 것이 아니다) */
-  queued: (n: number, review: number) =>
+  queued: (n: number, review: number, total = review) =>
     `검사를 중지했습니다. 폴더에 들어왔지만 판정하지 않은 파일 ${num(n)}개는 판정 결과가 없으므로 다시 검사하십시오.` +
     (review > 0
-      ? ` 접수한 사진 중 재검 ${num(review)}장은 아직 확인되지 않았습니다. 아래 '확인 시작'을 눌러 한 장씩 판정을 기록하십시오.`
+      ? ` 접수한 사진 중 ${recheckPart(review, total)}은 아직 확인되지 않았습니다. 아래 '확인 시작'을 눌러 한 장씩 판정을 기록하십시오.`
       : ''),
-  attentionAllProcessed: (n: number) =>
-    `검사를 중지했습니다. 접수한 사진 중 재검 ${num(n)}장을 확인해야 합니다. 아래 '확인 시작'을 눌러 한 장씩 확인하십시오.`,
+  attentionAllProcessed: (n: number, total = n) =>
+    `검사를 중지했습니다. 접수한 사진 중 ${recheckPart(n, total)}을 확인해야 합니다. 아래 '확인 시작'을 눌러 한 장씩 확인하십시오.`,
 } as const;
 
 /** 한 장씩 확인: 키보드만으로 확인하는 데 필요한 안내 */

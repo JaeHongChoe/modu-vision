@@ -13,7 +13,7 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, revie
 from backend.tests.test_team_server import team  # noqa: F401
 
 
-@finding("J1 변경 요청 도중 두 사람 확인을 켜면 첫 판정 응답만 합격입니다")
+# J1 fixed (fx-verdict-6): the mark is removed; the assertion is unchanged.
 def test_switch_before_first_decision(reviewers, monkeypatch):
     api, other, base, _ = reviewers
     run = upload(api, base, ["part.png"])
@@ -40,7 +40,7 @@ def test_switch_before_first_decision(reviewers, monkeypatch):
     check(answer["decision"] == current["decision"], (answer["decision"], current["decision"]))
 
 
-@finding("J2 두 번째 판정이 없는 저장 건을 동의로 셉니다")
+# J2 fixed (fx-verdict-6): the mark is removed; the assertion is unchanged.
 def test_absent_second_verdict(reviewers):
     api, other, base, project = reviewers
     percent(api, base, 100)
@@ -95,7 +95,7 @@ def test_older_receipt_against_new_reject(reviewers):
     check(row["verdict"] != "합격", (row["verdict"], len(row["overrideHistory"])))
 
 
-@finding("J5 두 사람 확인 중 불합격 작성자가 혼자 합격으로 정리합니다")
+# J5 fixed (fx-verdict-6): the mark is removed; the assertion is unchanged.
 def test_one_good_in_settlement(reviewers):
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
     from backend.tests.test_verdict_settlement_2026_12_20 import settle
