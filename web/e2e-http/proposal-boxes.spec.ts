@@ -287,6 +287,29 @@ for (const size of SIZES)
           }).length,
       );
     await expect.poll(inSight).toBeGreaterThan(1);
+    // 그림을 모두 받은 뒤 목록을 끝까지 순식간에 넘겼다 돌아온다. 스쳐 지나간 사진은 나온 사진으로 세지 않는다.
+    const glance = await drawer.locator('.draft-thumb').evaluateAll(async (all) => {
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      const last = all.at(-1)!;
+      let box = last.parentElement!;
+      while (box.scrollHeight <= box.clientHeight || getComputedStyle(box).overflowY === 'visible')
+        box = box.parentElement!;
+      for (const e of all) {
+        const img = e.querySelector('img')!;
+        img.loading = 'eager';
+        await img.decode();
+      }
+      await new Promise((r) => setTimeout(r, 500));
+      box.scrollTop = box.scrollHeight;
+      await frame();
+      await frame();
+      const r = last.getBoundingClientRect();
+      const shown = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) >= r.height / 2;
+      box.scrollTop = 0;
+      await frame();
+      return shown;
+    });
+    expect(glance).toBe(true);
     await page.waitForTimeout(500);
     const hidden = 12 - (await inSight());
     expect(hidden).toBeGreaterThan(0);
@@ -310,7 +333,7 @@ for (const size of SIZES)
       await expect
         .poll(() => card.locator('img').evaluate((e) => (e as HTMLImageElement).complete))
         .toBe(true);
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(500);
     }
     await accept.click();
     await expect(ask).toContainText('선택한 사진은 모두 이 목록에서 화면에 나왔습니다.');

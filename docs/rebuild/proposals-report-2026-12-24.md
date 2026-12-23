@@ -1,6 +1,6 @@
 # Report: proposed boxes (branch `fx-proposals-1`, 2026-12-24)
 
-**Head of the code: `e139a3158`.** Base: `d07536ddf`. This report is the only commit after it.
+**Head of the code: `44202c3aa` (second round, section 9).** Base: `d07536ddf`. Sections 1 to 8 describe the first round, whose code head was `e139a3158`; line numbers in them are of that head. Where the second round changed something, the sentence says so.
 
 The work covers what a person meets when a machine has already drawn boxes on a photo in `사진과 이름표`. There are two kinds of such boxes. One kind comes from a trained model (`사전 박스`). The other comes from similar places in the photos or from photos that were already confirmed (`초안`). No server file was changed.
 
@@ -28,7 +28,7 @@ One more case was closed. If another person deletes a photo's last box after the
 
 ### S294: the place of the buttons
 
-- The panel now has one row for each proposed box, with its own `채택` and `제외`. A decided row stays, says `채택함`, `고쳐서 채택함` or `제외함`, and its buttons are off.
+- The panel now has one row for each proposed box, with its own `채택` and `제외` (since the second round these decide only in the marked row, section 9). A decided row stays, says `채택함`, `고쳐서 채택함` or `제외함`, and its buttons are off.
 - The room for the sentence and the confirm button under the list has a fixed height. Notices that disappear after a decision (overlap warnings, the sentence about the two kinds) keep their room while the photo is open.
 - With more than four boxes the list scrolls inside its own frame, and the marked row is always brought into sight.
 - On each photo the panel starts at its top.
@@ -133,7 +133,7 @@ New files: `web/src/messages.proposals.ts`, `web/src/styles/proposals.css`, `pro
 The proposed join is small:
 
 1. `useProposalReview` takes one more option, for example `beforeNoDefect?: () => boolean`.
-2. `confirm()` asks it when the photo has no box on the screen, and returns `Promise.resolve(false)` when the answer is no.
+2. `confirm()` asks it when the photo has no box on the screen, and stores nothing when the answer is no (since the second round the place is `store()`, line 256, and the return value for nothing is `null`; section 9.6).
 3. `DetectionEditor.tsx` hands over `beforeNoDefect: () => reduced.pass()`.
 
 With this join Shift+N asks in two places, which does no harm. On the first press `markNoDefect` gets a no and stops. On the second press `pass()` answers yes both times. The notice of that branch is shown on the photo while it has no box, so the panel needs no text of its own.
@@ -172,11 +172,9 @@ No longer shown on any screen: `web/src/messages.site.ts` 76, 91, 94, 98, 110, 1
 
 ## 6. Left for later
 
-- `선택한 초안 채택` in the drawer `초안 한꺼번에 확인` is still a highlighted button, and everything is selected when the drawer opens. The task named `모두 채택` only.
 - The list of saved boxes, lower in the same column, grows by one row when a box is accepted, so what stands below that list moves. It belongs to `DetectionEditor.tsx`.
-- After a decision on a row other than the marked one, the mark stays where it was. After a decision on the marked one it returns to the first undecided row.
-- When a photo whose boxes are all refused is opened again at 1366x768, the panel starts at its top as decided. With four boxes or more the confirm button is then partly below the window; the key C works.
 - S301.
+- More points from the second round are at the end of section 9.
 
 ## 7. What was run
 
@@ -214,3 +212,122 @@ I looked at pictures of the running page, taken on the development server in a b
 Two things I noticed and changed after the first look: the confirm button was below the window at 1366x768 with four boxes, and the three buttons under the list took two lines. The table describes the page after both changes. The pictures of refused boxes and of one accepted box at 1366x768 were looked at again on the last head; the others are from `33fa46a94` or `f0312a56c`, before the 8 pixels were added.
 
 The development server's copy of this branch was removed at the end, and no process that I started is left.
+
+## 9. Second round
+
+The examiner sent the branch back for two points and a look. The coordinator decided them and added S311 and the first sentence of S312.
+
+### 9.1 A key stores nothing the page does not say
+
+The editing panel on the right can be folded by hand, and it folds by itself when the window is narrow or the assistant is open. The keys stayed on, so R for every box and then C stored the photo as `불량 없음` while no button, sentence or answer was on the page. A new case shows this on the code of the first round.
+
+What happens now while the panel is not on the page:
+
+| The photo | C does | The page says |
+| --- | --- | --- |
+| no saved box, every `사전 박스` refused | stores nothing | "불량 없음으로 저장하지 않았습니다. 이 사진의 사전 박스를 모두 제외했습니다. 불량이 없으면 편집 칸을 펼쳐 확인하거나 Shift+N을 누르십시오." |
+| no saved box for another reason (the model found nothing, or the last box was deleted) | stores nothing | the same, with "이 사진에는 저장된 박스가 없습니다." in the middle |
+| no saved box, already confirmed | stores nothing again | "불량 없음으로 확인했습니다." |
+| saved boxes | stores as before | "확인을 완료했습니다. 저장된 박스는 2개입니다." |
+
+- Shift+N is unchanged: it stores, and the editor says `불량 없음` itself.
+- The panel reports to the hook that it is drawn (`ProposalViews.tsx` 165, `useProposalReview.ts` 111–118). The rule is in `useProposalReview.ts` 150–178, the key in 263–268.
+- No way to open the panel is handed to the hook, so the notice has no button for it. The arrow to unfold the panel is at the top right.
+- `confirm()` and `confirmByKey()` now return what was stored: `null` for nothing, `{ boxes: 0 }` for `불량 없음`, `{ boxes: n }` for n boxes. The number is the server's answer.
+
+**A, E and R with the panel folded** act on the box that is marked on the photo, as before. Without the list the person sees this:
+
+- After A, the dashed box becomes a solid one that carries only the name of its kind.
+- After R, the box disappears.
+- After both, the next open box is framed and carries its number, for example `사전 박스 2 · 우선`.
+- After E, the box can be moved and Enter accepts it, but the explanation of the keys is in the folded panel.
+- How many boxes are still open can only be counted on the photo. When none is left, no dashed box is on the photo.
+
+Test: `편집 칸을 접으면 C는 불량 없음을 저장하지 않고 이유를 말하며, 박스가 있으면 저장하고 박스 수를 말한다`, at both sizes, with every result read from the server.
+
+### 9.2 Only the marked box is decided
+
+`채택` or `제외` in a row that is not marked now only marks that row. The box gets its frame and number on the photo, and with `선택한 사전 박스만 표시` on it is the one that is drawn. Nothing is stored. The button stays in its place, so a second press decides. The buttons of rows that are not marked are a little lighter and explain this in their tooltip (`ProposalViews.tsx` 242–252).
+
+After a decision the mark goes to the next open row below the decided one. If there is none below, it goes to the first open row (`useProposalReview.ts` 101–109).
+
+Test: `고르지 않은 줄의 제외는 그 사전 박스를 고르기만 하고, 한 번 더 눌러야 저장한다`, at both sizes. It also fails on the code of the first round.
+
+### 9.3 S311: the drawer `초안 한꺼번에 확인`
+
+- The button is no longer highlighted and says what one press stores: `선택한 초안 채택 (초안 47개 · 사진 12장)`.
+- Above ten photos it asks first: "사진 12장의 초안 47개를 채택하시겠습니까? 이 가운데 사진 8장은 이 목록에서 아직 화면에 나오지 않았습니다. …" The first choice is `목록으로 돌아가기`.
+- A photo counts as shown when its picture has loaded and at least half of it stayed inside the window for 0.3 seconds (`LabelDrafts.tsx` 1075–1094). The first version counted any moment. The hosted run found the fault: while the drawer opens, the row of buttons is one line high for about 20 milliseconds, so the third row of photos is more than half visible and then moves down. Two photos that no one could have seen were counted as shown.
+- The answer is "초안 47개를 채택하고 0개를 제외했습니다. 사진 12장에 저장했습니다.", in the drawer and as a notice. If nothing was stored it says "저장한 것이 없습니다." and why.
+- While the question is open, the keys of the editor behind it do nothing. Before this change, A would have accepted a `초안` behind such a question (`LabelDrafts.tsx` 82).
+- The selection at the start is unchanged.
+
+Tests: `초안 한꺼번에 확인: 열 장이 넘으면 화면에 나오지 않은 사진 수를 말하고 먼저 묻는다` (both sizes; it counts the pictures in the window itself and compares, and it first runs through the whole list and back in a moment, which must not count; with the first version of the drawer it fails at both sizes) and `초안 한꺼번에 확인: 열 장까지는 묻지 않고 저장한다` (eleven photos ask, ten do not).
+
+### 9.4 S312, first sentence
+
+When a photo without an open row is opened, the panel shows the confirm button, or the answer if it was confirmed already (`ProposalViews.tsx` 115–132). Photos with open rows still start at the top. The case with four refused boxes now leaves the photo, returns and looks for the button.
+
+### 9.5 Changed expectations
+
+| File, line | Old | New |
+| --- | --- | --- |
+| `web/e2e/prelabel.spec.ts` 256 | no button `/사진 확인 완료/` | no button `/확인 완료/` (stricter) |
+| `web/e2e/prelabel.spec.ts` 133–134 | – | added: the marked row visibly says `우선 · 93%` |
+| `web/e2e-http/proposal-boxes.spec.ts` | the cases of the changed list, of the numbers and of the deleted box ran at one size | they run at both sizes, and their titles begin with the size |
+| `web/e2e/label-drafts.spec.ts` 263–266 (outside my list, allowed by the coordinator) | the press on `선택한 초안 채택` stored at once | the case selects eleven photos, so it now meets the question of S311. Added after the press: the question names `사진 11장의 초안` and the number, the list still holds its eleven photos, then the press on the accept button of the question. No existing expectation of the case is changed or removed. |
+
+The check of the eleven photos in that case shows that the question stands over an unchanged list. The proof that nothing is stored before the answer is in `web/e2e-http/proposal-boxes.spec.ts`, which reads the boxes from the server.
+
+### 9.6 At the merge
+
+Line numbers of `DetectionEditor.tsx` are those of `fx-labeledit-1` at `2f2893789`.
+
+1. **C confirms and opens the next photo.** The editor's C skips photos with `사전 박스` today (`confirmBoxes`, line 590, and the key, line 656), and the hook of this branch handles C itself (`useProposalReview.ts` 320). At the join:
+   - The editor handles C for both. On a photo with `사전 박스` it calls **`review.confirmByKey()`**, not `review.confirm()`. Only `confirmByKey` knows whether the panel is folded. With `confirm()` the fault of 9.1 would come back.
+   - If the result is `null`, the editor stays on the photo. Otherwise it goes on, and its line names `boxes` for the photo it left.
+   - Line 320 of the hook goes, otherwise one press confirms twice. The notice in line 266 goes too, because the editor's line replaces it.
+   - The button of the panel (`ProposalViews.tsx`, `onClick={() => void review.confirm()}`) does the same through a function the editor hands over.
+2. **The second press of S245.** As in section 5: `beforeNoDefect: () => reduced.pass()`. The place is `store()` in `useProposalReview.ts` 256, which the button, C and Shift+N all pass through.
+3. **No confirmation while a box is being drawn.** `settle` (line 201) refuses while a placed box is not stored, but not while one is being drawn. It should ask `unfinished()` (line 583), which covers both and says why. `unfinished` is declared after `settle`; that works, because `settle` runs only after a press.
+4. **Specs.** The new cases press C and expect to stay on the photo. They change with point 1.
+5. **`web/e2e/label-drafts.spec.ts`.** This branch adds four lines after line 262. `au-copy-1` has one hunk at line 244 of the same case. Both are needed.
+
+Files changed in this round, all of them already in the table of section 5: `ProposalViews.tsx`, `useProposalReview.ts`, `LabelDrafts.tsx`, `messages.proposals.ts`, `proposals.css`, `drafts.css`, `web/e2e/prelabel.spec.ts`, `web/e2e-http/proposal-boxes.spec.ts`, and `web/e2e/label-drafts.spec.ts`, which is not in that table. The hunks in `LabelDrafts.tsx` are now also at 12, 82, 850–854, 878–902, 935–941, 974–995, 1023, 1057, 1067–1094 and 1117–1130.
+
+`docs/manual/quality.md` 149 describes the drawer and does not know the question above ten photos.
+
+### 9.7 What was run
+
+| What | Where | Code | Result |
+| --- | --- | --- | --- |
+| The new browser spec (22 cases), type check, lint | development server | `0dc6b8e76` | passed |
+| Its 10 cases about `초안`, and `web/e2e/label-drafts.spec.ts` (7 cases), type check, lint of the changed files | development server | `44202c3aa` | passed |
+| The case of the drawer above ten photos, with the drawer of `0dc6b8e76` | development server | older drawer | failed at both sizes, as it should |
+| The two new cases of 9.1 and 9.2, with the source of the first round | development server | older source | 4 failed, as they should |
+| `web/e2e-http`: `proposal-boxes`, `label-drafts`, `prelabel`, `editor-history`, `label-timing` | hosted, run 51426639095 | `0dc6b8e76` | 60 passed, 1 failed: the fault of the drawer described in 9.3 |
+
+### 9.8 What I looked at
+
+Pictures from the new browser spec on the development server, each at 1366x768 and 1920x1080, of the code of `0dc6b8e76`; the pictures of the drawer were taken again on `44202c3aa` and the question at 1920x1080 viewed again. The boxes were again written by the fixture, not by a trained model.
+
+| Picture | What I saw |
+| --- | --- |
+| Panel folded, all refused, C | The notice stands in one line at the lower right, over the edge of the photo. No green mark appears in the photo strip. |
+| Panel folded, two boxes accepted, C | The short notice with the number 2, and the green mark with 2 in the strip. |
+| Panel folded, after the first R | The next box is framed and says `사전 박스 2 · 우선`; the third is dashed. |
+| A row marked by a press on `제외` | Row 2 has the frame and the keys A and R. Only box 2 is drawn on the photo. The count still says four open. |
+| The drawer with twelve photos | `선택한 초안 제외` and `선택한 초안 채택 (초안 47개 · 사진 12장)` stand together at the right. At first the second one had fallen alone to the left edge; that was repaired. |
+| The question of the drawer | Both numbers in the title, 8 photos not shown yet at both sizes. The accept button has red letters, as in every such question of the product. |
+| The answer of the drawer (1920x1080) | The sentence under the buttons, and "확인할 초안이 없습니다." below it. |
+| The message of a changed list | The notice at the bottom. At 1920x1080 the same sentence is also visible below the list; at 1366x768 that place is further down the panel, so there only the notice tells it. |
+| `boxesDiffer` | The notice; the panel already shows `불량 없음으로 확인 완료 C` again. |
+| The weak-model sentence inside `다시 만들기` | It stands between the four settings and the start button. At 1366x768 the open fold fills the window and the start button is cut at the lower edge. |
+| A photo with four refused boxes opened again (1366x768) | The confirm button is in full. While the page reads the boxes again, the line `사전 박스를 불러오는 중…` stands above the list for a moment. |
+
+### 9.9 Left for later
+
+- The notices disappear after 3.2 seconds, the time of every notice without a button. The notice for a folded panel has three short sentences; pressing C again shows it again. With a function that opens the panel it could carry a button and stay for 8 seconds.
+- With the panel folded, nothing says how many boxes are still open, and C does nothing silently while one is open.
+- `선택한 초안 제외` does not ask first, also above ten photos.
+- `초안` in the list of one photo (`별도 초안`) can still be accepted or refused in a row that is not marked. All of them are drawn with their numbers there.
