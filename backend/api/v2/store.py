@@ -60,6 +60,12 @@ def state_file(project: dict) -> Path:
     return v2_dir(project) / "state.json"
 
 
+def run_file(root):
+    """Is the file of this inspection there, as a file? False as well for one in a folder nobody may enter, which is no
+    error here: the follow-up loop finds it (``unstarted.inspections_again``)."""
+    return os.path.isfile(root / "run.sqlite")
+
+
 def is_v2_project(project_dir: Path) -> bool:
     return (Path(project_dir) / "v2" / "state.json").is_file()
 

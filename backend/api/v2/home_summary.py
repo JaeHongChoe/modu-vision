@@ -177,7 +177,7 @@ def summarize(project, actor=None):
     runs, names = [], {}
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
-                or root.is_symlink() or not (root / "run.sqlite").is_file()):
+                or root.is_symlink() or not store.run_file(root)):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
@@ -192,7 +192,7 @@ def summarize(project, actor=None):
         except ApiV2Error:
             raise
         except unstarted.UNREADABLE as exc:
-            if (root / "run.sqlite").is_file():
+            if store.run_file(root):
                 if unstarted.passing(exc):
                     raise
                 unstarted.inspection_unreadable(project, root.name, exc)
@@ -271,18 +271,31 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     actor = getattr(request.state, "team_actor", None)
     items, seen = [], []
     from . import carried
+    from .carried import CHECK_RUNNING
     # A project whose start raised is left out before the page is cut: a page with fewer items than its limit is the last
     # one for whoever reads them all. ``unstarted.listed`` names it.
     started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"]))
-    for project in islice(started, offset, offset + limit):
+    for project in islice(started, offset, None):
+        try:
+            # Counts, passes and the next review are not answered from a project whose inspections are still
+            # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+            if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
+                carried.require_ready(project, named=True)
+            item = summarize(project, actor)
+        except (ApiV2Error, OSError, *unstarted.UNREADABLE) as exc:
+            if getattr(exc, "code", None) == CHECK_RUNNING:
+                raise
+            # Its comparison fails, or one of its files cannot be read. It keeps the page from nobody: it is named, and the
+            # next project takes its place on the page. The loop finds out what it is (``unstarted.look_at_ledger``).
+            unstarted.say(store.v2_dir(project), "The first page goes on without a project", exc)
+            unstarted.leave_out(request, project, unstarted.START)
+            continue
+        unstarted.works(store.v2_dir(project), "The first page goes on without a project")
         seen.append(project)
-        # Counts, passes and the next review are not answered from a project whose inspections are still
-        # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
-        if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
-            carried.require_ready(project, named=True)
-        item = summarize(project, actor)
         if item is not None:
             items.append(item)
+        if len(seen) == limit:
+            break
     from . import training_device
     from .lifecycle import DISK_MESSAGE, capacity
 

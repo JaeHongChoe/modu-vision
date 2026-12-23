@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -106,6 +107,8 @@ _comparing = {}  # the one thread a store is compared on because a request neede
 _without_settings = set()  # stores that were compared while their settings were damaged (``_catalogue``)
 _behind = {}     # stores to compare again, because the ledger does not follow an inspection: {the differences that asked}
 _failed = {}     # stores whose last such comparison failed: (when it may be tried again, the exception)
+_failures = {}   # ... and how many in a row
+FAILURES = 2     # so many, and the project counts as one that did not start (``_compare``)
 # How long the service start waits for one project's check. An ordinary start needs a few hundredths of a
 # second per project. The first start after an upgrade or a restore reads every inspection again, which
 # takes seconds per 100,000 inspected photos: the service then starts and the project answers "not ready".
@@ -586,7 +589,7 @@ def _catalogue(project):
     may wait for a repair of the file. It is made again when they are read (``settings_back``). A file that is only being
     written by somebody else is an error: the comparison is tried again."""
     directory = store.v2_dir(project)
-    if (directory / "catalog.sqlite").is_file():
+    if os.path.lexists(directory / "catalog.sqlite"):
         try:
             return store.metadata(project)[0]
         except (sqlite3.DatabaseError, ValueError, TypeError) as exc:
@@ -616,6 +619,8 @@ def begin_again(project):
     with _guard:
         _without_settings.discard(key)
         _built.discard(key)
+        _failed.pop(key, None)
+        _failures.pop(key, None)
 
 
 def _deleted(project):
@@ -1166,7 +1171,7 @@ def _original(project, carried_decision, deleted):
     if not isinstance(run, str) or not re.fullmatch("[a-f0-9]{32}", run) or run in deleted or not reviewer or not at:
         return None
     root = inspection.home(project) / run
-    if root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
+    if root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
         return None
     try:
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
@@ -1399,7 +1404,7 @@ def _source_facts(project, row, fingerprint):
     from . import inspection
 
     root = inspection.home(project) / row["run"]
-    if root.is_symlink() or not (root / "run.sqlite").is_file():
+    if root.is_symlink() or not store.run_file(root):
         return None
     with inspection.connection(root) as db:
         photo = db.execute("select decision,reviewer,reviewedAt from photos where id=?",
@@ -1534,6 +1539,8 @@ def follows(project, run, ledger, *, waits=()):
     looks like a difference. So a difference is looked at again after each of ``waits``. A file that is locked is being
     written by this very server, and its writer will say what stands then. ``ledger``: a connection with the ledger
     attached; when it is the one that writes the inspection, the mark from before its transaction counts as well."""
+    from . import unstarted
+
     path = store.v2_dir(project) / "inspections" / run / "run.sqlite"
     main = next((row[2] for row in ledger.execute("pragma database_list") if row[1] == "main"), "")
     own = bool(main) and Path(main).resolve() == path.resolve()
@@ -1555,8 +1562,12 @@ def follows(project, run, ledger, *, waits=()):
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc) or "busy" in str(exc):
                 return None
+            unstarted.inspection_unreadable(project, run, exc)
             return record_recovery.UNAVAILABLE
-        except (sqlite3.Error, OSError):
+        except sqlite3.Error as exc:
+            unstarted.inspection_unreadable(project, run, exc)
+            return record_recovery.UNAVAILABLE
+        except OSError:
             return record_recovery.UNAVAILABLE
         noted = ledger.execute("select mark from mes.carry_runs where run=?", (run,)).fetchone()
         noted = noted[0] if noted else None
@@ -1590,7 +1601,7 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
 
     root = inspection.home(project) / run
     state = store.metadata(project)[0]
-    gone = (run in inspection.deleted_run_ids(state) or root.is_symlink() or not (root / "run.sqlite").is_file())
+    gone = (run in inspection.deleted_run_ids(state) or root.is_symlink() or not store.run_file(root))
     if not gone:
         inspection_counts.ensure(root)
     token = decision_records.check_before_save.set(None)  # these records are not the caller's own
@@ -1944,6 +1955,10 @@ def compare(project):
 
 
 def _compare(project, key):
+    """A comparison that fails twice in a row, for another reason than a file somebody uses just now, is not made by asking
+    again: the project counts as one that did not start (``unstarted.failed``), and the loop starts it as such."""
+    from . import unstarted
+
     failed = None
     try:
         ensure(project, announce=True)
@@ -1957,6 +1972,11 @@ def _compare(project, key):
             _failed.pop(key, None)
             if failed:
                 _failed[key] = failed
+            again = _failures.pop(key, 0) + 1 if failed and not unstarted.passing(failed[1]) else 0
+            if again:
+                _failures[key] = again
+        if again >= FAILURES:
+            unstarted.failed(project["project_dir"], project, failed[1])
 
 
 def require_ready(project, *, named=False):
@@ -2328,20 +2348,25 @@ def start_check(project, *, stop=None, wait=None):
     """At service start: ``ensure`` on a thread of its own. Returns None when it ended within ``wait``
     seconds (``START_WAIT_SECONDS``), which is every ordinary start, and otherwise the thread that is still
     reading. The service then starts without waiting for it, and the project answers ``require_ready``
-    until the thread ends."""
+    until the thread ends. What the comparison raised is raised here, and kept in ``failure`` of the thread: a project
+    whose records cannot be compared did not start."""
     def run():
         try:
             ensure(project, stop=stop, announce=True)
         except Stopped:
             pass
-        except Exception:
-            # As before: a check that fails is tried again at the next start, and at the project's next use.
-            logging.getLogger(__name__).exception("Carried decisions could not be checked")
+        except Exception as exc:
+            thread.failure = exc
 
     thread = threading.Thread(target=run, name="CarriedStartCheck", daemon=True)
+    thread.failure = None
     thread.start()
     thread.join(START_WAIT_SECONDS if wait is None else wait)
-    return thread if thread.is_alive() else None
+    if thread.is_alive():
+        return thread
+    if thread.failure is not None:
+        raise thread.failure
+    return None
 
 
 def rebuild(project, *, full=False, progress=None, gaps=()):
@@ -2360,7 +2385,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
     folder = inspection.home(project)
     roots = [root for root in (sorted(folder.iterdir()) if folder.is_dir() and not folder.is_symlink() else ())
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
-                     or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file())]
+                     or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
     with _guard:
         _empty.discard(str(directory))
         if not roots and not (directory / decision_records.FILE).is_file():
@@ -2573,7 +2598,7 @@ def unlinked_rejects(project):
         return None
     return dict(count=len(rows), items=[
         dict(decisionId=identifier, run=run, photoId=pid, name=name, why=why, at=at,
-             openable=(inspection.home(project) / run / "run.sqlite").is_file() if run else identifier in decidable)
+             openable=store.run_file(inspection.home(project) / run) if run else identifier in decidable)
         for identifier, run, pid, name, why, at in rows[:SHOWN]])
 
 
@@ -2621,14 +2646,15 @@ def follow_up(app):
                 if folder.is_symlink() or folder.parent.is_symlink():
                     continue
                 with unstarted.logged(folder, "Decision follow-up failed"):
+                    unstarted.look_at_ledger(folder)
                     if (held := unstarted.held(folder.parent)) and not unstarted.start_again(app, folder.parent):
-                        live_copies.retry_waiting(held)   # its pass files leave the pass folder all the same
+                        # Its pass files leave the pass folder all the same.
+                        (live_copies.out_by_receipts if unstarted.ledger_lost(held) else live_copies.retry_waiting)(held)
                         continue
-                    manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
-                    project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
+                    project = unstarted.project_of(folder.parent)
                     settings_back(project)
                     unstarted.inspections_again(app, project)
-                    if not ready(project) and _behind.get(_key(project)):
+                    if not ready(project) and (_behind.get(_key(project)) or _key(project) in _failed):
                         compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:
                         _flush(project, timeout=RETRY_SECONDS)

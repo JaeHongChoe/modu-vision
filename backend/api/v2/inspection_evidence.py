@@ -171,7 +171,7 @@ def history(root, created, *, trial=False, deleted=()):
     records = {}
     for previous in root.parent.iterdir():
         if (previous == root or previous.name in deleted or previous.is_symlink() or previous.name.startswith(".")
-                or not (previous / "run.sqlite").is_file()):
+                or not store.run_file(previous)):
             continue
         try:
             found = _earlier(previous, created, trial)

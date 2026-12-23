@@ -311,7 +311,7 @@ def caught_by_one_person(case):
         assert not field_evidence.permission(rule, field_evidence.read(db, rule["key"]))["reviewAllNormal"]
         db.execute("delete from mes.outbox")
         db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',json(?)) where id=?",
-                   (json.dumps(dict(config=rule, wouldPass=True, automaticPass=True)), case.record_id))
+                   (json.dumps(dict(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)), case.record_id))
 
 
 def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches(reviewers, line, monkeypatch):  # noqa: F811

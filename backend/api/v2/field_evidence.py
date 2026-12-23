@@ -420,15 +420,13 @@ _odd = set()   # the records whose sample assignment the log named: once each, a
 
 def assigned(item):
     """The sample assignment (``fieldAssignment``) of a record or of a judged photo, empty when there is none. One of
-    another form than any version writes (no object, a key that names no model) says nothing about the photo: it is no
-    evidence, and a pass that carries it is held until a person decides again (``decision_records.legible``)."""
+    another form than any version writes (no object, a key that names no model, a key without its settings or settings
+    without their key) says nothing about the photo: it is no evidence. A pass is asked for more (``complete``)."""
     found = item.get("fieldAssignment")
     if found is None:
         return {}
-    if isinstance(found, dict) and isinstance(found.get("config"), dict | None):
-        key = found.get("key")
-        if key is None or isinstance(key, str) and _names_a_model(key):
-            return found
+    if complete(found) or isinstance(found, dict) and found.get("key") is None and found.get("config") is None:
+        return found
     name = item.get("decisionId") or item.get("id")
     if name not in _odd and len(_odd) < 100:
         _odd.add(name)
@@ -437,16 +435,29 @@ def assigned(item):
     return {}
 
 
-# The same for a query over ``mes.decisions``: an assignment that is there and says nothing.
+def complete(found):
+    """Does an assignment say what every version wrote into one: the key of its sample, which names the model, and the
+    settings it was drawn with? A pass that carries another one is held until a person decides again
+    (``decision_records.legible``)."""
+    return (isinstance(found, dict) and isinstance(found.get("config"), dict) and isinstance(found.get("key"), str)
+            and _names_a_model(found["key"]))
+
+
+# The same for a query over ``mes.decisions``: an assignment that is there and is not ``complete``.
 ODD_ASSIGNMENT = """(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
-    json_type(body,'$.fieldAssignment')!='object'
-    or coalesce(json_type(body,'$.fieldAssignment.config'),'null') not in ('object','null')
-    or case coalesce(json_type(body,'$.fieldAssignment.key'),'null') when 'null' then 0 when 'text' then
+    json_type(body,'$.fieldAssignment')!='object' or json_type(body,'$.fieldAssignment.config') is not 'object'
+    or case when json_type(body,'$.fieldAssignment.key') is 'text' then
         case when json_valid(json_extract(body,'$.fieldAssignment.key'))
              then json_type(json_extract(body,'$.fieldAssignment.key'),'$[0]') is not 'text' else 1 end else 1 end))"""
+_COUNTED = frozenset(("stream", "bundle", "group", "excluded", "wouldPass"))   # what ``summarize`` reads of every one
 
 
 def assignments(db, key):
+    """The records of one sample. One whose assignment lacks what is counted is no evidence, and stops no other."""
+    return (item for item in _assignments(db, key) if _COUNTED <= assigned(item).keys())
+
+
+def _assignments(db, key):
     return (json.loads(row[0]) for row in db.execute("""select json_object(
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),

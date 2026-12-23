@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import carried, decision_records, line_inference, live_copies, store, verdicts
+from backend.api.v2 import carried, decision_records, line_inference, live_copies, notice_follow, store, verdicts
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.inspection_evidence import pixel_identity
 from backend.tests.test_carried_decisions import ledger, photo, run_id
@@ -364,6 +364,7 @@ def test_a_kept_word_that_is_lost_comes_back_at_the_next_start(floor, monkeypatc
     for _ in range(2):
         _restart(floor.project)
         live_copies.settle(floor.project, wait=None, join=True, retry=True, start=True)
+        notice_follow._seen.pop(str(store.v2_dir(floor.project)), None)   # a process that starts has compared nothing yet
         for _ in range(3):
             drain(case)
         assert kept_words(floor.project) == said

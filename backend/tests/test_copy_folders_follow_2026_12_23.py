@@ -1187,7 +1187,8 @@ def test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_no
     assert folders(floor) == [REVIEW] and floor.issues() is None
 
 
-@pytest.mark.parametrize("receipt", ["names the folder", "names no folder", "of a copy for a download"])
+@pytest.mark.parametrize("receipt", ["names the folder", "names no folder", "of a copy for a download",
+                                     "of a copy for a download names no folder"])
 @pytest.mark.parametrize("word", ["OK", "NG"])
 def test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_decides(floor, word, receipt):
     """The record is a pass or a reject by now, and the earlier version did not move the file. Nobody decides anything in a
@@ -1196,9 +1197,10 @@ def test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_d
     with pytest.MonkeyPatch.context() as earlier:
         earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
         floor.say(part, word)
-    if receipt == "names no folder":
+    if receipt.endswith("names no folder"):
         with inspection.connection(inspection.home(floor.project) / part.id) as db:
-            db.execute("update snapshots set copiedLabel=null,copiedName=null")
+            db.execute("update export_copies set label=null" if "download" in receipt else
+                       "update snapshots set copiedLabel=null,copiedName=null")
             db.commit()
     forgotten(floor, "an upgrade")
     a_round_of_the_loop(floor.project)

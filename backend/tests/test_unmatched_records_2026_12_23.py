@@ -23,6 +23,14 @@ ODD = {
     "the last entry is a word": lambda record: record["overrideHistory"].__setitem__(-1, "NG"),
     "an earlier entry is null": lambda record: record["overrideHistory"].__setitem__(-2, None),
     "the history is an object": lambda record: record.update(overrideHistory={}),
+    "the history is empty": lambda record: record.update(overrideHistory=[]),
+    "there is no history": lambda record: record.pop("overrideHistory"),
+    "its number is a text": lambda record: record["overrideHistory"][-1].update(revision=str(record["overrideHistory"][-1]["revision"])),
+    "its number is true": lambda record: record["overrideHistory"][-1].update(revision=True),
+    "its author is a tab": lambda record: record["overrideHistory"][-1].update(actor="\t"),
+    "its time is a number": lambda record: record["overrideHistory"][-1].update(at=7),
+    "the assignment has no key": lambda record: record["fieldAssignment"].pop("key"),
+    "the assignment has no settings": lambda record: record["fieldAssignment"].pop("config"),
 }
 
 
@@ -74,6 +82,34 @@ def says_recheck(plant, run, *, checked):
         assert status["counts"].get("OK", 0) == 0 and status["reviewCount"] == 1, status
     totals = trends(plant.manager, plant.base)
     assert (totals["passed"], totals["pending"]) == (1, 1), totals
+
+
+def test_the_query_and_the_program_ask_the_same_of_a_record():
+    """``ILLEGIBLE`` picks the candidates of every count, ``legible`` answers for one record."""
+    import sqlite3
+
+    good = dict(event="decision", actor="first", at="2026-12-24T00:00:00+00:00", revision=1, decision="OK")
+    sample = dict(key=json.dumps(["model", 1]), config=dict(modelId="model"))
+    histories = [None, [], {}, 3, "text", [None], [7], [good], [7, good], [good, 7], [good, dict(event="undo", actor="first")],
+                 [dict(good, stands=True), dict(event="undo", actor="first")],
+                 [dict(good, stands=True, actor=" "), dict(event="undo", actor="first")],
+                 [dict(good, event="settlement", at=None, revision=None)], [{}],
+                 *([dict(good, **{field: value})] for field in ("actor", "at", "revision") for value in (
+                     None, "", " ", "\t", "\n \u3000", "\u200b", "1", 0, 1, -1, 1.0, 2, True, False, [], ["first"], {})),
+                 *([{key: value for key, value in good.items() if key != field}] for field in good)]
+    samples = [None, sample, {}, [], [1], 7, "text", dict(stream="audit"), dict(sample, key=None), dict(sample, config=None),
+               *(dict(sample, key=key) for key in ("", "[", "[]", "[1]", "{}", '"model"', 7, [], ["model"])),
+               *(dict(sample, config=config) for config in ([], 7, "text", {}))]
+    records = [dict(humanVerdict=human, overrideHistory=history, **more) for human in ("OK", None) for history in histories
+               for more in ({}, dict(sorting=True), dict(decisionSourceRun="r"), dict(carriedDecision=dict(sourceRun="r")))]
+    records += [dict(humanVerdict="OK", overrideHistory=[good], fieldAssignment=assignment) for assignment in samples]
+    records += [dict(humanVerdict="OK"), dict(humanVerdict=None)]
+    with sqlite3.connect(":memory:") as db:
+        differ = [(record, bool(odd)) for record in records if bool(
+            odd := db.execute(f"select {decision_records.ILLEGIBLE} from (select ? as body)", (json.dumps(record),)).fetchone()[0])
+            is decision_records.legible(record)]
+    assert not differ, differ[:5]
+    assert decision_records.legible(dict(humanVerdict="OK", overrideHistory=[good], fieldAssignment=sample))
 
 
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])

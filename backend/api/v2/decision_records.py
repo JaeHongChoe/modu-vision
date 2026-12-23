@@ -902,36 +902,49 @@ def legible(row):
     history = row.get("overrideHistory")
     return (history is None or isinstance(history, list) and all(
         isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
-            row, history) and (row.get("fieldAssignment") is None or bool(field_evidence.assigned(row)))
+            row, history) and (row.get("fieldAssignment") is None or field_evidence.complete(row["fieldAssignment"]))
 
 
 def _good_is_signed(row, history):
-    """A person's good stands on an entry that says who gave it and, for a decision, which one it was and when. (A record
-    without any history, or one that repeats another record, is asked about elsewhere.)"""
-    if (row.get("humanVerdict") != "OK" or row.get("sorting") or not history or row.get("decisionSourceRun")
+    """A person's good stands on an entry that says who gave it and, for a decision, which one it was (a number from 1 on:
+    the second person's answer is kept under it) and when. A record without any entry names nobody. (One that repeats
+    another record is asked about elsewhere.)"""
+    if (row.get("humanVerdict") != "OK" or row.get("sorting") or row.get("decisionSourceRun")
             or row.get("carriedDecision")):
         return True
     said = checked_entry(history)
-    return (isinstance(said.get("actor"), str) and bool(said["actor"].strip())
-            and (said.get("event") != "decision" or bool(said.get("at") and said.get("revision"))))
+    return said is not None and _says(said.get("actor")) and (said.get("event") != "decision" or (
+        _says(said.get("at")) and type(said.get("revision")) is int and said["revision"] > 0))
+
+
+def _says(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+# What ``strip`` takes from a text, for SQLite's ``trim``, which takes only spaces by itself.
+_BLANK = "char(" + ",".join(str(code) for code in range(0x3001) if chr(code).isspace()) + ")"
+
+
+def _is_blank(path):
+    """``_says`` in SQL, the other way round, of a field of the entry ``value``."""
+    return f"(json_type(value,'{path}') is not 'text' or trim(json_extract(value,'{path}'),{_BLANK})='')"
 
 
 # The same for a query over ``mes.decisions``. SQLite 3.45 finds no column of the outer query in the ORDER BY of a
 # subquery ("no such column: body"), so the entry is found by its key.
-ILLEGIBLE = f"""((json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
-    (json_type(body,'$.overrideHistory')!='array' or exists(
-        select 1 from json_each(body,'$.overrideHistory') where type!='object')
-     or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.sorting') is not 1
+ILLEGIBLE = f"""((coalesce(json_type(body,'$.overrideHistory'),'null') not in ('null','array')
+     or json_type(body,'$.overrideHistory')='array' and exists(
+        select 1 from json_each(body,'$.overrideHistory') where type!='object'))
+    or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.sorting') is not 1
         and json_extract(body,'$.decisionSourceRun') is null
-        and json_extract(body,'$.carriedDecision') is null and (
-        select json_type(value,'$.actor') is not 'text' or trim(json_extract(value,'$.actor'))=''
-               or json_extract(value,'$.event')='decision' and (
-                   coalesce(json_extract(value,'$.at'),'')='' or coalesce(json_extract(value,'$.revision'),0)=0)
+        and json_extract(body,'$.carriedDecision') is null and coalesce((
+        select {_is_blank('$.actor')} or json_extract(value,'$.event') is 'decision' and (
+                   {_is_blank('$.at')} or json_type(value,'$.revision') is not 'integer' or json_extract(value,'$.revision')<1)
         from json_each(body,'$.overrideHistory') where type='object' and key=coalesce(
             case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement') then (
                 select max(key) from json_each(body,'$.overrideHistory')
                 where case when type='object' then json_extract(value,'$.stands') end) end,
-            (select max(key) from json_each(body,'$.overrideHistory') where type='object')))))
+            (select max(key) from json_each(body,'$.overrideHistory') where type='object'))),1)
     or {field_evidence.ODD_ASSIGNMENT})"""
 
 
@@ -1870,7 +1883,7 @@ def _published(directory, notice):
     if carried.checking(project) or not lock.acquire(timeout=NOTICE_HOLD_SECONDS):
         return None   # a long change of the project does not keep the notices of the others waiting
     lock.release()
-    if not carried.ready(project):
+    if not lost and not carried.ready(project):
         # The check of the service start failed or was interrupted: it is done before a pass is compared with it.
         try:
             carried.ensure(_manifest(directory))

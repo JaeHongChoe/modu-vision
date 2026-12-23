@@ -160,7 +160,8 @@ def receipt(project, jid, *, archives=None, read_only=False):
     # Missing receipts and project-wide lists still recover staging under the lock.
     if not read_only and not root.exists():
         recover_staging(project)
-    if root.is_symlink() or not (root / "run.sqlite").is_file():
+    if root.is_symlink() or not store.run_file(root):
+        unstarted.require_opening(root)
         raise not_found("검사 작업")
     # A repeated decision in this inspection whose basis has changed is returned before anything reads it.
     if read_only:
@@ -612,6 +613,8 @@ def resume_after(app, waiting):
             if app.state.inspection_shutdown.is_set():
                 return
             try:
+                if check.failure is not None:
+                    raise check.failure
                 resume_inspections(app, project_request(app, project), project)
                 unstarted.started(project)
             except Exception as exc:
@@ -633,7 +636,7 @@ def resume_inspections(app, request, project):
             "SELECT id,state FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],)))
     deleted = deleted_run_ids(unstarted.settings(project))
     for root in home(project).glob("[!.]*"):
-        if root.name in deleted or root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
+        if root.name in deleted or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
             continue
         if root.name not in registered:
             app.state.unlinked_inspections.setdefault(project["project_dir"], set()).add(root.name)
@@ -1788,7 +1791,7 @@ def list_inspections(project_id: str, request: Request,
             if category == "deleted":
                 if "summary" not in info:
                     continue
-            elif root.is_symlink() or not (root / "run.sqlite").is_file():
+            elif root.is_symlink() or not store.run_file(root):
                 continue
             try:
                 # The job only records the first designation. Apply the filter before
@@ -1815,11 +1818,11 @@ def list_inspections(project_id: str, request: Request,
                     launch(request, project, root)
                     summary = status(root, project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
             except ApiV2Error:
-                if (root / "run.sqlite").is_file():
+                if store.run_file(root):
                     raise
                 continue
             except unstarted.UNREADABLE as exc:
-                if (root / "run.sqlite").is_file():
+                if store.run_file(root):
                     if unstarted.passing(exc):
                         raise
                     unstarted.inspection_unreadable(project, jid, exc)   # the others are listed; the operation page names it

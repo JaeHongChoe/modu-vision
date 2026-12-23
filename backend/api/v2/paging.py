@@ -1,4 +1,5 @@
 """Bounded collections under the installation's project root."""
+import sqlite3
 from itertools import islice
 from pathlib import Path
 from typing import Annotated
@@ -19,6 +20,7 @@ def project_page(request, offset, limit):
 def visible_projects(request):
     """Stream one authorized traversal, including for summaries across all pages."""
     from backend.api.routes_project import _load_project_unfenced
+    from . import unstarted
     from .access import visible
     registry = request.app.state.context_registry
     root = Path(request.app.state.project_dir).resolve()
@@ -51,8 +53,8 @@ def visible_projects(request):
                     project = _load_project_unfenced(directory)
                     if visible(project, actor):
                         yield project
-                except ApiV2Error:   # its settings cannot be read (``access.visible``): the first page says so
-                    request.state.left_out = [*getattr(request.state, "left_out", ()), project]
+                except (ApiV2Error, sqlite3.Error):   # its settings cannot be read now (``access.visible``): the first page says so
+                    unstarted.leave_out(request, project)
                 except (ValueError, HTTPException, OSError):
                     continue
             if len(rows) < 64:
