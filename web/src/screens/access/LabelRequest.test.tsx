@@ -40,7 +40,11 @@ function render(node: ReactNode, options: { actions?: string[]; items?: LabelReq
     task: 'goodbad',
     access: { role: 'labeller', actions: options.actions ?? ['read', 'label', 'review'] },
   } as unknown as Project);
-  client.setQueryData([...requestsKey('p'), 'all'], { items: options.items ?? [], total: 0 });
+  client.setQueryData([...requestsKey('p'), 'all'], {
+    items: options.items ?? [],
+    unreadable: [],
+    total: 0,
+  });
   return renderToStaticMarkup(
     <ApiProvider api={createFakeApi() as Api}>
       <QueryClientProvider client={client}>{node}</QueryClientProvider>

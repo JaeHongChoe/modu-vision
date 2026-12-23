@@ -40,6 +40,7 @@ function render(list: boolean) {
     total: 501,
     totals: { open: 501, confirmed: 0, kept: 0, withdrawn: 0, outdated: 0 },
     items: Array.from({ length: REQUEST_PAGE }, (_, index) => pending(index)),
+    unreadable: [],
   };
   cache.setQueryData(keys.project('p'), { id: 'p', task: 'goodbad' });
   cache.setQueryData([...requestsKey('p'), 'all'], page);
