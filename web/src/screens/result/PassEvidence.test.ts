@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fieldCounts, passEvidenceFromOperating } from '../../api/passEvidence';
 import { holdAction } from '../../domain/nextStep';
-import { evidenceSummary, ReentryDetails, refusalReason, totalNeed } from './PassEvidence';
+import { evidenceSummary, ReentryDetails, totalNeed } from './PassEvidence';
 
 it('앞선 검사에서 두 사람 확인이 남은 경우 첫 판정을 고치는 경로와 구분합니다', () => {
   const field = {
@@ -29,20 +29,10 @@ it('앞선 검사에서 두 사람 확인이 남은 경우 첫 판정을 고치�
   );
 });
 
-it('자동 합격 예외를 허용하지 않는 이유와 해결 경로를 설정에도 표시한다', () => {
-  expect(refusalReason('normal_label_changed')).toContain('양품 이름표를 확인');
-  expect(refusalReason('no_training_pass_cutoff')).toContain('불량 사진을 더 넣고 다시 학습');
-  expect(refusalReason('overdue_audit')).toContain('대기 중인 표본을 확인');
-  expect(refusalReason('insufficient_localization')).toContain('이름표를 고치고 다시 학습');
-  for (const reason of ['unfamiliar', 'constructor'])
-    expect(refusalReason(reason)).toContain('결과 확인에서 보류 사유');
-});
-
 it('영역을 바꾸고 허용 사유가 남아 있어도 실제 중지 사유와 해제 조건을 먼저 표시한다', () => {
   const base = {
     modelId: 'current',
     threshold: 0.99,
-    override: null,
     missRateTarget: 0.05,
     defects: 0,
     misses: 0,
@@ -54,11 +44,9 @@ it('영역을 바꾸고 허용 사유가 남아 있어도 실제 중지 사유�
     closedAgainReason: 'confirmed_pass_miss',
     passCriterion: { rule: 'manager_exception' as const, reason: '예외 사유' },
   };
-  const summary = (reason: string) => evidenceSummary({ ...base, reason }, (x) => x);
+  const summary = (reason: string) => evidenceSummary({ ...base, reason });
   const field = fieldCounts({ caught: 0, missed: 0, deletedReview: true });
-  expect(evidenceSummary({ ...base, field, reason: 'overdue_audit' }, (x) => x)).toContain(
-    '삭제한 검사',
-  );
+  expect(evidenceSummary({ ...base, field, reason: 'overdue_audit' })).toContain('삭제한 검사');
   expect(fieldCounts({ caught: 0, missed: 0, deletedReview: 'false' })).not.toHaveProperty(
     'deletedReview',
   );
@@ -68,7 +56,6 @@ it('영역을 바꾸고 허용 사유가 남아 있어도 실제 중지 사유�
   expect(summary('unmeasured_pass_miss')).not.toContain('지정하십시오');
   for (const reason of ['confirmed_pass_miss', 'unmeasured_pass_miss', 'overdue_audit']) {
     expect(summary(reason)).not.toMatch(/예외 사유|담당자 서면 예외 허용/);
-    expect(refusalReason(reason)).not.toContain('결과 확인에서 보류 사유');
   }
 });
 
@@ -97,8 +84,8 @@ it('다른 중지 사유가 있거나 놓친 불량이 있으면 새 불량 수�
   };
   const active = render(reentry);
   expect(active).toContain('양품 0개 · 불량 1개 (1개 막음 · 0개 놓침)');
-  expect(active).toContain('놓침 상한 97%');
-  expect(active).toContain('불량 96개가 더 필요합니다');
+  expect(active).toContain('놓칠 수 있는 비율 97% 이하 (95% 신뢰');
+  expect(active).toContain('불량 부품 96개가 더 필요합니다');
   expect(active).toContain('양품도 확인하십시오');
   const rule =
     '같은 부품으로 묶인 사진에 불량이 한 장이라도 있으면 그 부품은 양품으로 세지 않습니다.';

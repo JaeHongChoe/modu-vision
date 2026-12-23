@@ -58,7 +58,7 @@ import { ApplyBar } from './ApplyBar';
 import { DecisionStrip, partBound, denseMissedFigure, missedFigure } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
-import { evidenceState } from '../../domain/passEvidence';
+import { folderPassHeld } from '../../domain/passEvidence';
 
 const PHOTO_PAGE = 24;
 
@@ -84,7 +84,7 @@ export function SegmentationReview({
     [dataset.data, facts.perClass, facts.manifestDigest],
   );
   const pass = evidence ?? project.passEvidence ?? null;
-  const held = !!pass && evidenceState(pass) === 'held';
+  const held = folderPassHeld(pass);
   const { reading } = segmentationReading(facts, pass?.reason);
   const forbidden = inspectionBlock(reading) !== null || pretrainedForbids(reading);
   const maskClasses = (p: SegmentationPhoto): string[] =>

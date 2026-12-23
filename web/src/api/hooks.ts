@@ -12,7 +12,6 @@ import {
 } from '@tanstack/react-query';
 import type { DuplicateChoice } from '../domain/dataset';
 import { trainingInProgress } from '../domain/tasks';
-import type { OverrideInput } from './anomaly';
 import type { DesignationInput } from './designation';
 import { common, detection, segmentation } from '../messages';
 import { useApi } from './context';
@@ -99,18 +98,17 @@ export function useAnomalyGroup(projectId: string) {
   });
 }
 
-type AnomalyChange =
-  | { threshold: number | null; expectedRevision?: string }
-  | { modelId: string; override: OverrideInput };
+interface AnomalyChange {
+  threshold: number | null;
+  expectedRevision?: string;
+}
 
 export function useAnomalyChange(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (change: AnomalyChange) => {
-      if ('override' in change && api.setAnomalyOverride)
-        return api.setAnomalyOverride(projectId, change.modelId, change.override);
-      if ('threshold' in change && api.setAnomalyThreshold)
+      if (api.setAnomalyThreshold)
         return api.setAnomalyThreshold(projectId, change.threshold, change.expectedRevision);
       throw new ApiError('not-available', common.soon);
     },
@@ -1263,6 +1261,23 @@ export function useCandidateEstimates(projectId: string, candidates: AdvancedOpt
     })),
   });
   return indices.map((i) => estimates[i]!);
+}
+
+/**
+ * 자동 학습의 첫 후보와 같은 조건(사진 수·속도·장치)으로 이 서버에서 끝난 기록.
+ * 읽지 못하면 말하지 않는다: 예상 시간이 없어도 학습은 시작할 수 있어야 한다.
+ */
+export function useFirstCandidateEstimate(projectId: string, enabled: boolean) {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ['candidateEstimate', projectId, null] as const,
+    queryFn: () => api.estimateCandidate(projectId, null),
+    enabled,
+    retry: false,
+    refetchOnMount: 'always',
+  });
+  // 사진 수가 바뀐 뒤 다시 들어오면 새 값을 읽을 때까지 이전 값을 보이지 않는다.
+  return enabled && query.isSuccess && query.fetchStatus === 'idle' ? query.data : undefined;
 }
 
 /** 모델에 이름·메모를 붙인다 */

@@ -22,7 +22,7 @@ export const regionHold = {
   inspection_region_normal_changed:
     '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
   inspection_region_incomplete:
-    '현재 검사 영역에서 시험 사진 전체의 놓침 여부를 확인하지 못해 자동 합격을 보류합니다.',
+    '현재 검사 영역에서 시험 사진 전체의 놓친 불량 여부를 확인하지 못해 자동 합격을 보류합니다.',
   inspection_region_missed:
     '현재 검사 영역에서 불량을 놓쳐 자동 합격을 보류합니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오.',
 } as const;
@@ -249,7 +249,7 @@ export const region = {
   confirmMaskKeep: '돌아가 고치기',
   conflictTitle: '가린 곳과 겹치는 불량 표시가 있습니다',
   conflictBody: (count: number) =>
-    `불량을 표시한 사진 ${n(count)}장이 가린 곳과 겹칩니다. 그곳을 재검으로 바꾸거나 표시를 고치십시오. 가린 곳의 불량으로 학습하면 모델이 회색을 불량으로 배웁니다.`,
+    `불량을 표시한 사진 ${n(count)}장이 가린 곳과 겹칩니다. 그곳을 재검으로 바꾸거나 표시를 고치십시오. 가린 곳의 표시로 학습하면 모델이 회색을 불량으로 판정할 수 있습니다.`,
   conflictMore: (more: number) => `외 ${n(more)}장`,
   polygonOpen: '그리던 다각형을 닫거나 취소한 뒤 저장하십시오.',
   tooMany: '검사 영역과 제외 영역은 각각 16곳까지 그릴 수 있습니다.',

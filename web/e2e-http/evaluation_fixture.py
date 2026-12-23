@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import routes, store
+from backend.api.v2 import routes, store, task_availability
 from backend.main import create_app
 
 MODEL = "job_browser_saved_evaluation"
@@ -65,6 +65,8 @@ def evaluation(method, cohort, model=MODEL):
 
 
 def seed(project_dir, method, second=False):
+    # The saved evaluation replaces training, so the optional anomaly engine is not needed to make the project.
+    task_availability.anomaly_installed = lambda: True
     app = create_app(project_dir=project_dir)
     task = "classification" if method in ("binary", "classes") else method
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})

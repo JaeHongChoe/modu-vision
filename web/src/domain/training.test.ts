@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { hasTrainedModel, inspectionTask, supportsCalibration, trainingTask } from './tasks';
-import type { CandidateValidation } from '../api/training';
+import type { CandidateValidation, SearchJob } from '../api/training';
 import {
   bestMarks,
   nextSearchChoice,
+  repeatedSearchSeconds,
   sameSearchChoice,
   searchScores,
   searchProgress,
@@ -677,4 +678,46 @@ it('짧은 학습은 분으로 올리지 않고 후보별 초를 더한 뒤 표�
   expect(training.budgetTotal(20.6)).toContain('약 21초');
   expect(totalSeconds([1, 0])).toBeNull();
   expect(totalSeconds([1, NaN])).toBeNull();
+});
+
+describe('자동 학습의 예상 시간', () => {
+  const candidate = (jobId: string, elapsedSeconds: number | null, state = 'done') =>
+    ({
+      jobId,
+      state,
+      options: {},
+      progress: { elapsedSeconds },
+    }) as unknown as SearchJob['candidates'][number];
+  const search = {
+    automatic: true,
+    state: 'done' as SearchJob['state'],
+    maxRuns: 2,
+    candidates: [candidate('a', 34.8), candidate('b', 754.4)],
+  };
+  const same = { estimatedSeconds: 34.8, basis: { samples: [{ jobId: 'a', seconds: 34.8 }] } };
+
+  it('같은 조건으로 끝난 지난 자동 학습의 모든 후보를 더한다', () => {
+    expect(repeatedSearchSeconds(search, same, 2)).toBeCloseTo(789.2);
+  });
+
+  it('조건이 다르거나 첫 후보의 기록만 있으면 말하지 않는다', () => {
+    const none = { estimatedSeconds: null, basis: null };
+    // 사진 수가 달라졌다, 아직 읽지 못했다, 다른 프로젝트의 기록이다
+    expect(repeatedSearchSeconds(search, none, 2)).toBeNull();
+    expect(repeatedSearchSeconds(search, undefined, 2)).toBeNull();
+    const other = { estimatedSeconds: 34.8, basis: { samples: [{ jobId: null, seconds: 34.8 }] } };
+    expect(repeatedSearchSeconds(search, other, 2)).toBeNull();
+    expect(repeatedSearchSeconds(undefined, same, 2)).toBeNull();
+    // 후보 수가 다르거나 직접 고른 후보 시험이다
+    expect(repeatedSearchSeconds(search, same, 4)).toBeNull();
+    expect(repeatedSearchSeconds({ ...search, automatic: false }, same, 2)).toBeNull();
+  });
+
+  it('끝까지 학습하지 못한 후보가 있으면 짧은 합계를 보이지 않는다', () => {
+    for (const second of [candidate('b', 3, 'failed'), candidate('b', null)])
+      expect(
+        repeatedSearchSeconds({ ...search, candidates: [candidate('a', 34.8), second] }, same, 2),
+      ).toBeNull();
+    expect(repeatedSearchSeconds({ ...search, state: 'stopped' }, same, 2)).toBeNull();
+  });
 });

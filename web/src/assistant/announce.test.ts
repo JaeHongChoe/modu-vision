@@ -228,7 +228,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
       { type: 'question', text: '양품 이름표는 무엇입니까?', requestId: 'q' },
     ]);
     expect(announcements(b.next, t3).messages).toEqual([
-      '도우미가 묻습니다. 양품 이름표는 무엇입니까?',
+      '도우미의 질문. 양품 이름표는 무엇입니까?',
     ]);
     const t4 = foldEvents(t3, [
       {

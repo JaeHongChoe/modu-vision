@@ -133,7 +133,7 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
   await page.getByLabel('사유').first().fill('첫 묶음 270장을 모두 확인했습니다.');
   await page.getByRole('button', { name: '맞춘 기준 적용' }).click();
   await expect(page.getByText('맞춘 기준을 적용했습니다.')).toBeVisible();
-  await expect(page.getByText('지금 기준이 확인한 사진에 맞습니다.')).toBeVisible();
+  await expect(page.getByText('현재 기준이 확인한 사진에 맞습니다.')).toBeVisible();
   const history = page
     .getByRole('region', { name: '기준 맞춤 이력' })
     .or(page.locator('section', { has: page.getByRole('heading', { name: '기준 맞춤 이력' }) }));
@@ -438,7 +438,7 @@ test('양품만 확인했으면 놓칠 불량은 미측정이고 불합격 후�
     const row = compare.getByRole('row', { name: label });
     await expect(row.getByText('미측정', { exact: true })).toHaveCount(2);
   }
-  await expect(page.getByText('지금 기준이 확인한 사진에 맞습니다.')).toHaveCount(0);
+  await expect(page.getByText('현재 기준이 확인한 사진에 맞습니다.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '맞춘 기준 적용' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '폴더 검사 열기' })).toBeVisible();
 });
@@ -491,6 +491,7 @@ test('정확히 100%는 별도 합격 칸을 열고 확대 중에도 기준을 �
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${project}/result`);
   const preview = page.getByTestId('threshold-preview');
+  await page.getByTestId('threshold-fold').locator('summary').click();
   const slider = preview.getByRole('slider', { name: '판정 기준' });
   await expect(preview.getByTestId('tp-value')).toHaveText('100%');
   expect
@@ -661,7 +662,11 @@ test('삭제한 검사의 근거가 남으면 확인할 수 없는 사진 대신
   const evidence = page.locator('#pass-evidence');
   await expect(evidence).toContainText('관리자와 삭제 전 백업');
   await evidence.getByRole('button', { name: /근거 보기/ }).click();
-  await expect(evidence.getByTestId('routing-forecast')).toContainText('삭제한 검사로 집계 보류');
+  const counted = evidence.locator('[data-condition="field_defects"]');
+  await expect(counted).toContainText('집계 보류');
+  await expect(counted).toContainText('삭제한 검사에 확인하지 않은 사진이 있어');
+  // 셀 수 없는 수를 0개로 적지 않는다.
+  await expect(counted.getByText('0개', { exact: true })).toHaveCount(0);
   await expect(evidence.getByRole('link', { name: '앞선 검사 확인' })).toHaveCount(0);
   await expect(evidence).not.toContainText('앞선 합격 후보의 재검을 끝내십시오');
 });

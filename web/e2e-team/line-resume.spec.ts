@@ -347,7 +347,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     const overview = '/p/' + project.id + '/operate';
     const todo = page.getByRole('region', { name: '지금 할 일' });
     await page.goto(overview);
-    await expect(todo).toContainText('라인 재검 ' + lineRechecks.length + '건');
+    await expect(todo).toContainText('라인 재검 · 확인 대기 ' + lineRechecks.length + '건');
     await expect(todo).toContainText('전체 기간');
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
     await todo.getByRole('link', { name: '결정 기록 보기' }).click();
@@ -366,7 +366,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
     await page.unroute(trendsRoute);
     await todo.getByRole('button', { name: '다시 시도' }).click();
-    await expect(todo).toContainText('라인 재검 ' + lineRechecks.length + '건');
+    await expect(todo).toContainText('라인 재검 · 확인 대기 ' + lineRechecks.length + '건');
     // 입력이 실제로 중지된 뒤 정상 모델로 복구한다. 브라우저에는 재개 응답만 전달되지 않는다.
     await designate(sorting);
     expect(await infer(1206)).toMatchObject({ modelId: sorting, reasons: ['line_model_mode'] });

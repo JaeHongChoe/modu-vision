@@ -468,9 +468,9 @@ export function CriterionEditor({
           }}
           title={M[plan.confirmation]}
           word={word}
-          typeLabel={cannotSave ? M.pausedConfirmation : E.release.typeLabel(word)}
-          mismatch={E.release.mismatch}
-          keepLabel={E.release.keep}
+          typeLabel={cannotSave ? M.pausedConfirmation : E.typed.typeLabel(word)}
+          mismatch={E.typed.mismatch}
+          keepLabel={E.typed.keep}
           confirmLabel={M.confirm}
           busy={cannotSave}
           error={recheckModel ? M.modelInDialog : cannotSave ? M.changedInDialog : null}

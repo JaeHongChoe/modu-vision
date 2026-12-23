@@ -743,14 +743,14 @@ it('접수 번호가 없거나 다른 검사만 조회했다면 새 검사의 �
     'done',
   );
   expect(other).toContain('검사별');
-  expect(other).not.toContain('조회할 때는 재검 대기가 없었습니다.');
+  expect(other).not.toContain('조회할 때는 확인 대기가 없었습니다.');
   const saved = render([...start, call('get_project'), ok('get_project', {}), unsafeReply], 'done');
   expect(saved).not.toContain('tl-reply">추가 확인');
   const checked = render(
     [...start, call('inspection_status'), ok('inspection_status', snapshotResult), unsafeReply],
     'done',
   );
-  expect(checked).toContain('조회할 때는 재검 대기가 없었습니다.');
+  expect(checked).toContain('조회할 때는 확인 대기가 없었습니다.');
   expect(checked).not.toContain('tl-card final warn');
 });
 
@@ -760,9 +760,9 @@ it('조회 당시 재검이 없었던 검사도 나중에 바뀔 수 있음을 �
     'done',
   );
   expect(view).toContain('조회 당시');
-  expect(view).toContain('재검으로 남은 사진이 없습니다.');
-  expect(view).toContain('조회 당시 재검으로 남은 사진이 없습니다.');
-  expect(view).toContain('조회할 때는 재검 대기가 없었습니다.');
+  expect(view).toContain('확인 대기인 사진이 없습니다.');
+  expect(view).toContain('조회 당시 확인 대기인 사진이 없습니다.');
+  expect(view).toContain('조회할 때는 확인 대기가 없었습니다.');
   expect(view).toContain('검사 기록에서 최신');
   expect(view).toContain('검사 기록을 우선');
   expect(view).toContain('<blockquote>추가 확인은 필요하지 않습니다.</blockquote>');
@@ -792,7 +792,7 @@ it.each([
     const [step, answer] = view.split('tl-card final warn');
     for (const card of [step, answer]) {
       expect(card).toContain(label + ' 2개');
-      expect(card).toContain('재검 대기 2장');
+      expect(card).toContain('확인 대기 2장');
     }
     expect(step).toContain('4장 중 4장 처리');
     expect(step).toContain('접수한 사진 4장 중 4장 처리');
@@ -865,7 +865,7 @@ it('접수 전 파일만 있는 실시간 검사를 빈 검사나 처리 완료�
   expect(view).not.toMatch(/접수한 사진이 없습니다|대상 사진이 없습니다/);
   expect(view).toContain('판정하지 않은 파일 2개');
   expect(view).toContain('다시 검사하십시오.');
-  expect(view).not.toMatch(/0장 중 0장|재검 대기 0장|처리 완료|100%/);
+  expect(view).not.toMatch(/0장 중 0장|확인 대기 0장|처리 완료|100%/);
 });
 
 it.each(['completed', 'aborted', 'failed', 'needs_review'])(
@@ -885,7 +885,7 @@ it.each(['completed', 'aborted', 'failed', 'needs_review'])(
     );
     const answer = view.split('tl-card final warn')[1];
     expect(answer).toContain('처리하지 못한 사진 1장');
-    expect(answer).toContain('재검 대기 1장');
+    expect(answer).toContain('확인 대기 1장');
     expect(answer).toContain('검사 기록');
     expect(answer).not.toContain('tl-reply">추가 확인');
   },
@@ -946,9 +946,9 @@ it.each([
     expect(view).toContain(status + ' · 2장 중 2장 처리');
     expect(view).toContain('검사 번호 333333');
     expect(view).toContain('href="/p/demo/operate/inspect/' + id + '"');
-    expect(view).toContain('class="as-warn">재검 대기 2장');
+    expect(view).toContain('class="as-warn">확인 대기 2장');
     expect(view).not.toContain('재검 2장');
-    expect(view).toContain('조회할 때 재검 대기 2장이 있었습니다.');
+    expect(view).toContain('조회할 때 확인 대기 2장이 있었습니다.');
     expect(view).toContain('검사 기록을 우선');
     expect(view).toContain('<blockquote>추가 확인은 필요하지 않습니다.</blockquote>');
     expect(view).not.toContain('tl-reply">추가 확인');
@@ -990,10 +990,10 @@ it('조회한 뒤 다른 작업을 마치면 이전 재검 수량이 마지막 �
     'done',
   );
   expect(view).toContain('tl-reply">판정을 기록했습니다.');
-  expect(view).not.toContain('조회할 때 재검 대기 2장이 있었습니다.');
+  expect(view).not.toContain('조회할 때 확인 대기 2장이 있었습니다.');
 });
 
-it('사진 처리가 끝나도 재검 대기나 확인할 수 없는 수량이 있으면 검사 보기를 남기고 완료 표시를 하지 않는다', () => {
+it('사진 처리가 끝나도 확인 대기나 확인할 수 없는 수량이 있으면 검사 보기를 남기고 완료 표시를 하지 않는다', () => {
   const id = '3'.repeat(32);
   const result = {
     id,
@@ -1020,9 +1020,9 @@ it('사진 처리가 끝나도 재검 대기나 확인할 수 없는 수량이 �
   for (const live of [true, false]) {
     const html = view({}, live);
     expect(html).toContain('tl-mark attention');
-    expect(html).toContain('tl-status attention">재검 대기');
+    expect(html).toContain('tl-status attention">확인 대기');
     expect(html).toContain('사진 처리 완료 · 2장 중 2장 처리');
-    expect(html).toContain('class="as-warn">재검 대기 2장');
+    expect(html).toContain('class="as-warn">확인 대기 2장');
     expect(html).toContain('href="/p/demo/operate/inspect/' + id + '"');
     expect(html).toContain('tl-card final warn');
     expect(html).toContain('모델 응답 원문');
@@ -1034,7 +1034,7 @@ it('사진 처리가 끝나도 재검 대기나 확인할 수 없는 수량이 �
     expect(incomplete).not.toMatch(/완료|role="progressbar"|조회됨/);
     const done = view({ counts: { NG: 2 }, reviewCount: 0 }, live);
     expect(done).toContain('tl-mark done');
-    expect(done).toContain('재검으로 남은 사진이 없습니다.');
+    expect(done).toContain('확인 대기인 사진이 없습니다.');
     expect(done).not.toContain('tl-card final warn');
   }
 });
@@ -1559,14 +1559,14 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
     ...undo,
     review: { ...storedPhoto, reviewAfterUndo: true, waitsForSecond: true },
   });
-  expect(waiting).toContain('되돌리기 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(waiting).toContain('되돌리기 · 불합격 → 재검(두 번째 확인 대기)');
   expect(waiting).toContain('다른 사람이 동의할 때까지 이 사진은 재검입니다.');
   expect(waiting).not.toContain('합격으로 돌아갑니다');
   const drawn = roleChange('review_inspection', {
     ...proposal,
     review: { ...storedPhoto, waitsForSecond: true },
   });
-  expect(drawn).toContain('합격 판정 기록 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(drawn).toContain('합격 판정 기록 · 불합격 → 재검(두 번째 확인 대기)');
   expect(drawn).toContain('사진 전체를 확인한 뒤 합격');
   expect(drawn).not.toContain('불합격 → 합격');
   const opposed = roleChange('review_inspection', {
@@ -1751,14 +1751,14 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
     ...target,
     review: { ...review, initial: 'OK', waitsForSecond: true },
   });
-  expect(undoneWaiting).toContain('되돌리기 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(undoneWaiting).toContain('되돌리기 · 불합격 → 재검(두 번째 확인 대기)');
   expect(undoneWaiting).not.toContain('되돌리면 이 사진은 합격으로 돌아갑니다.');
   const madeWaiting = roleChange('confirm_line', {
     ...target,
     verdict: 'OK',
     review: { ...review, waitsForSecond: true },
   });
-  expect(madeWaiting).toContain('합격 판정 기록 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(madeWaiting).toContain('합격 판정 기록 · 불합격 → 재검(두 번째 확인 대기)');
   expect(madeWaiting).not.toContain('불합격 → 합격');
   const same = roleChange('confirm_line', {
     ...target,
@@ -1771,7 +1771,10 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
     '최초 판정인 불합격 상태가 유지됩니다.',
   );
   expect(roleChange('confirm_line', { ...target, review: { ...review, initial: 'OK' } })).toContain(
-    '되돌리면 이 사진은 합격으로 돌아갑니다.',
+    '되돌리기로 합격이 다시 적용되지는 않습니다.',
+  );
+  expect(roleChange('confirm_line', { ...target, review: { ...review, initial: 'OK' } })).toContain(
+    '되돌리기 · 불합격 → 재검',
   );
   const next = roleChange('confirm_line', {
     ...target,
@@ -1982,7 +1985,7 @@ it('복사·보관·삭제할 검사 수량과 영향을 확인하며 대상이�
   ]) {
     expect(html).toContain('검사 번호 aaaaaa');
     expect(html).toContain('전체 17장 중 12장 처리 · 미처리 5장');
-    expect(html).toContain('재검 대기 2장');
+    expect(html).toContain('확인 대기 2장');
     expect(html).toContain('판정 이력 · 사진 6건 · 영역 9건');
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   }

@@ -167,7 +167,7 @@ export const photoWork = {
   anomalyImport: {
     recognized: (good: number, defect: number, other: number) =>
       [
-        `폴더 이름으로 양품 ${n(good)}장, 불량 ${n(defect)}장을 알아보았습니다. 가져오면 그대로 나누어 들어갑니다.`,
+        `폴더 이름으로 양품 ${n(good)}장, 불량 ${n(defect)}장을 구분했습니다. 가져오면 그대로 나누어 들어갑니다.`,
         other > 0 ? `다른 폴더나 폴더 밖의 사진 ${n(other)}장은 이름표 없이 들어옵니다.` : '',
       ]
         .filter(Boolean)

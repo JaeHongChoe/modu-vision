@@ -316,7 +316,7 @@ def test_sorting_inspection_reports_count_categories_without_inventing_defect_ve
     book.transition(run_id, ref.revision, "complete")
     html, _, sheets = files(api, api.post(prefix + f"/inspections/{run_id}/reports"))
     for document in (html, sheets):
-        for word in ("재검 대기", "자동 분류 1장 · 사람 확정 1장", "자동 판정 재검 3장 / 처리 4장",
+        for word in ("확인 대기", "자동 분류 1장 · 사람 확정 1장", "처음 재검 3장 / 판정한 사진 4장",
                      "75.0%", "분류 · REVIEW", "분류 · NG", "불합격 마감", "확신도 60% 미만이면 재검"):
             assert word in document
         for word in ("양품/불량 분류", "합격 후보 재검", "놓친 불량 정정", "과검출 정정", "자동 합격 상태"):

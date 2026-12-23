@@ -108,7 +108,8 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   const { previous, initial, imageAvailable, recordedAt } = review;
   const machine = initial === 'REVIEW' ? '재검' : asVerdict(initial);
   const current = previous === null ? machine : asVerdict(previous);
-  const after = verdict === null ? machine : asVerdict(verdict);
+  // 되돌리기는 합격을 되살리지 않는다 (판정 규칙 C2)
+  const after = verdict === null ? (initial === 'OK' ? '재검' : machine) : asVerdict(verdict);
   const stamp = typeof recordedAt === 'string' ? formatEventTime(recordedAt, true) : null;
   if (
     !runId(id) ||
@@ -273,13 +274,14 @@ export function decisionChange({ tool, target }: ApprovalItem) {
         // 되살아나는 합격은 두 번째 사람이 확인할 때까지 합격이 아니다.
         lines.push('사람의 판정 되돌리기 · ' + human + ' → ' + D.waiting, D.undoWaits);
       } else {
-        const restored = reviewAfterUndo ? '재검토 필요' : machine;
+        const endsPass = !initialClass && initial === 'OK';
+        const restored = reviewAfterUndo || endsPass ? '재검토 필요' : machine;
         lines.push(
           human === restored
             ? D.sameUndo(machine)
             : '사람의 판정 되돌리기 · ' + human + ' → ' + restored,
         );
-        if (!reviewAfterUndo && !initialClass && initial === 'OK') lines.push(D.undoPass);
+        if (!reviewAfterUndo && endsPass) lines.push(D.undoPass);
       }
     } else if (tool === 'review_inspection') {
       if (

@@ -4,7 +4,7 @@ import { partImage, png } from './images';
 import { api, call, trainFast, until, upload } from './site-helpers';
 
 // 진짜 백엔드: 분류 모델이 본 곳을 결과 화면의 크게 보기와 재검 화면에 겹친다. 서버는 켤 때만 계산하고,
-// 표시를 켜고 꺼도 검사의 판정·순서·남은 재검은 그대로다. 지도가 없으면 이유 한 줄만 보인다.
+// 표시를 켜고 꺼도 검사의 판정·순서·확인 대기는 그대로다. 지도가 없으면 이유 한 줄만 보인다.
 
 const NOTE = '이 표시는 모델이 본 곳이며, 불량의 위치가 아닙니다.';
 const relative = (url: string) => url.replace(/^\/api\/v2(?=\/)/, '');

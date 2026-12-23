@@ -29,6 +29,12 @@ export function nextAction(w: DriftWatch): NextAction {
   return 'collect';
 }
 
+/** 모델 점수의 중앙값이 움직인 쪽. 한쪽이라도 모르면 null (서버의 direction은 중앙값이 같아도 값이 있다) */
+function medianShift(m: WatchMeasure): 'up' | 'down' | 'same' | null {
+  if (m.recent == null || m.reference == null) return null;
+  return m.recent === m.reference ? 'same' : m.recent > m.reference ? 'up' : 'down';
+}
+
 /** 화면의 한 문장: 무엇이 바뀌었는지 (사진 수 포함). 바뀐 것이 없으면 null */
 export function changeSentence(
   m: WatchMeasure | null,
@@ -36,7 +42,7 @@ export function changeSentence(
 ): string | null {
   if (!m?.level || m.n == null || m.value == null) return null;
   const name = M.measure.names[m.key];
-  if (m.key === 'score') return M.measure.score(m.n, m.direction === 'up');
+  if (m.key === 'score') return M.measure.score(m.n, medianShift(m));
   if (INPUTS.has(m.key))
     return M.measure.input(name, m.n, m.outside ?? 0, m.value, m.direction === 'up', source);
   return M.measure.rate(name, m.n, m.value, m.reference ?? 0);

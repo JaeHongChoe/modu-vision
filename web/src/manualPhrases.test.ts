@@ -46,6 +46,7 @@ const FROM_SERVER: Record<string, string> = {
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
+  '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',

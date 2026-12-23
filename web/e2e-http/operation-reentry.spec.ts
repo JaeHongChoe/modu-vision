@@ -163,7 +163,7 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
   await expect(status).not.toContainText(/불량 부품 \d+개를 더/);
   await expect
     .soft(page.locator('[aria-labelledby="op-todo"]'))
-    .toContainText('재검 ' + run.reviewCount + '장');
+    .toContainText('확인 대기 ' + run.reviewCount + '장');
   setProject((route) => route.abort('connectionreset'));
   await page.clock.fastForward(31_000);
   const retryEvidence = status

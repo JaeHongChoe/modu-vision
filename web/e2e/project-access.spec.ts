@@ -216,7 +216,7 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
   await expect(page.getByRole('heading', { name: '운영 현황', level: 1 })).toBeVisible();
   // 운영 현황의 변화 감지 카드에서 날짜별 판정 변화 화면으로 간다
   await page.getByRole('link', { name: '날짜별 판정 변화' }).click();
-  await expect(page.getByRole('heading', { name: '변화 감지', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '날짜별 판정 변화', level: 1 })).toBeVisible();
   await page.locator('summary', { hasText: '허용 범위' }).click();
   await expect(page.getByText('허용 범위는 프로젝트 담당자가 바꿉니다.')).toBeVisible();
   await expect(page.getByRole('link', { name: '운영 현황' })).toBeVisible();
@@ -248,7 +248,7 @@ test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재�
   await page.keyboard.press('[');
   await expect(heading).toHaveText(first);
   await expect(claim).toBeVisible();
-  await expect(page.locator('.review-remaining')).not.toHaveText('남은 재검 없음');
+  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
   await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeEnabled();
   await confirmKey(page, 'f');
   await expect(page.getByText(/불합격으로 확정해 서버에 기록했습니다/).first()).toBeVisible();

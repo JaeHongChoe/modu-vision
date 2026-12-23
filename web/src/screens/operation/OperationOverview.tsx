@@ -12,6 +12,7 @@ import { region } from '../../messages.region';
 import { markerWait, reviewQueue } from '../../domain/inspection';
 import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
+import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
@@ -40,6 +41,7 @@ import {
   keys,
   useApi,
   useCanAdminister,
+  useCapabilities,
   useDesignations,
   useInspections,
   useModels,
@@ -58,7 +60,9 @@ import { formatDateTime, formatRunName, formatUnix } from '../../domain/format';
 import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
+import { offersFirstInspection } from '../../domain/nextStep';
 import { evidence as E } from '../../messages.evidence';
+import { countScope } from '../../messages.counts';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
@@ -281,6 +285,11 @@ export function OperationOverview({ project }: { project: Project }) {
               </Button>
             )}
             {pretrainedMissing && registrationHelps(cause) && <PretrainedAdminLink button />}
+            <FirstInspection
+              project={project}
+              operate={operate}
+              pretrainingBlocked={pretrainingBlocks(latest)}
+            />
           </WarningBox>
         </div>
       )}
@@ -313,6 +322,28 @@ export function OperationOverview({ project }: { project: Project }) {
         </>
       )}
     </section>
+  );
+}
+
+/** 지정 전에도 할 수 있는 폴더 검사(비운영 검사)로 바로 간다. 검사할 수 없거나 아직 모르면 아무것도 두지 않는다. */
+function FirstInspection({
+  project,
+  operate,
+  pretrainingBlocked,
+}: {
+  project: Project;
+  operate: boolean;
+  pretrainingBlocked: boolean;
+}) {
+  const navigate = useNavigate();
+  const caps = useCapabilities();
+  const gate = useModelGate(project);
+  if (!caps.inspection || !offersFirstInspection(gate, { operate, pretrainingBlocked }))
+    return null;
+  return (
+    <Button size="sm" onClick={() => navigate(operatePath(project.id, 'inspect'))}>
+      {M.todo.startInspection}
+    </Button>
   );
 }
 
@@ -978,7 +1009,7 @@ function Todo({
           <div>
             <p className="op-big">{M.todo.review(total)}</p>
             <p className="small muted">
-              {M.todo.reviewRuns(openCount)}
+              {M.todo.reviewRuns(openCount)} · {countScope.inspections}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
@@ -1164,6 +1195,9 @@ function Todo({
                   <span className="small muted">{M.todo.lineScope}</span>
                 </p>
                 <p className="small muted">{M.todo.lineDetails}</p>
+                {line.total > 0 && line.total !== lineCount && (
+                  <p className="small muted">{countScope.lineAll}</p>
+                )}
                 <p className="small">{M.todo.lineHold}</p>
               </div>
             ) : (
@@ -1259,10 +1293,12 @@ function Status({
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
-  const suggestsPass = state === 'open' || state === 'released' || state === 'unverified';
+  const suggestsPass =
+    state === 'open' || state === 'unconfirmed' || (state === 'goodOnly' && e?.verified === false);
   const openUncertain =
     !!checkCriterion ||
     (suggestsPass && (!inputs.isSuccess || inputs.data.passCriterion?.rule === 'held')) ||
+    state === 'unconfirmed' ||
     (state === 'open' && e && !supportsOpenSummary(e, project.missRateTarget));
   const missed = field && sample ? sample.missed : null;
   const unconfirmedMiss =
@@ -1408,7 +1444,7 @@ function Status({
                         )}
                       </>
                     ) : (
-                      evidenceSummary(e, person)
+                      evidenceSummary(e)
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">

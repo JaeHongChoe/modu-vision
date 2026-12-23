@@ -849,7 +849,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(broken?.reason).toBe('unreadable');
   expect(run.reviewCount).toBeGreaterThanOrEqual(1);
   const counts = page.getByRole('group', { name: '판정별 사진 수' });
-  await expect(counts).toContainText(`재검 대기 ${run.reviewCount}장`);
+  await expect(counts).toContainText(`확인 대기 ${run.reviewCount}장`);
   await expect(counts).toContainText(`${run.counts.OK ?? 0}`);
   // 목록은 재검 → 불합격 → 합격 순서이고 번호는 서버의 사진 번호다
   const first = page.locator('table.run-table tbody tr').first();
@@ -964,13 +964,13 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   ).items.find((r) => r.id === stale.id);
   expect(decided?.decision).toBe('NG');
 
-  // 남은 재검을 키보드로 확정한다: 되돌리기는 서버에 기록하지 않고, 확정은 4초 뒤 기록한다.
+  // 확인 대기를 키보드로 확정한다: 되돌리기는 서버에 기록하지 않고, 확정은 4초 뒤 기록한다.
   const pending = (
     await api<{ items: InspectionRow[] }>(`${runPath}/photos?verdict=REVIEW&limit=100`)
   ).items.filter((r) => r.decision === null);
   if (pending.length > 0) {
     await expect(review1.getByRole('heading')).toBeVisible();
-    // 지금 보이는 사진이 재검 대기가 아니면 다음 대기 사진으로 간다
+    // 지금 보이는 사진이 확인 대기가 아니면 다음 대기 사진으로 간다
     for (let i = 0; i < 80; i++) {
       const txt = (await review1.getByRole('heading').innerText()).match(/No\. (\d+)/)?.[1];
       if (pending.some((r) => String(r.id) === txt)) break;
@@ -978,7 +978,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     }
     const targetId = await selectedId();
     const target = pending.find((row) => row.id === targetId);
-    if (!target) throw new Error(`열린 사진 ${targetId}번이 재검 대기 목록에 없습니다.`);
+    if (!target) throw new Error(`열린 사진 ${targetId}번이 재검 목록에 없습니다.`);
     await expect(
       review1.getByRole('button', { name: '불합격으로 확정', exact: true }),
     ).toBeEnabled();
@@ -992,7 +992,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     // 방금 확정을 되돌린다: 서버에 감사 기록(되돌림)으로 남고 기록 번호가 올라간다
     await page.keyboard.press('z');
     await expect(
-      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 재검 대기이며/).first(),
+      page.getByText(/확정을 되돌렸습니다\. 이 사진은 다시 확인 대기이며/).first(),
     ).toBeVisible();
     await expect
       .poll(async () => {
@@ -1014,7 +1014,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
       { method: 'DELETE' },
     );
     expect(wrongPolicy.status).toBe(409);
-    // 처리하지 못한 사진(열 수 없는 파일)은 합격으로 확정할 수 없다 (서버가 422). 먼저 확정한 불합격을 되돌려 재검 대기로 만든다.
+    // 처리하지 못한 사진(열 수 없는 파일)은 합격으로 확정할 수 없다 (서버가 422). 먼저 확정한 불합격을 되돌려 확인 대기로 만든다.
     const brokenRow = (
       await api<{ items: InspectionRow[] }>(`${runPath}/photos?verdict=REVIEW&limit=100`)
     ).items.find((r) => r.id === broken?.id) as InspectionRow;
@@ -1074,7 +1074,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(decisions.every((r) => r.decision !== null && r.reviewer)).toBe(true);
   await shot(page, 'inspect-4-done');
 
-  // 결과 파일(CSV): 기계 판정과 사람의 확정을 따로 담는다
+  // 결과 파일(CSV): 자동 판정과 사람의 확정을 따로 담는다
   await openFolds(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -1120,7 +1120,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   );
   await expect(copyLine).toContainText(snapshots[0] as string);
   const folders = readdirSync(join(inspectOut(), snapshots[0] as string));
-  // 확정한 판정대로 합격·불합격·재검 폴더로 나뉜다 (남은 재검은 모두 불합격으로 확정했다)
+  // 확정한 판정대로 합격·불합격·재검 폴더로 나뉜다 (확인 대기는 모두 불합격으로 확정했다)
   expect(folders.length).toBeGreaterThan(0);
   expect(folders.every((f) => ['합격', '불합격', '재검'].includes(f))).toBe(true);
   expect(folders).not.toContain('재검');
@@ -1173,7 +1173,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });
   await expect(stoppedRow).toContainText(`처리하지 못한 사진 ${omitted}장`);
   await expect(stoppedRow).toContainText(
-    `남은 재검 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
+    `확인 대기 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
   );
 
   // 모델 패키지: 서버가 만든 zip을 내려받고, 화면의 내용·규격·이용 안내가 zip 안의 파일과 같다

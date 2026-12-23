@@ -127,7 +127,7 @@ class InspectionPhoto(BaseModel):
 class InspectionPage(BaseModel):
     items: list[InspectionPhoto]
     nextCursor: int | None
-    # 두 사람 확인 대기는 앞선 사진이 빠질 수 있어 매 쪽, 판정별 목록은 첫 쪽에만 제공한다.
+    # 두 번째 확인 대기는 앞선 사진이 빠질 수 있어 매 쪽, 판정별 목록은 첫 쪽에만 제공한다.
     total: int | None = None
     pendingBefore: int | None = None
 

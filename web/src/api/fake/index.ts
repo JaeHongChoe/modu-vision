@@ -818,7 +818,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return out;
   };
   /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (프로젝트 id → 계정·시각). 목표를 바꾸면 지운다. */
-  const autoOk = new Map<string, { actor: string; at: number; writtenReason?: string }>();
   /** 양품/불량 분류의 학습한 모델에만 근거가 있다 (실험용 패치 모델은 따로 보류한다). */
   const evidenceOf = (p: Project) =>
     denseScene && (p.id === DENSE_DETECTION_ID || p.id === DENSE_SEGMENTATION_ID)
@@ -839,9 +838,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             )
           : p.task === 'goodbad' && p.status === 'trained' && !training.isPatch(p.id)
             ? fakeEvidence(
-                binaryGate(openExample, rec(p.id).threshold, !openExample && !autoOk.has(p.id)),
+                binaryGate(openExample, rec(p.id).threshold, !openExample),
                 p.missRateTarget ?? 0.05,
-                autoOk.get(p.id) ?? null,
                 training.latest(p.id) ?? null,
                 rec(p.id).threshold,
               )
@@ -856,14 +854,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const field = fieldSummary(inspections.fieldRows(p.id));
     const gate = permission(field, target);
     const st = fieldStateOf(p.id);
-    const override = gate.reason ? (autoOk.get(p.id) ?? null) : null;
-    if (!gate.reviewAllNormal || override) st.everOpen = true;
+    if (!gate.reviewAllNormal) st.everOpen = true;
     const noticeType = typeof st.notice?.type === 'string' ? st.notice.type : null;
     return {
       modelId: training.latest(p.id) ?? null,
       threshold: rec(p.id).threshold,
       reason: gate.reason,
-      override,
       missRateTarget: target,
       defects: gate.independentDefects,
       misses: gate.independentMisses,
@@ -872,7 +868,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       onlyGood: false,
       targetReviewShare: 0.1,
       reviewRanking: rankedCapture(
-        binaryGate(true, rec(p.id).threshold, gate.reviewAllNormal && !override).reviewList,
+        binaryGate(true, rec(p.id).threshold, gate.reviewAllNormal).reviewList,
       ),
       validation: OPEN_GATE.validation ?? null,
       field,
@@ -1221,7 +1217,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return fakeEvaluationCharts(
         r.project.task,
         r.threshold,
-        evidence ? !!evidence.reason && !evidence.override : !openExample,
+        evidence ? !!evidence.reason : !openExample,
         !scene.has('training-cutoff'),
         openExample,
       );
@@ -1229,7 +1225,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async routingForecast(projectId, modelId) {
       const r = rec(projectId);
       const evidence = evidenceOf(r.project);
-      const trial = training.activeOf(projectId) !== modelId;
       const labelled =
         r.project.task === 'goodbad' && r.dataset.kind === 'classification' && r.project.normalLabel
           ? r.dataset.labels.reduce(
@@ -1239,7 +1234,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           : undefined;
       return fakeRoutingForecast(
         modelId,
-        trial && evidence?.override ? { ...evidence, override: null } : evidence,
+        evidence,
         fieldSettingsOf(projectId).fieldAuditPercent,
         projectId === DENSE_DETECTION_ID && modelId === training.latest(projectId)
           ? savedDetection
@@ -2058,6 +2053,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async estimateCandidate(projectId, advanced) {
       void projectId;
       await sleep(120 / opts.speedUp);
+      if (!advanced) return { estimatedSeconds: null, basis: null };
       return training.estimateCandidate(advanced);
     },
     async describeModel(projectId, modelId, description) {
@@ -2070,7 +2066,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const reader = rec(projectId).project.task === 'reading';
       if (reader) await reading.getReader(projectId, modelId);
       const active = training.setActive(projectId, modelId, input, reader);
-      autoOk.delete(projectId);
       if (reader) await reading.setActiveReader(projectId, active);
       return active;
     },
@@ -2446,21 +2441,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       rec(projectId).threshold = threshold ?? 0.6;
     },
 
-    async setAnomalyOverride(projectId, _modelId, input) {
-      const r = rec(projectId);
-      const now = evidenceOf(r.project);
-      // 서버처럼 지금의 보류 이유와 같을 때만 받는다 (그 사이 근거가 바뀌었으면 거절).
-      if (input.enabled && (!now || now.reason !== input.reason))
-        throw new ApiError('limitation_changed', F.evidenceChanged);
-      if (input.enabled)
-        autoOk.set(projectId, {
-          actor: F.me,
-          at: Date.now() / 1000,
-          writtenReason: input.writtenReason,
-        });
-      else autoOk.delete(projectId);
-    },
-
     async setPassTargets(projectId, targets) {
       const r = rec(projectId);
       // 서버처럼 목표 미검률과 확인할 양품 비율은 담당자(또는 관리자)만 바꾼다.
@@ -2470,7 +2450,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (targets.missRateTarget !== undefined) {
         const previous = r.project.missRateTarget ?? 0.05;
         r.project.missRateTarget = targets.missRateTarget;
-        autoOk.delete(projectId);
         // 서버처럼 목표를 강화하면 그 전에 사람 확인 없이 합격한 판정 번호를 담당자에게 남긴다
         if (targets.missRateTarget < previous)
           passesBefore.set(

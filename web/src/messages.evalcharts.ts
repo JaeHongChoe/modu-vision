@@ -73,7 +73,7 @@ export const evalCharts = {
   savedTag: '저장된 판정 기준',
   legend: {
     good: '실제 양품',
-    caught: '실제 불량 (재검·불합격으로 잡음)',
+    caught: '실제 불량 (재검·불합격 처리)',
     missed: '놓친 불량 (합격 처리)',
     saved: '저장된 판정 기준',
   },
@@ -84,7 +84,7 @@ export const evalCharts = {
   binNone: (label: string) => label,
   binLines: {
     good: (n: number) => `실제 양품 ${num(n)}장`,
-    caught: (n: number) => `잡은 불량 ${num(n)}장`,
+    caught: (n: number) => `재검·불합격 처리한 불량 ${num(n)}장`,
     missed: (n: number) => `놓친 불량 ${num(n)}장`,
     empty: '사진 없음',
     open: 'Enter 또는 누르면 사진을 엽니다.',
@@ -136,8 +136,8 @@ export const evalCharts = {
   /* 실제 × 판정 표 */
   matrix: {
     limited:
-      '박스 한도를 넘긴 사진은 재검에 포함합니다. 합격한 불량이 0장이어도 놓침을 모두 확인한 것은 아닙니다.',
-    caption: '실제 상태와 이 기준의 판정 (검증 사진, 자동 합격이 열렸을 때)',
+      '박스 한도를 넘긴 사진은 재검에 포함합니다. 합격한 불량이 0장이어도 놓친 불량이 없다고 확인한 것은 아닙니다.',
+    caption: '실제 상태와 이 기준의 판정 (검증 사진, 자동 합격을 허용한다고 가정)',
     corner: '실제 \\ 판정',
     good: '양품',
     defect: '불량',
@@ -147,6 +147,12 @@ export const evalCharts = {
     cellAria: (truth: string, outcome: string, n: number) =>
       `실제 ${truth}, 판정 ${outcome} ${num(n)}장 사진 보기`,
   },
+
+  /** 접은 카드의 제목. 놓친 불량이 없을 때만 접으며, 어느 사진에서 센 수인지 함께 쓴다. */
+  foldTitle: (cutoff: string, missed: number | null, defects: number) =>
+    `판정 기준 ${cutoff} · 이 기준에서 놓친 불량 ${
+      missed === null ? '미측정' : `${num(missed)}장`
+    } (검증 불량 ${num(defects)}장 중)`,
 
   /* 조절과 저장 */
   control: {

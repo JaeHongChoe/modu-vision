@@ -91,13 +91,13 @@ export const record = {
   missedPrediction: '모델 예측',
   missedVerdict: '기준 판정',
   missedRouting: '당시 설정 반영',
-  colWhen: '때',
+  colWhen: '평가 시각',
   colWho: '평가한 사람',
-  colPhotos: '쓴 시험 사진',
+  colPhotos: '사용한 시험 사진',
   colResult: '결과',
   photos: (used: number, total: number) =>
     `${used.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}장`,
-  excluded: (parts: string) => `뺀 사진: ${parts}`,
+  excluded: (parts: string) => `제외한 사진: ${parts}`,
   exclusionCounts: (reasons: Record<string, string>) => {
     const counts = new Map<string, number>();
     for (const r of Object.values(reasons)) counts.set(r, (counts.get(r) ?? 0) + 1);
@@ -266,5 +266,5 @@ export const allowance = {
     seconds === null
       ? '한 번에 보낼 수 있는 파일 수나 용량을 넘었습니다. 폴더를 나눠 올리십시오.'
       : `이 계정에서 ${window ? window + ' 동안 ' : ''}올린 파일 수나 용량이 한도를 넘었습니다. 약 ${durationText(seconds)} 뒤(${clockAfter(seconds)})부터 다시 올릴 수 있습니다.`,
-  jobs: '이 계정이 동시에 맡길 수 있는 학습·검사 작업 수에 닿았습니다. 진행 중인 작업이 하나 끝나면 바로 다시 시작할 수 있습니다.',
+  jobs: '이 계정이 동시에 맡길 수 있는 학습·검사 작업 수의 한도에 도달했습니다. 진행 중인 작업이 하나 끝난 뒤 다시 시작하십시오.',
 } as const;

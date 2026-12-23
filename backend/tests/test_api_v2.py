@@ -104,7 +104,12 @@ def installed_optional_task_engines(monkeypatch, tmp_path):
 
 
 def create(api, name="분류", task="classification"):
-    response = api.post("/api/v2/projects", json={"name": name, "task": task})
+    # Most tests of photos, evidence and policy need an anomaly project, not its optional training engine.
+    # The refusal without the engine has its own tests (test_v2_data_readiness.py).
+    with pytest.MonkeyPatch.context() as patch:
+        if task == "anomaly":
+            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
+        response = api.post("/api/v2/projects", json={"name": name, "task": task})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 

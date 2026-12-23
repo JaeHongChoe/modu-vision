@@ -92,20 +92,20 @@ test('서버 GPU 화면은 서버가 보고한 장치와 같고, 관리자 설�
   if (usable === 0) {
     // 학습에 쓸 수 있는 GPU가 없으면 적용되지 않는 설정 칸을 내놓지 않는다
     await expect(page.getByText(/GPU 선택과 동시 학습 수 설정은 적용되지 않습니다/)).toBeVisible();
-    await expect(page.getByLabel('동시에 돌 학습 수')).toHaveCount(0);
+    await expect(page.getByLabel('동시 학습 수')).toHaveCount(0);
     await expect(page.getByText('학습에 사용', { exact: true })).toHaveCount(0);
     await expect(page.getByText('학습에 사용 허용', { exact: true })).toHaveCount(0);
     expect(errors).toEqual([]);
     return;
   }
-  // 설정: 동시에 돌 학습 수를 바꾸고 되돌린다
+  // 설정: 동시 학습 수를 바꾸고 되돌린다
   // 칸에는 서버가 준 값(정하지 않았으면 GPU 수)이 들어 있고, 기본값이 쓸 수 있는 GPU 수라고 말한다
-  await expect(page.getByLabel('동시에 돌 학습 수')).toHaveValue(String(maxConcurrentJobs));
+  await expect(page.getByLabel('동시 학습 수')).toHaveValue(String(maxConcurrentJobs));
   if (defaultConcurrency === usable)
     await expect(
       page.getByText(`정하지 않으면 학습에 쓸 수 있는 GPU 수(${usable})가 기본값입니다.`),
     ).toBeVisible();
-  await page.getByLabel('동시에 돌 학습 수').fill('3');
+  await page.getByLabel('동시 학습 수').fill('3');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(
     page.getByText('저장했습니다. 대기 중인 학습을 포함해 다음 GPU 배정부터 적용됩니다.', {
@@ -344,7 +344,9 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   );
   if (remaining.reviewCount > 0)
     await expect(
-      page.getByText(`재검 ${remaining.reviewCount}장은 확정 전이어서 재검 폴더로 복사됩니다.`),
+      page.getByText(
+        `확인 대기 ${remaining.reviewCount}장은 확정 전이어서 재검 폴더로 복사됩니다.`,
+      ),
     ).toBeVisible();
   // 이어받은 판정도 새로 판정해 바꿀 수 있다 (감사 기록이 남는다)
   expect(readdirSync(inputDir())).toHaveLength(6);
@@ -429,7 +431,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(other.locator('.held-list')).toHaveCount(0);
   await expect(other.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
   await other.close();
-  await page.getByRole('link', { name: '변화 감지 보기' }).click();
+  await page.getByRole('link', { name: '날짜별 판정 변화 보기' }).click();
   // 이 프로젝트는 운영 모델을 지정하지 않았으므로 변화 감지는 그 이유와 할 일을 한 번 말한다
   await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
   await fieldCapture(page, 'inspected');
@@ -711,7 +713,7 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
   await page.goto('/');
   const queue = page.getByRole('region', { name: '재검 확인' });
   await expect(queue).toHaveAttribute('aria-busy', 'false');
-  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '다시 확인' });
+  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '재검토 필요' });
   if (!(await row.isVisible()))
     await queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ }).click();
   await expect(row).toContainText('4장');

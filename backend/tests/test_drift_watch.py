@@ -424,7 +424,7 @@ def test_designation_builds_a_reference_and_clears_a_hold(server):  # noqa: F811
     assert watch.HOLD not in state and state[watch.REFERENCE]["modelId"] == second
 
 
-def test_the_hold_survives_restart_backup_and_restore(tmp_path):
+def test_the_hold_survives_restart_backup_and_restore(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from backend.team_restore import backup, restore
     from backend.team_server import make_app
@@ -448,6 +448,7 @@ def test_the_hold_survives_restart_backup_and_restore(tmp_path):
     app = make_app(data, dist, origin)
     app.state.accounts.bootstrap("admin", password)
     app, api = client(data)
+    monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     pid = api.post("/api/v2/projects", json={"name": "보류 유지", "task": "anomaly"}).json()["id"]
     project = _project(SimpleNamespace(state=SimpleNamespace(project_dir=data / "projects")), pid)
     model = Path(project["project_dir"]) / "models" / "active"
@@ -469,3 +470,12 @@ def test_the_hold_survives_restart_backup_and_restore(tmp_path):
     assert shown["state"] == "held" and shown["hold"]["measures"] == ["score"]
     restored_project = _project(SimpleNamespace(state=SimpleNamespace(project_dir=tmp_path / "restored" / "projects")), pid)
     assert evidence.current_controls(_config("active"), store.read_state(restored_project))["driftHeld"]
+
+
+@pytest.mark.parametrize("recent, reference, words", [
+    (.31, .17, "중앙값이 불량 쪽으로 이동"), (.1, .17, "중앙값이 양품 쪽으로 이동"), (.17, .17, "중앙값은 같음")])
+def test_score_alert_names_a_direction_only_when_the_medians_differ(recent, reference, words):
+    measure = dict(key="score", n=200, value=.41, direction="down", recent=recent, reference=reference)
+    assert words in watch._summary(measure, 200)
+    unknown = watch._summary(dict(measure, recent=None), 200)
+    assert "이동" not in unknown and "중앙값" not in unknown

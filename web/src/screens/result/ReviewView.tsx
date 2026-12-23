@@ -141,7 +141,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           ? // 현장 확인의 놓침은 검증 사진의 놓침이 아니다 (현장 근거가 있으면 검증 몫만)
             (evidence.validation?.misses ?? (evidence.field ? undefined : evidence.misses))
           : undefined;
-  const held = folderPassHeld(evidence, project.activeModelId);
+  const held = folderPassHeld(evidence);
   const missedNow =
     R.dense?.next === 'boxLimit'
       ? undefined
@@ -264,6 +264,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       <ThresholdPreviewCard
         project={project}
         testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+        decided={{
+          missed: missedNow,
+          misclassifiedDefects: classErrors,
+          missedLocations: R.evaluationFacts?.missedLocations,
+        }}
       />
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 

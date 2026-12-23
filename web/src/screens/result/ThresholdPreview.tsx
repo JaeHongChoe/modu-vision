@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
@@ -20,6 +20,7 @@ import { HistogramSwatch, ScoreHistogram, ScoreOverview } from '../../components
 import { Segmented } from '../../components/Segmented';
 import { useToast } from '../../components/Toast';
 import {
+  canFoldPreview,
   canReset,
   countOutcomes,
   histogramLanes,
@@ -33,6 +34,7 @@ import {
   sweepIndex,
   BIN_COUNT,
   binOf,
+  type DecidedMisses,
   type Outcome,
 } from '../../domain/thresholdPreview';
 import { focusDomain, FULL_DOMAIN, percentText, tickDecimals } from '../../domain/scoreAxis';
@@ -42,6 +44,7 @@ import { operation } from '../../messages.operation';
 import { thresholdPercent as cutoff } from '../../domain/thresholdText';
 import { evalCharts as M } from '../../messages.evalcharts';
 import { classReview } from '../../messages.routing';
+import { countScope } from '../../messages.counts';
 import type { ValidationFacts } from '../../api/generated';
 
 /** 서버가 준 사진 주소로 크게 보기용 사진을 만든다. 학습 뒤 지워진 사진은 빠진다. */
@@ -90,9 +93,12 @@ export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: 
 export function ThresholdPreviewCard({
   project,
   testFacts,
+  decided,
 }: {
   project: Project;
   testFacts?: ValidationFacts;
+  /** 판단 요약이 보이는 놓친 불량과 오분류 수. 여기에 불량이 남으면 카드를 접지 않는다. */
+  decided: DecidedMisses;
 }) {
   const charts = useEvaluationCharts(project.id, project.activeModelId ?? project.latestModelId);
   if (charts.isPending && charts.fetchStatus === 'idle') return null; // 서버가 제공하지 않는다
@@ -156,7 +162,52 @@ export function ThresholdPreviewCard({
       {preview}
     </details>
   ) : (
-    preview
+    <PreviewFold key={data.modelId} preview={data.preview} decided={decided}>
+      {preview}
+    </PreviewFold>
+  );
+}
+
+/**
+ * 확인할 것이 없는 판정 기준은 제목 한 줄로 접는다. 처음부터 펼쳐야 하는 카드는 접힘 자체를 두지 않는다.
+ * 접힌 채 시작한 뒤 기준을 저장하거나 놓친 불량이 생기면 펼친다 (저장하던 화면을 다시 만들지 않도록 접힘은 남긴다).
+ */
+function PreviewFold({
+  preview: p,
+  decided,
+  children,
+}: {
+  preview: ThresholdPreview;
+  decided: DecidedMisses;
+  children: ReactNode;
+}) {
+  const calm = canFoldPreview(p, decided);
+  const [foldable] = useState(calm);
+  const [wasCalm, setWasCalm] = useState(calm);
+  const [open, setOpen] = useState(false);
+  if (calm !== wasCalm) {
+    setWasCalm(calm);
+    if (!calm) setOpen(true);
+  }
+  if (!foldable) return children;
+  const counts =
+    pointAt(p, p.currentThreshold)?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  return (
+    <details
+      className="adv detail-metrics"
+      data-testid="threshold-fold"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        {M.foldTitle(
+          cutoff(p.currentThreshold),
+          measuredPreview(p, p.currentThreshold, counts).missed,
+          counts.defects,
+        )}
+      </summary>
+      {children}
+    </details>
   );
 }
 
@@ -338,7 +389,11 @@ function PreviewBody({
       label: M.tiles.review,
       n: opened_.review,
       was: base.review,
-      sub: M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
+      sub: countScope.previewReview(
+        opened_.total,
+        p.automaticPassHeld,
+        M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
+      ),
       photos: [...cells.defect.review, ...cells.good.review],
       worseWhenUp: false,
     },
@@ -498,6 +553,7 @@ function PreviewBody({
           >
             {testErrors != null && <>{classReview.count(testErrors)} · </>}
             {M.testImpact(point?.test, now?.test)}
+            {point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
           </p>
         )}
       </div>

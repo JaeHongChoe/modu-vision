@@ -21,6 +21,7 @@ import {
   useStartTraining,
   useStartSearch,
   useTrainingJob,
+  useFirstCandidateEstimate,
   useTrainingPlan,
   type Speed,
   type TrainingRun,
@@ -37,7 +38,7 @@ import { useToast } from '../components/Toast';
 import { WarningBox } from '../components/Warning';
 import { PendingLabelChecks } from './train/PendingLabelChecks';
 import { DesignationBlockerNote, DuplicateConflictNote, LargePhotoNote } from './train/StartChecks';
-import { trainingEstimateSeconds } from '../domain/training';
+import { repeatedSearchSeconds, trainingEstimateSeconds } from '../domain/training';
 import { classificationWarnings } from '../domain/checks';
 import { formatClock } from '../domain/format';
 import {
@@ -128,6 +129,14 @@ function GenericTrainScreen() {
     if (searchJob?.automatic && searchActive) setOwnSearch(searchJob.id);
   }, [searchJob, searchActive]);
   const plan = useTrainingPlan(projectId, speed);
+  const sameCondition = useFirstCandidateEstimate(
+    projectId,
+    speed === '보통' &&
+      caps.trainingEstimate &&
+      plan.data !== undefined &&
+      !plan.data.blockedReason &&
+      !plan.data.conflictingDuplicates?.count,
+  );
   const dataset = useDataset(projectId);
   const imbalanceWarning =
     dataset.data?.kind === 'classification' && !dataset.data.anomaly
@@ -420,6 +429,7 @@ function GenericTrainScreen() {
   const roles = split?.roleCounts;
   const testGood = roles && split ? roles.good - split.train - split.calibrationGood : null;
   const estimatedSeconds = trainingEstimateSeconds(plan.data);
+  const automaticSeconds = repeatedSearchSeconds(searchJob, sameCondition, maxRuns);
   const recap = plan.isError ? (
     <ErrorBlock
       message={storageWarning(plan.error) ?? M.planFailed}
@@ -459,6 +469,13 @@ function GenericTrainScreen() {
             {plan.data.estimateRuns ? (
               <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
             ) : null}
+          </div>
+        )}
+        {automaticSeconds !== null && searchJob && (
+          <div>
+            <b>{M.recapEstimateValue(automaticSeconds)}</b>
+            <span>{M.recapEstimateAll(searchJob.candidates.length)}</span>
+            <span className="small muted">{M.estimateAllBasis}</span>
           </div>
         )}
       </div>

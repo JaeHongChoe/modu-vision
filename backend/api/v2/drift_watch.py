@@ -285,8 +285,11 @@ def _summary(measure, n, source=None):
     n = measure.get("n", n)
     origin = {"training": "학습", "evaluation": "평가"}.get(source, "기준")
     if measure["key"] == "score":
-        side = "불량 쪽" if measure["direction"] == "up" else "양품 쪽"
-        return f"최근 사진 {n:,}장의 {name}가 평가 때와 달라졌습니다(PSI {measure['value']:.2f}, {side}으로 이동)."
+        # The level comes from the distribution (PSI); the medians may be equal or unknown.
+        recent, reference = measure.get("recent"), measure.get("reference")
+        shift = ("" if recent is None or reference is None else ", 중앙값은 같음" if recent == reference
+                 else ", 중앙값이 불량 쪽으로 이동" if recent > reference else ", 중앙값이 양품 쪽으로 이동")
+        return f"최근 사진 {n:,}장의 {name}가 평가 때와 달라졌습니다(PSI {measure['value']:.2f}{shift})."
     if measure["key"] in FEATURES:
         return (f"최근 사진 {n:,}장 중 {measure['outside']:,}장({measure['value']:.0%})의 {name}가 "
                 f"{origin} 사진의 범위를 벗어났습니다.")

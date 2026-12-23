@@ -365,9 +365,15 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
 });
 
 /** 폴더를 올려 가장 빠르게 학습하고 결과 화면까지 간다. */
-async function trainFast(page: Page, folder: string) {
+async function trainFast(page: Page, folder: string, asked = false) {
   await pickFolder(page, folder);
   await expect(page.getByText(/사진 \d+장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  // 양품을 이름으로 알아보지 못하는 양품/불량 분류는 학습 전에 한 번 묻는다
+  if (asked)
+    await page
+      .getByRole('group', { name: /^어느 이름표가 양품입니까/ })
+      .getByRole('button', { name: '종류만 분류' })
+      .click();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
@@ -453,7 +459,7 @@ test('좋음/나쁨 폴더 이름: 학습·판정이 되고, 판정은 합격/�
   page.on('pageerror', (e) => errors.push(e.message));
   const projectId = await startProject(page, 'e2e 좋음나쁨 폴더');
   await expect(page.locator('.eyebrow').first()).toHaveText('양품/불량 분류');
-  await trainFast(page, writeFolder(join(work, 'goodbad'), 8, ['좋음', '나쁨']));
+  await trainFast(page, writeFolder(join(work, 'goodbad'), 8, ['좋음', '나쁨']), true);
   expect((await api<{ variant: string }>(`/projects/${projectId}`)).variant).toBe('goodbad');
   await judgeWithoutVerdict(page, projectId, ['좋음', '나쁨']);
   await shot(page, '4-result-goodbad-names');

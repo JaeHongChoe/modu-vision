@@ -11,7 +11,7 @@ def test_old_field_evidence_cannot_open_a_redesignated_model():
     old = field_evidence.empty() | dict(caught=200, confirmedGood=100)
     gate = field_evidence.permission(config, old)
     assert gate["reason"] == "redesignation_confirmation_required"
-    assert "불량을 놓치지 않으면서 놓침 상한이 목표 이내" in decision_reasons.MESSAGES[gate["reason"]]
+    assert "불량을 놓치지 않으면서 놓칠 수 있는 비율(95% 신뢰)이 목표 이내" in decision_reasons.MESSAGES[gate["reason"]]
     assert gate["independentDefects"] == 200
     assert gate["reviewAllNormal"]
 

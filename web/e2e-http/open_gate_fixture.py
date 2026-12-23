@@ -4,12 +4,13 @@ Arguments: projects folder, project id, operating model id. A manager release ca
 records what opens it: a saved evaluation that compares enough defect photos without a miss, and field confirmations
 (each a separate part: the model held the photo for review and a person rejected it) that bound the miss rate within the
 target. The server's own field assignment writes the records under the model's current inspection policy.
-Prints the number of confirmed catches.
+Prints the number of confirmed catches. ``--catches N --days D`` stops short of the target: N catches, spread evenly over
+the last D days, leave the gate held (used by the progress screen). ``--passing`` gives correctly classified good photos a score above the pass cut-off.
 """
 import json
 import sys
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import designation, field_evidence, inspection, store
@@ -20,7 +21,7 @@ from .evaluation_charts_fixture import project_of
 CATCHES = 97
 
 
-def open_gate(project_dir, project_id, model):
+def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=False):
     project = project_of(project_dir, project_id)
     with store.transaction(project) as state:
         entry = state["jobs"][model]
@@ -34,6 +35,9 @@ def open_gate(project_dir, project_id, model):
             cells = [[0] * len(labels) for _ in labels]
             for i, name in enumerate(labels):
                 cells[i][i] = 10 if name in normal else 40
+            for row in saved.get("predictionRows", []) if passing else ():
+                if row["truth"] == row["prediction"] and row["truth"] in normal:
+                    row["confidence"] = .99
             saved.update(split="val", confusion=dict(labels=labels, cells=cells))
             # The classification read model replays the model's own validation scores, so they say the same.
             scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
@@ -45,12 +49,15 @@ def open_gate(project_dir, project_id, model):
     config = inspection.run_policy(project, model, state)["fieldConfig"]
     assert config, "no field policy"
     with ledger.connection(store.v2_dir(project)) as db:
-        for i in range(CATCHES):
-            at = datetime.now(timezone.utc).isoformat()
+        for i in range(catches):
+            moment = datetime.now(timezone.utc) - timedelta(days=days * (1 - i / catches))
+            at = moment.isoformat()
             digest = f"{9100 + i:064x}"
             run = f"{9100 + i:032x}"
             assignment = field_evidence.assign(db, field_evidence.current_controls(config, state), digest, run,
                                                "run", None, False, False, photo_score=.4)
+            if days:
+                assignment.update(assignedAt=moment.timestamp(), receivedAt=moment.timestamp())
             item = dict(source="run", modelVersion=None, policy=None, policyVersion=None, regions=[],
                         decisionId=run + "-1", time=at, modelId=model, project=project_id, reasons=["evidence"],
                         photoHash=digest, runId=run, rowId=1, name=f"evidence-{i}.png", fieldAssignment=assignment,
@@ -62,9 +69,14 @@ def open_gate(project_dir, project_id, model):
     with ledger.connection(store.v2_dir(project)) as db:
         gate = field_evidence.permission(field_evidence.current_controls(config, state),
                                          field_evidence.read(db, config["key"]))
-    assert gate["verified"] and not gate["reviewAllNormal"], gate
-    return CATCHES
+    opened = catches >= CATCHES
+    assert gate["verified"] is opened and gate["reviewAllNormal"] is not opened, gate
+    return catches
 
 
 if __name__ == "__main__":
-    print(json.dumps(open_gate(*sys.argv[1:4])))
+    passing = "--passing" in sys.argv
+    rest = [a for a in sys.argv[4:] if a != "--passing"]
+    options = dict(zip(rest[::2], rest[1::2]))
+    print(json.dumps(open_gate(*sys.argv[1:4], catches=int(options.get("--catches", CATCHES)),
+                               days=float(options.get("--days", 0)), passing=passing)))

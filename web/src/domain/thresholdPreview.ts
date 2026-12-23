@@ -182,6 +182,32 @@ export function canReset(p: ThresholdPreview, canManage: boolean): boolean {
   return block === null || block === 'same';
 }
 
+/** 판단 요약이 보이는 놓친 불량, 양품으로 오분류한 불량, 위치를 찾지 못한 불량 사진의 수 */
+export interface DecidedMisses {
+  missed?: number | null;
+  misclassifiedDefects?: number | null;
+  missedLocations?: number | null;
+}
+
+/**
+ * 결과 화면에서 판정 기준 카드를 접어도 되는가.
+ * 놓친 불량이 없다고 잰 값이 있고, 기준이 처음 정한 값 그대로일 때만 접는다. 하나라도 어긋나거나 재지 못했으면 펼친다.
+ * decided는 같은 화면의 판단 요약이 쓰는 평가(시험이 있으면 시험, 없으면 검증)의 수다.
+ */
+export function canFoldPreview(p: ThresholdPreview, decided: DecidedMisses): boolean {
+  const now = pointAt(p, p.currentThreshold);
+  const counts = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  const measured = measuredPreview(p, p.currentThreshold, counts);
+  if (measured.missed !== 0 || measured.limited > 0) return false;
+  if (decided.missed !== 0) return false;
+  if ((decided.misclassifiedDefects ?? 0) > 0 || (decided.missedLocations ?? 0) > 0) return false;
+  if ((now?.test?.missed ?? 0) > 0) return false;
+  if (p.photos.some((photo) => photo.defective && judgedNormal(p, photo))) return false;
+  if (p.source === 'project' || p.source === 'calibration') return false;
+  if (p.currentThreshold !== p.selectedThreshold) return false;
+  return !p.fixedReason && !p.automaticRejectHeld;
+}
+
 /* ---------- 분포 칸 ---------- */
 
 export const BIN_COUNT = 50;

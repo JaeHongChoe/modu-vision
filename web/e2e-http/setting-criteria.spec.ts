@@ -121,7 +121,7 @@ test('소수점 기준은 그대로 읽고 표본만 바꾸면 기존 목표를 
   await page.goto(path);
   await expect(card).toContainText('현장 목표 확인');
   await expect(miss).toHaveValue('1.234');
-  await expect(card).toContainText('지금 목표 1.234%');
+  await expect(card).toContainText('현재 목표 1.234%');
   await expect(card).toContainText('12.345%');
   await expect(card).toContainText('빠른 분류');
   await expect(submit).toBeDisabled();
@@ -134,7 +134,7 @@ test('소수점 기준은 그대로 읽고 표본만 바꾸면 기존 목표를 
   await miss.fill('1.2');
   await expect(card).toContainText('불량 1,000개 중 합격으로 빠져나갈 수 있는 수를 12개 이하로');
   await submit.click();
-  await expect(card).toContainText('지금 목표 1.2%');
+  await expect(card).toContainText('현재 목표 1.2%');
   expect(await api(base)).toMatchObject({ missRateTarget: 0.012 });
 });
 

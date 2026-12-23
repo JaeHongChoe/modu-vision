@@ -12,9 +12,11 @@ test('정상: 최근 사진이 평가 사진과 같은 범위이고 할 일이 �
   await open(page);
   const c = card(page);
   await expect(c.locator('.drift-watch-state')).toContainText('정상');
-  await expect(c).toContainText('최근 사진 200장이 평가 사진과 같은 범위에 있습니다.');
+  await expect(c).toContainText('최근 사진 200장에서 기준을 벗어난 변화가 감지되지 않았습니다.');
   await expect(c.getByRole('img', { name: /모델 점수의 구간별 사진 비율/ })).toBeVisible();
-  await expect(c.getByRole('group', { name: '다음 할 일' })).toContainText('할 일이 없습니다.');
+  await expect(c.getByRole('group', { name: '다음 할 일' })).toContainText(
+    '지금 필요한 조치가 없습니다.',
+  );
   await expect(c.getByRole('button', { name: /보류 해제/ })).toHaveCount(0);
   await expect(c.getByRole('link', { name: '날짜별 판정 변화' })).toHaveAttribute(
     'href',
@@ -52,7 +54,7 @@ test('자동 합격 보류: 담당자가 확인한 내용을 적어 해제하고
   const c = card(page);
   await expect(c.locator('.drift-watch-state')).toContainText('자동 합격 보류');
   await expect(c).toContainText(
-    '최근 사진 200장의 모델 점수가 평가 때와 달라졌습니다. 불량 쪽으로 옮겨 갔습니다.',
+    '최근 사진 200장의 모델 점수 분포가 평가 때와 달라졌습니다. 중앙값이 불량 쪽으로 이동했습니다.',
   );
   await expect(c).toContainText(
     /에 자동 합격을 보류했습니다 \(판단한 사진 200장\)\. 합격 후보는 사람이 확인합니다\./,

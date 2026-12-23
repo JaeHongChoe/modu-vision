@@ -56,7 +56,7 @@ test('학습 중에는 곡선이 회차마다 늘고, 끝난 학습의 곡선은
   await expect(card.getByLabel('볼 학습')).toContainText('빠르게 학습 · 완료');
   await expect(recorded(page)).toHaveText('30회 중 30회 기록');
   await expect(card.getByText(/^검증 결과로 고른 \d+회차의 모델을 보관했습니다\.$/)).toBeVisible();
-  await expect(card.getByText(/검증 점수는 검증 사진으로만 잽니다/)).toBeVisible();
+  await expect(card.getByText(/검증 점수는 검증 사진으로만 측정합니다/)).toBeVisible();
   // 분류 과제의 검증 점수: 정확도와 F1
   await expect(card.locator('.cc-legend').nth(1)).toContainText('정확도');
   await expect(card.locator('.cc-legend').nth(1)).toContainText('F1');
@@ -118,14 +118,14 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   await models.getByRole('button', { name: '기록된 설정 보기' }).first().click();
   const timing = main.getByTestId('model-timing');
   await expect(timing.getByRole('heading', { name: '한 장 처리 시간' })).toBeVisible();
-  for (const term of ['중앙값', '95%', '장치', '사진 크기', '모델 입력', '잰 사진'])
+  for (const term of ['중앙값', '95%', '장치', '사진 크기', '모델 입력', '측정한 사진'])
     await expect(timing.locator('dt', { hasText: term }).first()).toBeVisible();
   await expect(timing).toContainText('30장 (준비 판정 2장 제외)');
   await expect(timing).toContainText('95% 지점에 가장 가까운 값입니다.');
   await expect(timing).toContainText('서버에 미리 읽어 둔 사진');
-  await expect(timing).toContainText('사진 전송과 화면 표시 시간은 넣지 않습니다');
+  await expect(timing).toContainText('사진 전송과 화면 표시 시간은 포함하지 않습니다');
   await timing.getByRole('button', { name: '다시 측정' }).click();
-  await expect(page.getByText('처리 시간을 다시 쟀습니다.')).toBeVisible();
+  await expect(page.getByText('처리 시간을 다시 측정했습니다.')).toBeVisible();
 
   // 이 모델의 곡선 (펼칠 때 읽는다)
   await main.getByText('이 모델의 학습 곡선').first().click();
@@ -145,7 +145,9 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   );
 
   await expect(main.getByTestId('timing-cell').nth(3)).toContainText('준비 판정 1장 제외');
-  await expect(main.getByText(/같은 조건의 비교 기록이 있으면 다시 재지 않습니다/)).toBeVisible();
+  await expect(
+    main.getByText(/같은 조건의 비교 기록이 있으면 다시 측정하지 않습니다/),
+  ).toBeVisible();
   const comparison = page.getByRole('table', { name: '모델별 비교' });
   await expect(comparison.getByText(/이 비교에서 측정/)).toHaveCount(2);
   const measuredAt = comparison.locator('.comparison-timing time');
@@ -178,8 +180,8 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   await page.getByRole('button', { name: '패키지 만들기' }).click();
   const pkg = main.getByTestId('model-timing');
   await expect(pkg.getByRole('heading', { level: 2, name: '한 장 처리 시간' })).toBeVisible();
-  await expect(pkg).toContainText('이 패키지를 만든 모델을 이 서버에서 잰 값입니다.');
-  await expect(pkg).toContainText('이 버튼으로 측정할 때는 사진을 최대 30장 처리합니다.');
+  await expect(pkg).toContainText('이 패키지를 만든 모델을 이 서버에서 측정한 값입니다.');
+  await expect(pkg).toContainText('이 단추로 측정할 때는 사진을 최대 30장 처리합니다.');
   await expect(pkg).toContainText('준비나 대기 시간이 길면 20초 이상 걸릴 수 있습니다.');
   await expect(pkg).not.toContainText('20초 안에 끝납니다.');
   await expect(pkg).toContainText('CPU 연습용 가상 장치 (8스레드)');

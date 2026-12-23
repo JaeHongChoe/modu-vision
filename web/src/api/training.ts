@@ -322,7 +322,8 @@ export interface TrainingPreflight {
 /** 후보 한 개의 학습 시간 어림 (POST /training/estimate?validationOnly=true) */
 export interface CandidateEstimate {
   estimatedSeconds: number | null;
-  basis: object | null;
+  /** samples: 이 서버에서 같은 조건으로 끝난 학습. 다른 프로젝트의 학습이면 jobId가 null이다 */
+  basis: { samples: readonly { jobId?: string | null; seconds?: number }[] } | null;
 }
 
 export type { ModelDescription as ModelDescriptionPatch } from './generated';

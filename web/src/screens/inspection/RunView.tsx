@@ -45,7 +45,7 @@ import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { SecondCheckNotice } from './SecondCheckNotice';
-import { HeldNote, isHeld } from '../result/PassEvidence';
+import { HeldNote } from '../result/PassEvidence';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
@@ -91,7 +91,12 @@ import { useFolderChoice } from './useFolderChoice';
 import { ReviewMode } from './ReviewMode';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
-import { copyResult as CR, runPages as RP, stoppedRun as SR } from '../../messages.inspect';
+import {
+  copyResult as CR,
+  runPages as RP,
+  serverFolders,
+  stoppedRun as SR,
+} from '../../messages.inspect';
 
 /** 검사 하나: 진행 → 요약·판정 기준 → 결과 목록(불합격·재검 먼저) → 한 장씩 확인 → 결과 저장 */
 export function RunView({ project, runId }: { project: Project; runId: string }) {
@@ -404,7 +409,7 @@ function Run({
             !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
               <HeldNote
                 project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
+                held={run.automaticPassHeld ?? undefined}
                 count={run.heldGoodReviewCount ?? null}
               />
             )}
@@ -715,6 +720,8 @@ function Results({
   onOpen: (id: number) => void;
 }) {
   const labelCount = (word: string, n: number) => (machine ? word : M.filterCount(word, n));
+  // 모델 판정을 고르는 목록에서는 판정 이름, 현재 상태의 목록에서는 아직 확정하지 않은 장수다.
+  const reviewLabel = machine ? M.verdict.REVIEW : M.filterCount(M.filterPending, run.reviewCount);
   const options: { value: RowFilter; label: string }[] =
     run.mode === 'inspection'
       ? [
@@ -723,12 +730,12 @@ function Results({
             label: labelCount(M.filterAttention, (run.counts.NG ?? 0) + run.reviewCount),
           },
           { value: 'NG', label: labelCount(M.verdict.NG, run.counts.NG ?? 0) },
-          { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
+          { value: 'REVIEW', label: reviewLabel },
           { value: 'OK', label: labelCount(M.verdict.OK, run.counts.OK ?? 0) },
           { value: 'all', label: M.filterAll },
         ]
       : [
-          { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
+          { value: 'REVIEW', label: reviewLabel },
           { value: 'all', label: M.filterAll },
         ];
   const current = options.some((o) => o.value === filter) ? filter : (options[0]?.value ?? 'all');
@@ -1191,6 +1198,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           )}
         </p>
       )}
+      {outputs.length > 0 && <p className="small">{serverFolders.notSignal}</p>}
       {outputs.length > 0 && (
         <div className="row">
           <label className="sr" htmlFor="insp-out">

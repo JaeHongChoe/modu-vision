@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import decision_records, review_claims, routes, store, verdicts
+from . import decision_records, review_claims, review_counts, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -400,9 +400,8 @@ class OperationTrends(BaseModel):
 
 def counts(values):
     total, passed, failed, pending, routed = (values.get(k, 0) for k in ("total", "pass", "fail", "pending", "routed"))
-    decided = passed + failed
     return dict(total=total, passed=passed, failed=failed, pending=pending, routed=routed,
-                yieldRate=passed / decided if decided else None, reviewRate=routed / total if total else None)
+                **review_counts.rates(total, passed, failed, pending, routed))
 
 
 def local_day(key, zone, cache):

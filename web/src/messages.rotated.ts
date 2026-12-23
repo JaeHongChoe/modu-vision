@@ -69,7 +69,7 @@ export const rotated = {
   // 결과: 각도 오차 지표
   metricsTitle: '회전 박스 지표',
   metricsLead: (split: string, photos: number, boxes: number) =>
-    `${split} 사진 ${num(photos)}장의 회전 박스 정답 ${num(boxes)}개로 잰 값입니다.`,
+    `${split} 사진 ${num(photos)}장의 회전 박스 정답 ${num(boxes)}개로 측정한 값입니다.`,
   metricsBudget: '사진당 평균 오검출 한도',
   metricsPointing: '위치 적중',
   metricsIou50: '회전 IoU 0.5 재현율',
@@ -90,8 +90,8 @@ export const rotated = {
   metricsStrictMethod:
     '회전 IoU 0.5 재현율은 같은 점수 기준에서 겹침 비율이 0.5 이상인 후보로 다시 짝지어 찾은 정답의 비율입니다. 같은 정답이라도 위치가 맞은 후보와 다른 후보가 짝이 될 수 있습니다.',
   metricsAngleMethod:
-    '각도 오차는 위치가 맞고 정답의 긴 변이 짧은 변의 1.05배를 넘는 쌍에서만 잽니다. 축이 180° 차이 나면 같은 방향으로 봅니다.',
-  metricsNoAngles: '각도를 잴 수 있는 쌍이 없습니다.',
+    '각도 오차는 위치가 맞고 정답의 긴 변이 짧은 변의 1.05배를 넘는 쌍에서만 측정합니다. 축이 180° 차이 나면 같은 방향으로 봅니다.',
+  metricsNoAngles: '각도를 측정할 수 있는 쌍이 없습니다.',
   overlayLegend:
     '회전한 박스로 표시합니다. 파랑은 정답, 빨강 점선은 잘못 찾은 후보, 주황 점선은 놓친 정답(외접 사각형)입니다. 화살표는 머리 방향입니다.',
   // 새 사진 판정: 축 정렬과 정방향
@@ -117,7 +117,7 @@ export const rotated = {
     return '정렬할 부품 하나를 확정할 수 없습니다. 사진 전체를 확인하십시오.';
   },
   alignReason: {
-    ambiguous_axis: '축이 분명하지 않습니다. 정사각형에 가깝거나 확신이 기준보다 낮습니다.',
+    ambiguous_axis: '축이 분명하지 않습니다. 정사각형에 가깝거나 확신도가 기준보다 낮습니다.',
   } as Record<string, string>,
   alignReasonOther: (code: string) => `축을 맞추지 못했습니다. (${code})`,
   cropAlt: '축 정렬 크롭 (수평으로 맞춘 원본 해상도)',

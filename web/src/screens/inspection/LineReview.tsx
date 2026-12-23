@@ -102,7 +102,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   });
 
   /**
-   * 담당자의 이견 정리: 남길 판정과 사유를 기록하면 기록은 대기 목록에서 빠진다. 양품으로 정리해도 불량
+   * 담당자의 이견 정리: 남길 판정과 사유를 기록하면 기록은 대기 목록에서 빠진다. 합격으로 정리해도 불량
    * 의견이 남아 있으면 합격이 아니므로 화면에 남아 그 까닭을 보인다.
    */
   const manager = !project.access || project.access.actions.includes('manage');

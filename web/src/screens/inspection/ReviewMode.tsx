@@ -1143,7 +1143,7 @@ export function ReviewMode({
                         },
                       },
                       {
-                        // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 서버가 답한 상태를 말한다.
+                        // 합격으로 정리해도 불합격 의견이 남아 있으면 합격이 아니다. 서버가 답한 상태를 말한다.
                         onSuccess: (settled) =>
                           void notify(
                             settled.decision === decision

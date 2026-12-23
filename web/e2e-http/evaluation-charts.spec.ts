@@ -253,7 +253,7 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   await expect(miss).toContainText(/불량을 양품으로 오분류\s*2 \/ 8장.*놓친 불량\s*0 \/ 8장/s);
   await expect(miss).toContainText('저장한 판정 기준에 따라 오분류한 불량을 모두 재검');
   await expect(page.locator('body')).not.toContainText('평가에서 놓친 불량 없음');
-  await expect(page.locator('body')).not.toContainText('평가 사진의 불량은 모두 찾았습니다');
+  await expect(page.locator('body')).not.toContainText('평가 사진에서 놓친 불량이 없습니다');
   await miss.getByRole('link', { name: '오분류한 불량 사진 보기' }).click();
   const wrong = page.locator('.wrong-group.missed');
   await expect(wrong).toBeInViewport();

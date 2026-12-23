@@ -77,7 +77,7 @@ def estimate(state, options=None):
     if tiles >= WARN_TILES or training >= WARN_TRAIN_SECONDS or inspect >= WARN_INSPECT_SECONDS:
         warning = (f"사진 한 장을 약 {tiles:,}개 조각으로 나누어 판정합니다. 학습은 {minutes(training * LOW)}에서 "
                    f"{minutes(training * HIGH)}, 이후 검사는 사진 한 장에 {inspect * LOW:.0f}초에서 {inspect * HIGH:.0f}초가 걸릴 수 있습니다. "
-                   "서버가 다른 작업과 나누어 쓰이면 더 길어집니다. 사진을 줄여 다시 가져오면 시간이 크게 줄어듭니다.")
+                   "다른 작업과 서버를 함께 사용하면 더 길어집니다. 사진을 줄여 다시 가져오면 시간이 크게 줄어듭니다.")
     return LargePhotoEstimate(
         photos=len(photos), medianWidth=width, medianHeight=height, tilesPerPhoto=tiles,
         trainingSecondsLow=round(training * LOW), trainingSecondsHigh=round(training * HIGH),

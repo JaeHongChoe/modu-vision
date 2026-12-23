@@ -2,6 +2,7 @@ import type { SegmentationDataset } from '../api';
 import { describe, expect, it } from 'vitest';
 import {
   classificationReadiness,
+  asksNormalLabel,
   synthesisEntry,
   classificationWarnings,
   labelImbalance,
@@ -184,5 +185,31 @@ describe('양품만 있는 경우의 합성 학습 안내', () => {
         synthesisEntry(project, { ...ds, readiness: { ...ds.readiness, ...changes } }),
       ).toBeNull();
     }
+  });
+});
+
+describe('학습 전에 양품 이름표 묻기', () => {
+  const project = { task: 'goodbad' as const, normalLabel: null };
+  const fresh = { declined: false, failed: false };
+  it('이름으로 양품을 알아볼 수 없는 이름표가 두 개 이상일 때만 묻는다', () => {
+    expect(asksNormalLabel(project, ['원형', '긁힘'], fresh)).toBe(true);
+    // 양품으로 볼 이름이 둘이면 짐작하지 않는다
+    expect(asksNormalLabel(project, ['양품', 'OK', '긁힘'], fresh)).toBe(true);
+    expect(asksNormalLabel(project, ['원형'], fresh)).toBe(false);
+    expect(asksNormalLabel(project, ['양품', '긁힘'], fresh)).toBe(false);
+    expect(asksNormalLabel(project, ['양품', '긁힘'], { ...fresh, failed: true })).toBe(true);
+  });
+  it('답했거나 종류 분류이거나 이미 학습했으면 묻지 않는다', () => {
+    const labels = ['원형', '긁힘'];
+    expect(asksNormalLabel(project, labels, { ...fresh, declined: true })).toBe(false);
+    for (const change of [
+      { normalLabel: '원형' },
+      { task: 'kinds' as const },
+      { latestModelId: 'm1' },
+      { activeModelId: 'm1' },
+      { normalLabelRequired: true },
+      { legacyNormalLabels: [] },
+    ])
+      expect(asksNormalLabel({ ...project, ...change }, labels, fresh)).toBe(false);
   });
 });

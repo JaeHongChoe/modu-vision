@@ -2822,6 +2822,18 @@ export type OpenWindow = {
   expiresAt: number;
 };
 
+export type OpenedLoad = {
+  split?: string | null;
+  photos: number;
+  passed: number;
+  rejected: number;
+  review: number;
+  sample: number;
+  personShare: number;
+  personShareLow?: number | null;
+  personShareHigh?: number | null;
+};
+
 export type OperationDay = {
   timeZone: string;
   day: string;
@@ -2965,6 +2977,16 @@ export type PartCheck = {
   note: string;
 };
 
+export type PassCondition = {
+  key: "designated" | "normal_label" | "training_basis" | "stored_defects" | "stored_missed" | "stored_misclassified" | "stored_locations" | "region" | "field_defects" | "field_stop" | "reentry_defects" | "reentry_missed" | "reentry_good" | "drift" | "other";
+  state: "met" | "unmet" | "blocked" | "waiting" | "unmeasured";
+  unit?: "photo" | "part" | null;
+  required?: number | null;
+  has?: number | null;
+  remaining?: number | null;
+  reason?: string | null;
+};
+
 export type PassCopyAcknowledged = {
   acknowledged: number;
   at: string;
@@ -3023,6 +3045,28 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassPace = {
+  status: "estimate" | "not_enough" | "other_conditions" | "waiting" | "met";
+  windowDays: number;
+  parts: number;
+  remaining?: number | null;
+  days?: number | null;
+  daysLow?: number | null;
+  daysHigh?: number | null;
+  minimumParts?: number;
+  minimumDays?: number;
+};
+
+export type PassProgress = {
+  conditions: Array<PassCondition>;
+  target: number;
+  fieldBase: number;
+  fieldMissed: number;
+  pace?: PassPace | null;
+  opened?: OpenedLoad | null;
+  openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
 };
 
 export type PendingUpload = {
@@ -3929,6 +3973,7 @@ export type RoutingForecast = {
   labelledDefects?: number | null;
   defectPhotosToAdd?: number | null;
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
+  progress?: PassProgress | null;
 };
 
 export type RunRequest = {

@@ -19,8 +19,7 @@ export function fakeRoutingForecast(
   open = false,
   labelled?: number,
 ): RoutingForecast {
-  const held =
-    !evidence || evidence.validation?.misses === null || (!!evidence.reason && !evidence.override);
+  const held = !evidence || evidence.validation?.misses === null || !!evidence.reason;
   const split = saved?.split ?? 'test';
   const binary = binaryEvaluation(open, evidence?.threshold ?? 0.6, held);
   const photos = saved?.total ?? binary.total;

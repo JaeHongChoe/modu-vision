@@ -83,7 +83,7 @@ export const settings = {
   access: {
     title: '프로젝트 접근',
     legend: '프로젝트를 열 수 있는 사람',
-    current: '지금 설정',
+    current: '현재 설정',
     team: {
       label: '팀 전체',
       body: '로그인한 팀원 모두가 프로젝트를 열 수 있습니다.',
@@ -226,7 +226,7 @@ export const settings = {
     what: '확인할 일',
     target: '대상',
     who: '맡은 사람',
-    since: '맡은 때',
+    since: '맡은 시각',
     until: '자동 해제',
     me: '나',
     sinceValue: (time: string, minutes: number) =>
@@ -281,12 +281,12 @@ export const queue = {
   /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 이름표 */
   loading: '재검과 이름표 확인 목록을 불러오고 있습니다.',
   partial: '불러온 항목',
-  totalsOnly: '불러온 항목만 표시합니다. 검사 요약에서 확인한 재검 수입니다.',
+  totalsOnly: '불러온 항목만 표시합니다. 아래는 검사 요약에서 읽은 수입니다.',
   progress: (loaded: number, total: number) =>
     `프로젝트 ${num(total)}개 중 ${num(loaded)}개를 불러왔습니다. 불러온 항목만 표시합니다.`,
   titleReview: '재검 확인',
   scope:
-    '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사에 남은 재검을 모두 셉니다.',
+    '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사의 확인 대기 사진을 모두 셉니다.',
   titleLabels: '이름표 확인',
   claimRule: '맡은 항목은 다른 사람의 목록에서 빠지고, 맡은 지 30분이 지나면 자동으로 풀립니다.',
   filter: '확인할 일',
@@ -296,7 +296,7 @@ export const queue = {
     proposal: '제안 확인',
     inspection: '재검',
     line: '라인 재검',
-    blocked: '다시 확인',
+    blocked: '재검토 필요',
     expert: '전문가 확인',
     second: '두 사람 확인',
   },
@@ -404,7 +404,7 @@ export const limited = {
     run: '검사',
     source: '사진',
     when: '시작',
-    review: '남은 재검',
+    review: '확인 대기',
     open: '열기',
     folder: (name: string) => `폴더 ${name}`,
     uploaded: (n: number) => `올린 사진 ${num(n)}장`,
@@ -416,9 +416,9 @@ export const limited = {
     operate: '운영',
     operateLead: '검사 기록, 재검 확인, 운영 모델과 결정 기록은 운영에서 봅니다.',
     operateOpen: '운영으로',
-    drift: '변화 감지',
+    drift: '날짜별 판정 변화',
     driftLead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
-    driftOpen: '변화 감지 보기',
+    driftOpen: '날짜별 판정 변화 보기',
     none: '없음',
   },
   rows: {

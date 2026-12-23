@@ -49,7 +49,7 @@ test('현장 확인 전에 저장 평가가 모자라면 불량 사진부터 보
   await expect(card).toContainText('검증 불량 사진 19장 / 필요 30장');
   await expect(card).toContainText('위치를 찾지 못한 불량 사진 3장');
   await expect(card).toContainText('다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.');
-  await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
+  await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격을 허용합니다');
   await expect(card.getByRole('link', { name: /검사 결과 확인/ })).toHaveCount(0);
   const add = card.getByRole('link', { name: '불량 사진 추가' });
   await expect(add).toHaveClass(/primary/);

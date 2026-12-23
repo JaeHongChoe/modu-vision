@@ -686,7 +686,7 @@ function FolderPathField({
       )}
       {!source && (
         <span className="hint" id="folder-output-hint">
-          {M.outputHint}
+          {M.outputHint} {F.notSignal}
         </span>
       )}
     </div>

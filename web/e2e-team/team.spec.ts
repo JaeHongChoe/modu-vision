@@ -44,7 +44,7 @@ test('팀 계정으로 사진 가져오기부터 새 사진 판정과 로그아�
     }, partImage(901, true).toString('base64'));
     await expect(page.locator('.vbadge')).toHaveText(/합격|불합격|재검/, { timeout: 30000 });
     await expect(page.locator('#testres')).toContainText(
-      /이 판정은 검사 기록(과 재검 대기 목록)?에 남지 않습니다\./,
+      /이 판정은 검사 기록(과 재검 목록)?에 남지 않습니다\./,
     );
     await expect(page.locator('#testres').getByRole('link')).toHaveCount(0);
     await page.getByLabel(/계정 메뉴/).click();

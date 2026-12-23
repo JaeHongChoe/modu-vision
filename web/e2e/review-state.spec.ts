@@ -15,7 +15,7 @@ test('서버 GPU: 장치별 메모리와 쓰고 있는 학습을 보이고, 관�
   await expect(nav).toContainText('서버');
   await expect(nav).toContainText('생산 라인');
   // 동시 학습 수는 정하지 않으면 서버가 보고한 GPU 수가 기본값이다
-  await expect(page.getByLabel('동시에 돌 학습 수')).toHaveValue('2');
+  await expect(page.getByLabel('동시 학습 수')).toHaveValue('2');
   await expect(
     page.getByText('정하지 않으면 학습에 쓸 수 있는 GPU 수(2)가 기본값입니다.'),
   ).toBeVisible();
@@ -50,10 +50,10 @@ test('서버 GPU: 장치별 메모리와 쓰고 있는 학습을 보이고, 관�
       '현재 선택으로 학습에 쓸 수 있는 GPU는 1장입니다. 동시에 최대 1건까지 학습합니다.',
     ),
   ).toBeVisible();
-  await page.getByLabel('동시에 돌 학습 수').fill('0');
+  await page.getByLabel('동시 학습 수').fill('0');
   await expect(page.getByText('1 이상 64 이하의 정수를 입력하십시오.')).toBeVisible();
   await expect(page.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
-  await page.getByLabel('동시에 돌 학습 수').fill('2');
+  await page.getByLabel('동시 학습 수').fill('2');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(
     page.getByText('저장했습니다. 대기 중인 학습을 포함해 다음 GPU 배정부터 적용됩니다.', {
@@ -158,7 +158,7 @@ test('오늘에서 이전 판정을 적용할 수 없는 이유를 판정 기준
 }) => {
   await runTwice(page);
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
-  const recheck = page.locator('.queue-row', { hasText: '다시 확인' });
+  const recheck = page.locator('.queue-row', { hasText: '재검토 필요' });
   await expect(recheck).toContainText('이전 판정을 그대로 적용할 수 없습니다.');
   await expect(recheck).toContainText('판정 근거를 다시 확인하십시오.');
   await expect(recheck).not.toContainText('판정 기준이 바뀌어');
@@ -209,7 +209,7 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await selected.first().click();
   await expect(page.locator('.review-side .name')).toHaveText(firstChosen);
   await expect(page.locator('.review-nav [aria-live]')).toHaveText(`1 / ${count}`);
-  await expect(page.locator('.review-remaining')).not.toHaveText('남은 재검 없음');
+  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
   await expect(page.locator('.review-opinion')).not.toContainText('이전 검사에서 사람이');
   const status = page.locator('.decide-status');
   await expect(status).toContainText('이전 검사에서 사람이 확정한 판정 · 불합격');
@@ -553,7 +553,7 @@ test('서버 프로그램에 GPU가 보이지 않으면 물리 장치가 학습�
   // 같은 사실을 한 번만 말하고, 적용되지 않는 설정 칸과 "GPU 수가 기본값" 문장을 내놓지 않는다
   await expect(page.getByRole('status').filter({ hasText: '보이지 않' })).toHaveCount(1);
   await expect(page.getByText(/GPU 선택과 동시 학습 수 설정은 적용되지 않습니다/)).toBeVisible();
-  await expect(page.getByLabel('동시에 돌 학습 수')).toHaveCount(0);
+  await expect(page.getByLabel('동시 학습 수')).toHaveCount(0);
   await expect(page.getByText(/GPU 수\(\d+\)가 기본값/)).toHaveCount(0);
   // 쓰고 있는 학습이 없으면 '없음'이라고 말한다
   await expect(page.locator('.gpu-card').nth(1)).toContainText('쓰고 있는 학습: 없음');

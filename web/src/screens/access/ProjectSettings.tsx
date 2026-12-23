@@ -22,7 +22,6 @@ import { useOperationDay } from '../../api/operationDay';
 import { operationStamp } from '../../domain/operationTime';
 import { storageWarning } from '../../api/storageWarning';
 import { evidence as E } from '../../messages.evidence';
-import { AutoPassRelease } from '../result/PassEvidence';
 import {
   changedSinceEdit,
   criteriaSnapshot,
@@ -614,9 +613,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
               </span>
               <p className="hint" id={percentId + '-hint'}>
                 {auditValid ? E.settings.auditHint : E.settings.auditRange}
-                {auditValid && secondPercent > auditValue
-                  ? ` ${E.settings.auditSecond(secondPercent)}`
-                  : ''}
+                {auditValid && secondPercent > auditValue ? ` ${E.settings.auditSecond}` : ''}
               </p>
               <p className="hint" id={percentId + '-caveat'}>
                 {E.settings.auditCaveat}
@@ -719,7 +716,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
           </Link>
         </p>
       )}
-      <AutoPassRelease project={project} />
+      {project.passEvidence && <p className="small muted">{E.settings.noException}</p>}
     </Card>
   );
 }

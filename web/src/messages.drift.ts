@@ -39,7 +39,7 @@ export const driftWatch = {
     unknown:
       '보류 원인이 된 항목의 범위 복귀 여부를 판단할 수 없습니다. 보류를 유지하고 측정 상태를 확인하십시오.',
     incomplete: '정상 여부를 판단할 수 없습니다. 다음 검사 주기에 다시 확인합니다.',
-    normal: (n: number) => `최근 사진 ${num(n)}장이 평가 사진과 같은 범위에 있습니다.`,
+    normal: (n: number) => `최근 사진 ${num(n)}장에서 기준을 벗어난 변화가 감지되지 않았습니다.`,
     collecting: (n: number, required: number) =>
       `판단에 필요한 사진 ${num(required)}장 중 ${num(n)}장을 받았습니다. 그 전에는 판단하지 않습니다.`,
     noReference:
@@ -61,8 +61,16 @@ export const driftWatch = {
       reviewRate: '재검 비율',
       rejectRate: '불합격 후보 비율',
     } as Record<Key, string>,
-    score: (n: number, up: boolean) =>
-      `최근 사진 ${num(n)}장의 모델 점수가 평가 때와 달라졌습니다. ${up ? '불량 쪽으로 옮겨 갔습니다.' : '양품 쪽으로 옮겨 갔습니다.'}`,
+    /** 분포의 차이로 알리므로 중앙값이 같을 수 있다. 방향은 두 중앙값을 알고 서로 다를 때만 말한다. */
+    score: (n: number, median: 'up' | 'down' | 'same' | null) =>
+      `최근 사진 ${num(n)}장의 모델 점수 분포가 평가 때와 달라졌습니다.` +
+      (median === 'up'
+        ? ' 중앙값이 불량 쪽으로 이동했습니다.'
+        : median === 'down'
+          ? ' 중앙값이 양품 쪽으로 이동했습니다.'
+          : median === 'same'
+            ? ' 중앙값은 같습니다.'
+            : ''),
     input: (
       name: string,
       n: number,
@@ -87,7 +95,7 @@ export const driftWatch = {
       '최근 사진에 이름표를 붙여 학습에 더한 뒤 다시 학습하고, 새 모델을 운영 모델로 지정하십시오.',
     reference: '비교 기준을 만들면 다음 사진부터 비교합니다.',
     wait: '검사를 계속하십시오. 사진이 모이면 자동으로 판단합니다.',
-    none: '할 일이 없습니다.',
+    none: '지금 필요한 조치가 없습니다.',
     cameraLink: '촬영 안내',
     collectLink: '현장에서 배운 것',
     retrainLink: '학습',

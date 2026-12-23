@@ -31,7 +31,7 @@ export type { FieldSettings, FieldSettingsChange };
  * 가짜 어댑터(api/fake)와 나중의 실제 백엔드 어댑터가 같은 `Api`를 구현한다.
  */
 
-import type { AnomalyPrediction, AnomalyReadiness, AnomalyResults, OverrideInput } from './anomaly';
+import type { AnomalyPrediction, AnomalyReadiness, AnomalyResults } from './anomaly';
 import type {
   DecisionGuard,
   InspectionArchiveFilter,
@@ -172,8 +172,8 @@ export interface Project {
    */
   reviewThreshold?: number | null;
   /**
-   * 이상 영역 찾기: 지금 기준에서의 자동 합격 보류 이유와 허용 기록 (프로젝트 상세의 validationPolicy).
-   * 결과의 같은 값은 학습 때 기준의 것이라, 허용하고 끄는 자리는 이 값을 읽는다.
+   * 이상 영역 찾기: 지금 기준에서의 자동 합격 보류 이유 (프로젝트 상세의 validationPolicy).
+   * 결과의 같은 값은 학습 때 기준의 것이라 이 값을 먼저 읽는다. 허용 기록은 이전 서버의 응답에만 있다.
    */
   anomalyPolicy?: {
     releaseRevision?: string;
@@ -990,7 +990,11 @@ export interface Api {
     advanced?: AdvancedOptions,
   ): Promise<TrainingPreflight>;
   /** 후보 하나(설정 그대로, 검증 전용)의 학습 시간 어림. 같은 조건의 실측이 없으면 null 값 */
-  estimateCandidate(projectId: string, advanced: AdvancedOptions): Promise<CandidateEstimate>;
+  /** advanced가 null이면 설정을 바꾸지 않은 후보, 곧 자동 학습의 첫 후보를 어림한다 */
+  estimateCandidate(
+    projectId: string,
+    advanced: AdvancedOptions | null,
+  ): Promise<CandidateEstimate>;
   /** 편집한 칸의 새 값과 편집 직전 값을 보낸다. 빈 칸은 null, 바꾸지 않은 칸은 생략한다. */
   describeModel(
     projectId: string,
@@ -1062,10 +1066,9 @@ export interface Api {
     threshold: number | null,
     expectedRevision?: string,
   ): Promise<void>;
-  setAnomalyOverride?(projectId: string, modelId: string, input: OverrideInput): Promise<void>;
   /**
    * 담당자: 목표 미검률(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
-   * 자동 합격의 허용 여부만 다시 판단하고 먼저 허용한 기록을 지운다. 확인할 양품 비율은 다음 학습부터 쓴다.
+   * 자동 합격의 허용 여부만 다시 판단한다. 확인할 양품 비율은 다음 학습부터 쓴다.
    */
   setPassTargets?(
     projectId: string,
@@ -1142,7 +1145,7 @@ export interface Api {
     reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
-  /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
+  /** 기록한 확정을 되돌린다 (자동 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,
     runId: string,

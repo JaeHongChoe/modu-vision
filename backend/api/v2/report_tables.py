@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, review_counts, routes, store, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -476,7 +476,7 @@ def make_model(request, project, model_id, generated, job_id=None):
     if deleted:
         overcalls = report_cover.retained_overcalls(result, limited)
         info.rows.extend([["과검출 (저장 평가)", overcalls if overcalls is not None else "미측정"],
-                          ["재검률", "미측정"], ["사진별 판정", "모델을 삭제해 다시 계산할 수 없습니다."]])
+                          ["평가 재검률", "미측정"], ["사진별 판정", "모델을 삭제해 다시 계산할 수 없습니다."]])
         counts = class_counts(project["task"], result, [], limited=limited)
         tables = Tables([info, counts] if counts.rows else [info])
         tables.cover = report_cover.model_cover(**cover_facts, rows=[], policy={}, policy_known=False, sources=sources)
@@ -489,7 +489,7 @@ def make_model(request, project, model_id, generated, job_id=None):
     reject_label = "운영 판정에서 불합격한 양품" if is_anomaly else "과검출 (양품을 불합격으로 판정)"
     info.rows.extend([["자동 합격 보류를 적용한 판정에서 합격한 불량 사진", missed if policy_known and has_defects else "미측정"],
                       [reject_label, rejected if policy_known and has_goods else "미측정"],
-                      ["재검", review if policy_known else None],
+                      ["평가 사진의 재검", review if policy_known else None],
                       ["재검 집계 범위", report_cover.MODEL_SCOPE],
                       ["자동 합격 보류 전 판정에서 합격한 불량 사진", cutoff_misses if cutoff_known and has_defects else "미측정"]])
     if project["task"] in ("segmentation","anomaly") and (split == "test" or (entry.get("splitCounts") or {}).get("test")):
@@ -783,7 +783,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             waiting = pid in unconfirmed and not blocked
             stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
-                     "두 사람 확인 대기" if waiting else
+                     "두 번째 확인 대기" if waiting else
                      "모델 사용 중지 · 원본 재검 필요" if blocked and details.get("modelInputIssue") else
                      "사진 형식 확인 필요" if blocked and details.get("inputIssue") else
                      "재검토 필요" if blocked else
@@ -840,7 +840,6 @@ def make_inspection(request, project, root, generated, job_id=None):
             else:
                 counts[("class", "미처리", "미처리")] += 1
                 counts["미처리"] += 1
-            counts["review"] += final == "REVIEW"
             outcomes.append(dict(automatic=automatic, final=final, override=override, processed=processed))
             moments.append(timestamp(value["reviewedAt"]))
         decisions.rows = misses + others
@@ -866,10 +865,11 @@ def make_inspection(request, project, root, generated, job_id=None):
                 decisions.thumbnails[index] = image
         info.rows.append(["검사 사진",len(decisions.rows)])
         if sorting:
-            info.rows.extend([key, counts[key]] for key in ("자동 분류","사람 확정","재검 대기","불합격 마감","미처리"))
+            info.rows.extend([key, counts[key]] for key in ("자동 분류","사람 확정","확인 대기","불합격 마감","미처리"))
         else:
-            info.rows.extend([["처리한 사진", len(outcomes) - counts["미처리"]], ["미처리", counts["미처리"]]])
-            info.rows.extend([["놓친 불량 정정",len(misses)],["과검출 정정",counts["falseRejects"]],["현재 재검",counts["review"]]])
+            counted = review_counts.inspected((row["automatic"], row["final"], row["processed"]) for row in outcomes)
+            info.rows.extend([["처리한 사진", counted["judged"]], ["미처리", counted["unprocessed"]]])
+            info.rows.extend([["놓친 불량 정정",len(misses)],["과검출 정정",counts["falseRejects"]],["처음 재검",counted["sent"]],["확인 대기",counted["waiting"]]])
         info.rows.append(["검사 검토자",", ".join(sorted(reviewers)) or None])
         classes = Table("종류·판정별 집계", ("모델 분류·판정","현재 판정","사진 수"))
         classes.rows.extend([label(k[1]),label(k[2]),count] for k,count in counts.items() if isinstance(k,tuple))

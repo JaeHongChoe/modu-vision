@@ -109,7 +109,7 @@ export const gpu = {
     '고른 GPU가 없으면 GPU 배정이 중지됩니다. 허용한 장치가 생길 때까지 학습은 대기열에 남습니다.',
   noneUsable:
     '고른 장치 중 학습에 쓸 수 있는 GPU가 없습니다. 이대로 저장하면 GPU 학습이 대기합니다.',
-  maxJobs: '동시에 돌 학습 수',
+  maxJobs: '동시 학습 수',
   maxJobsHint:
     '1~64건으로 설정하십시오. 장치마다 한 번에 한 건만 실행하며, 장치 상태와 다른 작업에 따라 실제 실행 건수는 줄어듭니다.',
   maxFromGpus: (n: number) => `정하지 않으면 이 서버의 GPU 수(${n})가 기본값입니다.`,
@@ -278,7 +278,7 @@ export const gpu = {
 };
 
 export const carry = {
-  marker: '이전 판정 유지',
+  marker: '이전 판정을 이어받음',
   markerTitle: (source: string) => `검사 ${source}의 판정을 이어받음`,
   /** 원래 판정 (이어받은 값) */
   carriedDecision: (word: string) => `이어받은 판정: ${word}`,
@@ -287,7 +287,7 @@ export const carry = {
   needsReviewTag: '재검토 필요',
   needsReviewTitle: '재검토가 필요한 사진입니다',
   rowBlocked: '이전 판정을 이어받지 못해 다시 판정해야 합니다.',
-  rowCarried: (source: string) => `이전 판정 유지 · 검사 ${source}`,
+  rowCarried: (source: string) => `이전 판정을 이어받음 · 검사 ${source}`,
   /** 이어받은 판정의 한 줄: 누가 · 언제 (조용한 표시) */
   carriedLine: (who: string | null) => ['이전 판정을 이어받음', who].filter(Boolean).join(' · '),
   carriedLineAria: (source: string) =>
@@ -322,7 +322,7 @@ export const carry = {
   confirmAria: (n: number) => `영역 ${n} 불량 확인`,
   dismissAria: (n: number) => `영역 ${n} 해제`,
   regionNote:
-    '영역을 불량으로 확인하면 그 사진에 대한 불량 의견으로 기록되어, 합격이던 사진은 재검 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
+    '영역을 불량으로 확인하면 그 사진에 대한 불합격 의견으로 기록되어, 합격이던 사진은 확인 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
   regionFailed: '영역을 기록하지 못했습니다.',
   regionRecorded: (n: number, decision: 'confirm' | 'dismiss') =>
     `영역 ${n} ${decision === 'confirm' ? '불량 확인을' : '해제를'} 기록했습니다.`,
@@ -335,23 +335,23 @@ export const line = {
   // 시작 화면
   entry: {
     title: '실시간 검사',
-    lead: '카메라나 장비가 폴더에 사진을 계속 저장하는 현장에서 쓰십시오. 폴더를 지켜보다가 새 사진이 들어오면 바로 판정합니다.',
+    lead: '카메라나 장비가 폴더에 사진을 계속 저장하는 현장에서 쓰십시오. 서버가 입력 폴더를 감시합니다. 설정한 파일 저장 완료 조건을 충족한 새 사진부터 판정합니다.',
     open: '실시간 검사 시작하기',
   },
   watch: {
     title: '실시간 검사',
     eyebrow: (name: string) => `운영 · ${name}`,
-    lead: '서버에 등록된 입력 폴더를 계속 지켜보며 새 사진을 판정합니다. 자동 합격 여부는 사진을 판정할 때마다 다시 확인합니다.',
+    lead: '서버에 등록된 입력 폴더를 계속 감시하며 새 사진을 판정합니다. 자동 합격 여부는 사진을 판정할 때마다 다시 확인합니다.',
     transition:
       '감시 중 운영 모델을 바꾸면 이미 접수한 사진은 이전 모델로 처리합니다. 이후에 접수하는 사진부터 새 모델을 적용하고 변경 기록을 남깁니다.',
     back: '← 검사 목록',
     toResult: '결과 화면으로',
-    stepFolder: '지켜볼 폴더',
+    stepFolder: '감시할 폴더',
     folderLabel: '서버에 등록된 입력 폴더',
     folderNone: '서버에 등록된 입력 폴더가 없습니다. 관리자에게 폴더 등록을 요청하십시오.',
     folderNoneAdmin: '서버에 등록된 입력 폴더가 없습니다.',
     folderNote:
-      '하위 폴더의 사진도 모두 지켜봅니다. 원본은 지우거나 옮기지 않습니다. 내용이 같은 사진은 판정하지 않고 건너뜀으로 기록합니다. 같은 사진이 3장 연속 들어오면 운영 현황에 표시하고 설정한 수신처에 알립니다.',
+      '하위 폴더의 사진도 모두 감시합니다. 원본은 지우거나 옮기지 않습니다. 내용이 같은 사진은 판정하지 않고 건너뜀으로 기록합니다. 같은 사진이 3장 연속 들어오면 운영 현황에 표시하고 설정한 수신처에 알립니다.',
     stepArrival: '사진이 들어오는 방식',
     arrivalLabel: '사진이 들어오는 방식',
     arrival: {
@@ -403,7 +403,7 @@ export const line = {
   // 검사 화면의 감시 상태
   live: {
     title: '실시간 검사',
-    watching: '지켜보는 중',
+    watching: '감시 중',
     interrupted: '입력 중단',
     interruptedAction: '원인을 해결한 뒤 ‘다시 시작’을 누르면 같은 검사를 이어 갑니다.',
     interruptedAsk: '운영 담당자에게 원인을 확인하고 검사를 다시 시작하도록 요청하십시오.',
@@ -442,7 +442,7 @@ export const line = {
     stopConfirmTitle: '실시간 검사를 중지하시겠습니까?',
     stopConfirmBody:
       '새 사진을 더 이상 판정하지 않습니다. 마지막 폴더 확인 뒤에 들어온 파일은 대기 수에 포함되지 않습니다. 판정과 재검 기록은 중지한 뒤에도 확인할 수 있습니다.',
-    stopKeep: '계속 지켜봄',
+    stopKeep: '계속 감시',
     cancelStop: '취소',
     stopYes: '중지',
     controlFailed: '요청을 보내지 못했습니다.',
@@ -453,7 +453,7 @@ export const line = {
     },
     runLead: {
       watching:
-        '화면을 닫아도 서버가 폴더를 계속 지켜봅니다. 불합격과 재검은 아래에서 바로 확인하십시오.',
+        '화면을 닫아도 서버가 폴더를 계속 감시합니다. 불합격과 재검은 아래에서 바로 확인하십시오.',
       paused: '일시 정지를 풀기 전에는 새 사진을 판정하지 않습니다.',
     },
     tag: '실시간',
@@ -648,8 +648,8 @@ export const line = {
     /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
     settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
-    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 양품 의견 */
-    goodOpinion: '양품 의견 (판정에 반영하지 않음)',
+    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 합격 의견 */
+    goodOpinion: '합격 의견 (판정에 반영하지 않음)',
     model: '모델',
     noActor: '작업자 기록 없음',
     partCheck: (who: string, when: string) => `사진 없이 부품을 직접 확인함 · ${who} · ${when}`,

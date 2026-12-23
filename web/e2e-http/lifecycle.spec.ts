@@ -259,7 +259,9 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   await expect(gone).toContainText('삭제됨');
   await expect(gone).toContainText('삭제 당시');
   await expect(gone).toContainText('비운영 검사');
-  await expect(gone).not.toContainText(/남은 재검|재검 대기/);
+  // 삭제한 검사의 확인 대기는 지금 할 일이 아니라 삭제 당시의 수로만 적는다.
+  await expect(gone).toContainText(/삭제 당시 확인 대기 \d+장/);
+  await expect(gone).not.toContainText(/(?<!삭제 당시 )확인 대기/);
   await expect(gone.getByRole('button', { name: /열기/ })).toBeDisabled();
   await shot(page, 'lifecycle-4-archive-filter');
 

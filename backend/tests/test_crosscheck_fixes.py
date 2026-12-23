@@ -74,7 +74,7 @@ def test_no_type_and_no_model_has_an_exception(task, model):
     code, message = exception_policy.refusal(dict(task=task), entry)
     assert code == ("exception_miss_bound_exceeded" if task == "classification" else "exception_unavailable")
     assert message
-    assert {"text_reading": "문자 읽기", "image_enhancement": "이미지 개선"}.get(task, "") in message
+    assert {"text_reading": "문자 읽기", "image_enhancement": "사진 복원"}.get(task, "") in message
     # The dialog offers nothing and says why, whatever the evaluation shows.
     jobs = dict(jobs=dict(m={}))
     for facts in (dict(defects=40, missed=0), dict(defects=3, missed=3), dict(defects=0), None):

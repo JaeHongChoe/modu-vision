@@ -117,7 +117,13 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     ).toBe(
       '최근 사진 200장 중 62장(31%)의 밝기가 학습 사진의 범위를 벗어났습니다. 대부분 낮아졌습니다.',
     );
-    expect(changeSentence(m('score', 2, { value: 0.4, direction: 'up' }))).toContain('불량 쪽으로');
+    const score = (extra: Partial<WatchMeasure>) =>
+      changeSentence(m('score', 2, { value: 0.4, direction: 'up', ...extra }));
+    expect(score({ recent: 0.31, reference: 0.17 })).toContain('불량 쪽으로');
+    expect(score({ recent: 0.1, reference: 0.17, direction: 'down' })).toContain('양품 쪽으로');
+    // 중앙값이 같거나 모르면 방향을 말하지 않는다
+    expect(score({ recent: 0.17, reference: 0.17 })).toContain('중앙값은 같습니다.');
+    expect(score({})).toBe('최근 사진 200장의 모델 점수 분포가 평가 때와 달라졌습니다.');
     expect(changeSentence(m('reviewRate', 1, { value: 0.12, reference: 0.03 }))).toBe(
       '최근 사진 200장의 재검 비율이 12%로, 평가 때의 3%보다 높습니다.',
     );

@@ -78,7 +78,7 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(M.settingText(0.98, 0.88, false)).toBe('판정 기준 98% · 자동 불합격 중지');
   });
 
-  it('두 사람 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
+  it('두 번째 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
     const now = {
       samples: 0,
       overturned: 0,
@@ -528,7 +528,7 @@ describe('결과 화면 예측의 단서', () => {
       fieldBatch: { photos: 335, personShare: 0.83, goodRejected: 29, goodRejectShare: 0.097 },
     } as unknown as RoutingForecast);
     expect(html).toContain(
-      '현장 기준: 사람이 확인한 현장 사진 335장에 지금 설정을 적용하면 재검과 표본 확인을 합한 비율 83%',
+      '현장 기준: 사람이 확인한 현장 사진 335장에 현재 설정을 적용하면 재검과 표본 확인을 합한 비율 83%',
     );
     expect(html).toContain('확인 없이 불합격되는 양품 29장(양품의 9.7%)');
     expect(html).toContain(M.fieldBatchLink);

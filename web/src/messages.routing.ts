@@ -81,10 +81,10 @@ export const routing = {
     `${evaluationName(split)} ${ko(photos)}장 중 재검 ${ko(review)}장 + 표본 약 ${estimate(sample)}장`,
   trial: '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
   /** 첫 문장: 하루 기준 */
-  daily: (toPerson: number, photos: number, afterDesignation = false) =>
-    `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장 중 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
-  dailyExample: (toPerson: number, photos: number, afterDesignation = false) =>
-    `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장을 검사할 때 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
+  daily: (toPerson: number, photos: number) =>
+    `현재 기준에서 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장 중 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
+  dailyExample: (toPerson: number, photos: number) =>
+    `현재 기준에서 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장을 검사할 때 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
   dailyHeldAll: (photos: number) =>
     `자동 합격 보류 중이고 자동 불합격 기준이 없어 하루 ${ko(photos)}장을 검사하면 모두 사람이 확인합니다.`,
   dailyAll: (photos: number) =>
@@ -109,9 +109,9 @@ export const routing = {
   breakdownReview: (n: number) => `재검 ${ko(n)}장`,
   breakdownSample: (n: number) => `불합격 중 확인 표본 약 ${estimate(n)}장`,
   breakdownAudit: (n: number) => `자동 판정 후보 중 무작위 확인 표본 약 ${estimate(n)}장`,
-  held: '자동 합격을 보류하는 동안 합격 후보와 확신이 낮은 사진은 사람이 확인하고, 자동 불합격을 멈춘 경우에는 불합격 후보도 재검으로 보냅니다.',
+  held: '자동 합격을 보류하는 동안 합격 후보와 확신도가 낮은 사진은 사람이 확인하고, 자동 불합격을 멈춘 경우에는 불합격 후보도 재검으로 보냅니다.',
   opened:
-    '자동 합격이 열려 있어도 재검 사진은 모두 사람이 확인합니다. 자동 합격·불합격 사진 중에서는 무작위 확인 표본만 사람이 확인합니다.',
+    '자동 합격을 허용한 동안에도 재검 사진은 모두 사람이 확인합니다. 자동 합격·불합격 사진 중에서는 무작위 확인 표본만 사람이 확인합니다.',
   /** 자동 합격에 아직 없는 근거 */
   missingTitle: '자동 합격에 아직 필요한 근거',
   nothingMissing: '자동 합격에 필요한 근거를 갖추었습니다.',
@@ -131,7 +131,8 @@ export const routing = {
     confirmed === 0 && missed === 0
       ? '현장 근거: 사람이 확정한 불량 부품이 아직 없습니다.'
       : `현장 근거: 사람이 확정한 불량 부품 ${ko(confirmed)}개 · 놓친 불량 ${ko(missed)}개`,
-  fieldNeed: (needed: number) => `놓친 불량 없이 불량 부품 ${ko(needed)}개를 더 확정해야 합니다.`,
+  fieldNeed: (needed: number) =>
+    `앞으로 하나도 놓치지 않는다면 불량 부품 ${ko(needed)}개를 더 확정해야 합니다.`,
   fieldMet: '현장 근거는 갖추었습니다.',
   /** 가장 빠른 정당한 방법 */
   fastestTitle: '가장 빠른 방법',

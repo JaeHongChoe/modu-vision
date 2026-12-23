@@ -20,7 +20,7 @@ export const operation = {
   unlinkedTitle: (name: string, count: number) =>
     `${name} · 작업 기록과 맞지 않는 검사 ${num(count)}건`,
   unlinkedBody:
-    '해당 검사는 검사 목록과 재검 수에서 빠져 있으며 실시간 검사는 재개되지 않습니다. 설치 관리자에게 복구를 요청하십시오. 관리자는 원본을 보존하고 같은 시점의 프로젝트와 사용자 데이터 폴더를 함께 복구한 뒤 서버를 다시 시작하십시오.',
+    '해당 검사는 검사 목록과 확인 대기 수에서 빠져 있으며 실시간 검사는 재개되지 않습니다. 설치 관리자에게 복구를 요청하십시오. 관리자는 원본을 보존하고 같은 시점의 프로젝트와 사용자 데이터 폴더를 함께 복구한 뒤 서버를 다시 시작하십시오.',
   label: '운영 모델',
   none: '운영 모델을 지정하지 않았습니다.',
   manageForInspection: '모델 관리 및 보고서',
@@ -48,7 +48,7 @@ export const operation = {
     liveReview:
       '확신도가 낮거나 처리하지 못한 사진은 재검합니다. 서버를 다시 시작해도 감시는 이어집니다.',
     watching:
-      '화면을 닫아도 서버가 폴더를 계속 지켜봅니다. 아래에서 분류 결과와 재검할 사진을 확인하십시오.',
+      '화면을 닫아도 서버가 폴더를 계속 감시합니다. 아래에서 분류 결과와 재검할 사진을 확인하십시오.',
     scratch:
       '사전 학습 파일 없이 만든 모델입니다. 시험 결과를 현장 판정이나 출하 근거로 사용하지 마십시오.',
     use: '종류 분류에만 사용하십시오. 운영 전에는 종류별로 분류 결과를 확인하십시오.',
@@ -96,7 +96,7 @@ export const operation = {
     loading: '평가 결과를 불러오는 중…',
     failed: '지정 전 확인 내용을 불러오지 못했습니다.',
     changes: '바뀌는 것',
-    from: '지금 운영 모델',
+    from: '현재 운영 모델',
     to: '새 운영 모델',
     noneYet: '없음',
     effects: [
@@ -109,14 +109,14 @@ export const operation = {
     passStopped: '보류 · 저장 평가 기준을 충족해도 합격 후보는 사람이 확인합니다.',
     validation: '평가 결과',
     validationNote:
-      '각 모델이 학습 때 기록한 평가 사진의 판정입니다. 두 모델의 사진 구성이 다르면 숫자를 직접 견줄 수 없습니다.',
+      '각 모델이 학습 때 기록한 평가 사진의 판정입니다. 두 모델의 사진 구성이 다르면 숫자를 직접 비교할 수 없습니다.',
     colItem: '항목',
     colCandidate: '새 운영 모델',
-    colCurrent: '지금 운영 모델',
+    colCurrent: '현재 운영 모델',
     differentGroup: '비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     unknownGroup:
       '같은 비교 묶음인지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
-    retryCurrent: '지금 운영 모델의 검사 영역 다시 확인',
+    retryCurrent: '현재 운영 모델의 검사 영역 다시 확인',
     rowDefects: '평가 사진의 불량',
     rowMissed: '놓친 불량',
     roleNow: '현재 기준',
@@ -158,7 +158,7 @@ export const operation = {
     warnPartialBody: (n: number) =>
       `검증 사진 ${num(n)}장을 판정하지 못해 놓친 불량과 과검출은 미측정입니다. 결과 확인에서 원인을 확인하십시오.`,
     warnNoneTitle: '비교할 검증 불량이 없습니다',
-    warnNoneBody: '이 모델이 불량을 잡는지 평가 사진으로 확인하지 못했습니다.',
+    warnNoneBody: '이 모델이 불량을 놓치는지 평가 사진으로 확인하지 못했습니다.',
     clean:
       '평가 사진의 불량을 놓치지 않았습니다. 자동 불합격을 사용하면 양품도 사람 확인 없이 불합격 처리될 수 있습니다.',
     reason: '지정 사유',
@@ -326,7 +326,7 @@ export const overview = {
   statusFailed:
     '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
   reloadStatus: '운영 상태 다시 불러오기',
-  runsFailed: '검사 목록을 읽지 못해 남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
+  runsFailed: '검사 목록을 읽지 못해 확인 대기 사진과 실시간 검사 상태를 확인할 수 없습니다.',
   restoration: {
     lead: '사진 복원 프로젝트입니다. 복원 전후의 화질을 비교합니다.',
     empty: '등록한 사진이 없습니다. 복원 학습에 쓸 기준 사진을 추가하십시오.',
@@ -353,7 +353,7 @@ export const overview = {
       '프로젝트 담당자에게 모델 학습과 운영 준비 상태를 확인하십시오. ' +
       (inspect
         ? '재검이 남아 있으면 이곳에서 확인을 시작할 수 있습니다.'
-        : '검사 후에는 검사 기록과 남은 재검 수를 볼 수 있습니다.'),
+        : '검사 후에는 검사 기록과 확인 대기 장수를 볼 수 있습니다.'),
     empty: '등록한 사진이 없습니다. 먼저 사진을 추가하고 학습에 쓸 이름표를 확인하십시오.',
     add: '사진 추가',
     after: '사진을 준비한 뒤',
@@ -392,11 +392,11 @@ export const overview = {
   },
   todo: {
     title: '지금 할 일',
-    review: (n: number) => `재검 ${ko(n)}장`,
-    linePhotos: (n: number) => `라인 재검 ${ko(n)}장`,
+    review: (n: number) => `확인 대기 ${ko(n)}장`,
+    linePhotos: (n: number) => `라인 재검 · 확인 대기 ${ko(n)}장`,
     linePhotoScope: '사진을 보관한 라인 판정 중 다른 사람이 맡은 건은 뺍니다.',
     /** 사진을 보관하지 않은 기록이 섞이면 장이 아니라 건으로 세고, 그 수를 따로 밝힌다. */
-    lineRecords: (n: number) => `라인 재검 ${ko(n)}건`,
+    lineRecords: (n: number) => `라인 재검 · 확인 대기 ${ko(n)}건`,
     lineNoPhoto: (n: number) =>
       `이 가운데 ${ko(n)}건은 사진이 보관되지 않았거나 읽을 수 없어 부품을 직접 확인해야 합니다. 다른 사람이 맡은 건은 뺍니다.`,
     lineStart: '라인 재검 확인 시작',
@@ -407,23 +407,23 @@ export const overview = {
     secondError: '두 사람 확인 목록을 불러오지 못했습니다.',
     secondElsewhere: (n: number) =>
       `이 모델에서 두 사람 확인을 마치지 않은 사진이 ${ko(n)}장 있습니다. 첫 판정자와 다른 사람이 확인해야 합니다. 목록에 없으면 담당자에게 확인을 요청하십시오.`,
-    lineStartAria: (n: number) => `라인 재검 ${ko(n)}장 확인 시작`,
-    lineRecordsStartAria: (n: number) => `라인 재검 ${ko(n)}건 확인 시작`,
+    lineStartAria: (n: number) => `확인 대기 ${ko(n)}장 · 라인 재검 확인 시작`,
+    lineRecordsStartAria: (n: number) => `확인 대기 ${ko(n)}건 · 라인 재검 확인 시작`,
     lineError: '라인 재검 목록을 불러오지 못했습니다.',
-    failed: '검사 목록을 불러오지 못해 남은 재검 수를 확인할 수 없습니다.',
+    failed: '검사 목록을 불러오지 못해 확인 대기 장수를 알 수 없습니다.',
     reload: '검사 목록 다시 불러오기',
     archivedReview: '보관한 검사의 현장 확인이 남아 있습니다.',
     reviewRuns: (n: number) => `검사 ${ko(n)}건에 남아 있습니다`,
     withTrials: (n: number) => '이 중 비운영 검사 ' + ko(n) + '장 · 운영 검사부터 확인합니다.',
     trialOnly: '모두 비운영 검사입니다. 운영 추이에 포함되지 않습니다.',
     startTrial: '비운영 검사 재검 확인 시작',
-    startTrialAria: (n: number) => '비운영 검사 재검 ' + ko(n) + '장 확인 시작',
+    startTrialAria: (n: number) => '확인 대기 ' + ko(n) + '장 · 비운영 검사 재검 확인 시작',
     start: '재검 확인 시작',
-    startAria: (n: number) => `재검 ${ko(n)}장 확인 시작`,
+    startAria: (n: number) => `확인 대기 ${ko(n)}장 · 재검 확인 시작`,
     none: '검사 목록에 확인할 사진이 없습니다.',
     noReviewYet: '현재 확정할 재검은 없습니다. 진행 중인 검사가 끝나면 다시 확인하십시오.',
     unknownReviews:
-      '일부 검사의 재검 장수를 확인할 수 없습니다. 검사 기록과 입력 자료를 대조하십시오.',
+      '일부 검사의 확인 대기 장수를 확인할 수 없습니다. 검사 기록과 입력 자료를 대조하십시오.',
     knownOnly: '장수를 확인한 검사만 합산했습니다.',
     deletedFailed: '삭제한 검사의 미처리 내역을 확인하지 못했습니다.',
     leftTitle: '검사 당시 미처리 내역',
@@ -447,14 +447,14 @@ export const overview = {
     moreRuns: (n: number) => `다른 미처리 내역 ${ko(n)}건 보기`,
     currentPage: (current: number, pages: number) => ko(current) + ' / ' + ko(pages) + '쪽',
     deleted: (n: number, partial: boolean) =>
-      '삭제한 검사에 남은 재검 ' + (partial ? '최소 ' : '') + ko(n) + '장',
+      '삭제한 운영 검사 · 삭제 당시 확인 대기 ' + (partial ? '최소 ' : '') + ko(n) + '장',
     deletedNote: (admin: boolean) =>
       '해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다. ' +
       (admin
         ? '출하 전에 결정 기록을 현장 기록 및 백업과 대조하십시오.'
         : '출하 전에 현장 기록과 대조하고 관리자에게 백업 확인을 요청하십시오.'),
     deletedRecords: '전체 재검 기록 보기',
-    line: (n: number) => `라인 재검 ${ko(n)}건`,
+    line: (n: number) => `라인 재검 · 확인 대기 ${ko(n)}건`,
     lineScope: '전체 기간 · 비운영 검사 제외',
     lineDetails:
       '결정 기록에서 출처가 ‘라인’인 재검을 찾으십시오. 처리하지 못한 요청도 포함됩니다.',
@@ -474,7 +474,7 @@ export const overview = {
     samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
     samplesNote: '부품 하나에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',
     samplesElsewhere:
-      '검사 목록에 남은 재검은 없습니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
+      '검사 목록의 확인 대기는 0장입니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
     pendingOnly: '표본 확인 대기',
     records: '결정 기록 보기',
   },
@@ -539,9 +539,9 @@ export const overview = {
     watch: '실시간 검사',
     watchState: {
       accepted: '시작하는 중',
-      running: '지켜보는 중',
+      running: '감시 중',
       paused: '일시 정지',
-      stopping: '멈추는 중',
+      stopping: '중지하는 중',
       failed: '입력 중단',
     } as Record<string, string>,
     watchLast: (t: string) => `오늘 마지막 판정 ${t}`,
@@ -646,7 +646,7 @@ export const overview = {
       '기준의 변경 여부를 확인할 수 없습니다. 다시 확인해도 같으면 서버 관리자에게 업데이트 여부를 문의하십시오.',
     digits: '소수점과 기호를 빼고 숫자만 입력하십시오.',
     belowFloor:
-      '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 불량 사진 30장보다 적은 평가로는 자동 합격을 열 수 없습니다. 30장 이상으로 입력하십시오.',
+      '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 불량 사진 30장보다 적은 평가로는 자동 합격을 허용할 수 없습니다. 30장 이상으로 입력하십시오.',
     tooMany: '정확히 저장할 수 있는 장수를 넘었습니다. 더 작은 수를 입력하십시오.',
     noChange: '장수가 현재 기준과 같습니다.',
     oldMinimum:
@@ -721,7 +721,7 @@ export const overview = {
   /** 되돌리기 전의 느슨한 기준에서 자동 합격으로 나간 판정: 설정 화면에서 판정 번호를 본다 */
   passedEarlier: (count: number) =>
     count > 0
-      ? `되돌리기 전 기준에서 자동 합격으로 나간 판정이 ${num(count)}건 있습니다. 프로젝트 설정에서 판정 번호를 보고 다시 확인하십시오.`
+      ? `되돌리기 전 기준에서 자동 합격으로 처리한 판정이 ${num(count)}건 있습니다. 프로젝트 설정에서 판정 번호를 보고 다시 확인하십시오.`
       : '',
   /** 담당자가 위 알림을 읽었다고 기록하는 단추 */
   upgradeNotices: {
@@ -737,13 +737,13 @@ export const overview = {
   },
   /** 서버를 올릴 때 저장된 현장 확인 결과를 다시 세어 자동 합격을 닫았다는 알림 */
   fieldRecount: {
-    title: '현장 확인 결과를 다시 세어 자동 합격을 닫았습니다',
-    units: (count: number) => `다시 센 검사 조건은 ${num(count)}개입니다.`,
+    title: '현장 확인 결과를 다시 집계해 자동 합격을 보류했습니다',
+    units: (count: number) => `다시 집계한 검사 조건은 ${num(count)}개입니다.`,
   },
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',
     body: (count: number, when: string | null) =>
-      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 이 판부터 합격은 이어받지 않으므로 이전 버전에서 이어받은 합격은 원래 판정과 관계없이 재검으로 돌렸습니다. 이어받은 불합격은 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐던 경우입니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
+      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 이 버전부터 합격은 이어받지 않으므로 이전 버전에서 이어받은 합격은 원래 판정과 관계없이 재검으로 돌렸습니다. 이어받은 불합격은 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐던 경우입니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
     link: '검사 목록 보기',
   },
   pendingReturns: {
@@ -951,7 +951,7 @@ export const overview = {
     inspected: '검사',
     pass: '합격',
     fail: '불합격',
-    waiting: '재검 판정',
+    waiting: '확인 대기',
     confirmed: '사람이 확정',
     sorted: '종류 분류',
     count: (n: number) => `${ko(n)}장`,
@@ -975,9 +975,9 @@ export const overview = {
     records: '기록 보기',
   },
   drift: {
-    title: '변화 감지',
+    title: '날짜별 판정 변화',
     lead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
-    open: '변화 감지 보기',
+    open: '날짜별 판정 변화 보기',
   },
 } as const;
 

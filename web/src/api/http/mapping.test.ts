@@ -306,7 +306,7 @@ describe('만들기 작업', () => {
     expect(blocked.deviceNote).toContain('관리자에게 장치 사용 여부를 문의하십시오.');
     expect(blocked.deviceNote).toContain('서버 관리자는 관리 → GPU에서 예약을 확인하십시오.');
     expect(blocked.deviceNote).not.toContain('바로 시작');
-    expect(waiting.deviceNote).toContain('남은 메모리가 이 학습에 모자라');
+    expect(waiting.deviceNote).toContain('남은 메모리가 이 학습에 부족해');
     expect(
       trainingJobFromServer(job({ state: 'queued', waitReason: 'new_code' })).deviceNote,
     ).toContain('장치가 배정되면');

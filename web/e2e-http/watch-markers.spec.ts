@@ -374,7 +374,7 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
       mkdirSync(input);
       try {
         await expect(panel).toContainText('입력 중단');
-        await expect(panel).not.toContainText('지켜보는 중');
+        await expect(panel).not.toContainText(/감시 중(?!지)/);
         await expect(markers).toHaveText('—');
         await expect(page.getByRole('alert').filter({ hasText: '원인을 해결한 뒤' })).toBeVisible();
         await expect(panel.getByRole('button', { name: '감시 중지' })).toBeEnabled();
@@ -400,7 +400,7 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
         renameSync(original, input);
       }
       await panel.getByRole('button', { name: '다시 시작' }).click();
-      await expect(panel).toContainText('지켜보는 중');
+      await expect(panel).toContainText(/감시 중(?!지)/);
       await expect(markers).toHaveText('1');
       await expect(pace).toContainText('파일 1개의 완료 표시를 기다리는 중');
     });

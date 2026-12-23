@@ -1,9 +1,7 @@
 import { JudgeError } from './JudgeError';
 import { useResultModel } from './useResultModel';
 import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
-import { overview } from '../../messages.operation';
 import { permission } from '../../messages.access';
-import { usePersonName } from '../TeamSession';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { record as REC } from '../../messages.record';
 import { ApiError, useAnomalyChange, useJudgePhoto, type Photo, type Project } from '../../api';
@@ -11,7 +9,6 @@ import type { AnomalyPhoto, AnomalyResults } from '../../api/anomaly';
 import type { PassEvidence } from '../../api/passEvidence';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { ConfirmDialog } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
@@ -38,7 +35,6 @@ import {
   type ThresholdRange,
 } from '../../domain/anomaly';
 import { TASKS } from '../../domain/tasks';
-import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
 import { anomaly as M, app, common, result as R } from '../../messages';
 import { mistake as MK } from '../../messages.review';
@@ -65,7 +61,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
     : project.passEvidence && project.passEvidence.modelId === facts.modelId
       ? project.passEvidence
       : (facts.passEvidence ?? null);
-  const held = folderPassHeld(evidence, project.activeModelId);
+  const held = folderPassHeld(evidence);
   const anomalyMissed =
     facts.evaluationFacts === undefined
       ? facts.independent.defects > 0
@@ -107,7 +103,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           }
         />
       ) : (
-        <AutoOkNotice project={project} facts={facts} fmt={fmt} />
+        <SuspendedNotice project={project} facts={facts} />
       )}
       <Fold summary={M.detailFold}>
         {!evidence && (
@@ -154,7 +150,8 @@ function unverified(facts: AnomalyResults, evidence: PassEvidence | null): boole
   return (
     (facts.independent.defects === 0 && facts.independent.good > 0) ||
     state === 'goodOnly' ||
-    state === 'unverified'
+    // 현장 근거를 계산하지 않은 이전 서버: 보류 사유가 있어도 불량 검증은 없다
+    (!!evidence?.onlyGood && typeof evidence.verified !== 'boolean')
   );
 }
 
@@ -299,108 +296,14 @@ function AnomalySummary({
   );
 }
 
-/* ---------- 자동 합격 보류·허용 ---------- */
+/* ---------- 자동 합격 보류 ---------- */
 
-function AutoOkNotice({
-  project,
-  facts,
-  fmt,
-}: {
-  project: Project;
-  facts: AnomalyResults;
-  fmt: (n: number) => string;
-}) {
-  const person = usePersonName();
-  const change = useAnomalyChange(project.id);
-  const toast = useToast();
-  const [confirming, setConfirming] = useState(false);
-  const [writtenReason, setWrittenReason] = useState('');
-  const trigger = useRef<HTMLButtonElement>(null);
-  // 보류 이유와 허용 기록은 지금 기준의 것(프로젝트)을 읽는다. 결과의 값은 학습 때 기준이다.
+/** 근거 표가 없는 이전 정책의 보류 안내. 지금 기준의 이유(프로젝트)를 결과의 학습 때 이유보다 먼저 읽는다. */
+function SuspendedNotice({ project, facts }: { project: Project; facts: AnomalyResults }) {
   const policy = project.anomalyPolicy;
   const reason = (policy ? policy.reason : facts.reason) as AnomalyResults['reason'];
-  const override = (policy ? policy.autoOkOverride : facts.autoOkOverride) as
-    AnomalyResults['autoOkOverride'] | null;
   if (!reason || !M.reasons[reason]) return null;
-  const manage = project.access?.canDesignate ?? true;
-  const locked = !manage || change.isPending || project.status === 'training';
-  const save = (enabled: boolean) =>
-    change.mutate(
-      {
-        modelId: facts.modelId,
-        // 허용은 지금 기준에 대한 결정이다 (결과의 기준은 학습 때 값으로 고정되어 있다)
-        override: {
-          enabled,
-          writtenReason: writtenReason.trim(),
-          releaseRevision: project.passEvidence?.releaseRevision ?? policy?.releaseRevision,
-          expectedRegionRevision: project.passEvidence?.regionRevision,
-          reason,
-          threshold:
-            typeof project.reviewThreshold === 'number' ? project.reviewThreshold : facts.threshold,
-        },
-      },
-      { onError: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed) },
-    );
-  return (
-    <>
-      <WarningBox
-        tone="warn"
-        title={override ? M.overridden : M.suspended}
-        body={override ? M.overriddenBody(M.reasons[reason]) : M.suspendedBody(M.reasons[reason])}
-      >
-        {override && (
-          <p className="small">
-            {
-              overview.passCriterion[
-                override.writtenReason ? 'manager_exception' : 'legacy_allowance'
-              ]
-            }{' '}
-            · {M.recorded(person(override.actor), formatUnix(override.at) ?? '—')}
-            {override.writtenReason && ` · ${override.writtenReason}`}
-          </p>
-        )}
-        {!override && manage && (
-          <label className="field">
-            <span className="flabel">자동 합격 예외 허용 사유</span>
-            <textarea
-              className="input"
-              required
-              maxLength={500}
-              value={writtenReason}
-              onChange={(event) => setWrittenReason(event.target.value)}
-            />
-          </label>
-        )}
-        <Button
-          size="sm"
-          ref={trigger}
-          disabled={locked || (!override && !writtenReason.trim())}
-          onClick={() => (override ? save(false) : setConfirming(true))}
-        >
-          {override ? M.disable : M.enable}
-        </Button>
-      </WarningBox>
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={(open) => {
-          if (!open) {
-            setConfirming(false);
-            requestAnimationFrame(() => trigger.current?.focus());
-          }
-        }}
-        title={M.confirmTitle}
-        body={M.confirmation(
-          M.reasons[reason],
-          fmt(
-            typeof project.reviewThreshold === 'number' ? project.reviewThreshold : facts.threshold,
-          ),
-        )}
-        keepLabel={common.cancel}
-        confirmLabel={M.confirm}
-        onConfirm={() => !locked && writtenReason.trim() && save(true)}
-      />
-    </>
-  );
+  return <WarningBox tone="warn" title={M.suspended} body={M.suspendedBody(M.reasons[reason])} />;
 }
 
 /* ---------- 사진 ---------- */
@@ -900,7 +803,6 @@ function ScoreStrip({
 /* ---------- 단일 사진 판정 ---------- */
 
 function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => string }) {
-  const person = usePersonName();
   const judge = useJudgePhoto(project.id, useResultModel(project).choice);
   const [overlay, setOverlay] = useState(true);
   const [opacity, setOpacity] = useState(60);
@@ -967,22 +869,6 @@ function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => 
               prediction.reason !== 'model_evidence_unavailable' && (
                 <p className="small muted">{M.reasons[prediction.reason]}</p>
               )}
-            {prediction.autoOkOverride && (
-              <p className="small muted">
-                {
-                  overview.passCriterion[
-                    prediction.autoOkOverride.writtenReason
-                      ? 'manager_exception'
-                      : 'legacy_allowance'
-                  ]
-                }{' '}
-                ·{' '}
-                {M.recorded(
-                  person(prediction.autoOkOverride.actor),
-                  formatUnix(prediction.autoOkOverride.at) ?? '—',
-                )}
-              </p>
-            )}
             <JudgmentNotice judged={judge.data} project={project} />
             <p className="small muted judged-name">{judge.data.photo.file}</p>
             <JudgmentPhoto

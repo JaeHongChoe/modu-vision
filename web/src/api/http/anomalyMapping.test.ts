@@ -151,7 +151,7 @@ test('states what the sample can show instead of a raw upper bound', () => {
   const caught = missStatement(parts(16, 0, 0.17075));
   expect(caught).toEqual({ kind: 'caught', parts: 16, upper: 17.1 });
   expect(M.missCaught(16, 17.1)).toBe(
-    '시험한 불량 부품 16개를 모두 찾았습니다. 시험한 부품 수를 고려한 놓침 비율의 95% 상한은 17.1%입니다. 실제 불량을 모두 찾는다는 뜻은 아닙니다.',
+    '시험한 불량 부품 16개를 모두 찾았습니다. 시험한 부품 수를 고려하면 놓칠 수 있는 비율은 17.1% 이하입니다(95% 신뢰). 실제 불량을 모두 찾는다는 뜻은 아닙니다.',
   );
   expect(missStatement(parts(24, 0, 1 - Math.pow(0.05, 1 / 24)))).toEqual({
     kind: 'caught',

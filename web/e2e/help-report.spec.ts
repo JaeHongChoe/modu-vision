@@ -429,7 +429,7 @@ test('도움말에서 선택한 제목 바로 위를 조금 보더라도 목차�
   await expect(selected).toHaveCount(1);
   await expect(selected).not.toHaveText('운영 추이');
   // 줄바꿈에 따라 같은 거리에서 보이는 문단이 다르므로 앞의 세 절을 차례로 맨 위에 놓는다.
-  for (const title of ['남은 재검과 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
+  for (const title of ['확인 대기와 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
     const earlier = page
       .locator('article.help-doc')
       .getByRole('heading', { name: title, exact: true });

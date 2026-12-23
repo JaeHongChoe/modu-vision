@@ -22,8 +22,8 @@ import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { Fold } from '../../components/Fold';
 import { region } from '../../messages.region';
-import { evidence, routingHold } from '../../messages.evidence';
-import { evidenceState, isModelStop } from '../../domain/passEvidence';
+import { routingHold } from '../../messages.evidence';
+import { isModelStop } from '../../domain/passEvidence';
 import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
@@ -130,9 +130,6 @@ function Body({
   const designate = useSetActiveModel(projectId);
   const modelsQuery = useModels(projectId);
   const project = useProject(projectId).data;
-  const currentEvidence = project?.passEvidence;
-  const resetsTrial =
-    !preview.currentModelId && currentEvidence && evidenceState(currentEvidence) === 'released';
   const models = modelsQuery.data?.items;
   const sorting = preview.classificationMode === 'sorting';
   const differentCandidate = differentNormalRole(preview.candidateTraining);
@@ -564,7 +561,6 @@ function Body({
           )}
         </p>
       )}
-      {resetsTrial && <p className="small warn">{evidence.release.trialReset}</p>}
       {preview.fieldComparisonRequired && (
         <p className="form-error" role="alert">
           {M.dialog.fieldComparison}

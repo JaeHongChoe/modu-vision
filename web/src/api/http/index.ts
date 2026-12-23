@@ -617,6 +617,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           unavailableTasks: {
             text_reading: common.serverUnreachable,
             image_enhancement: common.serverUnreachable,
+            anomaly: common.serverUnreachable,
           },
         }));
       // 사진 수는 서버가 알려 준 묶음의 실제 장수. 이전 서버는 주지 않아 묶음의 기본 24장으로 말한다.
@@ -629,6 +630,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         unavailableTasks: {
           reading: caps.unavailableTasks?.text_reading,
           enhancement: caps.unavailableTasks?.image_enhancement,
+          anomaly: caps.unavailableTasks?.anomaly,
         },
       };
     },
@@ -1105,16 +1107,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
       }),
-    async setAnomalyOverride(projectId, modelId, input) {
-      const { releaseRevision, ...body } = input;
-      // 승인할 때 본 근거를 고정합니다. 다른 요청이 읽은 최근 프로젝트로 바꾸지 않습니다.
-      const expected = releaseRevision ? { 'If-Match': releaseRevision } : ifMatch(projectId);
-      await http.json(`/projects/${projectId}/models/${modelId}/auto-ok`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...expected },
-        body: JSON.stringify(body),
-      });
-    },
     async getTrainingPlan(projectId, speedName) {
       const speed = SERVER_SPEED[speedName] ?? 'fast';
       const [{ counts, inputIssues }, estimate] = await Promise.all([

@@ -880,7 +880,7 @@ export class FakeInspections {
       },
     };
     if (decision === 'OK' && row.disputedDecision === 'NG') {
-      // 서버처럼: 양품 정리는 담당자 한 사람의 양품 의견이다. 불량 의견이 남아 있으면 합격이 아니다.
+      // 서버처럼: 합격으로 정리한 것은 담당자 한 사람의 합격 의견이다. 불합격 의견이 남아 있으면 합격이 아니다.
       // 시험용 서버에는 사용자가 한 사람이므로 다른 의견도 같은 사람의 것이다.
       row.returnedFor = 'settlement_open';
       row.returnedForDisagreement = false;
@@ -965,7 +965,7 @@ export class FakeInspections {
     region.sourceRun = null;
     region.reviewer = '시험 사용자';
     region.reviewedAt = new Date().toISOString();
-    // 서버처럼: 불량으로 확인한 영역은 그 사진에 대한 불량 의견이다. 합격이던 사진은 재검 대기가 된다.
+    // 서버처럼: 불량으로 확인한 영역은 그 사진에 대한 불합격 의견이다. 합격이던 사진은 재검 대기가 된다.
     const confirmed = decision === 'confirm';
     region.defectStands = confirmed;
     region.ownDefect = confirmed;

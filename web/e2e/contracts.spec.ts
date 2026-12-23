@@ -108,7 +108,7 @@ test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기�
   await expect(history.locator('summary')).toContainText('부분 평가');
   await history.locator('summary').click();
   await expect(history.getByRole('row').nth(1)).toContainText('6 / 7장');
-  await expect(history.getByRole('row').nth(1)).toContainText('뺀 사진: 파일이 바뀜 1');
+  await expect(history.getByRole('row').nth(1)).toContainText('제외한 사진: 파일이 바뀜 1장');
   // 학습 당시 숫자(제목)는 바뀌지 않는다
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
     '시험 사진 40장 중 38장 정답',
@@ -285,7 +285,7 @@ test('허용량에 닿으면 언제 풀리는지 말한다', async ({ page }) =>
   await page.goto('/p/recent-parts/train?fake=fast&record=job-quota');
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(
-    page.getByRole('alert').filter({ hasText: '진행 중인 작업이 하나 끝나면 바로' }),
+    page.getByRole('alert').filter({ hasText: '진행 중인 작업이 하나 끝난 뒤 다시' }),
   ).toBeVisible();
   // 시작하기 전에도 이 계정의 작업 허용량을 다 썼다고 말한다
   await expect(page.locator('.allowance-line.out')).toContainText('지금 모두 쓰고 있습니다');

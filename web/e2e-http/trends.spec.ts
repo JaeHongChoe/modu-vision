@@ -575,7 +575,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     await route.fulfill({ response, json: data });
   });
   const field = { ...fieldEvidence, caught: 120, missed: 0 };
-  const proof = '목표 범위 안에 있음을 확인했습니다.';
+  const proof = '놓칠 수 있는 비율(95% 신뢰)이 목표 이내입니다.';
   for (const change of [
     null,
     { fieldEvidence: { ...field, caught: 1, missed: 1 } },
@@ -913,7 +913,9 @@ test('확인 대기와 근거 누락을 놓친 불량 0건으로 보고하지 �
   await expect(card).toContainText('삭제-근거.png');
   await expect(card.getByRole('button', { name: '사진 다시 읽기' })).toHaveCount(0);
   await expect(card.locator('.evidence img')).toHaveCount(0);
-  await expect(page.getByText(/확인 대기 중 1장은 삭제한 검사의 기록입니다/)).toHaveCount(2);
+  await expect(page.getByText(/확인 대기에는 삭제한 검사의 사진 1장이 들어 있습니다/)).toHaveCount(
+    2,
+  );
   await expect(page.getByTestId('yield-caution')).toHaveCount(0);
   expect(photos).toBe(2);
 });

@@ -1,16 +1,12 @@
-import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ApiError, useAnomalyChange, useProject, type Project } from '../../api';
+import { useProject, type Project } from '../../api';
 import type { PassEvidence } from '../../api/passEvidence';
-import type { SuspensionReason } from '../../api/anomaly';
-import { Button } from '../../components/Button';
-import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { RoutingForecastBlock } from './RoutingForecast';
+import { PassProgressDetails, PassProgressLine } from './PassProgress';
 import { Pill } from '../../components/Tag';
-import { useToast } from '../../components/Toast';
 import {
   captureEmpty,
   closedAgain,
@@ -32,9 +28,8 @@ import { useFieldNotice } from '../../api/homeHooks';
 export const TONE: Record<EvidenceState, 'ok' | 'warn'> = {
   open: 'ok',
   held: 'warn',
-  released: 'warn',
   goodOnly: 'warn',
-  unverified: 'warn',
+  unconfirmed: 'warn',
 };
 
 /** 자동 합격 블록의 주 단추: 여는 곳, 이름, 누른 뒤의 일 */
@@ -54,19 +49,19 @@ export const EVIDENCE_ANCHOR = 'pass-evidence';
 export const evidencePath = (projectId: string) => `/p/${projectId}/result#${EVIDENCE_ANCHOR}`;
 
 /** 폴더 검사에서 합격 후보를 사람이 확인하는가 */
-export function isHeld(
-  project: Pick<Project, 'passEvidence' | 'activeModelId'> | undefined | null,
-): boolean {
-  return folderPassHeld(project?.passEvidence, project?.activeModelId);
+export function isHeld(project: Pick<Project, 'passEvidence'> | undefined | null): boolean {
+  return folderPassHeld(project?.passEvidence);
+}
+
+/** 화면에 쓸 상태. 허용이라는 응답의 상한이 목표를 넘으면 숫자가 서로 맞지 않으므로 허용으로 표시하지 않는다. */
+function shownState(e: PassEvidence): EvidenceState {
+  const state = evidenceState(e);
+  return state === 'open' && evidenceFigures(e).bound?.within === false ? 'unconfirmed' : state;
 }
 
 /** 자동 합격 블록의 첫 문장 (작업자의 말). 운영 현황의 상태 줄도 같은 문장을 쓴다. */
-export function evidenceSummary(
-  e: PassEvidence,
-  person: (u: string) => string,
-  trial = false,
-): string {
-  const state = evidenceState(e);
+export function evidenceSummary(e: PassEvidence): string {
+  const state = shownState(e);
   const f = evidenceFigures(e);
   if (e.field?.deletedReview && e.reason === 'overdue_audit') return M.field.deletedOverdue;
   if (e.reason && isModelStop(e.reason)) return M.summary.held[e.reason] ?? M.summary.held.other!;
@@ -79,20 +74,11 @@ export function evidenceSummary(
       ? f.checked
         ? M.summary.open(f.checked.defects)
         : M.summary.openNoCount
-      : state === 'unverified'
-        ? M.summary.unverified
-        : state === 'goodOnly'
-          ? M.summary.goodOnly(
-              e.targetReviewShare !== null ? percentText(e.targetReviewShare) : null,
-            )
-          : state === 'released' && e.override
-            ? [
-                M.summary.released(person(e.override.actor), evidenceTime(e.override.at), trial),
-                e.override.writtenReason,
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            : (M.summary.held[e.reason ?? ''] ?? M.summary.held.other!);
+      : state === 'goodOnly'
+        ? M.summary.goodOnly(e.targetReviewShare !== null ? percentText(e.targetReviewShare) : null)
+        : state === 'unconfirmed'
+          ? M.summary.unconfirmed
+          : (M.summary.held[e.reason ?? ''] ?? M.summary.held.other!);
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
@@ -107,7 +93,7 @@ export function evidenceSummary(
       : state === 'held' && e.passCriterion.rule === 'manager_exception'
         ? overview.passCriterion.storedException
         : overview.passCriterion[e.passCriterion.rule],
-    e.passCriterion.reason === e.override?.writtenReason ? null : e.passCriterion.reason,
+    e.passCriterion.reason,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -115,7 +101,7 @@ export function evidenceSummary(
 
 /**
  * 결과 확인의 자동 합격: 상태 낱말 하나, 작업자의 말로 한 문장, 보류 중이면 진행 한 줄과 주 단추 하나.
- * 상한·95%·목표·순위 표는 접힌 "근거 보기" 안에만 둔다. 목표 변경과 먼저 허용은 프로젝트 설정(담당자)에만 있다.
+ * 상한·95%·목표·순위 표는 접힌 "근거 보기" 안에만 둔다. 목표 변경은 프로젝트 설정(담당자)에만 있다.
  */
 export function PassEvidencePanel({
   project,
@@ -128,10 +114,9 @@ export function PassEvidencePanel({
   evidence: PassEvidence;
   details?: ReactNode;
 }) {
-  const person = usePersonName();
   const titleId = useId();
   const location = useLocation();
-  const state = evidenceState(e);
+  const state = shownState(e);
   const f = evidenceFigures(e);
   const manager = !!project.access?.actions.includes('manage');
   const forecast = useRoutingForecast(project.id, e.modelId);
@@ -146,8 +131,7 @@ export function PassEvidencePanel({
     box.current?.scrollIntoView({ block: 'start' });
   }, [fromAnchor]);
 
-  const trialRelease = state === 'released' && !project.activeModelId;
-  const summary = evidenceSummary(e, person, trialRelease);
+  const summary = evidenceSummary(e);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
   // 현장 근거 계약이 없는 이전 서버의 양품만 모델(goodOnly)은 불량 사진을 넣는 것이 다음 일이다.
   const stored = state === 'held' && !designationBlocked ? storedFirst(e, forecast.data) : null;
@@ -216,12 +200,14 @@ export function PassEvidencePanel({
         </div>
       )}
 
+      <PassProgressLine forecast={forecast.data} />
+      {open && <PassProgressDetails forecast={forecast.data} />}
+
       {canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
           projectId={project.id}
           modelId={e.modelId}
           variant={open ? 'full' : 'summary'}
-          afterDesignation={trialRelease}
           designationBlocked={designationBlocked}
         />
       )}
@@ -348,8 +334,7 @@ function EvidenceDetails({
       ) : (
         e.reason &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
-        state !== 'open' &&
-        state !== 'unverified' && <p>{M.reason[e.reason] ?? M.reason.other}</p>
+        state !== 'open' && <p>{M.reason[e.reason] ?? M.reason.other}</p>
       )}
       <ReentryDetails evidence={e} />
       {ff && (
@@ -377,19 +362,28 @@ function EvidenceDetails({
                 <dd>{M.field.unitsValue(e.units.registered, e.units.opened)}</dd>
               </div>
             )}
-            {(ff.audit || state === 'open' || state === 'unverified' || again) && (
+            {(ff.audit ||
+              (e.field?.auditUnknown && e.field.auditMissed > 0) ||
+              state === 'open' ||
+              (state === 'goodOnly' && !e.reason) ||
+              again) && (
               <div>
                 <dt>{M.field.audit}</dt>
                 <dd>
-                  {ff.audit
-                    ? M.field.auditValue(
-                        ff.audit.bundles,
-                        ff.audit.caught,
-                        ff.audit.missed,
-                        ff.audit.good,
-                        ff.audit.pending,
-                      )
-                    : M.field.auditNone}
+                  {e.field?.auditUnknown
+                    ? M.field.auditUnknown(e.field.auditMissed)
+                    : ff.audit
+                      ? M.field.auditValue(
+                          ff.audit.bundles,
+                          ff.audit.caught,
+                          ff.audit.missed,
+                          ff.audit.good,
+                          ff.audit.pending,
+                        ) +
+                        (e.field?.auditPendingKnown === false
+                          ? ` · ${M.field.auditPendingUnknown}`
+                          : '')
+                      : M.field.auditNone}
                 </dd>
               </div>
             )}
@@ -440,7 +434,7 @@ function EvidenceDetails({
                 ? M.fact.checkedValue(f.checked.defects, f.checked.caught, f.checked.missed)
                 : e.defects === 0
                   ? M.fact.checkedNone
-                  : M.release.unmeasured}
+                  : M.fact.unmeasured}
             </dd>
           </div>
           <div>
@@ -586,7 +580,7 @@ function ReviewRanking({ evidence: e }: { evidence: PassEvidence }) {
  */
 export function HeldNote({
   project,
-  held = isHeld(project),
+  held,
   count = null,
   className,
 }: {
@@ -597,11 +591,16 @@ export function HeldNote({
   count?: number | null;
   className?: string;
 }) {
-  if (!held) return null;
+  if (!(held ?? isHeld(project))) return null;
+  // 검사 당시의 값이 있으면 보류였음을 안다. 없을 때만 지금 근거의 상태를 말한다.
+  const unknown =
+    held === undefined &&
+    !!project.passEvidence &&
+    evidenceState(project.passEvidence) === 'unconfirmed';
   return (
     <p className={['held-note', className].filter(Boolean).join(' ')}>
-      <Pill tone="warn">{M.state.held}</Pill>
-      <span>{M.held.line}</span>
+      <Pill tone="warn">{unknown ? M.state.unconfirmed : M.state.held}</Pill>
+      <span>{unknown ? M.held.unconfirmed : M.held.line}</span>
       {count !== null && count > 0 && <span>{M.held.count(count)}</span>}
       <Link className="link" to={evidencePath(project.id)}>
         {M.held.link}
@@ -636,239 +635,4 @@ function ProjectHeldFromDetail({
 }) {
   const project = useProject(projectId).data;
   return project ? <HeldNote project={project} className={className} /> : null;
-}
-
-/** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string): string {
-  const refusal = M.actions.releaseRefused;
-  if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
-  const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
-  if (why && isModelStop(reason)) return why;
-  return [why, refusal.other].filter(Boolean).join(' ');
-}
-
-/**
- * 프로젝트 설정의 먼저 허용 (담당자): 현재 선택한 모델이 "근거가 적어 보류"일 때만. 그때의 근거 표를 다시 보이고
- * 문구를 그대로 입력해야 한다. 담당자가 허용한 상태면 해제 단추가 있다.
- */
-export function AutoPassRelease({ project }: { project: Project }) {
-  const person = usePersonName();
-  const e = project.passEvidence;
-  const change = useAnomalyChange(project.id);
-  const toast = useToast();
-  const [opened, setOpened] = useState<string | null>(null);
-  const [writtenReason, setWrittenReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  if (!e || project.access?.canDesignate === false) return null;
-  const state = evidenceState(e);
-  if (state !== 'held' && state !== 'released') return null;
-  const f = evidenceFigures(e);
-  // 서버는 현재 선택한 모델의 "근거가 적어 보류" 상태에만 먼저 허용을 받는다.
-  const selected = (project.activeModelId ?? project.latestModelId ?? e.modelId) === e.modelId;
-  const trial = !project.activeModelId;
-  // 서버가 받는 사유는 작업마다 다르다 (routes.py의 자동 합격 승인): 분류는 근거 부족만, 검출·분할은
-  // 허용하지 않고, 이상 영역은 근거 부족과 사전 학습 없이 학습한 모델을 받는다. 받지 않는 사유에는 단추 대신 이유를 말한다.
-  const accepted = releaseReasons();
-  const reasonOk = e.reason !== null && accepted.includes(e.reason);
-  const releasable =
-    state === 'held' && reasonOk && e.modelId !== null && e.threshold !== null && selected;
-  const notReleasable =
-    state === 'held' && !reasonOk && e.reason !== null
-      ? project.task === 'anomaly'
-        ? M.actions.noException
-        : refusalReason(e.reason)
-      : null;
-  const revision =
-    e.releaseRevision ??
-    JSON.stringify([
-      e.modelId,
-      e.threshold,
-      e.reason,
-      e.missRateTarget,
-      e.regionRevision,
-      e.defects,
-      e.misses,
-    ]);
-  const changed = opened !== null && revision !== opened;
-  const save = (enabled: boolean) => {
-    if (
-      !e.modelId ||
-      e.threshold === null ||
-      !e.reason ||
-      (enabled && (!releasable || opened !== revision))
-    )
-      return;
-    if (enabled && !writtenReason.trim()) {
-      setError('자동 합격 예외 허용 사유를 입력하십시오.');
-      return;
-    }
-    setError(null);
-    change.mutate(
-      {
-        modelId: e.modelId,
-        override: {
-          enabled,
-          reason: e.reason as SuspensionReason,
-          threshold: e.threshold,
-          writtenReason: enabled ? writtenReason.trim() : undefined,
-          releaseRevision: e.releaseRevision,
-          expectedRegionRevision: e.regionRevision,
-        },
-      },
-      {
-        onSuccess: () => {
-          setOpened(null);
-          setWrittenReason('');
-          toast(
-            !enabled ? M.actions.revoked : trial ? M.actions.trialReleased : M.actions.released,
-          );
-        },
-        onError: (err) => {
-          if (err instanceof ApiError && err.code === 'limitation_changed') {
-            setOpened(null);
-            setWrittenReason('');
-            toast(M.release.stale);
-            return;
-          }
-          const text = err instanceof ApiError ? err.message : M.actions.failed;
-          if (enabled) setError(text);
-          else toast(text);
-        },
-      },
-    );
-  };
-  return (
-    <div className="stack release-box">
-      {state === 'released' && e.override ? (
-        <p className="small">
-          {
-            overview.passCriterion[
-              e.passCriterion?.rule ??
-                (e.override.writtenReason ? 'manager_exception' : 'legacy_allowance')
-            ]
-          }
-          {' · '}
-          {M.summary.released(person(e.override.actor), evidenceTime(e.override.at), trial)}
-          {e.override.writtenReason && ` · ${e.override.writtenReason}`}
-        </p>
-      ) : (
-        <p className="small muted">
-          {releasable
-            ? trial
-              ? M.actions.trialReleaseLead
-              : M.actions.releaseLead
-            : notReleasable
-              ? notReleasable
-              : !selected
-                ? M.actions.releaseNotLatest
-                : null}
-        </p>
-      )}
-      <div className="row">
-        {releasable && (
-          <Button
-            size="sm"
-            ref={trigger}
-            disabled={change.isPending}
-            onClick={() => {
-              setWrittenReason('');
-              setError(null);
-              setOpened(revision);
-            }}
-          >
-            {M.actions.release}
-          </Button>
-        )}
-        {state === 'released' && (
-          <Button size="sm" disabled={change.isPending} onClick={() => save(false)}>
-            {M.actions.revoke}
-          </Button>
-        )}
-      </div>
-      <TypedConfirmDialog
-        open={opened !== null && releasable}
-        onOpenChange={(next) => {
-          setOpened(next ? revision : null);
-          if (!next) {
-            setError(null);
-            requestAnimationFrame(() => trigger.current?.focus());
-          }
-        }}
-        title={M.release.title}
-        word={M.release.confirmWord}
-        typeLabel={M.release.typeLabel(M.release.confirmWord)}
-        mismatch={M.release.mismatch}
-        keepLabel={M.release.keep}
-        confirmLabel={M.release.confirm}
-        busy={change.isPending || changed}
-        error={changed ? M.release.stale : error}
-        onConfirm={() => save(true)}
-      >
-        <p>{trial ? M.release.trialLead : M.release.lead}</p>
-        <label className="field">
-          <span className="flabel">자동 합격 예외 허용 사유</span>
-          <textarea
-            className="input"
-            aria-required="true"
-            maxLength={500}
-            value={writtenReason}
-            onChange={(event) => setWrittenReason(event.target.value)}
-          />
-        </label>
-        <table className="data-table evidence-table">
-          <caption className="small">{M.release.facts}</caption>
-          <tbody>
-            <tr>
-              <th scope="row">{M.release.target}</th>
-              <td className="num">{percentText(e.missRateTarget)}</td>
-            </tr>
-            {e.field && e.validation && (
-              <tr>
-                <th scope="row">{M.fact.checked}</th>
-                <td className="num">
-                  {M.release.checkedValue(e.validation.defects, e.validation.misses)}
-                </td>
-              </tr>
-            )}
-            <tr>
-              <th scope="row">{e.field ? M.fact.checkedAll : M.fact.checked}</th>
-              <td className="num">
-                {f.checked
-                  ? M.release.checkedValue(f.checked.defects, f.checked.missed)
-                  : e.defects === 0
-                    ? M.release.checkedValue(0, null)
-                    : M.release.unmeasured}
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">{e.field ? M.release.fieldBound : M.release.bound}</th>
-              <td className="num">
-                {f.bound ? M.release.boundValue(f.bound.upper) : M.release.unmeasured}
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">
-                {e.field ? M.release.fieldNeeded : M.release.needed}
-                {f.needed !== null && f.needed > 0 && (
-                  <div className="small muted">{M.release.neededCondition}</div>
-                )}
-              </th>
-              <td className="num">
-                {f.needed !== null ? M.release.neededValue(f.needed) : M.release.unmeasured}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </TypedConfirmDialog>
-    </div>
-  );
-}
-
-/**
- * 먼저 허용을 서버가 받는 보류 사유. 없다: 이유가 miss_bound_exceeded인 결과는 어떤 유형에서도 담당자의 허용으로
- * 합격이 되지 않고, 분류·검출·분할의 다른 보류 사유도 허용으로 풀 수 없다 (backend/api/v2/exception_policy.py).
- */
-export function releaseReasons(): string[] {
-  return [];
 }

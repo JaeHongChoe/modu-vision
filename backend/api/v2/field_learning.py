@@ -537,7 +537,7 @@ def compare_holdout(request, project, model_id):
     summary = holdout_summary(project, state)
     if summary and summary["unverified"]:
         raise ApiV2Error(409, "invalid_holdout", 
-                         "출처나 합격·불합격 판정을 확인할 수 없거나 두 사람 확인을 기다리는 평가 사진이 있습니다.")
+                         "출처나 합격·불합격 판정을 확인할 수 없거나 두 번째 확인을 기다리는 평가 사진이 있습니다.")
     if summary and summary["unavailable"]:
         raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")
     if (previous and previous["activeModelId"] == active and previous.get("facts")

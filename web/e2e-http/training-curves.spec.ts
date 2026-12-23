@@ -187,7 +187,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
     `${ko(timing.photos)}장 (준비 판정 ${ko(timing.warmup)}장 제외)`,
   );
   await facts.getByRole('button', { name: '다시 측정' }).click();
-  await expect(page.getByText('처리 시간을 다시 쟀습니다.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('처리 시간을 다시 측정했습니다.')).toBeVisible({ timeout: 60_000 });
   await main.getByText('이 모델의 학습 곡선').first().click();
   await expect(main.getByTestId('curve-progress').first()).toHaveText('3회 중 3회 기록');
   await shot(page, 'model-timing');
@@ -199,7 +199,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await expect(pkg.getByRole('heading', { level: 2, name: '한 장 처리 시간' })).toBeVisible({
     timeout: 120_000,
   });
-  await expect(pkg).toContainText('이 패키지를 만든 모델을 이 서버에서 잰 값입니다.');
+  await expect(pkg).toContainText('이 패키지를 만든 모델을 이 서버에서 측정한 값입니다.');
   await expect(pkg.locator('dd').first()).toContainText(' ms');
   await shot(page, 'package-timing');
   expect(errors).toEqual([]);

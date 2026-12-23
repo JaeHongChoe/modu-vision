@@ -300,7 +300,7 @@ if __name__ == "__main__":
               file=sys.stderr)
     for directory, count in inherited_to_review(data):
         print(f"업그레이드 시 이어받은 판정 재검 예정 | {directory.name} | {count}장 | "
-              "이번 판부터 합격은 이어받지 않습니다. 이어받은 합격과, 원래 검사에서 판정이 바뀌었거나 같은 사진의 판정이 "
+              "이 버전부터 합격은 이어받지 않습니다. 이어받은 합격과, 원래 검사에서 판정이 바뀌었거나 같은 사진의 판정이 "
               "서로 다른 이어받은 판정을 재검으로 되돌립니다.", file=sys.stderr)
     for directory, (tracked, withdrawn, unverified) in line_passes_to_review(data):
         print(f"업그레이드 시 라인 합격 확인 예정 | {directory.name} | 사람의 판정을 이어받아 라인에 합격으로 답한 기록 "

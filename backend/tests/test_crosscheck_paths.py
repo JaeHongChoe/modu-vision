@@ -988,10 +988,11 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
 # ------------------------------------------------------------------ line: the answer names the part it is for
 
 @pytest.mark.parametrize("task", ["classification", "detection", "anomaly"])
-def test_a_line_answer_names_the_part_stored_for_the_request_key_in_every_kind_of_project(team, task):  # noqa: F811
+def test_a_line_answer_names_the_part_stored_for_the_request_key_in_every_kind_of_project(team, task, monkeypatch):  # noqa: F811
     """Also where there is no sampling policy and not even a model: the caller compares the part before it
     acts on a pass, so the answer always says which part the server stored for that request key."""
     app, api = team
+    monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     api.headers.update(login(api, "admin"))
     pid = api.post("/api/v2/projects", json={"name": "부품 번호 " + task, "task": task}).json()["id"]
     base = f"/api/v2/projects/{pid}"

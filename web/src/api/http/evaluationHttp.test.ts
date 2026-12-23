@@ -57,6 +57,7 @@ describe('샘플 프로젝트', () => {
     expect(info.available).toBe(false);
     expect(info.unavailableTasks?.reading).toBeTruthy();
     expect(info.unavailableTasks?.enhancement).toBeTruthy();
+    expect(info.unavailableTasks?.anomaly).toBeTruthy();
   });
 });
 
@@ -351,7 +352,7 @@ describe('허용량과 통보 주소 거절', () => {
     expect(friendlyMessage('upload_quota', '…', { retryAfterSeconds: null })).toContain(
       '폴더를 나눠',
     );
-    expect(friendlyMessage('job_quota', '…')).toContain('작업이 하나 끝나면');
+    expect(friendlyMessage('job_quota', '…')).toContain('작업이 하나 끝난 뒤');
   });
   it('사내망 수신 주소는 허용 목록 등록을 요청하라고 한다', () => {
     expect(

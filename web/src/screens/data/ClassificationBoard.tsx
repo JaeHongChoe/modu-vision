@@ -50,6 +50,7 @@ import { Tag } from '../../components/Tag';
 import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksNormalLabel,
   classificationReadiness,
   classificationWarnings,
   synthesisEntry,
@@ -78,6 +79,7 @@ import { organize as O } from '../../messages.organize';
 import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
+import { NormalQuestion } from './NormalQuestion';
 import { useOrganizeContext } from './useOrganize';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
@@ -220,7 +222,9 @@ export function ClassificationBoard({
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
-  const { setNormal, saveNormal } = normal;
+  const { setNormal, saveNormal, declined } = normal;
+  /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
+  const [answeredNormal, setAnsweredNormal] = useState(false);
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -698,12 +702,33 @@ export function ClassificationBoard({
       </div>
     ));
 
+  const labelNames = full.labels.map((l) => l.name);
+  const asksNormal =
+    operate &&
+    !fixedRoles &&
+    !training.active &&
+    readiness.ready &&
+    asksNormalLabel(project, labelNames, { declined, failed: setNormal.isError });
+  const askHere = asksNormal && manage;
   const readinessNote = (
     <span className="why">
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
         <span role="status">{M.normalSaving}</span>
+      ) : asksNormal ? (
+        manage ? (
+          <b>{M.normalAsk}</b>
+        ) : (
+          M.normalAskManager
+        )
+      ) : answeredNormal && readiness.ready && project.normalLabel && !training.readyNote ? (
+        <span role="status">
+          {M.normalAsked(
+            project.normalLabel,
+            labelNames.filter((name) => name !== project.normalLabel),
+          )}
+        </span>
       ) : (readiness.ready || trySynthesis) && training.readyNote ? (
         training.readyNote
       ) : experiment ? (
@@ -1213,17 +1238,30 @@ export function ClassificationBoard({
           </div>
         )}
         <div className="footbar sticky">
-          {selected.size === 0 && readinessNote}
-          <NextTrainingButton
-            variant={training.operate ? 'primary' : 'default'}
-            title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
-            disabled={!operate || (!readiness.ready && !trySynthesis) || busy}
-            onClick={() =>
-              navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
-            }
-          >
-            {training.label}
-          </NextTrainingButton>
+          {askHere && selected.size === 0 && !setNormal.isPending ? (
+            <NormalQuestion
+              labels={labelNames}
+              disabled={busy}
+              onAnswer={(name) => {
+                setAnsweredNormal(true);
+                saveNormal(name);
+              }}
+            />
+          ) : (
+            <>
+              {selected.size === 0 && readinessNote}
+              <NextTrainingButton
+                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
+                disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
+                onClick={() =>
+                  navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
+                }
+              >
+                {training.label}
+              </NextTrainingButton>
+            </>
+          )}
         </div>
       </div>
 
