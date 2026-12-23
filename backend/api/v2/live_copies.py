@@ -570,7 +570,7 @@ def to_move(project, identifiers, *, into_pass_folder):
     """How many files of these records lie in a pass folder now, or with ``into_pass_folder`` in another verdict folder: the
     folders themselves are asked, and a file that was taken is in none. None: a folder does not answer. The files of a
     deleted inspection are in the list (``mes.copy_files``)."""
-    from . import inspection
+    from . import inspection, unstarted
 
     photos = {}
     for run, _, pid in (identifier.rpartition("-") for identifier in identifiers):
@@ -587,6 +587,8 @@ def to_move(project, identifiers, *, into_pass_folder):
         root = inspection.home(project) / run
         if root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
             continue
+        if unstarted.does_not_open(root):
+            return None   # neither does an inspection that names files of its own
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
             record_recovery.as_text(db, directory)
             db.execute("attach database ? as mes", ((directory / decision_records.FILE).resolve().as_uri() + "?mode=ro",))

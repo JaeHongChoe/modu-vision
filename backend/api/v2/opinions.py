@@ -133,8 +133,9 @@ def reading(record, state):
 def whole(record):
     """Can every entry be read that ``reading`` takes the opinions on this photo record from? An entry that is no object is
     read there as a dispute that names nobody and says no opinion; a value of another kind in one (a number in the place
-    of a verdict) says nothing at all. Either could have been a reject. So whoever lets a reject go for what a reading does
-    not say, or for a good it says, asks this first."""
+    of a verdict) says nothing at all; and one without its number (``verdicts.numbered``) cannot be the one an undo took
+    back, so what was taken back would stand. Any of them could have been a reject. So whoever lets a reject go for what a
+    reading does not say, or for a good it says, asks this first."""
     def told(entry, *names):
         return isinstance(entry, dict) and all(isinstance(entry.get(name), str | None) for name in names)
 
@@ -142,6 +143,7 @@ def whole(record):
     regions = record.get("regionDecisions") if answers is None else None
     return (all(isinstance(rows, list | None) for rows in (history, answers, regions))
             and all(told(entry, "event", "decision", "previous", "actor", "at") and entry.get("event") not in (None, "unreadable")
+                    and verdicts.numbered(entry)
                     and isinstance(entry.get("act"), dict | None)
                     and told(entry.get("act") or {}, "kind", "verdict", "opinion", "via") for entry in history or [])
             and all(told(answer, "decision", "actor", "at") for answer in [*(answers or []), *(regions or [])]))

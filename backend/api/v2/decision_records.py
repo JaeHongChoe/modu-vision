@@ -427,7 +427,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     digest = previous.get("photoHash")
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
-    elif not digest and (root / str(pid)).is_file():
+    elif not digest and store.file_there(root / str(pid)):
         with (root / str(pid)).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
     history, acts = [], {}
@@ -910,11 +910,14 @@ def current_check(row, state):
 
 def legible(row):
     """Can what the present verdict of this record rests on be read: every entry of its history (``shown_history`` marks
-    one that cannot), who gave the good that stands (a category can be called OK), and the sample it was assigned to? A
-    person's reject rests on their word alone, whatever became of the sample (J3-12)."""
+    one that cannot; one without its number says not which it was, ``verdicts.numbered``: J4-1), who gave the good that
+    stands (a category can be called OK), and the sample it was assigned to? A person's reject rests on their word alone,
+    whatever became of the sample (J3-12)."""
+    from . import verdicts
+
     history = row.get("overrideHistory")
     return (history is None or isinstance(history, list) and all(
-        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
+        verdicts.numbered(entry) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
             row, history) and (row.get("humanVerdict") == "NG" or not sample_unreadable(row))
 
 
@@ -934,15 +937,13 @@ def sample_unreadable(row):
 
 
 def _good_is_signed(row, history):
-    """A person's good stands on an entry that says who gave it and, for a decision, which one it was (a number from 1 on:
-    the second person's answer is kept under it) and when. A record without any entry names nobody. (One that repeats
-    another record is asked about elsewhere.)"""
+    """A person's good stands on an entry that says who gave it and when, whatever kind it is. A record without any entry
+    names nobody. (One that repeats another record is asked about elsewhere.)"""
     if (row.get("humanVerdict") != "OK" or row.get("sorting") or row.get("decisionSourceRun")
             or row.get("carriedDecision")):
         return True
     said = checked_entry(history)
-    return said is not None and _says(said.get("actor")) and (said.get("event") != "decision" or (
-        _says(said.get("at")) and type(said.get("revision")) is int and said["revision"] > 0))
+    return said is not None and _says(said.get("actor")) and _says(said.get("at"))
 
 
 def _says(value):
@@ -962,12 +963,13 @@ def _is_blank(path):
 # subquery ("no such column: body"), so the entry is found by its key.
 ILLEGIBLE = f"""((coalesce(json_type(body,'$.overrideHistory'),'null') not in ('null','array')
      or json_type(body,'$.overrideHistory')='array' and exists(
-        select 1 from json_each(body,'$.overrideHistory') where type!='object'))
+        select 1 from json_each(body,'$.overrideHistory') where case when type='object' then
+            json_type(value,'$.revision') is not 'integer' or json_extract(value,'$.revision')<1
+            or json_extract(value,'$.event') is 'unreadable' else 1 end))
     or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.sorting') is not 1
         and json_extract(body,'$.decisionSourceRun') is null
         and json_extract(body,'$.carriedDecision') is null and coalesce((
-        select {_is_blank('$.actor')} or json_extract(value,'$.event') is 'decision' and (
-                   {_is_blank('$.at')} or json_type(value,'$.revision') is not 'integer' or json_extract(value,'$.revision')<1)
+        select {_is_blank('$.actor')} or {_is_blank('$.at')}
         from json_each(body,'$.overrideHistory') where type='object' and key=coalesce(
             case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement') then (
                 select max(key) from json_each(body,'$.overrideHistory')
@@ -985,6 +987,13 @@ def unmatched(row, state):
     ``state``: the project's catalogue state, or a function that reads it."""
     if row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("verdict") not in ("합격", "OK"):
         return False
+    return unsupported(row, state)
+
+
+def unsupported(row, state):
+    """The question of ``unmatched``, whatever the verdict of the record is now: does the ledger itself not let stand what
+    people decided on this inspected photo? No good of such a record ends anybody's reject either (J4-1:
+    ``carried.deleted_reject`` and ``carried.words_of``)."""
     if not legible(row):
         uninterpreted(row)
         return True

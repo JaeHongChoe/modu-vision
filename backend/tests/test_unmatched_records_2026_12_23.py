@@ -8,17 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, inspection, live_copies, record_recovery,
-                            report_tables, store)
+from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, inspection, line_inference,
+                            live_copies, record_recovery, report_tables, store)
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
     KINDS, REJECT, a_round_of_the_loop, floor, ledger_goes,
 )
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
-from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
-from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
@@ -506,28 +506,41 @@ def test_a_reject_never_waits_for_an_assignment_that_cannot_be_read(floor, monke
             floor.check(part, REJECT)
 
 
-def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only(reviewers, line):  # noqa: F811
+def line_record(project):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        body, basis = db.execute(f"select body,{line_inference.BASIS_SQL} from mes.decisions where id='line-pass'").fetchone()
+    record = json.loads(body)
+    assert basis == line_inference.confirmation_basis(record)   # what the queue asks and what the routes ask
+    return record
+
+
+WITHDRAWN = dict(reason="source_decision_changed", at="2026-12-10T00:00:00+00:00", revision=0,
+                 carriedDecision=dict(sourceRun="a" * 32, decision="OK", reviewer="admin", reviewedAt="2026-12-09T00:00:00+00:00"))
+
+
+@pytest.mark.parametrize("other_basis", (dict(fieldImageAvailable=True), dict(sourceDecisionChanged=WITHDRAWN), {}),
+                         ids=("a kept photo", "a withdrawn pass", "none"))
+def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only(reviewers, line, other_basis):  # noqa: F811
     """J3-14: the ledger holds the only record of a line answer, so nothing can write the assignment again. No start drops
-    it; the act that does says so."""
+    it; the act that does says so. It stays where the record could not be decided any more without it (J4-A)."""
     api, _, base, project = reviewers
     url, _ = line
-
-    def record():
-        with decision_records.connection(store.v2_dir(project)) as db:
-            return json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
-
     percent(api, base, 0)
     api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
     with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("update mes.decisions set body=json_remove(body,'$.fieldAssignment.key') where id='line-pass'")
+        body = dict(line_record(project), **other_basis)
+        del body["fieldAssignment"]["key"]
+        db.execute("update mes.decisions set body=? where id='line-pass'", (json.dumps(body),))
     for _ in range(2):
         _restart(project, upgrade=True, service=True)
-        assert ledger(api, base)["line-pass"]["verdict"] == REJECT and decision_records.sample_unreadable(record())
-    revision = len(record()["overrideHistory"])
+        assert ledger(api, base)["line-pass"]["verdict"] == REJECT and decision_records.sample_unreadable(line_record(project))
+    revision = len(line_record(project)["overrideHistory"])
     api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note="the part itself")).raise_for_status()
     for _ in range(2):
-        assert record()["humanVerdict"] == "OK" and record()["fieldAssignment"] is None
-        assert record()["overrideHistory"][revision]["act"]["sampleUnreadable"] is True
+        record = line_record(project)
+        assert record["humanVerdict"] == "OK" and (record["fieldAssignment"] is None) == bool(other_basis)
+        assert record["overrideHistory"][revision]["act"]["sampleUnreadable"] is True
+        assert line_inference.confirmation_basis(record) is not None
         _restart(project, upgrade=True, service=True)
 
 
@@ -591,34 +604,87 @@ def test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands(floor,
     assert decision_records.sample_unreadable(stored(place, part.run))
 
 
+def without_its_key(project):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        damaged_assignment(db)
+
+
+def waits_unmatched(api, base):
+    row = ledger(api, base)["line-pass"]
+    return row["verdict"] == REVIEW and CODE in row["reasons"]
+
+
 @pytest.mark.parametrize("earlier, word", [(False, "OK"), (False, "NG"), (True, "NG")],
                          ids=["passed", "rejected", "rejected over another person's pass"])
 def test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass(reviewers, line, earlier, word):  # noqa: F811
-    """J3-14: the assignment is gone from the only record there is; the undo itself holds the photo."""
+    """J4-A. The photo was not kept, so the record is decided on the part, and nothing but its assignment says that it can
+    be. What a person says there can be taken back, and somebody is asked again. A pass on it stays a re-check (R88)."""
     api, other, base, project = reviewers
-    url, send = line
-
-    def record():
-        with decision_records.connection(store.v2_dir(project)) as db:
-            return json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
-
+    url, _ = line
     percent(api, base, 0)
     if earlier:
         other.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("update mes.decisions set body=json_remove(body,'$.fieldAssignment.key') where id='line-pass'")
-    answer = send().raise_for_status().json()
-    assert answer["verdict"] == REVIEW and CODE in answer["reasons"]
+    without_its_key(project)
+    assert waits_unmatched(api, base)   # (a request that is sent again is answered without this question: R85)
     api.put(url, json=dict(revision=int(earlier), verdict=word)).raise_for_status()
-    assert record()["fieldAssignment"] is None and record()["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
-    assert send().raise_for_status().json()["verdict"] == (PASS if word == "OK" else REJECT)
+    assert line_record(project)["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
+    assert waits_unmatched(api, base) if word == "OK" else ledger(api, base)["line-pass"]["verdict"] == REJECT
     api.put(url, json=dict(revision=int(earlier) + 1, verdict=None)).raise_for_status()
     for _ in range(3):
-        assert ledger(api, base)["line-pass"]["verdict"] == REVIEW and send().raise_for_status().json()["verdict"] == REVIEW
+        assert ledger(api, base)["line-pass"]["verdict"] == REVIEW
+        assert line_inference.confirmation_basis(line_record(project)) == "part"
         for person in (api, other):
             items = person.get(base + "/review", params=dict(limit=500)).raise_for_status().json()["items"]
             assert [item for item in items if "line-pass" in item["id"]], items
         _restart(project, upgrade=True, service=True)
+
+
+def test_a_pass_on_a_line_record_whose_assignment_was_damaged_can_be_contradicted_and_settled(reviewers, line):  # noqa: F811
+    """J4-A: another person rejects it, and a manager settles the disagreement, in either way."""
+    api, other, base, project = reviewers
+    url, _ = line
+    percent(api, base, 0)
+    without_its_key(project)
+    api.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
+    assert waits_unmatched(api, base)
+    other.put(url, json=dict(revision=1, verdict="NG")).raise_for_status()
+    assert ledger(api, base)["line-pass"]["verdict"] == REJECT
+    settlement = url.rsplit("/", 1)[0] + "/settlement"
+    api.put(settlement, json=dict(revision=2, verdict="OK", reason="checked on the part again")).raise_for_status()
+    for _ in range(2):
+        # The reject still counts beside the settlement, so that is the reason given; with it gone the record would wait as before.
+        assert ledger(api, base)["line-pass"]["verdict"] == REVIEW
+        assert line_inference.confirmation_basis(line_record(project)) == "part"
+        _restart(project, upgrade=True, service=True)
+    api.put(settlement, json=dict(revision=3, verdict="NG", reason="the part has a scratch")).raise_for_status()
+    assert ledger(api, base)["line-pass"]["verdict"] == REJECT
+
+
+def damaged_assignment(db):
+    db.execute("update mes.decisions set body=json_remove(body,'$.fieldAssignment.key') where id='line-pass'")
+    return CODE
+
+
+def an_unlinked_reject(db):
+    """A person's reject of which nobody can say the photo holds every pass of the project; nothing of the line is damaged."""
+    db.execute("insert into mes.unlinked_words values(?,?,1,'other.png','picture','2026-12-23T00:00:00+00:00')", ("f" * 32 + "-1", "f" * 32))
+    return record_recovery.UNLINKED
+
+
+@finding("R85 라인이 같은 요청을 다시 보내면 원장에서 보류한 합격을 합격으로 답합니다")
+@pytest.mark.parametrize("held_by", (damaged_assignment, an_unlinked_reject))
+def test_a_line_request_sent_again_is_answered_what_the_ledger_shows(reviewers, line, held_by):  # noqa: F811
+    """What ``pass_stops`` alone knows: the route asks the other reasons again by itself. ``line_inference`` is repaired on
+    the branch of the line; the mark goes with it."""
+    api, _, base, project = reviewers
+    _, send = line
+    percent(api, base, 0)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        code = held_by(db)
+    row = ledger(api, base)["line-pass"]
+    assert row["verdict"] == REVIEW and code in row["reasons"], row
+    said = send().raise_for_status().json()
+    check(said["verdict"] == REVIEW and code in said["reasons"], (said["verdict"], said["reasons"]))
 
 
 # What every version up to 3b8020416 wrote into an assignment (``field_evidence.assign`` there; ``sampled`` on some).

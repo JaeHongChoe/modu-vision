@@ -357,7 +357,8 @@ def words_of(db, run, state, deleted_at):
     What cannot be read takes no reject away. A record speaks for its photo only when every entry of its history can be
     read (``opinions.whole``) and, where the index or the record knows a reject, that reject is among what it says. Of any
     other photo the reject that is known stands as nobody's, no good counts, and what was kept before stays: a start reads
-    this again (``_words_that_differ``) when the index has forgotten the inspection."""
+    this again (``_words_that_differ``) when the index has forgotten the inspection. No good counts either of a record that
+    the ledger itself does not let stand (``decision_records.unsupported``), as in ``deleted_reject``."""
     from . import opinions
 
     known = {pid: (pixels, bool(rejected)) for pid, pixels, rejected in db.execute(
@@ -387,18 +388,35 @@ def words_of(db, run, state, deleted_at):
             said, defect = _people(reading), any(one.opinion == opinions.DEFECT for one in reading.opinions)
         except (KeyError, TypeError, ValueError, AttributeError):
             whole, said, defect = False, [], False
+        taken = whole and not decision_records.unsupported(record, state)
         if whole and (defect or not there[1] and not _rejected_there(record)):
             nobodys.pop(pid, None)
             kept.pop(pid, None)
         elif pid in known or _rejected_there(record) or _disputed_there(record):
             nobodys[pid] = there[0] or pixels
+        if not taken:   # a good that does not count took no reject back that was said before it
+            said = [word for word in said if word[1] == "NG"]
+            said += [word for word in _rejects_in(record) if word[0] not in {person for person, _, _ in said}]
         rows += [(run, pid, pixels, person, opinion, at if _when(at) else deleted_at) for person, opinion, at in said
                  # (A trial's reject holds production, its pass gives nothing.)
-                 if opinion == "NG" or whole and not record.get("trial")]
+                 if opinion == "NG" or not record.get("trial")]
     before = {row[:5] for one in (rows, *kept.values()) for row in one}
     rows += [row for row in ((run, pid, pixels, None, "NG", deleted_at) for pid, pixels in nobodys.items()) if row[:5] not in before]
     told = {row[:5] for row in rows}
     return rows + [row for one in kept.values() for row in one if row[:5] not in told]
+
+
+def _rejects_in(record):
+    """``(person, "NG", at)`` of the last reject of the photo that each person gave in this history, whatever was said
+    after it, as far as its entries can be read. (A repeated one is its original's.)"""
+    history, found = record.get("overrideHistory"), {}
+    for entry in history if isinstance(history, list) and not record.get("sorting") else ():
+        if (isinstance(entry, dict) and entry.get("event") == "decision" and entry.get("decision") == "NG"
+                and not (isinstance(entry.get("act"), dict) and entry["act"].get("kind") == verdicts.CARRIED)):
+            actor = entry.get("actor")
+            person = actor.strip() if isinstance(actor, str) and actor.strip() else None
+            found[person] = (person, "NG", entry.get("at"))
+    return list(found.values())
 
 
 def _rejected_there(record):
@@ -463,6 +481,8 @@ def deleted_reject(db, pixels, deleted, state):
                                    where p.pixels=? and p.trial=0 and p.sorting=0""", (pixels,)):
         if run in deleted or (record := record_recovery.readable(body)) is None or not opinions.whole(record):
             continue   # what cannot be read could have been a newer reject: it ends nothing
+        if decision_records.unsupported(record, state or {}):
+            continue   # what the ledger itself does not take as a decision takes no reject away (J4-1)
         try:
             words += [(person, opinion, _when(at), False) for person, opinion, at in _people(opinions.reading(record, state or {}))]
         except (KeyError, TypeError, ValueError, AttributeError):
@@ -549,7 +569,8 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
             result = dict(kind="reject", row=chosen, decision="NG")
     if name is not None:
         # The same file name with other content: the most recent decision on that name. A reject there
-        # holds this photo unless someone has since decided exactly these pixels. A tie is a reject.
+        # holds this photo unless someone has since decided exactly these pixels, in a record that the ledger lets stand
+        # (``_counts``). A tie is a reject.
         # Read from the newest backwards and stop after the newest order number: a camera that always
         # writes the same file name has as many decisions on it as it has photos.
         rows = db.execute(f"select {_COLUMNS} from mes.photo_decisions where name=? and run is not ? order by seq desc",
@@ -559,7 +580,9 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
             for item in usable(rows):
                 if top is None:
                     top = item["seq"]
-                if item["seq"] != top or (latest is not None and top < latest["seq"]):
+                    if any(top < r["seq"] and _counts(db, r, state) for r in relevant):
+                        break
+                if item["seq"] != top:
                     break
                 if item["weighs"] and (not pixels or item["pixels"] != pixels):
                     if item["reject"] and not item["disputed"] and waits(item):
@@ -571,6 +594,17 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
         finally:
             rows.close()
     return result
+
+
+def _counts(db, item, state):
+    """Does the ledger let stand what people decided on this photo (``decision_records.unsupported``)? A good of one where
+    it does not ends nobody's reject (J4-1). A reject counts whatever became of its record."""
+    row = None if item["reject"] else db.execute(
+        "select body from mes.decisions where id=?", (f"{item['run']}-{item['pid']}",)).fetchone()
+    if row is None:
+        return True
+    record = record_recovery.readable(row[0])
+    return record is not None and not decision_records.unsupported(record, state or {})
 
 
 def unconfirmed(db, state, run, pid):
@@ -1070,11 +1104,17 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
     """Keep ``line_copies`` in step with what ``derive_line`` gave, save the record, and tell the project
     when a line answer of pass stopped being one by a return. ``decided``: a person acted on the record just now. Their
     word ends the wait for a sample assignment that says nothing (``decision_records.sample_unreadable``); the record is
-    the only one there is, so the assignment goes, and the act says why."""
+    the only one there is, so the assignment goes, and the act says why. It stays, and a pass on it waits, where nobody
+    could decide the record without it (``line_inference.confirmation_basis``): a word that nobody can take back or
+    contradict is worse than one more re-check."""
+    from .line_inference import confirmation_basis
+
     _require_for_pass(db, item)
     last = item["overrideHistory"][-1] if decided and item.get("overrideHistory") else {}
     if decision_records.unusable(item) and (last.get("act") or {}).get("kind") not in (None, verdicts.UNDO):
-        last["act"]["sampleUnreadable"], item["fieldAssignment"] = True, None
+        last["act"]["sampleUnreadable"] = True
+        if confirmation_basis(dict(item, fieldAssignment=None)) is not None:
+            item["fieldAssignment"] = None
     identifier = item["decisionId"]
     state = out["copyState"]
     row = db.execute("select source_run,source_pid,pixels,decision,state from mes.line_copies where id=?",

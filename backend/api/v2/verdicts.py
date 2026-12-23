@@ -519,6 +519,14 @@ def _legacy_photo(out, state, base):
                    sourceSorting=None, needsReview=True, blockOnUndo=True, returnedFor=LEGACY_HELD, legacyHeld=True)
 
 
+def numbered(entry):
+    """Does this entry of an inspected photo's history say which one it was? Every version numbers them from 1 on. What an
+    undo takes back, and the decision a second person's word is kept under, are named by that number: an entry without one
+    cannot be read. The one test of it for the ledger's own verdict (``decision_records.legible``) and for whoever lets a
+    reject go for a word of the record (``opinions.whole``)."""
+    return isinstance(entry, dict) and type(entry.get("revision")) is int and entry["revision"] > 0
+
+
 # ------------------------------------------------------------------ line records
 
 def line_events(item):

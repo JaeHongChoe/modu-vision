@@ -94,11 +94,12 @@ _unread = set()   # the claims that cannot be read and that the log named: once 
 
 
 def _says_who_and_when(item, claim):
-    """Does the claim say who took it and when? One that does not holds nobody off: its item is assigned again."""
+    """Does the claim say who took it and when, so that its end can be computed (``expires_at``: not for a time at the end
+    of the calendar, J4-8)? One that does not holds nobody off: its item is assigned again."""
     try:
-        if claim["owner"].strip() and datetime.fromisoformat(claim["at"]).tzinfo is not None:
+        if claim["owner"].strip() and expires_at(claim).tzinfo is not None:
             return True
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         pass
     if item not in _unread and len(_unread) < 100:
         _unread.add(item)

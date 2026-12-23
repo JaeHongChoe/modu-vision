@@ -96,7 +96,7 @@ def registered_job(project, jid):
 def protect_deletion(project):
     recover_staging(project)
     for p in home(project).glob("[!.]*"):
-        if (p / "run.sqlite").is_file() and registered_job(project, p.name)["state"] in (
+        if (store.run_file(p) or unstarted.does_not_open(p)) and registered_job(project, p.name)["state"] in (
             "accepted",
             "running",
             "stopping",

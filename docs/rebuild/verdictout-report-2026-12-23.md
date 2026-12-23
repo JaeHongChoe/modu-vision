@@ -1083,12 +1083,12 @@ They found two faults that the re-check does not name, repaired in `c85d4c61b`: 
 | `run_record` from `inspection.review_region` | a person, about one region and not about the photo: no mark |
 | `run_record` from the judging of a photo and from the end of an inspection | the program |
 | `run_record` from `carried.return_to_review` | the program |
-| `carried.store_line`, called for a person's answer to a line record (`decided`) | a person: the assignment goes, and the act has the mark |
+| `carried.store_line`, called for a person's answer to a line record (`decided`) | a person: the act has the mark, and the assignment goes where the record can be decided without it (J4-3) |
 | `carried.store_line` for a withdrawal, a settlement of the copies, an adoption; `_queue`, `end_carried_passes`, `without_photo`, `_reline`, `_records` | the program |
 | `line_inference` (the answer of the model) | the program |
 
 - An older ledger from before the damage has a whole assignment: the pass stands on it, since everything about it can be read (`test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands`). If a start has to write the record from the damaged inspection later, the photo is a re-check again.
-- **A line record** whose pass has a damaged assignment is shown and handed out as 재검 as well (`record_unmatched`): `pass_stops.reason` asks every record for it, not only `unmatched`, which asks the records of inspections. The stored word stays 합격, so nobody is asked to decide it: row R81. A person's decision takes the assignment out of the record, which is the only one there is; an undo of it leaves no pass, because an undo never brings a pass back on a line record (`test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass`). A line record without a kept photo whose assignment is no object at all cannot be decided, as before this round (404). Left as it is: `line_inference.py` is not touched here.
+- **A line record** whose pass has a damaged assignment is shown as 재검 in the ledger, the exports and the reports (`record_unmatched`): `pass_stops.reason` asks every record for it, not only `unmatched`, which asks the records of inspections. The answer to a request that the line sends again is not asked for it and says 합격: row R85. The stored word stays 합격, so nobody is asked to decide it: row R81. A person's decision takes the assignment out of the record, which is the only one there is, unless nobody could decide the record without it (J4-3, below); an undo of it leaves no pass, because an undo never brings a pass back on a line record (`test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass`). A line record without a kept photo whose assignment is no object at all cannot be decided, as before this round (404). Left as it is: `line_inference.py` is not touched here.
 - **A reject whose assignment is whole in the ledger and damaged in the inspection** loses it at the next writing (row R78). `derive` reads the ledger record beside the inspection and could keep the whole one, but the ledger can be the older of the two, so it is not done here.
 
 ### The older ledger written into the same file (J2-5, J3-16)
@@ -1157,6 +1157,95 @@ That the loop finds such a file by itself, without a request, is shown by `test_
 
 **A comparison that fails.** From the first time on `/home` leaves the project out and names it; the next try is 5 s later. At the second time in a row the project counts as not started: its files leave and its receivers are told. While a comparison is under way `/home` answers 503 with the progress, as before.
 
+### What the ledger does not take as a decision takes no reject away (J4-1, with J4-2, J4-10 and J4-11 of the review)
+
+A person rejects a picture, its inspection is deleted, and the same person passes the picture in a later inspection. That good ended the deleted reject also when the later record itself was a re-check, because the number of its entry was damaged: `opinions.whole` did not ask for the number, and nobody asked whether the ledger lets the record stand.
+
+**The rule, in one place.** An entry of an inspected photo's history without its number (a whole number from 1 on, `verdicts.numbered`) cannot be read. Every version numbers them, so only damage leaves such an entry. `decision_records.legible` asks it of every entry, not only of the one that stands, and so does its query (`ILLEGIBLE`). The good that stands must also say who gave it and when, whatever kind its entry is; before, only an entry that named itself a decision had to. The review found three more ways with this same cause, and they close with it:
+
+| Point of the review | What it was |
+| --- | --- |
+| J4-2 | the query did not know the mark `unreadable`, so the count of the day and the totals had a pass that every other page showed as a re-check |
+| J4-10 | an entry without its kind was not asked for its number |
+| J4-11 | the second good behind a settled pass had no number and was counted |
+
+`decision_records.unsupported(row, state)` is the question of `unmatched` without its first condition (that the record is a pass now): what cannot be read, and what cannot be matched with its second check. It decides that the later record is a re-check, and it decides that no good of that record ends a reject. There is no second list of conditions.
+
+**`opinions.whole` asks for the number as well.** Its two callers are those that let a reject go for a word: `carried.deleted_reject` (does a later word end a deleted reject) and `carried.words_of` (what a deleted inspection leaves). Both ask `unsupported` beside it: `whole` says whether the words can be read, which a reject needs too; `unsupported` says whether a good may count.
+
+**Every reader that lets a reject go for a later word.** The question for each: can a record that the ledger holds as 재검 for its history still end somebody's reject there?
+
+| Reader | Before | Now |
+| --- | --- | --- |
+| `carried.deleted_reject`, a reject of a deleted inspection | yes: J4-1 | no: `whole` and `unsupported` |
+| `carried.words_of`, the good of an inspection that is deleted too | yes: it was kept, and ended the reject afterwards | no: such a good is not kept. A reject of the same history that only this good took back is kept under its author's name, who can end it with a good that can be read |
+| `carried._standing`, the opinions on the same picture in live inspections | no: a reject in one live inspection is ended by no word in another. Inside one inspection the word comes from the file of the inspection, where the number is the key of the row, and not from the ledger. So where a person rejects a photo and passes it again in one inspection, and only the ledger's copy of the good is damaged, that photo is a re-check and another inspection of the same picture stays a pass: the file still says who took the reject back. When that inspection is deleted, only the ledger is left, and the reject stands again (next test list) | the same |
+| `carried._standing`, a reject that holds other pictures of the same file name until somebody decides exactly this picture | yes: the decision of a held record on this picture ended it | no: `_counts` asks `unsupported` of the record |
+| `carried.standing`, the first check of a new photo, of a line answer and of an undo | through the two above | the same as those |
+| The settlement: `decision_records._settled`, `agreed_at` | yes: J4-11 | no: `legible` is asked before, now of every entry |
+| `pass_stops`, `rejected_elsewhere` | through `carried.standing` | the same. It gives no settings for a person's own pass (`state=None`), so that a pass that only waits for its second person says nothing against the part; `deleted_reject` gets the settings all the same (`catalogue`) |
+| The copy folders: `live_copies.verdict_now` and the files taken back | through `pass_stops` | the same; the file of a pass that is held now leaves the pass folder in the next round, like every one that something outside its record ends |
+| The line answer: `line_inference.contradicted`, `record_line` | through `carried.standing` | the same |
+| The words of a line record: `carried.keep_line_word`, `verdicts.line` | no: a reject on a line record is ended only by an act on that same record, and `verdicts.line` derives both. No later line answer ends a deleted reject | the same |
+| `verdicts._defects_that_count`, the answer of two others to a defect opinion | no: it reads the file of the inspection | the same |
+
+Tests: `test_deleted_reject_2026_12_23.py`, from `test_a_good_without_its_number_ends_no_reject_also_below_a_later_decision` on (five kinds of damage in a middle entry, a good whose own inspection is deleted, a later reject without its number, a reject and the good in one inspection, the file name).
+
+**What it costs.** An entry without its number anywhere in a history holds the pass until a person decides the photo again. It holds as well when the damaged entry says nothing against the part.
+
+### A decided line record that nobody could change (J4-3 of this round)
+
+With J3-14 a person's decision took a damaged sample assignment out of the line record. For a record whose photo was not kept, the assignment was the only thing that said that people may decide it (`line_inference.confirmation_basis`): after the first decision every further one, the undo and the settlement got 404. `store_line` takes the assignment out only when the record keeps a basis without it now, and asks `confirmation_basis` for that. Otherwise the damaged assignment stays, the act carries its mark all the same, a reject counts, and **a pass on such a record stays a re-check until row R88 is done**. `test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass`, `test_a_pass_on_a_line_record_whose_assignment_was_damaged_can_be_contradicted_and_settled`, `test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only`.
+
+### A line request that is sent again (row R85)
+
+`line_inference.current_answer` does not ask `pass_stops`. So the line can be told 합격 while the ledger, the exports and the reports say 재검.
+
+| What holds the pass | On a request that is sent again |
+| --- | --- |
+| A person's word on the same picture, in an inspection, a deleted one included, or on another line answer | asked by `current_answer`: 재검 |
+| Another operating model, or the same one designated again; the good label; the pass criterion; the change watch; the stored evaluation and the inspection region | asked by the route: 409, and the line sends the photo under a new key |
+| A pass that repeated another record's | the route answers 409 when the repeated decision no longer stands; the start of this version ends every such pass |
+| A damaged sample assignment (`record_unmatched`) | **only `pass_stops` knows it: 합격** |
+| A reject of which nobody can say the photo (`unlinked_reject`) | **only `pass_stops` knows it: 합격** |
+
+The same holds **before the first answer**, because it goes through `current_answer` too: `record_line` asks the reasons of the first three rows in the transaction that stores the record, and nobody asks for the unlinked reject. A damaged assignment cannot be met there, the program has just written it. `test_a_line_request_sent_again_is_answered_what_the_ledger_shows` has both cases of the table with a strict mark for R85.
+
+### An inspection that does not open keeps no list from anybody (J4-2 of this round)
+
+`Path.is_file` raises for a file in a folder nobody may enter. The list of what to confirm asked it of each photo, so one closed folder answered 500 for the whole project. With no right to the file of the inspection, it answered 503. `store.file_there` answers without raising (`run_file` is the same question about the inspection's own file), and `os.path.islink` does for links.
+
+**What the list does now.** An inspection whose file is there and cannot be read is named (`unstarted.inspection_unreadable`), its photos are left out of the list and of its numbers, and the list goes on with every other one.
+
+| Page, while the file or the folder of one inspection is closed | Manager, administrator | Inspector | Viewer |
+| --- | --- | --- | --- |
+| The list of what to confirm and its summary, `오늘` | every item of the other inspections, the line and the photos; none of this one, and the numbers are without it | the same, for what they may take | as before: what the role may read |
+| `오늘`, the notice; the operation status | the project is named with the reason `inspections_unreadable`, from the round of the loop that finds it; the status has the number of the inspection | the same | the same |
+| The ledger, the search, the trends, the day | its records, every pass among them as 재검 | the same | the same |
+| Opening the inspection, its photos and its report | 503 with the sentence to the administrator | the same | the same |
+
+A photo that waits there is therefore in no list until the file opens. The notice is what says so.
+
+**Every place of `backend/api/v2/` that asks for a file or a folder under the folder of an inspection.** The three states: a closed folder, no right to the file, a folder in the place of the file.
+
+| Place | Before | Now, in all three states |
+| --- | --- | --- |
+| `review_queue`, the photo, the file of the inspection and the scores of earlier versions | 500; 503; the photos listed without a name for their inspection | named, left out |
+| `lifecycle.references`, the inspections that keep a model from being deleted | 500; 503; left out, so the model could be deleted | named, and it keeps every model: nobody can say which one it used |
+| `lifecycle.file_bytes`, the used space | 500; counted; counted | what may not be entered is not counted |
+| `calibration`, the link from a confirmed photo to its inspection | 500; a link; no link | no link in the first and third state; a link in the second, which answers 503 when it is opened |
+| `inspection.protect_deletion`, no project is deleted while an inspection runs | 500; asked; not asked, so a running one was missed | asked |
+| `live_copies.to_move`, how many files a change of the check would move | left out; 503; left out | "cannot be told" (`passFolder` is empty), as for an output folder that does not answer |
+| `decision_records.derive`, the photo of the inspection that is being written | not reached: its own file is open | `file_there` |
+| `carried`, `decision_records`, `home_summary`, `inspection`, `inspection_evidence`, `live_copies`, `operations_status`, `pass_stops`, `second_check_raise`, through `run_file` | did not raise | the same (table above) |
+| `project_removal._runs`, the review before a project is deleted | 422 `removal_unavailable` for a closed folder and for a folder in the place of the file; counted without the right to the file | the same: a project whose inspections cannot be counted is not deleted |
+| `record_recovery.picture_of`, `lifecycle.remove_tree`, `unstarted`, `pass_stops.picture` | catch the error themselves | the same |
+| `photo_tiles`, `explanations`, `inspection` (the export and the table of one inspection), `inspection_counts` | reached only for an inspection that was opened: 503 | the same |
+
+Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` ask `is_file` themselves and stop at a closed folder. They are commands of an administrator and are not changed (row R38 has the first).
+
+`test_an_inspection_that_does_not_open_keeps_no_list_from_anybody` walks every address of a project that needs nothing but the project, with the queue in each of its kinds, the first page, the project list, another inspection and a model, as administrator, manager, inspector and viewer, in the three states: each answers what it answered before.
+
 ### Left, and where
 
 | What | Where |
@@ -1170,6 +1259,8 @@ That the loop finds such a file by itself, without a request, is shown by `test_
 | R77, a reject whose assignment cannot be read counts in `confirmed_rows` towards the automatic reject. A record decided with the mark has no assignment at all, so skipping those that are not `complete` does not catch it: skip those whose standing act has `sampleUnreadable` as well. `calibration._reject_counts` reads the fields by SQL and does not ask either whether the assignment is whole | after the merges |
 | R78, above | after the merges |
 | R81, a line pass with a damaged assignment is held and nobody is asked: the queue takes line records by the stored word 재검 (`review_queue.py`), and this one is stored as 합격; the person who passed it gets 409 for the same answer (`line_inference.line_action`); an undo and then a pass ends it. Careful side, only after damage in the ledger. Closes it: ask for it in the queue, and allow the same answer when `sample_unreadable(item)` | the small branch after the merge |
+| R85, a line request that is sent again, and the first answer, are not held for what `pass_stops` alone knows (table above). Closes it: `current_answer` asks `pass_stops.Stops(...).reason` for a pass and answers 재검 with the reason | **required** at the merge of this branch into the one for the line; the strict mark of the test goes with it |
+| R88, a person's pass on a line record without a kept photo whose assignment is damaged stays a re-check. Closes it: `confirmation_basis` and `BASIS_SQL` accept a record that a person has decided, and `store_line` takes the assignment out there too | beside R81: the small branch after the merge of the branch for the line |
 | R82, a fault of the program inside `inspection.status` still asks for a restore of one inspection. Closes it: mark the inspection only when the file itself fails (`damage(exc)`, or its reading does), otherwise the new reason | the first item of the small branch after the merge |
 | R83, an older settlement over a damaged assignment: when the author of the defect opinion says good later, the settlement stands and has no mark, so the photo waits for one more decision. Careful side, very rare | the small branch after the merge |
 | R84, `carried.store_line` has `decided=True` as its default, so a program caller that says nothing would end the wait of a damaged assignment. On this branch every such caller says `decided=False`; the three calls in `line_answers.py` of the branch for the line get it at its merge. After that the default becomes `decided=False`, the two calls of a person say `decided=True`, and one test asks that a caller who says nothing keeps the wait | the small branch after the merge |
