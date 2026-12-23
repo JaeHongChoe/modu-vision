@@ -113,13 +113,14 @@ class CopyRetention(BaseModel):
     savedAt: str | None = None
     savedBy: str | None = None
     error: str | None = None
-    # The period covers the copies written after this. None: there is no period, it covers every copy
+    # The period covers the copies written after this. None: there is no period, it covers every recorded copy
     # (``includedCopies``), or nobody can tell since when; nothing is deleted then.
     appliesAfter: datetime | None = None
     # How many copies were already there when an administrator included them. None: they were not included.
     includedCopies: int | None = None
-    # Copies written before ``countedAt`` in the registered output folders, and how many of them the period in force
-    # leaves out. None: could not all be counted, for the reason in ``countError``.
+    # Copies written before ``countedAt`` that the server has on record (copy_records) in the registered output folders,
+    # and how many of them the period in force leaves out. None: could not all be counted, for the reason in
+    # ``countError``. Copies without a record are never deleted; GET /server/copy-reports counts them.
     countedAt: datetime
     existingCopies: int | None = None
     uncoveredCopies: int | None = None
@@ -436,7 +437,7 @@ def _count_copies(request, rule, before):
 
 
 def _this_second():
-    """A copy carries the second it was written in: a count up to a whole second gives the same answer twice."""
+    """The screen sends this time back with the number: up to a second that is over, a count gives the same answer twice."""
     return datetime.now(timezone.utc).replace(microsecond=0)
 
 
@@ -444,7 +445,7 @@ def copy_retention_view(request, root):
     result, rule = _retention_setting(root, person_formatter(request)), inspection_retention.rule(root)
     if result.days:
         result.includedCopies = rule.included
-        if rule.after is not None and rule.after != math.inf:
+        if math.isfinite(rule.since):
             result.appliesAfter = datetime.fromtimestamp(rule.after, timezone.utc)
     result.existingCopies, result.uncoveredCopies, result.countError = _count_copies(request, rule, result.countedAt)
     return result
@@ -473,21 +474,6 @@ def copy_retention(request: Request) -> CopyRetention:
     return copy_retention_view(request, data_root(request))
 
 
-def _unsupported_folders(request):
-    """Registered output folders whose volume cannot carry the mark. A folder that is away now is not judged."""
-    with inspection_folders.registry(request) as db:
-        names = [row["name"] for row in db.execute("select name from folders where output is not null order by name")]
-    found = []
-    for name in names:
-        try:
-            with inspection_folders.registered(request, "output", name) as (_, fd):
-                if not inspection_retention.supported(fd):
-                    found.append(name)
-        except (ApiV2Error, OSError):
-            continue
-    return found
-
-
 @router.put("/server/copy-retention", openapi_extra=policy("direct", CopyRetentionChange, role="admin"))
 def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyRetention:
     action, root = _Action(request, "server.copy_retention", body.password), data_root(request)
@@ -497,10 +483,8 @@ def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyReten
         if before.environmentDays is None:
             action.refuse(409, "environment_invalid", before.error or "서비스 환경의 보관 기한을 확인하십시오.")
         days = before.environmentDays
-    # With a period set, an inspection refuses to copy into a folder it cannot mark. Say so here, not on the line.
-    if days and (folders := _unsupported_folders(request)):
-        action.refuse(409, "copy_retention_unavailable", "사본에 보관 기한을 기록할 수 없는 출력 폴더가 있어 저장하지 "
-                      f"않았습니다. 등록 폴더: {', '.join(folders)}")
+    if days and os.name != "posix":
+        action.refuse(409, "copy_retention_unavailable", "검사 사본 자동 삭제는 Linux 서버에서만 지원합니다.")
     # A period that stays as it is keeps the copies it covers. Any other one covers what is written from now on.
     same = days == before.days and rule.after != math.inf
     scope = dict(after=rule.after, included=rule.included) if same else dict(after=time.time())
@@ -512,7 +496,7 @@ def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyReten
     server_settings.save(root, inspection_retention.SETTING, body.days, action.username, **(scope if body.days else {}))
     action.record(previous=before.days, days=days, saved=body.days is not None,
                   **(dict(includedCopies=scope.get("included")) if days else {}))
-    inspection_retention.start(request.app)
+    inspection_retention.check_now(request.app)
     return copy_retention_view(request, root)
 
 

@@ -82,7 +82,7 @@ test('보관 기한은 이미 있는 사본에 적용할지 묻고, 적용하면
   const earlier = card.getByRole('group', { name: '이미 있는 사본' });
   await expect(earlier).toHaveCount(0);
   await days.fill('30');
-  await expect(earlier).toContainText('제품이 만든 사본 1,284장이 이미 있습니다.');
+  await expect(earlier).toContainText('서버가 기록한 사본 1,284장이 이미 있습니다.');
   await expect(earlier.getByLabel('저장한 뒤에 만든 사본에만 적용')).toBeChecked();
   await password.fill(PASSWORD);
   await save.click();

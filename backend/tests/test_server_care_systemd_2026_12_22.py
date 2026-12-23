@@ -174,7 +174,7 @@ def test_two_requests_on_the_screen_make_one_backup_and_the_service_comes_back(i
     site.serving()
     assert site.pid() not in (0, before)
 
-    archives = list((site.data / "backups" / "scheduled").iterdir())
+    archives = list((site.data / "backups" / "scheduled").glob("*.tar.gz"))
     assert len(archives) == 1 and re.fullmatch(r"\d{8}T\d{15}Z\.tar\.gz", archives[0].name)
     overview = site.get("/server/backups")
     assert [(row["result"], row["kind"], row["requestedBy"]) for row in overview["history"]] == [

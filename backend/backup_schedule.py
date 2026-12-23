@@ -9,8 +9,9 @@ timer and an administrator, cannot make two backups at once.
 the service still does.
 
     python -m backend.backup_schedule prepare DATA              prints how many backups to keep, or refuses
-    python -m backend.backup_schedule rotate DATA KEEP ARCHIVE  deletes the oldest beyond KEEP, never ARCHIVE, and
-                                                                the oldest that upgrades left, beyond UPGRADE_KEEP
+    python -m backend.backup_schedule rotate DATA KEEP ARCHIVE  deletes the oldest beyond KEEP, never ARCHIVE
+                                                                (backend/backup_rotation.py), and the oldest that
+                                                                upgrades left, beyond UPGRADE_KEEP
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,6 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
 import threading
@@ -109,23 +109,15 @@ def _stamp(text):
 
 def unit_settings(values, names):
     """The unit's own settings. systemd applies EnvironmentFile after Environment, and a later file wins."""
-    lines = []
+    read = []
     for text in values.get("Environment", ()):
-        try:
-            lines += shlex.split(text)
-        except ValueError:
-            lines += text.split()
+        read += service_environment._shown_assignments(text)
     for text in values.get("EnvironmentFiles", ()):
         if text:
-            lines += service_environment._assignments(Path(text.rpartition(" (ignore_errors=")[0] or text))
-    found = {}
-    for line in lines:
-        name, _, value = line.partition("=")
-        value = value.strip()
-        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        if name.strip() in names:
-            found[name.strip()] = value
+            path, mark, ignored = text.rpartition(" (ignore_errors=")
+            required = not (mark and ignored.startswith("yes"))
+            read += service_environment._assignments(Path(path if mark else text), required=required) or []
+    found = {name: value for name, value in read if name in names}
     return found
 
 
@@ -310,9 +302,11 @@ def data_size(root):
 
 def room(root, needed):
     """(would a backup of this size leave what the server needs, free bytes, minimum)"""
-    _, free, minimum = disk_space.capacity(root)
+    folder = root / "backups"
+    # Measured where the backups lie, which can be a volume of their own. The server needs nothing free on that one.
+    _, free, minimum = disk_space.capacity(folder if folder.exists() else root)
     if same_file_system(root) is False:
-        free, minimum = disk_space.capacity(root / "backups")[1], 0
+        minimum = 0
     return free - needed >= minimum, free, minimum
 
 
@@ -336,31 +330,25 @@ def prepare(root):
     return keep
 
 
-def rotation_order(names, now=None, pattern=SCHEDULED_NAME):
-    """Newest first. A name stamped later than now dates from before the clock was set back: it counts as oldest,
-    otherwise it would push out every backup made since."""
-    limit = ((datetime.now(timezone.utc) if now is None else now) + timedelta(seconds=CLOCK_SLACK)).strftime("%Y%m%dT%H%M%S")
-    return sorted((name for name in names if pattern.fullmatch(name)),
-                  key=lambda name: (name[:15] <= limit, name), reverse=True)
-
-
-def _files(folder):
-    return [path.name for path in folder.iterdir() if not path.is_symlink() and path.is_file()]
-
-
 def upgrades_to_remove(root, now=None):
-    """The backups made before upgrades that the next successful scheduled backup deletes, newest first."""
-    return rotation_order(_files(root / "backups"), now, UPGRADE_NAME)[UPGRADE_KEEP:]
+    """The backups made before upgrades that the next successful scheduled backup deletes, newest first. A name stamped
+    later than now dates from before the clock was set back: it counts as oldest, otherwise it would push out every
+    backup made since."""
+    limit = ((datetime.now(timezone.utc) if now is None else now) + timedelta(seconds=CLOCK_SLACK)).strftime("%Y%m%dT%H%M%S")
+    names = [path.name for path in (root / "backups").iterdir()
+             if UPGRADE_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()]
+    return sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True)[UPGRADE_KEEP:]
 
 
 def rotate(root, keep, made, now=None):
-    """``made``: the backup just finished, which stays whatever its name says. None: before one."""
+    """``made``: the backup just finished. None: before one."""
+    from backend import backup_rotation
+
     scheduled = root / "backups" / "scheduled"
-    others = [name for name in rotation_order(_files(scheduled), now) if name != made]
-    expired = [scheduled / name for name in others[keep - 1 if made else keep:]]
-    expired += [root / "backups" / name for name in upgrades_to_remove(root, now)]
-    for path in expired:
-        path.unlink(missing_ok=True)
+    expired = [scheduled / name for name in backup_rotation.rotate(root, keep, made)]
+    for name in upgrades_to_remove(root, now):
+        (root / "backups" / name).unlink(missing_ok=True)
+        expired.append(root / "backups" / name)
     return expired
 
 

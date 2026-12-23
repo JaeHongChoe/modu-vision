@@ -3,6 +3,8 @@ import type {
   BackupControls,
   BackupOverview,
   BackupRecord,
+  CopyReport,
+  CopyReports,
   CopyRetention,
   PendingUpload,
   PretrainedFile,
@@ -15,13 +17,15 @@ import type {
  * 서버 계약: GET /server/pretrained, POST /server/pretrained/{recipe}/uploads,
  * PUT /server/pretrained/uploads/{id}?offset=, POST …/complete, POST /server/pretrained/{recipe}/approval,
  * GET /server/admin-summary, GET /server/backups, /server/backups/controls·start·keep·drill,
- * /server/copy-retention, /server/upgrade-readiness.
+ * /server/copy-retention, GET /server/copy-reports, /server/upgrade-readiness.
  */
 export type {
   AdminSummary,
   BackupControls,
   BackupOverview,
   BackupRecord,
+  CopyReport,
+  CopyReports,
   CopyRetention,
   PendingUpload,
   PretrainedFile,
@@ -77,4 +81,6 @@ export interface SetupApi {
   ): Promise<CopyRetention>;
   getUpgradeReadiness(): Promise<UpgradeReadiness>;
   runUpgradeCheck(): Promise<UpgradeReadiness>;
+  /** 관리자 전용. 출력 폴더마다 마지막 점검에서 지운 사본과 남긴 사본 */
+  getCopyReports(): Promise<CopyReports>;
 }

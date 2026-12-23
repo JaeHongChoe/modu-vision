@@ -270,7 +270,45 @@ export const pretrainedPath = {
     '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. 서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
 };
 
+/** 저장 공간: 출력 폴더의 검사 사본 정리 결과. 서버가 기록한 사본만 자동으로 지운다. */
+export const copyReports = {
+  title: '검사 사본 정리',
+  lead: '서버가 출력 폴더에 직접 기록한 사본만 보관 기한이 지나면 지웁니다. 기록이 없는 사본은 자동으로 지우지 않으므로 필요 없으면 서버에서 직접 지우십시오.',
+  loading: '검사 사본 정리 결과를 읽는 중입니다.',
+  failed: '검사 사본 정리 결과를 읽지 못했습니다.',
+  empty: '등록한 출력 폴더가 없습니다.',
+  days: '보관 기한',
+  daysValue: (days: number) => (days ? `${ko(days)}일` : '자동으로 지우지 않음'),
+  checked: '마지막 점검',
+  notChecked: '아직 점검하지 않음',
+  removed: '지운 사본',
+  removedValue: (last: number, total: number, when: string | null) =>
+    total
+      ? `마지막 점검 ${ko(last)}장 · 누적 ${ko(total)}장${when ? ` · 최근 삭제 ${when}` : ''}`
+      : '없음',
+  left: '남긴 사본',
+  leftNone: '없음',
+  reasons: {
+    not_expired: '보관 기한 전',
+    before_period: '보관 기한을 정하기 전에 저장됨(자동으로 지우지 않음)',
+    changed: '저장한 뒤 바뀌었거나 다른 파일로 교체됨',
+    owner: '서비스 계정의 파일이 아님',
+    input: '입력 폴더 안에 있음',
+    folder_changed: '출력 폴더가 다른 폴더로 바뀜',
+    unavailable: '읽거나 지울 수 없음',
+  } as Record<string, string>,
+  leftValue: (reason: string, count: number) => `${reason} ${ko(count)}장`,
+  unrecorded: '기록이 없는 사본',
+  unrecordedValue: (count: number | null, when: string | null) =>
+    count === null ? '아직 세지 않음' : `${ko(count)}장${when ? ` · ${when} 확인` : ''}`,
+  unrecordedNote:
+    '이전 버전이 만들었거나 사람이 옮긴 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+  folders: (names: string[], more: boolean) => `위치: ${names.join(', ')}${more ? ' 등' : ''}`,
+};
+
 export const backups = {
+  skipped: (count: number) =>
+    `제품이 만든 자료가 아닌 파일 ${ko(count)}개 제외. 이름은 백업을 실행한 서버의 출력에 있습니다.`,
   title: '백업',
   lead: '서버에서 실행한 수동·예약·업그레이드 전 백업을 최근 20건까지 표시합니다. 복원 시점과 백업 성공 시점은 별도입니다.',
   single:

@@ -22,6 +22,7 @@ import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
+import { CopyReportCard } from './CopyReportCard';
 import { CopyRetentionCard } from './CopyRetentionCard';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import {
@@ -94,6 +95,7 @@ export function StoragePanel() {
       </section>
       <BackupCard />
       <CopyRetentionCard team={Boolean(backups.data?.teamInstall)} />
+      <CopyReportCard />
       <section aria-labelledby="disk-project" className="stack">
         <h2 id="disk-project" className="h3">
           {requestedMissing ? (

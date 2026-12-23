@@ -149,8 +149,12 @@ function Test-LineConfigurationNeeded([string]$Path) {
         Write-Host "기존 설정을 그대로 둡니다. $Path"
         return $false
     }
-    Move-Item -LiteralPath $Path -Destination "$Path.before-$stamp"
-    Write-Host "기존 설정을 옮겼습니다. $Path.before-$stamp"
+    $old = "$Path.before-$stamp"
+    for ($n = 2; Test-Path -LiteralPath $old; $n++) { $old = "$Path.before-$stamp-$n" }
+    Move-Item -LiteralPath $Path -Destination $old
+    # The moved file may hold a key. No service reads it any more.
+    Set-LineAccess $old @() 'Read' -File
+    Write-Host "기존 설정을 옮겼습니다. $old"
     return $true
 }
 foreach ($file in 'site.toml','camera.toml') {

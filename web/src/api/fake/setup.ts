@@ -452,5 +452,24 @@ export function createFakeSetup(opts: {
       };
       return readiness();
     },
+    async getCopyReports() {
+      await sleep(60 / opts.speedUp);
+      return {
+        items: [
+          {
+            name: '검사 결과 보관',
+            output: '/srv/inspection/sorted',
+            checkedAt: Date.now() / 1000 - 1200,
+            days: 90,
+            removed: 0,
+            removedTotal: 0,
+            left: {},
+            unrecorded: 0,
+            unrecordedAt: Date.now() / 1000 - 1200,
+            unrecordedFolders: [],
+          },
+        ],
+      };
+    },
   };
 }

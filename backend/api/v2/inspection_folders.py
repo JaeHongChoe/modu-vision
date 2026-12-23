@@ -196,6 +196,19 @@ def overlap(source, dest):
         raise ApiV2Error(422, "overlapping_folders", "입력 폴더와 판정별 복사 폴더를 분리하십시오.")
 
 
+def separate_registrations(db, source, dest):
+    """No input inside a registered output and no output inside a registered input, whoever registered it.
+
+    Copies written there would be inspected as new photos, and expired copies are deleted from output folders.
+    """
+    for row in db.execute("select name, input, output from folders order by name").fetchall():
+        for path, other, own_kind, other_kind in ((source, row["output"], "입력", "출력"), (dest, row["input"], "출력", "입력")):
+            if path and other and (path.is_relative_to(other) or Path(other).is_relative_to(path)):
+                raise ApiV2Error(422, "overlapping_folders",
+                                 f"{own_kind} 폴더가 이미 등록한 ‘{row['name']}’의 {other_kind} 폴더와 겹칩니다. "
+                                 "서로 포함하지 않는 폴더를 고르십시오.")
+
+
 def _plain_path(path):
     if path != path.strip():
         raise ApiV2Error(422, "ambiguous_folder_path",
@@ -577,6 +590,7 @@ def add_registered_folder(request: Request, body: FolderRegistration) -> Registe
             if body.output is not None:
                 with open_directory(body.output, "output", allowed=allowed) as (dest, _):
                     overlap(source, dest)
+        separate_registrations(db, source, dest)
         row = dict(id=uuid4().hex, name=body.name, input=str(source), output=str(dest) if dest else None,
                    outputName=body.outputName if dest else None)
         FolderLabels(db).check(row)

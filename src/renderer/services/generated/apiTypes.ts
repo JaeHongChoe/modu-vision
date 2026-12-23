@@ -397,6 +397,7 @@ export type BackupRecord = {
   models?: number | null;
   decisions?: number | null;
   archiveSha256?: string | null;
+  skippedFiles?: number | null;
   error?: string | null;
   photoProjectId?: string | null;
   requestedBy?: string | null;
@@ -895,6 +896,27 @@ export type ConvertRequest = {
   photoId: string;
   label: string;
   boxes: Array<[number, number, number, number]>;
+};
+
+export type CopyReport = {
+  name: string;
+  output: string;
+  checkedAt?: number | null;
+  days?: number;
+  removed?: number;
+  removedTotal?: number;
+  removedAt?: number | null;
+  left?: {
+    [key: string]: number;
+  };
+  unrecorded?: number | null;
+  unrecordedAt?: number | null;
+  unrecordedFolders?: Array<string>;
+  error?: string | null;
+};
+
+export type CopyReports = {
+  items: Array<CopyReport>;
 };
 
 export type CopyRetention = {
@@ -5506,6 +5528,7 @@ export interface ApiResponseBody {
   "POST /api/v2/server/backups/drill": BackupControls;
   "PUT /api/v2/server/backups/keep": BackupControls;
   "POST /api/v2/server/backups/start": BackupControls;
+  "GET /api/v2/server/copy-reports": CopyReports;
   "GET /api/v2/server/copy-retention": CopyRetention;
   "PUT /api/v2/server/copy-retention": CopyRetention;
   "GET /api/v2/server/disk-usage": ServerDiskReport;

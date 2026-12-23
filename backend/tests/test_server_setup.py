@@ -534,7 +534,8 @@ def test_interrupted_backup_is_visible_and_previous_archive_restores(tmp_path, s
 
     root = tmp_path / "data"
     (root / "projects").mkdir(parents=True)
-    (root / "sample").write_bytes(b"original")
+    (root / "cache").mkdir(exist_ok=True)
+    (root / "cache" / "sample").write_bytes(b"original")
     previous = tmp_path / "first.tar.gz"
     command = [sys.executable, "-m", "backend.team_restore"]
     subprocess.run([*command, "backup", root, previous], check=True)
@@ -561,7 +562,7 @@ main()
     assert success["result"] == "succeeded"
     fresh = tmp_path / "fresh"
     subprocess.run([*command, "restore", fresh, previous], check=True)
-    assert (fresh / "sample").read_bytes() == b"original"
+    assert (fresh / "cache" / "sample").read_bytes() == b"original"
 
 
 def test_backups_endpoint_shows_records_and_next_run(setup_api, monkeypatch, tmp_path):
@@ -615,7 +616,8 @@ def test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup(tmp_path)
 
     root = tmp_path / "data"
     (root / "projects").mkdir(parents=True)
-    (root / "sample").write_bytes(b"before")
+    (root / "cache").mkdir(exist_ok=True)
+    (root / "cache" / "sample").write_bytes(b"before")
     previous = tmp_path / "previous.tar.gz"
     team_restore.backup(root, previous)
     status_path = root / "backups" / team_restore.BACKUP_STATUS
@@ -645,7 +647,7 @@ main()
     ]
     fresh = tmp_path / "fresh"
     team_restore.restore(fresh, previous)
-    assert (fresh / "sample").read_bytes() == b"before"
+    assert (fresh / "cache" / "sample").read_bytes() == b"before"
     restored = backup_overview(fresh, True)
     assert not restored.history and restored.lastSuccessAt is None
     assert restored.lastRestore and restored.lastRestore.verified and restored.lastRestore.projects == 0

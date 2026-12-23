@@ -504,6 +504,7 @@ ROUTES = {
     "append_pretrained_upload": "admin", "complete_pretrained_upload": "admin",
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
     "server_backups": "admin", "admin_summary": "admin",
+    "copy_reports": "admin",
     "backup_controls": "admin", "start_backup": "admin", "set_backup_keep": "admin",
     "start_backup_drill": "admin", "cancel_backup_drill": "admin",
     "copy_retention": "admin", "set_copy_retention": "admin",

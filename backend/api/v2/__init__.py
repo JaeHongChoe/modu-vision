@@ -69,6 +69,8 @@ from .drift import router as drift_router
 router.include_router(drift_router)
 from backend.api.v2.inspection_folders import router as inspection_folder_router
 router.include_router(inspection_folder_router)
+from backend.api.v2.copy_records import router as copy_record_router
+router.include_router(copy_record_router)
 
 from backend.api.v2.home_summary import router as home_router
 from backend.api.v2.region_drafts import router as draft_router

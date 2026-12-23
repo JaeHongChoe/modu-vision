@@ -14,6 +14,7 @@ export const setupKeys = {
   controls: ['backupControls'] as const,
   copies: ['copyRetention'] as const,
   upgrade: ['upgradeReadiness'] as const,
+  copyReports: ['copyReports'] as const,
 };
 
 /** 검출·분할의 승인된 사전 학습 파일 상태. 서버가 제공하지 않으면(가짜 어댑터 밖의 옛 서버) 읽지 않는다. */
@@ -171,7 +172,10 @@ export function useSetCopyRetention() {
       days: number | null;
       earlier: EarlierCopies;
     }) => site.setCopyRetention(password, days, earlier),
-    onSuccess: (setting) => qc.setQueryData(setupKeys.copies, setting),
+    onSuccess: (setting) => {
+      qc.setQueryData(setupKeys.copies, setting);
+      void qc.invalidateQueries({ queryKey: setupKeys.copyReports });
+    },
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copies }),
   });
 }
@@ -194,6 +198,17 @@ export function useUpgradeCheck() {
     mutationFn: () => site.runUpgradeCheck(),
     onSuccess: (view) => qc.setQueryData(setupKeys.upgrade, view),
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrade }),
+  });
+}
+
+/** 서버는 한 시간마다 점검한다. */
+export function useCopyReports() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.copyReports,
+    queryFn: () => (site as NonNullable<typeof site>).getCopyReports(),
+    enabled: Boolean(site),
+    refetchInterval: 60_000,
   });
 }
 

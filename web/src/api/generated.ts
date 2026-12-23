@@ -437,6 +437,7 @@ export type BackupRecord = {
   models?: number | null;
   decisions?: number | null;
   archiveSha256?: string | null;
+  skippedFiles?: number | null;
   error?: string | null;
   photoProjectId?: string | null;
   requestedBy?: string | null;
@@ -826,6 +827,27 @@ export type ConvertRequest = {
   photoId: string;
   label: string;
   boxes: Array<[number, number, number, number]>;
+};
+
+export type CopyReport = {
+  name: string;
+  output: string;
+  checkedAt?: number | null;
+  days?: number;
+  removed?: number;
+  removedTotal?: number;
+  removedAt?: number | null;
+  left?: {
+    [key: string]: number;
+  };
+  unrecorded?: number | null;
+  unrecordedAt?: number | null;
+  unrecordedFolders?: Array<string>;
+  error?: string | null;
+};
+
+export type CopyReports = {
+  items: Array<CopyReport>;
 };
 
 export type CopyRetention = {
@@ -8313,6 +8335,11 @@ export interface Operations {
     responses: {
       "202": BackupControls;
       "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/server/copy-reports": {
+    responses: {
+      "200": CopyReports;
     };
   };
   "GET /api/v2/server/copy-retention": {

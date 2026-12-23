@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -179,6 +180,8 @@ class BackupRecord(BaseModel):
     models: int | None = Field(default=None, ge=0, strict=True)
     decisions: int | None = Field(default=None, ge=0, strict=True)
     archiveSha256: str | None = Field(default=None, strict=True, pattern=r"^[a-f0-9]{64}$")
+    # Files in the data folder that the product did not write: they are not in this backup.
+    skippedFiles: int | None = Field(default=None, ge=0, strict=True)
     error: str | None = None
     # Only attached to a known project's photo failure. Never infer a link from an error message.
     photoProjectId: str | None = Field(default=None, strict=True, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -405,6 +408,14 @@ class AdminSummary(BaseModel):
 BACKUP_MARKERS = ("last-scheduled-failure", "schedule-started", "upgrade.lock")
 
 
+def _walk(folder):
+    def refuse(error):
+        raise error
+
+    for directory, _, names in os.walk(folder, onerror=refuse):
+        yield from (Path(directory) / name for name in names)
+
+
 def backup_files(root):
     """None when the backup folder cannot be read as a whole: a total that misses files must not look complete."""
     from backend import backup_schedule
@@ -414,7 +425,8 @@ def backup_files(root):
     try:
         if folder.is_symlink():
             return None
-        for path in folder.rglob("*") if folder.exists() else ():
+        # Path.rglob passes over a folder that cannot be read.
+        for path in _walk(folder) if folder.exists() else ():
             if path.suffix == ".json" or path.name in BACKUP_MARKERS:
                 continue
             try:

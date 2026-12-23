@@ -55,7 +55,7 @@ def site(tmp_path):
     script(tmp_path / "bin" / "systemctl", SYSTEMCTL)
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "HOME": str(home), "LANG": "C.UTF-8",
            "MV_DATA": str(data), "VISION_AI_PYTHON": sys.executable, "SYSTEMCTL_LOG": str(tmp_path / "systemctl.log"),
-           "UNIT_ENV": str(tmp_path / "no-such-file"), "GIT_CONFIG_GLOBAL": os.devnull}
+           "UNIT_ENV": str(service), "GIT_CONFIG_GLOBAL": os.devnull}
     return data, env, service
 
 
@@ -134,6 +134,7 @@ def test_a_restore_without_a_record_of_the_secrets_says_so_at_the_end(site, tmp_
 
 
 # deploy/backup of an installed older release: it leaves out what its own environment names, or knows nothing of it.
+# An upgrade runs neither of them.
 OLD_BACKUP = """#!/usr/bin/env bash
 set -eu
 tar -C "$MV_DATA" --exclude=./backups --exclude="./${MODU_SMTP_PASSWORD_FILE#"$MV_DATA/"}" \\
@@ -169,8 +170,7 @@ def upgrade(site, tmp_path):
             script(checkout / "deploy" / "backup", old_backup)
         run(["git", "init", "-q", checkout], env)
         previous = commit()
-        (checkout / "backend").mkdir()
-        shutil.copy2(REPO / "backend" / "service_environment.py", checkout / "backend" / "service_environment.py")
+        shutil.copytree(REPO / "backend", checkout / "backend", ignore=shutil.ignore_patterns("tests", "__pycache__"))
         script(checkout / "deploy" / "install", install)
         release = commit()
         assert run([*git, "checkout", "-q", "--detach", previous], env).returncode == 0
@@ -181,7 +181,8 @@ def upgrade(site, tmp_path):
     return start
 
 
-@pytest.mark.parametrize("old_backup", [OLD_BACKUP, None], ids=["older release", "release without deploy/backup"])
+@pytest.mark.parametrize("old_backup", [OLD_BACKUP, OLDEST_BACKUP, None],
+                         ids=["older release", "release that knows no secrets", "release without deploy/backup"])
 def test_the_backup_before_an_upgrade_leaves_them_out(upgrade, old_backup):
     done, service, archives = upgrade(old_backup)
     assert done.returncode == 0, done.stderr
@@ -202,8 +203,15 @@ def test_an_upgrade_says_when_the_overdue_backup_alert_is_off_and_changes_nothin
     assert service.read_bytes() == before
 
 
-def test_an_upgrade_keeps_no_backup_that_holds_them_and_starts_the_service_again(upgrade, site):
+def fail_the_backup(data):
+    """The check before the stop passes, the backup itself does not: a store in the data folder is no database."""
+    (data / "accounts").mkdir(exist_ok=True)
+    (data / "accounts" / "accounts.sqlite").write_bytes(b"not a database" * 100)
+
+
+def test_a_failed_backup_leaves_nothing_behind_and_starts_the_service_again(upgrade, site):
+    fail_the_backup(site[0])
     done, service, archives = upgrade(OLDEST_BACKUP)
-    assert done.returncode == 1 and "백업에 비밀 파일이 들어 있어" in done.stderr
+    assert done.returncode == 1 and "The backup before the upgrade failed" in done.stderr
     assert service == ["stop", "start"] and not archives
-    assert not [path for path in (site[0] / "backups").rglob("*.tar.gz")]
+    assert not [path for path in (site[0] / "backups").iterdir() if path.name.startswith(".backup-")]

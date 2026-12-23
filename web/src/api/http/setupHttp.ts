@@ -3,6 +3,7 @@ import type {
   AdminSummary,
   BackupControls,
   BackupOverview,
+  CopyReports,
   CopyRetention,
   PendingUpload,
   PretrainedFiles,
@@ -190,5 +191,6 @@ export function createHttpSetup(http: Http): SetupApi {
       json<CopyRetention>('/server/copy-retention', 'PUT', { password, days, ...earlier }),
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
     runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
+    getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
   };
 }

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import pytest
 
-from backend import backup_drill, backup_schedule, disk_space, server_settings, team_restore, upgrade_readiness
+from backend import backup_drill, backup_rotation, backup_schedule, disk_space, server_settings, team_restore, upgrade_readiness
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux team server")
 
@@ -257,7 +257,8 @@ def timer(tmp_path):
     log = tmp_path / "systemctl.log"
     log.touch()
     env = {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(tmp_path), "LANG": "C.UTF-8", "MV_DATA": str(data),
-           "VISION_AI_PYTHON": sys.executable, "SYSTEMCTL_LOG": str(log), "TMPDIR": str(tmp_path)}
+           "VISION_AI_PYTHON": sys.executable, "SYSTEMCTL_LOG": str(log), "TMPDIR": str(tmp_path),
+           "MODU_SERVICE_ENV": "/dev/null"}  # no service, so no file of its settings to ask what stays out
 
     def run(**more):
         return subprocess.run([str(REPO / "deploy" / "backup-scheduled")], env={**env, **more}, capture_output=True,
@@ -282,7 +283,7 @@ def test_the_count_saved_on_the_screen_wins_over_the_environment(timer):
     assert [path.exists() for path in old] == [True, True, False, False, False]
     server_settings.save(timer.data, backup_schedule.KEEP, None, "admin")
     assert timer.run(MV_BACKUP_KEEP="1").returncode == 0
-    assert len(list(timer.folder.iterdir())) == 1
+    assert len(list(timer.folder.glob("*.tar.gz"))) == 1
 
 
 @pytest.mark.parametrize("break_it,reason", [
@@ -331,16 +332,20 @@ def test_the_backup_just_made_survives_a_clock_that_was_set_back(timer):
     past = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 4)]
     done = timer.run(MV_BACKUP_KEEP="3")
     assert done.returncode == 0, done.stderr
-    left = {path.name for path in timer.folder.iterdir()}
+    left = {path.name for path in timer.folder.glob("*.tar.gz")}
     made = team_restore.backup_history(timer.data)[0]["archive"]
     assert made in left and len(left) == 3
     assert {past[0].name, past[1].name} < left and not left & {path.name for path in future}
 
 
-def test_the_clock_set_forward_does_not_delete_more_than_the_count():
-    now = datetime(2027, 6, 1, tzinfo=timezone.utc)
-    names = [f"202612{day:02}T030000000000000Z.tar.gz" for day in range(10, 20)]
-    assert backup_schedule.rotation_order(names + ["notes.txt", "20261220T03.tar.gz"], now) == names[::-1]
+def test_the_clock_set_forward_does_not_delete_more_than_the_count(tmp_path):
+    folder = tmp_path / "backups" / "scheduled"
+    folder.mkdir(parents=True)
+    names = [f"202012{day:02}T030000000000000Z.tar.gz" for day in range(10, 20)]
+    for name in names + ["notes.txt", "20201220T03.tar.gz"]:
+        (folder / name).touch()
+    assert backup_rotation.success_order(tmp_path, None) == names[::-1]
+    assert [path.name for path in backup_schedule.rotate(tmp_path, 8, None)] == names[1::-1]
 
 
 def test_two_runs_at_once_make_one_backup(timer):
@@ -354,7 +359,7 @@ def test_two_runs_at_once_make_one_backup(timer):
     ended = [(child.communicate(timeout=180)[1], child.returncode) for child in both]
     assert sorted(code != 0 for _, code in ended) == [False, True], ended
     assert "예약 백업 또는 업그레이드가 진행 중입니다" in next(text for text, code in ended if code)
-    assert len(list(timer.folder.iterdir())) == 1
+    assert len(list(timer.folder.glob("*.tar.gz"))) == 1
     assert backup_schedule.failure(timer.data) == (None, None), "the run that succeeded clears the refusal"
 
 
@@ -384,7 +389,7 @@ def test_a_backup_ended_by_a_shutdown_says_so_and_the_next_one_succeeds(timer):
     assert backup_schedule.failure(timer.data)[1]
     (timer.tools / "sitecustomize.py").unlink()
     assert timer.run().returncode == 0
-    assert len(list(timer.folder.iterdir())) == 2 and backup_schedule.failure(timer.data) == (None, None)
+    assert len(list(timer.folder.glob("*.tar.gz"))) == 2 and backup_schedule.failure(timer.data) == (None, None)
 
 
 def test_the_record_names_who_started_a_backup_and_a_stale_request_does_not_count(timer):
@@ -748,17 +753,17 @@ def test_the_saved_period_wins_over_the_environment_and_can_be_cleared(server, m
     assert admin.get("/api/v2/server/copy-retention").json()["days"] == 30
     saved = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=90)).json()
     assert (saved["days"], saved["source"], saved["environmentDays"], saved["savedBy"]) == (90, "saved", 30, "admin")
-    assert inspection_retention.retention_days() == 90, "copies made from now on follow it, without a restart"
+    assert inspection_retention.rule(data).days == 90, "copies made from now on follow it, without a restart"
     assert audited(app, "server.copy_retention")[-1] == (
         "allowed", dict(previous=30, days=90, saved=True, includedCopies=None))
     off = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=0)).json()
-    assert off["days"] == 0 and inspection_retention.retention_days(data) == 0
+    assert off["days"] == 0 and inspection_retention.rule(data).days == 0
     cleared = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=None)).json()
     assert (cleared["days"], cleared["source"]) == (30, "environment")
     # The period of the environment is in force again from now on, not from the first time the server met it.
     assert abs(inspection_retention.rule(data).after - time.time()) < 60
     (data / "server-settings" / "copy-retention-days.json").write_text("{")
-    assert inspection_retention.retention_days(data) == 0, "nothing is deleted while the saved period is unknown"
+    assert inspection_retention.rule(data).days == 0, "nothing is deleted while the saved period is unknown"
     assert not inspection_retention.rule(data).covers(time.time())
     assert admin.get("/api/v2/server/copy-retention").json()["error"]
     app.state.core.state.inspection_shutdown.set()
@@ -769,44 +774,44 @@ def test_the_saved_period_wins_over_the_environment_and_can_be_cleared(server, m
 
 @pytest.fixture
 def copied(server, monkeypatch, tmp_path):
-    """Registered output folder with two marked copies (40 days old, a day old) and a file without a mark."""
-    from backend.api.v2 import inspection_folders, inspection_retention
+    """Registered output folder with two recorded copies (40 days old, a day old) and a file without a record."""
+    from backend.api.v2 import copy_records, inspection_folders, inspection_retention
 
     app, admin, data = server
     output = tmp_path / "share" / "output"
     (output / "합격").mkdir(parents=True)
-    if not supports_marks(output):
-        pytest.skip("this volume has no extended attributes")
     old, new, plain = (output / "합격" / f"{n * 32}-1.png" for n in "abc")
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
+    request = SimpleNamespace(app=app.state.core, state=SimpleNamespace())
+    row = dict(id="x", name="보관", input=None, output=str(output))
+    with inspection_folders.registry(request) as db:
+        db.execute("insert into folders(id,name,output,legacy) values('x','보관',?,0)", (str(output),))
+
+    def record(path, at):
+        """The server wrote this file at that time."""
+        info, fd = path.stat(), os.open(output, os.O_RDONLY)
+        try:
+            copy_records.Output(request, "보관", output, fd).wrote([(str(path.relative_to(output)), copy_records.Written(
+                info.st_size, info.st_mtime_ns, info.st_ino, hashlib.sha256(path.read_bytes()).hexdigest(), at))])
+        finally:
+            os.close(fd)
+
     for path, days in ((old, 40), (new, 1), (plain, None)):
         path.write_bytes(b"x")
         if days:
-            mark(path, time.time() - days * 86400)
-    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
-    with inspection_folders.registry(SimpleNamespace(app=app.state.core)) as db:
-        db.execute("insert into folders(id,name,output,legacy) values('x','보관',?,0)", (str(output),))
+            record(path, time.time() - days * 86400)
 
     def swept():
         """What the hourly check does now."""
-        rule, fd = inspection_retention.rule(data), os.open(output, os.O_RDONLY)
-        try:
-            inspection_retention.sweep(fd, time.time() - rule.days * 86400, covers=rule.covers)
-        finally:
-            os.close(fd)
+        inspection_retention.check(request, data, row, [], inspection_retention.rule(data))
         return [path.exists() for path in (old, new, plain)]
 
-    yield SimpleNamespace(output=output, old=old, new=new, plain=plain, swept=swept, data=data,
+    yield SimpleNamespace(output=output, old=old, new=new, plain=plain, swept=swept, data=data, record=record,
                           save=lambda **body: admin.put("/api/v2/server/copy-retention",
                                                         json=dict(password=PASSWORD, **body)),
                           view=lambda: admin.get("/api/v2/server/copy-retention").json(),
                           log=lambda: audited(app, "server.copy_retention")[-1])
     app.state.core.state.inspection_shutdown.set()
-
-
-def mark(path, at):
-    from backend.api.v2 import inspection_retention
-
-    os.setxattr(path, inspection_retention.ATTRIBUTE, str(int(at)).encode())
 
 
 def test_a_period_leaves_the_copies_that_were_there_unless_they_are_included(copied):
@@ -848,7 +853,7 @@ def test_the_confirmation_names_the_number_that_is_there(copied, answer, code):
 
 def test_a_copy_made_after_the_count_does_not_undo_the_confirmation(copied):
     seen = copied.view()
-    mark(copied.plain, time.time() + 1)  # a live inspection goes on writing
+    copied.record(copied.plain, time.time() + 1)  # a live inspection goes on writing
     assert copied.save(days=30, includeEarlier=True, earlierCopies=2, countedAt=seen["countedAt"]).status_code == 200
 
 
@@ -886,7 +891,7 @@ def test_a_period_of_the_environment_covers_what_is_written_after_the_first_star
     assert noted and copied.swept() == [True, True, True]
     inspection_retention.start(app)
     assert copied.view()["appliesAfter"] == noted, "a restart is no new period"
-    mark(copied.new, time.time() - 31 * 86400)
+    copied.record(copied.new, time.time() - 31 * 86400)
     server_settings.save(copied.data, inspection_retention.ENVIRONMENT, 30, "", after=time.time() - 35 * 86400)
     assert copied.swept() == [True, False, True], "written after the period began, and expired"
     monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "20")
@@ -905,25 +910,30 @@ def test_a_period_saved_on_the_running_server_deletes_expired_copies(copied):
     assert not copied.old.exists() and copied.new.exists() and copied.plain.exists()
 
 
-def supports_marks(folder):
-    from backend.api.v2 import inspection_retention
-
-    fd = os.open(folder, os.O_RDONLY)
-    try:
-        return inspection_retention.supported(fd)
-    finally:
-        os.close(fd)
-
-
-def test_a_folder_that_cannot_carry_the_mark_refuses_the_period(server, monkeypatch):
+def test_a_server_that_deletes_no_copies_refuses_the_period(server, monkeypatch):
     from backend.api.v2 import server_care
 
     _, admin, data = server
-    monkeypatch.setattr(server_care, "_unsupported_folders", lambda request: ["보관"])
+    monkeypatch.setattr(server_care, "os", SimpleNamespace(name="nt", environ=os.environ))
     answer = admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=30))
     assert (answer.status_code, answer.json()["code"]) == (409, "copy_retention_unavailable")
-    assert "보관" in answer.json()["message"] and not (data / "server-settings").exists()
+    assert not (data / "server-settings").exists()
     assert admin.put("/api/v2/server/copy-retention", json=dict(password=PASSWORD, days=0)).status_code == 200
+
+
+def test_the_restore_on_the_screen_asks_what_stays_out_before_anything_moves(tmp_path, monkeypatch):
+    """The names come from the service environment, and its files are gone from the folder once it is set aside."""
+    from backend import service_environment
+
+    data, settings = tmp_path / "data", tmp_path / "env"
+    (data / "settings").mkdir(parents=True)
+    (data / "settings" / "mail").write_text("x")
+    settings.write_text(f"MODU_SMTP_PASSWORD_FILE={data}/settings/mail\n")
+    monkeypatch.setenv("MODU_SERVICE_ENV", str(settings))
+    assert service_environment.left_out(data) == ["secrets", "settings/mail"]
+    block = upgrade_readiness.restore_block(True)
+    order = [block.index(step) for step in ("sha256sum", "left-out", "teamctl stop", "mv --", "deploy/restore", "teamctl start")]
+    assert order == sorted(order)
 
 
 # ---------- before an upgrade ----------

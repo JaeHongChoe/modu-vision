@@ -1,0 +1,172 @@
+"""The server's own record of every inspection copy it wrote to a registered output folder.
+
+An output folder is shared: a camera, a downstream machine and people put files there too. A file name, a folder name or
+a mark on the file cannot say who wrote it, because all of them travel with a copy. So the server writes down, in its
+own data folder, what it wrote: the registration, the path, and the size, modification time, file number and SHA-256 of
+the file at that moment. ``inspection_retention`` deletes a file only when it still equals its record.
+
+A copy without a record is never deleted by the product. That covers copies of earlier releases, and a copy whose
+record could not be written: sorting the photo matters more than cleaning it up later.
+"""
+from __future__ import annotations
+
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import time
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+
+from backend.assistant.catalogue import policy
+
+router = APIRouter()
+FILE = "inspection-copies.sqlite"
+SCHEMA = """
+create table if not exists copies(
+    registration text not null, output text not null, path text not null, size integer not null,
+    mtime_ns integer not null, ino integer not null, sha256 text not null, root_ino integer not null,
+    written_at real not null, aside text, primary key(registration, path)) without rowid;
+create index if not exists copies_age on copies(registration, written_at);
+create table if not exists folders(
+    registration text not null, output text not null, path text not null, ino integer not null,
+    root_ino integer not null, written_at real not null, primary key(registration, path)) without rowid;
+create table if not exists reports(registration text primary key, name text not null, output text not null,
+    body text not null) without rowid;
+"""
+
+
+@dataclass(frozen=True)
+class Written:
+    """A file as the server left it."""
+    size: int
+    mtime_ns: int
+    ino: int
+    sha256: str
+    # When the server began to write it. A period set meanwhile does not cover it.
+    at: float | None = None
+
+    def looks_like(self, info):
+        return stat.S_ISREG(info.st_mode) and (info.st_size, info.st_mtime_ns, info.st_ino) == (
+            self.size, self.mtime_ns, self.ino)
+
+
+def digest(fd):
+    os.lseek(fd, 0, os.SEEK_SET)
+    result = hashlib.sha256()
+    while chunk := os.read(fd, 1 << 20):
+        result.update(chunk)
+    return result.hexdigest()
+
+
+@contextmanager
+def connection(data):
+    """``data``: the data folder of the installation. Statements outside ``with db:`` commit one by one."""
+    with closing(sqlite3.connect(Path(data) / FILE, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+        yield db
+
+
+class Output:
+    """One registered output folder that copies are being written to. Never raises: see the module's last paragraph."""
+
+    def __init__(self, request, name, path, fd):
+        self.request, self.name, self.path = request, name, str(path)
+        self.data = Path(request.app.state.project_dir).resolve().parent
+        self.root_ino = os.fstat(fd).st_ino
+
+    def _registration(self):
+        from . import inspection_folders
+
+        with inspection_folders.registry(self.request) as db:
+            row = db.execute("select id,output from folders where name=?", (self.name,)).fetchone()
+        # A registration removed and made again elsewhere meanwhile is not the folder that was opened.
+        return row["id"] if row and row["output"] and Path(row["output"]) == Path(self.path) else None
+
+    def wrote(self, copies, folders=()):
+        """``copies``: (path below the output, Written). ``folders``: (path, file number) made for them alone."""
+        try:
+            registration = self._registration()
+            if registration is None:
+                return
+            now = time.time()
+            with connection(self.data) as db, db:
+                db.executemany("insert or replace into copies values(?,?,?,?,?,?,?,?,?,null)", (
+                    (registration, self.path, path, item.size, item.mtime_ns, item.ino, item.sha256, self.root_ino,
+                     now if item.at is None else item.at)
+                    for path, item in copies if item is not None))
+                db.executemany("insert or replace into folders values(?,?,?,?,?,?)", (
+                    (registration, self.path, path, ino, self.root_ino, now) for path, ino in folders))
+        except Exception:
+            logging.getLogger(__name__).exception("검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
+
+
+def moved(data, output, before, after):
+    """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove."""
+    try:
+        if (Path(data) / FILE).is_file():
+            with connection(data) as db, db:
+                db.execute("update or replace copies set path=? where output=? and path=?", (after, str(output), before))
+    except Exception:
+        logging.getLogger(__name__).exception("옮긴 검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
+
+
+def save_report(db, registration, name, output, body):
+    """Totals add up over the checks; everything else describes the last one."""
+    row = db.execute("select body from reports where registration=?", (registration,)).fetchone()
+    previous = json.loads(row[0]) if row else {}
+    body = {**{key: previous[key] for key in ("unrecorded", "unrecordedAt", "unrecordedFolders", "removedAt")
+               if key in previous}, **body}
+    body["removedTotal"] = previous.get("removedTotal", 0) + body.get("removed", 0)
+    if body.get("removed"):
+        body["removedAt"] = body["checkedAt"]
+    with db:
+        db.execute("insert or replace into reports values(?,?,?,?)",
+                   (registration, name, str(output), json.dumps(body, ensure_ascii=False)))
+    return body
+
+
+class CopyReport(BaseModel):
+    """What the last check of one output folder removed and left."""
+    name: str
+    output: str
+    checkedAt: float | None = None
+    # 0: automatic removal is off. Nothing is deleted, the copies are only counted.
+    days: int = Field(default=0, ge=0)
+    removed: int = Field(default=0, ge=0)
+    removedTotal: int = Field(default=0, ge=0)
+    removedAt: float | None = None
+    # Recorded copies that stay: not_expired, before_period (written before the period was set and not included by an
+    # administrator), changed, owner (another account's file), input, folder_changed, unavailable.
+    left: dict[str, int] = Field(default_factory=dict)
+    # Files that look like copies but have no record: an earlier release wrote them, or a person moved them.
+    unrecorded: int | None = Field(default=None, ge=0)
+    unrecordedAt: float | None = None
+    unrecordedFolders: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class CopyReports(BaseModel):
+    items: list[CopyReport]
+
+
+@router.get("/server/copy-reports", openapi_extra=policy("direct", role="admin"))
+def copy_reports(request: Request) -> CopyReports:
+    from . import inspection_folders
+
+    data = Path(request.app.state.project_dir).resolve().parent
+    with inspection_folders.registry(request) as db:
+        rows = db.execute("select id,name,output from folders where output is not null order by name").fetchall()
+    bodies = {}
+    if (data / FILE).is_file():
+        with connection(data) as db:
+            bodies = {row["registration"]: json.loads(row["body"]) for row in db.execute("select * from reports")}
+    return CopyReports(items=[CopyReport(**bodies.get(row["id"], {}), name=row["name"], output=row["output"])
+                              for row in rows])

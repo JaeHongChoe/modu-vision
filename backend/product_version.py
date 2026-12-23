@@ -14,8 +14,18 @@ REPOSITORY = Path(__file__).resolve().parent.parent
 COMMIT = re.compile(r"([0-9a-f]{40}) (\d{1,12})")
 
 
+def _number_in(folder):
+    if folder == REPOSITORY:
+        return VERSION
+    try:
+        found = re.search(r'^VERSION = "([0-9.]+)"$', (folder / "backend" / "product_version.py").read_text("utf-8"), re.M)
+    except (OSError, ValueError):
+        found = None
+    return found[1] if found else "0.1.0"  # what every release from before this file was
+
+
 def of(folder):
-    text = ""
+    text, number = "", _number_in(folder)
     if (folder / ".git").exists():
         try:
             text = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), "show", "-s", "--format=%H %ct", "HEAD"],
@@ -29,8 +39,8 @@ def of(folder):
             pass
     found = COMMIT.fullmatch(text.strip())
     if not found:
-        return dict(version=VERSION, revision=None, committedAt=None)
-    return dict(version=VERSION, revision=found[1],
+        return dict(version=number, revision=None, committedAt=None)
+    return dict(version=number, revision=found[1],
                 committedAt=datetime.fromtimestamp(int(found[2]), timezone.utc).isoformat())
 
 

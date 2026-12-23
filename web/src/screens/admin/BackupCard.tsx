@@ -336,6 +336,9 @@ export function BackupCard() {
                           <ArchiveName archive={row.archive} />
                         )}
                         {row.error ? <span className="small muted"> · {row.error}</span> : null}
+                        {!!row.skippedFiles && (
+                          <div className="small muted">{M.skipped(row.skippedFiles)}</div>
+                        )}
                         {row.result === 'failed' && row.photoProjectId && (
                           <div>
                             <Link

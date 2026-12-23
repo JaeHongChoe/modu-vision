@@ -7,6 +7,7 @@ the original folder. The package installer, uv, Node.js, npm and systemd are sta
 touched.
 """
 import os
+import pty
 import re
 import shutil
 import socket
@@ -41,6 +42,11 @@ fi
 """
 
 
+# The same tool makes the backup first; only its last step fails.
+MIGRATION_FAILS = ("import sys\nif __name__ == '__main__' and sys.argv[1] == 'migrate':\n    sys.exit('migration failed')\n"
+                   + (REPO / "backend" / "team_restore.py").read_text(encoding="utf-8"))
+
+
 def script(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -58,8 +64,11 @@ class Site:
     def __init__(self, tmp):
         self.checkout, self.data, home, tools = tmp / "checkout", tmp / "team data", tmp / "home", tmp / "bin"
         self.log, self.pid = tmp / "service.log", tmp / "service.pid"
-        for name in ("uv", "npm", "systemctl"):
+        for name in ("uv", "npm"):
             script(tools / name, "#!/bin/sh\nexit 0\n")
+        # What systemd prints of the unit that TEAMCTL stands in for.
+        script(tools / "systemctl", '#!/bin/sh\ncase "$*" in *ExecStart*) echo "ExecStart={ path=/run ; argv[]=/run '
+                                    '--port $SERVICE_PORT --cert /server.crt ; }";; esac\n')
         script(tools / "node", "#!/bin/sh\necho 24\n")
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -137,6 +146,18 @@ class Site:
         return self.log.read_text().split()
 
 
+def typed(site, command, answer, **values):
+    """Run a command of the document with a terminal and type an answer."""
+    keyboard, terminal = pty.openpty()
+    try:
+        os.write(keyboard, (answer + "\n").encode())
+        return subprocess.run(["bash", "-c", command], cwd=site.checkout, env={**site.env, **values}, stdin=terminal,
+                              capture_output=True, text=True, timeout=240)
+    finally:
+        os.close(keyboard)
+        os.close(terminal)
+
+
 @pytest.fixture
 def site(tmp_path):
     made = Site(tmp_path)
@@ -153,7 +174,7 @@ def upgrade(site, release, **options):
 
 @pytest.mark.parametrize("name,text", [
     ("deploy/install", "#!/bin/sh\necho no packages >&2\nexit 7\n"),
-    ("backend/team_restore.py", "raise SystemExit('migration failed')\n"),
+    ("backend/team_restore.py", MIGRATION_FAILS),
 ], ids=["install fails", "migration fails"])
 def test_an_upgrade_that_fails_after_its_backup_leaves_the_service_stopped(site, name, text):
     release = site.release(name, text)
@@ -161,6 +182,17 @@ def test_an_upgrade_that_fails_after_its_backup_leaves_the_service_stopped(site,
     assert done.returncode != 0
     assert "Verified pre-upgrade backup: " in done.stdout and "started" not in done.stdout
     assert site.calls() == ["stop"] and site.head() == release
+
+
+def test_an_installer_that_does_not_read_the_password_does_not_stop_the_rollback(site):
+    """The first installer of a release may end before the password for its scratch folder is even written."""
+    script(Path(site.env["PATH"].split(":")[0]) / "od", '#!/bin/sh\nsleep 2\nexec /usr/bin/od "$@"\n')
+    archive = site.data / "backups" / "before.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    site.run("deploy/backup", archive)
+    back = typed(site, rollback_commands(), "rollback", MV_RELEASE=site.previous, MV_PREVIOUS=site.previous,
+                 MV_BACKUP_NAME=archive.name)
+    assert back.returncode == 0, back.stderr
 
 
 @pytest.mark.parametrize("install,upgraded", [("#!/bin/sh\nexit 7\n", False), ("#!/bin/sh\nexit 0 # new\n", True)],
@@ -175,7 +207,10 @@ def test_the_rollback_of_the_document_starts_the_previous_release_with_its_own_d
     (site.data / "after the upgrade").write_text("only in the kept folder")
     backup = Path(re.search(r"Verified pre-upgrade backup: (.+)", done.stdout).group(1)).name
 
-    back = site.run("bash", "-c", rollback_commands(), MV_PREVIOUS=site.previous, MV_BACKUP_NAME=backup)
+    back = typed(site, rollback_commands(), "rollback", MV_RELEASE=release, MV_PREVIOUS=site.previous,
+                 MV_BACKUP_NAME=backup)
+    assert back.returncode == 0, back.stderr
+    assert "서버 응답 확인" in back.stdout
 
     assert site.head() == site.previous
     assert site.health() == 200, (back.stdout, site.log.with_name("service.log.server").read_text()[-2000:])

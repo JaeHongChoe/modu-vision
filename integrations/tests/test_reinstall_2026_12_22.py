@@ -86,6 +86,28 @@ def test_replacing_the_configuration_takes_an_explicit_option_and_keeps_the_prev
 
 
 @linux_only
+def test_two_upgrades_in_the_same_second_keep_both_copies_and_no_key_stays_readable(pc):
+    home, cfg, run = pc
+    run(manual_block("1) 설치"))
+    configure(cfg)
+    (cfg / "key.env").chmod(0o644)
+    # The clock stands still for the first five questions and then moves on.
+    clock = home.parent / "bin" / "date"
+    clock.write_text('#!/bin/sh\necho x >> "$HOME/clock"\n'
+                     'if [ "$(wc -l < "$HOME/clock")" -lt 5 ]; then echo 20261222-120000; else echo 20261222-120001; fi\n')
+    clock.chmod(0o755)
+    section = MANUAL.read_text(encoding="utf-8").split("### Linux 업그레이드")[1]
+    block = re.search(r"```sh\n(.*?)```", section, re.S).group(1)
+    run(block)
+    (cfg / "site.toml").write_text("second")
+    run(block)
+    kept = sorted(cfg.parent.glob("modu-line.before-*"))
+    assert [(path / "site.toml").read_text() for path in kept] == [CONFIG["site.toml"], "second"]
+    assert len(list((home / ".local" / "share").glob("modu-line.before-*"))) == 2
+    assert all(path.stat().st_mode & 0o077 == 0 for path in cfg.parent.rglob("key.env"))
+
+
+@linux_only
 def test_the_upgrade_commands_replace_the_programs_and_not_the_configuration(pc):
     home, cfg, run = pc
     run(manual_block("1) 설치"))
@@ -113,6 +135,8 @@ def test_the_windows_installer_writes_a_configuration_only_when_none_exists_or_o
     assert re.search(r"param\((.*?)\n\)", script, re.S).group(1).rstrip().endswith("[switch]$ReplaceConfiguration")
     decide = re.search(r"function Test-LineConfigurationNeeded.*?\n}\n", script, re.S).group(0)
     keep = decide.index("if (!$ReplaceConfiguration) {")
+    # A second run in the same second finds another name, and the moved file is readable for administrators only.
+    assert "Test-Path -LiteralPath $old" in decide and "Set-LineAccess $old @() 'Read' -File" in decide
     assert decide.index("Assert-LineItem $Path") < keep < decide.index("return $false") < decide.index("Move-Item")
     assert "기존 설정을 그대로 둡니다. $Path" in decide[keep:decide.index("return $false")]
     # Every command that creates one of the four files comes straight after that question.

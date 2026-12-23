@@ -21,17 +21,18 @@ RECORD = "last-upgrade-check.json"
 OPTIONS = ("MV_ENABLE_ANOMALY", "MV_ENABLE_RFDETR_OBB", "MV_ENABLE_OCR_TRAIN", "MV_ENABLE_ENHANCEMENT",
            "MV_ENABLE_OCR", "MV_ENABLE_OCR_SERVER")
 MAX_LINES = 500
-# docs/deploy.md has the same block; backend/tests/test_server_care_2026_12_22.py compares them.
-SWAP_IN = """\
+# What stays out of a backup is asked before anything moves: afterwards the settings name files that are not there.
+RESTORE = """\
   set -eo pipefail
-%(check)s  deploy/teamctl stop
-  saved="${MV_DATA}.%(suffix)s-$(date -u +%%Y%%m%%dT%%H%%M%%SZ)"
+%s  left_out=$(.team-backend/bin/python backend/service_environment.py left-out "$MV_DATA")
+  deploy/teamctl stop
+  saved="${MV_DATA}.before-restore-$(date -u +%%Y%%m%%dT%%H%%M%%SZ)"
   test ! -e "$saved"
   test -s "$MV_DATA/backups/$MV_BACKUP_NAME"
   mv -- "$MV_DATA" "$saved"
   deploy/restore "$saved/backups/$MV_BACKUP_NAME"
   # 백업에 없는 TLS 개인 키와 비밀 파일을 보존한 폴더에서 가져옵니다.
-  { echo ./tls/server.key; .team-backend/bin/python backend/service_environment.py exclude "$MV_DATA"; } |
+  printf '%%s\\n' tls/server.key "$left_out" |
     while IFS= read -r name; do
       if [ -e "$saved/$name" ] && [ ! -e "$MV_DATA/$name" ]; then
         mkdir -p -- "$(dirname -- "$MV_DATA/$name")"
@@ -39,10 +40,17 @@ SWAP_IN = """\
       fi
     done
 """
-ROLLBACK = "(\n" + SWAP_IN % dict(suffix="after-upgrade", check="") + """\
-  git checkout --detach "$MV_PREVIOUS"
-  deploy/install
-  deploy/teamctl start
+# docs/deploy.md has the same block; backend/tests/test_server_care_2026_12_22.py compares them.
+ROLLBACK = """\
+git show "${MV_RELEASE}:deploy/rollback" > "$HOME/modu-rollback" &&
+  bash "$HOME/modu-rollback" "$MV_RELEASE" "$MV_PREVIOUS" "$MV_BACKUP_NAME"
+"""
+UPGRADE = """\
+(
+  upgrade_tool=$(mktemp) || exit
+  trap 'rm -f -- "$upgrade_tool"' EXIT
+  git show "${MV_RELEASE}:deploy/upgrade" > "$upgrade_tool" &&
+    bash "$upgrade_tool" %s"$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE"
 )
 """
 CHECK = """\
@@ -52,7 +60,7 @@ CHECK = """\
 
 def restore_block(checked):
     """Compare the archive before anything stops, when its backup recorded a checksum."""
-    return "(\n" + SWAP_IN % dict(suffix="before-restore", check=CHECK if checked else "") + "  deploy/teamctl start\n)\n"
+    return "(\n" + RESTORE % (CHECK if checked else "") + "  deploy/teamctl start\n)\n"
 
 
 def _git(*arguments):
@@ -139,11 +147,8 @@ def commands(root, checkout, backups, latest, needs_acknowledgement, sha256=None
         acknowledge = "--ack-pretrained-removal " if needs_acknowledgement else ""
         previous = backups[0] if backups else None
         found.update(
-            upgrade=(f"{enter}\nexport MV_RELEASE=새_커밋_SHA\ngit fetch origin\nupgrade_tool=$(mktemp)\n"
-                     'git show "${MV_RELEASE}:deploy/upgrade" > "$upgrade_tool"\nchmod 700 "$upgrade_tool"\n'
-                     f'"$upgrade_tool" {acknowledge}"$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE"\n'
-                     'rm -f -- "$upgrade_tool"\n'),
-            rollback=(f"{enter}\nexport MV_PREVIOUS={previous['previous']}\n"
+            upgrade=f"{enter}\nexport MV_RELEASE=새_커밋_SHA\ngit fetch origin\n{UPGRADE % acknowledge}",
+            rollback=(f"{enter}\nexport MV_RELEASE=$(git rev-parse HEAD)\nexport MV_PREVIOUS={previous['previous']}\n"
                       f"export MV_BACKUP_NAME={shlex.quote(previous['archive'])}\n{ROLLBACK}") if previous else None,
         )
     found["bundleCheck"] = ("sha256sum modu-vision-*.tar.gz\n"

@@ -183,7 +183,7 @@ export const copies = {
   precedence: (days: number | null | undefined) =>
     `이 화면에서 저장한 값이 서비스 환경의 MODU_INSPECTION_COPY_RETENTION_DAYS${days == null ? '' : `(${ko(days)}일)`}보다 우선합니다. 서비스를 다시 시작하지 않아도 한 시간 안에 적용됩니다.`,
   marked:
-    '보관 기한은 저장한 뒤에 만든 사본에 적용합니다. 제품이 만들지 않은 파일과, 기한 없이 만들어 제품의 사본인지 확인할 수 없는 파일은 지우지 않습니다.',
+    '보관 기한은 저장한 뒤에 만든 사본에 적용합니다. 서버가 저장하면서 기록한 사본만 지웁니다. 이전 버전이 만든 사본처럼 기록이 없는 사본은 이 기한에 포함할 수 없으며, 장수를 아래 ‘검사 사본 정리’에 표시합니다.',
   covers: (at: string) => `${at} 뒤에 만든 사본에 적용합니다.`,
   coversAll: (n: number) => `기한을 정할 때 이미 있던 사본 ${ko(n)}장도 포함하여 적용합니다.`,
   left: (n: number) => `그 전에 만든 사본 ${ko(n)}장은 지우지 않습니다.`,
@@ -193,7 +193,7 @@ export const copies = {
   earlierLead: (n: number | null | undefined) =>
     n == null
       ? '이미 있는 사본의 수를 확인하지 못해 새 기한을 적용할 수 없습니다.'
-      : `제품이 만든 사본 ${ko(n)}장이 이미 있습니다. 새 기한을 적용할지 선택하십시오.`,
+      : `서버가 기록한 사본 ${ko(n)}장이 이미 있습니다. 새 기한을 적용할지 선택하십시오.`,
   earlierKeep: '저장한 뒤에 만든 사본에만 적용',
   earlierInclude: '이미 있는 사본에도 적용',
   earlierConfirm: (n: number) =>
