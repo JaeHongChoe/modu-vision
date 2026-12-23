@@ -23,7 +23,7 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from backend.api.v2 import decision_records, field_evidence, inspection, line_inference, store
-from backend.tests.photo_shown import look_line
+from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -653,6 +653,7 @@ def test_disagreement_with_a_reject_does_not_restore_the_models_automatic_pass(s
     # identified person says good too does the photo leave review; a plain undo of the settlement returns it there.
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "manager")
+        look(api, run, 1)    # V12: who settles as good has opened the photo
         assert api.post(f"{run}/photos/1/settlement", json=dict(
             decision="OK", reason="부품을 다시 확인했습니다.", revision=row["decisionRevision"],
             policyRevision=summary["policyRevision"])).status_code == 200
@@ -1143,10 +1144,10 @@ def test_a_line_pass_the_setting_selects_waits_for_a_different_person(two_people
     # A different person finds it in the queue as any other line photo: nothing says who decided what.
     by("member")
     item, = queued(decision)
-    assert item["kind"] == "line" and item["revision"] == 0
+    assert item["kind"] == "line" and item["revision"] == 1
     assert "admin" not in json.dumps(item, ensure_ascii=False) and not {"decision", "note", "firstReviewer"} & set(item)
     assert send("k-1")["verdict"] == "재검"
-    agreed = confirm(decision, 0, "OK")  # the number of a record nobody decided
+    agreed = confirm(decision, 1, "OK")
     assert agreed.status_code == 200 and agreed.json()["verdict"] == "합격", agreed.text
     assert agreed.json()["reasons"] == ["operator_decision"]
     event = agreed.json()["overrideHistory"][-1]
@@ -1176,7 +1177,7 @@ def test_a_line_reject_takes_effect_at_once_and_a_disagreement_waits_for_a_perso
     decision = send("k-2", dot=2)["decisionId"]
     assert confirm(decision, 0, "OK").json()["reasons"] == ["second_check_pending"]
     by("member")
-    differed = confirm(decision, 0, "NG")
+    differed = confirm(decision, 1, "NG")
     assert differed.status_code == 200, differed.text
     assert differed.json()["verdict"] == "재검" and differed.json()["reasons"] == ["conflicting_decisions"]
     event = differed.json()["overrideHistory"][-1]
@@ -1580,7 +1581,7 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
     # The second confirmation is a different person's, on the review screen.
     by("member")
     assert len(queued(decision)) == 1
-    assert confirm(decision, 0, "OK").json()["verdict"] == "합격"
+    assert confirm(decision, 1, "OK").json()["verdict"] == "합격"
 
     # A record without a kept photo: a first person may state that the part was checked. Nobody can be shown the
     # photo a second time, so no statement confirms it: a second person can only reject it.
@@ -1602,11 +1603,11 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
     waiting, = queued(other)
     assert waiting["photoAvailable"] is False and waiting["reason"] == "source_decision_changed"
     for stated in (dict(), statement):
-        second = api.put(path, json=dict(revision=0, verdict="OK", **stated))
+        second = api.put(path, json=dict(revision=1, verdict="OK", **stated))
         assert second.status_code == 422, second.text
         # Without a statement the refusal is the one every record without a photo gets: it tells nothing.
         assert second.json()["code"] == ("photo_not_shown" if stated else "part_check_required"), second.text
     assert [event.get("partChecked") for event in stored(other)["overrideHistory"]] == [True]
     assert stored(other)["lineSecondCheck"]["state"] == "pending" and stored(other)["verdict"] == "재검"
-    rejected = api.put(path, json=dict(revision=0, verdict="NG"))
+    rejected = api.put(path, json=dict(revision=1, verdict="NG"))
     assert rejected.status_code == 200 and rejected.json()["verdict"] != "합격", rejected.text

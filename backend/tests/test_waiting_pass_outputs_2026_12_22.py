@@ -39,10 +39,10 @@ def first_pass(api, base, *, name="part.png"):
 
 def second_person(client, base, run, verdict="OK"):
     """The other person's own verdict on the first one's decision. An inspector is not told that one was given: they
-    open the photo and decide it like any other (review guard, G7)."""
+    open the photo and decide it like any other (review guard, G7); a photo that reads as a reject, by changing it."""
     row, = [item for item in client.get(run + "/photos").raise_for_status().json()["items"] if item["id"] == 1]
     answer = decide(client, run, client.get(run).raise_for_status().json(), 1, verdict, row["decisionRevision"],
-                    visibleMs=600)
+                    visibleMs=600, override=row["verdict"] != "REVIEW")
     assert answer.status_code == 200, answer.text
 
 

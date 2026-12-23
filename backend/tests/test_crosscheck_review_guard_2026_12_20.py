@@ -58,7 +58,11 @@ def records(response):
     return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
 
 
-@pytest.mark.parametrize("path", ["claimed", "pending", "counts", "filter", "csv", "ledger", "export", "assistant"])
+SAME = known("Part B (C4): the current verdict and the counts are the same for every reader, and a reject is one at once")
+
+
+@pytest.mark.parametrize("path", ["claimed", "pending", "assistant", *(
+    pytest.param(path, marks=SAME) for path in ("counts", "filter", "csv", "ledger", "export"))])
 def test_second_reviewer_cannot_read_first_verdict(blind, path):
     core, api, pid, base, run, summary, photo, item, user = blind
     if path == "claimed":
@@ -66,9 +70,8 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
         assert row["id"] == photo
         require(row.get("decision") != "NG", row.get("decision"))
     elif path == "pending":
-        answer = api.get(run + "/photos", params={"awaitingSecond": True})
-        answer.raise_for_status()
-        require(not answer.json()["items"], answer.json()["items"])
+        answer = api.get(run + "/photos", params={"awaitingSecond": True})   # a list for managers and administrators
+        require(answer.status_code == 403 and "NG" not in answer.text, answer.text)
     elif path == "counts":
         status = api.get(run).json()
         require(not status["counts"].get("NG") and not status.get("secondChecks") and status["reviewCount"] == 1,
@@ -87,7 +90,7 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
         row, = records(api.get(base + "/decisions?format=csv"))
         require(row["판정"] != "불합격" and "NG" not in row["판정 변경 이력"], row["판정"])
     else:
-        target = dict(project_id=pid, jid=item["run"], pid=photo, revision=0, override=True,
+        target = dict(project_id=pid, jid=item["run"], pid=photo, revision=1, override=True,
                       policyRevision=summary["policyRevision"], decision="OK", closureReason=None)
         preview = decision_preview(core, user, "review_inspection", target)
         require(preview["review"].get("previous") != "NG", preview["review"].get("previous"))
@@ -95,7 +98,7 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
 
 def test_second_pass_must_dispute_the_first_reject(blind):
     _, api, _, base, run, summary, photo, item, _ = blind
-    result = decide(api, run, summary, photo, "OK", 0, override=True, visibleMs=550)
+    result = decide(api, run, summary, photo, "OK", 1, override=True, visibleMs=550)
     result.raise_for_status()
     status = api.get(run).json()
     assert api.get(run + "/photos").json()["items"][0]["returnedForDisagreement"]
@@ -104,6 +107,8 @@ def test_second_pass_must_dispute_the_first_reject(blind):
             (status["counts"], row["현재 판정"]))
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Part B (C4): the current verdict and the counts are the same "
+                   "for every reader. What the first person said stays left out: test_first_opinion_unseen_2026_12_22.py")
 def test_blind_search_and_aggregate_cannot_reconstruct_the_first_verdict(blind):
     _, api, _, base, *_ = blind
     search = base + "/decision-search"
@@ -202,15 +207,15 @@ def pending_line(team, monkeypatch):
 def test_line_pending_pass_does_not_reveal_first_opinion(pending_line):
     api, base, _, note = pending_line
     api.headers.update(login(api, "member"))
-    # The record as it was before the pass that waits: the same person's reject, which was final at once.
-    assert not api.get(base + "/review?kind=line").json()["items"]
+    items = api.get(base + "/review?kind=line").json()["items"]
+    assert any(i["id"] == "line/line-pass" for i in items)
     row = next(r for r in api.get(base + "/decisions").json()["items"] if r["decisionId"] == "line-pass")
     assert "lineSecondCheck" not in row and "partCheck" not in row and "visibleMs" not in json.dumps(row)
     for fmt in ("csv", "jsonl"):
         response = api.get(base + "/decisions?format=" + fmt)
         response.raise_for_status()
         assert note not in response.text and "visibleMs" not in response.text
-    require(note not in json.dumps(row, ensure_ascii=False) and [e["decision"] for e in row["overrideHistory"]] == ["NG"],
+    require(note not in json.dumps(row, ensure_ascii=False) and not row["overrideHistory"],
             "first decision or part check visible")
 
 

@@ -55,7 +55,7 @@ def test_a_line_pass_is_not_answered_before_a_second_person_agrees(team, monkeyp
     assert send().json()["verdict"] == "재검"
     api.headers.update(login(api, "member"))
     look_line(api, base, answer["decisionId"])
-    api.put(endpoint, json=dict(revision=0, verdict="OK")).raise_for_status()
+    api.put(endpoint, json=dict(revision=1, verdict="OK")).raise_for_status()
     final = send()
     assert final.status_code == 200
     result = final.json()

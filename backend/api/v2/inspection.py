@@ -1315,7 +1315,7 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
         if action == "resume":
             launch(request, project, root)
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     reader=getattr(request.state, "blind_reader", None)), display_names.display_zone(request))
+                                     told=told(request)), display_names.display_zone(request))
 
 
 def context(request, jid):

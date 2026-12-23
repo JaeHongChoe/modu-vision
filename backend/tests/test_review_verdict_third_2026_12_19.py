@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
-from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.photo_shown import keep_line_photo, look, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, shade
@@ -326,8 +326,8 @@ def test_rv3_6_after_a_disputed_reject_is_settled_and_the_settlement_undone_a_ne
     # The administrator rejects the photo; the second person disagrees; the photo waits for a person.
     must(decide(api, first, summary, 1, "NG", 0, override=True).status_code == 200)
     api.headers.update(login(api, "member"))
-    # The reject is hidden from the second person: they pass a photo that looks undecided to them.
-    must(decide(api, first, summary, 1, "OK", 0, override=True).status_code == 200)
+    # The second person is not told who rejected it: they change a photo that reads as a reject.
+    must(decide(api, first, summary, 1, "OK", 1, override=True).status_code == 200)
     api.headers.update(login(api, "admin"))
     must(photo(api, first)["decision"] is None and photo(api, first)["needsReview"], photo(api, first))
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
@@ -335,6 +335,7 @@ def test_rv3_6_after_a_disputed_reject_is_settled_and_the_settlement_undone_a_ne
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "carol")
         revision = photo(api, first)["decisionRevision"]
+        look(api, first, 1)    # V12: who settles as good has opened the photo
         settled = api.post(f"{first}/photos/1/settlement", json=dict(
             decision="OK", reason="부품을 다시 확인했습니다.", revision=revision,
             policyRevision=summary["policyRevision"]))
