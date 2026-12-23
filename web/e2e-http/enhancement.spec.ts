@@ -4,7 +4,7 @@ import type {
   EvaluationCharts,
   PhotoResponse,
 } from '../src/api/generated';
-import { colourImage, partImage } from './images';
+import { partImage } from './images';
 import {
   api,
   confirmScratchStart,
@@ -131,7 +131,7 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
 test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 쓰지 않고 실행한 뒤에만 기록한다', async ({
   page,
 }) => {
-  test.setTimeout(1_500_000);
+  test.setTimeout(900_000);
   const { id } = await api<{ id: string }>('/projects', {
     name: '보정 방법 대조',
     task: 'classification',
@@ -139,10 +139,10 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   });
   await upload(
     id,
-    Array.from({ length: 320 }, (_, i) => ({
+    Array.from({ length: 64 }, (_, i) => ({
       name: `${i}.png`,
-      path: (i < 160 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: colourImage(400 + i, i >= 160),
+      path: (i < 32 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: partImage(400 + i, i >= 32),
     })),
   );
   const base = '/projects/' + id;

@@ -237,11 +237,15 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 두 후�
   page,
 }) => {
   test.setTimeout(900_000);
+  // 샘플은 사용자마다 하나다. 다른 검사가 이미 학습해 두었으면 지우고 첫 학습부터 걷는다.
+  const left = await api<{ id: string }>('/sample-project', {});
+  await api(`/projects/${left.id}`, undefined, 'DELETE');
   await page.setViewportSize(SIZES[0]!);
   await page.goto('/');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   const id = /\/p\/([^/]+)\//.exec(page.url())![1]!;
+  expect(id).not.toBe(left.id);
   await page.goto(`/p/${id}/train`);
   await confirmScratchStart(page);
   await capture(page, 'sample-start');

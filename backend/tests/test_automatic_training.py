@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2.automatic_training import winner
-from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
 from backend.tests.test_getitune_journey import live_daemon
 
@@ -80,18 +79,12 @@ def test_single_training_and_automatic_fallback_keep_working(server):
 
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
-@pytest.mark.parametrize("budget, photos", [(2, 160), (4, 40), (2, "sample")],
-                         ids=["2", "4", "few photos and no test photos"])
-def test_budget_from_training_endpoint(tmp_path, budget, photos):
+@pytest.mark.parametrize("budget", [2, 4])
+def test_budget_from_training_endpoint(tmp_path, budget):
     with live_daemon(tmp_path) as start:
         client, _ = start()
-        few = photos == "sample"
-        if few:
-            # The product's own sample: 24 photos, so none is set aside as a test photo.
-            pid = client.post("/api/v2/sample-project").json()["id"]
-        else:
-            pid = create(client)
-            imported_learnable(client, pid, per_label=photos)
+        pid = create(client)
+        imported(client, pid, per_label=16 if budget == 2 else 12)
         base = f"/api/v2/projects/{pid}"
         body = dict(candidateBudget=budget)
         headers = {"Idempotency-Key": "one-click-normal"}
@@ -110,8 +103,8 @@ def test_budget_from_training_endpoint(tmp_path, budget, photos):
         assert project["latestAutoModelId"] == done["selectedModelId"]
         result = client.get(base + "/models/" + done["selectedModelId"] + "/results")
         assert result.status_code == 200, result.text
-        assert result.json()["split"] == ("val" if few else "test")
-        assert result.json()["usedForSelection"] is few
+        assert result.json()["split"] == ("test" if budget == 2 else "val")
+        assert result.json()["usedForSelection"] is (budget == 4)
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):

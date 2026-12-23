@@ -1,5 +1,5 @@
 import { expect, test, type Route } from '@playwright/test';
-import { colourImage, partImage } from './images';
+import { partImage } from './images';
 import { api, call, confirmScratchStart, trainFast, upload } from './site-helpers';
 
 // 약 20 GiB를 확보해야 하는 서버를 가정한다. 브라우저의 조회 응답만 바꾼다.
@@ -12,7 +12,7 @@ const storage = (route: Route) =>
       details: { freeBytes: 8 * 1024 ** 3, minimumFreeBytes: 20 * 1024 ** 3 },
     },
   });
-async function classification(name: string, count = 40, image = partImage) {
+async function classification(name: string) {
   const { id } = await api<{ id: string }>('/projects', {
     name,
     task: 'classification',
@@ -20,10 +20,10 @@ async function classification(name: string, count = 40, image = partImage) {
   });
   await upload(
     id,
-    Array.from({ length: count }, (_, i) => ({
+    Array.from({ length: 40 }, (_, i) => ({
       name: i + '.png',
       path: (i % 2 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: image(2810 + i, i % 2 === 0),
+      buffer: partImage(2810 + i, i % 2 === 0),
     })),
   );
   return id;
@@ -267,8 +267,8 @@ test('후보의 장치 대기는 전체와 후보 모두 남은 시간에서 제
 test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 다시 시도한 뒤 화면에 보인 조건으로 학습한다', async ({
   page,
 }) => {
-  test.setTimeout(1_200_000);
-  const id = await classification('후보 직접 지정 확인', 320, colourImage);
+  test.setTimeout(420_000);
+  const id = await classification('후보 직접 지정 확인');
   const route = `**/projects/${id}/training`;
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {
@@ -324,7 +324,7 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
   const search = await response.json();
   await expect
     .poll(async () => (await api<{ state: string }>(`/projects/${id}/jobs/${search.id}`)).state, {
-      timeout: 900_000,
+      timeout: 360_000,
       intervals: [1500],
     })
     .toBe('done');

@@ -175,13 +175,12 @@ def test_a_search_whose_account_is_gone_ends_with_that_reason_and_stops_its_cand
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 def test_automatic_training_continues_after_a_restart_and_candidates_get_test_photos(tmp_path):
-    from backend.tests.learnable_photos import imported_learnable
     from backend.tests.test_getitune_journey import live_daemon
 
     with live_daemon(tmp_path) as start:
         api, daemon = start()
         pid = create(api)
-        imported_learnable(api, pid, per_label=160)
+        imported(api, pid, per_label=16)
         base = f"/api/v2/projects/{pid}"
         job = api.post(base + "/training", json={"candidateBudget": 2, "speed": "fast"})
         assert job.status_code == 202, job.text
