@@ -233,6 +233,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(settle.locator('.decide-armed')).toContainText(
       '불합격 의견 1건이 있는 이 사진을 합격으로 정리합니다.',
     );
+    await expect(settle.locator('.decide-armed')).toBeInViewport({ ratio: 1 });
     const again = settle.getByRole('button', { name: '한 번 더 누르면 합격으로 정리' });
     await again.click();
     await expect(

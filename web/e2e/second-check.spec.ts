@@ -119,6 +119,7 @@ test('두 사람 확인: 첫 확인자의 이름과 의견을 보이지 않고 �
   // 방금 기록한 답 한 줄: 사진과 본인의 답만 말하고 첫 의견과 같은지는 말하지 않는다
   const line = review.locator('.review-last');
   await expect(line).toHaveText(`${first} · 불합격으로 기록했습니다되돌리기 Z`);
+  await expect(line).toBeInViewport({ ratio: 1 });
   // 앞서 사람이 불합격으로 판정한 사진: 누구인지 없이 말하고, 합격은 두 번째 누름에서 기록한다
   await expect(review).toContainText('이 사진은 앞서 불합격으로 판정된 적이 있습니다.');
   const second = await heading.innerText();
@@ -126,6 +127,8 @@ test('두 사람 확인: 첫 확인자의 이름과 의견을 보이지 않고 �
   const pass = review.getByRole('button', { name: /^합격/ });
   await pass.click();
   await expect(review.locator('.decide-armed')).toContainText('한 번 더 누르십시오.');
+  await expect(review.locator('.decide-armed')).toBeInViewport({ ratio: 1 });
+  await expect(line).toBeInViewport({ ratio: 1 });
   await expect(heading).toHaveText(second);
   await expect(position).toHaveText('2번째 · 남은 2장');
   await pass.click();
