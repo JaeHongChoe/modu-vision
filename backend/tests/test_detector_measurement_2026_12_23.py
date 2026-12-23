@@ -75,6 +75,17 @@ def test_a_designation_takes_over_what_was_measured_before_it(project):
     assert "measurement" not in model_binding.identity(project, MODEL)
 
 
+def test_a_changed_operating_model_is_measured_once_for_the_screen_and_never_for_evidence(project, monkeypatch):
+    model_binding.load(project, MODEL)
+    (folder(project) / "orientation.onnx").write_bytes(b"added")
+    with pytest.raises(model_binding.Changed):
+        model_binding.load(project, MODEL)
+    assert Detector(project, MODEL).saved_evaluation(.4)["defectivePhotos"] == 35
+    monkeypatch.setattr(Detector, "evaluate", lambda *_: pytest.fail("measured again"))
+    assert Detector(project, MODEL).saved_evaluation(.4)["defectivePhotos"] == 35
+    assert recorded(project) is None
+
+
 def test_the_measurement_speaks_for_every_file_that_judges_and_for_no_other(project):
     Detector(project, MODEL).saved_evaluation()
     made = Detector(project, MODEL).identity()

@@ -146,15 +146,19 @@ class Detector:
         saved = json.loads(path.read_text(encoding="utf-8"))
         return _digest(saved) if model_files.same(saved.get("measuredWith"), self.identity()) else None
 
-    def _usable(self, saved):
+    def _usable(self, saved, *, shown=False):
         """May this evaluation at another cutoff than the model's own be used?
 
-        Its file is no part of the identity of the model, so for the operating model the project record has to know it."""
+        Its file is no part of the identity of the model, so for the operating model the project record has to know it.
+        When the files changed since the designation nothing is recorded and nothing passes: what the present files
+        measured may still be ``shown``, instead of measuring again at every opening."""
         from backend.api.v2 import model_binding, store
         if not model_files.same(saved.get("measuredWith"), self.identity()):
             return False
         operating = model_binding.recorded(store.metadata(self.project)[0], self.root.name)
-        return not operating or operating.get("measurement") == _digest(saved)
+        if not operating or operating.get("measurement") == _digest(saved):
+            return True
+        return bool(shown and operating.get("changedAt"))
 
     def recorded_evaluation(self, override=None):
         """The evaluation already measured at this cutoff, by these files, on the photos of the training, or None.
@@ -186,7 +190,7 @@ class Detector:
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
         saved = self._read_evaluation(cutoff)
-        if saved and (own or self._usable(saved)):
+        if saved and (own or self._usable(saved, shown=True)):
             return saved
         result = self.evaluate(cutoff)
         if own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
