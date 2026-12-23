@@ -149,9 +149,12 @@ export function usePreviewPhotoReindex(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => site.previewPhotoReindex(projectId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: keys.projects });
+    mutationFn: async (name: string) => {
+      const plan = await site.previewPhotoReindex(projectId);
+      if (plan?.projectName === name) return plan;
+      // 이름이 바뀌면 새 이름을 확인하고 미리 보기를 다시 요청해야 합니다.
+      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      return undefined;
     },
   });
 }
@@ -163,10 +166,11 @@ export function useReindexPhotos(projectId: string) {
   return useMutation({
     mutationFn: (plan: PhotoReindexPreview) => site.reindexPhotos(projectId, plan.revision),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: keys.projects });
+      // 전체 목록을 다시 읽는 동안 오래된 이름으로 작업하지 않도록 대상부터 갱신합니다.
+      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.projects, refetchType: 'none' });
       void qc.invalidateQueries({ queryKey: lifeKeys.serverDisk });
       for (const key of [
-        'project',
         'dataset',
         'results',
         'models',

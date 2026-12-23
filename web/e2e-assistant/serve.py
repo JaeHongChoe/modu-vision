@@ -39,6 +39,15 @@ def scenario(ctx):
         if last(history, "set_access") is None:
             return "set_access", dict(scope, body={"mode": "team", "defaultRole": "inspector"})
         return "final", {"text": "기본 역할을 변경했습니다."}
+    if "[예약 값 확인]" in message:
+        return "reserve_import", dict(scope, body={"paths": [f"표면/{index:02}.png" for index in range(1, 36)]})
+    if "[등록 위치 확인]" in message:
+        return "import_labels_folder", dict(scope, body={"folder": "등록 대기", "format": "folders", "reviewed": False})
+    if "[학습 값 확인]" in message:
+        return "start_training", dict(scope, body={
+            "advanced": {"inputSize": 256, "epochs": 8, "pretrained": False},
+            "candidateBudget": 2, "speed": "precise",
+        })
     if "[이름표 누락]" in message:
         return "patch_project", dict(scope, body={
             "name": "바꾸지 말아야 할 이름", "normalLabel": "없는 이름표",
@@ -67,6 +76,11 @@ def scenario(ctx):
         if not answers:
             return "ask_user", {"text": "선택한 사진의 이름표를 변경하시겠습니까?"}
         if last(history, "patch_photo") is None:
+            return "patch_photo", dict(scope, photo_id=photo["id"], body={"label": "확인"})
+        return "final", {"text": "사진의 이름표를 변경했습니다."}
+    if "[분류 카드]" in message:
+        if last(history, "patch_photo") is None:
+            photo = last(history, "list_photos")["items"][0]
             return "patch_photo", dict(scope, photo_id=photo["id"], body={"label": "확인"})
         return "final", {"text": "사진의 이름표를 변경했습니다."}
     if "[미확인 수정]" in message:
@@ -123,7 +137,7 @@ def scenario(ctx):
             return "request_files", {"purpose": purpose}
         if last(history, purpose) is None:
             model = last(history, "get_project")["latestModelId"]
-            return purpose, dict(scope, model_id=model, handle=handle_for(ctx, purpose))
+            return purpose, dict(scope, model_id=model, handle=handle_for(ctx, purpose), bundleId="오전 확인")
         return "final", {"text": "검사 기록에서 판정과 재검 수를 확인하십시오."}
     if "[이름표 미리보기]" in message:
         purpose = "import_labels"

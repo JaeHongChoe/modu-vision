@@ -22,7 +22,13 @@ import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
 import { ModelDescriptionForm } from './ModelDescriptionForm';
 import { useModelDescriptions, type ModelEditor } from './useModelDescriptions';
-import { modelName, modelNumber, modelTitle, numberedModelTitle } from '../../domain/modelNames';
+import {
+  comparisonIds,
+  modelName,
+  modelNumber,
+  modelTitle,
+  numberedModelTitle,
+} from '../../domain/modelNames';
 import { SupportIds, seesSupportIds } from '../../components/SupportIds';
 import { useNarrow } from '../../useNarrow';
 import {
@@ -88,26 +94,38 @@ export function ModelsPanel({
       node.scrollIntoView({ block: 'start' });
     });
   }, []);
-  const compareLatest = (useLocation().state as { compareLatest?: boolean } | null)?.compareLatest;
-  const [manualPick, setPicked] = useState<string[] | undefined>();
+  const location = useLocation();
+  const linked = comparisonIds(
+    new URLSearchParams(location.search).get('compare')?.split(',') ?? [],
+  );
+  const compareLatest =
+    !!linked || (location.state as { compareLatest?: boolean } | null)?.compareLatest;
+  // 도우미의 링크는 선택만 복구합니다. 비교를 실행하거나 편집 중인 모델 설명을 지우지 않습니다.
+  const [manual, setManual] = useState<{ key: string; ids: string[] }>();
+  const manualPick = manual?.key === location.key ? manual.ids : undefined;
+  const setPicked = (ids: string[]) => setManual({ key: location.key, ids });
   const [open, setOpen] = useState<string | null>(null);
   const [hideCandidates, setHideCandidates] = useState(false);
   const filterHint = useId();
   const all = models.data?.items ?? [];
   const active = models.data?.activeModelId ?? null;
-  const latest = project.latestModelId;
+  // 목록을 연 뒤 다른 사람이 다시 학습하거나 지정해도 비교할 두 모델은 바꾸지 않습니다.
+  const [entry] = useState(() => ({
+    active: project.activeModelId,
+    latest: project.latestModelId,
+  }));
   // 두 모델이 목록에 모두 남아 있을 때만 선택한다. 비교 묶음 점검은 직접 고른 때와 같다.
   const pair =
     compareLatest &&
-    active &&
-    latest &&
-    active !== latest &&
-    all.some((m) => m.id === active && !m.inputFormatBlocked) &&
-    all.some((m) => m.id === latest && !m.inputFormatBlocked)
-      ? [active, latest]
+    entry.active &&
+    entry.latest &&
+    entry.active !== entry.latest &&
+    all.some((m) => m.id === entry.active && !m.inputFormatBlocked) &&
+    all.some((m) => m.id === entry.latest && !m.inputFormatBlocked)
+      ? [entry.active, entry.latest]
       : [];
   // 삭제하거나 사용이 보류된 모델은 고른 수와 비교 요청 양쪽에서 제외한다.
-  const requested = manualPick ?? pair;
+  const requested = manualPick ?? linked ?? pair;
   const picked = requested.filter((id) => all.some((m) => m.id === id && !m.inputFormatBlocked));
   const removedPicks = requested.length - picked.length;
   const selected = project.latestAutoModelId;
@@ -123,11 +141,18 @@ export function ModelsPanel({
   const hiddenGroup = !comparableGroup && hideCandidates && hasComparisonGroup(all);
   const multiple = items.filter((item) => !item.inputFormatBlocked).length >= 2;
   const canCompare = comparable(items, picked);
+  const missingRecords = items.filter(
+    (item) => !item.inputFormatBlocked && !item.splitDigest?.trim(),
+  );
   const mixed = picked.length >= 2 && !canCompare && picked.length <= 5;
   let lead: string = M.modelsLead;
   let hint: string = picked.length < 2 ? M.comparePick : '';
   if (!comparableGroup) {
-    lead = hiddenGroup ? M.showComparisonGroup : M.noComparisonGroup;
+    lead = hiddenGroup
+      ? M.showComparisonGroup
+      : missingRecords.length
+        ? M.compareMissingGroup
+        : M.noComparisonGroup;
     hint = hiddenGroup ? '' : M.prepareComparison;
   }
   if (picked.length === 1 && comparableGroup) {
@@ -135,8 +160,17 @@ export function ModelsPanel({
     else if (hideCandidates && hasComparison(all, picked[0]!)) hint = M.showComparisonGroup;
     else hint = M.compareNoPartner;
   }
-  if (!manualPick && pair.length === 2) lead = M.compareLatest;
-  if (mixed) hint = M.compareDifferent;
+  if (
+    !manualPick &&
+    !linked &&
+    pair.length === 2 &&
+    canCompare &&
+    active === entry.active &&
+    project.latestModelId === entry.latest
+  )
+    lead = M.compareLatest;
+  if (missingRecords.some((item) => picked.includes(item.id))) hint = M.compareMissingRecord;
+  else if (mixed) hint = M.compareDifferent;
   const latestId = selected ?? all.find((i) => i.searchId === null)?.id ?? null;
   const narrow = useNarrow(960);
   const support = seesSupportIds(project);

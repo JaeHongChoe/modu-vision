@@ -101,7 +101,13 @@ def view(project, jid):
         )
 
 
-def advance(project, jid, stage, expected):
+def folder_imports():
+    with _lock:
+        return [(project, slot["folder"]) for (project, _), slot in _slots.items()
+                if slot.get("folder") and slot["stage"] not in ("stopped", "failed")]
+
+
+def advance(project, jid, stage, expected, *, folder=None):
     with _lock:
         slot = _slots.get((project["project_dir"], jid))
         if slot is None:
@@ -114,6 +120,8 @@ def advance(project, jid, stage, expected):
             )
         if expected == "waiting" and slot.get("lease"):
             slot["lease"].activate()
+        if folder is not None:
+            slot["folder"] = folder
         slot["stage"] = stage
         if stage == "receiving":
             slot["loop"] = asyncio.get_running_loop()
