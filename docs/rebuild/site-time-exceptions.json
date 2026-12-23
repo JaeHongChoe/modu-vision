@@ -11,7 +11,6 @@
     { "file": "web/src/api/http/mapping.ts", "function": "monthDay", "batch": 2, "reason": "The day a project was made, on the start page, is that of the browser." },
     { "file": "web/src/messages.record.ts", "function": "clockAfter", "batch": 2, "reason": "The time at which uploading is possible again, and whether that is today, follow the browser." },
     { "file": "web/src/api/http/client.ts", "function": "Http.timeZone", "batch": 2, "reason": "The request header X-Modu-Timezone names the zone of the browser; the server ignores it. Remove it." },
-    { "file": "web/src/api/fake/setup.ts", "function": "createFakeSetup.tomorrow3", "batch": 2, "reason": "The next backup of the demonstration is at 03:00 of the browser. No product data." },
     { "file": "web/src/api/operationDay.ts", "function": "useOperationDay", "code": "legacy: true", "batch": 2, "reason": "The day for a server without the endpoint of the day. The server delivers the web, so it can go." },
     { "file": "web/src/screens/inspection/ReviewMode.tsx", "function": "ReviewMode", "code": "formatTimeOfDay(row.reviewedAt)", "batch": 2, "reason": "The time of a confirmed verdict stands without its date, also when it is of an earlier day." },
 

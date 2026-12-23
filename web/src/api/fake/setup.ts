@@ -1,4 +1,5 @@
 import { ApiError } from '../types';
+import { browserDay } from '../../domain/operationTime';
 import { pretrained as M } from '../../messages.adminSetup';
 import type {
   AdminSummary,
@@ -37,12 +38,7 @@ export function createFakeSetup(opts: {
   team: boolean;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
-  const tomorrow3 = () => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    d.setHours(3, 0, 0, 0);
-    return d.toISOString();
-  };
+  const tomorrow3 = () => new Date(Date.parse(browserDay().end) + 3 * 3_600_000).toISOString();
   const digests: Record<string, string> = {};
   const ready = Promise.all(
     Object.entries(FAKE_PRETRAINED_CONTENT).map(async ([recipe, text]) => {
