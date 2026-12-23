@@ -127,8 +127,8 @@ test('기록 없는 이전 모델은 그렇다고 말하고 다시 평가 단추
   ).toHaveCount(2);
 });
 
-async function compareTwo(page: Page, scene: string) {
-  await page.goto(`/p/recent-screw/operate/model?fake=fast&record=${scene}`);
+async function compareTwo(page: Page, scene: string, project = 'recent-screw') {
+  await page.goto(`/p/${project}/operate/model?fake=fast&record=${scene}`);
   const boxes = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await boxes.nth(0).check();
   await boxes.nth(1).check();
@@ -137,7 +137,8 @@ async function compareTwo(page: Page, scene: string) {
 }
 
 test('비교의 상태를 한 문장씩 말하고, 정답이 다르면 순위를 매기지 않는다', async ({ page }) => {
-  let view = await compareTwo(page, 'none');
+  // 양품·불량 예시는 두 모델의 놓친 불량 수가 같다. 순위 표시는 차이가 있는 이상 영역 예시로 본다.
+  let view = await compareTwo(page, 'none', 'sample-anomaly');
   await expect(view).toContainText('같은 사진·이름표·설정으로 학습한 모델들입니다.');
   await expect(view.getByText('놓친 불량이 가장 적음')).toHaveCount(1);
   await expect(view.getByText('놓친 불량이 가장 적음')).not.toHaveClass(/\bok\b/);
@@ -149,7 +150,7 @@ test('비교의 상태를 한 문장씩 말하고, 정답이 다르면 순위를
   await expect(view).toContainText('각 모델이 학습할 때의 이름표로 채점했습니다.');
   view = await compareTwo(page, 'labels');
   await expect(view).toContainText('3장의 정답 이름표가 모델마다 달라 순위를 매기지 않습니다.');
-  await expect(view.getByText('놓친 불량이 가장 적음')).toHaveCount(0);
+  await expect(view.getByText(/놓친 불량이 가장 적음|놓친 불량 공동 최소/)).toHaveCount(0);
   await expect(view.getByText(/놓친 불량이 적은 순서/)).toHaveCount(0);
   // 큰 프로젝트는 서버가 작업으로 넘긴다: 기다리는 단계를 말한다
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=slow-eval');
@@ -228,17 +229,18 @@ test('맡은 확인: 누가 언제부터 맡았는지 보고 담당자가 넘겨
   await expect(claims.getByRole('row').nth(1)).toContainText('나');
 
   const second = page.locator('details.adv').filter({ hasText: '두 사람 확인' });
-  await expect(second.locator('summary')).toContainText('지금 0%');
+  await expect(second.locator('summary')).toContainText('지금 꺼짐');
   await second.locator('summary').click();
-  await expect(second.getByLabel('다시 확인할 비율')).toHaveValue('0');
-  // 이 비율이 불합격 표본 비율도 올린다는 것을 설정 화면에서 말한다
+  // 두 사람 확인은 꺼짐 또는 모든 합격이다 (비율 입력 없음)
+  await expect(second.getByRole('radio', { name: '사용 안 함' })).toBeChecked();
+  // 켜면 불합격 표본도 모두 사람이 확인한다는 것을 설정 화면에서 말한다
   await expect(second.getByTestId('second-samples')).toContainText(
-    '사람 확인 없이 불합격으로 확정될 사진도 이 비율만큼 뽑아 재검으로 보냅니다',
+    '사람 확인 없이 불합격으로 확정될 사진도 모두 재검으로 보내 사람이 확인합니다',
   );
-  await second.getByLabel('다시 확인할 비율').fill('30');
-  await second.getByRole('button', { name: '비율 적용' }).click();
-  await expect(second.locator('summary')).toContainText('지금 30%');
-  await expect(second.getByText('지금 적용된 비율은 30%입니다.')).toBeVisible();
+  await second.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await second.getByRole('button', { name: '설정 적용' }).click();
+  await expect(second.locator('summary')).toContainText('지금 켜짐');
+  await expect(second.getByText('지금은 켜져 있습니다.')).toBeVisible();
 
   // 넘겨받은 항목은 오늘의 내 목록에서 맡은 시각과 함께 보인다 (같은 가짜 서버를 쓰도록 화면 안에서 옮긴다)
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();

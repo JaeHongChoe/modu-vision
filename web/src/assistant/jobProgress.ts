@@ -91,9 +91,47 @@ export function jobText(title: string, step: StepItem, statusInBadge: boolean): 
   };
 }
 
+/** 특징 계산은 별도 작업 번호를 쓴다. 시작과 중지 응답 모두 계산 중인 상태로 돌아올 수 있다. */
+export function featureJobText(title: string, step: StepItem): StepText | null {
+  const { tool, result } = step;
+  if (!['start_embeddings', 'cancel_embeddings', 'embedding_status'].includes(tool)) return null;
+  const { id, state, completed, total } = result ?? {};
+  const F = L.featureJob;
+  if (
+    typeof id !== 'string' ||
+    !/^[a-f0-9]{32}$/.test(id) ||
+    typeof total !== 'number' ||
+    !Number.isSafeInteger(total) ||
+    typeof completed !== 'number' ||
+    !Number.isSafeInteger(completed) ||
+    completed < 0 ||
+    completed > total ||
+    (state !== 'running' && state !== 'failed' && state !== 'stopped' && state !== 'done') ||
+    (state === 'done' && completed !== total)
+  )
+    return { title, attention: L.checkStatus, lines: [F.unknown], warningLines: [0] };
+
+  const receipt = state === 'running' && tool !== 'embedding_status';
+  const message = receipt ? (tool === 'start_embeddings' ? F.start : F.cancel) : F[state];
+  const lines = [message, F.progress(completed, total), F.id(id)];
+  if (receipt) return { title, accepted: true, lines };
+  if (state === 'done') return { title, lines };
+  return {
+    title,
+    attention: M.jobState[state]!,
+    lines,
+    warningLines: state === 'failed' ? [0] : [],
+  };
+}
+
 // 202는 중지 요청의 접수다. 종료 여부는 마지막 작업 기록으로만 안내한다.
 export function jobNotice(items: TimelineItem[]) {
   const last = items.findLast((item) => item.kind === 'step');
+  if (last?.status === 'done') {
+    const feature = featureJobText('', last);
+    if (feature)
+      return { body: feature.lines[0]!, warning: !!(feature.accepted || feature.attention) };
+  }
   if (
     !last ||
     last.status === 'failed' ||
