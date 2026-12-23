@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Finds another installation of the inspection server on this machine and says what to change.
+#
+#   deploy/check-other-installation [--port N] [--service] [--replace]
+#
+# Run by deploy/install (before anything is downloaded) and deploy/install-service. Stops (exit 1) when a server
+# is running with this data folder, when --port is taken by another program, and with --service when this account's
+# service already runs another checkout (unless --replace). Another installation that is running with its own data
+# folder is reported as a warning: one installation per server is the supported setup.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+port= service=0 replace=0
+while (($#)); do
+    case $1 in
+        --port) port=$2; shift;;
+        --service) service=1;;
+        --replace) replace=1;;
+        *) echo "알 수 없는 인수: $1" >&2; exit 2;;
+    esac
+    shift
+done
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+unit=$units/modu-team.service
+failed=0
+
+# A registered service of another checkout (deploy/install-service writes the same unit name for every checkout).
+other_unit=
+if [[ -f $unit ]]; then
+    directory=$(sed -n 's/^WorkingDirectory=//p' "$unit")
+    directory=${directory/#%h\//"$HOME"/}
+    if [[ $directory != "$root" ]]; then
+        other_unit=${directory:-$unit}
+    fi
+fi
+
+# Servers announce themselves with an abstract socket named after their data folder (backend/team_installation.py).
+mark=
+if [[ -d $data ]]; then
+    mark=$(printf %s "$(realpath -e "$data")" | sha256sum | awk '{print $1}')
+fi
+running=()
+if [[ -r /proc/net/unix ]]; then
+    mapfile -t running < <(grep -o '@modu-vision-team:[0-9a-f]\{64\}:[0-9]*' /proc/net/unix | cut -d: -f2 | sort -u)
+fi
+others=0
+for identity in "${running[@]}"; do
+    if [[ -n $mark && $identity == "$mark" ]]; then
+        cat >&2 <<EOF
+이 데이터 폴더를 쓰는 서버가 지금 실행 중입니다: $data
+  실행 중인 서버 아래에서 설치를 바꾸면 그 서버가 멈추거나 데이터가 섞일 수 있어 멈춥니다.
+  - 같은 설치를 다시 설치하거나 업그레이드하려면: 먼저 서버를 멈추십시오(systemctl --user stop modu-team,
+    업그레이드는 deploy/upgrade가 멈추고 다시 시작합니다).
+  - 따로 새 설치를 만들려면: 다른 데이터 폴더를 지정하십시오(예: export MV_DATA=\$HOME/.local/share/modu-team-2).
+EOF
+        failed=1
+    else
+        others=1
+    fi
+done
+if ((others)); then
+    cat >&2 <<EOF
+경고 [another_installation] 이 서버에서 다른 검사 서버 설치가 실행 중입니다. 기존 서비스를 임의로 멈추지 마십시오.
+  한 서버에는 설치 하나를 운영하는 것이 기본이며, 여러 설치의 GPU 공유는 지원하지 않습니다.
+  예행처럼 따로 띄워야 한다면 다음을 바꾸십시오.
+  - 데이터 폴더: 다른 설치와 다른 MV_DATA (지금: $data)
+  - 포트: 다른 설치와 다른 포트. deploy/run --port, deploy/install-service --port와 --origin의 포트를 함께 바꿉니다.
+  - 서비스: 상시 서비스는 계정마다 하나(modu-team)입니다. 다른 서비스 계정을 쓰거나 deploy/run으로 시험 기동하십시오.
+EOF
+fi
+
+if [[ -n $other_unit ]]; then
+    if ((service && !replace)); then
+        cat >&2 <<EOF
+이 계정에는 다른 체크아웃의 서비스가 이미 등록되어 있습니다: $other_unit
+  서비스 이름(modu-team)이 같아 등록하면 그 서비스를 덮어씁니다. 그 설치를 그만 쓰기로 했다면 그 체크아웃에서
+  deploy/uninstall을 실행하거나, 이 체크아웃으로 바꾼다는 뜻으로 --replace를 붙여 다시 실행하십시오.
+  두 설치를 함께 운영하려면 다른 서비스 계정에 설치하십시오.
+EOF
+        failed=1
+    elif ((service)); then
+        echo "다른 체크아웃의 서비스($other_unit)를 이 체크아웃으로 바꿉니다(--replace)." >&2
+    else
+        cat >&2 <<EOF
+알림: 이 계정에는 다른 체크아웃의 서비스가 이미 등록되어 있습니다: $other_unit
+  이 설치를 상시 서비스로 등록할 때(deploy/install-service) 같은 이름의 그 서비스를 바꿀지 정해야 합니다.
+  두 설치를 함께 운영하려면 다른 데이터 폴더와 포트를 쓰고, 상시 서비스는 다른 서비스 계정에 등록하십시오.
+EOF
+    fi
+fi
+
+if [[ -n $port ]]; then
+    if [[ ! $port =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then
+        echo "--port는 1~65535 사이의 숫자여야 합니다." >&2
+        exit 2
+    fi
+    # Reconfiguration must not mask a listener just because the previous service is active.
+    # Inspect both address families, including listeners bound only to a non-loopback interface.
+    tables=()
+    for table in /proc/net/tcp /proc/net/tcp6; do
+        [[ ! -r $table ]] || tables+=("$table")
+    done
+    if (( ! ${#tables[@]} )); then
+        echo "사용 중인 포트를 확인할 수 없습니다. 서버의 네트워크 상태를 점검하십시오." >&2
+        exit 1
+    fi
+    if awk -v port="$(printf '%04X' "$port")" '
+            $4 == "0A" && $2 ~ ":" port "$" { found=1 }
+            END { exit !found }
+        ' "${tables[@]}"; then
+        cat >&2 <<EOF
+포트 $port을(를) 이 서버의 다른 프로그램이 쓰고 있습니다(다른 검사 서버 설치일 수 있습니다).
+  비어 있는 다른 포트를 고르고 --port와 --origin의 포트를 함께 바꾸십시오. 예: --port $((port + 1)) --origin https://<접속 주소>:$((port + 1))
+  쓰고 있는 프로그램은 'ss -ltnp | grep :$port'로 확인할 수 있습니다.
+EOF
+        failed=1
+    fi
+fi
+exit "$failed"

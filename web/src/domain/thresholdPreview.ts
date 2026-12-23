@@ -161,7 +161,17 @@ export function saveBlock(p: ThresholdPreview, t: number, canManage: boolean): S
   if (!stricterOrEqual(p, t, p.currentThreshold)) return 'looser';
   const now = pointAt(p, p.currentThreshold);
   const next = pointAt(p, t);
-  if (!now || !next || next.opened.missed > now.opened.missed) return 'more_missed';
+  if (
+    !now ||
+    !next ||
+    next.opened.missed > now.opened.missed ||
+    (now.test &&
+      (!next.test ||
+        next.test.defects !== now.test.defects ||
+        next.test.total !== now.test.total ||
+        next.test.missed > now.test.missed))
+  )
+    return 'more_missed';
   return null;
 }
 

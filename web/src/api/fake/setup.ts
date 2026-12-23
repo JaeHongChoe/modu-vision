@@ -52,7 +52,8 @@ export function createFakeSetup(opts: {
   const approved = (recipe: string): Partial<PretrainedFile> => ({
     state: 'approved',
     sizeBytes: FAKE_PRETRAINED_CONTENT[recipe]!.length,
-    licenceNote: '게시자의 Apache-2.0 표기 확인. 사내 검사 용도로 사용 승인 (예시).',
+    licenceNote:
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인했습니다. 내부 시험용 기록입니다(예시).',
     approvedAt: at(30),
     approvedBy: '관리자',
     approvedVia: 'upload',

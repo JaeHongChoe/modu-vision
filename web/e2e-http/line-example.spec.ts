@@ -42,14 +42,17 @@ test('라인 호출 예는 새 학습을 운영 모델로 안내하지 않고 �
   await expect(example).toContainText('REQUEST_ID');
   await expect(example).toContainText('LINE_KEY');
   await expect.soft(card).toContainText('같은 부품을 여러 장 찍으면 PART_ID');
+  await expect(card).toContainText('응답에서 부품 번호를 대조할 수 없으면 재검');
   await expect.soft(example).toContainText('params["partId"] = part');
-  await expect.soft(example).toContainText('fieldAssignment');
+  await expect.soft(example).toContainText('d.get("partId") == part');
   await expect(card).toContainText('영문 대소문자, 숫자와 ._:-');
   await expect(card).toContainText('같은 프로젝트의 다른 장비');
   await expect(card).toContainText('장비를 재시작해도');
   await expect(card).toContainText('앞뒤 공백 없이 1~128자');
   await expect(card).toContainText('라인 키 하나당 분당 120회');
   await expect(card).toContainText('HTTP 429');
+  await expect(card).toContainText('HTTP 401·403 또는 연결 오류');
+  await expect(card).toContainText('라인 키와 서버 주소·인증서를 확인');
   await expect(example).not.toContainText('기다릴 최대 시간');
   const retry = card.getByRole('link', { name: '라인 판정 재전송 (새 탭)' });
   await expect(retry).toHaveAttribute('target', '_blank');
@@ -141,7 +144,10 @@ for failure, status, finish, body in [
     ("json", 200, 2.0, normal), ("", 200, 2.0, []), ("", 200, 2.0, dict(normal, project="other")),
     ("", 200, 2.0, dict(normal, modelId="old")), ("", 200, 2.0, dict(normal, decisionId=None)),
     ("", 200, 2.0, dict(normal, photoHash="other")), ("", 200, 2.0, dict(normal, modelId="")),
-    ("", 200, 2.0, dict(normal, source="other")), ("", 200, 2.0, dict(normal, name="other.jpg"))
+    ("", 200, 2.0, dict(normal, source="other")), ("", 200, 2.0, dict(normal, name="other.jpg")),
+    # No part number was sent: a pass that names one is not for this request, a reject still is.
+    ("", 200, 2.0, dict(normal, partId="다른 부품")), ("", 200, 2.0, dict(normal, partId=None)),
+    ("", 200, 2.0, dict(normal, partId="다른 부품", verdict="불합격")),
 ]:
     results.append(call())
 assert headers == ["request-1"] * len(results)
@@ -152,16 +158,33 @@ assert parts == [None] * len(headers)
 os.environ["REQUEST_ID"] = "request-2"
 part = "부품 " + "1" * 125
 os.environ["PART_ID"] = part
-assigned = dict(group=part, approximate=False)
-reported = dict(normal, approximatePart=False, fieldAssignment=assigned)
+# The server names the part it stored for the request key, with or without a sampling policy
+# (fieldAssignment). A pass is used only when that is the part that was sent.
+reported = dict(normal, approximatePart=False, partId=part, fieldAssignment=None)
+changed = dict(firstVerdict="합격", firstReasons=["OK"], changedAt="2026-12-18T00:00:00+00:00")
 part_results = []
 for body in [
-    reported, dict(reported, verdict="불합격"), normal, dict(reported, approximatePart=True),
-    dict(reported, fieldAssignment=None), dict(reported, fieldAssignment=dict(assigned, group="다른 부품")),
-    dict(reported, fieldAssignment=dict(assigned, approximate=True)), dict(reported, fieldAssignment=[]),
-    dict(normal, fieldAssignment=assigned), dict(reported, fieldAssignment=dict(group=part)), [],
+    reported, dict(reported, fieldAssignment=dict(group=part, approximate=False)),
+    # A resend after a person rejected the part, after that reject was taken back, and after a pass by hand.
+    dict(reported, verdict="불합격", reasons=["operator_decision"], changedAfterFirstReply=changed),
+    dict(reported, verdict="재검", reasons=["REVIEW"], changedAfterFirstReply=changed),
+    dict(reported, reasons=["operator_decision"], changedAfterFirstReply=changed),
+    # A reject or a review is used even when the part cannot be compared; a pass never is.
+    dict(normal, verdict="불합격"), dict(reported, verdict="불합격", partId="다른 부품"),
+    dict(reported, verdict="재검", partId=None),
+    normal, dict(reported, partId=None), dict(reported, partId="다른 부품"), dict(reported, partId=part + " "),
+    dict(reported, partId=[part]), dict(reported, partId=True),
+    dict(normal, approximatePart=False, fieldAssignment=dict(group=part, approximate=False)), [],
 ]:
-    part_results.append(call())
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        part_results.append(call())
+    if len(part_results) <= 2:
+        assert not err.getvalue()
+    else:
+        assert "응답에서 부품 번호를 대조할 수 없습니다." in err.getvalue()
+        assert "결정 기록" in err.getvalue() and "사진 해시" in err.getvalue()
+        assert part not in err.getvalue() and "trial" not in err.getvalue()
 assert parts[-len(part_results):] == [part] * len(part_results)
 assert headers[-len(part_results):] == ["request-2"] * len(part_results)
 requests_sent = len(parts)
@@ -197,6 +220,19 @@ for status, code, advice in [
         assert call() == "재검"
     assert advice in err.getvalue() and "trial" not in err.getvalue()
 assert len(parts) == requests_sent + 8
+for failure, status in [("json", 401), ("json", 403), ("network", 200)]:
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert call() == "재검"
+    message = err.getvalue()
+    assert "라인 키와 서버 주소·인증서를 확인하십시오." in message and "trial" not in message
+    assert (str(status) in message and "회수" in message) if status != 200 else "결정 기록" in message
+assert len(parts) == requests_sent + 11
+del os.environ["LINE_KEY"]
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    assert call() == "재검"
+assert "LINE_KEY" in err.getvalue() and len(parts) == requests_sent + 11
 print(json.dumps([results, part_results]))
 `;
   const result = execFileSync(
@@ -208,8 +244,25 @@ print(json.dumps([results, part_results]))
     },
   );
   const [original, withPart] = JSON.parse(result);
-  expect(original).toEqual(['합격', '불합격', ...Array(15).fill('재검')]);
-  expect(withPart).toEqual(['합격', '불합격', ...Array(16).fill('재검')]);
+  expect(original).toEqual([
+    '합격',
+    '불합격',
+    ...Array(14).fill('재검'),
+    '재검',
+    '합격',
+    '불합격',
+    '재검',
+  ]);
+  expect(withPart).toEqual([
+    '합격',
+    '합격',
+    '불합격',
+    '재검',
+    '합격',
+    '불합격',
+    '불합격',
+    ...Array(16).fill('재검'),
+  ]);
 });
 
 test('라인 키의 설정과 회수는 간격을 두고 호출 예 전체를 펼치거나 따로 선택할 수 있다', async ({

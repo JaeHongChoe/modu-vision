@@ -20,6 +20,10 @@ const commonWithoutPhotos: readonly KeyRow[] = [
 ];
 
 /** 단축키 목록 (?). 모든 작업 화면이 같은 키를 같은 뜻으로 쓴다. */
+/** 확정 입력 보호 (confirmGate.ts): 단축키 목록과 화면 안내가 같은 말을 한다 */
+const CONFIRM_RULE =
+  '사진이 나온 지 0.4초 뒤부터 받고, 키를 뗐다가 다시 눌러야 다음 확정을 받습니다';
+
 export const shortcuts = {
   button: '단축키',
   buttonTitle: '이 화면의 단축키 보기 (?)',
@@ -82,21 +86,35 @@ export const shortcuts = {
     [
       ['A', '판정에 동의'],
       ['D', '다른 의견'],
+      ['A · D', CONFIRM_RULE],
+      ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
+      ['Esc', '오늘로 돌아가기'],
+    ] as readonly KeyRow[],
+  /** 첫 확인자의 의견을 표시하지 않는 두 사람 확인 */
+  reviewSecondBlind: (overlay: boolean): readonly KeyRow[] =>
+    [
+      ['P', '합격으로 판정'],
+      ['F', '불합격으로 판정'],
+      ['P · F', CONFIRM_RULE],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
   reviewBinary: (overlay: boolean): readonly KeyRow[] =>
     [
       ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
-      ['P', '합격으로 확정 (추가 확인 안내가 뜨면 사진을 다시 보고 한 번 더 누르십시오)'],
+      [
+        'P',
+        '합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더)',
+      ],
       ['F', '불합격으로 확정'],
+      ['P · F', CONFIRM_RULE],
       ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '한 장씩 확인 닫기'],
     ] as readonly KeyRow[],
   reviewSorting: (digits: string | null, overlay: boolean): readonly KeyRow[] => [
     ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
-    ...(digits ? [[digits, '종류로 확정'] as const] : []),
+    ...(digits ? [[digits, '종류로 확정'] as const, [digits, CONFIRM_RULE] as const] : []),
     ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
     ...(overlay ? [['O', '모델이 참고한 영역 표시 켜고 끄기'] as const] : []),
     ['Esc', '한 장씩 확인 닫기'],

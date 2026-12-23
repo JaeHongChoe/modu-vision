@@ -1,4 +1,5 @@
 import type { TimeLeft } from '../api/types';
+import type { SearchCandidate, SearchJob } from '../api/training';
 import type { InspectionPace } from '../api/inspection';
 import { progress as P } from '../messages.progress';
 
@@ -14,6 +15,7 @@ export function remainingText(t: RemainingLike | null | undefined, withBasis = f
   if (!t) return P.estimating;
   if (t.basis === 'done') return '';
   if (t.basis === 'finishing') return P.finishing;
+  if (t.basis === 'unmeasured') return P.unmeasured;
   if (t.basis === 'stopping') return P.stopping;
   const seconds = t.seconds ?? t.remainingSeconds;
   if (seconds == null || t.basis === 'estimating') return P.estimating;
@@ -21,6 +23,73 @@ export function remainingText(t: RemainingLike | null | undefined, withBasis = f
   return withBasis && (t.basis === 'pace' || t.basis === 'history')
     ? `${text} (${P.basis[t.basis]})`
     : text;
+}
+
+/** 회차 속도로는 최종 검증과 저장까지 걸리는 시간을 알 수 없다. 짧은 초기 관측 뒤에는
+ * 막연히 계산 중이라고 하지 않고, 어떤 기록을 더 기다리는지 밝힌다. */
+export function trainingTime(
+  t: RemainingLike | null | undefined,
+  elapsed: number | null | undefined,
+  stage: 'preparing' | 'training' | 'candidates' = 'training',
+): string {
+  if (t?.basis === 'finishing') return P.validating;
+  // 사진을 한 번 읽는 학습(이상 영역)은 진행 속도로 끝을 맞출 수 없어 숫자를 내지 않는다.
+  if (t?.basis === 'unmeasured') return P.unmeasured;
+  if (t?.basis === 'done' || t?.basis === 'stopping') return remainingText(t);
+  const seconds = t?.seconds ?? t?.remainingSeconds;
+  if (seconds == null || t?.basis === 'estimating') {
+    if (elapsed == null || elapsed < 30) return P.estimating;
+    if (stage === 'candidates') return P.waitingCandidates;
+    return stage === 'preparing' ? P.preparing : P.measuringRounds;
+  }
+  if (seconds <= 0) return P.awaitingProgress;
+  return t?.basis === 'pace'
+    ? `${remainingText(t, true)} · ${P.roundsOnly}`
+    : remainingText(t, true);
+}
+
+/** 자동 학습과 고급 학습은 같은 후보 시험 응답에서 전체와 지금 후보의 시간을 함께 읽는다. */
+export function searchTime(job: Pick<SearchJob, 'timeEstimate' | 'elapsedSeconds' | 'candidates'>) {
+  const current = job.candidates.find((c) => c.state === 'training')?.progress;
+  if (current?.state === 'done') return P.comparing;
+  const stage = job.candidates.some((c) => c.state === 'queued')
+    ? 'candidates'
+    : current?.stage === 'training'
+      ? 'training'
+      : 'preparing';
+  return trainingTime(job.timeEstimate, job.elapsedSeconds, stage);
+}
+
+/** 완료한 회차에 지금 회차의 처리량만 더한다. 두 학습 화면의 진행 막대가 같은 값을 쓴다. */
+export function roundFraction(p: {
+  epoch?: number | null;
+  epochs?: number | null;
+  step?: number | null;
+  steps?: number | null;
+}) {
+  if (!p.epochs || p.epochs < 0) return 0;
+  const completed = Math.max(0, p.epoch ?? 0);
+  const inside = p.steps && p.steps > 0 ? Math.min(1, Math.max(0, (p.step ?? 0) / p.steps)) : 0;
+  return Math.min(1, (completed + inside) / p.epochs);
+}
+
+/** 현재 회차에서 실제로 처리한 묶음 수를 보인다. 전체와 같은 시간이면 한 번만 보인다. */
+export function candidateTime(
+  p: NonNullable<SearchCandidate['progress']>,
+  overall?: RemainingLike | null,
+) {
+  const batch =
+    p.stage === 'training' && p.steps && p.step != null && p.step > 0 && p.step <= p.steps
+      ? P.batch(p.step, p.steps)
+      : '';
+  const t = p.timeEstimate;
+  if (t && t.basis === overall?.basis && t.remainingSeconds === overall.remainingSeconds)
+    return batch;
+  const remaining =
+    t && (t.basis === 'pace' || t.basis === 'history') && t.remainingSeconds != null
+      ? trainingTime(t, p.elapsedSeconds)
+      : '';
+  return [batch, remaining].filter(Boolean).join(' · ');
 }
 
 /** 검사의 처리 속도·남은 시간. 진행 중이 아니면 빈 문자열. */

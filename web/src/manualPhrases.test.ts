@@ -30,8 +30,7 @@ const NOT_SCREEN: Record<string, string> = {
   'curl --fail --cacert "$MV_DATA/tls/server.crt" https://<서버 주소>/health': '서버 명령',
   '사용자:암호@': '주소 형식의 예',
   '--camera-env 경로': '점검 명령의 선택 항목',
-  홍길동: '표시 이름의 예',
-  '홍길동 (inspector-kim)': '표시 이름과 로그인 아이디를 함께 보이는 형식의 예',
+  '/data/검사 사진/{trigger}/frame.jpg': '설정 경로의 예',
   양품: '폴더 이름의 예 (분류의 이름표)',
   불량: '폴더 이름의 예 (분류의 이름표)',
 };
@@ -42,9 +41,15 @@ const NOT_SCREEN: Record<string, string> = {
  */
 const FROM_SERVER: Record<string, string> = {
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
+  '부품 직접 확인': 'backend/api/v2/decision_records.py',
+  '첫 확인자의 이름과 의견 표시 여부': 'backend/api/v2/decision_records.py',
+  '표시하지 않음': 'backend/api/v2/review_claims.py',
+  '표시했거나 확인할 수 없음': 'backend/api/v2/review_claims.py',
+  '카메라 시각 확인': 'integrations/gateway/commission_report.py',
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
+  '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
@@ -59,6 +64,25 @@ const FROM_SERVER: Record<string, string> = {
   '결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.': 'backend/team_restore.py',
   '재확인 필요 · 복원한 결정 기록 파일 SHA-256 불일치': 'backend/team_restore.py',
   '재확인 필요 · ... 불일치': 'backend/team_restore.py',
+  '계정과 권한 일치 · 계정 N개 · ...': 'backend/team_restore.py',
+  '관리자 계정 · <로그인 아이디> · 원래 서버의 관리자와 같은지 확인하십시오.':
+    'backend/team_restore.py',
+  '비교한 항목 · ...': 'backend/team_restore.py',
+  '비교하지 않은 항목 · ...': 'backend/team_restore.py',
+  '재확인 필요 · 계정·권한 비교 기준이 없는 이전 형식의 백업입니다.': 'backend/team_restore.py',
+  '재확인 필요 · 계정·권한 불일치': 'backend/team_restore.py',
+  '로그인 초기화 · ...': 'backend/team_restore.py',
+  'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',
+  '바뀐 판정을 이 검사에 반영하는 중입니다. 잠시 뒤 다시 시도하십시오.':
+    'backend/api/v2/carried.py',
+  '이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다.': 'backend/api/v2/carried.py',
+  '판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.':
+    'backend/api/v2/inspection.py',
+  '업그레이드 시 라인 합격 확인 예정': 'backend/team_upgrade_precheck.py',
+  '업그레이드 시 이어받은 판정 재검 예정': 'backend/team_upgrade_precheck.py',
+  '업그레이드 시 라인 합격 두 사람 확인 안내 예정': 'backend/team_upgrade_precheck.py',
+  '한 사람이 합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 둡니다.':
+    'backend/api/v2/decision_reasons.py',
 };
 
 /** 파이썬 파일의 문자열. f-문자열의 {…}는 HOLE로 바꾼다. */

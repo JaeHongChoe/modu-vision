@@ -1,7 +1,9 @@
+import { askPhotosAgain } from '../photoAsk';
 import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
+import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
 import { common } from '../../messages';
-import { ApiError } from '../types';
+import { AllowedFolderInUse, ApiError } from '../types';
 
 export type Fetch = typeof fetch;
 
@@ -40,6 +42,24 @@ function serverError(code: string, message: string, details?: Record<string, unk
     )
   )
     return new SkippedUpload(code, text, skipped);
+  if (code === 'allowed_folder_in_use' && details) {
+    const strings = (value: unknown) =>
+      Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const runs = Array.isArray(details.inspections) ? details.inspections : [];
+    return new AllowedFolderInUse(
+      text,
+      strings(details.folders),
+      runs
+        .filter((run): run is Record<string, unknown> => !!run && typeof run === 'object')
+        .map((run) => ({
+          project: typeof run.project === 'string' ? run.project : '',
+          watch: run.watch === true,
+          ...(run.importing === true && { importing: true }),
+          folders: strings(run.folders),
+        })),
+    );
+  }
+  if (code === 'photo_not_shown') askPhotosAgain();
   return new ApiError(code, text, errorReferences(code, details));
 }
 
@@ -85,13 +105,24 @@ export class Http {
     try {
       res = await this.doFetch(this.url(path), {
         ...init,
-        headers: { ...init.headers, ...csrfHeaders(), 'X-Modu-Timezone': this.timeZone },
+        headers: { 'X-Modu-Timezone': this.timeZone, ...init.headers, ...csrfHeaders() },
       });
       check(res.status, res.headers.get('X-Session-End'));
     } catch {
       throw new ApiError('unreachable', common.serverUnreachable);
     }
-    if (!res.ok) throw await toApiError(res);
+    if (!res.ok) {
+      if (res.status === 503) {
+        // 업그레이드 확인 중인 프로젝트: 어느 화면의 요청이든 머리글 안내가 진행 정도를 보인다.
+        const body: unknown = await res
+          .clone()
+          .json()
+          .catch(() => null);
+        if (body && typeof body === 'object' && 'code' in body && body.code === START_CHECK_CODE)
+          reportStartCheck(path, 'details' in body ? body.details : undefined);
+      }
+      throw await toApiError(res);
+    }
     return res;
   }
 
@@ -112,8 +143,11 @@ export class Http {
   }
 
   /** 파일과 응답 머리글(X-Next-Cursor 등)을 함께 받는다. */
-  async blobWithHeaders(path: string): Promise<{ blob: Blob; headers: Headers }> {
-    const res = await this.send(path, {});
+  async blobWithHeaders(
+    path: string,
+    init: RequestInit = {},
+  ): Promise<{ blob: Blob; headers: Headers }> {
+    const res = await this.send(path, init);
     return { blob: await res.blob(), headers: res.headers };
   }
 
@@ -136,19 +170,23 @@ export class Http {
     path: string,
     count: (page: T) => number,
     nextLimit: 100 | 500 = 100,
+    signal?: AbortSignal,
+    firstLimit = 100,
   ): AsyncGenerator<T> {
-    let page = await this.get<T>(path);
-    yield page;
+    const request = signal ? { signal } : {};
     const separator = path.includes('?') ? '&' : '?';
+    const first = firstLimit === 100 ? path : path + separator + 'limit=' + firstLimit;
+    let page = await this.json<T>(first, request);
+    yield page;
     // 오늘 목록은 앞쪽 프로젝트의 열람 권한을 매번 다시 확인하므로 두 번째 쪽부터
     // 한 번에 더 읽습니다. 100개씩만 주는 서버에서도 실제 받은 수만큼 이동합니다.
     const limit = nextLimit === 100 ? '' : '&limit=' + nextLimit;
     let offset = 0;
     while (true) {
       const size = count(page);
-      if (size !== 100 && size !== nextLimit) return;
+      if (size !== 100 && size !== nextLimit && (offset > 0 || size !== firstLimit)) return;
       offset += size;
-      const next = await this.get<T>(path + separator + 'offset=' + offset + limit);
+      const next = await this.json<T>(path + separator + 'offset=' + offset + limit, request);
       // An older server can ignore offset and return the same last page.
       if (JSON.stringify(next) === JSON.stringify(page)) return;
       page = next;
