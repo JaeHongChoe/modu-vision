@@ -14,7 +14,7 @@ import type {
 } from '../generated';
 import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
-import type { Box } from '../types';
+import type { Box, DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
 
 /** /api/v2 의 응답 모양 (docs/rebuild/api-v2.md "계약"과 같다). 화면은 이 타입을 모른다. */
@@ -100,6 +100,8 @@ export interface ServerPhoto {
   duplicateOriginal?: DuplicateOriginal | null;
   originalUrl?: string | null;
   groupKey?: string | null;
+  labelSource?: string | null;
+  pendingLabel?: string | null;
   /** 크게 보기용 JPEG (긴 변 2048px, EXIF 회전 적용). 오래된 서버는 주지 않는다. */
   previewUrl?: string;
   width?: number | null;
@@ -113,6 +115,9 @@ export interface ServerCountsOnly {
 }
 
 export interface ServerEstimate {
+  conflictingDuplicates?: DuplicateConflicts | null;
+  designationBlocker?: DesignationBlocker | null;
+  largePhotos?: LargePhotoEstimate | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;
@@ -129,6 +134,10 @@ export interface ServerCounts {
   test: number;
   unlabeled: number;
   labels: Record<string, number>;
+  /** 만든 순서의 이름표. labels는 숫자로 된 이름이 앞으로 오므로 순서로 쓰지 않는다. /photos/counts만 준다 */
+  labelOrder?: string[] | null;
+  /** 아직 확인하지 않은 가져온 이름표마다의 사진 수. /photos/counts만 준다 */
+  importedLabels?: Record<string, number> | null;
 }
 
 export interface ServerPhotoPage {
@@ -141,7 +150,7 @@ export interface ServerPhotoPage {
 export interface ServerTimeEstimate {
   elapsedSeconds?: number | null;
   remainingSeconds?: number | null;
-  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  basis: 'pace' | 'history' | 'estimating' | 'unmeasured' | 'finishing' | 'stopping' | 'done';
   finishedCandidates?: number | null;
   totalCandidates?: number | null;
 }
@@ -167,7 +176,12 @@ export interface ServerJob {
   waitReason?: string | null;
   modelId?: string;
   cancel?: { requested: boolean; exitConfirmed: boolean; reservationReleased: boolean };
-  import?: { added: number; skipped: { name: string; reason: string; sourceIndex?: number }[] };
+  import?: {
+    added: number;
+    skipped: { name: string; reason: string; sourceIndex?: number }[];
+    /** 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
+    recordedDefects?: number;
+  };
   /** 가져오기: 이 요청으로 추가된 사진 */
   keptPhotoIds?: string[];
   receivedPaths?: string[] | null;
@@ -188,6 +202,8 @@ export interface ServerMistake {
   prediction: string;
   confidence: number | null;
   summary: string;
+  /** 평가할 때의 양품 이름표로 정한 오판정의 종류. 양품을 정하지 않은 모델과 이전 서버에는 없다 */
+  kind?: 'missed' | 'falseAlarm' | 'other';
 }
 
 export interface ServerEvaluation {
@@ -205,6 +221,8 @@ export interface ServerEvaluation {
   validationPolicy?: Record<string, unknown> | null;
   /** 요청한 모델의 운영 근거 (지금 프로젝트 목표 적용). 있으면 validationPolicy보다 먼저 쓴다 */
   operatingEvidence?: Record<string, unknown> | null;
+  /** 분류 모델이 본 곳을 물을 수 있는 검증·시험 사진 (그 모델이 지도를 만들 수 있을 때만) */
+  explanationPhotos?: ModelResultsResponse['explanationPhotos'];
 }
 
 export interface ServerJudgment {

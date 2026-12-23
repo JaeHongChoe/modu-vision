@@ -495,7 +495,7 @@ def recover(app):
             continue
         try:
             recover_project(dict(project_dir=str(directory)))
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover prelabel jobs for %s", directory)
 
 
@@ -699,7 +699,10 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
                 or batch is not history[0]):
             raise ApiV2Error(409, "prelabel_stale", "사진 또는 라벨이 바뀌었습니다. 사진을 다시 여십시오.")
         at = now()
+        before = dict(photo)
         label_id = apply_review(photo, batch, body, state.get("labels", []), username, at)
+        from .label_requests import refuse_missed_to_good
+        refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, db)
         db.execute("UPDATE prelabel_batches SET body=? WHERE job=? AND photo=?",
                    (json.dumps(batch), job_id, photo_id))
         event = dict(actor=username, at=at, request=payload, labelId=label_id)

@@ -24,7 +24,11 @@ export interface LightboxAction {
   pressed?: boolean;
   disabled?: boolean;
   primary?: boolean;
+  /** 화면의 사진에 하는 일이 아니다 (예: 되돌리기). 사진을 불러오는 동안에도 받는다 */
+  anytime?: boolean;
   onAction: () => void;
+  /** 꺼져 있거나 사진이 아직 나오지 않아 쓰지 않은 키. 누른 사람에게 말없이 버리지 않게 한다 */
+  onRefused?: (why: 'disabled' | 'loading') => void;
 }
 
 interface LightboxProps {
@@ -159,10 +163,12 @@ export function PhotoLightbox({
           e.preventDefault();
         return;
       }
-      const a = acts.find((x) => x.shortcut && x.shortcut === e.key.toLowerCase() && !x.disabled);
-      if (a && current.ready) {
+      const a = acts.find((x) => x.shortcut && x.shortcut === e.key.toLowerCase());
+      if (a) {
         e.preventDefault();
-        a.onAction();
+        if (a.disabled) a.onRefused?.('disabled');
+        else if (!current.ready && !a.anytime) a.onRefused?.('loading');
+        else a.onAction();
       }
     }
   };
@@ -286,7 +292,7 @@ export function PhotoLightbox({
                     type="button"
                     className={['btn', 'sm', a.primary && 'primary'].filter(Boolean).join(' ')}
                     aria-pressed={a.pressed}
-                    disabled={!current.ready || a.disabled}
+                    disabled={(!current.ready && !a.anytime) || a.disabled}
                     onClick={a.onAction}
                   >
                     {a.label}
