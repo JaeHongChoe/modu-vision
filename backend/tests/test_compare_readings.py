@@ -57,3 +57,18 @@ def test_large_replay_reads_one_photo_at_a_time(tmp_path):
     finally:
         tracemalloc.stop()
     assert counts == {"compared": count, "changed": count, "unavailable": 0}
+
+
+def test_one_record_that_is_no_text_does_not_stop_the_comparison(tmp_path):
+    (tmp_path / "v2").mkdir()
+    good = json.dumps(dict(decisionId="line-2", name="part.png", modelId="old", modelVerdict="OK", verdict="합격", photoHash="d"))
+    with sqlite3.connect(tmp_path / "v2" / "line-decisions.sqlite") as db:
+        db.execute("create table decisions(id text primary key,at text,body text)")
+        db.execute("create table field_images(digest text,data blob)")
+        db.execute("insert into field_images values('d',?)", (b"synthetic",))
+        db.execute("insert into decisions values('line-1','1',cast(? as text))", (b'{"name": "\xff"}',))
+        db.execute("insert into decisions values('line-2','2',?)", (good,))
+    reports = []
+    counts = replay(tmp_path, "current", lambda name, image: {"verdict": "NG"}, reports.append)
+    assert counts == {"compared": 1, "changed": 1, "unavailable": 1}
+    assert reports[0] == {"record": "line-1", "unavailable": "record_unreadable"} and reports[1]["record"] == "line-2"

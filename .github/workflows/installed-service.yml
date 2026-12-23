@@ -1,6 +1,7 @@
 # Does the service that deploy/install and deploy/install-service set up start, stay up and answer on a clean machine?
 # deploy/modu-team.service is read by the service manager of an ordinary account, which refuses some settings: no test
-# of the file alone shows that. Not a deployment: the machine is thrown away.
+# of the file alone shows that. Then what a customer does first: sign in, train on a few synthetic photos, inspect
+# others and read the verdicts back. Not a deployment: the machine is thrown away.
 name: Installed service
 
 "on":
@@ -8,7 +9,7 @@ name: Installed service
   pull_request:
     paths: ['deploy/**', 'scripts/acceptance/installed_service.sh', '.github/workflows/installed-service.yml']
   push:
-    branches: [main, 'ci/w-fx-deploy-1']
+    branches: [main, 'ci/gate-*', 'ci/w-fx-deploy-1']
 
 permissions:
   contents: read

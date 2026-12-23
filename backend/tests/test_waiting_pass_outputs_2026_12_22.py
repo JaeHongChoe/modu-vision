@@ -67,7 +67,7 @@ class Receiver:
     """The transport boundary: nothing is sent. ``status`` is what the receiver answers."""
 
     def __init__(self, monkeypatch, project):
-        self.directory, self.status, self.sent = store.v2_dir(project), 204, []
+        self.directory, self.status, self.sent, self.numbers = store.v2_dir(project), 204, [], []
         monkeypatch.setattr(decision_records.webhook_transport, "post", self.post)
         with decision_records.connection(self.directory) as db:
             db.execute("insert into mes.hook values (1, '', '')")
@@ -76,6 +76,7 @@ class Receiver:
         notice = json.loads(payload)
         assert not personal(notice), notice
         self.sent.append(notice)
+        self.numbers.append(headers["X-Modu-Delivery-Id"])
         return self.status
 
     def deliver(self, *, due=False):

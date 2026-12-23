@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The proof that counts for deploy/modu-team.service: on a clean machine the service that deploy/install and
-# deploy/install-service set up starts, stays up and answers. Registers modu-team for this account, so it runs only on a
+# deploy/install-service set up starts, stays up and answers, and a first sign-in, training and inspection of synthetic
+# photos through it end with verdicts (scripts/rebuild/installed_smoke.py). Registers modu-team for this account, so it runs only on a
 # machine that is thrown away afterwards (.github/workflows/installed-service.yml), never beside another installation.
 #
 #   MV_THROWAWAY_MACHINE=1 scripts/acceptance/installed_service.sh install    install, register, ask
@@ -15,7 +16,8 @@ port=8443 origin=https://localhost:8443
 if [[ $step == install ]]; then
     deploy/check-prerequisites || echo "(deploy/check-prerequisites names items to fix; the installation decides)"
     # An invented password, for this machine only.
-    openssl rand -hex 16 | MV_YES=1 MV_DEVICE=cpu MV_INSPECTION_DEVICE=cpu MV_ENABLE_OCR=0 deploy/install
+    (umask 077 && mkdir -p "$MV_DATA" && openssl rand -hex 16 > "$MV_DATA/admin-password")
+    MV_YES=1 MV_DEVICE=cpu MV_INSPECTION_DEVICE=cpu MV_ENABLE_OCR=0 deploy/install < "$MV_DATA/admin-password"
 else
     systemctl --user stop modu-team.service
 fi
@@ -27,6 +29,10 @@ code=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 30 --
     --cacert "$MV_DATA/tls/server.crt" "$origin/health") || true
 echo "answer: HTTP $code"
 [[ $code == 200 ]] || { echo "FAILED: the server does not answer"; failed=1; }
+if ((!failed)); then
+    .team-backend/bin/python -m scripts.rebuild.installed_smoke "$origin" "$MV_DATA" --only goodbad --device cpu ||
+        { echo "FAILED: sign-in, training or inspection through the installed service"; failed=1; }
+fi
 sleep 12   # longer than RestartSec: a service that ends is seen
 systemctl --user show modu-team.service -p ActiveState -p SubState -p NRestarts -p Result -p ExecMainStatus
 [[ $(systemctl --user show modu-team.service -p ActiveState --value) == active &&
