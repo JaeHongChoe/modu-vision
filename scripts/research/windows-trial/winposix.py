@@ -8,6 +8,7 @@ Parts are switched on by name in MV_TRIAL_SHIM (comma separated), so that each r
   unix      the constant socket.AF_UNIX (bind then fails with OSError, which the product already accepts)
   dirfd     dir_fd=/folder descriptors for open, stat, mkdir, unlink, rename ..., os.fwalk, shutil.rmtree
   ids       os.geteuid()/getuid() return 0, the owner that os.stat() reports on Windows
+  fsync     fsync() of a file that was opened for reading only: the same file is opened again for writing first
 
 It is not a proposal for the product: it does not reproduce the protection against a folder that is swapped during use.
 """
@@ -40,6 +41,7 @@ real = types.SimpleNamespace(**{name: getattr(os, name) for name in (
 folders = {}          # descriptor -> path at the time it was opened
 held = {}             # descriptor of a locked folder -> descriptor of the lock file
 guard = threading.RLock()
+active = set()         # the parts in use
 
 
 def path_of(fd):
@@ -92,9 +94,21 @@ def close_(fd):
 
 
 def fsync_(fd):
-    if fd in folders:
+    if fd in folders and "flags" in active:
         return None
-    return real.fsync(fd)
+    try:
+        return real.fsync(fd)
+    except OSError as exc:
+        if exc.errno != errno.EBADF or "fsync" not in active:
+            raise
+    text = ctypes.create_unicode_buffer(32768)
+    if not k32.GetFinalPathNameByHandleW(msvcrt.get_osfhandle(fd), text, 32768, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    again = real.open(text.value, os.O_RDWR | os.O_BINARY)
+    try:
+        real.fsync(again)
+    finally:
+        real.close(again)
 
 
 class Overlapped(ctypes.Structure):
@@ -149,6 +163,9 @@ def make_fcntl():
 
 
 def install(parts):
+    active.update(parts)
+    if "fsync" in parts:
+        os.fsync = fsync_
     if "flags" in parts:
         os.O_DIRECTORY, os.O_NOFOLLOW, os.O_NONBLOCK, os.O_CLOEXEC = DIRECTORY, NOFOLLOW, NONBLOCK, CLOEXEC
         os.open, os.close, os.fsync = open_, close_, fsync_

@@ -28,7 +28,7 @@ REPO = HERE.parents[2]
 WEB = REPO / "web"
 WORK = Path(os.environ.get("RUNNER_TEMP") or os.environ.get("TEMP") or "/tmp") / "team-trial"
 ENGINE = REPO / ".team-engine" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-EVERY = "fcntl,flags,unix,dirfd,ids"
+EVERY = "fcntl,flags,unix,dirfd,ids,fsync"
 PASSWORD = "harbour lantern " + secrets.token_hex(6)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -476,12 +476,26 @@ def real():
     if code == 0:
         code, _ = run([sys.executable, "-m", "backend.team_restore", "restore", base / "restored", archive], env=env, tail=20)
     if code == 0:
-        again = Server(serve + ["--data", base / "restored"], env, port, base / "restored.log")
+        head("the restored folder on its own: the first folder is moved away")
+        restored = base / "restored"
+        kept = [str(p.relative_to(restored)) for p in restored.rglob("*.json")
+                if json.dumps(str(data))[1:-1] in p.read_text(encoding="utf-8", errors="replace")]
+        say("   JSON files that still name the first folder:", len(kept), kept[:3])
+        os.rename(data, base / "moved-away")
+        again = Server(serve + ["--data", restored], env, port, base / "restored.log")
         if again.ready():
-            say("   projects after the restore:", Client(port, PASSWORD).ask("GET", "/projects")[0])
+            client = Client(port, PASSWORD)
+            status, listed = client.ask("GET", "/projects")
+            projects = listed.get("items") or listed.get("projects") or [] if isinstance(listed, dict) else listed
+            say("   projects after the restore:", status, len(projects))
+            for item in projects[:1]:
+                for what in ("", "/photos", "/models"):
+                    status, body = client.ask("GET", "/projects/%s%s" % (item["id"], what))
+                    say("   %s: %s %s" % (what or "project", status, str(body)[:160] if status >= 400 else ""))
             again.stop()
         else:
             again.tail(20)
+        errors_in(base / "restored.log")
     errors_in(log)
 
 

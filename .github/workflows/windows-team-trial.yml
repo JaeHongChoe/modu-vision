@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [start, real, plain-1, plain-2, stand-ins-1, stand-ins-2]
+        part: [real, import-1, import-2, stand-ins-1, stand-ins-2]
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
@@ -79,6 +79,9 @@ jobs:
       - name: Team browser specs, product as it is
         if: startsWith(matrix.part, 'plain-')
         run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}"
+      - name: Team browser specs, only the photo import changed
+        if: startsWith(matrix.part, 'import-')
+        run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}" fsync
       - name: Team browser specs with every stand-in
         if: startsWith(matrix.part, 'stand-ins-')
         run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}" all
