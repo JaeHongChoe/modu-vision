@@ -71,11 +71,11 @@
   display: none;
 }
 /* 이전·다음·수정은 좁은 옆 칸에서도 한 줄이다. */
-.proposal-tools {
+.proposal-side .proposal-tools {
   flex-wrap: nowrap;
   gap: var(--s-1);
 }
-.proposal-tools > .btn {
+.proposal-side .proposal-tools > .btn {
   padding-inline: var(--s-2);
   white-space: nowrap;
 }
