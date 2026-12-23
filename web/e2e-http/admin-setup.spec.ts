@@ -108,6 +108,27 @@ test('명령이 승인하는 파일이 모두 카드로 보이고, 없어도 되
   // 관리 요약은 꼭 있어야 하는 두 파일만 센다
   const { pretrained } = await api<{ pretrained: { total: number } }>('/server/admin-summary');
   expect(pretrained.total).toBe(2);
+  // 서버에 복사했으나 승인하지 않은 상태: 승인하면 이후 자동 검출 학습의 모델이 바뀐다고 미리 말한다.
+  // 이 서버에는 실제 파일이 없으므로 진짜 응답에서 이 파일의 상태만 바꾼다. 필수 파일에는 그 문장이 없다.
+  await page.route('**/server/pretrained', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const waiting = (i: { state: string }) => ({
+      ...i,
+      state: 'unapproved',
+      sizeBytes: 1024,
+      licenceNote: null,
+      approvedAt: null,
+      approvedBy: null,
+      approvedVia: null,
+    });
+    await route.fulfill({ response, json: { ...data, items: data.items.map(waiting) } });
+  });
+  await page.reload();
+  const effect = '이후의 모든 자동 검출 학습';
+  await expect(card(page, optional)).toContainText('승인 대기');
+  await expect(card(page, optional)).toContainText(effect);
+  await expect(page.locator('.pretrained-card').filter({ hasText: effect })).toHaveCount(1);
 });
 
 async function verifyApprovalLimit(page: Page, block: Locator, button: string) {

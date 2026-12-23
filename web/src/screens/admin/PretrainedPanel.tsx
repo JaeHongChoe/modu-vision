@@ -28,9 +28,7 @@ function fileSize(n: number) {
 const isOptional = (item: PretrainedFile) => item.recipe === 'yolox_s';
 
 function stateNote(item: PretrainedFile) {
-  return isOptional(item) && (item.state === 'missing' || item.state === 'invalid')
-    ? O[item.state]
-    : M.stateNote[item.state];
+  return isOptional(item) && item.state !== 'approved' ? O[item.state] : M.stateNote[item.state];
 }
 
 const tone = { approved: 'ok', unapproved: 'warn', invalid: 'bad', missing: 'warn' } as const;

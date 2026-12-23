@@ -19,6 +19,10 @@
 .op-first-step details[open] {
   flex-basis: 100%;
 }
+/* 자동 불합격 중지 알림: 모자란 사진 수는 단추 위에 한 줄로 선다 */
+.warn .acts > .refit-needs {
+  flex-basis: 100%;
+}
 .op-first-step p {
   margin-block: var(--s-2);
 }

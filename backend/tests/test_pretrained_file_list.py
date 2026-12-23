@@ -141,3 +141,22 @@ def test_every_listed_file_is_approved_by_the_command_and_by_an_upload(server, f
     assert done.status_code == 200, done.text
     row = next(r for r in done.json()["items"] if r["recipe"] == recipe)
     assert (row["state"], row["approvedVia"]) == ("approved", "upload")
+
+
+@pytest.mark.parametrize("ground", ["", "   ", "\n\t "], ids=["empty", "spaces", "line-breaks"])
+@pytest.mark.parametrize("recipe", sorted(training_recipes.PINNED_WEIGHTS))
+def test_an_empty_ground_approves_no_file_on_either_way(server, files, recipe, ground):
+    api, cache = server
+    name, data = files[recipe]
+    upload = api.post(f"{PAGE}/{recipe}/uploads", json={"fileName": name, "sizeBytes": len(data)}).json()["uploadId"]
+    api.put(f"{PAGE}/uploads/{upload}?offset=0", content=data,
+            headers={"Content-Type": "application/octet-stream"}).raise_for_status()
+    refused = api.post(f"{PAGE}/uploads/{upload}/complete", json={"licenceNote": ground})
+    assert (refused.status_code, refused.json()["code"]) == (422, "licence_note_required")
+    assert states(api)[recipe] == "missing"
+
+    (cache / name).write_bytes(data)
+    refused = api.post(f"{PAGE}/{recipe}/approval", json={"licenceNote": ground})
+    assert (refused.status_code, refused.json()["code"]) == (422, "licence_note_required")
+    assert states(api)[recipe] == "unapproved"
+    assert not list(cache.glob("*.approval.json"))
