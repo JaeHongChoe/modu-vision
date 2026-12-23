@@ -71,6 +71,7 @@ def restored(case):
     source, before = Path(case.project["project_dir"]).parent.parent, len(case.receiver.sent)
     restored_elsewhere(case, case.folder / "backup.tar.gz", case.folder / "restored")
     case.project = decision_records._manifest(case.receiver.directory)
+    case.monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(case.folder / "restored/state"))   # as the service sets it
     app = make_app(case.folder / "restored", source / "dist", ORIGIN)
     case.api, case.other = TestClient(app, base_url=ORIGIN), TestClient(app, base_url=ORIGIN)
     for client, name in ((case.api, "admin"), (case.other, "member")):
@@ -132,6 +133,14 @@ def test_a_re_check_of_the_backup_that_reads_as_a_pass_is_held(arrived, case):
         percent(case.api, case.base, 0, secondCheckBlind=blind)
         _restart(case.project)
         drain(case)
+    with decision_records.connection(case.receiver.directory) as db:   # nor the first start of a version that counts anew
+        db.execute("delete from mes.notice_changes")
+        db.execute("delete from mes.notice_change_items")
+    notice_follow._seen.clear()
+    _restart(case.project, upgrade=True)
+    drain(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        assert db.execute("select done,standing from mes.notice_changes").fetchall() == [(1, 0)]
     assert since(case, before) == [] and numbered(case) == revision
     is_held(case)
     assert all(held_by_receiver(case, **kind) == REJECT for kind in KINDS)
@@ -217,6 +226,7 @@ def test_taking_a_word_of_the_backup_back_is_no_decision(case):
 def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
     passed_by_a_person(case)
     announced(case)
+    of_the_backup = case.id
     backed_up(case)
     restored(case)
     stand._STORED_EVALUATION_PASSES["on"] = True
@@ -231,7 +241,8 @@ def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
     first = told(case)
     percent(case.api, case.base, 0)
     drain(case)
-    assert told(case)[-1] == PASS and first[-1] in (PASS, REVIEW) and held(case) is None
+    assert told(case) == [PASS, REVIEW, PASS] and first == [PASS, REVIEW]
+    assert [item["decisionId"] for item in held(case)["items"]] == [of_the_backup]
 
 
 def test_a_record_that_is_written_again_from_its_inspection_after_the_restore_is_held(case):
