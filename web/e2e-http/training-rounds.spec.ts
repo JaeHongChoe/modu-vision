@@ -100,7 +100,8 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
   const second = await train(id, { ...learned, seed: 8 });
   expect([first.state, second.state]).toEqual(['done', 'done']);
 
-  // 이제 학습은 이런 모델을 남기지 않는다. 진짜 비교 응답에서 답만 바꾼다: 첫 모델은 모두 불량, 둘째 모델은 모두 정답.
+  // 이제 학습은 이런 모델을 남기지 않는다. 진짜 비교 응답에서 답만 바꾼다: 첫 모델은 모두 불량(불량 사진은
+  // 확신도가 낮아 재검), 둘째 모델은 모두 정답.
   // 작은 모델의 실제 답은 장비마다 조금씩 달라 표시까지 미리 정할 수 없다.
   let answer: ModelComparison | undefined;
   await page.route('**/models/compare', async (route) => {
@@ -118,10 +119,16 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
           missed: 0,
           misclassifiedDefects: 0,
           falseRejects: useless ? goods : 0,
-          review: 0,
+          review: useless ? kinds.size - goods : 0,
           wrong: useless ? goods : 0,
           photos: m.photos?.map((c) => {
-            const verdict = useless || !good.has(c.photoId) ? 'NG' : 'OK';
+            const verdict = good.has(c.photoId)
+              ? useless
+                ? 'NG'
+                : 'OK'
+              : useless
+                ? 'REVIEW'
+                : 'NG';
             return {
               ...c,
               prediction: useless ? defect : kinds.get(c.photoId),
@@ -159,9 +166,9 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
   await expect(rows.nth(1)).not.toContainText('최소');
   await page.getByRole('heading', { name: /^모델 비교 / }).scrollIntoViewIfNeeded();
   await capture(page, 'compare');
-  await page
-    .getByText(rounds.compare.reviewAdvice)
-    .scrollIntoViewIfNeeded()
-    .catch(() => {});
+  const caution = page.getByText(rounds.compare.reviewAdvice);
+  await expect(caution).toContainText(short(first.id));
+  await expect(caution).not.toContainText(short(second.id));
+  await caution.scrollIntoViewIfNeeded();
   await capture(page, 'compare-lower');
 });
