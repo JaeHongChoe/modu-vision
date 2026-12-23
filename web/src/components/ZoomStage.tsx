@@ -267,8 +267,8 @@ export function ZoomStage({
     touched.current = false;
     tour.current = null;
     corner.current = 'bottom-right';
-    if (!image) setNatural(null);
-  }, [resetKey, image]);
+    setNatural(null);
+  }, [resetKey]);
 
   /* 크기가 정해지거나 창이 바뀌면: 손대지 않았으면 맞춤, 손댔으면 보던 가운데를 지킨다 */
   const lastVp = useRef<Z.Size | null>(null);
@@ -852,14 +852,18 @@ export function ZoomStage({
         setSeenTick((n) => n + 1);
       }
     };
+    // 가려진 동안에는 눈금이 드물게 오므로, 가려지거나 다시 보인 순간부터 새로 잰다
+    const restart = () => {
+      last = performance.now();
+    };
     timer = window.setInterval(add, LOOK_TICK_MS);
-    document.addEventListener('visibilitychange', add);
+    document.addEventListener('visibilitychange', restart);
     settle.current = add;
     return () => {
       add();
       settle.current = () => undefined;
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', add);
+      document.removeEventListener('visibilitychange', restart);
     };
   }, [view, vp, shown, drawn, sharp, zoomed, gridKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1061,11 +1065,12 @@ export function ZoomStage({
             decoding="sync"
             onLoad={(e) => {
               const el = e.currentTarget;
-              if (!image && el.naturalWidth > 0) {
+              // 원본 크기를 아는 동안에도 읽어 둔다: 나중에 모르게 되면 이 크기로 보인다
+              if (el.naturalWidth > 0) {
                 const dimensions = { width: el.naturalWidth, height: el.naturalHeight };
                 setNatural({
                   size: dimensions,
-                  source: losslessSource ? imagePixels(src, dimensions, el) : null,
+                  source: losslessSource && !image ? imagePixels(src, dimensions, el) : null,
                 });
               }
               setDrawnKey(baseKey);

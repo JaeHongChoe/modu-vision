@@ -200,7 +200,7 @@ test.describe('박스 편집기', () => {
       await page.keyboard.press(key);
       await expect(img).toBeVisible();
       await expect.poll(filter).toBe('none');
-      await expect(bright).toHaveValue('100');
+      await expect(page.getByText(/보기 조정 중/)).toHaveCount(0);
     }
   });
 

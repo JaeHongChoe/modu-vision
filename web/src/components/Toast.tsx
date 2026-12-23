@@ -227,6 +227,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     content.observe(document.body, { childList: true, subtree: true });
     size.observe(document.body);
     size.observe(node);
+    // 한 줄인 채로 글만 길어지면 바깥 칸의 크기는 그대로다
+    if (node.firstElementChild) size.observe(node.firstElementChild);
     // 옆 칸처럼 안쪽에서 스크롤되는 곳도 확정 단추를 옮긴다
     window.addEventListener('scroll', place, { passive: true, capture: true });
     window.addEventListener('resize', place);
