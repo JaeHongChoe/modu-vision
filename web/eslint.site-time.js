@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 
 /**
  * 현장 시간대의 지킴이 (design-time-basis 5.3). 사람이 읽는 시각은 src/domain/siteTime.ts만 만든다.

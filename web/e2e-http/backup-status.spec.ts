@@ -172,7 +172,7 @@ test('관리 요약은 최근 성공 뒤 실패의 종료와 완료 미확인의
   await expect(card.getByText(/완료 미확인/)).toHaveCount(1);
   await expect(card.getByText(/백업 실패/)).toHaveCount(1);
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  await expect(card).toContainText('브라우저 시간대 · ' + zone);
+  await expect(card).toContainText('현장 시간대 · ' + zone);
   expect((await card.innerText()).split(zone)).toHaveLength(2);
   history = results.slice(4);
   await page.reload();
