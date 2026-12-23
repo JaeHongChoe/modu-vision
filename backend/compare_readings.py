@@ -11,6 +11,8 @@ import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 
+from backend.upgrade_comparison import CheckNotDone, ask
+
 
 PREDICTION_FIELDS = (
     "verdict", "verdictAtThreshold", "prediction", "confidence", "score",
@@ -110,6 +112,8 @@ def main():
             ("MV_DATA", "."),
         ):
             os.environ[variable] = str(data / folder)
+        # As in the comparison of an upgrade: nothing the records ask for is carried out in a folder outside the copy.
+        os.environ["MODU_UPGRADE_COMPARISON"] = "1"
         # The restore inventory itself imports API modules. Bind their global
         # stores before restoring, so model recovery reads the temporary data.
         with redirect_stdout(sys.stderr):
@@ -134,11 +138,9 @@ def main():
         # starting the app's input workers or webhook dispatcher.
         recover_local_jobs(training_job_manager, job_id=args.model)
         client = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
-        endpoint = f"/api/v2/projects/{args.project}/models/{args.model}/predict"
 
         def predict(name, image):
-            response = client.post(endpoint, files={"file": (name, image)})
-            body = response.json()
+            response, body = ask(client, "POST", args.project, f"/models/{args.model}/predict", files={"file": (name, image)})
             if not response.is_success:
                 return {"requestError": body.get("code") or str(response.status_code)}
             if body.get("boxes"):
@@ -147,7 +149,12 @@ def main():
 
         # Do not start the app lifespan or any background input and delivery jobs.
         try:
+            # A backup of an earlier release is first brought up to date with the rules of this one. That is done before
+            # the records are read: it writes them, and an open reading would hold it up.
+            ask(client, "GET", args.project, "")
             emit({"summary": replay(project, args.model, predict, emit)})
+        except CheckNotDone as exc:
+            parser.exit(1, f"사진을 다시 판독하지 못했습니다. {exc} 비교를 마치지 못했습니다.\n")
         finally:
             client.close()
 

@@ -450,7 +450,8 @@ def settle(project, *, retry=False, wait=REQUEST_SECONDS):
     touches the folder, so a folder that does not answer costs a request at most ``wait``.
 
     The comparison of an upgrade (``backend/upgrade_comparison.py``) only queues: it can still end in the previous
-    release, and a return does not reach an output folder outside the data. The first start carries the queue out."""
+    release, and a return does not reach an output folder outside the data. The first start carries the queue out. So does
+    a replay on a restored copy (``backend/compare_readings.py``), whose queue is thrown away with the copy."""
     if os.environ.get("MODU_UPGRADE_COMPARISON"):
         return 0
     key = str(store.v2_dir(project))

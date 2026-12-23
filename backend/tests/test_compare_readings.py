@@ -1,7 +1,76 @@
+from contextlib import closing
 import json
+import os
+from pathlib import Path
 import sqlite3
+import subprocess
+import sys
+
+import pytest
 
 from backend.compare_readings import replay
+
+REPO = Path(__file__).resolve().parents[2]
+# The command itself, with a check of the restored records that takes ``seconds`` and hangs after ``stalled`` of them.
+COMMAND = """
+import sys, time
+from backend import compare_readings, team_restore, upgrade_comparison
+seconds, upgrade_comparison.STALLED = float(sys.argv.pop(1)), float(sys.argv.pop(1))
+restored = team_restore.restore
+def restore(*args):
+    restored(*args)
+    from backend.api.v2 import carried
+    rebuild = carried.rebuild
+    def slow(*args, **kwargs):
+        print("the records are checked", file=sys.stderr)
+        time.sleep(seconds)
+        return rebuild(*args, **kwargs)
+    carried.rebuild = slow
+team_restore.restore = restore
+compare_readings.main()
+"""
+
+
+def python(*args, **env):
+    return subprocess.run([sys.executable, *map(str, args)], cwd=REPO, capture_output=True, encoding="utf-8",
+                          env={**os.environ, "PYTHONPATH": str(REPO), "CUDA_VISIBLE_DEVICES": "", **env}, timeout=240)
+
+
+@pytest.fixture(scope="module")
+def earlier(tmp_path_factory):
+    """(project, model, backup) of an earlier release: this one has not yet read its records by its own rules."""
+    root = tmp_path_factory.mktemp("earlier")
+    data = root / "data"
+    (data / "projects").mkdir(parents=True)
+    seeded = python("backend/tests/upgrade_site.py", data)
+    assert seeded.returncode == 0, seeded.stderr[-3000:]
+    site = json.loads(seeded.stdout.splitlines()[-1])
+    ledger, = data.glob("projects/*/v2/line-decisions.sqlite")
+    with closing(sqlite3.connect(ledger)) as db, db:
+        assert db.execute("update carry_index set version=version-1").rowcount == 1
+    archive = root / "earlier.tar.gz"
+    done = python("-m", "backend.team_restore", "backup", data, archive)
+    assert done.returncode == 0, done.stderr[-3000:]
+    return site["project"], site["model"], archive
+
+
+def compared(earlier, tmp_path, seconds, stalled):
+    project, model, archive = earlier
+    return python("-c", COMMAND, seconds, stalled, project, archive, "--model", model, TMPDIR=str(tmp_path))
+
+
+def test_a_backup_of_an_earlier_release_is_compared_once_its_records_are_checked(earlier, tmp_path):
+    done = compared(earlier, tmp_path, 4, 60)   # longer than a request waits for the check
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert "the records are checked" in done.stderr
+    assert json.loads(done.stdout.splitlines()[-1]) == {"summary": {"compared": 6, "changed": 0, "unavailable": 0}}
+
+
+def test_a_check_that_does_not_end_is_said_and_no_photo_is_called_unavailable(earlier, tmp_path):
+    done = compared(earlier, tmp_path, 3600, 5)
+    assert done.returncode == 1 and done.stdout == ""
+    assert "사진을 다시 판독하지 못했습니다" in done.stderr and "진행되지 않았습니다" in done.stderr
+    assert not list(tmp_path.glob("modu-compare-*"))   # the restored copy is gone
 
 
 def test_reread_detects_text_and_keeps_the_stored_decision(tmp_path):

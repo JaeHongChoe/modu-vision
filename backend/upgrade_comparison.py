@@ -327,6 +327,36 @@ def criterion(state):
                 region=region.get("digest"), goodOnlyStartingMode=state.get("goodOnlyStartingMode"))
 
 
+class CheckNotDone(ValueError):
+    """The new release could not bring the records of a project up to date with its rules."""
+
+
+def ask(client, method, project, path, **sent):
+    """(reply, its body) of the release on PYTHONPATH, also for ``compare_readings``. A release may first bring the
+    records of a project up to date with its own rules and answer nothing for it meanwhile. That is waited for: it is no
+    answer about a photo. CheckNotDone when that check fails or stands still for ``STALLED`` seconds."""
+    since, seen, failed = time.monotonic(), None, 0
+    while True:
+        with redirect_stdout(sys.stderr):
+            reply = client.request(method, f"/api/v2/projects/{project}{path}", **sent)
+        try:
+            body = reply.json()
+        except ValueError:
+            body = {}
+        code = body.get("code") if isinstance(body, dict) else None
+        if code == "upgrade_check_failed":
+            failed += 1
+        elif code != "upgrade_check_running":
+            return reply, body if isinstance(body, dict) else {}
+        elif body.get("details") != seen:
+            since, seen = time.monotonic(), body.get("details")
+        if failed >= 3 or time.monotonic() - since > STALLED:
+            far = f"(검사 기록 {seen.get('done')}/{seen.get('total')}건)" if seen else ""
+            raise CheckNotDone(f"프로젝트 {project}의 이전 기록을 이 버전의 규칙으로 확인하는 일이 "
+                               + ("실패했습니다." if failed >= 3 else f"{STALLED // 60}분 동안 진행되지 않았습니다{far}."))
+        time.sleep(6 if code == "upgrade_check_failed" else 1)
+
+
 class Answers:
     """The release on PYTHONPATH, asked photo by photo. No loop, input or delivery of the server is started."""
 
@@ -346,36 +376,12 @@ class Answers:
         self.client = TestClient(app, headers={"X-Vision-Token": app.state.api_token}, raise_server_exceptions=False)
         self.device = os.environ.get("MODU_PATCH_ORT_DEVICE") or "cpu"
 
-    def ask(self, method, project, path, **sent):
-        """(reply, its body). A release may first bring the records of a project up to date with its own rules and
-        answer nothing for it meanwhile. That is waited for: it is no answer about a photo. A check that fails or
-        stands still ends the run, which then counts as a missing comparison."""
-        since, seen, failed = time.monotonic(), None, 0
-        while True:
-            with redirect_stdout(sys.stderr):
-                reply = self.client.request(method, f"/api/v2/projects/{project}/{path}", **sent)
-            try:
-                body = reply.json()
-            except ValueError:
-                body = {}
-            code = body.get("code") if isinstance(body, dict) else None
-            if code == "upgrade_check_failed":
-                failed += 1
-            elif code != "upgrade_check_running":
-                return reply, body if isinstance(body, dict) else {}
-            elif body.get("details") != seen:
-                since, seen = time.monotonic(), body.get("details")
-            if failed >= 3 or time.monotonic() - since > STALLED:
-                raise ValueError(f"프로젝트 {project}의 이전 기록을 이 버전의 규칙으로 확인하지 못했습니다. "
-                                 + (body.get("message") or ""))
-            time.sleep(6 if code == "upgrade_check_failed" else 1)
-
     def prepare(self, model):
         with redirect_stdout(sys.stderr):
             self.recover(model)
 
     def photo(self, project, model, name, image):
-        reply, body = self.ask("POST", project, f"models/{model}/predict", files={"file": (name, image)})
+        reply, body = ask(self.client, "POST", project, f"/models/{model}/predict", files={"file": (name, image)})
         if not reply.is_success:
             return dict(kind="picture" if body.get("code") in PICTURE else "none",
                         reason=body.get("code") or str(reply.status_code))
@@ -383,7 +389,7 @@ class Answers:
 
     def passes(self, project, model):
         """May this model pass photos by its stored evaluation? None where the release does not say."""
-        reply, body = self.ask("GET", project, f"models/{model}/designation-preview")
+        reply, body = ask(self.client, "GET", project, f"/models/{model}/designation-preview")
         rule = ((body.get("passCriterion") or {}) if reply.is_success else {}).get("rule")
         return None if rule is None else rule != "held"
 

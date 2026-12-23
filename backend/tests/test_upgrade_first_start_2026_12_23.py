@@ -63,7 +63,7 @@ def test_a_project_still_being_checked_is_waited_for_as_long_as_it_goes_on(monke
 def test_a_check_that_does_not_end_is_a_missing_comparison_and_no_answer_about_a_photo(monkeypatch, answer):
     for question in (lambda ask: ask.photo("p", "m", "a.png", b""), lambda ask: ask.passes("p", "m")):
         ask, _ = asking(monkeypatch, answer)
-        with pytest.raises(ValueError, match="프로젝트 p의 이전 기록"):   # main() ends with 1: "missing"
+        with pytest.raises(ValueError, match="프로젝트 p의 이전 기록을 .*(실패했습니다|15분 동안 진행되지 않았습니다)"):   # main() ends with 1: "missing"
             question(ask)
 
 
