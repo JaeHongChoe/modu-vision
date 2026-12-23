@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from backend.api.v2 import decision_records, explanation_access, explanations, image_cache, inspection, store
+from backend.api.v2 import decision_records, explanation_access, explanations, image_cache, inspection, model_binding, store
 from backend.engine import project_labelsets
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, inspected
@@ -176,6 +176,17 @@ def details(root, change):
         found = inspection.carry.read(db, 1)
         change(found)
         db.execute("update evidence set details=? where pid=1", (json.dumps(found),))
+
+
+def test_a_model_of_a_family_without_a_map_is_not_called_missing(server, monkeypatch):  # noqa: F811
+    """Seen on the page: the model that had just judged the photo "could not be found"."""
+    project, model, root, url = inspected(*server, monkeypatch)
+    folder = Path(project["models_dir"]) / JOB
+    (folder / "classifier.onnx").rename(folder / "best_model.pt")
+    assert server[1].get(url).json()["reasonCode"] == "model_missing"   # other files than those that judged it
+    details(root, lambda found: found.update(mapModel=model_binding.fingerprint(project, JOB)))
+    said = server[1].get(url).raise_for_status().json()
+    assert (said["available"], said["reasonCode"]) == (False, "unsupported_model"), said
 
 
 def test_each_mismatch_says_why(server, monkeypatch):  # noqa: F811

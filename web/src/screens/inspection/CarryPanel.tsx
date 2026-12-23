@@ -46,8 +46,14 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
       </span>
     );
   }
+  // 앞의 판정 상태 문장에 붙지 않게 한 칸 띄운다.
   if (undoneToRecheck(row))
-    return <span className="carry-tag small">{previousLine(row, 'row', sorting)}</span>;
+    return (
+      <>
+        {' '}
+        <span className="carry-tag small">{previousLine(row, 'row', sorting)}</span>
+      </>
+    );
   const carried = carriedDecisionOf(row);
   if (carried)
     return (

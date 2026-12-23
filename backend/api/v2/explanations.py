@@ -228,7 +228,8 @@ def _load(project, model_id, noted):
     try:
         model = _model(project, model_id)
         if model is None:
-            raise Unavailable("model_missing")
+            # The files that judged the photo are there and are of a family without a map: nothing is missing.
+            raise Unavailable("unsupported_model" if model_binding.matches(project, model_id, noted) else "model_missing")
         name = CAM if method(model) == "reciprocam" else GRAPH
         path = model.root / name
         if path.is_symlink() or path.stat().st_size > linear_head_map.MAX_GRAPH:
