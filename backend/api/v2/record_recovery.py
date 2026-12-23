@@ -40,7 +40,10 @@ UNAVAILABLE = "inspection_unavailable"   # the inspection file, or the photo in 
 UNLINKED = "unlinked_reject"             # a reject somewhere cannot be linked to its picture
 SAID = ("event", "decision", "actor", "at")   # what makes two rows of a history the same action
 FACT = ("at", "model", "trial", "final", "human", "part", "name")
-UNREADABLE = "(coalesce(case when json_valid(body) then json_type(body)='object' end,0)=0)"   # a row that is no record
+# A row that is no record. For a connection that ``as_text`` was called for: a text can be JSON to SQLite and no UTF-8.
+UNREADABLE = "(coalesce(case when json_valid(body) then json_type(body)='object' end,0)=0 or not is_text(cast(body as blob)))"
+NO_TEXT = "\ufffd"   # in front of what is no UTF-8, so that nobody takes it for a record
+AS_FOUND = "case when is_text(cast(body as blob)) then body else cast(body as blob) end"   # its bytes: every reading takes them
 KEY = re.compile(r"(.+)-([1-9][0-9]{0,17})")
 
 
@@ -51,6 +54,36 @@ def schema(db):
     db.execute("""create table if not exists mes.unlinked_words(
         id text primary key, run text, pid integer, name text, why text not null, at text not null)""")
     db.execute("create table if not exists mes.unread_runs(run text primary key, at text not null)")
+
+
+_no_text = {}   # the ledgers a text was met in that is no UTF-8: {folder: (the texts, those the comparison was asked for)}
+
+
+def as_text(db, directory):
+    """For every connection that reads the ledger. One damaged byte makes Python refuse a whole answer of SQLite ("Could
+    not decode to UTF-8"), and with it every other row. Such a text is handed out as one that is no JSON, so its record is
+    one that cannot be read, and the project is compared again (``no_text``), which sets the row aside."""
+    key = str(directory)
+
+    def read(raw):
+        try:
+            return raw.decode()
+        except UnicodeDecodeError:
+            _no_text.setdefault(key, (set(), set()))[0].add(hashlib.sha256(raw).digest())
+            return NO_TEXT + raw.decode(errors="backslashreplace")
+
+    db.text_factory = read
+    db.create_function("is_text", 1, lambda raw: raw is None or not read(raw).startswith(NO_TEXT), deterministic=True)
+
+
+def no_text(directory):
+    """Was a text met in this ledger that is no UTF-8, since the last time this was asked? One the comparison leaves where
+    it is (it is in no record) asks for no second one."""
+    met, asked = _no_text.get(str(directory), ((), ()))
+    if not (new := set(met) - set(asked)):
+        return False
+    asked |= new
+    return True
 
 
 def now():
@@ -80,7 +113,7 @@ def readable(body):
 # ------------------------------------------------------------------ ledger rows that cannot be read
 
 def keep_text(db, identifier, at, body, key):
-    """Keep the text of a damaged row before anything is written in its place, and what the trends knew of it."""
+    """Keep the text of a damaged row (``AS_FOUND``) before anything is written in its place, and what the trends knew of it."""
     known = db.execute("select 1 from mes.sqlite_master where name='trend_facts'").fetchone()
     fact = db.execute(f"select {','.join(FACT)} from mes.trend_facts where id=?", (identifier,)).fetchone() if known else None
     fact = dict(zip(FACT, fact)) if fact else None
@@ -199,21 +232,30 @@ def set_aside(directory, file, home, project_id):
 
     db = sqlite3.connect(":memory:", timeout=15)
     try:
+        as_text(db, directory)
         db.execute("attach database ? as mes", (str(path),))
         if not db.execute("select 1 from mes.sqlite_master where name='decisions'").fetchone():
             return 0
-        found = db.execute("""select id,at,body from mes.decisions where coalesce(case when json_valid(body)
-                              then json_type(body)='object' and json_extract(body,'$.decisionId')=id end,0)=0""").fetchall()
-        damaged, repaired = [], []
-        for identifier, at, body in found:
-            item, key = readable(body), photo_key(identifier, home)
+        found = db.execute(f"""select rowid,id,at,{AS_FOUND} from mes.decisions where coalesce(case when json_valid(body)
+                               then json_type(body)='object' and json_extract(body,'$.decisionId')=id end,0)=0
+                               or not is_text(cast(body as blob))""").fetchall()
+        damaged, repaired, keys = [], [], []
+        for row, identifier, at, body in found:
+            item = readable(body)
+            if identifier is not None and identifier.startswith(NO_TEXT):   # the key is no UTF-8: the record knows it, or nobody
+                known = item and item.get("decisionId")
+                identifier = known if isinstance(known, str) and known else (
+                    "unreadable-" + hashlib.sha256(identifier.encode()).hexdigest()[:16])
+                keys.append((identifier, row))
+            key = photo_key(identifier, home)
             if item is not None and item.get("decisionId") == identifier:
                 repaired.append((json.dumps(_finite(item), ensure_ascii=False), identifier))   # a number no JSON has
             elif item is None or key is not None:
-                damaged.append((identifier, at, body, key))
+                damaged.append((identifier, None if str(at).startswith(NO_TEXT) else at, body, key))
         if not damaged and not repaired:
             return 0
         db.execute("begin immediate")
+        db.executemany("update or ignore mes.decisions set id=? where rowid=?", keys)
         schema(db)
         operation_trends.schema(db)
         # (Where another row is replaced the ledger's indexes are made again, which no unreadable row survives.)
@@ -235,7 +277,8 @@ def set_aside(directory, file, home, project_id):
             item = placeholder(db, identifier, at, fact, key, project_id)
             if key is None:
                 item = line_record(db, identifier, item, fact)
-            db.execute("update mes.decisions set body=? where id=?", (json.dumps(item, ensure_ascii=False), identifier))
+            db.execute("update mes.decisions set at=?,body=? where id=?",
+                       (at or item["time"], json.dumps(item, ensure_ascii=False), identifier))
             operation_trends.record(db, item)
             if key is None and not _line_word(db, identifier)[0] and not harmless(fact):
                 _unlink(db, identifier, None, None, item["name"], "line")
@@ -490,7 +533,7 @@ def catch_up(db, root, *, in_step, next_seq):
                                        (run + "-", run + ".")):
         key = KEY.fullmatch(identifier)
         if key and key[1] == run:
-            ledger[int(key[2])] = json.loads(body)
+            ledger[int(key[2])] = readable(body)
     index = {pid: dict(decision=decision, seq=seq, sorting=bool(sorting)) for pid, decision, seq, sorting in db.execute(
         "select pid,decision,seq,sorting from mes.photo_decisions where run=? and pid>0", (run,))}
     lost = lost_rows(db, run)

@@ -3,11 +3,12 @@ import { useApi, type Project } from '../../api';
 import type { OperationsStatus } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
+import { formatDateTime } from '../../domain/format';
 import { rateText } from '../access/criteriaDraft';
 import { overview as M } from '../../messages.operation';
 
 /**
- * 업데이트가 끈 자동 합격 설정, 되돌린 목표 미검률, 올린 최소 불량 장수의 알림.
+ * 업데이트가 끈 자동 합격 설정, 되돌린 목표 미검률, 올린 최소 불량 장수의 알림과, 내용이 손상되어 보내지 못한 통보.
  * 담당자나 관리자가 읽었다고 기록할 때까지 운영 모델이 바뀌어도 남는다.
  */
 export function UpgradeNotices({
@@ -28,7 +29,8 @@ export function UpgradeNotices({
   const withdrawal = status?.exceptionWithdrawal;
   const target = status?.missTargetReset;
   const minimum = status?.minimumReset;
-  if (!withdrawal && !target && !minimum) return null;
+  const unread = status?.unreadNotices;
+  if (!withdrawal && !target && !minimum && !unread) return null;
   return (
     <>
       {withdrawal && (
@@ -69,6 +71,31 @@ export function UpgradeNotices({
             .filter(Boolean)
             .join(' ')}
         />
+      )}
+      {unread && (
+        <div className="warn" role="group" aria-label={M.unreadNotices.title}>
+          <b>{M.unreadNotices.title}</b>
+          <p>{M.unreadNotices.body(unread.count)}</p>
+          <ul aria-label={M.unreadNotices.listLabel}>
+            {unread.items.map((n) => (
+              <li key={`${n.channel}-${n.deliveryId}`}>
+                {M.unreadNotices.item(
+                  n.channel,
+                  n.deliveryId,
+                  n.decisionId
+                    ? M.unreadNotices.decision(n.decisionId)
+                    : n.type
+                      ? M.deliveryFailures.types[n.type]
+                      : M.unreadNotices.unknown,
+                  formatDateTime(n.foundAt) ?? '',
+                )}
+              </li>
+            ))}
+          </ul>
+          {unread.count > unread.items.length && (
+            <p className="small">{M.unreadNotices.more(unread.count - unread.items.length)}</p>
+          )}
+        </div>
       )}
       <div className="row">
         {canAcknowledge ? (

@@ -472,7 +472,13 @@ def test_a_record_nobody_can_interpret_is_held_and_stops_nothing_else(policy):
     region = {inspection_region.KEY: dict(inspection_region.empty(1), exclude=[KEEP])}
     assert inspection_region.outlived_record(record, region) == UNREADABLE
     assert calibration._same_region(record, {}, inspection_region.digest_of(region[inspection_region.KEY]), True) is False
-    assert report_cover.scored_region_label("damaged") == "확인 불가"
+
+
+@pytest.mark.parametrize("stamp, said", [
+    (None, "사진 전체"), ({}, "사진 전체"), (dict(revision=2), "판 2"), (dict(digest="x"), "영역 적용"),
+    *((damaged, "확인 불가") for damaged in ("damaged", "", [1], [], 0, False))])
+def test_only_a_photo_that_kept_no_region_reads_as_the_whole_photo(stamp, said):
+    assert report_cover.scored_region_label(stamp) == said
 
 
 def test_a_saved_policy_always_says_that_it_was_read(operating):

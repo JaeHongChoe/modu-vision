@@ -134,6 +134,19 @@ def _same_region(item, assignment, digest, edited):
     return recorded == digest if receipt or recorded else not edited
 
 
+def _region_unreadable(item):
+    """Is what the record keeps of its inspection rule, region or field unit damaged? A record that keeps nothing of it is
+    not: that is an older one, which ``_same_region`` answers."""
+    from . import field_evidence, inspection_region
+    # ``assigned`` answers for a damaged assignment as for none: here the two are told apart.
+    if item.get("fieldAssignment") not in (None, {}) and not field_evidence.assigned(item):
+        return True
+    policy = item.get("policy")
+    if policy is not None and not isinstance(policy, dict):
+        return True
+    return inspection_region.KEY in (policy or {}) and not isinstance(inspection_region.recorded_digest(item), str)
+
+
 def _confirmation_time(event):
     """Only zoned timestamps can order confirmations from different inspections."""
     stamp = event.get("at")
@@ -151,7 +164,11 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     """Line photos of ``model_id`` a person confirmed, newest decision per photo.
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
-    was trained or evaluated on (``fieldAssignment.excluded``)."""
+    was trained or evaluated on (``fieldAssignment.excluded``).
+
+    A photo whose newest decision stands on a record of an unreadable region is a conflict and not merely left out: it
+    may be the defect the pass cut-off has to be raised for. A later decision on a sound record of the photo settles it."""
+    from . import field_evidence
     from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
@@ -164,14 +181,15 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             order by at,id""", (model_id,)):
         item = json.loads(body)
-        assignment = item.get("fieldAssignment") or {}
+        assignment = field_evidence.assigned(item)
         prediction, score = item.get("prediction"), item.get("score")
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:
             continue
         key = item.get("photoHash") or item["decisionId"]
-        if not _same_region(item, assignment, digest, inspection_region.ever_set(state)):
+        unreadable = _region_unreadable(item)
+        if not unreadable and not _same_region(item, assignment, digest, inspection_region.ever_set(state)):
             excluded.add(key)
             continue
         history = item["overrideHistory"]
@@ -182,8 +200,9 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             if not pending and samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
                 samples.setdefault(key, [item["decisionId"]])
             continue
-        row = dict(truth=item["humanVerdict"], normal=prediction in normal, score=float(score),
-                   modelVerdict=item.get("modelVerdict"), time=item.get("time"))
+        row = None if unreadable else dict(
+            truth=item["humanVerdict"], normal=prediction in normal, score=float(score),
+            modelVerdict=item.get("modelVerdict"), time=item.get("time"))
         identity = (item["decisionId"], event.get("revision", len(history)), event.get("at"), prediction)
         candidates.setdefault(key, []).append((_confirmation_time(event), row, identity, pending))
 
@@ -195,11 +214,17 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         possible = [(row, ident, pending) for at, row, ident, pending in entries if at is None or at == latest]
         # Select the latest first. A pending revision must not revive a superseded label.
         # Do not expose a blind prediction, even in a tied conflict sample.
+        unreadable = [ident[0] for row, ident, _ in possible if row is None]
         if any(pending for _, _, pending in possible):
             if unverified is not None:
                 unverified.add(key)
-            if len(possible) > 1:
+            if len(possible) > 1 or unreadable:
                 conflicts.add(key)
+            continue
+        if unreadable:
+            conflicts.add(key)
+            if samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
+                samples.setdefault(key, unreadable[:1])
             continue
         # Retain just one pair that demonstrates a tie, even for a frequently repeated photo.
         distinct = {}
@@ -363,7 +388,9 @@ def safety_view(row, n, k):
 
 def refresh_safety(db, item):
     """Re-evaluate reject safety after a decision on a sampled reject; suspend once and raise an alert."""
-    assignment = item.get("fieldAssignment") or {}
+    from . import field_evidence
+
+    assignment = field_evidence.assigned(item)
     model_id = item.get("modelId")
     if not model_id or not assignment.get("rejected") or not (assignment.get("sampled") or assignment.get("stream") == "audit"):
         return None
@@ -817,7 +844,9 @@ def apply_calibration(project_id: str, model_id: str, request: Request, body: Ca
         with photo_pages.connection(project) as db:
             state, shown = _proposal_for_write(db, project, model_id, request, body)
             if shown.get("passReason") == "conflicting_confirmations":
-                raise ApiV2Error(409, "calibration_changed", "같은 사진에 서로 다른 판정이 남아 있습니다. 마지막 확정을 확인하십시오.")
+                raise ApiV2Error(409, "calibration_changed",
+                                 "마지막 판정이나 검사 영역 기록을 확인할 수 없는 사진이 있습니다. "
+                                 "기준 맞춤 화면에서 해당 사진을 확인하십시오.")
             if not shown.get("ready") or not shown.get("proposed"):
                 raise ApiV2Error(409, "calibration_not_ready", "확인한 현장 사진이 부족해 기준을 맞출 수 없습니다.")
             if shown["proposed"] != body.expected.model_dump():

@@ -21,7 +21,6 @@ turning it on would reach, for the dialog that applies it.
 from __future__ import annotations
 
 import json
-import logging
 import sqlite3
 from contextlib import closing
 
@@ -115,7 +114,7 @@ def follow(project, actor=None):
 
 
 def _follow(project, actor):
-    from . import inspection
+    from . import inspection, unstarted
 
     state = store.metadata(project)[0]
     intent = state.get(FOLLOW)
@@ -125,6 +124,7 @@ def _follow(project, actor):
     moved = unread = 0
     if (store.v2_dir(project) / decision_records.FILE).is_file():
         for root in _runs(project, state):
+            what = f"The copies of the inspection {root.name} could not be queued after the second check was changed"
             try:
                 with _read(root) as db:
                     spec = _spec(db)
@@ -144,10 +144,11 @@ def _follow(project, actor):
                     decision_records.begin_run_write(db, root)
                     for pid in candidates:
                         moved += bool(live_copies.take_back(project, db, root, pid, reason, actor, state=state))
-            except (sqlite3.Error, OSError, *decision_records.ODD):
+                unstarted.works(store.v2_dir(project), what)
+            except (sqlite3.Error, OSError, *decision_records.ODD) as exc:
                 # The intent stays on record for this inspection: the retry and the next start carry it out.
                 unread += 1
-                logging.getLogger(__name__).exception("Copies could not be queued after the second check was changed")
+                unstarted.say(store.v2_dir(project), what, exc)
         moved += live_copies.compare(project)   # the copies of deleted inspections follow their records too
     if not unread:
         _done(project, intent)
@@ -171,8 +172,8 @@ def resume(project):
     the project lock) from a background retry, so it is not read."""
     if not (store.v2_dir(project) / "catalog.sqlite").is_file():
         return
-    try:
+    from . import unstarted
+
+    with unstarted.logged(store.v2_dir(project), "The stored follow-up of the second check is left for the retry"):
         if store.metadata(project)[0].get(FOLLOW):
             follow(project)
-    except Exception:
-        logging.getLogger(__name__).exception("The stored follow-up of the second check is left for the retry")

@@ -577,9 +577,9 @@ def region_label(region):
 
 def scored_region_label(stamp):
     """The region one photo was judged under. A photo judged on its whole keeps no stamp."""
-    if not stamp:
+    if stamp is None or stamp == {}:
         return "사진 전체"
-    if not isinstance(stamp, dict):
+    if not isinstance(stamp, dict):  # also an empty text or list: damaged, and not "nothing kept"
         return "확인 불가"
     return f"판 {stamp['revision']}" if stamp.get("revision") is not None else "영역 적용"
 
