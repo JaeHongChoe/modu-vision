@@ -360,6 +360,7 @@ def test_the_good_label_in_place_of_a_defect_needs_a_reason_like_a_deleted_mark(
         photo, second = [dict(p) for p in _two_photos(client, base, pid)]
     else:
         base, photo = setup(app, client, task)
+        as_user(client, "admin")
         project, second = project_of(app.state.core, base.rsplit("/", 1)[-1]), None
         client.patch(f"{base}/photos/{photo['id']}",
                      json={"label": defect, "revision": photo["revision"]}).raise_for_status()
