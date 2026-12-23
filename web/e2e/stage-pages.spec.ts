@@ -1,0 +1,178 @@
+import { expect, test, type Page } from '@playwright/test';
+import { confirmKey } from './confirm';
+
+// 한 장씩 확인과 두 사람 확인의 합격은 사진을 어떻게 보았는지 묻는다 (src/domain/passReasons.ts). 가짜 어댑터의 사진은
+// 320×240이라 맞춤이 100%보다 크다: 여는 안내는 없고, 확대하면 일부만 본 것이 된다. 원본 조각을 받지 못한 때와
+// 서버의 기록은 e2e-http/stage-pages.spec.ts가 큰 사진으로 본다.
+
+const PART = '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.';
+
+async function openReview(page: Page) {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: '사진 선택', exact: true }).click(),
+  ]);
+  await chooser.setFiles(
+    Array.from({ length: 24 }, (_, i) => ({
+      name: `SP_${String(i + 1).padStart(3, '0')}.png`,
+      mimeType: 'image/png',
+      buffer: Buffer.from('x'.repeat(200)),
+    })),
+  );
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('button', { name: '확인 시작' }).click({ timeout: 30_000 });
+  await expect(page.getByLabel('한 장씩 확인')).toBeVisible();
+}
+
+/** 모델이 양품으로 본 재검 사진(다른 사유로는 묻지 않는 사진)까지 넘긴다 */
+async function toModelGood(page: Page) {
+  const review = page.getByLabel('한 장씩 확인');
+  const opinion = review.locator('.review-opinion dd').first();
+  for (let i = 0; i < 40; i++) {
+    await page.locator('.review[data-confirm-photo]').waitFor();
+    if ((await opinion.count()) > 0 && (await opinion.innerText()).startsWith('양품')) return;
+    await page.keyboard.press(']');
+  }
+  throw new Error('모델이 양품으로 본 재검 사진을 찾지 못했습니다');
+}
+
+const number = (page: Page) => page.locator('.review h2 .mono');
+const armed = (page: Page) => page.locator('.review .decide-armed');
+const enlarge = async (page: Page) => {
+  for (let i = 0; i < 3; i++) await page.keyboard.press('+');
+};
+
+for (const size of [
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+])
+  test.describe(`사진을 본 만큼 묻는다 ${size.width}×${size.height}`, () => {
+    test.use({ viewport: size });
+
+    test('확대한 채 일부만 본 합격은 한 번 더 묻고, 맞춤에서는 묻지 않는다', async ({ page }) => {
+      await openReview(page);
+      await expect(page.locator('.sight-note, .sight-mark')).toHaveCount(0);
+      await toModelGood(page);
+      const first = await number(page).innerText();
+      await enlarge(page);
+      await confirmKey(page, 'p');
+      await expect(armed(page)).toHaveText(
+        `${PART} 그래도 양품이 확실할 때만 ‘합격으로 확정’(P)을 한 번 더 누르십시오.`,
+      );
+      await expect(number(page)).toHaveText(first);
+      await confirmKey(page, 'p');
+      await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
+
+      await toModelGood(page);
+      const second = await number(page).innerText();
+      await confirmKey(page, 'p');
+      await expect(page.locator('.review-last')).toContainText(`${second} · 합격으로 확정`);
+    });
+
+    test('사진을 움직이면 처음부터 다시 묻고, 모든 부분을 보면 한 번에 기록한다', async ({ page }) => {
+      await openReview(page);
+      await toModelGood(page);
+      const first = await number(page).innerText();
+      await enlarge(page);
+      await confirmKey(page, 'p');
+      await expect(armed(page)).toBeVisible();
+      await page.keyboard.press('n');
+      await expect(armed(page)).toHaveCount(0);
+      // 움직인 직후의 누름도 처음 누른 것이다
+      await confirmKey(page, 'p');
+      await expect(armed(page)).toBeVisible();
+      await page.keyboard.press('n');
+      await page.keyboard.press('p');
+      await page.waitForTimeout(500);
+      await expect(number(page)).toHaveText(first);
+
+      const stage = page.locator('.review .zs');
+      for (let i = 0; i < 40; i++) {
+        await page.waitForTimeout(700);
+        if ((await stage.getAttribute('data-part-never-seen')) === 'false') break;
+        await page.keyboard.press('n');
+      }
+      await expect(stage).toHaveAttribute('data-part-never-seen', 'false');
+      await expect(armed(page)).toHaveCount(0);
+      await confirmKey(page, 'p');
+      await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
+    });
+
+    test('불합격은 확대한 채로도, 합격을 기다리는 동안에도 한 번에 기록한다', async ({ page }) => {
+      await openReview(page);
+      for (const ask of [false, true]) {
+        await toModelGood(page);
+        const no = await number(page).innerText();
+        await enlarge(page);
+        if (ask) {
+          await confirmKey(page, 'p');
+          await expect(armed(page)).toBeVisible();
+        }
+        await confirmKey(page, 'f');
+        await expect(page.locator('.review-last')).toContainText(`${no} · 불합격으로 확정`);
+      }
+    });
+  });
+
+test('모델과 다른 합격을 일부만 보고 누르면 두 사유를 한 안내로 말하고 두 번에 기록한다', async ({
+  page,
+}) => {
+  await openReview(page);
+  const opinion = page.locator('.review .review-opinion dd').first();
+  for (let i = 0; i < 40; i++) {
+    await page.locator('.review[data-confirm-photo]').waitFor();
+    if ((await opinion.innerText()).startsWith('불량')) break;
+    await page.keyboard.press(']');
+  }
+  const no = await number(page).innerText();
+  await enlarge(page);
+  await confirmKey(page, 'p');
+  await expect(armed(page)).toHaveCount(1);
+  await expect(armed(page)).toContainText(PART);
+  await expect(armed(page)).toContainText('모델 판단과 다르게 합격으로 확정합니다.');
+  expect((await armed(page).innerText()).match(/한 번 더 누르십시오/g)).toHaveLength(1);
+  await confirmKey(page, 'p');
+  await expect(page.locator('.review-last')).toContainText(`${no} · 합격으로 확정`);
+});
+
+test('두 사람 확인의 합격도 일부만 보았으면 그 사유를 말하고 두 번에 기록한다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 15_000 });
+  const reject = page.getByRole('button', { name: '불합격으로 확정' });
+  for (let i = 0; i < 30 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
+  await confirmKey(page, 'f');
+  await expect(page.locator('.review-last')).toContainText('불합격으로 확정');
+  await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();
+  await page
+    .locator('.queue-row', { hasText: '두 사람 확인' })
+    .first()
+    .getByRole('button', { name: /맡고 확인 시작/ })
+    .click();
+  await expect(page.getByRole('heading', { name: '두 사람 확인', level: 1 })).toBeVisible();
+  await page.locator('.review[data-confirm-photo]').waitFor();
+  await enlarge(page);
+  await page.keyboard.press('p');
+  await expect(armed(page)).toHaveCount(1);
+  await expect(armed(page)).toContainText(PART);
+  await page.waitForTimeout(500);
+  await page.keyboard.press('p');
+  await expect(page.getByText('두 사람 확인을 마쳤습니다', { exact: false })).toBeVisible();
+});
+
+test('프로젝트 설정에서 찾아야 하는 가장 작은 불량 크기를 정한다', async ({ page }) => {
+  await page.goto('/p/recent-screw/settings?fake=fast');
+  const card = page.locator('#smallest-defect');
+  await expect(card).toContainText('이름표에서 잰 크기가 없습니다.');
+  await expect(card).toContainText('필요한 배율은 브라우저 배율 100%를 기준으로 계산합니다.');
+  const field = card.getByLabel('크기(원본 사진의 픽셀)');
+  await field.fill('0.5');
+  await card.getByRole('button', { name: '저장' }).click();
+  await expect(card.getByRole('alert')).toHaveText('1에서 10,000 사이의 정수를 입력하십시오.');
+  await field.fill('4');
+  await card.getByRole('button', { name: '저장' }).click();
+  await expect(card.getByRole('status')).toHaveText('저장했습니다.');
+  await expect(field).toHaveValue('4');
+});

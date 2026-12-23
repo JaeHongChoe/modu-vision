@@ -1,0 +1,196 @@
+"""How large the smallest defect of a project is, in pixels of the original photo. The review page derives from it the
+zoom at which that defect can be recognised.
+
+Two sources, and the smaller one counts (``pixels``):
+
+``labelled``  Measured on the confirmed photos of a detection or segmentation project. A drawn box counts with its short
+              side, and the smallest of all boxes counts. A mask counts with the short side of the box around its
+              largest connected region, because its edge may leave crumbs of a pixel; the smallest photo counts. Each
+              photo is measured in its own pixels, nothing is scaled between photos of different resolutions. Other
+              projects label whole photos: no size is known there.
+``stated``    What a manager says must be found, in the settings of the project.
+
+The measured sizes are kept in a small file of the project (``smallest-defect.sqlite``), one row for each photo and
+revision of its label, so a mask is opened once. That file can be deleted at any time.
+"""
+import base64
+from contextlib import closing
+import io
+import json
+import sqlite3
+import threading
+import time
+
+import cv2
+from fastapi import APIRouter, Request
+import numpy as np
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.assistant.catalogue import policy
+from backend.assistant.route_policy import EXCLUSIONS
+from . import access, photo_pages, routes, store
+from .errors import ApiV2Error
+
+router = APIRouter()   # joined by ``inspection``, whose prefix names the project
+# The access policy of these routes is registered here, as for the inspection region.
+access.ROUTES.update(smallest_defect="read", state_smallest_defect="manage")
+EXCLUSIONS.update(
+    smallest_defect="작업자가 보는 검토 화면이 필요한 배율을 정할 때만 읽습니다.",
+    state_smallest_defect="찾아야 하는 가장 작은 불량의 크기는 담당자가 프로젝트 설정에서 직접 정합니다.",
+)
+
+KEY = "smallestDefectPixels"
+FILE = "smallest-defect.sqlite"
+# Opening masks stops after this many seconds. The answer says so (``complete``) and the next one goes on from there.
+BUDGET = 1.5
+# An answer that took t seconds to make is good for this many times t, although the project changed meanwhile: every
+# decision and claim counts the project's revision up, and only very few of them touch a label.
+KEEP = 20
+_answers = {}
+_guard = threading.Lock()
+
+
+class LabelledDefect(BaseModel):
+    pixels: float
+    photoId: str
+    photoName: str
+
+
+class SmallestDefect(BaseModel):
+    """``pixels``: the smaller one of the two sizes; null: neither is known."""
+    pixels: float | None
+    labelled: LabelledDefect | None
+    stated: int | None
+    complete: bool = Field(description="False while masks are still being measured: a smaller one may follow.")
+    canEdit: bool
+
+
+class StatedDefect(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pixels: int | None = Field(ge=1, le=10_000, description="Pixels of the original photo. Null takes the size back.")
+
+
+def box_side(box):
+    turned = box.get("rotated") or {}
+    sides = [turned.get("width"), turned.get("height")] if turned else [box["w"], box["h"]]
+    return float(min(sides))
+
+
+def mask_side(png):
+    """The short side of the box around the largest connected region, or None for an empty mask."""
+    with Image.open(io.BytesIO(base64.b64decode(png))) as image:
+        found = (np.asarray(image) > 0).astype(np.uint8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(found, connectivity=8)
+    if count < 2:
+        return None
+    largest = max(stats[1:], key=lambda row: row[cv2.CC_STAT_AREA])
+    return float(min(largest[cv2.CC_STAT_WIDTH], largest[cv2.CC_STAT_HEIGHT]))
+
+
+def smallest_box(db):
+    best = None
+    for pid, name, boxes in db.execute(
+            """select id, json_extract(body,'$.name'), json_extract(body,'$.boxes') from photos
+               where json_extract(body,'$.reviewed') and json_array_length(body,'$.boxes')>0 order by added, id"""):
+        side = min(map(box_side, json.loads(boxes)))
+        if best is None or side < best[0]:
+            best = side, pid, name
+    return best, True
+
+
+def smallest_mask(db, project):
+    """``db``: the catalogue. Measured masks are read from the project's own file, new ones opened within ``BUDGET``."""
+    rows = db.execute("""select id, json_extract(body,'$.name'), coalesce(json_extract(body,'$.revision'),0) from photos
+                         where json_extract(body,'$.reviewed')
+                           and exists(select 1 from json_each(body,'$.defectPixels')) order by added, id""").fetchall()
+    until = time.monotonic() + BUDGET
+    best, complete = None, True
+    with closing(_sizes(project)) as sizes, sizes:
+        known = {(pid, revision): side for pid, revision, side in sizes.execute("select photo,revision,side from sizes")}
+        for pid, name, revision in rows:
+            if (pid, revision) not in known:
+                if time.monotonic() > until:
+                    complete = False
+                    continue
+                (png,) = db.execute("select json_extract(body,'$.maskPng') from photos where id=?", (pid,)).fetchone()
+                known[pid, revision] = side = mask_side(png) if png else None
+                sizes.execute("insert or replace into sizes values(?,?,?)", (pid, revision, side))
+            side = known[pid, revision]
+            if side is not None and (best is None or side < best[0]):
+                best = side, pid, name
+    return best, complete
+
+
+def _sizes(project):
+    path = store.v2_dir(project) / FILE
+    # ``side`` null: an empty mask.
+    schema = "create table if not exists sizes(photo text primary key, revision integer, side real) without rowid"
+    for attempt in range(2):
+        db = sqlite3.connect(path, timeout=5)
+        try:
+            db.execute("pragma synchronous=off")   # nothing here is lost for good: a mask is measured again
+            db.execute(schema)
+            return db
+        except sqlite3.DatabaseError as error:
+            db.close()
+            if attempt or isinstance(error, sqlite3.OperationalError):
+                raise
+            path.unlink(missing_ok=True)   # damaged
+
+
+def labelled(project):
+    """((side, photo, name) or None, whether every confirmed photo was measured)."""
+    if project["task"] not in ("detection", "segmentation"):
+        return None, True
+    key = str(store.v2_dir(project))
+    with photo_pages.connection(project) as db:
+        revision = db.execute(f"select json_extract(body,'$.{photo_pages.REVISION}') from meta").fetchone()[0]
+        with _guard:
+            kept = _answers.get(key)
+        if kept and (kept["revision"] == revision or time.monotonic() < kept["until"]):
+            return kept["answer"], True
+        start = time.monotonic()
+        answer, complete = smallest_box(db) if project["task"] == "detection" else smallest_mask(db, project)
+        now = time.monotonic()
+    if complete:
+        with _guard:
+            _answers[key] = dict(revision=revision, answer=answer, until=now + KEEP * (now - start))
+            while len(_answers) > 256:
+                _answers.pop(next(iter(_answers)))
+    return answer, complete
+
+
+def may_edit(state, request):
+    """Who may change the settings of the review (``review_queue.review_settings``)."""
+    return access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")
+
+
+def view(project, state, request):
+    found, complete = labelled(project)
+    stated = state.get(KEY)
+    return SmallestDefect(
+        pixels=min((size for size in (found and found[0], stated) if size is not None), default=None),
+        labelled=found and LabelledDefect(pixels=found[0], photoId=found[1], photoName=found[2]),
+        stated=stated, complete=complete, canEdit=may_edit(state, request))
+
+
+@router.get("/smallest-defect", openapi_extra=policy("read"))
+def smallest_defect(project_id: str, request: Request) -> SmallestDefect:
+    project = routes._project(request)
+    return view(project, store.metadata(project)[0], request)
+
+
+@router.put("/smallest-defect", openapi_extra=policy("write", StatedDefect))
+def state_smallest_defect(project_id: str, request: Request, body: StatedDefect) -> SmallestDefect:
+    project = routes._project(request)
+    with store.transaction(project) as state:
+        if not may_edit(state, request):
+            raise ApiV2Error(403, "forbidden", "프로젝트 담당자만 찾아야 하는 가장 작은 불량의 크기를 정할 수 있습니다.")
+        if body.pixels != state.get(KEY):
+            access.audit(state, request, "smallest_defect_pixels", previous=state.get(KEY), current=body.pixels)
+        if body.pixels is None:
+            state.pop(KEY, None)
+        else:
+            state[KEY] = body.pixels
+    return view(project, store.metadata(project)[0], request)

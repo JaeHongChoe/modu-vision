@@ -181,6 +181,28 @@ main:has(.inspection .review-grid) {
   }
 }
 
+/* 낮은 화면에서도 사진 크기와 검색 조건은 그대로 두고 선택 막대 위에 두 줄을 확보한다. */
+@media (min-width: 1280px) and (max-height: 820px) {
+  main:has(> .data-screen.has-board) {
+    padding-top: var(--s-3);
+  }
+  main > .data-screen.has-board {
+    gap: var(--s-2);
+  }
+  .has-board > div:first-child .lead {
+    margin-top: var(--s-1);
+  }
+  .data-screen.has-board .drop.compact {
+    padding-block: var(--s-1);
+  }
+  .has-board .bin {
+    padding-block: var(--s-2);
+  }
+  .has-board .bin-head {
+    margin-bottom: var(--s-2);
+  }
+}
+
 /* 편집기와 한 장씩 확인: 위 여백과 블록 간격을 줄여 사진을 위로 올린다 */
 main:has(> .data-screen .det),
 main:has(.inspection .review-grid) {
@@ -315,7 +337,8 @@ main:has(.inspection .review-grid) {
   background: var(--surface);
   color: var(--text-2);
 }
-@media (min-width: 1061px) {
+/* 낮은 창(눕힌 휴대전화, 크게 확대한 화면)에서도 사진과 확정 단추를 함께 볼 수 있게 옆에 둔다. */
+@media (min-width: 1061px), (min-width: 600px) and (max-height: 480px) {
   .review .review-grid {
     grid-template-columns: minmax(0, 1fr) 340px;
     height: var(--fit-h, auto);
@@ -338,7 +361,8 @@ main:has(.inspection .review-grid) {
      종류가 많은 분류 단추·마감 사유 칸·이미 확정한 기록은 읽을 자리를 가리지 않는다. */
   .review .review-decide:has(.decide-btn.pass:enabled) {
     position: sticky;
-    top: 0;
+    /* 카드 안쪽 여백까지 올려 스크롤 여백 안에 고정한다. 아래 설정의 초점을 가리지 않는다. */
+    top: calc(-1 * var(--s-5));
     z-index: 1;
     margin-block: calc(-1 * var(--s-2));
     padding-block: var(--s-2);

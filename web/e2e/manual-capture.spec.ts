@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { confirmKey } from './confirm';
 
 /**
  * 사용 설명서(docs/manual)의 화면 그림을 가짜 어댑터의 합성 값으로 다시 찍는다.
@@ -266,7 +267,7 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
 test('판정 기준과 점수 분포', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   const card = page.getByTestId('threshold-preview');
-  await card.getByRole('button', { name: /놓친 불량 0 경계/ }).click();
+  await card.getByRole('button', { name: /검증 경계/ }).click();
   await expect(card.getByTestId('tp-value')).toHaveText('0.67 (67%)');
   // 포인터 설명이 그림에 남지 않게 치우고, 붙어 있는 머리글이 카드를 덮지 않게 숨긴 뒤 쪽 전체에서 카드만 자른다
   await page.mouse.move(0, 0);
@@ -394,7 +395,7 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
   for (let i = 0; i < 30 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
   for (let i = 0; i < 3; i++) {
     await expect(reject).toBeEnabled();
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(page.locator('.review-last')).toContainText('기록했습니다');
   }
   await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();

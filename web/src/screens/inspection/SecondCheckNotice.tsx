@@ -4,12 +4,12 @@ import { useApi, type InspectionRow, type InspectionRun } from '../../api';
 import { Button } from '../../components/Button';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import { rowVerdict, secondCheckText } from '../../domain/inspection';
+import { decisionStatus, rowVerdict, secondCheckText } from '../../domain/inspection';
 import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { limited } from '../../messages.access';
 import { runPages } from '../../messages.inspect';
-import { usePersonName } from '../TeamSession';
+import { useAccount, usePersonName } from '../TeamSession';
 
 interface Props {
   projectId: string;
@@ -19,6 +19,7 @@ interface Props {
 /** 동의만 바뀌면 판정 번호는 그대로다. 한 장씩 확인의 순서를 바꾸지 않고 이 사진만 대조한다. */
 export function CurrentSecondCheck({ projectId, run, row }: Props & { row: InspectionRow }) {
   const api = useApi();
+  const me = usePersonName()(useAccount()?.username);
   const q = useQuery({
     queryKey: [
       'inspectionOpinion',
@@ -48,7 +49,11 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
         current.decisionSourceRun
       )
         return null;
-      return { outcome: current.secondCheck };
+      return {
+        outcome: current.secondCheck,
+        basis: current.secondOpinionBasis,
+        own: current.secondOpinionOwn === true,
+      };
     },
   });
   if (q.isPending) return RF.checkingSecond;
@@ -62,13 +67,27 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
       </>
     );
   if (!q.data) return RF.secondChanged;
-  const check = q.data.outcome;
+  return <SecondCheckState {...q.data} me={me} />;
+}
+
+/** 두 사람 확인의 지금 상태. own은 읽는 사람이 두 번째 의견을 낸 본인일 때만 참이며, 이름도 그때만 적는다. */
+export function SecondCheckState({
+  outcome: check,
+  basis,
+  own,
+  me,
+}: {
+  outcome: InspectionRow['secondCheck'];
+  basis: InspectionRow['secondOpinionBasis'];
+  own: boolean;
+  me: string;
+}) {
   if (!check) return RF.savedNote;
   return (
     <>
-      <strong>{secondCheckText(check)}</strong>
+      <strong>{secondCheckText(check, basis)}</strong>
       {check === 'pending' && <> · {RF.savedTeam}</>}
-      {check === 'agreed' && <> · {RF.agreedTeam}</>}
+      {check === 'agreed' && <> · {own ? RF.agreedOwn(me) : RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
     </>
   );
@@ -170,13 +189,24 @@ function PendingPhotos({ projectId, run }: Props) {
             </thead>
             <tbody>
               {rows.map((row) => {
-                const verdict = rowVerdict(row, run.mode === 'sorting');
+                // 이 열은 첫 확인자의 판정이다. 사진의 판정은 재검이므로 배지로는 재검을 보여 준다.
+                const sorting = run.mode === 'sorting';
+                const verdict = rowVerdict(row, sorting);
                 return (
                   <tr key={row.id}>
                     <td className="mono">{M.rowNo(row.id)}</td>
                     <th scope="row">{row.name}</th>
                     <td>
-                      <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>
+                      {row.decision == null ? (
+                        RF.answerFirst
+                      ) : (
+                        <>
+                          <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>
+                          {verdict.waiting && (
+                            <span className="small"> {decisionStatus(row, null, sorting)}</span>
+                          )}
+                        </>
+                      )}
                     </td>
                     <td>{person(row.reviewer)}</td>
                   </tr>

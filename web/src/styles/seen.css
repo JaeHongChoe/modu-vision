@@ -1,0 +1,24 @@
+/* 검토를 열 때의 안내와 도구 막대의 표시 (screens/inspection/ReviewSight.tsx) */
+.sight-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  width: 100%;
+  padding: var(--s-1) var(--s-3);
+  border-left: 3px solid var(--review);
+  background: var(--review-bg);
+  color: var(--text);
+}
+.sight-note p {
+  flex: 1 1 24em;
+  margin: 0;
+}
+.zs-toolbar .btn.sight-mark {
+  color: var(--review);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.smallest-defect .input {
+  width: 8em;
+}
