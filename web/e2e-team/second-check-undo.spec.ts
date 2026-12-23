@@ -248,10 +248,12 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         .click();
       await expect(agree).toBeEnabled();
       // 어느 사진이 먼저 열리든 앞선 불합격이 있는 사진까지 간다.
-      if ((await two.page.getByText(BEFORE).count()) === 0) {
+      const file = two.page.locator('.review-side .name');
+      if ((await file.innerText()) !== 'part-3100.png') {
         await agreed();
-        await expect(two.page.getByText(BEFORE)).toBeVisible();
+        await expect(file).toHaveText('part-3100.png');
       }
+      await expect(two.page.getByText(BEFORE)).toBeVisible();
       expect(await agreed()).toBe(true);
       await expect(line).toContainText('No. 1 · 동의로 기록했습니다');
       const done = await stored(first.run);
