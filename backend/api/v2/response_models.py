@@ -12,6 +12,8 @@ from .model_kind import ModelKind
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
+from .duplicate_labels import DuplicateConflicts
+from .training_cost import LargePhotoEstimate
 from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
@@ -234,6 +236,7 @@ class MaskPhotoResponse(BaseModel):
     maskUrl: str
     labelMeUrl: str
     maskClasses: list[str]
+    defectPixels: dict[str, int] | None = None
     width: int
     height: int
     revision: int
@@ -345,7 +348,16 @@ class TrainingDeviceState(BaseModel):
     action: str | None = None
 
 
+class DesignationBlocker(BaseModel):
+    """A model trained this way cannot be designated for operation. Starting the training needs the person's confirmation."""
+    code: Literal["pretrained_required"]
+    message: str
+    howToRegister: str
+
+
 class TrainingPreflightResponse(BaseModel):
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
@@ -361,6 +373,9 @@ class TrainingLabelChecks(BaseModel):
 
 
 class TrainingEstimateResponse(Extensible):
+    conflictingDuplicates: DuplicateConflicts | None = None
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
@@ -477,8 +492,20 @@ class ExplanationPhoto(BaseModel):
     name: str
     split: Literal["val", "test"]
     originalUrl: str
-    heatmapUrl: str
+    explanationUrl: str
     heatmapLabel: str
+
+
+class ExplanationResponse(BaseModel):
+    """Where a classification model looked for its call on one photo. Display only: never a verdict or a score."""
+    available: bool
+    mapUrl: str | None = None
+    method: Literal["class_activation", "patch_similarity", "reciprocam"] | None = None
+    label: str
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
+                        "time_limit", "busy", "failed"] | None = None
+    reason: str | None = None
+    milliseconds: int | None = None
 
 
 class WaitingForFieldReview(BaseModel):
@@ -707,12 +734,16 @@ class ModelMetric(Extensible):
     correct: int | None = None
     failed: int | None = None
     wrong: int | None = None
+    misclassifiedDefects: int | None = None
+    """Defects classified as good before the pass criterion, including those sent to review."""
     missed: int | None = None
     """Defective photos the model would pass (verdict at the threshold before the automatic-pass hold)."""
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found."""
     falseRejects: int | None = None
     review: int | None = None
+    notRecomputed: int | None = None
+    """Held-out rows that could not be matched to the recorded scores. The figures are the stored record."""
 
 
 class ComparedBox(BaseModel):
@@ -740,7 +771,9 @@ class ComparedPhotoResult(BaseModel):
     patchThreshold: float | None = None
     """Photo score at or above which this patch model rejects the photo."""
     missed: bool | None = None
-    """Whether this call contributes to the model's missed defects, even if sent to review."""
+    """Whether the saved criterion passes a defect before the automatic-pass hold."""
+    misclassifiedDefect: bool | None = None
+    """Classification comparison only. A defect predicted as good, including a low-confidence review."""
     prediction: str | None = None
     boxes: list[ComparedBox] | None = None
     regions: int | None = None
@@ -773,6 +806,9 @@ class ModelResponse(BaseModel):
     splitCounts: dict[str, int] | None
     searchId: str | None
     validationOnly: bool
+    # Recorded misses that had left the project when this model was trained. Its first result does not contain them;
+    # comparisons and re-evaluations do. None: not counted at that time.
+    recordedMissesLeftOut: int | None = None
     metrics: dict[str, ModelMetric | None]
     speed: str | None
     createdAt: float
@@ -817,6 +853,8 @@ class MissedEvaluationPage(BaseModel):
 
 class ComparedModel(ModelMetric):
     modelId: str
+    defects: int | None = None
+    """Defect photos according to this classifier's frozen labels, which may differ across models."""
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None
@@ -863,6 +901,51 @@ def json_response(model, status=200):
 
 
 
+class LabelChangePerson(BaseModel):
+    # Who asked for a confirmed change, otherwise who last saved the photo's label.
+    changedBy: str | None
+    # None: nobody else confirmed the change.
+    confirmedBy: str | None
+    count: int
+
+
+class LabelChanges(BaseModel):
+    """Labels that differ between this evaluation and the one before it, over the photos both used."""
+    since: Literal["training", "evaluation"]
+    sinceEvaluationId: str | None = None
+    compared: int
+    # Of these, photos the previous evaluation did not use: compared with the training record instead.
+    returned: int = 0
+    changed: int
+    # None: this inspection has no good label, so there is no direction to count.
+    toGood: int | None
+    toDefect: int | None
+    # Only the name of the label was changed for the whole project.
+    renamed: int
+    people: list[LabelChangePerson]
+    # Requests on these photos still waiting for another person: evaluated with the original label.
+    openRequests: int
+
+
+class RecordedMissPhoto(BaseModel):
+    id: str
+    name: str
+    # Why the record was used instead of the photo's label: it left the project, has no finished label, or says good
+    # or marks another place without the agreement of two people. None: only the picture itself could not be read.
+    reason: Literal["removed", "unlabelled", "good", "moved"] | None = None
+    unreadable: bool = False
+
+
+class RecordedMisses(BaseModel):
+    """Photos counted as defects because an evaluation recorded that a model would have passed them."""
+    total: int
+    # The picture is gone, or nobody can read what was recorded of it: counted as a miss, not left out.
+    unreadable: int
+    photos: list[RecordedMissPhoto]
+    # Models with a stored result that cannot be interpreted: their misses may be more. Absent on older records.
+    unreadModels: int | None = None
+
+
 class ManifestEvaluation(BaseModel):
     id: str
     modelId: str
@@ -880,3 +963,6 @@ class ManifestEvaluation(BaseModel):
     partial: bool
     rankingAllowed: bool
     metrics: ComparedModel | None
+    # Absent on records made before the comparison was stored: not recorded, not zero.
+    labelChanges: LabelChanges | None = None
+    recordedMisses: RecordedMisses | None = None

@@ -69,6 +69,7 @@ import { EditorStrip } from './EditorStrip';
 import { KeyHelp, boxKeyRows } from './KeyHelp';
 import { BoxExitGuard } from './BoxExitGuard';
 import { useHoldEditor } from './useOrganize';
+import { useClaimedPhoto } from '../access/ExpertSlot';
 import { clockText, useBoxEdits, type SaveStatus } from './useBoxEdits';
 import { FOOTBAR_RESERVE, useFitHeight } from './useFitHeight';
 import { useStageSize } from './useStageSize';
@@ -223,6 +224,11 @@ export function DetectionEditor({
   const stageLocked = unavailable || separateDrafts;
   const editingProposal = Boolean(review.editBox);
   useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
+  useClaimedPhoto(photo?.id, {
+    shown: image.ready,
+    unsaved: edits.pending || editingProposal,
+    revision: (photo && annotations[photo.id]?.revision) ?? 0,
+  });
   const locked = stageLocked || editingProposal;
   useEffect(() => {
     if (!editingProposal) return;
@@ -251,6 +257,10 @@ export function DetectionEditor({
     selectedBoxId: selectedBox?.id ?? null,
     upcoming: () => list.slice(listIndex + 1).filter((p) => !p.inputIssue && !reviewed(p.id)),
     hasLabels: boxes.length > 0,
+    savedLabels: (id: string, revision: number) => {
+      const saved = annotations[id];
+      return saved?.revision === revision ? saved.boxes.length : ('unknown' as const);
+    },
     reviewed: photo ? reviewed(photo.id) : false,
     settle: async () => {
       if (!photo || !(await edits.flush(photo.id))) return null;

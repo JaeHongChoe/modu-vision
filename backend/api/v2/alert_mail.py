@@ -14,7 +14,6 @@ from email.utils import format_datetime, make_msgid
 import json
 import logging
 from pathlib import Path
-import sqlite3
 import threading
 import time
 import unicodedata
@@ -31,8 +30,7 @@ from .display_names import local_timestamp
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
-MAIL_ALERTS = {"input_stopped", "backup_failed", "backup_overdue", "low_disk_space", "designation_removed",
-               "drift_alert", "reject_suspended"}
+MAIL_ALERTS = alert_retries.ALERT_KINDS
 ATTEMPT_HISTORY = 20
 LEASE_SECONDS = mail_transport.DELIVERY_SECONDS + 30
 
@@ -64,6 +62,15 @@ def enqueue(db, body):
                (json.dumps(body, ensure_ascii=False),))
 
 
+def changed(db, active):
+    """Would ``queue`` write anything? Asked every few seconds of every project, so before the write lock is taken."""
+    prior = {(kind, identifier): last for kind, identifier, last in
+             db.execute("select kind,id,last_photo from mes.mail_active")}
+    if not db.execute("select 1 from mes.mail_route").fetchone():
+        return bool(prior)
+    return prior != {key: last for key, (last, _) in active.items()}
+
+
 def queue(db, active, names=None):
     """Mail each newly active condition once; forget conditions that ended (they may alert again)."""
     if not db.execute("select 1 from mes.mail_route").fetchone():
@@ -81,26 +88,34 @@ def queue(db, active, names=None):
         enqueue(db, dict(body, inputName=names[key]) if names.get(key) else body)
 
 
+# As for the receiver (``decision_records._EXPIRED``, ``_ROUNDS``).
+_EXPIRED = """from mes.mail_outbox o join mes.mail_first_failure a using(id)
+              where a.at<=:window and o.id not in (select id from mes.mail_manual_round)"""
+_ROUNDS = """from mes.mail_failed f join mes.mail_first_failure a using(id) left join mes.mail_round_start r using(id)
+             where (coalesce(r.at,a.at)<=:round or coalesce(r.at,a.at)>:ahead) and a.at>:window"""
+
+
+def _anything_due(db, now):
+    """Can ``readmit`` or the sender have something to do? Asked every second of every project, without the write lock."""
+    return bool(db.execute(f"""select exists(select 1 from mes.mail_route) and (
+        exists(select 1 from mes.mail_outbox where due<=:now or due>:late)
+        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _ledger()._times(now)).fetchone()[0])
+
+
 def readmit(db, now):
     """Return failed alerts to the outbox once an hour while the retry window is open."""
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute("""select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts
-                            from mes.mail_outbox o join mes.mail_first_failure a using(id)
-                            where a.at<=? and o.id not in (select id from mes.mail_manual_round)""",
-                         (now - ledger.ALERT_RETRY_WINDOW,)).fetchall()
+    expired = db.execute(f"select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts {_EXPIRED}",
+                         ledger._times(now)).fetchall()
     for oid, kind, body, first, attempts in expired:
         last = db.execute("select at from mes.mail_attempts where outbox_id=? order by id desc limit 1",
                           (oid,)).fetchone()
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.mail_failed values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.mail_outbox where id=?", (oid,))
-    rows = db.execute("""select f.id,f.body from mes.mail_failed f
-                         join mes.mail_first_failure a using(id)
-                         left join mes.mail_round_start r using(id)
-                         where (coalesce(r.at,a.at)<=? or coalesce(r.at,a.at)>?) and a.at>?""",
-                      (now - ledger.ALERT_ROUND_INTERVAL, now + 60, now - ledger.ALERT_RETRY_WINDOW)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS}", ledger._times(now)).fetchall()
     db.executemany("insert or replace into mes.mail_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.mail_outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.mail_failed where id=?", ((oid,) for oid, _ in rows))
@@ -110,22 +125,32 @@ def readmit(db, now):
 
 TITLES = {
     "input_stopped": "검사 입력 중지",
+    "frozen_camera": "카메라 멈춤 의심",
     "backup_failed": "예약 백업 실패",
     "backup_overdue": "백업 기한 초과",
     "low_disk_space": "저장 공간 부족",
     "designation_removed": "운영 모델 지정 해제",
     "drift_alert": "현장 판정 변화 감지",
+    "drift_watch": "사진 변화 감지",
     "reject_suspended": "자동 불합격 중지",
+    "pass_copy_missing": "거둔 합격의 사본 없음",
+    "line_pass_withdrawn": "라인 합격의 근거 판정 변경",
+    "passes_changed": "여러 기록의 합격 변경",
     "test": "시험 메일",
 }
 ACTIONS = {
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
+    "frozen_camera": "운영 → 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
     "backup_failed": "서버의 백업 로그를 확인하고 백업을 다시 실행하십시오.",
     "backup_overdue": "예약 백업이 동작하는지 서버 관리자에게 확인을 요청하십시오.",
     "low_disk_space": "관리 → 저장 공간에서 사용량을 확인하고 공간을 확보하십시오.",
     "designation_removed": "운영 → 모델에서 운영 모델을 다시 지정하기 전까지 자동 판정이 멈춥니다.",
     "drift_alert": "운영 → 변화 감지에서 해당 날짜의 근거 사진을 확인하십시오.",
+    "drift_watch": "운영 → 현황의 변화 감지에서 무엇이 바뀌었는지 확인하고 카메라와 조명을 점검하십시오.",
     "reject_suspended": "운영 → 모델 → 첫날 기준 맞춤에서 확인한 사진으로 기준을 다시 맞추십시오. 그때까지 불합격 판정은 모두 재검으로 갑니다.",
+    "pass_copy_missing": "합격 폴더에서 사본을 가져간 다음 공정을 확인하고 해당 부품을 찾아 다시 판정하십시오. 운영 → 현황에 사진 목록이 있습니다.",
+    "line_pass_withdrawn": "라인이 이미 합격으로 받은 부품입니다. 해당 부품을 찾아 확인하고, 재검 목록에서 이 사진을 다시 판정하십시오. 운영 → 현황에 목록이 있습니다.",
+    "passes_changed": "운영 → 현황에서 전체 목록을 받아, 이미 합격으로 내보낸 부품이 재검으로 바뀌었는지 확인하십시오.",
 }
 DRIFT_METRICS = {
     "reviewRate": "재검률",
@@ -182,22 +207,42 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     lines += [f"프로젝트: {name}", f"알림: {title}"]
     if body.get("time"):
         lines.append(f"발생 시각: {_when(body['time'])}")
-    if kind == "input_stopped":
+    if kind in ("input_stopped", "frozen_camera"):
         source = "라인 API 키" if body.get("inputType") == "line" else "실시간 검사 폴더"
         label = _plain(body.get("inputName") or body.get("inputId") or "", 120)
         lines.append(f"입력: {source} {label}".rstrip())
-        lines.append(f"마지막 사진: {_when(body.get('lastPhotoAt'))}")
+        if kind == "input_stopped":
+            lines.append(f"마지막 사진: {_when(body.get('lastPhotoAt'))}")
         if body.get("expectedIntervalSeconds"):
             lines.append(f"예상 사진 간격: {int(body['expectedIntervalSeconds'])}초")
     if kind == "drift_alert":
         metric = body.get("metric")
-        lines.append(f"날짜: {_plain(body.get('day', ''), 20)}")
+        zone = f" (서버 시간대 {_plain(body['timeZone'], 64)})" if body.get("timeZone") else ""
+        lines.append(f"날짜: {_plain(body.get('day', ''), 20)}{zone}")
         lines.append(f"항목: {DRIFT_METRICS.get(metric, _plain(metric or '', 40))}")
         lines.append(f"값: {_percent(body.get('value'))} (허용 범위 {_percent(body.get('threshold'))} 이하)")
         if body.get("modelId"):
             lines.append(f"운영 모델: {_plain(body['modelId'], 80)}")
+    if kind == "pass_copy_missing":
+        lines.append(f"사진: {_plain(body.get('name') or '', 200)}")
+        lines.append(f"판정별 복사 폴더: {_plain(body.get('folder') or '', 120)}")
+    if kind == "line_pass_withdrawn" and body.get("count"):
+        lines.append(f"기록 수: {int(body['count']):,}건")
+    elif kind == "line_pass_withdrawn":
+        lines.append(f"사진: {_plain(body.get('name') or '', 200)}")
+        if body.get("partId"):
+            lines.append(f"부품 번호: {_plain(body['partId'], 128)}")
     if body.get("message"):
         lines.append(f"내용: {_plain(body['message'], 400)}")
+    if kind == "passes_changed":
+        if body.get("lines"):
+            lines.append(f"이 가운데 라인 기록: {int(body['lines']):,}건")
+        items, count = body.get("items") or [], int(body.get("ended") or 0) + int(body.get("standing") or 0)
+        lines += ["", f"목록 (최근 {len(items)}건 / 전체 {count:,}건)"]
+        lines += [" · ".join(filter(None, (
+            _plain(item.get("name") or item.get("decisionId") or "", 120),
+            f"부품 {_plain(item['partId'], 60)}" if item.get("partId") else "",
+            f"지금 {item.get('verdict')}"))) for item in items]
     if kind == "test":
         lines.append("내용: 이 프로젝트의 운영 알림이 이 주소로 전달되는지 확인하는 메일입니다.")
     if kind in ACTIONS:
@@ -206,8 +251,11 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
         page = ("operate/drift" if kind == "drift_alert" else "operate/model/calibration" if kind == "reject_suspended"
                 else "operate")
         lines.append(f"화면: {origin}/p/{project_id}/{page}")
-    lines += ["", "같은 상태가 이어지는 동안에는 다시 보내지 않습니다. 상태가 바뀌면 다시 알립니다."
-              if kind != "test" else "운영 알림은 문제가 생겼을 때만 보냅니다.",
+    lines += ["", "운영 알림은 문제가 생겼을 때만 보냅니다." if kind == "test"
+              else "사본이 없는 사진마다 한 번 알립니다." if kind == "pass_copy_missing"
+              else "근거 판정이 바뀐 라인 합격마다 한 번 알립니다." if kind == "line_pass_withdrawn"
+              else "한 번의 변경을 한 통으로 알립니다. 기록마다 따로 보내지 않습니다." if kind == "passes_changed"
+              else "같은 상태가 이어지는 동안에는 다시 보내지 않습니다. 상태가 바뀌면 다시 알립니다.",
               f"전송 번호: {delivery_id}", "", "이 메일은 자동으로 발송되었습니다. 회신하지 마십시오."]
     config = mail_transport.settings()
     message = EmailMessage()
@@ -228,6 +276,8 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
 def deliver(directory, origin=None):
     from backend.engine.runtime_process_control import runtime_state_lock
 
+    if not (directory / _ledger().FILE).is_file():
+        return   # nothing was ever queued
     # The kernel releases this lock if the process exits during a bounded send.
     with ExitStack() as stack:
         try:
@@ -240,8 +290,10 @@ def deliver(directory, origin=None):
 def _deliver_one(directory, origin):
     ledger = _ledger()
     with ledger.connection(directory) as db:
-        db.execute("begin immediate")
         now = time.time()
+        if not _anything_due(db, now):
+            return
+        db.execute("begin immediate")
         readmit(db, now)
         row = db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
                             from mes.mail_outbox o, mes.mail_route r
@@ -320,10 +372,12 @@ def dispatch(app):
                     if file.is_symlink() or file.parent.parent.is_symlink():
                         continue
                     deliver(file.parent, origin)
-                except (OSError, sqlite3.Error, ValueError, KeyError):
+                except Exception:  # one damaged project never ends every project's mail
                     logging.exception("Alert mail ledger unavailable")
 
-    threading.Thread(target=loop, name="AlertMail", daemon=True).start()
+    thread = threading.Thread(target=loop, name="AlertMail", daemon=True)
+    thread.start()
+    _ledger().background(app, thread)
 
 
 # --- routes --------------------------------------------------------------------------------------
@@ -397,7 +451,7 @@ def _directory(request):
 
 @router.get("/alert-mail", response_model_exclude_unset=True, openapi_extra=policy("read"))
 def alert_mail_state(project_id: str, request: Request, response: Response) -> AlertMailState:
-    with _ledger().connection(_directory(request)) as db:
+    with _ledger().reading(_directory(request)) as db:
         db.execute("begin")
         route = db.execute("select recipients,actor,updated_at from mes.mail_route").fetchone()
         pending, _, revision = _ledger().queue_state(db, mail=True)

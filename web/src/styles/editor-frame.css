@@ -355,7 +355,7 @@ main:has(> .data-screen .det) {
   .data-screen .det-main > .navrow:not(.det-add) {
     grid-area: nav;
     justify-self: end;
-    /* 제 칸보다 넓어지지 않는다: 자리가 모자라면 저장 상태 문장이 말줄임으로 줄고, 왼쪽 단추를 덮지 않는다 */
+    /* 저장 안내를 제 칸 안에서 줄바꿈해 왼쪽 단추를 덮지 않는다. */
     max-width: 100%;
     margin-top: 0;
     align-items: center;
@@ -433,6 +433,17 @@ main:has(> .data-screen .det) {
     }
   }
   @container det (max-width: 1100px) {
+    /* 도우미가 열린 작은 화면에서도 단축키와 저장 방법을 함께 읽을 수 있게 한다. */
+    .det[data-side='closed'] .det-main > .navrow:not(.det-add) > .btn {
+      padding-inline: var(--s-2);
+      gap: var(--s-1);
+    }
+    .det[data-side='closed'] .det-main > .navrow:not(.det-add) > .btn kbd {
+      margin-left: 0;
+    }
+    .det[data-side='closed'] .det-main > .navrow > .save-line {
+      margin-right: 0;
+    }
     .det[data-side='open'][data-strip='open'] .det-main {
       grid-template-rows: auto auto minmax(0, 1fr);
       grid-template-areas:
@@ -611,23 +622,27 @@ main:has(> .reading-data .reading-editor) {
   max-width: 72ch;
 }
 
-/* 편집 칸을 접으면 저장 상태가 사진 위 이동 줄 앞에 온다. 한 줄로 줄이고 넘치면 말줄임(전체 문장은 읽기 프로그램이 읽는다). */
+/* 편집 칸을 접으면 사진 이동 단추 높이 안에 저장 안내를 두 줄까지 보인다. */
 .det-main > .navrow > .save-line {
   min-height: 0;
-  max-width: 22em;
+  max-width: 24em;
   min-width: 0;
   flex: 0 1 auto;
   margin-right: var(--s-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   display: block;
   align-self: center;
+}
+.det-main > .navrow > .save-line:not(.error) {
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.4;
 }
 .det-main > .navrow > .save-line.error {
   display: flex;
   flex-wrap: nowrap;
-  overflow: visible;
+  white-space: nowrap;
 }
 .det-main > .navrow > .save-line.error > span {
   min-width: 0;
