@@ -185,6 +185,7 @@ At this merge:
 | `test_notice_follow_2026_12_23.py` | the numbers of the joined branch are unchanged; the record `line-pass` that the project of the line path starts with is taken out before they are counted (`without_the_line_record`) | set-up |
 | `test_notice_follow_2026_12_23.py::test_the_setting_reaches_the_models_pass_of_a_line` | new: switching the second check on closes the gate a one-person catch had opened, so the model's pass of a line is told as 재검, and as 합격 again when it is switched off | the condition `line` asks the evidence of now |
 | `test_line_answers_2026_12_22.py`, `sender.infer` | takes a file name, `part.png` when none is given | set-up |
+| `test_crosscheck_line_server_2026_12_22.py::test_webhook_retry_after_reject` | the record gets its inspection's file, as the joined branch did in its own copy of the test | set-up: `inspection_there`, a pass is only sent while its inspection can be read |
 
 ## 10. Marks
 
