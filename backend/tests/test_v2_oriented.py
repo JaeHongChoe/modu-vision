@@ -112,6 +112,7 @@ def test_a_rotated_model_is_designated_only_with_its_recorded_and_approved_weigh
     from backend.api.v2 import designation, field_evidence, localization_gate, routes, store
     from backend.engine import rfdetr_fit
     from backend.tests.test_crosscheck_verdict import project_of
+    from backend.tests.test_operating_model import stand_in_weights
 
     app, api = server
     pid = create(api, "회전 모델 지정", "detection")
@@ -127,9 +128,8 @@ def test_a_rotated_model_is_designated_only_with_its_recorded_and_approved_weigh
     record = rfdetr_fit.record(dict(classes=["part"], advanced=dict(model="rfdetr_nano_obb")), 300)
     if not known:   # a model of a version whose worker did not record the file
         del record["initialWeightsSha256"]
-    folder = Path(project["models_dir"]) / "rotated"
-    folder.mkdir(parents=True)
-    (folder / "model_meta.json").write_text(json.dumps(record), encoding="utf-8")
+    stand_in_weights(project, "rotated")   # a designation names the files it accepts
+    (Path(project["models_dir"]) / "rotated" / "model_meta.json").write_text(json.dumps(record), encoding="utf-8")
     with store.transaction(project) as state:
         store.add_job(state, "rotated", "training", last_state="done",
                       frozenResults=dict(modelId="rotated", task="detection"))
