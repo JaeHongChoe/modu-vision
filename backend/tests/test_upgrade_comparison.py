@@ -228,6 +228,9 @@ def test_a_damaged_record_is_named_and_the_other_photos_are_compared(judged, cap
     if body:
         body = body.replace("MODEL", model) if isinstance(body, str) else body.replace(b"MODEL", model.encode())
     with ledger(data) as db:
+        # The damage of a disk comes after the write. An index over the JSON would refuse it here.
+        for name, in db.execute("select name from sqlite_master where type='index' and sql like '%json_%'").fetchall():
+            db.execute(f'drop index "{name}"')
         db.execute("insert into decisions(id,at,body) values('damaged-1','9999',cast(? as text))", (body,))
     (chosen,), blocks = comparison.select(data)
     assert not blocks and {photo["name"] for photo in chosen["photos"]} == {"a.png", "ng.png"}
