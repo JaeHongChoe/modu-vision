@@ -242,7 +242,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         await choice.click();
         // 모델의 의견과 다르면 한 번 더 누르게 한다.
         const armed = review.locator('.decide-armed');
-        await expect(armed.or(review.locator('.decide-saved')).first()).toBeVisible();
+        await Promise.race([recorded, armed.waitFor()]);
         if (await armed.isVisible()) await choice.click();
         expect((await recorded).status()).toBe(200);
         return (await send(page, path + '/photos')).value.items[0];
@@ -255,11 +255,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         'agreed',
       ]);
       const disputed = await answer(runs[1]!, '불합격으로 확정');
-      expect([disputed.verdict, disputed.needsReview, disputed.disputedOpinion]).toEqual([
-        'REVIEW',
-        true,
-        'NG',
-      ]);
+      expect([disputed.needsReview, disputed.disputedOpinion]).toEqual([true, 'NG']);
+      const now = await send(page, runs[1]! + '/photos?current=true&verdict=REVIEW');
+      expect(now.value.total).toBe(1);
       await expect(second.getByText('다른 의견으로 기록했습니다')).toBeVisible();
       // 화면은 한 가지만 말한다: 확정했다는 말도 되돌리기도 없다.
       await expect(second.getByText('확정해 서버에 기록했습니다')).toHaveCount(0);
