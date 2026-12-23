@@ -515,6 +515,7 @@ def to_move(project, identifiers, *, into_pass_folder):
         if root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
             continue
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            record_recovery.as_text(db, directory)
             db.execute("attach database ? as mes", ((directory / decision_records.FILE).resolve().as_uri() + "?mode=ro",))
             for pid in pids & copied_photos(db, run):
                 files.update((_key(copy), copy) for copy in _copies(db, root, pid))

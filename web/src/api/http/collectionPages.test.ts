@@ -102,10 +102,11 @@ it.each([
   },
 );
 
-const notice = (projectId: string | null, since = '2026-12-23T08:00:00Z') => ({
+const notice = (projectId: string | null, noticeKey = `알림 ${projectId}`) => ({
+  noticeKey,
   projectId,
   name: projectId && `${projectId} 검사`,
-  since,
+  since: '2026-12-23T08:00:00Z',
   reason: 'project_settings_unreadable',
   message: '관리자가 백업에서 프로젝트 설정을 복원해야 합니다.',
   inspections: [],
@@ -139,12 +140,13 @@ it('오늘 요약은 뒤쪽에만 있는 멈춘 프로젝트의 알림도 준다
   ).toEqual([notice('멈춤')]);
 });
 
-it('여러 쪽에 온 같은 알림은 한 번만, 번호 없는 알림은 빠뜨리거나 합치지 않고 준다', async () => {
-  const [a, b] = [notice(null), notice(null, '2026-12-23T09:00:00Z')];
+it('여러 쪽에 온 한 프로젝트의 알림은 이름을 알 수 없어도 한 번만, 다른 프로젝트의 알림은 내용이 같아도 따로 준다', async () => {
+  const [a, b] = [notice(null, 'a'), notice(null, 'b')];
+  const later = { ...a, since: '2026-12-23T09:00:00Z' };
   expect(
     await homeOf(
       { size: 100, stoppedProjects: [notice('가'), a] },
-      { size: 3, stoppedProjects: [notice('가'), a, a, b, notice('나')] },
+      { size: 3, stoppedProjects: [b, later, notice('가'), notice('나')] },
     ),
-  ).toEqual([notice('가'), a, a, b, notice('나')]);
+  ).toEqual([notice('가'), later, b, notice('나')]);
 });

@@ -173,11 +173,19 @@ class Stops:
             return UNMATCHED
         return self._asked(lambda: self._first(self._given(record)))
 
+    def odd(self, record):
+        """Is it this record alone that keeps ``reason`` from answering, and not the project around it?"""
+        try:
+            self._given(record, kept=False)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            return True
+        return False
+
     def rejected(self, record):
         """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
         return self._asked(lambda: _rejected(self, self._given(record))) in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
-    def _given(self, record):
+    def _given(self, record, *, kept=True):
         """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
         re-check before (``decision_records.show_verdict``) and does not get here."""
         from . import decision_records
@@ -188,7 +196,7 @@ class Stops:
             return Pass(LINE, by, record["modelId"], record=record)
         run, _, pid = record["decisionId"].rpartition("-")
         photo, judged, pixels = (record.get("runId") or run, int(pid)), record.get("passBasis"), record.get("pixels")
-        if judged is None and by != PERSON:
+        if kept and judged is None and by != PERSON:
             # Written before a record kept its basis: what its inspection kept when it judged the photo.
             judged, pixels = self._kept(*photo)
         return Pass(

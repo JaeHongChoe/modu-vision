@@ -297,6 +297,7 @@ test('오늘은 서버가 멈췄다고 답한 프로젝트와 누가 무엇을 �
   await page.route('**/api/v2/home*', async (route) => {
     const response = await route.fetch();
     const stopped = {
+      noticeKey: '0123456789abcdef',
       projectId: 'a1b2c3d4',
       name: '브래킷 검사',
       since: '2026-12-23T08:00:00Z',

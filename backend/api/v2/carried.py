@@ -1809,6 +1809,8 @@ def compare_again(root):
 
 def _compared(project):
     key = _key(project)
+    if key in _built and record_recovery.no_text(store.v2_dir(project)):
+        ask_again(key, "text")
     if key in _built and decision_records.exchanged(store.v2_dir(project)):
         decision_records.forget(store.v2_dir(project))
         ledger_exchanged(key)
@@ -1944,6 +1946,7 @@ def ensure(project, *, stop=None, announce=False):
             # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
             if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                 _unindexed.clear()   # the indexes over the ledger can be made now
+            record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
             # No pass is carried: what an earlier version carried becomes a re-check before anything is
             # counted again (``end_carried_passes``).
             state = _catalogue(project)

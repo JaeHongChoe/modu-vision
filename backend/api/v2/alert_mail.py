@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import format_datetime, make_msgid
 import json
+import logging
 from pathlib import Path
 import threading
 import time
@@ -23,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend import mail_transport
 from backend.assistant.catalogue import policy
-from . import alert_retries, mail_recipients, routes, store
+from . import alert_retries, mail_recipients, routes, store, unread_notices
 from .alert_retries import AlertKind as MailAlertType
 from .display_names import local_timestamp
 from .errors import ApiV2Error, not_found
@@ -106,9 +107,12 @@ def readmit(db, now):
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute(f"select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts {_EXPIRED}",
-                         ledger._times(now)).fetchall()
-    for oid, kind, body, first, attempts in expired:
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", ledger._times(now)).fetchall()
+    for oid, body, first, attempts in expired:
+        kind = (unread_notices.read(body) or {}).get("type")
+        if kind is None:
+            _put_aside(db, oid, attempts)
+            continue
         last = db.execute("select at from mes.mail_attempts where outbox_id=? order by id desc limit 1",
                           (oid,)).fetchone()
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
@@ -286,6 +290,15 @@ def deliver(directory, origin=None):
         _deliver_one(directory, origin)
 
 
+def _put_aside(db, oid, attempts):
+    """As for the receiver (``decision_records._put_aside``)."""
+    reason, kind = unread_notices.set_aside(db, "mail", oid)
+    logging.warning("The queued mail %s cannot be read and was taken out of the queue", oid)
+    db.execute("""insert into mes.mail_attempts(outbox_id,type,at,attempt,result,error) values(?,?,?,?,'failed',?)""",
+               (oid, kind, datetime.now(timezone.utc).isoformat(), attempts + 1, reason))
+    db.execute("delete from mes.mail_accepted where outbox_id=?", (oid,))
+
+
 def _deliver_one(directory, origin):
     ledger = _ledger()
     with ledger.connection(directory) as db:
@@ -294,16 +307,19 @@ def _deliver_one(directory, origin):
             return
         db.execute("begin immediate")
         readmit(db, now)
-        row = db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
-                            from mes.mail_outbox o, mes.mail_route r
-                            where o.due<=? or o.due>? order by o.id limit 1""",
-                         (now, now + ledger.DUE_HORIZON)).fetchone()
-        if not row:
+        while row := db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
+                                   from mes.mail_outbox o, mes.mail_route r
+                                   where o.due<=? or o.due>? order by o.id limit 1""",
+                                (now, now + ledger.DUE_HORIZON)).fetchone():
+            oid, body, attempts, recipients, updated_at = row
+            if (notice := unread_notices.read(body)) is not None:
+                break
+            _put_aside(db, oid, attempts)
+        else:
             return
-        oid, body, attempts, recipients, updated_at = row
-        delivery = mail_recipients.Delivery.read(db, oid, json.loads(recipients), updated_at)
+        addresses = mail_recipients.addresses(recipients)
+        delivery = mail_recipients.Delivery.read(db, oid, addresses or [], updated_at)
         db.execute("update mes.mail_outbox set due=? where id=?", (time.time() + LEASE_SECONDS, oid))
-    notice = json.loads(body)
     kind = notice.get("type")
     recipients = delivery.targets
     reply = None
@@ -312,6 +328,8 @@ def _deliver_one(directory, origin):
         # A test belongs only to the addresses the operator saw when sending it.
         if kind == "test" and notice.get("mailRevision", updated_at) != updated_at:
             raise mail_transport.MailError("route_changed")
+        if addresses is None:   # the alert is kept and tried again: somebody has to save the addresses once more
+            raise mail_transport.MailError("recipients_unreadable")
         if not delivery.addresses:
             raise mail_transport.MailError("not_configured")
         if recipients:
@@ -458,8 +476,10 @@ def alert_mail_state(project_id: str, request: Request, response: Response) -> A
         response.headers[_ledger().QUEUE_REVISION] = revision
         attempts = mail_recipients.history(db, route, ATTEMPT_HISTORY)
         failed = _failed(db)
-    return dict(server=MailServer(**mail_transport.summary()).model_dump(), enabled=bool(route),
-                recipients=json.loads(route[0]) if route else [], configuredBy=route[1] if route else None,
+    # Addresses that cannot be read reach nobody: the page offers to save them again.
+    recipients = mail_recipients.addresses(route[0]) or [] if route else []
+    return dict(server=MailServer(**mail_transport.summary()).model_dump(), enabled=bool(recipients),
+                recipients=recipients, configuredBy=route[1] if route else None,
                 updatedAt=route[2] if route else None, pendingCount=pending, failed=failed,
                 attempts=attempts)
 
@@ -478,7 +498,8 @@ def alert_mail_failures(project_id: str, request: Request) -> FailedMailList:
         db.execute("begin")
         failed = _failed(db)
         blocked = "relay" if relay_blocked(db) else None
-        if failed and not db.execute("select 1 from mes.mail_route").fetchone():
+        route = db.execute("select recipients from mes.mail_route").fetchone()
+        if failed and not (route and mail_recipients.addresses(route[0])):
             blocked = "recipients"
         return {"failed": failed, "retrying": alert_retries.pending(db, mail=True), "blocked": blocked}
 

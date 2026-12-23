@@ -11,6 +11,7 @@ from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, drift_watch, inspection, live_copies, pass_stops, store, unstarted
 from backend.tests.test_carried_decisions import run_id
@@ -22,7 +23,7 @@ from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evalu
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, infer
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_record_recovery_2026_12_23 import answer
-from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401  (fixture)
 from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
 from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
@@ -402,6 +403,74 @@ def test_a_project_that_did_not_start_takes_no_other_off_the_first_page(plant, m
         pages = pages_of_home(plant.client, limit)
         assert [item["projectId"] for page in pages for item in page["items"]] == listed, limit
         assert more[2] in {said["projectId"] for page in pages for said in page["stoppedProjects"]}, limit
+
+
+def test_a_stopped_project_is_one_notice_for_every_reader_on_every_page(plant, monkeypatch):
+    """More projects than a page holds, read as the screen reads them (``web/src/api/http/siteHttp.ts``, ``getHome``: a
+    notice counts once for its ``noticeKey``), by an administrator, a manager, two inspectors and a viewer."""
+    sent = [plant.client.post("/api/v2/projects", json=dict(name=f"More {n}", task="classification")) for n in range(104)]
+    newest = sent[-1].raise_for_status().json()["id"]
+    place, = (folder for folder in store.v2_dir(plant.odd.project).parent.parent.iterdir() if folder.name.endswith(newest))
+    first, second = SimpleNamespace(settings=place / "v2" / "catalog.sqlite"), plant.odd   # the page each is on
+    readers = {"admin": plant.client}
+    for name, role in (("boss", "manager"), ("one", "inspector"), ("two", "inspector"), ("guest", "viewer")):
+        user = plant.app.state.accounts.create_user(name, PASSWORD)
+        for project in (newest, plant.odd.project["id"]):
+            plant.client.put(f"/api/v2/projects/{project}/access/assignment",
+                             json=dict(userId=user["id"], role=role)).raise_for_status()
+        readers[name] = TestClient(plant.app, base_url=ORIGIN)
+        readers[name].headers.update(login(readers[name], name))
+    everyone = {part.project["id"] for part in (plant.odd, plant.other)} | {one.json()["id"] for one in sent}
+    mine = {newest: "More 103", plant.odd.project["id"]: "Odd"}
+
+    def read(client):
+        until(lambda: client.get("/api/v2/home", params=dict(limit=100, offset=100)).status_code == 200, 60)
+        pages = pages_of_home(client, 100)
+        assert len(pages) == 2
+        items = [item["projectId"] for page in pages for item in page["items"]]
+        assert len(items) == len(set(items))
+        return set(items), [{said["noticeKey"]: said for said in page["stoppedProjects"]} for page in pages]
+
+    def told(stopped, reason):
+        for name, client in readers.items():
+            items, pages = read(client)
+            assert items == everyone - set(stopped), name
+            notices = {**pages[0], **pages[1]}
+            assert len(notices) == len(stopped), (name, pages)
+            assert {said["reason"] for page in pages for said in page.values()} == ({reason} if stopped else set())
+            assert len({said["message"] for said in notices.values()}) == min(len(stopped), 1)
+            known = name == "admin" or reason == unstarted.START   # its settings, which say who works in it, can be read
+            assert {said["projectId"] for said in notices.values()} == (set(stopped) if known else {None} if stopped else set())
+            text = json.dumps(list(notices.values()), ensure_ascii=False)
+            assert known or not any(word in text for pair in mine.items() for word in pair), text
+
+    try:
+        told((), None)
+        kept = {id(part): files_of(part) for part in (first, second)}
+        plant.restarted(lambda: [no_json(part) for part in (first, second)])
+        told(tuple(mine), unstarted.SETTINGS)
+        put_back(first, kept[id(first)])
+        until(lambda: newest in read(plant.client)[0], 60)
+        told((plant.odd.project["id"],), unstarted.SETTINGS)
+        put_back(second, kept[id(second)])
+        until(lambda: plant.odd.project["id"] in read(plant.client)[0], 60)
+        told((), None)
+
+        real = carried.start_check
+        with monkeypatch.context() as broken:
+            def raises(project, **values):
+                if project["id"] == plant.odd.project["id"]:
+                    raise RuntimeError("something nobody thought of")
+                return real(project, **values)
+            broken.setattr(carried, "start_check", raises)
+            plant.restarted(lambda: None)
+            told((plant.odd.project["id"],), unstarted.START)
+        until(lambda: plant.odd.project["id"] in read(plant.client)[0], 60)
+        told((), None)
+    finally:
+        for name, client in readers.items():
+            if name != "admin":
+                client.close()
 
 
 def _damage(project, run, how):

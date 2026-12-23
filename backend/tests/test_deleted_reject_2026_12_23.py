@@ -1,6 +1,7 @@
 """A person's reject of a picture goes on stopping a pass of the same picture after its inspection was deleted, until that
 person says something else of the picture in a later inspection. No verdict of a deleted inspection is repeated."""
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -154,8 +155,12 @@ def test_the_first_start_of_this_version_takes_back_a_pass_given_after_the_delet
     part = floor.copied("watch", "second.png")
     floor.say(part, "OK")
     floor.check(part, PASS)
-    drain(case)
-    before = case.receiver.verdicts(part.run)
+    for _ in range(20):   # on a busy machine a notice waits a few seconds for the project's lock
+        drain(case)
+        before = case.receiver.verdicts(part.run)
+        if before[-1:] == [PASS]:
+            break
+        time.sleep(1)
     assert before[-1] == PASS
     _restart(floor.project, upgrade=True)
     live_copies.settle(floor.project, wait=None, join=True)

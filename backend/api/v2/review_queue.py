@@ -350,6 +350,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         except FileNotFoundError:
             return
         with closing(sqlite3.connect(":memory:", uri=True, timeout=15)) as db:
+            decision_records.record_recovery.as_text(db, ledger.parent)
             db.execute("ATTACH DATABASE ? AS mes", (ledger.as_uri() + "?mode=ro",))
             # The first writer may have opened the file but not yet committed its schema.
             if not db.execute("SELECT 1 FROM mes.sqlite_master LIMIT 1").fetchone():
@@ -773,6 +774,7 @@ def open_differences(project, state, deleted, listed):
     with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
         if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
             return found, answered
+        decision_records.record_recovery.as_text(db, ledger.parent)
         # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
         rows = db.execute("""select id,body from (select id,at,case when json_valid(body) then body end as body from decisions)
                              where json_array_length(body,'$.overrideHistory')>1
@@ -782,7 +784,8 @@ def open_differences(project, state, deleted, listed):
                                          or json_type(body,'$.carriedDecision')='object'))
                              order by at,id""")
         for identifier, body in rows:
-            record = json.loads(body)
+            if (record := decision_records.record_recovery.readable(body)) is None:
+                continue   # no UTF-8: the comparison puts it aside
             run, _, pid = identifier.rpartition("-")
             photo = record.get("source") != "api"
             if record.get("sorting") or photo and run in deleted:

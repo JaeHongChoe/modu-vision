@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import sqlite3
 import threading
 from contextlib import closing, contextmanager
@@ -41,10 +42,14 @@ _inspections = {}   # project store -> {inspection: when its file was found unre
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
 _failing = {}       # (project store, step of a loop) -> what it raised last (``logged``)
 _roles = {}         # project store -> the settings that say who has which role, as they were read last
+_marks = {}         # project store -> ``StoppedProject.noticeKey``
 
 
 class StoppedProject(BaseModel):
-    """``projectId`` and ``name`` are null for a reader of whom nobody can say now whether they work in the project."""
+    """``projectId`` and ``name`` are null for a reader of whom nobody can say now whether they work in the project.
+    ``noticeKey``: the same for one project on every page of the first page's answer, so that it is told once. It is
+    drawn at random when the project is first told of after a start of the service, and is made of nothing of it."""
+    noticeKey: str
     projectId: str | None
     name: str | None
     since: str | None
@@ -109,8 +114,9 @@ def notice(project, reason, actor):
         return None
     with _guard:
         runs = sorted(_inspections.get(key, {}).items(), key=lambda item: item[1]) if reason == INSPECTIONS else []
+        mark = _marks.setdefault(key, secrets.token_hex(8))
         since = (_starts[key]["at"] if reason == START and key in _starts else runs[0][1] if runs else _since.get(key))
-    return StoppedProject(projectId=project.get("id") if known else None, name=_name(project) if known else None,
+    return StoppedProject(noticeKey=mark, projectId=project.get("id") if known else None, name=_name(project) if known else None,
                           since=pass_stops.unread_since(project) or since, reason=reason,
                           message=MESSAGES[reason].format(count=len(runs)), inspections=[run for run, _ in runs])
 
@@ -160,7 +166,7 @@ def forget(app):
     """A start of the service begins: nothing of an earlier one in this process counts."""
     root = Path(app.state.project_dir).resolve()
     with _guard:
-        for known in (_starts, _since, _inspections, _roles):
+        for known in (_starts, _since, _inspections, _roles, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
         for key in [key for key in _failing if Path(key[0]).resolve().is_relative_to(root)]:
@@ -321,14 +327,19 @@ def inspections_again(app, project):
 
 def listed(request, seen):
     """The notices of the first page: every project that a list leaves out, and those of ``seen`` with an inspection that
-    cannot be read."""
+    cannot be read. A project whose start raised is on every page of the answer, also on one that ends before its place in
+    the list: its settings are read here, so that each page gives the same reason and knows the same readers."""
     actor = getattr(request.state, "team_actor", None)
     out = {_key(project): (project, SETTINGS) for project in getattr(request.state, "left_out", ())}
     root = str(Path(request.app.state.project_dir).resolve())
     with _guard:
-        for key, entry in _starts.items():
-            if str(Path(key).resolve().parent.parent) == root:
-                out.setdefault(key, (entry["project"], START))
+        held = {key: entry["project"] for key, entry in _starts.items() if str(Path(key).resolve().parent.parent) == root}
+    for key, project in held.items():
+        if key not in out:
+            try:
+                out[key] = (project, why(project) or START)
+            except UNREADABLE:   # its file is busy
+                out[key] = (project, START)
     for project in seen:
         if unreadable_inspections(project):
             out.setdefault(_key(project), (project, INSPECTIONS))
