@@ -358,10 +358,10 @@ def test_network_cut_and_reset_between_camera_and_collector(rig):
             line.part(hold=seconds + 1.5)  # armed during the fault, still armed when it heals
             healer.join()
             # While a new connection cannot show the time of a photo, a part is answered at once: ten of them can be
-            # over before it can. So the return is bounded in seconds, and every fault has to end in it.
+            # over before it can. So the return is bounded by the time ten parts may take, and every fault has to end in it.
             healed, served = time.monotonic(), []
             while len(served) < 10 or not all(served[-4:]):
-                assert time.monotonic() < healed + 20, f"no parts served again after {fault} {seconds}: {served}"
+                assert time.monotonic() < healed + 50, f"no parts served again after {fault} {seconds}: {served}"
                 served.append(line.part(hold=5)["jpeg"] is not None)
                 time.sleep(.1)
             print("rtsp back", rig["codec"], fault, seconds, len(served), round(time.monotonic() - healed, 1))
