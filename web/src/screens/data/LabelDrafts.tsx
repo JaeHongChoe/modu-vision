@@ -9,11 +9,11 @@ import type {
   SimilarRequest,
 } from '../../api/labelDrafts';
 import { Button } from '../../components/Button';
-import { Drawer } from '../../components/Dialogs';
+import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { classColor } from '../../domain/mask';
 import { inkOn } from '../../domain/boxColors';
 import { drafts as M } from '../../messages.assist';
-import { draftDecisions as D } from '../../messages.proposals';
+import { draftDecisions as D, draftReview as R } from '../../messages.proposals';
 import type { KeyRow } from '../../messages.editor';
 import '../../styles/drafts.css';
 
@@ -79,7 +79,7 @@ const isTyping = (t: EventTarget | null) =>
   (t.isContentEditable ||
     /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
     (t instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button'].includes(t.type)) ||
-    t.closest('[role="dialog"]') !== null);
+    t.closest('[role="dialog"], [role="alertdialog"]') !== null);
 
 /** 사진 한 장의 초안과 그 위의 동작: 채택·제외, 비슷한 곳 찾기, 박스를 영역으로, 확인한 사진으로 만든 초안 */
 export function useLabelDrafts(host: DraftHost) {
@@ -847,6 +847,9 @@ export function DraftBar({ state, host }: { state: DraftsState; host: DraftHost 
   );
 }
 
+/** 이보다 많은 사진의 초안을 한 번에 채택하면 먼저 묻는다 */
+const ASK_ABOVE_PHOTOS = 10;
+
 /** 초안 한꺼번에 확인: 초안이 있는 사진을 모아 고른 초안을 한 번에 채택하거나 제외한다. */
 function DraftReview({
   open,
@@ -870,9 +873,18 @@ function DraftReview({
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [asking, setAsking] = useState(false);
+  /** 이 목록을 연 동안 그림이 화면에 나온 사진 */
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const onSeen = useCallback(
+    (id: string) => setSeen((s) => (s.has(id) ? s : new Set(s).add(id))),
+    [],
+  );
   useEffect(() => {
     if (!open) {
       setPicked(null);
+      setAsking(false);
+      setSeen(new Set());
       setNote('');
     } else if (list.isSuccess && !list.isFetching) {
       setPicked(
@@ -883,7 +895,9 @@ function DraftReview({
   const photos = list.isSuccess ? list.data.photos : [];
   const all = photos.flatMap((p) => p.drafts);
   const chosen = all.filter((d) => picked?.has(d.id));
-  const chosenPhotos = photos.filter((p) => p.drafts.some((d) => picked?.has(d.id))).length;
+  const from = photos.filter((p) => p.drafts.some((d) => picked?.has(d.id)));
+  const chosenPhotos = from.length;
+  const unseen = from.filter((p) => !seen.has(p.photoId)).length;
   const run = async (accept: boolean) => {
     if (!api || busy) return;
     setBusy(true);
@@ -916,11 +930,13 @@ function DraftReview({
           all.filter((d) => ids.has(d.id)),
         );
       }
-      setNote(
-        M.reviewDone(accepted, rejected) +
-          (result.conflicts.length ? ' ' + M.reviewConflicts(result.conflicts.length) : ''),
-      );
-      host.notify(M.reviewDone(accepted, rejected));
+      const done = M.reviewDone(accepted, rejected);
+      const stored = result.photos.filter((p) => p.accepted).length;
+      const answer =
+        (accepted ? R.stored(done, stored) : rejected ? done : R.nothing) +
+        (result.conflicts.length ? ' ' + M.reviewConflicts(result.conflicts.length) : '');
+      setNote(answer);
+      host.notify(answer);
       setPicked(new Set());
       await onChanged(result.photos.map((p) => p.photoId));
     } catch (e) {
@@ -953,19 +969,28 @@ function DraftReview({
           >
             {M.reviewSelectNone}
           </Button>
-          <span className="draft-spacer" />
-          <Button size="sm" disabled={busy || !chosen.length} onClick={() => void run(false)}>
-            {M.reviewRejectSelected}
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy || !chosen.length || Boolean(host.blockedReason)}
-            onClick={() => void run(true)}
-          >
-            {M.reviewAcceptSelected}
-          </Button>
+          <div className="draft-review-decide">
+            <Button size="sm" disabled={busy || !chosen.length} onClick={() => void run(false)}>
+              {M.reviewRejectSelected}
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || !chosen.length || Boolean(host.blockedReason)}
+              onClick={() => (chosenPhotos > ASK_ABOVE_PHOTOS ? setAsking(true) : void run(true))}
+            >
+              {R.accept(M.reviewAcceptSelected, chosen.length, chosenPhotos)}
+            </Button>
+          </div>
         </div>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title={R.askTitle(chosen.length, chosenPhotos)}
+          body={R.askBody(unseen)}
+          keepLabel={R.back}
+          confirmLabel={R.confirm(chosen.length)}
+          onConfirm={() => void run(true)}
+        />
         {host.blockedReason && <p className="small warn-text">{host.blockedReason}</p>}
         <p className="small" role="status">
           {list.isPending ? M.reviewLoading : note}
@@ -993,6 +1018,7 @@ function DraftReview({
               saved={host.savedLabels(p.photoId, p.revision)}
               classes={host.classes}
               picked={picked}
+              onSeen={onSeen}
               onToggle={(id) =>
                 setPicked((s) => {
                   const n = new Set(s);
@@ -1026,6 +1052,7 @@ function ReviewCard({
   saved,
   classes,
   picked,
+  onSeen,
   onToggle,
   onTogglePhoto,
   onOpen,
@@ -1035,12 +1062,28 @@ function ReviewCard({
   saved: ReturnType<DraftHost['savedLabels']>;
   classes: string[];
   picked: Set<string> | null;
+  /** 그림을 받았고 그 절반 이상이 화면에 나왔다 */
+  onSeen: (photoId: string) => void;
   onToggle: (id: string) => void;
   onTogglePhoto: (on: boolean) => void;
   onOpen: () => void;
 }) {
   const on = view.drafts.filter((d) => picked?.has(d.id)).length;
   const src = photo ? (photo.preview ?? photo.url) : undefined;
+  const thumb = useRef<HTMLDivElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const { photoId } = view;
+  useEffect(() => {
+    if (!loaded || !thumb.current) return;
+    const watch = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.intersectionRatio >= 0.5)) onSeen(photoId);
+      },
+      { threshold: 0.5 },
+    );
+    watch.observe(thumb.current);
+    return () => watch.disconnect();
+  }, [loaded, photoId, onSeen]);
   return (
     <li className="draft-card">
       <label className="draft-card-head">
@@ -1063,8 +1106,20 @@ function ReviewCard({
               : M.reviewSavedBoxes(saved)}
         </span>
       )}
-      <div className="draft-thumb" style={{ aspectRatio: `${view.width} / ${view.height}` }}>
-        {src && <img src={src} alt={view.file} loading="lazy" draggable={false} />}
+      <div
+        className="draft-thumb"
+        ref={thumb}
+        style={{ aspectRatio: `${view.width} / ${view.height}` }}
+      >
+        {src && (
+          <img
+            src={src}
+            alt={view.file}
+            loading="lazy"
+            draggable={false}
+            onLoad={() => setLoaded(true)}
+          />
+        )}
         <svg
           viewBox={`0 0 ${view.width} ${view.height}`}
           preserveAspectRatio="none"

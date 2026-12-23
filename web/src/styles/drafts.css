@@ -204,6 +204,12 @@
   flex-wrap: wrap;
   gap: var(--s-2);
 }
+/* 제외와 채택은 줄이 바뀌어도 함께 오른쪽 끝에 있다 */
+.draft-review-decide {
+  display: flex;
+  gap: var(--s-2);
+  margin-left: auto;
+}
 .draft-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

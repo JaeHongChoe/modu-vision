@@ -130,6 +130,8 @@ test('편집기: 제안은 점선으로 사람 박스와 구분하고 이름표�
   const firstArea = await proposals.first().boundingBox();
   expect((await visibleTag.boundingBox())!.y).toBeGreaterThan(firstArea!.y + firstArea!.height);
   await expect(page.locator('.proposal-current')).toHaveText('사전 박스 1 · 긁힘 · 점수 93%');
+  await expect(page.locator('.proposal-list > li.on')).toContainText('우선 · 93%');
+  await expect(page.locator('.proposal-list > li.on .proposal-state')).toBeVisible();
   await page.keyboard.press('n');
   await expect(visibleTag).toHaveText('사전 박스 2 · 추가');
   await expect(page.locator('.proposal-current')).toHaveText('사전 박스 2 · 찍힘 · 점수 74%');
@@ -251,7 +253,7 @@ test('제안이 없는 사진도 Shift+N으로 검수 기록과 확인 상태를
   await expect(page.locator('.box.proposal')).toHaveCount(1);
   await page.keyboard.press('[');
   await expect(page.getByText('worker님이 불량 없음으로 확인했습니다.')).toBeVisible();
-  await expect(page.getByRole('button', { name: /사진 확인 완료/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /확인 완료/ })).toHaveCount(0);
 });
 
 test('앞 사진의 늦은 저장 오류는 번호를 알리고 현재 수정 중인 제안을 보존한다', async ({

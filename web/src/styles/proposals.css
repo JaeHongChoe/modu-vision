@@ -67,6 +67,10 @@
   justify-content: center;
   padding-inline: var(--s-1);
 }
+/* 고르지 않은 줄의 단추는 먼저 고르기만 하므로 고른 줄보다 약하게 보인다 */
+.proposal-list > li:not(.on, .done) > .btn {
+  color: var(--text-2);
+}
 .proposal-list > li:not(.on) kbd {
   display: none;
 }

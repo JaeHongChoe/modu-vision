@@ -83,6 +83,9 @@ export function ProposalLayer({
   );
 }
 
+/** 확인 단추 아래에 남기는 여백 */
+const BELOW_SLOT = 8;
+
 /**
  * 안쪽 칸이 보이도록 바깥 칸만 옮긴다. 창 전체는 움직이지 않는다. below는 안쪽 칸 아래에 남길 여백이다
  * (브라우저가 스크롤 위치를 정수로 맞추므로 여백이 없으면 마지막 1픽셀이 잘릴 수 있다).
@@ -100,7 +103,8 @@ function reveal(
 }
 
 /**
- * 오른쪽 상자: 이 사진의 사전 박스 목록(하나에 한 줄)과 사진 확인. 채택하거나 제외한 줄은 남고 단추만 꺼진다. 아래의
+ * 오른쪽 상자: 이 사진의 사전 박스 목록(하나에 한 줄)과 사진 확인. 줄의 채택과 제외는 고른 줄에서만 저장한다. 다른 줄에서
+ * 처음 누르면 그 사전 박스를 사진에 보이게 고르기만 한다. 채택하거나 제외한 줄은 남고 단추만 꺼진다. 아래의
  * 안내 칸은 높이를 미리 잡아 두어, 무엇을 하든 그 아래의 단추가 움직이지 않는다. 다음 사전 박스·다음 사진은 키표
  * (N·P, [ ])에 있고, 검수 기록은 접힘 안에 있다.
  */
@@ -109,6 +113,8 @@ export function ProposalSide({ review, boxes }: { review: Review; boxes: readonl
   const anchor = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const started = useRef<string | undefined>(undefined);
+  const opened = useRef<string | undefined>(undefined);
+  const decided = batch && !review.ordered.length ? `${batch.jobId}:${photoId}` : undefined;
   // 사진마다 옆 칸을 맨 위에서 시작하고, 사진에서 고른 사전 박스의 줄은 늘 옆 칸 안에 보인다.
   useLayoutEffect(() => {
     const side = anchor.current?.closest<HTMLElement>('.detside');
@@ -119,7 +125,11 @@ export function ProposalSide({ review, boxes }: { review: Review; boxes: readonl
     const row = list.current?.querySelector<HTMLElement>('li.on');
     reveal(list.current, row);
     reveal(side, row, 1);
-  }, [photoId, enabled, selected, batch?.jobId]);
+    // 남은 사전 박스가 없는 사진을 열면 확인 단추나 답이 바로 보이게 한다.
+    if (decided && opened.current !== decided)
+      reveal(side, side?.querySelector<HTMLElement>('.proposal-slot'), BELOW_SLOT);
+    opened.current = decided;
+  }, [photoId, enabled, selected, batch?.jobId, decided]);
   return (
     <>
       <span ref={anchor} hidden />
@@ -151,17 +161,17 @@ function ProposalPanel({
   list: RefObject<HTMLOListElement>;
 }) {
   const person = usePersonName();
-  const { all, ordered, current, editBox } = review;
+  const { all, ordered, current, editBox, panelDrawn } = review;
+  useLayoutEffect(() => panelDrawn(), [panelDrawn]);
   const slot = useRef<HTMLDivElement>(null);
   // 마지막 하나를 정하면, 무엇으로 저장되는지 말하는 안내와 확인 단추가 옆 칸 안에 보이게 한다.
-  // 이미 모두 정해진 사진을 열었을 때는 옆 칸을 맨 위에서 시작한다.
   const undecided = ordered.length > 0;
   const asked = useRef(undecided);
   useLayoutEffect(() => {
     if (undecided) asked.current = true;
     else if (asked.current && !review.busy) {
       asked.current = false;
-      reveal(slot.current?.closest<HTMLElement>('.detside'), slot.current, 8);
+      reveal(slot.current?.closest<HTMLElement>('.detside'), slot.current, BELOW_SLOT);
     }
   }, [undecided, review.busy]);
   const busy = review.busy || review.paused;
@@ -229,7 +239,8 @@ function ProposalPanel({
                     size="sm"
                     disabled={off}
                     aria-label={N.acceptAria(i + 1)}
-                    onClick={() => review.accept(p)}
+                    title={on || off ? undefined : N.pickFirst}
+                    onClick={() => (on ? review.accept() : review.select(p.id))}
                   >
                     {M.accept} <kbd aria-hidden="true">A</kbd>
                   </Button>
@@ -237,7 +248,8 @@ function ProposalPanel({
                     size="sm"
                     disabled={off}
                     aria-label={N.rejectAria(i + 1)}
-                    onClick={() => review.reject(p)}
+                    title={on || off ? undefined : N.pickFirst}
+                    onClick={() => (on ? review.reject() : review.select(p.id))}
                   >
                     {M.reject} <kbd aria-hidden="true">R</kbd>
                   </Button>

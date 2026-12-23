@@ -20,6 +20,8 @@ export const proposals = {
   state: { accepted: '채택함', edited: '고쳐서 채택함', rejected: '제외함' },
   acceptAria: (n: number) => `채택 · 사전 박스 ${num(n)}`,
   rejectAria: (n: number) => `제외 · 사전 박스 ${num(n)}`,
+  /** 고르지 않은 줄의 채택과 제외: 처음 누르면 고르기만 한다 */
+  pickFirst: '먼저 이 사전 박스를 고릅니다. 한 번 더 누르면 저장합니다.',
   previous: '이전 사전 박스',
   next: '다음 사전 박스',
   selectOnly: '선택한 사전 박스만 표시',
@@ -37,6 +39,11 @@ export const proposals = {
     by ? `${by}님이 불량 없음으로 확인했습니다.` : '불량 없음으로 확인했습니다.',
   confirmedBoxes: (by: string | null, boxes: number) =>
     `${by ? `${by}님이 ` : ''}확인을 완료했습니다. 저장된 박스는 ${num(boxes)}개입니다.`,
+  /** 옆 칸을 접은 채 C를 눌렀고 저장된 박스가 없다. refused: 사전 박스가 있었고 모두 제외했다. */
+  foldedNone: (refused: boolean) =>
+    `불량 없음으로 저장하지 않았습니다. ${
+      refused ? '이 사진의 사전 박스를 모두 제외했습니다.' : '이 사진에는 저장된 박스가 없습니다.'
+    } 불량이 없으면 편집 칸을 펼쳐 확인하거나 Shift+N을 누르십시오.`,
   boxesDiffer:
     '화면의 박스와 저장된 박스가 달라 사진을 확인하지 않았습니다. 저장된 박스를 다시 불러왔습니다. 사진을 보고 다시 누르십시오.',
   /** 한 사진에 두 가지가 모두 있을 때 */
@@ -62,6 +69,24 @@ export const proposalMaking = {
   mostlyWrong: (wrong: number, found: number) =>
     `이 기준으로 검증 사진에서 잘못된 박스가 ${num(wrong)}개, 위치를 찾은 불량이 ${num(found)}개였습니다. 사전 박스의 대부분이 틀릴 수 있으므로 사진 전체를 보며 불량을 직접 표시하고, 확인한 불량 사진이 늘면 다시 학습하십시오.`,
 };
+
+/** `초안 한꺼번에 확인`에서 채택할 때: 단추, 물음, 답 */
+export const draftReview = {
+  accept: (label: string, drafts: number, photos: number) =>
+    drafts ? `${label} (초안 ${num(drafts)}개 · 사진 ${num(photos)}장)` : label,
+  askTitle: (drafts: number, photos: number) =>
+    `사진 ${num(photos)}장의 초안 ${num(drafts)}개를 채택하시겠습니까?`,
+  askBody: (unseen: number) =>
+    (unseen
+      ? `이 가운데 사진 ${num(unseen)}장은 이 목록에서 아직 화면에 나오지 않았습니다. 목록을 끝까지 넘겨 본 뒤 채택하십시오.`
+      : '선택한 사진은 모두 이 목록에서 화면에 나왔습니다.') +
+    ' 채택한 초안은 이름표로 저장되고, 사진은 확인 전 상태로 남습니다.',
+  back: '목록으로 돌아가기',
+  confirm: (drafts: number) => `초안 ${num(drafts)}개 채택`,
+  /** done은 채택하고 제외한 수를 말하는 문장 */
+  stored: (done: string, photos: number) => `${done} 사진 ${num(photos)}장에 저장했습니다.`,
+  nothing: '저장한 것이 없습니다.',
+} as const;
 
 /** 초안의 채택·제외가 저장되지 않았을 때 */
 export const draftDecisions = {
