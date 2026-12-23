@@ -90,6 +90,33 @@ if [[ -f $config/env ]]; then
     cache=$(sed -n 's/^PRETRAINED_WEIGHTS_CACHE_DIR=//p' "$config/env" | tail -n 1)
     if [[ $cache == /* && $cache != "$data"/* && $cache != *[[:cntrl:]%\$\\\"\']* ]]; then writable+=" $(word "-$cache")"; fi
 fi
+# A GPU service needs a list of GPUs. nvidia-smi prints its errors where the list belongs, and a list once written is
+# never written again: anything else than ids stops here, before anything is written.
+device=${MV_DEVICE:-cpu} visible=
+no_gpu() {
+    echo "$1 서비스는 등록하지 않았습니다." >&2
+    exit 1
+}
+if [[ -e $config/env ]]; then
+    device=$(sed -n 's/^MV_DEVICE=//p' "$config/env" | tail -n 1 | tr -d "\"'")
+    if [[ $device == cuda* ]] && grep -q '^CUDA_VISIBLE_DEVICES=' "$config/env"; then
+        visible=$(sed -n 's/^CUDA_VISIBLE_DEVICES=//p' "$config/env" | tail -n 1 | tr -d "\"' ")
+        [[ $visible =~ ^((GPU|MIG)-[0-9A-Za-z/-]+|[0-9]+)(,((GPU|MIG)-[0-9A-Za-z/-]+|[0-9]+))*$ ]] ||
+            no_gpu "서비스 환경 파일의 CUDA_VISIBLE_DEVICES가 GPU 목록이 아니므로 nvidia-smi --query-gpu=uuid --format=csv,noheader가 보이는 UUID를 쉼표로 이어 적거나 MV_DEVICE=cpu로 바꾼 뒤 다시 실행하십시오($config/env)."
+    fi
+elif [[ $device == cuda* ]]; then
+    if ! command -v nvidia-smi >/dev/null; then
+        found="명령이 없습니다"
+    elif found=$(timeout 60 nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null); then
+        visible=${found//$'\n'/,}
+    fi
+    id='GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+    if [[ ! $visible =~ ^$id(,$id)*$ ]]; then
+        found=$(grep -vxE -- "$id" <<< "$found" | head -n 1 || true)
+        found=${found//[[:cntrl:]]/}
+        no_gpu "쓸 수 있는 GPU를 찾지 못했으므로(nvidia-smi: ${found:-응답 없음}) 이 계정에서 nvidia-smi가 GPU를 보이도록 드라이버를 고치거나 MV_DEVICE=cpu를 지정한 뒤 다시 실행하십시오."
+    fi
+fi
 if ((self_signed)) && [[ ! -e $cert && ! -e $key ]]; then
     name=${origin#*://}
     name=${name%%/*}
@@ -113,11 +140,6 @@ done
 mkdir -p -- "$units"
 install -d -m 700 -- "$config"
 if [[ ! -e $config/env ]]; then
-    device=${MV_DEVICE:-cpu}
-    visible=
-    if [[ $device == cuda ]]; then
-        visible=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | paste -sd, - || true)
-    fi
     # Times are stored in UTC; the server shows and exports them in this named zone (MV_TIMEZONE=Asia/Seoul).
     # Empty means the server's own zone, which is often UTC on a rented or virtual server.
     zone=${MV_TIMEZONE:-}
@@ -136,7 +158,7 @@ MODU_INSPECTION_COPY_RETENTION_DAYS=0
 EOF
     chmod 600 "$config/env"
     echo "서비스 환경 파일을 만들었습니다: $config/env"
-    [[ $device != cuda ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
+    [[ $device != cuda* ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
     if [[ -z $zone ]]; then
         echo "  MV_TIMEZONE이 비어 있어 서버 시계의 시간대로 시각을 표시합니다. 현장 시간대가 다르면 MV_TIMEZONE=Asia/Seoul처럼 적으십시오."
     fi

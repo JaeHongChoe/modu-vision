@@ -26,7 +26,7 @@ from backend.tests.test_api_v2 import create, png
 from backend.tests.test_crosscheck_verdict import decide as answer, stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_notice_follow_2026_12_23 import announced, drain, told
-from backend.tests.test_one_verdict_at_every_exit import PASS, REJECT, Case, rejected_elsewhere
+from backend.tests.test_one_verdict_at_every_exit import PASS, REJECT, Case, _undo, rejected_elsewhere
 from backend.tests.test_operating_model import mark_designated
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
@@ -253,10 +253,14 @@ def test_a_told_pass_is_not_sent_again_after_a_restore(sure, reviewers, monkeypa
     before = restored_ledger(case)
     drain(case)
     assert told(case, before) == []
-    # A person's later word leaves as always.
-    answer(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    # A person's later word leaves as always: as on the screen, they take the pass back and decide the photo again.
+    _undo(case.api, case, 1)
+    photo, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert photo["decision"] is None and (photo["needsReview"] or photo["verdict"] == "REVIEW"), photo   # isPending
+    answer(case.api, case.run, case.api.get(case.run).json(), 1, "NG", photo["decisionRevision"]).raise_for_status()
     drain(case)
-    assert told(case, before) == [REJECT]
+    later = told(case, before)
+    assert later[-1] == REJECT and PASS not in later
 
 
 def test_a_told_pass_that_stands_no_more_is_corrected_after_a_restore(reviewers, monkeypatch):  # noqa: F811

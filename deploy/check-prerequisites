@@ -79,10 +79,10 @@ if command -v nvidia-smi >/dev/null 2>&1; then
         while IFS= read -r line; do ok "GPU $line"; done <<<"$gpus"
         echo "        GPU 학습은 MV_DEVICE=cuda로 설치합니다. 검사 판정 장치는 설치기가 실제로 시험해 고릅니다."
     else
-        warn "nvidia-smi가 오류를 냈습니다. 드라이버를 확인하기 전까지 학습과 검사 판정은 CPU로 실행합니다."
+        warn "nvidia-smi가 오류를 냈습니다. 드라이버를 고치기 전까지 검사 판정은 CPU로 실행하며, GPU로 설치한 서버(MV_DEVICE=cuda)는 학습을 시작하지 않습니다."
     fi
 else
-    ok "GPU 없음: 학습과 검사 판정은 CPU로 실행합니다."
+    ok "GPU 없음: 검사 판정은 CPU로 실행합니다. 학습도 CPU로 실행하려면 기본값(MV_DEVICE=cpu)으로 설치하십시오. MV_DEVICE=cuda로 설치하면 학습을 시작하지 않습니다."
 fi
 
 registry_available=0

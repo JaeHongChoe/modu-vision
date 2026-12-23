@@ -274,7 +274,7 @@ deploy/install-service --host 0.0.0.0 --port 8443 --origin https://vision.exampl
 
 한글이나 공백이 있는 경로는 셸에서 따옴표로 묶으십시오. 재등록할 때 기존 환경 파일의 `MV_DATA`와 지정한 데이터 폴더가 다르면 등록을 중단합니다. 먼저 기존 서버의 데이터를 백업하고 사용할 데이터 폴더와 가중치 저장 위치, 인증서 경로를 대조하십시오. `MODU_INSPECTION_ROOTS`를 명시하면 서비스 환경 파일과 쓰기 허용 목록을 함께 갱신합니다. 지정하지 않으면 기존 값을 유지합니다. 고정 경로를 모두 해제하려면 빈 값으로 지정하십시오.
 
-`--no-start`를 주면 파일만 쓰고 켜지 않습니다. 인증서가 없으면 멈추고 `--cert`·`--key` 또는 `--self-signed`(2절 [자체 서명 인증서](#자체-서명-인증서-바로-만들기))를 안내합니다. 아무것도 쓰기 전에 두 가지를 확인합니다. `--port`를 이 서버의 다른 프로그램이 쓰고 있으면 멈추고 빈 포트를 고르라고 안내합니다(`--port`와 `--origin`의 포트를 함께 바꿉니다). 이 계정에 다른 체크아웃의 서비스가 등록되어 있으면 서비스 이름(`modu-team`)이 같아 덮어쓰게 되므로 멈춥니다. 그 설치를 그만 쓰기로 했으면 그 체크아웃에서 `deploy/uninstall`을 실행하거나, 이 체크아웃으로 바꾼다는 뜻으로 `--replace`를 붙이십시오. `deploy/run`도 시작하기 전에 `--port`가 비어 있는지 확인합니다. 직접 등록하려면 아래 절차를 따르십시오.
+`--no-start`를 주면 파일만 쓰고 켜지 않습니다. 인증서가 없으면 멈추고 `--cert`·`--key` 또는 `--self-signed`(2절 [자체 서명 인증서](#자체-서명-인증서-바로-만들기))를 안내합니다. 아무것도 쓰기 전에 세 가지를 확인합니다. `--port`를 이 서버의 다른 프로그램이 쓰고 있으면 멈추고 빈 포트를 고르라고 안내합니다(`--port`와 `--origin`의 포트를 함께 바꿉니다). 이 계정에 다른 체크아웃의 서비스가 등록되어 있으면 서비스 이름(`modu-team`)이 같아 덮어쓰게 되므로 멈춥니다. 그 설치를 그만 쓰기로 했으면 그 체크아웃에서 `deploy/uninstall`을 실행하거나, 이 체크아웃으로 바꾼다는 뜻으로 `--replace`를 붙이십시오. `MV_DEVICE=cuda`이면 `nvidia-smi`가 알린 GPU의 UUID를 서비스 환경 파일에 적으며, GPU 목록을 받지 못하면 받은 내용을 보이고 멈춥니다. 이미 있는 환경 파일의 `CUDA_VISIBLE_DEVICES`가 비어 있거나 GPU 목록이 아닐 때도 멈추고 고칠 줄을 안내합니다. `deploy/run`도 시작하기 전에 `--port`가 비어 있는지 확인합니다. 직접 등록하려면 아래 절차를 따르십시오.
 
 서비스용 환경 설정은 `~/.config/modu-team/env`에 두고 권한을 600으로 설정하십시오. `install -d -m 700 ~/.config/modu-team`으로 폴더를 준비하십시오. 그 안에 환경 파일을 작성하고 `chmod 600 ~/.config/modu-team/env`를 실행하십시오. 아래 값을 설치 경로로 바꾸십시오. 환경 파일은 셸 변수 확장 없이 읽히므로 `$HOME` 대신 실제 절대 경로를 입력하십시오. 아래 항목은 절대 경로를 사용하십시오. 예제 유닛은 기본 체크아웃과 데이터 경로 및 localhost 시험 인증서를 사용합니다. 체크아웃, `MV_DATA`, 인증서가 다르면 유닛의 `WorkingDirectory`, `ExecStart`, `ExecStopPost`를 함께 수정하십시오. 팀 PC에 공개할 때는 `ExecStart`에 접속 허용 인터페이스의 `--host`와 실제 `--origin`을 지정하십시오. 예시의 `--origin`을 그대로 두어 브라우저의 HTTPS 주소나 포트와 다르면 로그인 요청이 HTTP 403으로 거부됩니다. 앞 절에서 수동으로 시험 기동했다면 먼저 그 프로세스를 종료하십시오.
 
@@ -345,7 +345,7 @@ nvidia-smi --query-gpu=index,uuid,name,memory.used,memory.free --format=csv
 nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv
 ```
 
-관리 → GPU 화면의 장치는 서버 장비의 물리 GPU이며 `nvidia-smi`의 순서와 같습니다. 서비스에 `CUDA_VISIBLE_DEVICES`가 비어 있거나 GPU가 없는 서비스(CPU 설치)는 물리 GPU를 모두 조회해도 서버 프로그램에는 한 장도 보이지 않으며 `logicalIndex`가 null입니다. 이 경우 화면은 "학습에 쓸 수 없음"과 안내 문장을 보여 주며 학습은 CPU로 돕니다. 장치를 열려면 서비스 환경 설정에서 `CUDA_VISIBLE_DEVICES`에 장치 UUID를 지정하고 서비스를 재시작하십시오.
+관리 → GPU 화면의 장치는 서버 장비의 물리 GPU이며 `nvidia-smi`의 순서와 같습니다. 서비스에 `CUDA_VISIBLE_DEVICES`가 비어 있거나 GPU가 없는 서비스(CPU 설치)는 물리 GPU를 모두 조회해도 서버 프로그램에는 한 장도 보이지 않으며 `logicalIndex`가 null입니다. 이 경우 화면은 "학습에 쓸 수 없음"과 안내 문장을 보여 줍니다. 학습은 `MV_DEVICE=cpu`인 설치에서는 CPU로 돌고, `MV_DEVICE=cuda`인 설치에서는 시작하지 않습니다. 장치를 열려면 서비스 환경 설정에서 `CUDA_VISIBLE_DEVICES`에 장치 UUID를 지정하고 서비스를 재시작하십시오.
 
 CUDA 설치에서는 환경 파일의 `MV_DEVICE`를 `cuda`로 지정하고, CPU 예제에서 빈 값으로 둔 `CUDA_VISIBLE_DEVICES`에 현장에서 허용한 장치 UUID를 넣으십시오. 장치 할당 정책 및 작업 스케줄러가 있으면 해당 규정을 우선 적용하십시오. 서비스에서 볼 수 있는 GPU를 `CUDA_VISIBLE_DEVICES`로 제한할 경우 UUID를 사용하고, API의 `index`(물리 번호)와 `logicalIndex`(프로세스 내부 번호)를 함께 확인하십시오. `GET /api/v2/server/gpus`의 `heldBy`는 모두비전 작업 ID이며 `externalProcess`는 관측된 외부 컴퓨팅 프로세스입니다. 공유 서버에서 별도 스케줄러를 대체하는 예약은 아니므로, 관리자와 물리 GPU 사용 범위를 미리 합의하십시오.
 
