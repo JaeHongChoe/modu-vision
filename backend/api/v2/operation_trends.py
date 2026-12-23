@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import decision_records, review_claims, routes, store, verdicts
+from . import decision_records, field_evidence, review_claims, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -102,7 +102,7 @@ def would_pass(item):
         return True
     if verdict == "NG":
         return False
-    assignment = item.get("fieldAssignment") or {}
+    assignment = field_evidence.assigned(item)
     if assignment.get("withdrawn"):
         return None
     if isinstance(assignment.get("wouldPass"), bool):
@@ -160,7 +160,7 @@ def fact(item):
         raise ValueError("unrecognized verdict")
     passed = would_pass(item)
     routed = initial == "재검"
-    assignment = item.get("fieldAssignment") or {}
+    assignment = field_evidence.assigned(item)
     audit = assignment.get("stream") == "audit" and not assignment.get("withdrawn")
     human = item.get("humanVerdict") if item.get("humanVerdict") in ("OK", "NG") else None
     unproven = verdicts.capture_unproven(item)
@@ -452,7 +452,8 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
             """select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id
                where f.model=? and f.held=1 and f.human='NG' and f.trial=0 and f.q>=? and f.q<?
                order by f.at desc limit ?""", (model, lower, upper, MISS_EVIDENCE)):
-        item = json.loads(body)
+        if (item := decision_records.record_recovery.readable(body)) is None:
+            continue
         removed = item["source"] in ("run", "watch") and item["decisionId"].rpartition("-")[0] in deleted
         misses.append(dict(decisionId=item["decisionId"], name=str(item.get("name") or ""), time=item["time"],
                            inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item)))
@@ -479,7 +480,7 @@ def operation_trends(project_id: str, request: Request,
     totals = dict.fromkeys(TOTALS, 0)
     types = {}
     cache = {}
-    with decision_records.connection(store.v2_dir(project)) as db:
+    with decision_records.reading(store.v2_dir(project)) as db:
         progress = prepare(db, directory=store.v2_dir(project))
         if progress:
             return dict(preparing=dict(counted=progress[0], total=progress[1]), timeZone=zone_name(zone),
@@ -503,9 +504,10 @@ def operation_trends(project_id: str, request: Request,
                 f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                     from mes.trend_facts f join mes.decisions d on d.id=f.id
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
-                   and (? or json_extract(d.body,'$.source')='api')""",
+                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
                 (lower, upper, review_claims.checking(checks))):
-            if decision_records.pass_held(json.loads(body), checks) is None:
+            item = decision_records.record_recovery.readable(body)
+            if item is not None and decision_records.pass_held(item, checks) is None:
                 continue
             fact = _row(fact)
             held_waiting += int(held_as(fact) == "held_ok" and fact["model"] == model)
@@ -549,6 +551,7 @@ def search_decisions(project_id: str, request: Request,
                      verdict: Literal["합격", "불합격", "재검", "건너뜀"] | None = None,
                      held: bool = Query(False, description="Only photos the model judged good while the pass was held."),
                      modelId: str | None = Query(None, max_length=128),
+                     change: str | None = Query(None, max_length=128, description="Only the records of one entry of `passesChanged` (operations status)."),
                      start: str | None = None, end: str | None = None,
                      after: str = "", limit: int = Query(50, ge=1, le=200),
                      format: Literal["json", "csv", "jsonl"] = "json"):
@@ -558,7 +561,7 @@ def search_decisions(project_id: str, request: Request,
     lower, upper = decision_records.parse_bound(start), decision_records.parse_bound(end)
     if lower and upper and lower >= upper:
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦어야 합니다.")
-    if not text and defectType is None and verdict is None and not held:
+    if not text and defectType is None and verdict is None and not held and change is None:
         raise ApiV2Error(422, "search_required", "부품 번호나 사진 이름, 또는 불량 종류를 입력하십시오.")
     filters, args = [], []
     if text:
@@ -584,12 +587,9 @@ def search_decisions(project_id: str, request: Request,
     # The verdict searched for is the one the page shows (``decision_records.show_verdict``): a pass that waits
     # for its second person is found under 재검, never under 합격.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
-               " and pass_held(d.body))")
-    blind = getattr(request.state, "blind_reader", None) if verdict or defectType is not None else None
+               " and pass_held(cast(d.body as blob)))")
     if verdict == "재검":
-        # A blind reader sees anyone else's undecided check as 재검 as well, whatever was decided.
-        hidden = " or hidden_review(d.body)" if blind else ""
-        filters.append(f"(f.final in ('R','Q') or {waiting}{hidden})")
+        filters.append(f"(f.final in ('R','Q') or {waiting})")
     elif verdict == "건너뜀":
         filters.append("f.final='X'")
     elif verdict is not None:
@@ -602,22 +602,22 @@ def search_decisions(project_id: str, request: Request,
     if modelId:
         filters.append("f.model=?")
         args.append(modelId)
+    if change is not None:
+        filters.append("f.id in (select id from mes.notice_change_items where change=?)")
+        args.append(change)
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
-    with decision_records.connection(store.v2_dir(project)) as db:
+    with decision_records.reading(store.v2_dir(project)) as db:
         if prepare(db, directory=store.v2_dir(project)):
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
         db.execute("begin")
         state = store.metadata(project)[0] if verdict or defectType is not None else None
-        db.create_function("pass_held", 1, lambda body: int(decision_records.pass_held(json.loads(body), state) is not None))
-        if blind:
-            db.create_function("hidden_review", 1, lambda body: int(decision_records.hidden_review(
-                json.loads(body), state, blind)))
-            if verdict != "재검" or defectType is not None:
-                filters.append("not hidden_review(d.body)")
+        readable = decision_records.record_recovery.readable   # what is no record is no pass, and is on no page
+        db.create_function("pass_held", 1, lambda body: int(
+            (item := readable(body)) is None or decision_records.pass_held(item, state) is not None))
         if not text.isascii():
             store.register_search(db)
         if after:
@@ -626,7 +626,7 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        rows = [json.loads(body) for (body,) in db.execute(
+        rows = [item for (body,) in db.execute(
             "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
-            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))]
+            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
     return decision_records.decision_response(request, project, rows, limit, format)

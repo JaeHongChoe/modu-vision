@@ -2,9 +2,12 @@
 import hashlib
 import io
 import json
+import logging
 import re
 import secrets
 import time
+from contextvars import ContextVar
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -223,8 +226,14 @@ def empty():
 CLOCK_SLACK = 300  # seconds an audit's draw time may lie ahead of the clock (small time corrections)
 
 
+# What ``read`` answers in the place of the ledger while a setting is only considered (``field_reviews.supposed``).
+supposed: ContextVar[dict] = ContextVar("supposed_field_evidence", default={})
+
+
 def read(db, key):
     """Count only this rule's evidence. Carry stops (never favorable counts) across rules."""
+    if key in supposed.get():
+        return json.loads(supposed.get()[key])
     field, others = empty(), []
     rows = db.execute("""select key,body from mes.field_summary where key=?
         union all select key,body from mes.field_stops where model=? and key!=?""",
@@ -399,6 +408,46 @@ def fingerprint(data):
         pixels = list(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS).getdata())
     bits = sum((pixels[y*9+x] > pixels[y*9+x+1]) << (y*8+x) for y in range(8) for x in range(8))
     return f"{bits:016x}"
+
+
+@lru_cache(maxsize=1024)
+def _names_a_model(key):
+    try:
+        named = json.loads(key)
+    except ValueError:
+        return False
+    return isinstance(named, list) and bool(named) and isinstance(named[0], str)
+
+
+_odd = set()   # the records whose sample assignment the log named: once each, and not without end
+
+
+def assigned(item):
+    """The sample assignment (``fieldAssignment``) of a record or of a judged photo, empty when there is none. One of
+    another form than any version writes (no object, a key that names no model) says nothing about the photo: it is no
+    evidence, and a pass that carries it is held until a person decides again (``decision_records.legible``)."""
+    found = item.get("fieldAssignment")
+    if found is None:
+        return {}
+    if isinstance(found, dict) and isinstance(found.get("config"), dict | None):
+        key = found.get("key")
+        if key is None or isinstance(key, str) and _names_a_model(key):
+            return found
+    name = item.get("decisionId") or item.get("id")
+    if name not in _odd and len(_odd) < 100:
+        _odd.add(name)
+        logging.getLogger(__name__).warning(
+            "The sample assignment of the record %s cannot be interpreted: it counts as no evidence", name)
+    return {}
+
+
+# The same for a query over ``mes.decisions``: an assignment that is there and says nothing.
+ODD_ASSIGNMENT = """(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
+    json_type(body,'$.fieldAssignment')!='object'
+    or coalesce(json_type(body,'$.fieldAssignment.config'),'null') not in ('object','null')
+    or case coalesce(json_type(body,'$.fieldAssignment.key'),'null') when 'null' then 0 when 'text' then
+        case when json_valid(json_extract(body,'$.fieldAssignment.key'))
+             then json_type(json_extract(body,'$.fieldAssignment.key'),'$[0]') is not 'text' else 1 end else 1 end))"""
 
 
 def assignments(db, key):
@@ -620,7 +669,8 @@ def unified_bundles(rows):
 
 def changed_at(history, fallback=None):
     """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
-    times = [entry.get("at") for entry in history or () if isinstance(entry, dict) and entry.get("at")]
+    times = [entry["at"] for entry in history or () if isinstance(entry, dict) and isinstance(entry.get("at"), str)
+             and entry["at"]]
     return times[-1] if times else fallback
 
 
@@ -680,7 +730,8 @@ def pending_run_review(db, run_id, state):
         if (item.get("trial") or not _direct(item)
                 or state.get("jobs", {}).get(item.get("modelId"), {}).get("deletedAt")):
             continue
-        a = item["fieldAssignment"]
+        if not (a := assigned(item)):
+            continue
         if confirmed(item):
             if decision_records.needs_second_check(item, state):
                 return True
@@ -1026,6 +1077,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
 
 def apply(project, model_id, state, facts):
     from . import decision_records, store
+    from .approval_revision import previewing
     config = configuration(model_id, facts, state)
     if not config or "project_dir" not in project:
         return facts
@@ -1041,14 +1093,16 @@ def apply(project, model_id, state, facts):
         if "waitingForReview" not in field:
             waiting = summarize(assignments(db, config["key"]))["waitingForReview"]
             field["waitingForReview"] = waiting
-            db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
-                          where key=? and json_type(body,'$.waitingForReview') is null""",
-                       (json.dumps(waiting), config["key"]))
+            if not previewing.get():   # a preview of the assistant opens the ledger to read only
+                db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
+                              where key=? and json_type(body,'$.waitingForReview') is null""",
+                           (json.dumps(waiting), config["key"]))
         gate = permission(config, field)
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
         field.pop("_otherStops", None)
-        register(db, config["key"], gate["verified"])
+        if not previewing.get():   # the next ordinary read registers it
+            register(db, config["key"], gate["verified"])
         registered, opened = db.execute("select count(*),coalesce(sum(verifiedOpened),0) from mes.field_units").fetchone()
         notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                             (config["key"],)).fetchone()
@@ -1121,7 +1175,7 @@ def prior_field_inputs(project, photos):
     reused = []
     with decision_records.connection(directory) as db:
         for key, in db.execute("""select distinct json_extract(body,'$.fieldAssignment.key') as key
-                                  from mes.decisions where key is not null order by key"""):
+                                  from mes.decisions where json_type(body,'$.fieldAssignment.key')='text' order by key"""):
             rows = list(assignments(db, key))
             units = unified_bundles(rows)
             by_unit = {}

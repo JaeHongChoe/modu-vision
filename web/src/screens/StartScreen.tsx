@@ -1,6 +1,7 @@
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
+import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
 import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
@@ -181,6 +182,9 @@ export function StartScreen() {
         </p>
       ))}
       {queue.trainingDevice && <DeviceProblemNote device={queue.trainingDevice} />}
+      {queue.stoppedProjects?.map((stopped) => (
+        <StoppedNotice key={stopped.noticeKey} stopped={stopped} named />
+      ))}
       {queue.storageWarning && (
         <div className="form-error" role="alert">
           {queue.storageWarning.message}

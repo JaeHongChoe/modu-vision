@@ -80,6 +80,8 @@ export type QueueItem = {
   decision?: string;
   /** 앞선 판정을 보지 않는 두 사람 확인: 서버가 첫 판정(decision)을 보내지 않는다. 판정을 직접 고른다. */
   blind?: boolean;
+  /** 이미 모두에게 불합격인 사진을 두 번째 사람이 확인하는 일. 재검이 아니므로 오늘에 따로 모은다. */
+  confirmsReject?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
@@ -108,18 +110,26 @@ export type PassCopyRecord = {
   items: PassCopyRef[];
 };
 
-/** 두 사람 확인 비율을 올리면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
+/** 두 사람 확인을 켜거나 끄면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
 export type RaisePreview = {
   secondCheckPercent: number;
   current: number;
   /** 한 사람이 합격으로 확정했고, 올린 비율에서 두 번째 확인을 새로 기다리게 되는 판정 */
   waiting: number;
-  /** 그 판정의 실시간 검사 사본 중 합격 폴더에 있는 것 (재검 폴더로 옮긴다) */
-  passFolder: number;
+  /** 켤 때 자동 합격의 근거가 빠져 재검이 되는 모델의 합격 */
+  fallen: number;
+  /** 켤 때 재검이 되는 합격 전체 */
+  ended: number;
+  /** 끌 때 다시 합격이 되는 판정 */
+  standing: number;
+  /** 이 판정들의 사본 중 옮기는 파일. 켜면 합격 폴더에서 재검 폴더로, 끄면 합격 폴더로 옮긴다. null: 출력 폴더를 지금 읽을 수 없다 */
+  passFolder: number | null;
   /** 그 판정을 이어받은 다른 검사의 사진 */
   copies: number;
   /** 그 판정을 이어받아 합격으로 답한 라인 기록 */
   lineAnswers: number;
+  /** 바꾸면 통보 주소에 보내는 통보. 켜면 이미 합격으로 통보한 판정의 정정, 끄면 새로 확정되는 합격이다 */
+  notices: number;
 };
 
 export interface ProjectAccessApi {
@@ -135,7 +145,7 @@ export interface ProjectAccessApi {
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
   checkSettings?(id: string): Promise<CheckSettings>;
-  /** 비율을 percent로 올리면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
+  /** 비율을 percent로 바꾸면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
   raisePreview?(id: string, percent: number): Promise<RaisePreview>;
   /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
   reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;

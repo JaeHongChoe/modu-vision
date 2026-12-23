@@ -147,10 +147,11 @@ def _catalogue_holds(root):
 
 def _project_record(db, old, latest, details, decision, changed):
     """Update only the searchable projection. Never replay a release, a second check or a webhook."""
+    from . import field_evidence
     from . import operation_trends
     from .decision_reasons import reason_details
 
-    config = (old.get("fieldAssignment") or {}).get("config")
+    config = field_evidence.assigned(old).get("config")
     if details.get("modelInputIssue"):
         restored = dict(latest, fieldAssignment=None)
         reasons = ["legacy_model_inputs" if details["needsReview"] else "legacy_model_reviewed"]
@@ -192,7 +193,9 @@ def receipts(db, root, stored):
                           WHERE p.id IN ({INVALIDATED})""")
     while batch := rows.fetchmany(256):
         for pid, decision, raw, snapshot in batch:
-            details = json.loads(raw)
+            details, whole = inspection_evidence.interpreted(raw)
+            if not whole:
+                continue   # nothing can be restored from it
             issue = details.get("inputIssue")
             model = inspection.photo_recipe(db, spec, pid).get("modelId")
             if issue not in (None, "multiple_frames") or (details.get("modelInputIssue") and model not in repaired):

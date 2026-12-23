@@ -386,7 +386,7 @@ export const line = {
     categoryFolders:
       '원본은 그대로 두고 분류한 사진은 ‘분류 · 이름표’ 폴더에, 재검할 사진은 ‘재검’ 폴더에 복사합니다. 나중에 결과를 고쳐도 기존 사본은 옮기지 않습니다.',
     sortHint:
-      '고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 나중에 합격을 거두면 합격 폴더의 사본을 재검 폴더로 옮깁니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.',
+      '고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 재검 사진을 사람이 합격이나 불합격으로 확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다. 두 번째 사람의 확인을 기다리는 사진은 재검 폴더에 둡니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.',
     sortNoOutput: '등록된 판정별 복사 폴더가 없습니다. 관리자에게 서버 폴더 등록을 요청하십시오.',
     sortNoOutputAdmin: '등록된 판정별 복사 폴더가 없습니다.',
     start: '실시간 검사 시작',
@@ -789,6 +789,10 @@ export const line = {
       if (error === 'superseded') return '보내지 않음: 같은 사진의 최신 판정 통보로 대신합니다';
       if (error === 'record_missing')
         return '보내지 않음: 판정 기록이 없어 합격으로 통보할 근거가 없습니다';
+      if (error === 'notice_rewritten')
+        return '보내지 않음: 저장된 통보를 읽을 수 없어 현재 판정을 새 통보로 보냅니다';
+      if (error === 'notice_unreadable')
+        return '보내지 않음: 저장된 통보를 읽을 수 없습니다. 운영 현황에서 확인하십시오';
       if (error === 'timeout') return '실패: 응답 시간이 지났습니다';
       if (error === 'request_failed') return '실패: 수신 주소에 연결하지 못했습니다';
       if (error === 'http_error' || status !== null) return `실패: HTTP ${status ?? '?'} 응답`;
