@@ -842,6 +842,8 @@ export function ZoomStage({
   const atFit = Boolean(view && Math.abs(view.scale - fit) < fit * 1e-3);
   /** 도구 막대가 말하는 배율은 values()가 내주는 배율과 같다 */
   const counted = view ? V.countedScale(view.scale, dpr) : 0;
+  /** 내림해서 말한다: 99.6%를 100%라고 하면 아직 100%로 본 것이 아닌데 그렇게 읽힌다 */
+  const said = Math.floor(counted * 100 + 1e-3) / 100;
   const atActual = Boolean(view && Math.abs((originalSizeKnown ? counted : view.scale) - 1) < 1e-3);
   const filter = Z.filterOf(adjust);
   const canPan = (mode === 'view' || space) && zoomed;
@@ -1305,14 +1307,14 @@ export function ZoomStage({
               !view
                 ? undefined
                 : originalSizeKnown
-                  ? M.zoomValueAria(counted)
+                  ? M.zoomValueAria(said)
                   : S.timesFittedAria(view.scale / fit)
             }
           >
             {!view
               ? '—'
               : originalSizeKnown
-                ? M.zoomValue(counted)
+                ? M.zoomValue(said)
                 : atFit
                   ? S.fitted
                   : S.timesFitted(view.scale / fit)}

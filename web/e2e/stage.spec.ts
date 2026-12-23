@@ -605,6 +605,8 @@ test.describe('받지 못한 원본은 본 것이 아니다', () => {
       expect((await values(page)).originalNotSeen).toBe('not-loaded');
       await page.evaluate(() => window.bench.stage.goTo(1));
       await expect(again(page)).toBeEnabled();
+      // 이 자리로 돌아오면 받지 못한 조각을 한 번 더 청한다. 그 답까지 온 뒤에 서버를 고친다.
+      await page.waitForTimeout(700);
       expect(await at100(page)).toEqual(notSeen);
 
       net.tiles = 'ok';
@@ -1031,7 +1033,7 @@ for (const ratio of [0.5, 1, 1.5])
       const place = () => rect(page, '.zs-content');
       const fit = () => page.evaluate(() => window.bench.stage.fit());
       const fitted = (await values(page)).scaleBrowserPixels!;
-      expect(parseFloat(await label.innerText())).toBeCloseTo(fitted * 100, 0);
+      expect(await label.innerText()).toBe(`${Math.floor(fitted * 100)}%`);
       await expect(button).toHaveAttribute(
         'title',
         `원본 픽셀 하나를 ${ratio < 1 ? '모니터' : '브라우저'} 픽셀 하나로 보기 (Shift+0)`,
@@ -1065,7 +1067,12 @@ for (const ratio of [0.5, 1, 1.5])
         .toBeGreaterThan(0.002);
       await page.keyboard.press('-');
       await page.keyboard.press('-');
-      await expect(label).toHaveText('67%');
+      await expect(label).toHaveText('66%');
+      // 휠은 어느 배율에나 멈춘다: 100%에 조금 못 미친 배율을 100%라고 하지 않는다
+      await page.evaluate(() => window.bench.stage.goTo(0.996));
+      await expect(label).toHaveText('99%');
+      await page.evaluate(() => window.bench.stage.goTo(4 / 3));
+      await expect(label).toHaveText('133%');
     });
   });
 
