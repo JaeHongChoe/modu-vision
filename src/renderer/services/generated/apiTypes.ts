@@ -1621,6 +1621,8 @@ export type ExpertAnswer = {
   answer?: string;
   answeredBy?: string | null;
   answeredAt?: string | null;
+  mine?: boolean;
+  read?: boolean;
   projectId: string;
   projectName: string;
   photoAvailable: boolean;
@@ -1641,6 +1643,8 @@ export type ExpertQuestion = {
   answer?: string;
   answeredBy?: string | null;
   answeredAt?: string | null;
+  mine?: boolean;
+  read?: boolean;
 };
 
 export type ExpertQuestions = {

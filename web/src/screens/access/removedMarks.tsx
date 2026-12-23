@@ -88,7 +88,8 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
   const current = marks ? JSON.stringify(marks) : '';
   if (asked && current && opened.current?.photoId !== photoId)
     opened.current = { photoId: photoId!, key: current };
-  const key = asked ? (opened.current?.photoId === photoId ? opened.current.key : '') : current;
+  const known = opened.current;
+  const key = !asked ? current : known && known.photoId === photoId ? known.key : '';
   const frames = useMemo(
     () => ((on || asked) && key ? markFrames(JSON.parse(key) as MarkRect[]) : []),
     [on, asked, key],

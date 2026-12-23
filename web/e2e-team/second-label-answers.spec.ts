@@ -169,7 +169,7 @@ for (const size of SIZES) {
       await claim(page, plate.name, /^전문가 확인/);
       const bar = page.locator('.claim-bar');
       await expect(bar).toContainText(username);
-      await expect(page.getByText('불량 표시 1/1')).toBeVisible();
+      await expect(bar.getByRole('button', { name: '답 보내기' })).toBeEnabled();
       const from = await onScreen(page, 3200, 2300);
       const to = await onScreen(page, 3440, 2520);
       const port = (await page.locator('.zs-viewport').boundingBox())!;
