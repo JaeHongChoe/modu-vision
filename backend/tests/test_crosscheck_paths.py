@@ -780,7 +780,8 @@ def test_line_resend_answers_the_current_decision_after_a_person_rejected_it(tea
     assert answer["reasons"] == ["operator_decision"]
     assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격"
     assert answer["changedAfterFirstReply"]["firstReasons"] == ["OK"]
-    assert answer["changedAfterFirstReply"]["changedAt"] == changed.json()["overrideHistory"][-1]["at"]
+    # A line is told that the answer changed, and not when a person changed it (ruling R3 of 2026-12-23).
+    assert changed.json()["overrideHistory"][-1]["at"] and answer["changedAfterFirstReply"]["changedAt"] is None
     # The person takes the reject back. A part that a person rejected does not return to the model's own
     # pass through an undo: the record waits for a person, and the resend says so.
     undone = api.put(base + "/line-decisions/line-pass/confirmation", json={"revision": 1, "verdict": None})

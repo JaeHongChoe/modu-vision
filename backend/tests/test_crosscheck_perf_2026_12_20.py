@@ -339,7 +339,7 @@ os._exit(0)
 @pytest.mark.parametrize("changed", [True, False])
 def test_overlapping_line_photo_retains_busy_hold(server, monkeypatch, changed):
     from fastapi import Request, UploadFile
-    from backend.api.v2 import line_inference as line, store
+    from backend.api.v2 import decision_records, line_inference as line, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -388,7 +388,11 @@ def test_overlapping_line_photo_retains_busy_hold(server, monkeypatch, changed):
             if changed:
                 assert first.result()["verdict"] == "재검"
                 assert first.result()["reasons"] == ["pass_candidate_held"]
-            return second["verdict"], second["reasons"], second.get("score")
+            # The score is in the ledger only: no answer to a line has it.
+            with decision_records.connection(store.v2_dir(project)) as db:
+                kept, = db.execute("select json_extract(body,'$.score') from mes.decisions where id=?",
+                                   (second["decisionId"],)).fetchone()
+            return second["verdict"], second["reasons"], kept
 
     original = overlap(1)
     assert original == ("재검", ["inference_busy"], None)
