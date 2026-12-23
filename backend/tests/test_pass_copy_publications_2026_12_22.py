@@ -1,6 +1,7 @@
 """What cannot be told about a pass copy stays on record and a person sees it (the rules behind T1 to T8 of
 docs/rebuild/crosscheck-allowed-folders-round3-2026-12-22.md)."""
 import errno
+import json
 import os
 import sqlite3
 from contextlib import closing
@@ -216,6 +217,26 @@ def test_the_ledger_is_free_while_the_file_appears_in_the_pass_folder(line, monk
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0] == 1)
     assert free == [True] and receipt(project, run) == (1, "합격", None)
+
+
+def test_a_pass_is_asked_about_with_the_model_that_gave_it(line, monkeypatch):  # noqa: F811
+    """The watch took another model before this photo was copied (a full output folder can delay the copies). The model
+    that passed it is no operating model any more, so the pass does not leave."""
+    _, project, run, share, _, _ = line
+    sort, changed = inspection.copy_watch_results, []
+
+    def after_the_change(root, db, fd, **options):
+        if not changed and db.execute("select 1 from photos where result is not null").fetchone():
+            changed.append(1)
+            db.execute("insert into watch_models(last_photo,at,previous_spec,model) values(1,'now',?,'model')",
+                       (json.dumps(dict(options["recipe"], modelId="earlier-model")),))
+            db.commit()
+        return sort(root, db, fd, **options)
+
+    monkeypatch.setattr(inspection, "copy_watch_results", after_the_change)
+    (share / "in" / "part.png").write_bytes(shade(200))
+    until(lambda: receipt(project, run)[0] == 1)
+    assert changed and receipt(project, run) == (1, "재검", None) and not list((share / "out").glob("합격/*.png"))
 
 
 def test_a_stop_of_the_project_after_the_publication_takes_the_copy_back(line, monkeypatch):  # noqa: F811

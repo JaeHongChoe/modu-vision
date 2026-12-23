@@ -142,6 +142,14 @@ def _per_publication(db):
         db.execute("commit")
 
 
+def _add_column(db, table, column):
+    try:
+        db.execute(f"alter table {table} add column {column}")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column" not in str(exc):  # another connection added it first
+            raise
+
+
 def schema(db):
     _table(db)
     # A store made before the upgrade count, the acknowledgement, the released folder's path and the copy's own
@@ -152,11 +160,7 @@ def schema(db):
                    "registration text", "output text", "known integer", "stage text", "passFolder text",
                    "snapshot text"):
         if column.split()[0] not in present:
-            try:
-                db.execute(f"alter table mes.live_copy_returns add column {column}")
-            except sqlite3.OperationalError as exc:
-                if "duplicate column" not in str(exc):  # another connection added it first
-                    raise
+            _add_column(db, "mes.live_copy_returns", column)
     if "publication" not in present:
         _per_publication(db)
     db.execute("create index if not exists mes.live_copy_state on live_copy_returns(state, at)")
@@ -220,7 +224,7 @@ def run_columns(db):
     present = _receipt_columns(db)
     for column in _RECEIPT:
         if column not in present:
-            db.execute(f"alter table main.snapshots add column {column} text")
+            _add_column(db, "main.snapshots", f"{column} text")
 
 
 def identity(fd):

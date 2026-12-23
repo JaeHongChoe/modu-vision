@@ -77,3 +77,16 @@ def test_the_project_is_asked_after_the_copy_is_staged_and_before_it_appears(lin
     assert asked == [(1, 0), (1, 0)] + ([] if stopped else [(0, 1)]) and receipt(project, run) == (1, label, None)
     assert [path.parent.name for path in (share / "out").glob("*/*.png")] == [label]
     assert counted(project, run) == (set() if stopped else {1})
+
+
+def test_two_connections_that_add_the_receipt_columns_at_once_both_go_on(tmp_path, monkeypatch):
+    """The watch and a decision can both meet a run of an earlier version. Neither stops on the other's column."""
+    with sqlite3.connect(tmp_path / "run.sqlite") as db:
+        db.execute("create table snapshots(pid integer primary key, digest text, copied integer default 0)")
+        db.commit()
+        seen = live_copies._receipt_columns(db)
+        live_copies.run_columns(db)
+        monkeypatch.setattr(live_copies, "_receipt_columns", lambda db: seen)   # read before the other one wrote
+        live_copies.run_columns(db)
+        columns = [row[1] for row in db.execute("pragma table_info(snapshots)")]
+    assert len(columns) == len(set(columns)) and set(live_copies._RECEIPT) <= set(columns)
