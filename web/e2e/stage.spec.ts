@@ -736,9 +736,11 @@ test.describe('받지 못한 원본은 본 것이 아니다', () => {
     await expect.poll(seen).toBeGreaterThan(0.2);
     expect((await values(page)).originalNotSeen).toBeNull();
 
-    // 가운데에서 가장 먼 조각 하나가 오지 않는다. 다른 사진에 다녀오면 새로 센다.
+    // 가운데에서 가장 먼 조각 하나가 오지 않는다. 다른 사진에 다녀오면 새로 세고, 표시를 켜면 주소가 바뀌어
+    // 브라우저가 가진 조각을 쓰지 않고 다시 받는다.
     net.lost = `0-${c0}-${r0}`;
     await open(page, 0);
+    await page.evaluate(() => window.bench.marks(true));
     await open(page, 4);
     await show();
     await expect(page.locator('.zs-tile.ready')).toHaveCount(count - 1, { timeout: 30_000 });
@@ -971,7 +973,8 @@ for (const [over, other] of [
     const hidden = (bar.bottom - Math.max(photo.top, bar.top)) / height;
     expect(hidden).toBeGreaterThan(0.05);
     const below = Math.max(0, photo.bottom - 700) / height;
-    expect(await seen()).toBeLessThanOrEqual(1 - hidden - below + 1e-4);
+    // 가장자리 반올림의 여유(반 픽셀)가 위아래에 있다
+    expect(await seen()).toBeLessThanOrEqual(1 - hidden - below + 1 / height);
     expect(await seen()).toBeGreaterThan(1 - hidden - below - 0.06);
   });
 

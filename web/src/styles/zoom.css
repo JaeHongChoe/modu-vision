@@ -99,6 +99,10 @@
 .zs-status.warn.zs-original {
   min-width: max-content;
 }
+/* 좁은 막대에서는 안내가 있는 동안 픽셀 값의 자리를 내준다: 줄이 늘면 보던 사진이 내려앉는다 */
+.zs-toolbar[data-tight]:has(.zs-original) .zs-pixel {
+  display: none;
+}
 /* 원본 크기를 아직 묻는 짧은 동안에는 번쩍이지 않게 하고, 답이 없으면 보인다 */
 .zs-status.original-not-seen {
   animation: zs-appear 0s linear 0.5s both;

@@ -171,6 +171,8 @@ const LOOK_TICK_MS = 50;
 
 /** 한 번에 더하는 시간의 한도. 늦게 온 눈금 하나가 보지 않은 시간을 채우지 않고, 0.4초가 되기 전에 가린 것을 여러 번 찾는다. */
 const LOOK_MAX_MS = 100;
+/** 도구 막대가 이보다 좁으면 원본 안내와 픽셀 값이 한 줄에 함께 들어가지 않는다 */
+const TIGHT_TOOLBAR = 860;
 /** 조각을 한 번에 이만큼만 청한다 (가운데에서 가까운 것부터) */
 const TILES_AT_ONCE = 12;
 
@@ -1257,7 +1259,12 @@ export function ZoomStage({
       className={['zs', fill && 'fill', stable && 'zs-stable', className].filter(Boolean).join(' ')}
       style={{ ['--zs-ratio' as string]: String(ratio) }}
     >
-      <div className="zs-toolbar" role="toolbar" aria-label={M.toolbar}>
+      <div
+        className="zs-toolbar"
+        role="toolbar"
+        aria-label={M.toolbar}
+        data-tight={vp.width < TIGHT_TOOLBAR || undefined}
+      >
         <div className="zs-group">
           <Button
             size="sm"
