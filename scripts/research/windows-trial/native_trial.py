@@ -453,7 +453,11 @@ def patch_engine():
     assert old in text
     body = WATCH["looking every 0.2 s without blocking"].split("def watch():\n")[1].split("threading.Thread")[0]
     script.write_text(text.replace(old, "    import ctypes, msvcrt, time\n" + body), encoding="utf-8")
-    say("   engine script changed on this machine: non-blocking look at the pipe")
+    starter = REPO / "backend/engine/getitune_adapter.py"
+    text = starter.read_text(encoding="utf-8")
+    assert '"-I", "-u", str(script)' in text
+    starter.write_text(text.replace('"-I", "-u", str(script)', '"-I", "-X", "utf8", "-u", str(script)'), encoding="utf-8")
+    say("   changed on this machine: a non-blocking look at the pipe, and UTF-8 output of the engine")
 
 
 def segment():
