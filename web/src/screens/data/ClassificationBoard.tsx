@@ -1,3 +1,4 @@
+import { RelabelGoodDialog } from '../result/RelabelGoodDialog';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
@@ -49,6 +50,7 @@ import { Tag } from '../../components/Tag';
 import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksNormalLabel,
   classificationReadiness,
   classificationWarnings,
   synthesisEntry,
@@ -77,9 +79,8 @@ import { organize as O } from '../../messages.organize';
 import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
+import { NormalQuestion } from './NormalQuestion';
 import { useOrganizeContext } from './useOrganize';
-import { UploadPanel } from './UploadPanel';
-import type { Uploader } from './useUpload';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
 // 아주 좁은 화면은 이동과 나머지 동작을 같은 서랍에 둔다.
@@ -134,7 +135,7 @@ interface BoardProps {
   dataset: ClassificationDataset;
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
-  uploader: Uploader;
+  uploading: boolean;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
   onImport: (files: File[]) => void;
   onReadError: () => void;
@@ -210,18 +211,20 @@ export function ClassificationBoard({
   project,
   dataset,
   base,
-  uploader,
+  uploading,
   onPick,
   onImport,
   onReadError,
 }: BoardProps) {
-  /** 학습 준비·점검·정상 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
+  /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
   const organize = useOrganizeContext();
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
-  const { setNormal, saveNormal } = normal;
+  const { setNormal, saveNormal, declined } = normal;
+  /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
+  const [answeredNormal, setAnsweredNormal] = useState(false);
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -240,7 +243,9 @@ export function ClassificationBoard({
   const binLoading = filtered ? Boolean(organize?.loadingBins) : loadBin.isPending;
   const work = organize?.work ?? null;
   const remove = useRemovePhotos(projectId);
-  const [reviewDuplicates, setReviewDuplicates] = useState(false);
+  // 학습 시작 전 점검이 이름표가 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
+  const openedWithDuplicates = new URLSearchParams(location.search).get('duplicates') === '1';
+  const [reviewDuplicates, setReviewDuplicates] = useState(openedWithDuplicates);
   const addLabel = useAddLabel(projectId);
   const renameLabel = useRenameLabel(projectId);
   const deleteLabel = useDeleteLabel(projectId);
@@ -429,7 +434,18 @@ export function ClassificationBoard({
     },
   };
 
-  const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
+  const [correction, setCorrection] = useState<{
+    count: number;
+    label: string;
+    submit: (reason: string) => void;
+  } | null>(null);
+  const moveTo = (
+    ids: string[],
+    target: string,
+    label?: Label,
+    advance?: Advance,
+    reason?: string,
+  ) => {
     if (moving || binLoading || work?.busy) return;
     const real = ids.filter((id) => binOf.get(id) !== target);
     setRetryMove(null);
@@ -445,6 +461,7 @@ export function ClassificationBoard({
     move.mutate(
       {
         ids: real,
+        reason,
         target,
         revisions: revisions && Object.keys(revisions).length ? revisions : undefined,
         onProgress: (done, total) => setMoving({ done, total, advance }),
@@ -458,7 +475,13 @@ export function ClassificationBoard({
           if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
         },
         onError: (err) => {
-          if (isRevisionConflict(err)) {
+          if (err instanceof ApiError && err.code === 'correction_reason_required') {
+            setCorrection({
+              count: real.length,
+              label: label?.name ?? project.normalLabel ?? '양품',
+              submit: (text) => moveTo(real, target, label, advance, text),
+            });
+          } else if (isRevisionConflict(err)) {
             setZoom(null);
             setRetryMove({
               ids: real,
@@ -564,7 +587,7 @@ export function ClassificationBoard({
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
   const busy =
     moving !== null ||
-    uploader.busy ||
+    uploading ||
     group.isPending ||
     binLoading ||
     setNormal.isPending ||
@@ -679,12 +702,33 @@ export function ClassificationBoard({
       </div>
     ));
 
+  const labelNames = full.labels.map((l) => l.name);
+  const asksNormal =
+    operate &&
+    !fixedRoles &&
+    !training.active &&
+    readiness.ready &&
+    asksNormalLabel(project, labelNames, { declined, failed: setNormal.isError });
+  const askHere = asksNormal && manage;
   const readinessNote = (
     <span className="why">
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
         <span role="status">{M.normalSaving}</span>
+      ) : asksNormal ? (
+        manage ? (
+          <b>{M.normalAsk}</b>
+        ) : (
+          M.normalAskManager
+        )
+      ) : answeredNormal && readiness.ready && project.normalLabel && !training.readyNote ? (
+        <span role="status">
+          {M.normalAsked(
+            project.normalLabel,
+            labelNames.filter((name) => name !== project.normalLabel),
+          )}
+        </span>
       ) : (readiness.ready || trySynthesis) && training.readyNote ? (
         training.readyNote
       ) : experiment ? (
@@ -704,9 +748,17 @@ export function ClassificationBoard({
 
   return (
     <>
-      {/* 올리는 중·끝난 뒤에는 진행과 요약. 남은 허용량 줄은 아래 사진 추가 칸 안에 둔다 */}
-      <UploadPanel uploader={uploader} allowance={false} />
-      {uploader.state.phase !== 'running' && (
+      <RelabelGoodDialog
+        photo={correction}
+        normalLabel={correction?.label ?? ''}
+        busy={Boolean(moving)}
+        onCancel={() => setCorrection(null)}
+        onConfirm={(text) => {
+          setCorrection(null);
+          correction?.submit(text);
+        }}
+      />
+      {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">
             <FolderIcon />
@@ -1186,17 +1238,30 @@ export function ClassificationBoard({
           </div>
         )}
         <div className="footbar sticky">
-          {selected.size === 0 && readinessNote}
-          <NextTrainingButton
-            variant={training.operate ? 'primary' : 'default'}
-            title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
-            disabled={!operate || (!readiness.ready && !trySynthesis) || busy}
-            onClick={() =>
-              navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
-            }
-          >
-            {training.label}
-          </NextTrainingButton>
+          {askHere && selected.size === 0 && !setNormal.isPending ? (
+            <NormalQuestion
+              labels={labelNames}
+              disabled={busy}
+              onAnswer={(name) => {
+                setAnsweredNormal(true);
+                saveNormal(name);
+              }}
+            />
+          ) : (
+            <>
+              {selected.size === 0 && readinessNote}
+              <NextTrainingButton
+                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
+                disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
+                onClick={() =>
+                  navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
+                }
+              >
+                {training.label}
+              </NextTrainingButton>
+            </>
+          )}
         </div>
       </div>
 

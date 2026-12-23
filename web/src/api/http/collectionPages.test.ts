@@ -2,6 +2,27 @@ import { expect, it } from 'vitest';
 import { Http } from './client';
 import { createHttpApi } from './index';
 
+it('오늘 요약을 중지하면 남은 쪽도 중지하고 일부 장수를 합계로 반환하지 않는다', async () => {
+  const controller = new AbortController();
+  const pages: number[] = [];
+  const api = createHttpApi({
+    fetch: async (input, options) => {
+      const offset = Number(new URLSearchParams(String(input).split('?')[1]).get('offset') ?? 0);
+      pages.push(offset);
+      if (offset) {
+        controller.abort();
+        if (options?.signal?.aborted) throw new Error('중지');
+        return Response.json({ items: [] });
+      }
+      return Response.json({
+        items: Array.from({ length: 100 }, (_, id) => ({ projectId: String(id) })),
+      });
+    },
+  });
+  await expect(api.site?.getHome?.(controller.signal)).rejects.toThrow();
+  expect(pages).toEqual([0, 100]);
+});
+
 it('keeps existing filters and reads the remainder of a project collection', async () => {
   const calls: string[] = [];
   const http = new Http({
@@ -17,6 +38,34 @@ it('keeps existing filters and reads the remainder of a project collection', asy
   const result = await http.collection<{ items: number[] }>('/projects?filter=active');
   expect(result.items).toEqual(Array.from({ length: 101 }, (_, i) => i));
   expect(calls).toEqual(['?filter=active', '?filter=active&offset=100']);
+});
+
+it('오늘은 첫 다섯 프로젝트로 열기를 준비하고 마지막 쪽까지 이어 받는다', async () => {
+  const controller = new AbortController();
+  const steps: string[] = [];
+  const items = Array.from({ length: 511 }, (_, i) => ({
+    id: String(i),
+    name: String(i),
+    task: 'classification',
+    photoCount: 0,
+    labels: [],
+  }));
+  const api = createHttpApi({
+    fetch: async (input, options) => {
+      const params = new URLSearchParams(String(input).split('?')[1]);
+      const offset = Number(params.get('offset') ?? 0);
+      const limit = Number(params.get('limit') ?? 100);
+      steps.push(`읽기 ${offset} ${limit}`);
+      expect(options?.signal).toBe(controller.signal);
+      return Response.json({ items: items.slice(offset, offset + limit) });
+    },
+  });
+  const projects = await api.listProjects({
+    signal: controller.signal,
+    first: (page) => steps.push('열기 ' + page.map((p) => p.id).join(' ')),
+  });
+  expect(steps).toEqual(['읽기 0 5', '열기 0 1 2 3 4', '읽기 5 500', '읽기 505 500']);
+  expect(projects.map((p) => p.id)).toEqual(items.map((p) => p.id));
 });
 
 it.each([

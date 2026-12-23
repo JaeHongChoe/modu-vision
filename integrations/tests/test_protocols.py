@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 import socket
+import threading
 import time
 
 from asyncua import Client as UaClient, ua
@@ -9,9 +10,70 @@ import pytest
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
 from pymodbus.server import ModbusTcpServer
+import gateway
 from gateway import Config, serve
+from linesim import MemoryPlc, SERVER_ROLE, free_port
 from modu_line import Decision
 from protocols import transport, NAMESPACE
+
+
+@pytest.mark.parametrize("mode", gateway.MODES)
+def test_stop_during_translated_write_cancellation_leaves_link_not_ready(mode, tmp_path, monkeypatch):
+    import enip_io
+
+    stop = threading.Event()
+    writes = []
+    open_link = gateway.open_link
+    monkeypatch.setenv("MODU_LINE_KEY", "fixture")
+    # The implicit adapter normally lives for the lifetime of the event loop.
+    monkeypatch.setattr(enip_io, "_RUNNING", {})
+
+    @asynccontextmanager
+    async def delayed_ack(config):
+        if writes:
+            pytest.fail("reconnected after stop")
+        async with open_link(config) as link:
+            write = link.write
+
+            async def read():
+                return 0, 1
+
+            async def pending_write(frame):
+                await write(frame)
+                writes.append(frame)
+                if frame != gateway.INITIAL:
+                    # The PLC has the frame. Stop before the caller sees the acknowledgement.
+                    stop.set()
+                    try:
+                        await asyncio.Future()
+                    except asyncio.CancelledError as error:
+                        raise ConnectionError("request cancelled") from error
+
+            link.read, link.write = read, pending_write
+            yield link
+
+    monkeypatch.setattr(gateway, "open_link", delayed_ack)
+
+    async def run():
+        plc = None if mode in SERVER_ROLE else await MemoryPlc(mode).start()
+        try:
+            host, port = plc.gateway_endpoint() if plc else (socket.gethostbyname("localhost"), free_port())
+            config = Config(mode, host, port, "https://localhost/infer", spool=str(tmp_path),
+                            io_port=free_port(socket.SOCK_DGRAM))
+            task = asyncio.create_task(gateway.run(config, stop))
+            done, _ = await asyncio.wait({task}, timeout=10)
+            assert done, "gateway did not stop"
+            await task
+            assert writes[-2] != gateway.INITIAL and writes[-1] == gateway.INITIAL
+            if plc:
+                assert await plc.read() == gateway.INITIAL
+        finally:
+            if plc:
+                await plc.stop()
+            for adapter in enip_io._RUNNING.values():
+                await adapter.stop()
+
+    asyncio.run(run())
 
 
 @asynccontextmanager
@@ -191,3 +253,26 @@ def test_frame_folders_keep_only_the_latest_frames(tmp_path):
     every.take(part)
     every.close(part)
     assert list((tmp_path / "none" / "inspected").iterdir()) == []
+
+
+def test_listener_ports_stay_out_of_the_ephemeral_range():
+    """A port picked for a listener a test starts later must not be one that the system can hand to a
+    port-0 bind or an outgoing connection in the meantime (a fault proxy once took the gateway's)."""
+    import asyncio
+    from pathlib import Path
+    from linesim import FaultProxy, free_port
+
+    range_file = Path("/proc/sys/net/ipv4/ip_local_port_range")
+    floor = int(range_file.read_text().split()[0]) if range_file.exists() else 49152
+    ports = {free_port() for _ in range(50)} | {free_port(socket.SOCK_DGRAM) for _ in range(10)}
+    if floor > 21000:
+        assert all(20000 <= port < floor for port in ports)
+
+    async def own_port():
+        proxy = await FaultProxy(0).start()
+        port = proxy.port
+        await proxy.stop()
+        with pytest.raises(OSError, match="own target"):
+            await FaultProxy(port).start(port)
+
+    asyncio.run(own_port())

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { InspectionRun } from '../src/api/inspection';
 import { partImage } from './images';
-import { api, trainFast, until, upload } from './site-helpers';
+import { api, switchableRoute, trainFast, until, upload } from './site-helpers';
 
 test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭제 뒤에도 조회 당시 내역을 보인다', async ({
   page,
@@ -70,7 +70,8 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
     await expect(row).not.toContainText('오늘 받은 사진 없음');
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
 
-    await page.route(list, async (route) => {
+    const setList = await switchableRoute(page, list);
+    setList(async (route) => {
       const response = await route.fetch();
       const body = await response.json();
       delete body.items[0].queueLength;
@@ -79,7 +80,7 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
     await page.reload();
     await expect(row).toContainText('대기 중인 파일 수 미확인');
     await expect(row).not.toContainText('파일 0개');
-    await page.unroute(list);
+    setList();
     const ended = await stop(path);
     expect(ended.queueLength).toBe(2);
     expect(ended.processed).toBe(0);
@@ -98,7 +99,7 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
       await expect(page.locator('.inspection .lead')).toContainText('판정하지 않은 파일 2개');
     }
     // 실제 보관 기록에 손상된 수량과 여러 쪽의 과거 항목을 더해 확인한다.
-    await page.route(list, async (route) => {
+    setList(async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       const older = Array.from({ length: 7 }, (_, i) => ({
@@ -116,8 +117,8 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
       await route.fulfill({ response, json: { ...data, items: [...data.items, ...older] } });
     });
     await page.goto(home);
-    await expect(todo).toContainText('일부 검사의 재검 장수를 확인할 수 없습니다.');
-    await expect(todo).toContainText('재검 1장');
+    await expect(todo).toContainText('일부 검사의 확인 대기 장수를 확인할 수 없습니다.');
+    await expect(todo).toContainText('확인 대기 1장');
     await expect(todo).toContainText('장수를 확인한 검사만 합산했습니다.');
     await expect(todo.getByRole('link', { name: '검사 목록 보기' })).toHaveAttribute(
       'href',
@@ -143,13 +144,13 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
     expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(2);
     await next.click();
     await expect(group).toContainText('2 / 2쪽');
-    await expect(group).toContainText('시험 검사');
+    await expect(group).toContainText('비운영 검사');
     await expect(links).toHaveCount(3);
     await expect(links.last()).toHaveAttribute('href', home + '/inspect/a00005' + 'b'.repeat(26));
     await expect(next).toBeDisabled();
     await previous.click();
     await expect(group).toContainText('1 / 2쪽');
-    await page.unroute(list);
+    await page.unrouteAll({ behavior: 'wait' });
     await page.goto(home);
     await expect(todo).toContainText('판정하지 않은 파일 2개');
     await expect(todo).not.toContainText('다른 미처리 내역');

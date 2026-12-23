@@ -5,6 +5,7 @@
 import type { Dataset, TrainingPlan } from '../api/types';
 import type {
   AdvancedOptions,
+  CandidateEstimate,
   CandidateValidation,
   CatalogueModel,
   DefaultValue,
@@ -15,6 +16,7 @@ import type {
 } from '../api/training';
 import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
+import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
 
 type SearchModel = Pick<CatalogueModel, 'model' | 'trainable' | 'ranges' | 'defaults'>;
@@ -123,7 +125,7 @@ export function onlySelectedCandidate(job: Pick<SearchJob, 'selectedModelId' | '
   );
 }
 
-/** 현재의 정상 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
+/** 현재의 양품 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
 export function searchScores(
   rows: readonly Pick<CandidateValidation, 'failed' | 'missed' | 'wrong' | 'total'>[],
 ) {
@@ -154,7 +156,7 @@ export function secondsText(seconds: number): string {
   return s ? `${m}분 ${s}초` : `${m}분`;
 }
 
-/** 모델 기록이 동결 특징 분류기(이어 학습·위치 설명 없음)인가 */
+/** 모델 기록이 동결 특징 분류기(이어 학습 없음)인가 */
 export const isFastClassifier = (model: string | null | undefined): boolean =>
   typeof model === 'string' && model.startsWith('frozen_');
 
@@ -585,7 +587,10 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (m.correct != null && m.missed == null && m.wrong == null)
     parts.push(M.metricCorrect(m.correct));
   if (m.failed) parts.push(M.metricFailed(m.failed));
-  return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head;
+  if (m.notRecomputed != null) parts.push(M.metricNotRecomputed(m.notRecomputed));
+  const errors =
+    m.misclassifiedDefects == null ? '' : `${classReview.count(m.misclassifiedDefects)} · `;
+  return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */
@@ -610,6 +615,25 @@ export function totalSeconds(estimates: readonly (number | null | undefined)[]):
   if (estimates.length === 0 || estimates.some((e) => e == null || !Number.isFinite(e) || e <= 0))
     return null;
   return estimates.reduce<number>((sum, e) => sum + (e ?? 0), 0);
+}
+
+/**
+ * 지난 자동 학습의 모든 후보에 걸린 시간의 합(초). 지금 시작할 학습의 근거가 될 때만 값이 있다.
+ * 서버가 준 같은 조건의 기록(sameCondition)에 그 학습의 첫 후보가 있어야 하고, 후보가 모두 끝까지 학습했어야 한다.
+ * 첫 후보의 시간만으로는 말하지 않는다. 기본 후보는 빨리 끝나고 다음 후보는 몇 배 더 걸릴 수 있다.
+ */
+export function repeatedSearchSeconds(
+  search: Pick<SearchJob, 'automatic' | 'state' | 'maxRuns' | 'candidates'> | undefined,
+  sameCondition: CandidateEstimate | undefined,
+  maxRuns: number,
+): number | null {
+  const first = search?.candidates[0]?.jobId;
+  if (!search?.automatic || search.state !== 'done' || search.maxRuns !== maxRuns || !first)
+    return null;
+  if (!sameCondition?.basis?.samples.some((sample) => sample.jobId === first)) return null;
+  return totalSeconds(
+    search.candidates.map((c) => (c.state === 'done' ? c.progress?.elapsedSeconds : null)),
+  );
 }
 
 /** 작은 결함용 타일 학습의 입력 (검출·분할). 켜지 않으면 null이고 사진 전체로 학습한다(기본). */

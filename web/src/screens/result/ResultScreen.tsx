@@ -192,7 +192,7 @@ function GenericResultScreen() {
   ) : (
     <ReviewView key="review" project={project.data} results={data} />
   );
-  // 결과 아래 "결과가 만족스럽지 않으면": 고급 학습·화질 개선으로 가는 입구 하나
+  // 결과 아래 "결과가 기준에 미치지 못하면": 고급 학습·화질 개선으로 가는 입구 하나
   return (
     <div key={data.selection?.modelId} className="result-page">
       {project.data.sample && (

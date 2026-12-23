@@ -1,4 +1,5 @@
 import { JudgeError } from './JudgeError';
+import { RelabelGoodDialog, isMissedDefectToGood } from './RelabelGoodDialog';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   useCapabilities,
@@ -10,6 +11,7 @@ import {
   type Results,
   type WrongAction,
   type WrongPhoto,
+  type Photo,
 } from '../../api';
 import { Link } from 'react-router-dom';
 import { operation } from '../../messages.operation';
@@ -23,6 +25,15 @@ import { chartPhotos, PhotoSet, ThresholdPreviewCard } from './ThresholdPreview'
 import { evalCharts as EC } from '../../messages.evalcharts';
 import { weak as W } from '../../messages.weak';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
+import {
+  ExplanationControls,
+  ExplanationThumb,
+  HeatmapImage,
+  useExplanation,
+  useExplanationAvailable,
+} from '../../components/HeatmapOverlay';
+import { PhotoMarks } from '../../components/PhotoView';
+import { explanation as X } from '../../messages.explanation';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
@@ -34,7 +45,8 @@ import { Pill, Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { labelTone } from '../../domain/dataset';
 import { inspectionTask, TASKS } from '../../domain/tasks';
-import { groupWrong } from '../../domain/wrong';
+import { groupWrong, wrongKind } from '../../domain/wrong';
+import { classReview } from '../../messages.routing';
 import { folderPassHeld } from '../../domain/passEvidence';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
@@ -82,6 +94,8 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     : areaScope;
   usePageTitle(app.steps.result, project.name);
   const resolve = useResolveWrongPhoto(project.id);
+  /** 이름표를 양품으로 바꾸려는 놓친 불량 사진 (사유를 적어 확인한 뒤에만 바꾼다) */
+  const [toGood, setToGood] = useState<WrongPhoto | null>(null);
   const samples = useTestSamples(project.id);
   const judge = useJudgePhoto(project.id, choice);
   const judgeBox = useRef<HTMLDivElement>(null);
@@ -114,7 +128,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const evidence = R.passEvidence ?? (R.detection ? null : (project.passEvidence ?? null));
 
   // 놓친 불량: 검출은 사진마다 센 놓친 박스 수, 양품/불량 분류는 불량을 양품으로 본 사진 수.
-  // 정상 이름표가 아직 없으면 오판정을 가를 수 없으므로 자동 합격 근거의 놓친 불량 수를 쓴다(첫 문장의 미검과 같은 검증).
+  // 양품 이름표가 아직 없으면 오판정을 가를 수 없으므로 자동 합격 근거의 놓친 불량 수를 쓴다(첫 문장의 미검과 같은 검증).
   // 검출은 서버의 검증 재현율(정답 박스 기준)이 있으면 그 놓친 수를 쓴다 (오판정 사진 목록은 일부만 온다).
   const legacyMissedDefects = R.dense?.object
     ? R.dense.object.total - R.dense.object.hit
@@ -127,7 +141,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           ? // 현장 확인의 놓침은 검증 사진의 놓침이 아니다 (현장 근거가 있으면 검증 몫만)
             (evidence.validation?.misses ?? (evidence.field ? undefined : evidence.misses))
           : undefined;
-  const held = folderPassHeld(evidence, project.activeModelId);
+  const held = folderPassHeld(evidence);
   const missedNow =
     R.dense?.next === 'boxLimit'
       ? undefined
@@ -141,6 +155,21 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     noDefects: R.evaluationFacts?.defects === 0,
   });
   const missedFigure = decisionMissed(R, missedNow, partBound(evidence));
+  const classErrors = R.evaluationFacts?.misclassifiedDefects;
+  const canShowErrors =
+    !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
+  const facts = (
+    <>
+      <ul className="facts">
+        {R.facts.map((f) => (
+          <li key={f.text} className={f.tone}>
+            {f.text}
+          </li>
+        ))}
+      </ul>
+      <div className="advice">{R.advice}</div>
+    </>
+  );
 
   return (
     <section className="screen">
@@ -161,38 +190,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             {R.headline.highlight}
             {R.headline.after}
           </PageHeading>
-          {!R.dense && R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
-          {R.dense ? (
-            <>
-              <DenseReadingView reading={R.dense} unit={W.unit.detection} />
-              <details className="adv dense-details">
-                <summary>{W.detailSummary}</summary>
-                <div className="body">
-                  {R.dense.next !== 'boxLimit' && <p className="small muted">{W.readingGuide}</p>}
-                  {R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
-                  <ul className="facts">
-                    {R.facts.map((f) => (
-                      <li key={f.text} className={f.tone}>
-                        {f.text}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="advice">{R.advice}</div>
-                </div>
-              </details>
-            </>
-          ) : (
-            <>
-              <ul className="facts">
-                {R.facts.map((f) => (
-                  <li key={f.text} className={f.tone}>
-                    {f.text}
-                  </li>
-                ))}
-              </ul>
-              <div className="advice">{R.advice}</div>
-            </>
-          )}
+          {R.dense ? <DenseReadingView reading={R.dense} unit={W.unit.detection} /> : facts}
         </div>
         {!R.detection && (
           <ScoreBlock
@@ -219,11 +217,26 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         )}
       </div>
 
+      {/* 검증 점수만으로 선별한 사진 수는 판정 기준을 적용한 결과와 분리합니다. */}
+      {(R.dense || R.detection?.sortingSummary) && (
+        <details className="adv dense-details">
+          <summary>{W.detailSummary}</summary>
+          <div className="body">
+            {R.dense && R.dense.next !== 'boxLimit' && (
+              <p className="small muted">{W.readingGuide}</p>
+            )}
+            {R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
+            {R.dense && facts}
+          </div>
+        </details>
+      )}
+
       {!sorting && (
         <DecisionStrip
           project={project}
           verdict={verdict}
           missed={missedFigure}
+          errorsLink={canShowErrors ? '#wrong-good' : undefined}
           boxLimit={R.dense?.next === 'boxLimit'}
           trialOnly={serverTrialOnly(R.dense)}
           pretraining={R.dense?.pretrained}
@@ -248,7 +261,15 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       {model && showHistory && !regionChanged && (
         <TrainingHistoryNote model={model} history={history} />
       )}
-      <ThresholdPreviewCard project={project} />
+      <ThresholdPreviewCard
+        project={project}
+        testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+        decided={{
+          missed: missedNow,
+          misclassifiedDefects: classErrors,
+          missedLocations: R.evaluationFacts?.missedLocations,
+        }}
+      />
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 
       {R.detection && (
@@ -270,6 +291,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         ) : (
           <div>
             <WrongList
+              missingErrors={!!classErrors && !R.wrong.length}
               original={original}
               wrong={R.wrong}
               task={task}
@@ -282,10 +304,33 @@ export function ReviewView({ project, results: R }: ReviewProps) {
                   ? { id: resolve.variables.wrongId, message: resolve.error.message }
                   : null
               }
-              onAction={(w, action) =>
-                resolve.mutate({ wrongId: w.id, action, correction: w.correction })
-              }
+              onAction={(w, action) => {
+                if (
+                  action === 'relabel' &&
+                  isMissedDefectToGood(w, sorting ? null : project.normalLabel)
+                )
+                  setToGood(w);
+                else resolve.mutate({ wrongId: w.id, action, correction: w.correction });
+              }}
             />
+            {!sorting && project.normalLabel && (
+              <RelabelGoodDialog
+                photo={toGood}
+                normalLabel={project.normalLabel}
+                busy={resolve.isPending}
+                onCancel={() => setToGood(null)}
+                onConfirm={(reason) => {
+                  if (!toGood) return;
+                  resolve.mutate({
+                    wrongId: toGood.id,
+                    action: 'relabel',
+                    correction: toGood.correction,
+                    reason,
+                  });
+                  setToGood(null);
+                }}
+              />
+            )}
             <details className="adv detail-metrics">
               <summary>{M.detailSummary}</summary>
               <div className="body">
@@ -484,6 +529,7 @@ const WRONG_PAGE = 24;
 
 /** 오판정 사진: 놓친 불량 → 과검출 → 그 밖 순서. 사진을 누르면 크게 본다. */
 function WrongList({
+  missingErrors,
   original,
   wrong,
   task,
@@ -495,6 +541,7 @@ function WrongList({
   onAction,
 }: {
   canEdit: boolean;
+  missingErrors: boolean;
   issue: { id: string; message: string } | null;
   original?: string;
   wrong: WrongPhoto[];
@@ -508,6 +555,14 @@ function WrongList({
   const flat = groups.flatMap((g) => g.items);
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(WRONG_PAGE);
+  // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 켜 둔다. 판정·점수·순서와 무관한 표시다.
+  const [listMaps, setListMaps] = useState(false);
+  const [zoomMap, setZoomMap] = useState(true);
+  const [opacity, setOpacity] = useState(60);
+  const zoomed = zoom !== null ? flat[zoom] : undefined;
+  const explained = useExplanationAvailable(flat.find((w) => w.explanationUrl)?.explanationUrl);
+  const map = useExplanation(zoomed?.explanationUrl, zoomMap && zoomed !== undefined);
+  const mapUrl = zoomMap && map.data?.available ? (map.data.mapUrl ?? null) : null;
   let index = 0;
   return (
     <>
@@ -515,7 +570,9 @@ function WrongList({
         {original && <>{original} · </>}
         {M.wrongTitle} <span className="count">{common.photoCount(wrong.length)}</span>
       </h2>
-      {wrong.length === 0 ? (
+      {missingErrors ? (
+        <p className="warn-text section-lead">{classReview.unavailable}</p>
+      ) : wrong.length === 0 ? (
         <p className="muted section-lead">{original ? M.noWrongOriginal(original) : M.noWrong}</p>
       ) : (
         <p className="muted section-lead">{M.wrongLead}</p>
@@ -528,8 +585,27 @@ function WrongList({
           </Link>
         </p>
       )}
+      {explained && wrong.length > 0 && (
+        <div className="row explanation-list-toggle">
+          <label className="check small">
+            <input
+              type="checkbox"
+              checked={listMaps}
+              onChange={(e) => setListMaps(e.target.checked)}
+            />
+            {X.listToggle}
+          </label>
+          <span className="small muted">{X.note}</span>
+        </div>
+      )}
       {groups.map((g) => (
-        <section key={g.kind} className={`wrong-group ${g.kind}`} aria-label={M.groupTitle[g.kind]}>
+        <section
+          key={g.kind}
+          id={g.kind === 'missed' ? 'wrong-good' : undefined}
+          tabIndex={g.kind === 'missed' ? -1 : undefined}
+          className={`wrong-group ${g.kind}`}
+          aria-label={M.groupTitle[g.kind]}
+        >
           {g.kind !== 'other' && (
             <div className="wrong-group-head">
               <h3>
@@ -547,6 +623,7 @@ function WrongList({
                 <WrongCard
                   key={w.id}
                   w={w}
+                  showMap={listMaps}
                   index={i}
                   normalLabel={normalLabel}
                   busy={busy}
@@ -575,6 +652,34 @@ function WrongList({
           onIndex={setZoom}
           onClose={() => setZoom(null)}
           marksOf={(p) => flat.find((w) => w.photo === p)?.marks ?? []}
+          {...(explained
+            ? {
+                controls: (p: Photo) =>
+                  flat.find((w) => w.photo === p)?.explanationUrl ? (
+                    <ExplanationControls
+                      on={zoomMap}
+                      onChange={setZoomMap}
+                      opacity={opacity}
+                      onOpacity={setOpacity}
+                      state={map}
+                    />
+                  ) : null,
+                image: (p: Photo) =>
+                  mapUrl && zoomed?.photo === p ? (
+                    <HeatmapImage
+                      src={p.preview ?? p.url}
+                      name={p.file}
+                      heatmap={mapUrl}
+                      opacity={opacity}
+                      alt={X.alt}
+                      failedText={X.imageFailed}
+                      fill
+                    />
+                  ) : (
+                    <PhotoMarks marks={flat.find((w) => w.photo === p)?.marks ?? []} />
+                  ),
+              }
+            : {})}
           caption={(p) => {
             const w = flat.find((x) => x.photo === p);
             if (!w) return null;
@@ -600,6 +705,7 @@ function WrongList({
 
 function WrongCard({
   w,
+  showMap,
   index,
   normalLabel,
   busy,
@@ -611,6 +717,8 @@ function WrongCard({
   canEdit: boolean;
   issue?: string;
   w: WrongPhoto;
+  /** 목록 사진에 모델이 본 곳을 겹친다 */
+  showMap: boolean;
   index: number;
   normalLabel: string | null;
   busy: boolean;
@@ -627,8 +735,13 @@ function WrongCard({
         data-photo={w.photo.id}
       >
         <PhotoView photo={w.photo} marks={w.marks} />
+        {showMap && w.explanationUrl && <ExplanationThumb url={w.explanationUrl} />}
       </button>
-      <div>
+      <div className="wrong-copy">
+        <button type="button" className="link wrong-file" onClick={onZoom}>
+          <span dir="auto">{w.photo.file}</span>
+          <span>{M.openWrong}</span>
+        </button>
         <div className="vs">
           {w.suspectLabel && <Pill tone="warn">{M.suspect}</Pill>}
           <span>{M.truth}</span>
@@ -689,5 +802,16 @@ function decisionMissed(
   if (R.dense && R.evaluationFacts) return denseMissedFigure(R.evaluationFacts, note);
   if (object && object.total > 0)
     return missedFigure(object.total - object.hit, object.total, W.unit.detection, note);
-  return missedFigure(missed, R.evaluationFacts?.defects, '장', note);
+  const figure = missedFigure(missed, R.evaluationFacts?.defects, '장', note);
+  const split = R.evaluationFacts?.split;
+  if (!figure) return null;
+  const facts = R.evaluationFacts;
+  const errors = facts?.misclassifiedDefects;
+  const line = errors && missed === 0 ? classReview.reviewed : figure.line;
+  return {
+    ...figure,
+    line: split && ['val', 'test'].includes(split) ? M.missedBasis(split, line) : line,
+    classification:
+      facts && facts.defects > 0 && errors != null ? { errors, defects: facts.defects } : undefined,
+  };
 }

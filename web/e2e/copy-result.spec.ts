@@ -13,6 +13,11 @@ test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 �
   );
   // 확인할 사진이 남아 있으면 결과 저장은 접혀 있다
   await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await expect(
+    page.getByText(
+      '판정별 복사 폴더를 배출기나 제어기에 연결하지 마십시오. 사진이 어느 부품의 것인지는 증명되지 않습니다.',
+    ),
+  ).toBeVisible();
   await page.getByRole('button', { name: '복사', exact: true }).click();
   const result = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
   await expect(result).toBeVisible();

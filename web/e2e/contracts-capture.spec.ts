@@ -104,6 +104,7 @@ const STATES: State[] = [
     path: '/p/recent-screw/result?fake=fast&record=changed,partial',
     ready: (p) => expect(p.locator('.model-record')).toContainText('사진 3장'),
     prep: async (p) => {
+      await p.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
       await p.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
       await expect(p.getByText('다시 평가했습니다.')).toBeVisible();
       await p.locator('details.record-history summary').click();
@@ -114,6 +115,7 @@ const STATES: State[] = [
     path: '/p/recent-screw/result?fake=fast&record=changed,slow-eval',
     ready: (p) => expect(p.locator('.model-record')).toContainText('사진 3장'),
     prep: async (p) => {
+      await p.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
       await p.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
       await expect(p.getByText('서버의 평가 순서를 기다리는 중입니다.')).toBeVisible();
     },
@@ -199,11 +201,11 @@ const STATES: State[] = [
     ready: h1('프로젝트 설정'),
     prep: async (p) => {
       const f = fold(p, '두 사람 확인');
-      await expect(f.locator('summary')).toContainText('지금 0%');
+      await expect(f.locator('summary')).toContainText('지금 꺼짐');
       await f.locator('summary').click();
-      await f.getByLabel('다시 확인할 비율').fill('30');
-      await f.getByRole('button', { name: '비율 적용' }).click();
-      await expect(f.locator('summary')).toContainText('지금 30%');
+      await f.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+      await f.getByRole('button', { name: '설정 적용' }).click();
+      await expect(f.locator('summary')).toContainText('지금 켜짐');
     },
   },
   {
@@ -270,7 +272,7 @@ const STATES: State[] = [
     ready: h1('학습 시작'),
     prep: async (p) => {
       await p.getByRole('button', { name: '학습 시작', exact: true }).click();
-      await expect(p.getByRole('alert')).toContainText('작업이 하나 끝나면');
+      await expect(p.getByRole('alert')).toContainText('작업이 하나 끝난 뒤');
     },
   },
   {

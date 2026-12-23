@@ -117,7 +117,7 @@ try {
       mkdirSync(folder);
       writeFileSync(join(folder, 'sample.png'), partImage(123, true));
       await create('신규 검출 프로젝트', '불량 위치 검출');
-      await choose('사진 더 넣기', [join(folder, 'sample.png')]);
+      await choose('사진 추가', [join(folder, 'sample.png')]);
       await page.getByText(/사진 1장을 가져왔습니다/).waitFor();
       await page.goto('/');
       const response = await page.request.get('/api/v2/home');

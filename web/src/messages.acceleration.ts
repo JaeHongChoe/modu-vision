@@ -1,4 +1,4 @@
-import { exactThreshold, thresholdPercent } from './domain/thresholdText';
+import { exactThreshold, exactThresholdPercent } from './domain/thresholdText';
 import { num } from './domain/num';
 /**
  * 운영 → 모델 → 검사 실행 가속. 어조는 합니다체, 버튼·제목은 짧은 명사구.
@@ -94,7 +94,7 @@ export const acceleration = {
   /** 적용한 기록이 지금 맞지 않는 이유 (서버 코드) */
   problem: {
     criterion_changed:
-      '확인한 뒤 판정 기준(기준값·정상 이름표)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
+      '확인한 뒤 판정 기준(기준값·양품 이름표)이 바뀌었습니다. 새 기준으로 다시 확인한 뒤 적용하십시오.',
     check_superseded:
       '이 실행 방식의 후속 확인이 거절되거나 중단되었습니다. 원인을 해결한 뒤 다시 확인하고 적용하십시오.',
     check_unreadable:
@@ -189,7 +189,7 @@ export const acceleration = {
     passedBody: (n: number) =>
       `평가 사진 ${n.toLocaleString('ko-KR')}장에서 불합격이 재검이나 합격으로 바뀐 사진이 없고, 점수가 허용 오차보다 합격 쪽으로 움직인 사진도 없습니다.`,
     refusedBody:
-      '아래 이유로 이 확인을 통과하지 못했습니다. 지금 쓰는 실행 방식은 ‘현재 실행 방식’에서 확인하십시오.',
+      '아래 이유로 이 확인을 통과하지 못했습니다. 사용 중인 실행 방식은 ‘현재 실행 방식’에서 확인하십시오.',
     failedBody:
       '확인을 마치지 못했습니다. 다시 확인하십시오. 계속 실패하면 서버 기록을 관리자에게 전달하십시오.',
     cancelledBody: '확인을 취소했습니다.',
@@ -240,8 +240,7 @@ export const acceleration = {
     score,
     threshold: (value: number, asPercent: boolean) => {
       if (!asPercent) return exactThreshold(value, 2);
-      const text = thresholdPercent(value);
-      return Number.parseFloat(text) / 100 === value ? text : `${text} (${value})`;
+      return exactThresholdPercent(value);
     },
     noTimings: '비교를 마친 사진이 없어 처리 속도를 계산할 수 없습니다.',
     failedPairs:
@@ -271,10 +270,10 @@ export const acceleration = {
       referenceDevice: '기준 실행 장치',
       photoSize: '사진 크기 (넓이 순 가운데 사진)',
       photos: '평가 사진',
-      threshold: '판정 기준값',
+      threshold: '판정 기준',
       thresholds: {
         anomaly: '재검 기준(이상 점수)',
-        classification: '합격 후보 기준(양품 확신도)',
+        classification: '판정 기준(양품 확신도)',
         detection: '불합격 기준(박스 확신도)',
         segmentation: '불합격 기준(영역 확신도)',
         patch: '불량 점수 기준',
@@ -323,7 +322,7 @@ export const acceleration = {
       '모델 파일, 실행 환경, 판정 기준 또는 최근 확인 결과가 달라져 이 결과는 적용할 수 없습니다. 다시 확인하십시오.',
     method: '확인 방법',
     methodBody: [
-      '모델의 시험 사진(없으면 검증 사진)을 지금의 판정 기준으로 기준 실행과 가속 실행에서 각각 판정합니다.',
+      '모델의 시험 사진(없으면 검증 사진)을 현재 판정 기준으로 기준 실행과 가속 실행에서 각각 판정합니다.',
       '불합격이 재검·합격으로, 재검이 합격으로 바뀐 사진, 자동 합격 보류를 빼면 모델만으로 합격이 되는 사진, 불량 점수가 허용 오차(0.001, 큰 점수는 기준값과 점수 중 큰 값의 0.1%)보다 합격 쪽으로 움직인 사진, 어느 한쪽에서라도 결과를 얻지 못한 사진이 한 장이라도 있으면 사용을 거절합니다.',
       '재검이 불합격이 되는 것처럼 엄격해진 판정은 허용하고 결과에 표시합니다.',
       '적용 기록은 모델 파일, 실행 프로그램 버전, 장치, 판정 기준에 묶입니다. 하나라도 바뀌거나 재확인이 거절되면 다음 사진부터 기준 실행으로 판정하며, 다시 확인해야 적용할 수 있습니다.',
