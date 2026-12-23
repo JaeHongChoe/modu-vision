@@ -343,7 +343,8 @@ def test_same_detection_scores_look_shifted(tmp_path, monkeypatch):
         detector.predict = lambda im, minimum_score=0, s=score: [{"confidence": s}] if s >= minimum_score else []
         result = routes._predict_model(None, project, "d", image, "d.png", policy_state={"review_threshold": .8})
         photo = field.photo_score(result, project)
-        current.append(dict(modelVerdict=result["verdict"], fieldAssignment={"photoScore": photo}))
+        current.append(dict(modelVerdict=result["verdict"], fieldAssignment={"key": '["d"]', "config": {"modelId": "d"},
+                                                                                "photoScore": photo}))
     m = watch.score_measure(ref, current, "detection")
     require(m["level"] in (None, 0), m)
 

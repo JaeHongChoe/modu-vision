@@ -108,7 +108,7 @@ def test_scores_agree_between_evaluation_rows_and_the_ledger():
     assert ledger_score("classification", dict(defectScore=.1)) == .1
     assert ledger_score("classification", dict(prediction="good", score=.9, policy=dict(normalLabel="good"))) \
         == pytest.approx(.1)
-    assert ledger_score("detection", dict(fieldAssignment=dict(photoScore=.7))) == .7
+    assert ledger_score("detection", dict(fieldAssignment=dict(key='["m"]', config=dict(modelId="m"), photoScore=.7))) == .7
     assert ledger_score("detection", dict(fieldPhotoScore=.6)) == .6
     assert ledger_score("segmentation", dict(regions=[], modelVerdict="OK")) == 0.
     assert ledger_score("segmentation", dict(regions=[dict(confidence=.2), dict(confidence=.5)],

@@ -118,12 +118,13 @@ def test_trends_count_a_held_pass_candidate_whichever_reason_the_record_carries(
     if reason == "field_confirmation":
         # The older reason did not say what the model thought; the stream assignment does.
         assert operation_trends.fact(item)["held"] == 0
-        item["fieldAssignment"] = dict(stream="held", wouldPass=True)
+        item["fieldAssignment"] = dict(key='["m"]', config=dict(modelId="m"), stream="held", wouldPass=True)
     fact = operation_trends.fact(item)
     assert (fact["routed"], fact["would_pass"], fact["held"]) == (1, 1, 1)
     # A reject sampled for a person is review work, not a held pass.
     sampled = dict(item, reasons=["reject_sample"], modelWouldPass=False,
-                   fieldAssignment=dict(stream="rejected", wouldPass=False, sampled=True))
+                   fieldAssignment=dict(key='["m"]', config=dict(modelId="m"), stream="rejected", wouldPass=False,
+                                        sampled=True))
     assert (operation_trends.fact(sampled)["routed"], operation_trends.fact(sampled)["held"]) == (1, 0)
 
 

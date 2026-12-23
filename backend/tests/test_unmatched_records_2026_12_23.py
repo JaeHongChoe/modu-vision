@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from backend.api.v2 import decision_records, field_evidence, live_copies, record_recovery, store
+from backend.api.v2 import decision_reasons, decision_records, field_evidence, live_copies, record_recovery, report_tables, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_copy_folders_follow_2026_12_23 import KINDS, a_round_of_the_loop, floor  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
@@ -20,6 +20,7 @@ from backend.tests.test_team_server import team  # noqa: F401
 
 CODE = record_recovery.UNMATCHED
 REASON = decision_records.reason_details([CODE])[0]["message"]
+LISTED = (REASON, decision_reasons.SAMPLE_UNREADABLE)   # the list of what to confirm says which of the two it is
 ODD = {
     "the last entry is a number": lambda record: record["overrideHistory"].__setitem__(-1, 7),
     "the last entry is a word": lambda record: record["overrideHistory"].__setitem__(-1, "NG"),
@@ -32,6 +33,12 @@ ODD = {
     "the assignment has no key": lambda record: record["fieldAssignment"].pop("key"),
     "the assignment has no settings": lambda record: record["fieldAssignment"].pop("config"),
 }
+
+
+def stored(plant, run):
+    """The record as the ledger holds it."""
+    with decision_records.connection(store.v2_dir(plant.project)) as db:
+        return json.loads(db.execute("select body from mes.decisions where id=?", (run_id(run) + "-1",)).fetchone()[0])
 
 
 def spoil(plant, run, how):
@@ -69,7 +76,8 @@ def says_recheck(plant, run, *, checked):
         line, = csv.DictReader(io.StringIO(text))
         assert REVIEW in line.values() and REASON in line.values(), line
         asked = entry(person, plant.base, run)
-        assert asked and (asked["kind"], asked["reason"], asked["reasonText"]) == ("inspection", CODE, REASON), asked
+        sample = decision_records.sample_unreadable(stored(plant, run))
+        assert asked and (asked["kind"], asked["reason"], asked["reasonText"]) == ("inspection", CODE, LISTED[sample]), asked
         counts = person.get(plant.base + "/review", params=dict(summary=True)).raise_for_status().json()["counts"]
         assert counts["inspection"] == 1, counts
         summary = day(person, plant.base)
@@ -98,7 +106,7 @@ def test_the_query_and_the_program_ask_the_same_of_a_record():
     samples = [None, sample, {}, [], [1], 7, "text", dict(stream="audit"), dict(sample, key=None), dict(sample, config=None),
                *(dict(sample, key=key) for key in ("", "[", "[]", "[1]", "{}", '"model"', 7, [], ["model"])),
                *(dict(sample, config=config) for config in ([], 7, "text", {}))]
-    records = [dict(humanVerdict=human, overrideHistory=history, **more) for human in ("OK", None) for history in histories
+    records = [dict(humanVerdict=human, overrideHistory=history, **more) for human in ("OK", "NG", None) for history in histories
                for more in ({}, dict(sorting=True), dict(decisionSourceRun="r"), dict(carriedDecision=dict(sourceRun="r")))]
     records += [dict(humanVerdict="OK", overrideHistory=[good], fieldAssignment=assignment) for assignment in samples]
     records += [dict(humanVerdict="OK"), dict(humanVerdict=None)]
@@ -313,6 +321,147 @@ def test_a_waiting_photo_whose_assignment_says_nothing_keeps_its_inspection(plan
         says(plant.first, run, "NG").raise_for_status()
         assert run_id(run) not in kept(), how
         api.delete(run).raise_for_status()
+
+
+UNREAD = {   # J3-12: what is stored in the place of a whole assignment
+    "no key": lambda found: {key: value for key, value in found.items() if key != "key"},
+    "a text": lambda found: "damaged",
+    "an empty object": lambda found: {},
+    "neither key nor settings": lambda found: {key: value for key, value in found.items() if key not in ("key", "config")},
+}
+
+
+def counted(plant):
+    """How many photos of the list wait for a second person, and how many of the evidence do."""
+    counts = plant.manager.get(plant.base + "/review", params=dict(summary=True)).raise_for_status().json()["counts"]
+    with decision_records.connection(plant.directory) as db:
+        keys = [key for key, in db.execute("select key from mes.field_summary")]
+        return counts.get("second", 0), sum(field_evidence.read(db, key).get("secondChecksPending", 0) for key in keys)
+
+
+def unread(plant, run, how, *, both):
+    """The assignment is damaged in the ledger, or (``both``) in what the inspection says of the photo as well."""
+    with decision_records.connection(plant.directory) as db:
+        record = stored(plant, run)
+        record["fieldAssignment"] = UNREAD[how](record["fieldAssignment"])
+        db.execute("update mes.decisions set body=? where id=?", (json.dumps(record), run_id(run) + "-1"))
+    if both:
+        with sqlite3.connect(plant.directory / "inspections" / run_id(run) / "run.sqlite") as db:
+            result = json.loads(db.execute("select result from photos where id=1").fetchone()[0])
+            db.execute("update photos set result=? where id=1", (json.dumps(dict(result, fieldAssignment=record["fieldAssignment"])),))
+    decision_records._uninterpreted.clear()
+
+
+def waits(plant, run):
+    """Is the inspection kept for what people still have to do on its photo?"""
+    with decision_records.connection(plant.directory) as db:
+        return field_evidence.pending_run_review(db, run_id(run), store.metadata(plant.project)[0])
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+@pytest.mark.parametrize("both", [False, True], ids=["the ledger", "the inspection too"])
+@pytest.mark.parametrize("how", UNREAD)
+def test_a_pass_whose_assignment_cannot_be_read_ends_with_a_new_decision(plant, how, both, check):  # noqa: F811
+    api, base = plant.manager, plant.base
+    percent(api, base, 100)
+    run = inspected(plant, ("first", "OK"), ("second", "OK"))
+    percent(api, base, check)
+    whole, state = stored(plant, run)["fieldAssignment"], store.metadata(plant.project)[0]
+    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == PASS and counted(plant) == (0, 0)
+    unread(plant, run, how, both=both)
+
+    for _ in range(2):   # no start of the service makes it a pass, and it is no wait for a second person
+        assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == REVIEW and photo(api, run)["decision"] == "REVIEW"
+        record = stored(plant, run)
+        assert decision_records.sample_unreadable(record) and not decision_records.awaits_second(record, state)
+        assert decision_records.needs_second_check(record, state) and waits(plant, run)
+        assert entry(plant.second, base, run)["reasonText"] == decision_reasons.SAMPLE_UNREADABLE
+        assert counted(plant) == (0, 0) and day(api, base)["unreadable"] == [run_id(run) + "-1"]
+        _restart(plant.project, service=True)
+
+    says(plant.first, run, "OK").raise_for_status()
+    record = stored(plant, run)
+    assert record["fieldAssignment"] == (None if both else dict(whole, automaticPass=record["fieldAssignment"]["automaticPass"]))
+    assert not decision_records.sample_unreadable(record) and day(api, base)["unreadable"] == []
+    if check:
+        assert (photo(api, run)["decision"], photo(api, run)["secondCheck"]) == ("REVIEW", "pending")
+        assert decision_records.awaits_second(record, state) and counted(plant)[0] == 1
+        says(plant.second, run, "OK").raise_for_status()
+    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == PASS and photo(api, run)["decision"] == "OK"
+    assert counted(plant) == (0, 0) and not waits(plant, run)
+    api.post(run + "/archive").raise_for_status()
+    api.delete(run).raise_for_status()
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+@pytest.mark.parametrize("how", UNREAD)
+def test_a_reject_whose_assignment_cannot_be_read_waits_for_nobody_else(plant, how, check):  # noqa: F811
+    """A reject rests on what people said. Its second check runs as for every other one, and ends."""
+    api, base = plant.manager, plant.base
+    percent(api, base, check)
+    run = inspected(plant, ("first", "NG"))
+    state, before = store.metadata(plant.project)[0], counted(plant)[0]
+    assert counted(plant) == (bool(check), bool(check))
+    unread(plant, run, how, both=False)
+    for _ in range(2):
+        record = stored(plant, run)
+        assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == "불합격" and photo(api, run)["decision"] == "NG"
+        assert decision_records.needs_second_check(record, state) is decision_records.awaits_second(record, state) is bool(check)
+        assert counted(plant)[0] == before and waits(plant, run) is bool(check) and day(api, base)["unreadable"] == []
+        _restart(plant.project, service=True)
+    if check:
+        item = f"second/inspection/{run_id(run)}-1/{photo(api, run)['decisionRevision']}"   # as the list of second checks sends it
+        for action in (dict(action="claim"), dict(action="decide", verdict="NG", visibleMs=700)):
+            plant.second.post(base + "/review/actions", json=dict(item=item, **action)).raise_for_status()
+        assert not decision_records.needs_second_check(stored(plant, run), store.metadata(plant.project)[0])
+    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == "불합격" and counted(plant) == (0, 0) and not waits(plant, run)
+    api.post(run + "/archive").raise_for_status()
+    api.delete(run).raise_for_status()
+
+
+# What every version up to 3b8020416 wrote into an assignment (``field_evidence.assign`` there; ``sampled`` on some).
+@pytest.mark.parametrize("found", (dict(stream="audit"), dict(stream="audit", key=7, config={}, photoScore=.7)))
+def test_a_blind_sample_stays_blind_when_the_rest_of_its_assignment_is_damaged(plant, found):  # noqa: F811
+    """J3-12: a damaged assignment is no evidence, and that shows nobody the answer of the model on a photo that was
+    drawn to be judged without it: neither in the search nor in a report."""
+    run = inspected(plant)
+    with decision_records.connection(plant.directory) as db:
+        record = dict(stored(plant, run), fieldAssignment=found, modelVerdict="NG", score=.7, regions=[dict(cls="scratch")])
+        db.execute("update mes.decisions set body=? where id=?", (json.dumps(record), run_id(run) + "-1"))
+    row = ledger(plant.manager, plant.base)[run_id(run) + "-1"]
+    assert row["verdict"] == REVIEW and row["fieldAssignment"] is None and row["regions"] == []
+    assert not [name for name in ("modelVerdict", "modelWouldPass", "prediction", "score", "defectScore") if row.get(name) is not None]
+    assert report_tables.blind_sample(dict(verdict="REVIEW", fieldAssignment=found))
+
+
+WRITTEN = frozenset(("key config bundle group scope visual linkedBundles assignedAt receivedAt auditDeadline approximate photoScore seed "
+                     "draw stream excluded wouldPass suspended reason reentryEvidence passAuthority automaticPass percent newBundle "
+                     "rejected").split())
+
+
+@pytest.mark.parametrize("form", ["as it was assigned", "withdrawn", "none"])
+@pytest.mark.parametrize("word", ["OK", "NG", None], ids=["passed", "rejected", "nobody decided"])
+def test_an_update_changes_no_record_an_earlier_version_wrote(plant, form, word):  # noqa: F811
+    api, base = plant.manager, plant.base
+    percent(api, base, 0)
+    run = inspected(plant, *([("first", word)] if word else []))
+    record = stored(plant, run)
+    found = record["fieldAssignment"]
+    assert WRITTEN <= found.keys() <= WRITTEN | {"sampled"}
+    if form == "withdrawn":
+        record["fieldAssignment"] = dict(found, excluded=True, withdrawn=True, photoScore=None)
+    elif form == "none":
+        record["fieldAssignment"] = None
+    with decision_records.connection(plant.directory) as db:
+        db.execute("update mes.decisions set body=? where id=?", (json.dumps(record), run_id(run) + "-1"))
+    says_now = {"OK": PASS, "NG": "불합격", None: REVIEW}[word]
+    for _ in range(2):
+        assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == says_now
+        summary = day(api, base)
+        assert (summary["passed"], summary["failed"], summary["waiting"], summary["unreadable"]) == (
+            word == "OK", word == "NG", word is None, [])
+        assert not decision_records.sample_unreadable(stored(plant, run)) and decision_records.legible(stored(plant, run))
+        _restart(plant.project, service=True)
 
 
 @pytest.mark.parametrize("how", UNSAID)

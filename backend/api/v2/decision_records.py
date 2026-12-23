@@ -251,6 +251,9 @@ def save(db, item, *, field_state=None, notice_after=0):
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
     if sampled:
         field_evidence.refresh(db, item, previous)
+    elif kept := db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],)).fetchone():
+        db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
+        field_evidence.recount_withdrawals(db, {kept[0]: {}})
     from . import operation_trends
     operation_trends.record(db, item)
     return queued
@@ -468,10 +471,10 @@ def derive(db, root, project_id, spec, pid, data=None):
                     if event["revision"] == top["rev"] and event["event"] in ("decision", "settlement"):
                         event["stands"] = True
     facts = spec.get("policy") or {}
-    assignment = item.get("fieldAssignment")
-    if assignment and assignment.get("reentryEvidence"):
-        facts = dict(facts, automaticPassSuspended=assignment["suspended"], fieldReason=assignment["reason"],
-                     reentryEvidence=assignment.get("reentryEvidence"), passAuthority=assignment["passAuthority"])
+    assignment = field_evidence.assigned(item)
+    if assignment.get("reentryEvidence"):
+        facts = dict(facts, automaticPassSuspended=assignment.get("suspended", True), fieldReason=assignment.get("reason"),
+                     reentryEvidence=assignment["reentryEvidence"], passAuthority=assignment.get("passAuthority"))
     if criterion := item.get("passCriterion"):
         facts = dict(facts, passCriterion=criterion)
         if criterion["rule"] == "held":
@@ -881,8 +884,9 @@ def uninterpreted(row):
     name = row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}"
     if name not in _uninterpreted and len(_uninterpreted) < NAMED:
         _uninterpreted.add(name)
-        logging.getLogger(__name__).warning("The two-person check of the decision record %s cannot be interpreted; its pass "
-                                            "is held", name, exc_info=sys.exc_info()[0] is not None)
+        logging.getLogger(__name__).warning("The %s of the decision record %s cannot be interpreted; its pass is held",
+                                            "sample assignment" if sample_unreadable(row) else "two-person check", name,
+                                            exc_info=sys.exc_info()[0] is not None)
     return "unmatched"
 
 
@@ -902,11 +906,20 @@ def current_check(row, state):
 
 def legible(row):
     """Can what the present verdict of this record rests on be read: every entry of its history (``shown_history`` marks
-    one that cannot), who gave the good that stands (a category can be called OK), and the sample it was assigned to?"""
+    one that cannot), who gave the good that stands (a category can be called OK), and the sample it was assigned to? A
+    person's reject rests on their word alone, whatever became of the sample (J3-12)."""
     history = row.get("overrideHistory")
     return (history is None or isinstance(history, list) and all(
         isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
-            row, history) and (row.get("fieldAssignment") is None or field_evidence.complete(row["fieldAssignment"]))
+            row, history) and (row.get("humanVerdict") == "NG" or not sample_unreadable(row))
+
+
+def sample_unreadable(row):
+    """J3-12. Is the sample assignment of this record there, and does it not say what every version writes into one? Its
+    pass is a re-check then (``unmatched``), and nobody's second word ends that, since it is no question of who agreed.
+    The next decision a person gives on the photo ends it: ``save`` writes the assignment again from the inspection, or
+    none where the inspection has no whole one either, and the two-person check of that decision runs as always."""
+    return row.get("fieldAssignment") is not None and not field_evidence.complete(row["fieldAssignment"])
 
 
 def _good_is_signed(row, history):
@@ -949,14 +962,15 @@ ILLEGIBLE = f"""((coalesce(json_type(body,'$.overrideHistory'),'null') not in ('
                 select max(key) from json_each(body,'$.overrideHistory')
                 where case when type='object' then json_extract(value,'$.stands') end) end,
             (select max(key) from json_each(body,'$.overrideHistory') where type='object'))),1)
-    or {field_evidence.ODD_ASSIGNMENT})"""
+    or json_extract(body,'$.humanVerdict') is not 'NG' and {field_evidence.ODD_ASSIGNMENT})"""
 
 
 def unmatched(row, state):
     """Is this the pass of an inspected photo that its own record cannot support: an entry of its history cannot be read
-    (it could have been anything, a reject too), nobody signed the good that stands, or the second person's word cannot be matched with the decision? It is
-    no pass, with the two-person check on or off, until a person decides again: their decision writes the history anew
-    from the inspection (``photo_history``), and the entry that could not be read is gone.
+    (it could have been anything, a reject too), nobody signed the good that stands, its sample assignment says nothing
+    (``sample_unreadable``), or the second person's word cannot be matched with the decision? It is no pass, with the
+    two-person check on or off, until a person decides again: their decision writes the history and the assignment anew
+    from the inspection (``photo_history``, ``derive``), and what could not be read is gone.
     ``state``: the project's catalogue state, or a function that reads it."""
     if row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("verdict") not in ("합격", "OK"):
         return False
@@ -1165,8 +1179,15 @@ def _stands_now(row, state):
 
 
 def needs_second_check(row, state):
-    """A run's direct verdict is still provisional until the required second reviewer agrees."""
-    return unmatched(row, state) or current_check(row, state) not in (None, "agreed")
+    """A run's direct verdict is still provisional until the required second reviewer agrees (``awaits_second``), or until
+    a person decides again (``unmatched``). A caller that says which of the two it is, or names the photo, asks
+    ``awaits_second`` and ``sample_unreadable``."""
+    return unmatched(row, state) or awaits_second(row, state)
+
+
+def awaits_second(row, state):
+    """Is the word of a second person missing? Asked of what people said alone, not of the sample assignment."""
+    return current_check(dict(row, fieldAssignment=None), state) not in (None, "agreed")
 
 
 def audit_pending(row):
@@ -1287,10 +1308,10 @@ def decision_response(request, project, rows, limit, format):
             for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
                 row.pop(key, None)
         assignment = field_evidence.assigned(row)
+        if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
+            hide_pending_prediction(row)
         if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
             row["fieldAssignment"] = None
-        elif assignment.get("stream") == "audit" and audit_pending(row):
-            hide_pending_prediction(row)
         stop = stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None
         if stop:
             pass_stops.put(row, stop)

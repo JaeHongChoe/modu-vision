@@ -420,19 +420,25 @@ _odd = set()   # the records whose sample assignment the log named: once each, a
 
 def assigned(item):
     """The sample assignment (``fieldAssignment``) of a record or of a judged photo, empty when there is none. One of
-    another form than any version writes (no object, a key that names no model, a key without its settings or settings
-    without their key) says nothing about the photo: it is no evidence. A pass is asked for more (``complete``)."""
+    another form than any version writes says nothing about the photo: it is no evidence. The one rule for that is
+    ``complete``, also for a pass (``decision_records.legible``): every version since the first (2026-12-03) wrote the key
+    and the settings into each assignment, so an empty object, or one with neither, was not written by any."""
     found = item.get("fieldAssignment")
-    if found is None:
-        return {}
-    if complete(found) or isinstance(found, dict) and found.get("key") is None and found.get("config") is None:
-        return found
+    if found is None or complete(found):
+        return found or {}
     name = item.get("decisionId") or item.get("id")
     if name not in _odd and len(_odd) < 100:
         _odd.add(name)
         logging.getLogger(__name__).warning(
             "The sample assignment of the record %s cannot be interpreted: it counts as no evidence", name)
     return {}
+
+
+def audited(item):
+    """Was the photo drawn to be judged without the answer of the model? The word alone decides: when the rest of the
+    assignment is damaged the answer stays hidden, although the record is no evidence."""
+    found = item.get("fieldAssignment")
+    return isinstance(found, dict) and found.get("stream") == "audit"
 
 
 def complete(found):

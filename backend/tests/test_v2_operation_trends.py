@@ -32,7 +32,7 @@ def line(did, verdict, *, model_verdict="OK", human=None, when=None, part=None, 
     if would_pass is not None:
         item["modelWouldPass"] = would_pass
     if stream:
-        item["fieldAssignment"] = dict(stream=stream)
+        item["fieldAssignment"] = dict(key='["m"]', config=dict(modelId="m"), stream=stream)
     if human:
         item["initialVerdict"] = extra.get("initialVerdict", "재검")
     return item
@@ -544,7 +544,8 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
     base = f"/api/v2/projects/{pid}/{endpoint}"
     query = {"q": ".png"} if endpoint == "decision-search" else {}
     when = "2026-02-01T03:04:00+00:00"
-    sample = dict(stream="audit", percent=100, photoScore=.78291, wouldPass=True, rejected=False)
+    sample = dict(key='["m"]', config=dict(modelId="m"), stream="audit", percent=100, photoScore=.78291,
+                  wouldPass=True, rejected=False)
     first = dict(pid=1, event="decision", revision=3, decision="OK", actor="첫검토", at=when)
     run_id = "b" * 32
     rows = [
