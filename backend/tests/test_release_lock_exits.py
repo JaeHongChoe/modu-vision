@@ -6,13 +6,17 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+import re
 
 import pytest
 
 from backend import release_gate
 from backend.api.v2 import decision_records, pass_stops, store
+from backend.assistant import runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
+from backend.tests.test_api_v2_report_cover import cover_part, files
+from backend.tests.test_crosscheck_paths import today
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -101,3 +105,53 @@ def test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only():
     assert [condition.name for condition in pass_stops.CONDITIONS].count("release") == 1
     given = pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN)
     assert last.ask(None, given) == CODE == last.ask(None, replace(given, source=pass_stops.LINE))
+
+
+# ---------------------------------------------------------------- a photo inspected by this release: the places a pass
+# that no person confirmed was seen at in the product (docs/rebuild/design-release-locks-2026-12-23.md, 10.4)
+
+def _new(reviewers, monkeypatch):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).automatic()
+    case.expected, case.state = (REVIEW, REVIEW, None), "held by the lock from the start"
+    return case
+
+
+def test_a_photo_that_only_the_model_passes_is_a_recheck_at_every_exit_count_and_filter(reviewers, monkeypatch):  # noqa: F811
+    case = _new(reviewers, monkeypatch)
+    shown = [exit for exit in exits.SHOWN if exit is not exits.inspection_file]   # its column of a stop is empty here
+    said = {exit.__name__: exit(case) for exit in (*shown, *exits.HANDING_OUT, *exits.COUNTS)}
+    assert said == {**{exit.__name__: (REVIEW, None) for exit in shown},
+                    **{exit.__name__: REVIEW for exit in (*exits.HANDING_OUT, *exits.COUNTS)}}
+    assert today(case.api, case.base) == dict(inspected=1, passed=0, failed=0, waiting=1)
+    row, = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    assert row["reasons"] == ["pass_candidate_held"] and [detail["message"] for detail in row["reasonDetails"]] == [SENTENCE]
+    filed = exits._csv(case, case.run + "/results.csv", ("번호", "1"))
+    assert (filed["자동 판정"], filed["현재 판정"], filed["사유"], filed["수정 판정"]) == (REVIEW, REVIEW, SENTENCE, "")
+    assert PASS not in filed.values()
+
+
+@pytest.mark.parametrize("role", ("manager", "inspector", "labeller", "viewer"))
+def test_every_role_reads_the_same_recheck_in_the_list_and_the_cards(role, reviewers, monkeypatch):  # noqa: F811
+    case = _new(reviewers, monkeypatch)
+    users = {user["username"]: user["id"] for user in case.api.app.state.accounts.users()}
+    access = case.base + "/access"
+    losing = case.api.get(access).raise_for_status().json()["losingAccess"]
+    case.api.put(access, json=dict(mode="assigned", losingAccess=losing)).raise_for_status()
+    case.api.put(access + "/assignment", json=dict(userId=users["member"], role=role)).raise_for_status()
+    row, = case.other.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert (row["verdict"], row["decision"]) == ("REVIEW", None)
+    counts = case.other.get(case.run).raise_for_status().json()["counts"]
+    assert (counts.get("OK", 0), counts.get("REVIEW", 0)) == (0, 1)
+    assert case.other.get(case.run + "/photos", params=dict(verdict="OK", current=True)).raise_for_status().json()["items"] == []
+
+
+def test_the_signed_report_the_home_screen_and_the_assistant_name_no_automatic_pass(reviewers, monkeypatch):  # noqa: F811
+    case = _new(reviewers, monkeypatch)
+    html, _, _ = files(case.api, case.api.post(case.run + "/reports"))
+    numbers = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', cover_part(html)))
+    assert numbers["확인 없이 자동 합격"] == "0장" and numbers["재검률"] == "100.0%"
+    home, = [item for item in case.api.get("/api/v2/home").raise_for_status().json()["items"]
+             if item["projectId"] == case.base.rsplit("/", 1)[1]]
+    assert home["passAuthority"] is None and home["automaticPassHeld"] is not False and home["awaitingReviewCount"] == 1
+    told = object.__new__(runtime.Runtime).compact(dict(labels={}), case.api.get(case.run).raise_for_status().json())
+    assert told["counts"] == {"REVIEW": 1}

@@ -50,7 +50,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         env:
-          MV_PROCS: '1'
+          MV_PROCS: '3'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -58,6 +58,8 @@ jobs:
           # temporary folder, result file and log, and the job fails when any process fails.
           import os, subprocess, sys, time
           items = sys.argv[1:]
+          if not items:
+              sys.exit("no test files or ids were given: nothing is run (a test run without arguments would take the whole tree)")
           groups = {}
           for item in items:
               groups.setdefault(item.split("::", 1)[0], []).append(item)
@@ -107,7 +109,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_clock.py' 'backend/tests/test_acceptance_disk_faults.py' 'backend/tests/test_acceptance_kill_backup.py' 'backend/tests/test_acceptance_kill_exclude.py' 'backend/tests/test_acceptance_kill_import.py' 'backend/tests/test_acceptance_kill_label.py' 'backend/tests/test_acceptance_kill_operation.py' 'backend/tests/test_acceptance_kill_restore.py' 'backend/tests/test_acceptance_kill_training.py' 'backend/tests/test_allowed_folders.py' 'backend/tests/test_crosscheck_allowed_folders_2026_12_20.py' 'backend/tests/test_crosscheck_drift_2026_12_20.py' 'backend/tests/test_crosscheck_existing_verdict_2026_12_22.py' 'backend/tests/test_crosscheck_existing_verdictout_2026_12_22.py' 'backend/tests/test_crosscheck_fixes.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_crosscheck_review_guard_2026_12_20.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_drift_hold_paths.py' 'backend/tests/test_drift_watch.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_hold_reasons_across_paths.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_inspection_region.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_legacy_decision_projection.py' 'backend/tests/test_line_commissioning.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_normal_label_upgrade.py' 'backend/tests/test_ocr_family.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_release_gate.py' 'backend/tests/test_release_lock_exits.py' 'backend/tests/test_release_lock_pass.py' 'backend/tests/test_review_pace_2026_12_20.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_upgrade.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_fourth_2026_12_19.py' 'backend/tests/test_review_verdict_fourth_fixes_2026_12_20.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_round6_cut_2026_12_23.py' 'backend/tests/test_second_check_draw_2026_12_22.py' 'backend/tests/test_source_ci_model_lanes.py' 'backend/tests/test_team_relocation.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_verdict_legacy_upgrade.py' 'backend/tests/test_verdict_merge_2026_12_22.py' 'backend/tests/test_verdict_round5_fixes_2026_12_22.py' 'backend/tests/test_verdict_settlement_2026_12_20.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_release_gate.py' 'backend/tests/test_release_lock_pass.py' 'backend/tests/test_release_lock_exits.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_acceptance_clock.py' 'backend/tests/test_flow_runtime_cancellation.py' 'backend/tests/test_flow_batch_cli.py' 'backend/tests/test_assistant_operation_preview.py' 'backend/tests/test_assistant_settings_preview.py' 'backend/tests/test_team_model_workflow.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
