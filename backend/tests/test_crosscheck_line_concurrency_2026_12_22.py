@@ -22,10 +22,8 @@ def test_released_hold_survives_clock_step_before_record(own_pass, monkeypatch, 
         assert item["verdict"] == "합격"
         arrival = datetime.fromisoformat(item["time"])
         offset = next(offsets)
-        result = {"run": dict(level=2, photos=100, input="run", name=None, measures=[dict(key="score", level=2, n=100)])}
         with store.transaction(project) as state:
-            assert drift_watch._apply(state, project, item["modelId"], result, {})
-            held = state[drift_watch.HOLD]
+            held = drift_watch.place(state, item["modelId"], level=2, input="run")
         assert drift_watch.held(store.metadata(project)[0], item["modelId"])
         # Only the release clock changes. Both writes still commit after scoring and before record_line.
         released_at = (arrival + timedelta(seconds=offset)).isoformat() if offset else drift_watch.now_iso()

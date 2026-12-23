@@ -195,8 +195,10 @@ def test_the_hold_stops_a_line_pass_and_its_release_leaves_the_record(team, monk
     assert "line/line-held" in waiting, waiting
 
     assert api.post(base + "/drift/watch/release", json={"note": NOTE, "holdId": api.get(base + "/drift/watch").json()["hold"]["holdId"]}).status_code == 200
-    assert (ledger(api, base)["line-held"]["verdict"], ledger(api, base)["line-open"]["verdict"]) == (
-        held["verdict"], opened["verdict"])                  # the release rewrote neither record
+    held_now, open_now = (ledger(api, base)[name] for name in ("line-held", "line-open"))
+    assert held_now["verdict"] == held["verdict"]            # the release rewrote neither record
+    # A hold stood since the first photo came in: a re-check, and what was answered then beside it (V8).
+    assert (open_now["verdict"], open_now["recordedVerdict"]) == ("재검", opened["verdict"])
     after = line_request(project, monkeypatch, png(dot=3), "part-3", "line-after")
     assert after["verdict"] == "합격"
 

@@ -912,7 +912,7 @@ def _evidence_counts(case):
 @pytest.mark.parametrize("count", (
     lambda case: today(case.api, case.base)["passed"], _confirmed_today, _trend_counts,
     _change_watch_counts,
-    pytest.param(_evidence_counts, marks=pytest.mark.xfail(strict=True, reason="field_evidence counts the stored word: rc-line-1")),
+    _evidence_counts,
 ), ids=("today", "confirmed today", "trends", "change watch", "field evidence"))
 def test_a_good_on_a_photo_not_proven_to_show_its_part_is_counted_nowhere(count, reviewers, line, monkeypatch):
     case = _good_on_an_unproven_photo(reviewers, line, monkeypatch, modelVerdict="NG")

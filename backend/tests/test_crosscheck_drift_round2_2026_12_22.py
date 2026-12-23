@@ -435,7 +435,8 @@ def test_roles_and_assistant_copy(team, tmp_path, monkeypatch):  # noqa: F811
                 state["projectRoles"] = {uid: role}
         response = api.post(run + "/copy", json={"folder": "sorted"})
         if role in ("admin", "team", "manager"):
-            assert response.status_code == 409 and "drift_hold" in response.text, (role, response.text)
+            # Nothing is refused: the held pass goes into the re-check folder (one verdict at every exit, C5).
+            assert response.status_code == 200 and response.json()["copied"] == {"재검": 1}, (role, response.text)
         else:
             assert response.status_code == 403, (role, response.text)
         assert not in_pass_folder(folder)
@@ -454,7 +455,8 @@ def test_assistant_copy_across_approval(session, pair, monkeypatch):  # noqa: F8
     place(project)
     respond(api, rid, "approval", event, approve=True)
     end = wait(api, rid, "failed", "done")
-    assert end["state"] == "failed" and not in_pass_folder(Path(body["output"]))
+    assert end["state"] == "done" and not in_pass_folder(Path(body["output"]))
+    assert [path.parent.name for path in Path(body["output"]).rglob("*first.png")] == ["재검"]   # as every exit says (C5)
 
 
 def test_concurrent_line_requests(team, monkeypatch):  # noqa: F811
@@ -584,5 +586,6 @@ def test_delayed_copy_after_history_rollover(watching, monkeypatch):  # noqa: F8
     monkeypatch.setattr(inspection, "copy_file", delayed)
     drop("waiting.png", 144)
     until(lambda: sum(map(len, copies().values())) == 1)
-    assert checks == ["designation_cleared"] and rows(api, run)["waiting.png"][0] == "OK"
+    assert checks == ["designation_cleared"] and [
+        (row["verdict"], row["recordedVerdict"]) for row in api.get(run + "/photos").json()["items"]] == [("REVIEW", "OK")]
     require(set(copies()) == {"재검"}, copies())

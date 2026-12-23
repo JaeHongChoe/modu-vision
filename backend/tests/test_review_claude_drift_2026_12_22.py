@@ -107,8 +107,10 @@ def test_a_live_pass_withheld_from_the_pass_folder_waits_for_a_person(watching, 
     assert photo["reasonCode"] == "drift_hold" and "변화 감지" in photo["reasonMessage"]
     record, = records(project)
     assert (record["verdict"], record["reasons"], record["humanVerdict"]) == ("재검", ["drift_hold"], None)
-    # The model's own result is history, not rewritten; the server's step is in the photo's history.
-    assert photo["verdict"] == record["modelVerdict"] == "OK" and record["modelWouldPass"]
+    # The photo says re-check now and, beside it, what was said then (one verdict at every exit, C5); the model's own
+    # result is history, not rewritten, and the server's step is in the photo's history.
+    assert (photo["verdict"], photo["recordedVerdict"]) == ("REVIEW", "OK")
+    assert record["modelVerdict"] == "OK" and record["modelWouldPass"]
     assert [(e["event"], e["actor"], e["decision"]) for e in record["overrideHistory"]] == [("undo", "server", None)]
     # A person ends it, and taking that decision back never returns to the model's pass.
     decide(api, run, api.get(run).json(), 1, "OK", photo["decisionRevision"]).raise_for_status()
@@ -143,8 +145,9 @@ def test_a_repeated_pass_withheld_from_the_pass_folder_waits_for_a_person(watchi
     run = start()
     until(lambda: copies() == {"재검": ["one.png", "one.png"]})
     photo, = api.get(run + "/photos").json()["items"]
-    assert photo["needsReview"] and photo["decision"] is None and photo["decisionSourceRun"] is None
-    assert photo["reasonCode"] == "drift_hold" and photo["previousDecision"]["decision"] == "OK"
+    # No pass is repeated from another inspection (C1): this photo was a re-check of its own before the hold came.
+    assert (photo["verdict"], photo["decision"], photo.get("decisionSourceRun")) == ("REVIEW", None, None)
+    assert photo["reasonCode"] == "pass_candidate_held"
     assert passed(api, run) == 0
     # The person's decision on the first inspection is theirs and stays.
     assert api.get(first + "/photos").json()["items"][0]["decision"] == "OK" and passed(api, first) == 1
@@ -177,7 +180,8 @@ def test_a_copy_that_waited_through_a_designation_keeps_the_hold_of_its_own_mode
     monkeypatch.setattr(lifecycle, "check_space", full)
     drop("waited.png", 150)
     until(lambda: sum(map(len, copies().values())) == 1, 40)
-    assert blocked and rows(api, run)["waited.png"][0] == "OK"
+    waited = by_name(api, run)["waited.png"]
+    assert blocked and (waited["verdict"], waited["recordedVerdict"]) == ("REVIEW", "OK")   # one verdict everywhere (C5)
     state = store.read_state(project)
     assert watch.history(state)[-1]["event"] == "designation_cleared"
     require(copies() == {"재검": ["waited.png"]}, copies())
@@ -204,7 +208,8 @@ def test_photos_that_reached_the_live_folder_during_a_hold_are_reviewed_after_it
     drop("after.png", 200)
     until(lambda: api.get(run).json()["processed"] == 3)
     verdicts = {name: row[0] for name, row in rows(api, run).items()}
-    assert verdicts["before.png"] == "OK"
+    # It came in before the hold: a re-check since, with the pass it had been beside it (V8).
+    assert verdicts["before.png"] == "REVIEW" and by_name(api, run)["before.png"]["recordedVerdict"] == "OK"
     after = watch.window(store.v2_dir(project), "model", watch.since(store.read_state(project), "model"))
     require(verdicts["during.png"] == "REVIEW" and verdicts["after.png"] == "OK"
             and [row["name"] for row in after] == ["after.png"], (verdicts, [row["name"] for row in after]))
@@ -394,7 +399,6 @@ def test_a_damaged_project_does_not_stop_the_watch_of_the_others(watching):  # n
     require(held_within(project, 8), [t.name for t in api.app.state.inspection_threads if t.is_alive()])
 
 
-@defect("C10: one damaged project record also ends every project's alert delivery (decision_records.py)")
 def test_a_damaged_project_does_not_end_the_alert_loop(watching):  # noqa: F811
     api, *_ = watching
     loop, = [t for t in api.app.state.inspection_threads if t.name == "InspectionWebhook"]
@@ -1029,7 +1033,7 @@ def test_a_manager_sends_the_earlier_passes_to_a_person_in_one_action(watching, 
     until(lambda: copies() == {"재검": ["live.png"]})
     photos = by_name(api, folder)
     assert photos["a.png"]["reasonCode"] == "drift_recheck" and photos["a.png"]["needsReview"]
-    assert photos["a.png"]["verdict"] == "OK" and photos["a.png"]["decision"] is None
+    assert (photos["a.png"]["verdict"], photos["a.png"]["recordedVerdict"], photos["a.png"]["decision"]) == ("REVIEW", "OK", None)
     assert not photos["b.png"]["needsReview"] and passed(api, folder) == 1
     assert passed(api, before) == 1 and passed(api, run) == 0
     kept = {row["name"]: row for row in records(project)}
@@ -1188,7 +1192,10 @@ def test_a_file_found_after_a_hold_came_and_went_is_reviewed_whatever_its_times(
     drop("after.png", 200)
     until(lambda: api.get(run).json()["processed"] == 3)
     verdicts = {name: row[0] for name, row in rows(api, run).items()}
-    assert verdicts == {"before.png": "OK", "unknown.png": "REVIEW", "after.png": "OK"}
+    assert verdicts == {"before.png": "REVIEW", "unknown.png": "REVIEW", "after.png": "OK"}
+    # The one that came in before the hold had been a pass and is none since (V8); the other never was one.
+    said = {name: row.get("recordedVerdict") for name, row in by_name(api, run).items()}
+    assert (said["before.png"], said["unknown.png"]) == ("OK", None)
 
 
 def test_a_hold_that_came_and_went_during_an_upload_sends_the_photo_to_a_person(server, monkeypatch):  # noqa: F811

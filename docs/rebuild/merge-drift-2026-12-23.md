@@ -34,3 +34,53 @@
 | `backend/api/v2/pass_recall.py` | 이어받은 합격을 위한 갈래를 없앴다 | C1 |
 | `backend/api/v2/drift_watch.py` | `ledger_schema`가 스스로 연 거래를 닫는다 | 예행 2 |
 | `backend/api/v2/report_cover.py`, `report_tables.py`, `report_files.py`, `report_workbook.py` | 보류의 사유는 "보류 사유"로 적는다. 예외와 보류를 함께 적는 열은 "자동 합격 예외·보류 사유"다. 이 열 이름은 CSV에서도 바뀐다 | 화면 점검 S24 |
+
+## 기대가 바뀐 시험
+
+| 시험 | 바뀐 기대 | 규칙 |
+|---|---|---|
+| `test_review_claude_drift_2026_12_22.py`: `a_live_pass_withheld…`, `a_copy_that_waited_through_a_designation…`, `photos_that_reached_the_live_folder_during_a_hold…`, `a_manager_sends_the_earlier_passes…`, `a_file_found_after_a_hold_came_and_went…` | 보류 뒤에도 사진의 `verdict`가 합격이던 것을, `verdict`는 재검이고 `recordedVerdict`는 합격인 것으로 바꿨다 | C5, V8 |
+| 같은 파일: `a_repeated_pass_withheld…` | 이어받은 합격이 없으므로 그 사진은 처음부터 재검(`pass_candidate_held`)이다. 합격 폴더로 가지 않는다는 단언은 그대로다 | C1 |
+| `test_crosscheck_drift_round2_2026_12_22.py`: `roles_and_assistant_copy`, `assistant_copy_across_approval` | 보류 중 복사는 409가 아니라 성공이고 사진은 `재검` 폴더에 있다. 합격 폴더가 비었다는 단언은 그대로다 | C5 |
+| 같은 파일: `delayed_copy_after_history_rollover` | 위와 같이 재검과 당시 합격 | C5, V8 |
+| `test_crosscheck_drift_round3_2026_12_22.py`: `carried_replay_after_release` | 기대는 그대로다. 이어받은 합격은 이전 버전이 답한 것으로 만들고, 부품 번호 없이 보낸다 | C1 |
+| `test_drift_hold_paths.py`: `the_hold_stops_a_line_pass…` | 해제 뒤 보류 전의 라인 합격은 재검으로 읽히고 당시 합격이 함께 나온다 | V8 |
+| `test_unproven_photo.py`: `the_comparison_of_held_passes…[OK]` | 비교에서 빼던 것을 확인 대기 1건으로 센다. 양품 의견은 판정 칸이 아니라 이력에서 읽는다 | 하나의 판정 |
+| `test_field_misses.py` | 기대는 그대로다. 기록의 모양을 카탈로그의 동의와 같게 했고, 다른 사람의 판정이나 없는 판정에 한 동의는 세지 않는다는 단언을 더했다 | 의견은 `opinions.py`만 |
+| `test_crosscheck_line_concurrency_2026_12_22.py` | 기대는 그대로다. 보류를 `drift_watch.place`로 만든다 | 없음 (준비 단계) |
+| `test_one_verdict_at_every_exit.py`: `held and released since it arrived`, `the hold cannot be read` | 기대는 그대로다. 보류와 해제를 실제 경로로 한다. 행 세 개를 더했다: 비교 기준 없음, 접수 때의 상태 없음, 사람의 합격과 끝난 보류 | V8 |
+| `test_operations_stage2.py`, `manual.test.ts` | 열 이름 "자동 합격 예외·보류 사유" | S24 |
+
+## 예상 실패 표시
+
+| 시험 | 처리 | 이유 |
+|---|---|---|
+| X7 | 없앰 | 중간 비율은 저장되지 않거나 모든 합격으로 읽는다(C3). 끈 뒤에는 이전 버전의 기록이 재검으로 읽힌다(C1) |
+| X18 되돌린 경우 | 없앰 | 줄기에서 이미 닫혔고 합친 뒤에도 통과한다 |
+| C9 | 없앰 | 합격을 이어받지 않는다(C1). 응답이 `재검`이고 `carriedDecision`이 없다는 단언을 더했다 |
+| C10 | 없앰 | 줄기의 통보 작업에서 닫혔다 |
+| `test_one_verdict_at_every_exit.py`의 `field evidence`(증명되지 않은 라인 사진의 양품) | 없앰 | rc-line-1의 몫으로 적혀 있었으나 이 브랜치의 `summarize`가 닫는다 |
+| R11 | 남김 | 결정 c와 반대되는 기대다. 결과는 불합격이므로 합격이 나가지 않는다. 맡은 곳: 이 브랜치 |
+| T12 | 남김 | 철회한 지적이다. 판정 기록이 둘이고 서버는 두 부품과 구별할 수 없다. 더 세는 쪽이라 문을 열지 않는다. 맡은 곳: 이 브랜치 |
+| 추첨 `an_audited_part_keeps_its_audit…`, `test_crosscheck_drift_2026_12_20.py`의 두 번째 값 | 남김 | 2026-12-22 결정으로 철회했다. 번호로 추첨을 넘기지 않는다. 맡은 곳: 이 브랜치 |
+
+## 덧붙인 지시의 줄마다
+
+| 줄 | 처리 |
+|---|---|
+| 끝난 보류 중에 받은 사진을 사람이 합격으로 판정한 경우 | 함. 합격은 서고, 유리한 근거로는 세지 않는다. 출구 표에도 행이 있다 |
+| 보류를 `pass_stops`의 한 항목으로 | 함(`change_watch`). `StagedCopy.publish`가 변화 감지의 잠금을 받는 일은 rc-admin-1의 차례에 남는다 |
+| 사람의 의견은 `opinions.py`로만 | 함. `HELD_REASONS` 두 벌은 겹친 것이 아니다(이유는 3차 보고서) |
+| 부록 C(V12): 사진을 열지 않고 정리하는 시험 1건 | 이 바탕에서는 해당 없음. `test_review_claude_drift_2026_12_22.py`에 그 이유로 실패하는 시험이 없다 |
+| D5: 빈 대역 모델을 지정하는 시험에 `stand_in_weights()` | 남김. rc-perf-1을 합친 뒤에야 필요하다 |
+| 현재 판정은 어디서나 하나 | 함. 이 브랜치에 따로 읽는 곳은 없다 |
+| X7, X18, R11 | 위의 표 |
+| `summarize` 863~870줄 | 줄기 쪽을 그대로 두었다. rc-line-1의 몫이다 |
+| 재전송을 200 재검으로 | 남김. fx-linehard-1의 함수로 바뀐다. 지금은 409다 |
+| 라인 불합격의 `fit_pass`, `passToFail` 알림 | 해당 없음. 라인 계약의 몫이다 |
+| 예행 1 `beginning`의 `seq` | 이미 되어 있다 |
+| 예행 2 `ledger_schema`의 거래 | 함. 시험을 더했다(`test_drift_gate.py`) |
+| 예행 4 설명서 두 문장 | 복사 문장은 고쳤다. 재전송 문장은 fx-linehard-1의 차례에 남는다 |
+| 예행 7 `pass_progress.conditions` | 해당 없음. 그 파일이 이 바탕에 없다 |
+| 07:49, 08:03, 08:14, 08:20에 더한 규칙(역할과 무관한 숫자, 정정 통보, 두 방향의 복사 폴더, 가림의 범위) | 남김. 줄기의 마지막 상태와 함께 온다. 그 차이를 합칠 때 같은 파일을 다시 돌린다 |
+

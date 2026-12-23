@@ -101,10 +101,10 @@ def line(team, monkeypatch):
     earn(project, streams[0])
     api.cookies.clear()
 
-    def send(index=0, name="first"):
+    def send(index=0, name="first", part=True):
         return api.post(base + "/models/operating/infer", files={"file": (name + ".png", png(), "image/png")},
                         headers={"Authorization": "Bearer " + keys[index]["key"], "Idempotency-Key": name},
-                        params=dict(partId=name))
+                        params=dict(partId=name) if part else {})
     return api, base, project, streams, send
 
 
@@ -594,6 +594,7 @@ def test_concurrent_ticks(server, monkeypatch):  # noqa: F811
 
 # T19: replay mistakes a carried pass for a human decision on this very part
 def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
+    from backend.api.v2 import carried
     from backend.tests.test_crosscheck_verdict import decide
 
     api, base, project, streams, send = line(team, monkeypatch)
@@ -603,16 +604,19 @@ def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
     assert not passed(api, run)
     decide(api, run, summary, 1, "OK", 0).raise_for_status()
     api.cookies.clear()
-    first = send()
+    with monkeypatch.context() as earlier:
+        # No pass is carried any more (C1), and nothing to a part with a number: an earlier version answered so.
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        first = send(part=False)
     first.raise_for_status()
     assert first.json()["verdict"] == "합격" and first.json()["carriedDecision"]
     place(project)
-    assert send().status_code == 409
+    assert send(part=False).status_code == 409
     api.headers.update(login(api, "admin"))
     release(api, base)
     api.cookies.clear()
     assert watch.unwatched(store.metadata(project)[0], "model", streams[0]) == watch.COLLECTING
-    replay = send()
+    replay = send(part=False)
     require(replay.status_code == 409 or replay.json()["verdict"] != "합격", replay.status_code)
 
 

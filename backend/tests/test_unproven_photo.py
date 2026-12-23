@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from backend.api.v2 import calibration, decision_records as ledger, drift, field_evidence as field, operation_trends
+from backend.api.v2 import calibration, decision_records as ledger, drift, field_evidence as field, operation_trends, opinions
 from backend.tests.test_field_evidence import confirm, inspect, opened
 
 AT = "2026-01-01T00:00:00+00:00"
@@ -112,7 +112,7 @@ def test_the_evidence_of_a_gate_does_not_count_a_good_and_counts_a_reject(tmp_pa
         assert field.read(db, cfg["key"])["missed"] == before["missed"] + 1
 
 
-@pytest.mark.parametrize("human, counted", [("OK", (0, 0, 0, 0)), ("NG", (1, 0, 1, 0)), (None, (1, 0, 0, 1))])
+@pytest.mark.parametrize("human, counted", [("OK", (1, 0, 0, 1)), ("NG", (1, 0, 1, 0)), (None, (1, 0, 0, 1))])
 def test_the_comparison_of_held_passes_does_not_count_a_good_and_counts_a_reject(tmp_path, human, counted):
     item = unproven(dict(decisionId="d", modelId="m", name="a.png", time=AT, verdict="불합격" if human == "NG" else "재검",
                          humanVerdict=human, modelVerdict="OK", modelWouldPass=True, initialVerdict="재검",
@@ -121,5 +121,8 @@ def test_the_comparison_of_held_passes_does_not_count_a_good_and_counts_a_reject
     with ledger.connection(tmp_path) as db:
         operation_trends.record(db, item)
         totals = db.execute("select held,held_ok,held_ng,held_open from mes.trend_totals").fetchone()
-        assert db.execute("select human from mes.trend_facts").fetchone() == (human,)   # their opinion stays readable
+        # A good on such a photo is an opinion and no verdict: the held pass is still open in the counts (one verdict
+        # everywhere), and the opinion stays readable in the history.
+        assert db.execute("select human from mes.trend_facts").fetchone() == ("NG" if human == "NG" else None,)
+    assert opinions.undisputed_good_stands(item, opinions.kept(item)) is (human == "OK")
     assert totals == counted
