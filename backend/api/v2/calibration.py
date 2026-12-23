@@ -194,7 +194,9 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         history = item["overrideHistory"]
         event = history[-1]
-        pending = decision_records.needs_second_check(item, state)
+        # Whether the second person has spoken does not rest on the field unit. A damaged one would read as waiting for
+        # ever (``decision_records.legible``), and the photo that stops the proposal would never be named.
+        pending = decision_records.needs_second_check(dict(item, fieldAssignment=None) if unreadable else item, state)
         if not isinstance(event, dict) or event.get("decision") != item["humanVerdict"]:
             conflicts.add(key)
             if not pending and samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
