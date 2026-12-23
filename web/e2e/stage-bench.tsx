@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { ZoomStage, type StageHandle, type ZoomTiles } from '../src/components/ZoomStage';
+import { MenuButton } from '../src/components/MenuButton';
 import { ToastProvider, useToast } from '../src/components/Toast';
 import type { StageValues } from '../src/domain/stageView';
 import '../src/styles/index.css';
@@ -31,12 +32,14 @@ declare global {
   }
 }
 
-const PHOTOS = [
+const PHOTOS: { id: string; width: number; height: number; tileSize?: number }[] = [
   { id: 'a', width: 5000, height: 4000 },
   { id: 'b', width: 5000, height: 4000 },
   { id: 'c', width: 1600, height: 1200 },
   { id: 'd', width: 2600, height: 2000 },
-] as const;
+  // 조각이 작아 1920×1080 창에서도 64개가 넘게 보인다
+  { id: 'e', width: 5000, height: 4000, tileSize: 256 },
+];
 /** 모델이 표시한 자리 */
 const NEEDED = { scale: 1.5, area: { x: 4000, y: 3000, w: 60, h: 40 } };
 
@@ -52,7 +55,12 @@ function Screen() {
   const base = `/bench/${photo.id}/base.svg${marks ? '?marks=1' : ''}`;
   const tiles = useMemo<ZoomTiles>(
     () => ({
-      grid: { width: photo.width, height: photo.height, tileSize: 1024, maxLevel: 3 },
+      grid: {
+        width: photo.width,
+        height: photo.height,
+        tileSize: photo.tileSize ?? 1024,
+        maxLevel: 3,
+      },
       url: (t) =>
         `/bench/${photo.id}/tile-${t.level}-${t.col}-${t.row}.svg?w=${t.w}&h=${t.h}${marks ? '&marks=1' : ''}`,
     }),
@@ -85,6 +93,16 @@ function Screen() {
   }, []);
   return (
     <div className="review" style={{ padding: '120px 24px 16px' }}>
+      <div style={{ position: 'absolute', top: 80, left: 400 }}>
+        <MenuButton
+          label="시험 메뉴"
+          items={[1, 2, 3, 4, 5, 6].map((n) => ({
+            id: String(n),
+            label: `메뉴 항목 ${n}`,
+            onSelect: () => {},
+          }))}
+        />
+      </div>
       <div className="review-grid">
         <div className="review-image" style={{ height: 'calc(100vh - 136px)' }}>
           <ZoomStage

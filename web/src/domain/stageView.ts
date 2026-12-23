@@ -25,6 +25,13 @@ export interface Box {
   h: number;
 }
 
+/**
+ * 본 것으로 치는 배율. 브라우저를 100%보다 작게 보면 브라우저 픽셀 하나가 화면 장치의 픽셀 하나보다 작으므로 그만큼
+ * 낮춘다(50%에서 1은 0.5다). 100%보다 크게 보거나 고해상도 화면이어도 더 쳐주지는 않는다.
+ */
+export const countedScale = (scale: number, devicePixelRatio: number) =>
+  scale * Math.min(1, devicePixelRatio);
+
 /* ---------- 본 자리 ---------- */
 
 export interface SeenGrid {
@@ -65,7 +72,10 @@ export function common(a: Box, b: Box): Box {
   };
 }
 
-/** 이 보기로 ms 동안 보였다. shown은 창에 실제로 드러난 부분, covers는 사진을 가린 상자들. */
+/**
+ * 이 보기로 ms 동안 보였다. shown은 창에 실제로 드러난 부분, covers는 사진을 가린 상자들.
+ * counted는 본 것으로 치는 배율(countedScale)이다. 자리는 언제나 view의 배율로 셈한다.
+ */
 export function addLook(
   grid: SeenGrid,
   view: View,
@@ -73,6 +83,7 @@ export function addLook(
   ms: number,
   shown: Box = { x: 0, y: 0, w: viewport.width, h: viewport.height },
   covers: readonly Box[] = [],
+  counted = view.scale,
 ): void {
   if (!(ms > 0) || !(view.scale > 0)) return;
   const px = grid.cell * view.scale;
@@ -101,7 +112,7 @@ export function addLook(
       r0: Math.floor((b.y + EDGE - view.y) / px),
       r1: Math.ceil((b.y + b.h - EDGE - view.y) / px) - 1,
     }));
-  const step = stepOf(view.scale);
+  const step = stepOf(counted);
   let time = grid.time.get(step);
   if (!time) grid.time.set(step, (time = new Float32Array(grid.cols * grid.rows)));
   for (let r = r0; r <= r1; r++)
@@ -136,6 +147,47 @@ export function shareSeen(grid: SeenGrid, scale: number): number {
     }
   }
   return missing ? area / (grid.image.width * grid.image.height) : 1;
+}
+
+/* ---------- 사진 위에 뜬 것을 찾는 점 ---------- */
+
+/** 안쪽 점과 가장자리 점의 수. 한 점을 묻는 데 0.01밀리초쯤 들므로 한 번에 1밀리초를 넘지 않게 정했다. */
+const PROBES_INSIDE = 64;
+const PROBES_EDGE = 20;
+/** 점을 이보다 촘촘히 놓지 않는다 */
+const PROBE_MIN = 32;
+/** 가장자리 점은 끝에서 이만큼 안쪽이다: 둘레의 반올림을 가린 것으로 읽지 않는다 */
+const PROBE_INSET = 2;
+/** 셀 때마다 점을 칸의 4분의 1씩 옮긴다. 네 번이면 가로와 세로가 모두 네 배로 촘촘해지고, 다음 네 번은 그 사이를 메운다. */
+const SHIFT_X = [0, 2, 1, 3, 2, 0, 3, 1];
+const SHIFT_Y = [0, 2, 3, 1, 0, 2, 3, 1];
+
+/** 드러난 부분에서 이번에 물어볼 점들. 화면의 틀처럼 옆에서 들어온 얇은 것은 가장자리 점이 바로 찾는다. */
+export function probePoints(shown: Box, turn: number): { x: number; y: number }[] {
+  if (shown.w <= PROBE_INSET * 2 || shown.h <= PROBE_INSET * 2) return [];
+  const k = turn % SHIFT_X.length;
+  const [fx, fy] = [SHIFT_X[k]! / 4 + 1 / 8, SHIFT_Y[k]! / 4 + 1 / 8];
+  const count = (length: number, n: number) =>
+    Math.max(1, Math.min(Math.round(n), Math.ceil(length / PROBE_MIN)));
+  const spread = (from: number, length: number, n: number, f: number) =>
+    Array.from({ length: n }, (_, i) => from + ((i + f) * length) / n);
+  const cols = count(shown.w, Math.sqrt((PROBES_INSIDE * shown.w) / shown.h));
+  const rows = count(shown.h, PROBES_INSIDE / cols);
+  const across = (PROBES_EDGE / 2) * (shown.w / (shown.w + shown.h));
+  const top = spread(shown.x, shown.w, count(shown.w, across), fx);
+  const side = spread(shown.y, shown.h, count(shown.h, PROBES_EDGE / 2 - across), fy);
+  const xs = spread(shown.x, shown.w, cols, fx);
+  return [
+    ...top.flatMap((x) => [
+      { x, y: shown.y + PROBE_INSET },
+      { x, y: shown.y + shown.h - PROBE_INSET },
+    ]),
+    ...side.flatMap((y) => [
+      { x: shown.x + PROBE_INSET, y },
+      { x: shown.x + shown.w - PROBE_INSET, y },
+    ]),
+    ...spread(shown.y, shown.h, rows, fy).flatMap((y) => xs.map((x) => ({ x, y }))),
+  ];
 }
 
 /* ---------- 전체 사진 그림의 자리 ---------- */
@@ -291,8 +343,8 @@ export function tourStops(image: Size, viewport: Size, scale: number): TourStop[
 
 /**
  * 원본을 보지 못한 이유. null이면 막힌 것이 없다(확대하지 않아 원본을 청하지 않은 것은 여기에 들지 않는다).
- * - not-loaded: 확대했지만 원본 해상도(조각 또는 원본 사진)를 받지 못한 적이 있다. 다른 사진을 열거나, 다시 받기로
- *   지금 보기에 필요한 것을 다 받을 때까지 남는다
+ * - not-loaded: 확대했지만 원본 해상도(조각 또는 원본 사진)를 받지 못한 적이 있다. 다른 사진을 열거나, 받지 못한
+ *   바로 그 부분이 모두 올 때까지 남는다
  * - size-unknown: 원본 크기를 받지 못했다. 배율은 미리 보기의 것이다
  * - preview-only: 이 화면에는 미리 보기만 제공된다
  */
@@ -300,8 +352,9 @@ export type OriginalNotSeen = null | 'not-loaded' | 'size-unknown' | 'preview-on
 
 export interface StageValues {
   /**
-   * 맞춤 배율: 원본 픽셀 하나가 차지하는 브라우저 픽셀. 화면 장치의 픽셀이 아니다(표시 배율 150%·200%에서 다르다).
-   * 원본 크기를 모르면 null이다. 아래 배율도 같다.
+   * 맞춤 배율: 원본 픽셀 하나가 차지하는 브라우저 픽셀. 브라우저를 100%보다 작게 보면 그 비만큼 낮춘 값이다
+   * (countedScale). 100%보다 크게 보는 때와 고해상도 화면에서는 장치 픽셀이 더 많지만 더 쳐주지 않는다.
+   * 원본 크기를 모르면 null이다. 아래 배율과 물은 배율도 같은 뜻이다.
    */
   fittedScaleBrowserPixels: number | null;
   scaleBrowserPixels: number | null;
@@ -322,6 +375,8 @@ export interface StageValues {
   originalNotSeen: OriginalNotSeen;
   /** 브라우저 창의 크기 (브라우저 픽셀) */
   window: Size;
+  /** 이 순간의 장치 픽셀 비 (브라우저 확대와 화면 표시 배율이 함께 든다) */
+  devicePixelRatio: number;
 }
 
 export function stageValues(now: {
@@ -330,23 +385,26 @@ export function stageValues(now: {
   viewport: Size;
   /** 배율이 원본의 것인가 (원본 크기를 안다) */
   originalSizeKnown: boolean;
+  /** 이미 countedScale로 낮춘 값 */
   largestScale: number;
   grid: SeenGrid | null;
   askedScale: number | null;
   adjust: Adjust;
   originalNotSeen: OriginalNotSeen;
   window: Size;
+  devicePixelRatio: number;
 }): StageValues {
   const { view, image, viewport, grid } = now;
   const ready = view !== null && image !== null && viewport.width > 0 && viewport.height > 0;
   const fitted = ready ? fitScale(image, viewport) : null;
   const known = ready && now.originalSizeKnown;
   const enlarged = ready && isEnlarged(view, image, viewport);
-  const share = ready && grid ? shareSeen(grid, view.scale) : 0;
+  const counted = (scale: number) => countedScale(scale, now.devicePixelRatio);
+  const share = ready && grid ? shareSeen(grid, counted(view.scale)) : 0;
   return {
-    fittedScaleBrowserPixels: known ? fitted : null,
-    scaleBrowserPixels: known ? view.scale : null,
-    largestScaleBrowserPixels: known ? Math.max(now.largestScale, view.scale) : null,
+    fittedScaleBrowserPixels: known && fitted !== null ? counted(fitted) : null,
+    scaleBrowserPixels: known ? counted(view.scale) : null,
+    largestScaleBrowserPixels: known ? Math.max(now.largestScale, counted(view.scale)) : null,
     timesFitted: ready && fitted ? view.scale / fitted : null,
     enlarged,
     partNeverSeenAtThisScale: enlarged && share < 1,
@@ -359,5 +417,6 @@ export function stageValues(now: {
     adjust: { ...now.adjust },
     originalNotSeen: now.originalNotSeen,
     window: { ...now.window },
+    devicePixelRatio: now.devicePixelRatio,
   };
 }

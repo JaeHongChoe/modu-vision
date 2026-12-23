@@ -86,7 +86,7 @@
   color: var(--review);
   font-weight: 600;
 }
-/* 원본을 받는 중이거나 받지 못했다는 말: 자리가 모자라면 줄을 바꾸지 않고 줄여 쓴다.
+/* 원본을 받는 중이라는 말: 자리가 모자라면 줄을 바꾸지 않고 줄여 쓴다.
    줄이 늘면 막대가 높아져 보던 사진이 내려앉는다. 전체 문장은 title에 있다. */
 .zs-status.zs-original {
   flex: 1000 1 0;
@@ -94,6 +94,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: right;
+}
+/* 받지 못했다는 말은 짧으므로 줄이지 않는다 */
+.zs-status.warn.zs-original {
+  min-width: max-content;
 }
 /* 원본 크기를 아직 묻는 짧은 동안에는 번쩍이지 않게 하고, 답이 없으면 보인다 */
 .zs-status.original-not-seen {

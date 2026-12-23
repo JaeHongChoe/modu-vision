@@ -1,6 +1,6 @@
 # Report: the photo stage of the review (branch `fx-stage-1`, 2026-12-24)
 
-**Head of the code: `b7d5b5cb3`**, on top of `d07536ddf`. What ran on it is in the section "What ran".
+**Head of the code: `a56c2d609`**, on top of `d07536ddf`. The first round ended at `b7d5b5cb3`. An examiner sent it back because two values could say "seen" for something that was not on the screen. The second round corrects that; points 6 and 7 below describe the state after it. What ran in each round is in the section "What ran".
 
 The photo stage (`ZoomStage`) is the part of the screen that shows one photo with its zoom, its brightness and its small overview. The notices are the dark boxes that say "recorded" or "undone". This branch changes only these two parts. A person who confirms a pass now sees each photo as it was taken, no notice and no overview lies on the place they look at, and the stage can say how large and how much of the photo was on the screen.
 
@@ -12,15 +12,17 @@ Line numbers are those of the head of the code. `stage.spec` is `web/e2e/stage.s
 
 ### 1. Brightness and contrast start at the original with every photo (S121)
 
-The setting belongs to one photo and is put back while the next photo is being drawn, so the new photo is never painted once with the old brightness (`web/src/components/ZoomStage.tsx:208-212`). The store that kept the setting per screen is gone. Going back to a photo also starts at the original. The panel with the sliders stays open if it was open.
+The setting belongs to one photo and is put back while the next photo is being drawn, so the new photo is never painted once with the old brightness (`web/src/components/ZoomStage.tsx:263-267`). The store that kept the setting per screen is gone. Going back to a photo also starts at the original. The panel with the sliders stays open if it was open.
 
-Tests: `stage.spec:132` (300 % is gone on the next photo and on the way back, real review page), `stage.spec:224` (the same on the test page, and the value `adjusted`), `web/e2e/viewer.spec.ts` (the box editor).
+Tests: `stage.spec:135` (300 % is gone on the next photo and on the way back, real review page), `stage.spec:227` (the same on the test page, and the value `adjusted`), `web/e2e/viewer.spec.ts:162` (the box editor).
+
+**An existing test expects something else now.** `web/e2e/viewer.spec.ts:162` had the title "... 사진을 넘겨도 유지되고 원래대로 돌린다". It pressed `]` and expected the text "보기 조정 중 · 밝기 160% · 대비 140%" on the next photo. It now has the title "... 원래대로 돌리고 사진을 넘기면 남지 않는다", and after `]` and after `[` it expects no filter on the photo and no text "보기 조정 중". The decision S121 asks for this change. The check of the button "원래대로" is kept.
 
 ### 2. A slider never keeps the keyboard (S197)
 
-When the mouse lets go of a slider, the keyboard goes back to the photo. A key the slider does not use itself goes to the page at once, also when the slider was reached with the Tab key (`ZoomStage.tsx:960-985`). Arrow keys, Home, End, Page Up and Page Down stay with the slider while it is being used by keyboard; otherwise it could not be moved without a mouse.
+When the mouse lets go of a slider, the keyboard goes back to the photo. A key the slider does not use itself goes to the page at once, also when the slider was reached with the Tab key (`ZoomStage.tsx:1042-1067`). Arrow keys, Home, End, Page Up and Page Down stay with the slider while it is being used by keyboard; otherwise it could not be moved without a mouse.
 
-Tests: `stage.spec:149` (F directly after the slider records the reject), `stage.spec:241`.
+Tests: `stage.spec:152` (F directly after the slider records the reject), `stage.spec:244`.
 
 ### 3a. A notice lies beside the photo
 
@@ -28,13 +30,13 @@ Tests: `stage.spec:149` (F directly after the slider records the reject), `stage
 
 A page without a photo stage gets the same place as before. A page can protect another photo with the attribute `data-photo-box` and another control with `data-keep-clear`.
 
-Tests: `stage.spec:188` (real review page, at 1366x768 and 1920x1080, a short and the widest notice, no overlap with the photo box or the buttons), `stage.spec:451` (test page), `web/src/components/Toast.test.ts`.
+Tests: `stage.spec:191` (real review page, at 1366x768 and 1920x1080, a short and the widest notice, no overlap with the photo box or the buttons), `stage.spec:452` (test page), `web/src/components/Toast.test.ts`.
 
 ### 3b. The overview moves out of the way (S130, S110)
 
-The overview stays in view while the photo is enlarged and cannot be closed. It leaves a corner when the edge of the photo comes so near that the part under the overview could not be moved out from under it (`web/src/domain/stageView.ts:162-190`). When all corners are equally good or bad it stays where it is. It is no longer hidden in narrow windows.
+The overview stays in view while the photo is enlarged and cannot be closed. It leaves a corner when the edge of the photo comes so near that the part under the overview could not be moved out from under it (`web/src/domain/stageView.ts:174-202`). When all corners are equally good or bad it stays where it is. It is no longer hidden in narrow windows.
 
-Tests: `stage.spec:292`, and "전체 사진 그림의 모서리" in `web/src/domain/stageView.test.ts:119-198`. One of these proves that no place of the photo is covered in every view.
+Tests: `stage.spec:295`, and "전체 사진 그림의 모서리" in `web/src/domain/stageView.test.ts:130-209`. One of these proves that no place of the photo is covered in every view.
 
 **In the labelling editors (S266).** A walk through the labelling tools found that the overview hid the lower right corner of the photo in the box editor and the area editor at every enlargement, and that the photo could not be moved out from under it. The cause was in the stage: the overview was fixed to the lower right. It now leaves the corner there too, at every enlargement, however little the photo can move. When I checked this, a tolerance I had added the same day could have kept the overview in its corner just above the fitted size, where the photo moves by only a few pixels. I removed it.
 
@@ -42,15 +44,15 @@ I checked it with a photo of 5,000x4,000 pixels at 1366x768 on a real backend, i
 
 Two limits: the overview still covers a part of the photo at any moment, so a person has to move the photo to see what is under it. And in the area editor the short hint about a tool lies on the lower part of the photo while it is shown; I did not check corners against that hint.
 
-Tests: `stage.spec:481` (box editor) and `stage.spec:489` (area editor), with the sample photos; `web/src/domain/stageView.test.ts:158` for all corners, four photo sizes and three window sizes.
+Tests: `stage.spec:690` (box editor) and `stage.spec:698` (area editor), with the sample photos; `web/src/domain/stageView.test.ts:169` for all corners, four photo sizes and three window sizes.
 
 ### 4. Every photo opens fitted, and the last place comes back only when asked
 
-The stage remembers the last scale and place a person chose, per screen name (`adjustScope`), until the page is reloaded (`ZoomStage.tsx:35-39`, `230-245`). `backToLast()` or the key **L** goes there (`ZoomStage.tsx:378-386`). On a photo of another size the place is the same fraction of width and height. Steps of the tour of point 5 are not remembered as a place.
+The stage remembers the last scale and place a person chose, per screen name (`adjustScope`), until the page is reloaded (`ZoomStage.tsx:35-39`, `285-300`). `backToLast()` or the key **L** goes there (`ZoomStage.tsx:433-441`). On a photo of another size the place is the same fraction of width and height. Steps of the tour of point 5 are not remembered as a place.
 
 Two exceptions are kept on purpose. The box editor and its assist tool show the same photo in two stages, and the zoom goes from one to the other. The panel for made-up defects opens enlarged on the area the person has just asked for.
 
-Tests: `stage.spec:161` (real review page), `stage.spec:264`.
+Tests: `stage.spec:164` (real review page), `stage.spec:267`.
 
 ### 5. Functions and keys
 
@@ -60,16 +62,17 @@ Tests: `stage.spec:161` (real review page), `stage.spec:264`.
 | `backToLast()` | **L** | Goes to the last scale and place. Returns `false` when there is none. |
 | `nextPart()` | **N** | Shows the next part at the present scale in reading order. After the last part it returns to the fitted view. Returns `'part'`, `'fitted'` or `'none'` (the photo is not enlarged). |
 | `fit()` | **0** (as before) | Fitted view. |
+| `retryOriginal()` | none; the button "다시 받기" | Asks again for the missing parts of the original that the present view needs. Returns whether there was anything to ask. |
 
-The code is in `ZoomStage.tsx:363-408` and `604-650`, the parts in `stageView.ts:246-276`. The keys work only in stages for looking, not in the editors, where letters belong to the editor. Holding a key down does nothing more than one press, because parts would otherwise fly past unseen. They work with the Korean keyboard switched on.
+The code is in `ZoomStage.tsx:418-463` and `659-705`, the parts in `stageView.ts:258-288`. The keys work only in stages for looking, not in the editors, where letters belong to the editor. Holding a key down does nothing more than one press, because parts would otherwise fly past unseen. They work with the Korean keyboard switched on.
 
 Neighbouring parts overlap by a few per cent, and side by side by the width of the overview, so that what lies under the overview in one part is free in another. The overview shades quietly what has been on the screen at the present size or larger.
 
-Tests: `stage.spec:282` (G), `stage.spec:331` (N visits the whole photo, ends fitted, 100 %), `stageView.test.ts:77-117` (90 combinations of photo, window and scale).
+Tests: `stage.spec:285` (G), `stage.spec:334` (N visits the whole photo, ends fitted, 100 %), `stageView.test.ts:88-128` (90 combinations of photo, window and scale).
 
 ### 6. One object with the values
 
-`StageValues` (`stageView.ts:288-312`) is made by the pure function `stageValues` (`stageView.ts:314-350`). A page reads it with `stage.current.values()`.
+`StageValues` (`stageView.ts:301-325`) is made by the pure function `stageValues` (`stageView.ts:327-363`). A page reads it with `stage.current.values()`.
 
 | Value | Meaning |
 |---|---|
@@ -88,35 +91,39 @@ The stage does not draw boxes or masks itself; the page hands them in. So "a fil
 
 **What could be known about "really on the screen".** Time counts only while
 
-- the photo is drawn and the resolution needed at that scale has arrived;
+- the photo is drawn and the resolution needed at that scale has arrived for the whole visible part. One missing part of the original is enough: nothing counts for that view. A preview that is smaller than the page said counts as a preview;
 - the browser tab is the visible one;
 - no dialog of the product lies on top;
-- the place is inside the window (not scrolled away) and not under the overview or a panel of the stage.
+- the place is inside the window and not under the overview, a panel of the stage, or an element marked as lying over the photo (`data-over-photo`, and the assistant panel with its veil in a narrow window).
+
+The visible part is asked for anew at every count, about every 0.07 s. Only what was visible at two counts in a row gets the time between them. So a page that grows and pushes the photo below the window is noticed without a scroll. The values lag behind the screen by at most about 0.1 s, towards "not seen".
 
 **What could not be known.**
 
 - Another program's window may cover part of the browser. The browser does not say so.
 - Whether the person looked at the screen.
-- Something else of the page that lies on the photo and is not a dialog, such as a bar that stays at the top, counts as free.
+- Something else of the page that lies on the photo, is not a dialog and has no mark counts as free. The header that stays at the top of the page is such a thing: a photo scrolled under it counts as seen. It needs the mark `data-over-photo`.
 - Browser pixels are not the pixels of the monitor: at a display setting of 150 % one browser pixel is one and a half of them.
 
-The share starts anew each time a photo is opened.
+The share starts anew each time a photo is opened. When a person goes on and comes back before the next photo was drawn, nothing counts either until the picture of this photo has loaded again. In the first round such a return could count at once, because the stage took the photo for drawn.
 
-Tests: `stage.spec:292` (one corner gives the share of that corner, and "part never on screen" is true), `stage.spec:361` (nothing grows while the tab is hidden or a dialog is on top), `stageView.test.ts:29-75` and `222-285`.
+The code is in `ZoomStage.tsx:156-230` (what is visible) and `853-960` (when it counts).
+
+Tests: `stage.spec:295` (one corner gives the share of that corner, and "part never on screen" is true), `stage.spec:364` (nothing grows while the tab is hidden or a dialog is on top), `stageView.test.ts:30-86` and `233-286`. For the second round: `stage.spec:606` (the stage is pushed below the window without a scroll), `stage.spec:627` (a part cut off by an inner scrolling box), `stage.spec:642` (half of the stage under an element with `data-over-photo`, and under one with `data-assistant-panel`), `stage.spec:665` (the real assistant with its veil in a narrow window).
 
 ### 7. The original did not arrive (S123)
 
-When the parts of the original fail, `originalNotSeen` is `'not-loaded'` and the existing sentence says so. The value stays for this photo even after returning to the fitted view.
+When the parts of the original fail, `originalNotSeen` is `'not-loaded'` and the existing sentence says so. The value belongs to the photo. It stays when the view, the marks or the addresses change, until another photo is opened, or until "다시 받기" has brought everything the present view needs. The button stands beside the warning and calls `retryOriginal()`. A missing part is not drawn: the reduced photo shows in its place.
 
-When the request for the size fails (503), it is `'size-unknown'`. Before, the stage called the preview "100 %". Now no percentage is shown at all: the scale reads "맞춤" or "맞춤의 1.2배", the button reads "미리 보기 크기", and the toolbar says "미리 보기입니다. 원본은 보지 못했습니다." (`ZoomStage.tsx:756-763`, `1196-1229`, `1244-1262`; the sentences are in `web/src/messages.stage.ts`). The sentence waits half a second, so that it does not flash while the size is still on its way. The value does not wait: while the answer is open, the page is told "not seen".
+When the request for the size fails (503), it is `'size-unknown'`. Before, the stage called the preview "100 %". Now no percentage is shown at all: the scale reads "맞춤" or "맞춤의 1.2배", the button reads "미리 보기 크기", and the toolbar says "미리 보기입니다. 원본은 보지 못했습니다." (`ZoomStage.tsx:843-850`, `1273-1306`, `1321-1339`; the sentences are in `web/src/messages.stage.ts`). The sentence waits half a second, so that it does not flash while the size is still on its way. The value does not wait: while the answer is open, the page is told "not seen".
 
-Tests: `stage.spec:381` (503) and `stage.spec:407` (parts fail).
+Tests: `stage.spec:384` (503 for the size) and `stage.spec:410` (parts fail). For the second round, each for the way with tiles and the way with one detail photo: `stage.spec:502` (nothing arrives: the whole photo walked at 100 % gives a share of 0 and `'not-loaded'`, the same after the marks and addresses changed and after fitted and back) and `stage.spec:531` (a failing retry changes nothing, a successful one clears the value and the share grows). `stage.spec:572`: one tile of many fails.
 
 ### 8. Size of the controls (C5) and no blank between photos (C4)
 
-All controls of the stage are at least 24 by 24 pixels (`web/src/styles/zoom.css:155` for the sliders; the buttons already were). The old photo stays until the new one is drawn (`ZoomStage.tsx:944-958`, `1124-1133`). Boxes of the new photo are not laid on the old one, and time does not count meanwhile.
+All controls of the stage are at least 24 by 24 pixels (`web/src/styles/zoom.css:164` for the sliders; the buttons already were). The old photo stays until the new one is drawn (`ZoomStage.tsx:1026-1040`, `1201-1210`). Boxes of the new photo are not laid on the old one, and time does not count meanwhile.
 
-Tests: `stage.spec:451`, `stage.spec:426`.
+Tests: `stage.spec:452`, `stage.spec:427`.
 
 These places are in files of the pages, so I left them:
 
@@ -178,13 +185,24 @@ Other branches of this round read the shown scale from the stage as it was at `d
 | How much of it was on the screen at 100 %? | Not offered | `values(1).shareSeenAtAskedScale?.share`, 0 to 1 |
 | Did the original arrive? | Not offered | `values().originalNotSeen === null` |
 
-Three things to know when connecting a page:
+Four things to know when merging and connecting a page:
 
+- In `stage.spec.ts`, `openReview` starts an inspection from "서버 폴더" without choosing a folder. After `fx-startfolders-1` it needs one more line there: `await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고')`.
 - `data-zoom >= 1` alone is not proof that the original was seen: it is also 1 for a preview whose original size is unknown. Ask `values()` instead.
 - `largestScaleBrowserPixels` says only that the scale was used, even for a moment and even if the original had not arrived. For "looked at in full size" use the share at scale 1 and `originalNotSeen`.
 - The largest scale and the share belong to one opening of one photo. They start anew when the photo is opened again, and when the box editor changes to its assist tool. A photo smaller than the stage is fitted above 100 %, so it counts as shown at 100 % from the start.
 
 The exports `setViewAdjust` and `useViewAdjust` of `ZoomStage.tsx` are gone, because no brightness is carried any more. Nothing else in the product used them. The property `adjustScope` is now only the name under which the last place is kept.
+
+## For later branches
+
+- **`data-over-photo`**: put this attribute on every element that can lie over a photo without being a dialog. The header at the top of the page (`web/src/styles/layout.css:3`) needs it. The stage then counts nothing under it, wherever the element stands in the page. The notices carry it already.
+- `retryOriginal()` is offered to pages in `StageHandle`. A page needs no button of its own.
+
+## Files outside the brief's list
+
+- `web/src/messages.viewer.ts`: four texts that nothing used any more are removed, and the sentence `detailFailed` is shorter, so that it fits beside its button.
+- `web/e2e/viewer.spec.ts`: the changed expectation described under point 1.
 
 ## Who uses the stage and the notices
 
@@ -206,7 +224,21 @@ The exports `setViewAdjust` and `useViewAdjust` of `ZoomStage.tsx` are gone, bec
 
 ## What ran
 
-Nothing was run on the Mac. The whole backend suite was not run: no backend file is changed.
+**Second round.**
+
+| Lane | Commit | Run | Result |
+|---|---|---|---|
+| Hosted, web: typecheck, lint and formatting, unit tests, build | `a56c2d609` | 51432515081 | All green; 2,166 unit tests in 208 files |
+| Hosted, all browser specs on the fake adapter | `a56c2d609` | 51433100201 | 525 passed, 1 failed, 53 skipped |
+| Hosted, browser specs on a real backend: `viewer`, `work-layout`, `operation`, `synthetic`, `editor-history`, `photo-work` | `a56c2d609` | 51435043407 | 65 passed, 0 failed |
+
+The one failure is the same as in the first round and not from this branch: `training-state.spec.ts :: 불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다`. It also fails on the older commit `b7b1ccc33`, which this branch is built on.
+
+The web lane failed once before, on `2d6b3c404`: the style check refused a class name of the new button that no style used. It is removed.
+
+**First round.**
+
+In both rounds nothing was run on the Mac, and the whole backend suite was not run: no backend file is changed. The team lane was not run again in the second round.
 
 | Lane | Commit | Run | Result |
 |---|---|---|---|
@@ -216,7 +248,7 @@ Nothing was run on the Mac. The whole backend suite was not run: no backend file
 | Hosted, browser specs on a real backend: those five and `review-state`, `photo-work`, `field`, `line-review`, `explanation` | `b9f1fd1ad` | 51402561266 | 80 passed, 0 failed |
 | Hosted, browser specs on the team server: `line-review`, `second-check`, `photo-work` | `b9f1fd1ad` | 51409180345 | 13 passed, 0 failed |
 
-Between `b9f1fd1ad` and the head only the rule for the overview's corner when all corners are blocked and its tests changed.
+Between `b9f1fd1ad` and `b7d5b5cb3` only the rule for the overview's corner when all corners are blocked and its tests changed.
 
 The one failure of the browser lane is not from this branch: `training-state.spec.ts :: 불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다`. It expects the button "학습 시작" of the training page to be inside the window at 1366x768. The same test fails in the hosted run of the older commit `b7b1ccc33`, which this branch is built on.
 
@@ -225,6 +257,15 @@ Earlier runs on this branch found faults of my own, which are corrected: a notic
 On the development server I ran only the looks described below. They were temporary scripts and are not in the repository.
 
 ## What I looked at
+
+**Second round.** The real product on the development server with a real backend and a photo of 5,000x4,000 pixels, at 1366x768 and at 1920x1080, in the first review and in the box editor. I looked at commit `2d6b3c404`; after it only an unused class name of the button was removed.
+
+- One tile of many answered with 503: the share seen was 0 and the value `'not-loaded'`. The reduced photo stood in the place of the missing tile; no broken picture appeared.
+- Back to the fitted view: the warning stayed, the button was switched off, and the fitted view counted as seen in full, because the reduced photo serves it.
+- All tiles answered with 503: the share was 0. After "다시 받기", with the server answering again, the warning and the value were gone and the share grew.
+- The warning and its button stay in one line of the toolbar, and the photo does not move when they appear. In the box editor at 1366x768 the sentence is cut to "원본을 받지 못…"; the whole sentence is in the tooltip. In the first try the toolbar wrapped at 1366x768 and the photo dropped by 22 pixels; this is corrected and tested.
+
+**First round.**
 
 I opened the real product on the development server with a real backend and a small trained model, and inspected two made-up photos of 5,000x4,000 and 1,600x1,200 pixels in the first review, at 1366x768 and at 1920x1080. The pictures are not in the repository.
 

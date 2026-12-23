@@ -3,11 +3,13 @@ import {
   addLook,
   cellSize,
   common,
+  countedScale,
   isEnlarged,
   overviewBox,
   overviewCorner,
   overviewSize,
   placeOf,
+  probePoints,
   seenGrid,
   shareSeen,
   stageValues,
@@ -82,6 +84,56 @@ describe('본 자리의 비율', () => {
     const g = seenGrid(SMALL);
     addLook(g, fitView(SMALL, LOW), LOW, 400, undefined, [{ x: 400, y: 200, w: 0, h: 0 }]);
     expect(shareSeen(g, 0.1)).toBe(1);
+  });
+});
+
+describe('브라우저 확대와 배율', () => {
+  it('100%보다 작게 보면 그만큼 낮추고, 크게 보아도 더 쳐주지 않습니다', () => {
+    expect([0.5, 1, 1.5, 2].map((ratio) => countedScale(1, ratio))).toEqual([0.5, 1, 1, 1]);
+  });
+
+  it('50%에서 100%로 본 자리는 50%로 본 것이고, 200%로 보아야 100%로 본 것입니다', () => {
+    const g = seenGrid(BIG);
+    const at1 = corner(BIG, LOW, 1, false, false);
+    addLook(g, at1, LOW, 400, undefined, [], countedScale(1, 0.5));
+    expect(shareSeen(g, 1)).toBe(0);
+    expect(shareSeen(g, 0.5)).toBeCloseTo((950 * 450) / (5000 * 4000), 6);
+    addLook(g, corner(BIG, LOW, 2, false, false), LOW, 400, undefined, [], countedScale(2, 0.5));
+    expect(shareSeen(g, 1)).toBeCloseTo((475 * 225) / (5000 * 4000), 6);
+  });
+});
+
+describe('사진 위에 뜬 것을 찾는 점', () => {
+  const whole = (vp: Size) => ({ x: 0, y: 0, w: vp.width, h: vp.height });
+  const turns = (vp: Size, from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => probePoints(whole(vp), from + i)).flat();
+
+  it('한 번에 100개를 넘지 않고 모두 드러난 부분 안에 있습니다', () => {
+    for (const vp of [LOW, HIGH, { width: 7600, height: 4100 }, { width: 300, height: 40 }])
+      for (let turn = 0; turn < 8; turn++) {
+        const points = probePoints(whole(vp), turn);
+        expect(points.length).toBeLessThanOrEqual(100);
+        expect(points.every((p) => p.x > 0 && p.y > 0 && p.x < vp.width && p.y < vp.height)).toBe(
+          true,
+        );
+      }
+    expect(probePoints({ x: 0, y: 0, w: 3, h: 400 }, 0)).toEqual([]);
+  });
+
+  it('옆에서 들어온 얇은 띠는 첫 번에, 메뉴 크기의 것은 네 번 안에 닿습니다', () => {
+    for (const vp of [LOW, HIGH]) {
+      const strip = probePoints(whole(vp), 3).filter((p) => p.y < 4);
+      expect(strip.length).toBeGreaterThan(1);
+      for (let from = 0; from < 8; from++) {
+        const points = turns(vp, from, 4);
+        for (let x = 0; x + 190 <= vp.width; x += 23)
+          for (let y = 0; y + 44 <= vp.height; y += 11)
+            expect(
+              points.some((p) => p.x >= x && p.x <= x + 190 && p.y >= y && p.y <= y + 44),
+              `${vp.width}: ${x}, ${y}, ${from}`,
+            ).toBe(true);
+      }
+    }
   });
 });
 
@@ -242,6 +294,7 @@ describe('화면에 내주는 값', () => {
     adjust: NEUTRAL,
     originalNotSeen: null,
     window: { width: 1366, height: 768 },
+    devicePixelRatio: 1,
   };
 
   it('맞춤에서는 확대가 아니고, 못 본 부분을 묻지 않습니다', () => {
@@ -271,6 +324,18 @@ describe('화면에 내주는 값', () => {
     expect(v.shareSeenAtThisScale).toBeCloseTo(0.0214, 4);
     expect(v.largestScaleBrowserPixels).toBe(3);
     expect(v.adjusted).toBe(true);
+  });
+
+  it('브라우저를 50%로 보면 배율을 모두 반으로 내주고, 장치 픽셀 비를 함께 줍니다', () => {
+    const view = corner(BIG, LOW, 1, true, true);
+    const half = stageValues({ ...now, view, devicePixelRatio: 0.5 });
+    expect(half.scaleBrowserPixels).toBe(0.5);
+    expect(half.largestScaleBrowserPixels).toBe(0.5);
+    expect(half.fittedScaleBrowserPixels).toBeCloseTo(0.1165 / 2, 4);
+    expect(half.devicePixelRatio).toBe(0.5);
+    const more = stageValues({ ...now, view, devicePixelRatio: 1.5 });
+    expect(more.scaleBrowserPixels).toBe(1);
+    expect(more.devicePixelRatio).toBe(1.5);
   });
 
   it('원본 크기를 모르면 배율을 원본의 것으로 내주지 않습니다', () => {
