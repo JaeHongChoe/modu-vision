@@ -473,7 +473,7 @@
 | 가져오기 | | 둘 다. `line_originals`와 `model_binding` |
 | `record_line`에서 재검 사진을 남기는 곳 | 없음 | 원장에 사진을 쓰지 않습니다. `item["fieldImageAvailable"] = True` 한 줄이며 `mark_image_writes`를 부르지 않습니다 |
 | `_readable`의 설명 | 둘 다 | 열쇠의 셋째 값은 마지막 쓰기의 표시입니다 |
-| `_ledger` 다음의 함수들 | 둘 다 | `looked_at`, `without_photos`, `check_photo`와 `mark_image_writes`를 모두 둡니다 |
+| `_ledger` 다음의 함수들 | 둘 다 | `looked_at`, `without_photos`, `check_photo`는 그대로 둡니다. **`mark_image_writes`는 `backend/kept_line_photos.py`로 옮기고** `line_inference`가 가져옵니다. 원장의 사진 표를 이름으로 부르는 코드는 그 파일에만 있어야 하며, `test_only_the_reader_reads_the_table_of_photos`가 다른 곳의 것을 거절합니다. `rc-perf-1`의 시험이 부르는 `line_inference.mark_image_writes`도 그대로 있습니다 |
 | `unreadable_photos`의 설명 | 둘 다 | |
 | `unreadable_photos`의 본문 | 파일은 `Kept.mark`, 원장 안의 사진은 쓰기 번호 | 번호를 얻지 못하면(원장이 바쁘거나 읽기 전용) 그 사진은 매번 읽습니다. 엄격한 쪽입니다 |
 
@@ -515,18 +515,29 @@
 나머지 다섯 곳은 다음과 같습니다.
 
 ```python
-from backend.kept_line_photos import kept_photo, unverified_photo, which_kept
+from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
 from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, line_originals, model_binding, pass_invariant, review_claims, routes, store, verdicts
 
             item["fieldImageAvailable"] = True  # line_originals.keep, below, once the decision is committed
 
 _readable = set()  # (ledger file, digest, mark of its last write) of the kept photos this process has read and decoded once
 
-# after _ledger: _looked, looked_at, without_photos and check_photo as here, then mark_image_writes as in rc-perf-1
+# after _ledger: _looked, looked_at, without_photos and check_photo as here; no mark_image_writes in this file
 
     queue. A photo that was read once is read again only after another write of it: a file beside the ledger tells
     by its own mark, a photo in the ledger by the number the ledger gives each write of it (a replaced photo can
     have the same length). One that fails is read every time.
+```
+
+`backend/kept_line_photos.py`에는 `photo_states` 앞에 `rc-perf-1`의 `mark_image_writes`를 글자 그대로 넣고, 두 설명을 맞춥니다.
+
+```python
+# in the docstring of the module
+read-only. Nothing is written except by ``mark_image_writes``, and every statement is read to its end, so the ledger can be detached afterwards.
+
+# in Kept
+    # Another one after the file was written again: what was read under this mark still holds. For a photo in the
+    # ledger only its size; whoever remembers one of those asks ``mark_image_writes``.
 ```
 
 출구 표의 가져오기는 `live_copies`, `model_binding`, `opinions`, `pass_stops`, `project_removal`을 모두 둡니다.
