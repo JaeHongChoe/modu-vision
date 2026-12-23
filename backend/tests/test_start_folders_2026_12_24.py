@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import pytest
 
-from backend.api.v2 import folder_facts, inspection
+from backend.api.v2 import folder_facts, inspection, inspection_folders
 from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
 from backend.tests.test_inspection_runs import terminal
@@ -289,8 +289,25 @@ def test_labels_for_photos_the_project_already_has_are_no_import_of_photos(site)
     originals(api, f"/api/v2/projects/{project}", [("a.png", png())])
     url, body = bring_in(api, project, "이름표 모음", format="coco", reviewed=True, duplicatePolicy="attach")
     done = api.post(url, json=body)
-    assert done.status_code == 200 and done.json()["job"], done.text
+    assert done.status_code == 200 and done.json()["job"]["import"]["added"] == 0, done.text
     assert listed(api, project)["이름표 모음"]["training"] is False
+
+
+@pytest.mark.parametrize("policy", ["add", "skip", "attach"])
+def test_the_added_photos_decide_and_not_the_policy_of_the_import(site, policy):
+    app, api, admin, shares = site
+    register(admin, shares / "학습 사진 모음", "학습 사진")
+    project = create(api)
+    request, options = SimpleNamespace(app=app), SimpleNamespace(folder="학습 사진", duplicatePolicy=policy)
+
+    def finish(added):
+        inspection_folders.record_import(request, dict(id=project), options, dict(job={"import": dict(added=added, skipped=[])}))
+        return listed(api, project)["학습 사진"]["training"]
+
+    assert finish(0) is False
+    assert finish(3) is True
+    # A later import from there that adds nothing takes nothing back.
+    assert finish(0) is True
 
 
 def test_an_import_before_the_records_began_is_not_known(site):

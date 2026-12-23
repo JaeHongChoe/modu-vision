@@ -485,8 +485,8 @@ def _check_label_input(projects, path, opened, saved):
 def record_import(request, project, options, result):
     """Photos of this project now come from this folder. Called while the import still claims the registration, after
     ``label_input`` has compared the opened folder with its saved identity. Never fails a finished import."""
-    if request is None or not result["job"] or options.duplicatePolicy == "attach":
-        return      # an upload, a preview, or labels for photos the project already had
+    if request is None or not result["job"] or not result["job"]["import"]["added"]:
+        return      # an upload, a preview, or an import that added no photo, as labels for photos the project had
     try:
         with registry(request) as db:
             db.execute("""insert or ignore into training_inputs select ?, l.identity, ? from label_inputs l
