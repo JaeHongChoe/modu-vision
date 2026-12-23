@@ -15,6 +15,8 @@ The task was to close single rows of the screen-fix list, one commit per row, on
 
 New sentences are in `web/src/messages.smallrows.ts`.
 
+The [second round](#second-round) below closes S204 and six more points, and holds the notes for the merge.
+
 ## S174: the transcript CSV
 
 **Before.** The file was read as UTF-8 without a check. A file saved by a Korean spreadsheet program in its default form (CP949) was imported with replacement characters instead of Korean text. The template had no byte order mark, so the same program opened it in the wrong encoding.
@@ -151,3 +153,138 @@ The 14 backend files, all under `backend/tests/`: `test_training_state_in_projec
 The whole backend suite was not run, and neither was the whole browser suite. No request or response model changed, so the type generators were not needed.
 
 The pictures were taken on the development server with a script that is not in the repository. They stay outside the repository. No process of mine is left running, and my working copy on the development server was removed.
+
+# Second round
+
+The coordinator accepted the first round at `80e918717` and decided the open rows. This round has one commit per row on the same branch.
+
+| Row | Outcome | Commit |
+| --- | --- | --- |
+| S204 "90 more photos" in the reject banner | closed | `96f6e38cb` |
+| Card of YOLOX-S (the examiner's point) | closed | `e9d442f51` |
+| S302 a share of missed defects is rounded down | closed | `f42659571` |
+| S303 title of the segmentation result | left: its file belongs to a waiting branch | none |
+| S304 state of the approved file on the start page of a training | closed | `3c7b6c300` |
+| S305 an empty ground of an approval | confirmed by a test, no change in the product | `1a4463012` |
+| S306 title of the photo window | closed | `dabb40395` |
+| S307 number in the list of inspections | closed | `fe13a7c11` |
+
+## S204, second round
+
+**Before.** The banner "자동 불합격 중지" offered "기준 다시 맞추기" from the first day, although the server refuses a new limit before enough photos are confirmed.
+
+**After.** On the page "운영 현황" the banner asks for the calibration of the active model (`web/src/screens/operation/RejectSafetyNotice.tsx:55` and `90` to `98`). It shows how many photos are missing and then both pairs of numbers from the server, for example:
+
+> 기준을 다시 맞추려면 확인한 사진이 96장 더 필요합니다.
+> 모델이 불량으로 본 사진 가운데 확인한 사진이 6장 더 필요합니다.
+> 확인한 사진 4장 / 최소 100장 · 그중 모델이 불량으로 본 사진 4장 / 최소 10장
+
+The button says "기준 다시 맞추기" only if `ready` is true and both minimums are met. The server's `ready` looks at the first pair only, so the banner compares the second pair itself. In every other case the button says "기준 맞춤 보기". `calibration.py` is unchanged.
+
+- While the answer is on its way or has failed, the banner is the same as before, including its button.
+- If the server offers no calibration for the model (`available` is false), the banner names no number and the button says "기준 맞춤 보기".
+- The short form of the banner on the inspection pages makes no second request.
+- If the list of stops cannot be read and only the operation status reports the stop, the banner also stays as it was.
+
+**Tests.** `web/src/screens/operation/RejectSafetyNotice.test.tsx` has five cases: both pairs short, only the second short, both met, no answer or a failed one, and no calibration for the model. `web/e2e-http/reject-stop.spec.ts` compares the sentences with the server's own numbers. Its fixture had a model without a pass cut-off, for which the server offers no calibration. It now has one, and its confirmed photos carry a prediction.
+
+**Seen** at both sizes: both pairs short, only the second short, both met, and the request failed. For the last three the browser script changed the server's answer.
+
+## The card of YOLOX-S
+
+In the state "승인 대기" the card now ends with: "승인하면 이후의 모든 자동 검출 학습에서 GPU 서버의 장치 메모리가 충분할 때 쓰는 모델이 YOLOX-Tiny에서 YOLOX-S로 바뀝니다." The condition is part of the sentence because `backend/engine/dense_auto.py` keeps YOLOX-Tiny without a GPU or with too little memory. The text is in `web/src/messages.smallrows.ts:21`; the cards of the two needed files keep the common text.
+
+**Test.** The case for the cards in `web/e2e-http/admin-setup.spec.ts` puts all files into that state and expects the sentence on this card only. **Seen** at both sizes.
+
+## S302: a share of missed defects
+
+**Before.** The card of the result cut the share off (1 of 7 was 14.2%). The tile and the sentence of the cut-off card rounded to the nearest value (14.3%, but 1 of 3 was 33.3%).
+
+**After.** `shareText` in `web/src/domain/resultDecision.ts:31` always rounds up to one decimal, and all three places use it: `DecisionStrip.tsx:309`, and `tileMissed` and `missedCost` in `web/src/messages.evalcharts.ts:103` and `113`. 1 of 7 is 14.3% and 1 of 3 is 33.4% everywhere. If a few defects of many were found, it says "99.9% 초과" and not 100%.
+
+**Other places I checked.**
+
+- The upper bounds of the miss rate (result page, evidence, reports) were already rounded up.
+- The calibration page, the trends and the reports give missed defects as numbers and not as shares.
+- `web/src/messages.weak.ts:31` shows the share of defects that were *found*, rounded to a whole percent. 199 of 200 found therefore reads 100%. This is the same kind of fault seen from the other side, but the row speaks of shares of misses, so I left it. The rotated-box card (`OrientedViews.tsx:13`) has its own rule for that case.
+
+**Tests.** `resultDecision.test.ts` checks every fraction up to 400 defects: never below the true share, and less than 0.1 points above it. `DecisionStrip.test.tsx` (new) checks that the card and the lines below agree. `web/e2e/evaluation-charts.spec.ts` checks the tile and the sentence. **Seen** at both sizes: the cut-off card with 14.3% twice. The result card itself has no share in the sample of the fake backend, because that sample does not say how many defects there were; it is covered by the unit test.
+
+## S303: the title of the segmentation result
+
+**Left as it is.** The title is chosen in `web/src/screens/result/SegmentationReview.tsx:236` to `251`. `fx-evalsplit-1` rewrites exactly these lines and the counting above them, and `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1` and `au-copy-1` change the same file.
+
+**What the row needs:**
+
+1. `fx-evalsplit-1` merged first, because it decides whether the title counts test or validation photos.
+2. A number from the server. A region counts as found from an overlap of 10% (`backend/engine/segmentation_runtime.py:29`), and the overlap is then thrown away. The page receives only the regions that were found or missed. `compare` has to keep the overlap of each found region, and the saved evaluation has to carry it. Models evaluated earlier will not have it, so the title needs its present form for them.
+3. A decision which limit the title uses. The server has only the 10% above. With that limit, areas that overlap by 15 or 28% do count as found, so the title today already agrees with it. A stricter limit for the title has to be named.
+
+## S304: is the approved file there
+
+**Before.** The start page of a detection training said "운영 시 승인된 파일 필요" and nothing about this server. A segmentation training had no such notice.
+
+**After.** The first box of the detection notice has a second line with the state of the file: "승인된 파일 있음", "승인된 파일 없음", "파일은 있으나 승인 전", "설치된 파일이 승인 대상과 다름" or "서버 설정에서 사용 안 함". All but the first are in the warning colour (`web/src/components/TrainingNotices.tsx:237`). The page for creating a project uses the same notice, so it has the line as well. If the state cannot be read, the line is missing and the rest stays.
+
+A segmentation training gets the notice "운영 검사에는 승인된 사전 학습 파일이 필요합니다" with the same states (`web/src/components/PretrainedPath.tsx:63`, `web/src/screens/TrainScreen.tsx:281`). It is not shown when the training would start without the file: the existing warning then gives the reason and the next step, and two boxes would say the same.
+
+**Test.** One case in `web/e2e/training-state.spec.ts` for both kinds, with and without the file. **Seen** at both sizes in those four states. The three remaining states were not looked at.
+
+The finding also says that a segmentation training has no advice on the number of photos. The decision does not ask for it, so nothing was added.
+
+## S305: an empty ground
+
+**Confirmed.** `backend/tests/test_pretrained_file_list.py::test_an_empty_ground_approves_no_file_on_either_way` sends an empty text, spaces, and line breaks for each of the three files, once after an upload and once for a file copied to the server. Each time the server answers 422 `licence_note_required` and no approval is written.
+
+## S306: the title of the photo window
+
+**Before.** The window showed "image (1404×1070)" for every photo, because the address of a photo ends in "image".
+
+**After.** The window has the file name as its title (`web/src/components/PhotoWindowLink.tsx`, used in `web/src/screens/inspection/ReviewMode.tsx:1267`). It is still the browser's own photo view.
+
+**Limits.** The title is set by the page that opens the window. A window opened with the middle button or with Ctrl keeps the old title, and so does a window after it has been reloaded. A lasting title would need the file name in the address of the photo, which is a change in the server's routes.
+
+**Tests.** `PhotoWindowLink.test.tsx` has two cases. `web/e2e-http/lifecycle.spec.ts` opens the window from a real inspection and reads its title.
+
+## S307: the number in the list of inspections
+
+The number is a link to the inspection, the same target as "열기" (`web/src/screens/inspection/StartView.tsx:490`). A deleted inspection cannot be opened, so its number stays plain text. **Test:** `web/e2e-http/lifecycle.spec.ts`, for an existing and a deleted inspection. **Seen** at both sizes.
+
+## At the merge
+
+This list replaces the merge notes of the first part.
+
+I merged the branch head on trial (`git merge-tree`, nothing written) with each waiting branch. No conflict lies in a file that this branch changes. The conflicts that git reports with some branches are in files this branch does not touch.
+
+- **`server_setup.py`** (first round): `ft-adminops-1` and `ft-upgradecmp-1` change line 487, two lines above my hunk. Git merges it, but the result should be read once.
+- **`fx-evalinput-1`** has to add the rotated-box file to the page, in the four steps listed under S79. Two more places depend on it now:
+  - The start page of a detection training looks at the first detection file in the list, which must stay YOLOX-Tiny. A test checks the order.
+  - A project with rotated boxes needs the other file, so the state line must then look at that one (`usePretrainedOnServer` in `web/src/components/PretrainedPath.tsx:55`).
+- **`fx-evalsplit-1`** opens the way for S303, see above.
+- **`docs/manual/auto-pass.md:278`** says that a person who may designate models sees "기준 다시 맞추기". It should add that the button has this name only once enough photos are confirmed, and that the banner says how many are missing. Twelve branches change the page, so I left it.
+- **`docs/manual/administrator.md` and `docs/deploy.md`** still name two pretrained files, and the fake backend (`web/src/api/fake/setup.ts`) still lists two (first round).
+- **S8** goes in with `au-copy-1`; **S17** stays out.
+
+## What ran in the second round
+
+Hosted lane (GitHub Actions). `e0ff5635c` and `dabb40395` differ only in the place of one test inside `web/e2e/training-state.spec.ts`.
+
+| Run | Commit | What | Result |
+| --- | --- | --- | --- |
+| 51414094833 | `e0ff5635c` | web: type check, lint, unit tests, build | passed (the lane prints no count) |
+| 51414936393 | `dabb40395` | `web/e2e`: training-state, evaluation-charts, result-decision, admin-setup, apply, adopt, calibration, operation, review-state, train, today, smoke | 101 passed, 1 failed |
+| 51415591396 | `dabb40395` | `web/e2e-http`: reject-stop, calibration, lifecycle, admin-setup, operation, evaluation-charts, missed-counts, journey, training | 61 passed, 1 failed, 1 skipped |
+| 51424714870 | `dabb40395` | `test_pretrained_file_list.py`, `test_server_setup.py`, `test_day_one_calibration.py`, `test_calibration_evidence.py`, `test_deleted_reject_2026_12_23.py` | 219 passed, 1 expected failure |
+| 51426024361 | `dabb40395` | `web/e2e-team`: admin-setup, first-guide, roles | 26 passed, 1 failed |
+
+The three failures are known from hosted machines, and none comes from this branch:
+
+- `training-state.spec.ts :: 불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다`: with the fonts of the hosted machine the start button is cut off at 1366x768. A hosted run of `b7b1ccc33`, a commit below the base of this branch, fails at the same line with the same measurement (0.826 of the button visible), so the new line in the notice does not make it worse. `ds-simple-1` fixes the button to the bottom of the window. On the development server the case passes.
+- `journey.spec.ts :: 이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기록된 자동 합격 예외 허용`: the engine for this kind of training is not installed there. I did not repeat it on the development server.
+- `admin-setup.spec.ts :: 관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같고, 구성원은 승인 정보를 읽기만 한다` (team): pretrained files are switched off there. It passed on the development server in the first round and was not repeated.
+
+An earlier web run failed on `src/styles/hygiene.test.ts > 전역 스타일 위생 > className 문자열이 정의되지 않은 클래스를 쓰지 않는다`, for the way I had written a condition. That is corrected.
+
+On the development server: `web/e2e/training-state.spec.ts` (6 passed) and `web/e2e-http/reject-stop.spec.ts` (1 passed), before the last small corrections, and the pictures at 1366x768 and 1920x1080. The scripts for the pictures and the pictures themselves are not in the repository.
+
+The whole backend suite and the whole browser suite were not run. No request or response model changed, so the type generators were not needed. No process of mine is left running, and my working copy on the development server was removed.
