@@ -265,7 +265,7 @@ location / {
 
 ## 3. 사용자 서비스 및 로그
 
-`deploy/install-service`가 이 절의 등록을 한 번에 합니다. 이 체크아웃과 `MV_DATA`의 실제 경로로 서비스 파일(`modu-team.service`, 예약 백업 `modu-team-backup.service`·`.timer`)을 `~/.config/systemd/user`에 쓰고, 서비스 환경 파일이 없으면 아래 값으로 만든 뒤(권한 600) 서비스와 예약 백업을 켜고 `deploy/teamctl check-boot`로 확인합니다. 팀 PC에 공개할 때는 접속 주소를 함께 지정하십시오.
+`deploy/install-service`가 이 절의 등록을 한 번에 합니다. 이 체크아웃과 `MV_DATA`의 실제 경로로 서비스 파일(`modu-team.service`, 예약 백업 `modu-team-backup.service`·`.timer`)을 `~/.config/systemd/user`에 쓰고, 서비스 환경 파일이 없으면 아래 값으로 만든 뒤(권한 600) 서비스와 예약 백업을 켭니다. 서버가 응답할 때까지 최대 2분을 기다리며, 서비스가 시작하지 못하면 서비스 기록의 마지막 줄을 보이고 오류로 끝납니다. 응답하면 `deploy/teamctl check-boot`로 부팅 설정을 확인합니다. 팀 PC에 공개할 때는 접속 주소를 함께 지정하십시오.
 
 ```bash
 deploy/install-service --host 0.0.0.0 --port 8443 --origin https://vision.example.internal:8443 \
@@ -308,21 +308,24 @@ journalctl --user -u modu-team -n 100 --no-pager
 
 등록한 서비스는 데이터 폴더, `MODU_INSPECTION_ROOTS`로 지정한 검사 폴더, 데이터 폴더 밖에 둔 `PRETRAINED_WEIGHTS_CACHE_DIR`에만 쓸 수 있습니다. 나머지 경로는 이 체크아웃과 서비스 계정의 홈 폴더까지 읽기 전용입니다. 유닛의 `PrivateUsers=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths`가 함께 있어야 성립하므로 한 줄도 빼지 마십시오. 사용자 서비스에서는 `PrivateUsers=yes`가 없으면 systemd 249가 나머지 설정을 알리지 않고 무시하고, `ProtectHome`이 없으면 `/home`이 쓰기 가능으로 남습니다.
 
-| 확인한 시스템 | 쓰기 제한 |
-| --- | --- |
-| Ubuntu 22.04, systemd 249 (지원 시스템) | 적용됨 |
-| Ubuntu 24.04, systemd 255, `kernel.apparmor_restrict_unprivileged_userns=0` | 적용됨 |
+| 확인한 시스템 | 서비스 시작 | 쓰기 제한 |
+| --- | --- | --- |
+| Ubuntu 22.04, systemd 249 (지원 시스템) | 시작됨 | 적용됨 |
+| Ubuntu 24.04, systemd 255, 설치 직후의 기본값(`kernel.apparmor_restrict_unprivileged_userns=1`) | 시작됨 | **적용되지 않음** |
+| Ubuntu 24.04, systemd 255, `kernel.apparmor_restrict_unprivileged_userns=0` | 시작됨 | 적용됨 |
 
-다른 시스템에서는 확인하지 않았습니다. Ubuntu 24.04의 기본값은 `kernel.apparmor_restrict_unprivileged_userns=1`이며 이 상태에서는 확인하지 않았습니다. `deploy/install-service`가 등록할 때마다 같은 설정의 시험 서비스를 잠시 시작해 데이터 폴더 밖에 실제로 써 보고 결과를 알립니다.
+Ubuntu 24.04의 기본값에서는 일반 계정이 사용자 네임스페이스를 쓸 수 없어 `PrivateUsers`, `ProtectSystem`, `ProtectHome`, `ReadWritePaths`, `PrivateTmp`, `ProtectKernelTunables`, `ProtectControlGroups`가 아무 효과 없이 무시됩니다. 이때 서비스는 서비스 계정이 쓸 수 있는 모든 폴더에 쓸 수 있습니다. `NoNewPrivileges`, `RestrictSUIDSGID`, `LockPersonality`, `RestrictRealtime`은 세 경우에 모두 적용됩니다. 쓰기 제한이 필요하면 시스템 관리자가 `kernel.apparmor_restrict_unprivileged_userns=0`을 `/etc/sysctl.d`에 적고 적용한 뒤 `deploy/install-service`를 다시 실행하고 서비스를 다시 시작하십시오. 이 값은 서버 전체의 모든 계정에 사용자 네임스페이스를 허용하므로 다른 계정이 함께 쓰는 서버에서는 관리자가 먼저 판단해야 합니다.
+
+위 표는 새로 만든 Ubuntu에 `deploy/install`과 `deploy/install-service`로 설치한 서비스를 실제로 시작해 확인한 결과이며, 배포 파일이 바뀔 때마다 `.github/workflows/installed-service.yml`이 다시 확인합니다. 다른 시스템에서는 확인하지 않았습니다. `deploy/install-service`가 등록할 때마다 같은 설정의 시험 서비스를 잠시 시작해 데이터 폴더 밖에 실제로 써 보고 결과를 알립니다.
 
 - `쓰기 제한 확인`: 제한이 적용됩니다.
-- `systemd가 쓰기 제한을 적용하지 않습니다`: 서비스는 동작하지만 데이터 폴더 밖에도 쓸 수 있습니다. 표에 있는 시스템을 사용하십시오.
+- `systemd가 쓰기 제한을 적용하지 않습니다`: 서비스는 동작하지만 데이터 폴더 밖에도 쓸 수 있습니다. Ubuntu 24.04의 기본값이 이 경우입니다. 위 표와 설명에 따라 조치하십시오.
 - `제한 없이 등록했습니다`: 제한을 켜면 서비스가 시작되지 않는 서버입니다. 일반 계정의 사용자 네임스페이스를 막아 둔 서버에서 생깁니다. 검사가 멈추지 않도록 제한을 뺀 서비스를 등록합니다. 시스템 관리자와 원인을 해결한 뒤 `deploy/install-service`를 다시 실행하십시오.
 - `확인하지 못했습니다`: 사용자 서비스 관리자에 연결되지 않은 터미널입니다. 서비스 계정으로 직접 로그인해 다시 실행하십시오.
 
 이전 버전에서 등록한 서비스에는 이 제한이 없습니다. 업그레이드는 등록된 서비스 파일을 바꾸지 않으므로 업그레이드한 뒤 처음 등록할 때와 같은 인수로 `deploy/install-service`를 한 번 다시 실행하고 서비스를 다시 시작하십시오. 그 전에 관리 화면의 서버 폴더에서 판정별 복사에 쓰는 폴더를 확인하십시오. 화면에서 추가한 출력 폴더는 제한이 적용되면 읽기만 할 수 있으므로 `MODU_INSPECTION_ROOTS`에 함께 지정해야 복사가 이어집니다.
 
-체크아웃, 데이터 폴더, 인증서, 검사 폴더는 `/tmp`와 `/var/tmp`에 둘 수 없습니다. 서비스에는 별도의 빈 임시 폴더가 보이고(`PrivateTmp=yes`) 재부팅하면 내용이 지워질 수 있어 등록을 거절합니다.
+체크아웃, 데이터 폴더, 인증서, 검사 폴더는 `/tmp`와 `/var/tmp`에 둘 수 없습니다. 쓰기 제한이 적용된 서비스에는 별도의 빈 임시 폴더가 보이고(`PrivateTmp=yes`) 재부팅하면 내용이 지워질 수 있어 등록을 거절합니다.
 
 ### 서버당 설치 하나
 

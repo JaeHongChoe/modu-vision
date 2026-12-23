@@ -237,7 +237,8 @@ await_answer() {
             return
         fi
         if [[ $state == failed || $(restarts) != "$1" ]]; then
-            echo "서비스가 시작하지 못했습니다(종료 상태 $(systemctl --user show modu-team.service -p ExecMainStatus --value 2>/dev/null))." >&2
+            echo "서비스가 시작하지 못했습니다." >&2
+            journalctl --user -u modu-team.service -n 5 --no-pager -o cat 2>/dev/null | sed 's/^/  | /' >&2 || true
             echo "  원인 확인: journalctl --user -u modu-team -n 50 --no-pager" >&2
             exit 1
         fi

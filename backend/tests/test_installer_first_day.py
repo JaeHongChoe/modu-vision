@@ -371,7 +371,6 @@ MANAGER = """case "$*" in
     *enable*) {started} ;;
     *ActiveState*) echo {state};;
     *NRestarts*) n=$(cat "$HOME/restarts" 2>/dev/null || echo 0); echo "$n"; echo $((n + {step})) > "$HOME/restarts";;
-    *ExecMainStatus*) echo 218;;
 esac
 exit 0"""
 
@@ -380,10 +379,12 @@ def test_a_service_that_ends_at_once_is_no_success(site):
     """``enable --now`` succeeds for it: systemd starts it again every five seconds, for ever."""
     run(site, "install").check_returncode()
     stand_in(site, "systemctl", MANAGER.format(started="true", state="activating", step=1))
+    stand_in(site, "journalctl", "echo \"[Errno 30] Read-only file system: 'annotations'\"")
     reply = run(site, "install-service", "--port", free_port(), "--self-signed")
     assert reply.returncode == 1, reply.stdout
-    assert "시작하지 못했습니다(종료 상태 218)" in reply.stderr and "journalctl --user -u modu-team" in reply.stderr
-    assert "접속 주소" not in reply.stdout
+    assert "서비스가 시작하지 못했습니다." in reply.stderr and "journalctl --user -u modu-team" in reply.stderr
+    assert "| [Errno 30] Read-only file system: 'annotations'" in reply.stderr   # the service's own last words
+    assert "접속 주소: https://" not in reply.stdout
 
 
 def test_a_service_that_answers_is_a_success(site):

@@ -74,7 +74,6 @@ NO_DRAFT_DETAIL = 'No draft for this project, source and labelset'
 SUPERSEDED_DRAFT_DETAIL = 'A newer saved flow supersedes this draft'
 
 FLOWCHARTS_DIR = Path("./projects/flowcharts")
-FLOWCHARTS_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_PIPELINE_FILE = FLOWCHARTS_DIR / "pipeline.json"
 
 # Persistent cached engine instance for rapid warm execution
