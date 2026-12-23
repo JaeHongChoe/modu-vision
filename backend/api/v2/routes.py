@@ -2402,6 +2402,8 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         return search_jobs.status(request, project, job_id)
     view = (_training_view(request, project, job_id) if entry["kind"] == "training"
             else _import_view(request, project, job_id, entry))
+    if entry["kind"] == "import" and entry.get("error"):
+        view["error"] = entry["error"]  # The photos were added; the labels of photos already here were not stored.
     # An idle engine has no information about a saved outcome. A partial restore must
     # neither promote an unverifiable model nor rewrite its receipt as a failed fit.
     saved_outcome = (entry["kind"] == "training" and view.get("engineStage") == "idle"

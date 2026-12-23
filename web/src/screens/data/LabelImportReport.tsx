@@ -118,6 +118,7 @@ export function ExistingPhotos({
   const confirmed = p.keptConfirmed ?? [];
   const unconfirmed = p.keptUnconfirmed ?? [];
   const replaced = p.replacedPhotos ?? [];
+  const cleared = p.clearedPhotos ?? [];
   const closed = Object.entries(p.protectedPhotos ?? {});
   const labels = { attach: O.attach, skip: O.skip, add: O.add };
   const attach = policy === 'attach';
@@ -167,6 +168,7 @@ export function ExistingPhotos({
       {!changed && attach && replaced.length > 0 && (
         <Files text={O.replaced(replaced.length, p.replacedConfirmed ?? 0)} files={replaced} />
       )}
+      {!changed && attach && <Files text={O.cleared(cleared.length)} files={cleared} />}
       {attach && (replace || confirmed.length + unconfirmed.length > 0) && (
         <>
           <label className="check">
@@ -226,15 +228,17 @@ export function PhotosWithoutMarks({
   const total = p.photosWithoutMarks ?? 0;
   const restored = p.confirmedEmpty?.length ?? 0;
   const pending = p.emptyRecords?.length ?? 0;
+  const unopened = p.unconfirmedEmpty?.length ?? 0;
   const waiting = p.sourceUnconfirmed?.length ?? 0;
   if (!total && !waiting) return null;
-  const rest = total - restored - pending;
+  const rest = total - restored - pending - unopened;
   return (
     <div className="exchange-without">
       {total > 0 && <p>{O.withoutMarks(total)}</p>}
       {restored > 0 && (
         <p>{reviewed ? O.confirmedEmptyKept(restored) : O.confirmedEmptyDropped(restored)}</p>
       )}
+      {unopened > 0 && <p>{O.unconfirmedEmpty(unopened)}</p>}
       {rest > 0 && <p>{O.otherEmpty(rest)}</p>}
       {waiting > 0 && <p>{O.sourceUnconfirmed(waiting)}</p>}
     </div>

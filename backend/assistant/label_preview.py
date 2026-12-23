@@ -71,11 +71,27 @@ def label_result(run, options, raw):
     from backend.api.v2.label_exchange import LabelPreview
 
     preview = LabelPreview.model_validate(raw["preview"], strict=True)
+    spellings = sum(source != existing and source not in options["mapping"]
+                    for source, existing in preview.classCollisions.items())
     numbers = dict(
         photos=preview.photos, matchedPhotos=preview.matchedPhotos,
+        eligiblePhotos=preview.eligiblePhotos, eligibleMatches=preview.eligibleMatches,
         emptyPhotos=len(preview.emptyLabels), duplicatePhotos=len(preview.duplicatePhotos),
         unmatchedFiles=len(preview.unmatchedFiles), mergedClasses=len(preview.classCollisions),
         clipped=preview.boxesClipped, dropped=preview.boxesDropped,
+        # What happens to the photos the project has already.
+        attached=preview.attachedPhotos, new=preview.newPhotos,
+        keptConfirmed=len(preview.keptConfirmed), keptUnconfirmed=len(preview.keptUnconfirmed),
+        replaced=len(preview.replacedPhotos), replacedConfirmed=preview.replacedConfirmed,
+        cleared=len(preview.clearedPhotos), protected=len(preview.protectedPhotos),
+        repeated=len(preview.repeatedPhotos) if options["duplicatePolicy"] == "attach" else 0,
+        skippedCopies=len(preview.duplicatePhotos) if options["duplicatePolicy"] == "skip" else 0,
+        addedCopies=len(preview.duplicatePhotos) if options["duplicatePolicy"] == "add" else 0,
+        # Photos without a mark that this import stores as confirmed without a defect.
+        confirmedEmpty=(len(preview.confirmedEmpty) + (len(preview.emptyRecords) if options["reviewEmpty"] else 0)
+                        if options["reviewed"] else 0),
+        # What the import screen asks a person before it stores anything. The card refuses instead.
+        unknownNames=len(preview.newLabels) + spellings, faultyLines=preview.faultyTotal,
     )
     previews = run.setdefault("label_previews", {})
     job = raw.get("job")

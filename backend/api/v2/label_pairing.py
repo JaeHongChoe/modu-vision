@@ -29,14 +29,17 @@ TOLERANCE = .01  # pixels: every export format writes at least eleven digits
 # ---------------------------------------------------------------- what an export writes
 
 def has_marks(photo, task):
-    """Whether a photo has a mark a person could lose, confirmed or not."""
+    """Whether a photo has a mark a person could lose, confirmed or not. A name that waits for an answer (an inspection
+    sent the photo back with it, or an earlier import had several) says as much as a box: somebody saw a defect."""
+    if photo.get("pendingLabel") or photo.get("importedImageLabels"):
+        return True
     if task == "detection":
         return bool(photo.get("boxes"))
     if task == "segmentation":
         if "defectPixels" in photo:
             return any(photo["defectPixels"].values())
         return bool(photo.get("maskPng"))
-    return bool(photo.get("label") or photo.get("pendingLabel"))
+    return bool(photo.get("label"))
 
 
 def exported(photo, task):

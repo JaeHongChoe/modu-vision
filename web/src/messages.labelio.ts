@@ -30,6 +30,8 @@ export const labelIo = {
     `확인된 불량 없음 ${n(count)}장은 미확인으로 가져옵니다.`,
   otherEmpty: (count: number) =>
     `그중 ${n(count)}장은 이미 있는 사진이거나 빼기로 한 사진이어서 바뀌는 것이 없습니다.`,
+  unconfirmedEmpty: (count: number) =>
+    `그중 ${n(count)}장은 내보낼 때 확인하지 않았던 사진이어서 미확인으로 둡니다.`,
   sourceUnconfirmed: (count: number) =>
     `내보낼 때 확인하지 않았던 이름표 ${n(count)}장은 미확인으로 가져옵니다.`,
 
@@ -52,10 +54,12 @@ export const labelIo = {
   keptUnconfirmed: (count: number) => `그대로 두는 미확인 사진 ${n(count)}장`,
   replace: '이미 있는 이름표를 파일의 이름표로 바꾸기',
   replaceHelp:
-    '바꾸면 지금 있는 표시는 지워집니다. 파일의 표시와 지금 있는 표시를 한 사진에 함께 남기지 않습니다.',
+    '바꾸면 지금 있는 표시는 지워집니다. 파일의 표시와 지금 있는 표시를 한 사진에 함께 남기지 않습니다. 다른 도구의 파일에 표시가 없다는 것만으로는 지금 있는 표시를 지우지 않습니다.',
   replaceConfirmed: '사람이 확인한 이름표도 바꾸기',
   replaced: (count: number, confirmed: number) =>
     `이름표를 바꿀 사진 ${n(count)}장 (그중 확인한 사진 ${n(confirmed)}장)`,
+  cleared: (count: number) =>
+    `그중 ${n(count)}장은 지금 있는 표시를 지우고 불량 없음으로 저장합니다.`,
   protectedPhotos: (count: number) => `이름표를 넣을 수 없는 기존 사진 ${n(count)}장`,
   protectedReason: {
     holdout: '현장 성능 확인용으로 따로 둔 사진입니다.',
@@ -66,10 +70,18 @@ export const labelIo = {
     unreadable: '저장된 원본을 읽을 수 없습니다.',
     missed_defect: '모델이 놓친 불량입니다. 이 사진에서 이유를 적고 직접 바꾸십시오.',
   } as Record<string, string>,
+  replacedDone: (count: number, confirmed: number) =>
+    `이름표를 바꾼 사진 ${n(count)}장 (그중 확인한 사진 ${n(confirmed)}장)`,
+  clearedDone: (count: number) =>
+    `그중 ${n(count)}장은 있던 표시를 지우고 불량 없음으로 저장했습니다.`,
+  keptDone: (confirmed: number, unconfirmed: number) =>
+    `이미 이름표가 있어 그대로 둔 사진: 확인 ${n(confirmed)}장 · 미확인 ${n(unconfirmed)}장`,
   applied: (attached: number, added: number) =>
     added
       ? `기존 사진 ${n(attached)}장에 이름표를 저장하고 사진 ${n(added)}장을 새로 추가했습니다.`
       : `기존 사진 ${n(attached)}장에 이름표를 저장했습니다. 새로 추가한 사진은 없습니다.`,
+  halfDone: (added: number, remaining: number) =>
+    `새 사진 ${n(added)}장은 추가했지만 이미 있는 사진 ${n(remaining)}장의 이름표는 저장하지 못했으니, 같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오.`,
   appliedAgain:
     '같은 자료를 다시 가져오려면 폴더를 다시 고르고 미리보기부터 하십시오. 이미 이름표가 있는 사진은 그대로 둡니다. 이 화면의 가져오기 단추는 다시 누를 수 없습니다.',
 
@@ -101,6 +113,16 @@ export const labelIo = {
   } as Record<string, string>,
   leaveOut: (files: number) => `이 파일 ${n(files)}개를 빼고 다시 미리보기`,
   stop: '가져오기 그만두기',
+
+  // 도우미의 승인 카드
+  cardAdd: (count: number) => `이미 있는 사진과 같은 사진 ${n(count)}장도 하나 더 추가합니다.`,
+  cardSkip: (count: number) => `이미 있는 사진과 같은 사진 ${n(count)}장은 건너뜁니다.`,
+  cardConfirmedEmpty: (count: number) => `표시 없이 불량 없음으로 확인할 사진 ${n(count)}장`,
+  cardProtected: (count: number) => `이름표를 넣을 수 없어 그대로 두는 기존 사진 ${n(count)}장`,
+  cardNames: (count: number) =>
+    `어떤 종류인지 정해야 하는 이름이 ${n(count)}개 있어 여기에서는 가져올 수 없습니다. 사진과 이름표 화면의 ‘이름표 가져오기’에서 이름마다 종류를 정하고 가져오십시오.`,
+  cardFaulty: (count: number) =>
+    `읽을 수 없는 줄이 ${n(count)}개 있어 여기에서는 가져올 수 없습니다. 사진과 이름표 화면의 ‘이름표 가져오기’에서 그 줄을 확인하고 뺄지 정하십시오.`,
 
   // 서버에 등록된 폴더 (분류)
   folderWith: (name: string, count: number, more: boolean) =>

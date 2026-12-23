@@ -119,7 +119,15 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
     importer.error instanceof ApiError && importer.error.code === 'import_cancelled';
   const unknown =
     importer.error instanceof ApiError && importer.error.code === 'label_import_unknown';
-  const rejected = importer.isError && !cancelled;
+  // 새 사진만 저장되고 이미 있는 사진의 이름표가 남은 때. 응답이 끊기면 작업 기록이 같은 것을 알린다.
+  const unlabelled =
+    result?.value.skipped.filter(({ reason }) => reason === 'labels_not_stored').length ?? 0;
+  const halfDone = unlabelled
+    ? O.halfDone(result?.value.added ?? 0, unlabelled)
+    : importer.error instanceof ApiError && importer.error.code === 'label_import_incomplete'
+      ? importer.error.message
+      : null;
+  const rejected = (importer.isError && !cancelled) || halfDone !== null;
   const jobId = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const baseline = useRef<LabelPreview | null>(null);
@@ -266,7 +274,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   };
 
   const mergedNote = mergedGroups(rows);
-  const applied = result?.value.state === 'done' ? result : null;
+  const applied = result?.value.state === 'done' && !unlabelled ? result : null;
   const clippedApplied = applied ? (report?.preview.boxesClipped ?? 0) : null;
   const appliedRef = useRef(onApplied);
   appliedRef.current = onApplied;
@@ -294,12 +302,15 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
     ...omitted,
     ...(p?.boxesOutsideImage ?? []),
     ...(p?.confirmedEmpty ?? []),
+    ...(p?.unconfirmedEmpty ?? []),
   ]);
   const missing = (p?.emptyLabels ?? []).filter((name) => !explained.has(name));
   const eligible = p?.eligiblePhotos ?? p?.photos ?? 0;
   const attachedCount =
     report?.options.duplicatePolicy === 'attach' ? (report.preview.attachedPhotos ?? 0) : 0;
   const attached = attachedCount > 0;
+  const replacedCount = report?.preview.replacedPhotos?.length ?? 0;
+  const clearedCount = report?.preview.clearedPhotos?.length ?? 0;
   const appliedCount = attached
     ? (report?.preview.eligiblePhotos ?? 0)
     : (applied?.value.added ?? 0);
@@ -512,7 +523,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               <h4 className="h4">{M.previewTitle}</h4>
               <p>
                 {M.photos(p.photos)}
-                {!unknown && (
+                {!unknown && !halfDone && (
                   <>
                     {' '}
                     · <b>{importer.isPending ? M.checkingImport : M.notApplied}</b>
@@ -737,7 +748,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               ) : reservedName ? null : preview.isError ? (
                 <p role="alert">{preview.error.message}</p>
               ) : rejected ? (
-                <p role="alert">{importer.error.message}</p>
+                <p role="alert">{halfDone ?? importer.error?.message}</p>
               ) : changed ? (
                 <p role="status" className="prelabel-note warn">
                   {mappingChanged ? M.mapChanged : M.changedSettings}
@@ -778,6 +789,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                     busy ||
                     !eligible ||
                     faulty ||
+                    halfDone !== null ||
                     lookalikes.length + unknownNames.length > 0
                   }
                   onClick={runImport}
@@ -832,6 +844,12 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                         : L.done(appliedCount, appliedMatched, options.reviewed)}
                 </b>
               </p>
+              {attached && replacedCount > 0 && (
+                <div>
+                  <p>{O.replacedDone(replacedCount, report?.preview.replacedConfirmed ?? 0)}</p>
+                  {clearedCount > 0 && <p>{O.clearedDone(clearedCount)}</p>}
+                </div>
+              )}
               {skippedDuplicates > 0 && <p>{M.duplicateSkipped(skippedDuplicates)}</p>}
               <p className="small">{M.appliedWhere(applyTask(task))}</p>
               {report && Object.keys(report.preview.labelsPerClass).length > 0 && (

@@ -84,6 +84,16 @@ function folder(files: Record<string, string | Uint8Array>) {
   return { dir, remove: () => rmSync(work, { recursive: true, force: true }) };
 }
 
+async function exported(id: string) {
+  const answer = await fetch(`${backend()}/api/v2/projects/${id}/label-exports/coco`, {
+    headers: { 'X-Vision-Token': token() },
+  });
+  const zip = new Uint8Array(await answer.arrayBuffer());
+  const files: Record<string, Uint8Array> = {};
+  for (const entry of listZip(zip) ?? []) files[entry.name] = await readEntry(zip, entry);
+  return files;
+}
+
 async function inside(page: Page, line: Locator) {
   const box = (await line.boundingBox())!;
   const drawer = (await page.getByRole('dialog', { name: '이름표 가져오기' }).boundingBox())!;
@@ -101,12 +111,7 @@ test('내보낸 이름표를 같은 프로젝트로 되읽으면 사진을 더�
   const before = await list(id);
   await draw(id, before[0]!, [['긁힘 큰 것', [40, 30, 40, 14]]]);
   await draw(id, before[1]!, []);
-  const answer = await fetch(`${backend()}/api/v2/projects/${id}/label-exports/coco`, {
-    headers: { 'X-Vision-Token': token() },
-  });
-  const zip = new Uint8Array(await answer.arrayBuffer());
-  const files: Record<string, Uint8Array> = {};
-  for (const entry of listZip(zip) ?? []) files[entry.name] = await readEntry(zip, entry);
+  const files = await exported(id);
   expect(Object.keys(files).sort()).toEqual(['annotations.json', 'photos.json']);
   const source = folder(files);
   try {
@@ -297,3 +302,102 @@ test('읽을 수 없는 YOLO 줄은 모두 보이고, 고른 뒤에만 나머지
     source.remove();
   }
 });
+
+test('내보낸 불량 없음 확인이 지금 표시를 지우는 사진은 따로 세고, 확인하지 않았던 사진은 미확인으로 둔다', async ({
+  page,
+}) => {
+  const id = await detection('표시 지우기');
+  await upload(id, [picture(51), picture(52), picture(53)]);
+  const [first, second] = await list(id);
+  await draw(id, first!, []);
+  const source = folder(await exported(id));
+  try {
+    // 내보낸 뒤에 첫 사진에서 불량을 찾아 표시했다
+    await draw(
+      id,
+      (await list(id)).find((p) => p.id === first!.id)!,
+      [['긁힘', [40, 30, 40, 14]]],
+    );
+    const { report } = await openPreview(page, id, source.dir, 'COCO');
+    await expect(report).toContainText('파일에 표시가 없는 사진은 모두 3장입니다.');
+    await expect(report).toContainText(
+      '그중 2장은 내보낼 때 확인하지 않았던 사진이어서 미확인으로 둡니다.',
+    );
+    // 이 프로그램이 확인 여부를 적은 사진에는 불량 없음을 따로 고르게 하지 않는다
+    await expect(report.getByRole('checkbox', { name: /불량 없음/ })).toHaveCount(0);
+    await expect(report).not.toContainText('지금 있는 표시를 지우고');
+    const again = report.getByRole('button', { name: '설정을 적용해 다시 미리보기' });
+    await report.getByRole('checkbox', { name: '이미 있는 이름표를 파일의' }).check();
+    await again.click();
+    await expect(report).toContainText('그대로 두는 사진: 확인 1장');
+    await report.getByRole('checkbox', { name: '사람이 확인한 이름표도 바꾸기' }).check();
+    await again.click();
+    await expect(report).toContainText('이름표를 바꿀 사진 1장 (그중 확인한 사진 1장)');
+    const line = report.getByText('그중 1장은 지금 있는 표시를 지우고 불량 없음으로 저장합니다.');
+    await line.scrollIntoViewIfNeeded();
+    await inside(page, line);
+    await report.getByRole('button', { name: '이름표만 가져오기' }).click();
+    await expect(page.getByRole('status', { name: '가져오기를 마쳤습니다' })).toContainText(
+      '그중 1장은 있던 표시를 지우고 불량 없음으로 저장했습니다.',
+    );
+    const after = new Map((await list(id)).map((p) => [p.id, p]));
+    expect(after.get(first!.id)).toMatchObject({ reviewed: true, boxes: [] });
+    expect(after.get(second!.id)!.reviewed).toBe(false);
+  } finally {
+    source.remove();
+  }
+});
+
+for (const cut of [false, true])
+  test(`새 사진만 저장된 가져오기는 남은 이름표를 말하고 다시 미리 보게 한다 (${cut ? '응답이 끊긴 때' : '서버가 답한 때'})`, async ({
+    page,
+  }) => {
+    const id = await detection(`반만 저장 ${cut}`);
+    const photo = picture(cut ? 62 : 61);
+    await upload(id, [photo]);
+    const source = folder({
+      [photo.name]: photo.buffer,
+      'annotations.json': coco({ [photo.name]: [['긁힘', [40, 30, 40, 14]]] }),
+    });
+    const sentence =
+      '새 사진 2장은 추가했지만 이미 있는 사진 1장의 이름표는 저장하지 못했으니, 같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오.';
+    try {
+      const { dialog, report } = await openPreview(page, id, source.dir, 'COCO');
+      await page.route('**/label-imports/apply', (route) =>
+        cut
+          ? route.abort()
+          : route.fulfill({
+              status: 500,
+              json: { code: 'label_import_incomplete', message: sentence, details: {} },
+            }),
+      );
+      await page.route('**/jobs/*', (route) =>
+        route.fulfill({
+          json: {
+            id: new URL(route.request().url()).pathname.split('/').pop(),
+            kind: 'import',
+            state: 'done',
+            stage: 'done',
+            import: { added: 2, skipped: [{ name: photo.name, reason: 'labels_not_stored' }] },
+          },
+        }),
+      );
+      await report.getByRole('button', { name: '이름표만 가져오기' }).click();
+      const alert = dialog.getByRole('alert').filter({ hasText: sentence });
+      await expect(alert).toBeVisible();
+      await expect(dialog).not.toContainText('아직 등록하지 않았습니다');
+      await expect(dialog.getByRole('status', { name: '가져오기를 마쳤습니다' })).toHaveCount(0);
+      await expect(report.getByRole('button', { name: '이름표만 가져오기' })).toBeDisabled();
+      await page.unroute('**/label-imports/apply');
+      await page.unroute('**/jobs/*');
+      await report.getByRole('button', { name: '다시 미리보기', exact: true }).click();
+      await expect(alert).toHaveCount(0);
+      await report.getByRole('button', { name: '이름표만 가져오기' }).click();
+      await expect(dialog.getByRole('status', { name: '가져오기를 마쳤습니다' })).toBeVisible();
+      const [after, ...others] = await list(id);
+      expect(others).toHaveLength(0);
+      expect(after!.boxes).toMatchObject([{ cls: '긁힘', x: 40, y: 30, w: 40, h: 14 }]);
+    } finally {
+      source.remove();
+    }
+  });

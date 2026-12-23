@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from backend.api.v2 import store
+from backend.api.v2 import label_pairing, model_manifests, review_claims, store
 from backend.team_server import make_app
 from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
@@ -147,7 +147,8 @@ def test_round_trip_restores_places_authors_and_confirmed_empty_photos(team, lab
     report, job = bring_in(importer, project, entries, format=format, reviewed=reviewed)
     assert report["pairedBy"] == {"originalName": 3} and report["unmatchedFiles"] == []
     assert (report["photos"], report["matchedPhotos"], report["newPhotos"]) == (3, 3, 3)
-    assert (report["photosWithoutMarks"], report["confirmedEmpty"], report["emptyRecords"]) == (2, [B], [C])
+    assert (report["photosWithoutMarks"], report["confirmedEmpty"], report["emptyRecords"]) == (2, [B], [])
+    assert report["unconfirmedEmpty"] == [C]
     assert report["authorsKept"] == 1 and job["import"]["added"] == 3
     photos = saved(core, project)
     marked, empty, unopened = (photos[Path(name).name] for name in (A, B, C))
@@ -337,6 +338,266 @@ def test_a_record_without_a_mark_takes_no_label_away(server):  # noqa: F811
     assert report["keptConfirmed"] == ["a.png"] and report["attachedPhotos"] == 0
     assert apply(api, project, options, report).status_code == 409
     assert len(saved(app, project)["a.png"]["boxes"]) == 1
+
+
+# ------------------------------------------------------------ an import takes no defect away that nobody gave up
+
+ALL_CHOICES = dict(reviewed=True, reviewEmpty=True, replaceExisting=True, replaceConfirmed=True)
+
+
+def pid_of(core, project, name):
+    return next(pid for pid, p in store.read_state(record(core, project))["photos"].items() if p["name"] == name)
+
+
+def confirmed_without_a_defect(api, name, photos):
+    """The files of an export in which every photo is confirmed without a defect."""
+    source = create(api, name, "detection")
+    add_photos(api, source, photos)
+    for photo in items(api, source).values():
+        draw(api, source, photo, [])
+    return exported(api, source, "coco")
+
+
+@pytest.mark.parametrize("waiting", [dict(pendingLabel="긁힘", labelSource="field"),
+                                     dict(importedImageLabels=["긁힘", "찍힘"], labelSource="coco")])
+@pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
+def test_a_waiting_name_is_a_mark_until_a_person_chooses_to_replace_it(server, task, waiting):  # noqa: F811
+    app, api = server
+    project = create(api, f"기다리는 이름 {task}", task)
+    add_photos(api, project, [("돌아온 사진.png", png(dot=150))])
+    with store.transaction(record(app, project)) as state:
+        next(iter(state["photos"].values())).update(waiting)
+    before = saved(app, project)["돌아온 사진.png"]
+    entries = [("돌아온 사진.png", png(dot=150)), coco({"돌아온 사진.png": [(0, [30, 30, 8, 8])]})]
+    options = dict(format="coco", reviewed=True)
+    report = preview(api, project, entries, **options)
+    assert (report["attachedPhotos"], report["keptConfirmed"], report["keptUnconfirmed"]) == (0, [], ["돌아온 사진.png"])
+    assert apply(api, project, options, report).status_code == 409
+    assert saved(app, project)["돌아온 사진.png"] == before
+    # An empty record of another tool does not touch it, with every choice ticked.
+    if task != "classification":
+        bare = [entries[0], coco({"돌아온 사진.png": []})]
+        report = preview(api, project, bare, format="coco", **ALL_CHOICES)
+        assert report["attachedPhotos"] == 0 and report["keptUnconfirmed"] == ["돌아온 사진.png"]
+    report, _ = bring_in(api, project, entries, **options, replaceExisting=True)
+    assert report["replacedPhotos"] == ["돌아온 사진.png"] and report["replacedConfirmed"] == 0
+    after = saved(app, project)["돌아온 사진.png"]
+    assert "pendingLabel" not in after and "importedImageLabels" not in after and after["reviewed"]
+
+
+def test_an_own_confirmation_leaves_a_waiting_name_and_a_label_sent_back(server):  # noqa: F811
+    app, api = server
+    photos = [("돌아온 사진.png", png(dot=151)), ("되돌린 사진.png", png(dot=152))]
+    files = confirmed_without_a_defect(api, "불량 없음 원본", photos)
+    project = create(api, "불량 없음을 받는 쪽", "detection")
+    add_photos(api, project, photos)
+    with store.transaction(record(app, project)) as state:
+        by_name = {p["name"]: (pid, p) for pid, p in state["photos"].items()}
+        by_name["돌아온 사진.png"][1].update(pendingLabel="긁힘", labelSource="field")
+        # The second person said "a defect was missed": the photo has no box and waits for a look.
+        pid, photo = by_name["되돌린 사진.png"]
+        state["labelRejections"] = {pid: dict(revision=photo["revision"], reasons=["missed_defect"], note="", by="두 번째 사람",
+                                              at="2026-12-20T09:00:00+00:00", firstReviewer="첫 사람", previousLabel=None)}
+    before = saved(app, project)
+    report = preview(api, project, [*photos, *files], format="coco", reviewed=True)
+    assert report["attachedPhotos"] == 0 and report["keptUnconfirmed"] == sorted(name for name, _ in photos)
+    assert saved(app, project) == before
+    report, _ = bring_in(api, project, [*photos, *files], format="coco", reviewed=True, replaceExisting=True)
+    assert report["clearedPhotos"] == sorted(name for name, _ in photos)
+
+
+@pytest.mark.parametrize("already_there", [False, True])
+def test_the_tick_confirms_no_photo_that_our_export_says_nobody_confirmed(team, labelled, already_there):
+    core, browser = team
+    person, source, originals = labelled
+    importer = browser("importer")
+    project = team_project(importer, f"확인하지 않은 사진 {already_there}")
+    if already_there:
+        add_photos(importer, project, originals)
+    entries = [*originals, *exported(person, source, "coco"), ("다른 도구.png", png(dot=153)),
+               ("other.json", coco({"다른 도구.png": []})[1])]
+    options = dict(format="coco", reviewed=True)
+    # The tick speaks of the photos of the other tool alone.
+    report = preview(importer, project, entries, **options)
+    assert (report["emptyRecords"], report["unconfirmedEmpty"]) == (["다른 도구.png"], [C])
+    report, _ = bring_in(importer, project, entries, **options, reviewEmpty=True)
+    assert (report["emptyRecords"], report["unconfirmedEmpty"], report["confirmedEmpty"]) == (["다른 도구.png"], [C], [B])
+    photos = saved(core, project)
+    assert photos["다른 도구.png"]["reviewed"] and photos[Path(B).name]["reviewed"]
+    assert not photos[Path(C).name]["reviewed"] and "reviewedBy" not in photos[Path(C).name]
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation"])
+def test_another_tools_empty_record_deletes_no_mark_whatever_is_ticked(server, task):  # noqa: F811
+    app, api = server
+    project = create(api, f"다른 도구의 빈 기록 {task}", task)
+    photos = [(f"{name}.png", png(dot=154 + i)) for i, name in enumerate(("확인", "미확인", "빈 사진"))]
+    for name, reviewed in (("확인.png", True), ("미확인.png", False)):
+        bring_in(api, project, [next(p for p in photos if p[0] == name), coco({name: [(0, [1, 1, 9, 9])]})],
+                 format="coco", reviewed=reviewed)
+    add_photos(api, project, photos[2:])
+    before = saved(app, project)
+    report, _ = bring_in(api, project, [*photos, coco({name: [] for name, _ in photos})], format="coco", **ALL_CHOICES)
+    assert (report["keptConfirmed"], report["keptUnconfirmed"]) == (["확인.png"], ["미확인.png"])
+    assert report["replacedPhotos"] == report["clearedPhotos"] == [] and report["emptyRecords"] == ["빈 사진.png"]
+    after = saved(app, project)
+    assert {n: after[n] for n in ("확인.png", "미확인.png")} == {n: before[n] for n in ("확인.png", "미확인.png")}
+    assert after["빈 사진.png"]["reviewed"], "the photo without a mark is what the tick speaks of"
+
+
+def test_an_own_confirmation_deletes_marks_only_by_choice_and_the_preview_counts_it(server):  # noqa: F811
+    app, api = server
+    photos = [("확인.png", png(dot=157)), ("미확인.png", png(dot=158)), ("빈 사진.png", png(dot=159))]
+    files = confirmed_without_a_defect(api, "모두 불량 없음", photos)
+    project = create(api, "표시가 있는 쪽", "detection")
+    add_photos(api, project, photos)
+    listed = items(api, project)
+    draw(api, project, listed["확인.png"], BOXES)
+    draw(api, project, listed["미확인.png"], BOXES, reviewed=False)
+    entries, options = [*photos, *files], dict(format="coco", reviewed=True)
+
+    def counts(**choices):
+        report = preview(api, project, entries, **{**options, **choices})
+        return [report[k] for k in ("keptConfirmed", "keptUnconfirmed", "replacedPhotos", "clearedPhotos")]
+    assert counts() == [["확인.png"], ["미확인.png"], [], []]
+    # Taken as unconfirmed, the record confirms nothing and so deletes nothing.
+    assert counts(reviewed=False, replaceExisting=True, replaceConfirmed=True) == [["확인.png"], ["미확인.png"], [], []]
+    assert counts(replaceExisting=True) == [["확인.png"], [], ["미확인.png"], ["미확인.png"]]
+    report, _ = bring_in(api, project, entries, **options, replaceExisting=True, replaceConfirmed=True)
+    assert report["clearedPhotos"] == ["미확인.png", "확인.png"] and report["replacedConfirmed"] == 1
+    assert all(p["reviewed"] and not p["boxes"] for p in saved(app, project).values())
+
+
+@pytest.mark.parametrize("reason", ["claimed", "not_yours", "proposal", "holdout", "expert", "missed_defect"])
+def test_a_protected_photo_keeps_its_label_with_every_choice_on(team, reason):
+    core, browser = team
+    owner, importer = browser("labeller-a"), browser("importer")
+    task = "classification" if reason == "missed_defect" else "detection"
+    project = team_project(owner, f"보호 {reason}", task)
+    person = importer if reason == "not_yours" else owner
+    closed, free = "보호할 사진.png", "열린 사진.png"
+    if task == "detection":
+        add_photos(owner, project, [(closed, png(dot=160))])
+        draw(owner, project, items(owner, project)[closed], BOXES[:1], reviewed=reason != "claimed")
+        entries = [(closed, png(dot=160)), (free, png(dot=161)), coco({name: [(0, [30, 30, 8, 8])] for name in (closed, free)},
+                                                                      names=("긁힘 큰 것",))]
+    else:
+        add_photos(owner, project, [(f"긁힘/{closed}", png(dot=160))])
+        entries = [(f"좋음/{closed}", png(dot=160)), (f"좋음/{free}", png(dot=161))]
+    add_photos(person, project, [(free, png(dot=161))])
+    key = pid_of(core, project, closed)
+    with store.transaction(record(core, project)) as state:
+        photo = state["photos"][key]
+        if reason == "claimed":
+            state["reviewClaims"] = {f"photo/{key}": dict(owner="importer", at=review_claims.utc_now().isoformat())}
+        elif reason == "proposal":
+            photo["smartProposal"] = {"id": "draft"}
+        elif reason == "holdout":
+            state["fieldHoldout"] = {photo["sha256"]: {}}
+        elif reason == "expert":
+            state["expertFlags"] = {key: {}}
+        elif reason == "missed_defect":
+            state["normal_label"] = "좋음"
+            state["labels"] = ["좋음", "긁힘"]
+            state["jobs"]["model"] = dict(kind="training", created_at=1.0, last_state="done", frozenResults=dict(
+                mistakes=[dict(photoId=key, truth="긁힘", prediction="좋음")]))
+    before = saved(core, project)[closed]
+    choices = dict(ALL_CHOICES, format="coco" if task == "detection" else "folders")
+    report, _ = bring_in(person, project, entries, **choices)
+    shown = closed if task == "detection" else f"좋음/{closed}"
+    assert report["protectedPhotos"] == {shown: reason} and report["attachedPhotos"] == 1
+    assert shown not in report["replacedPhotos"]
+    after = saved(core, project)
+    assert after[closed] == before
+    assert after[free]["label"] == "좋음" if task == "classification" else len(after[free]["boxes"]) == 1
+
+
+def test_two_records_for_one_photo_label_nothing_and_are_listed(server):  # noqa: F811
+    app, api = server
+    source, target = create(api, "같은 사진 두 장", "detection"), create(api, "한 장만 있는 쪽", "detection")
+    twins = [("왼쪽.png", png(dot=162)), ("오른쪽.png", png(dot=162))]
+    for twin in twins:
+        add_photos(api, source, [twin])
+    listed = items(api, source)
+    draw(api, source, listed["왼쪽.png"], BOXES[:1])
+    draw(api, source, listed["오른쪽.png"], BOXES[1:])
+    entries = [("다른 이름.png", png(dot=162)), ("또 다른 사진.png", png(dot=163)), *exported(api, source, "coco")]
+    report, _ = bring_in(api, target, entries, format="coco", reviewed=True)
+    assert report["ambiguousPhotos"] == ["오른쪽.png", "왼쪽.png"]
+    assert all(not p["boxes"] and not p["reviewed"] for p in saved(app, target).values())
+
+
+def test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it(server, monkeypatch):  # noqa: F811
+    app, api = server
+    project = create(api, "반쯤 저장", "detection")
+    add_photos(api, project, [("있던 사진.png", png(dot=164))])
+    names = ["있던 사진.png", "새 사진 1.png", "새 사진 2.png"]
+    entries = [(name, png(dot=164 + i)) for i, name in enumerate(names)]
+    entries.append(coco({name: [(0, [1 + i, 2, 8, 8])] for i, name in enumerate(names)}))
+    options = dict(format="coco", reviewed=True)
+    report = preview(api, project, entries, **options)
+    assert (report["attachedPhotos"], report["newPhotos"]) == (1, 2)
+    job = api.post(f"/api/v2/projects/{project}/imports/reserve").json()["id"]
+
+    def disk_full(*args):
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as patch:
+        patch.setattr(label_pairing, "attach", disk_full)
+        failed = apply(api, project, dict(options, jobId=job), report)
+    assert failed.status_code == 500 and failed.json()["code"] == "label_import_incomplete"
+    assert failed.json()["details"] == {"added": 2, "attached": 0, "remaining": 1}
+    assert failed.json()["message"] == ("새 사진 2장은 추가했지만 이미 있는 사진 1장의 이름표는 저장하지 못했으니, "
+                                        "같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오.")
+    view = api.get(f"/api/v2/projects/{project}/jobs/{job}").json()
+    assert (view["state"], view["import"], view["error"]) == (
+        "done", {"added": 2, "skipped": [{"name": "있던 사진.png", "reason": "labels_not_stored"}]},
+        failed.json()["message"])
+    halfway = saved(app, project)
+    assert sorted(halfway) == sorted(names) and not halfway["있던 사진.png"]["boxes"]
+    # The same files again: the two new photos keep their labels, the photo that was there gets its own.
+    report, done = bring_in(api, project, entries, **options)
+    assert (report["existingPhotos"], report["attachedPhotos"], report["newPhotos"]) == (3, 1, 0)
+    assert sorted(report["keptConfirmed"]) == sorted(names[1:]) and done["import"]["added"] == 0
+    after = saved(app, project)
+    assert len(store.read_state(record(app, project))["photos"]) == 3
+    assert {name: places(after[name]["boxes"]) for name in names} == {
+        name: [("긁힘", 1 + i, 2, 8, 8)] for i, name in enumerate(names)}
+    assert not done["import"]["skipped"]
+    assert "error" not in api.get(f"/api/v2/projects/{project}/jobs/{done['id']}").json()
+
+
+def test_an_import_onto_an_evaluation_photo_outdates_the_evaluation_as_a_change_by_hand(server):  # noqa: F811
+    """The product compares the photos with the inputs a model was trained and measured on (``model_manifests.changes``)."""
+    app, api = server
+    told = {}
+    for how in ("hand", "import"):
+        project = create(api, f"평가 사진 {how}", "detection")
+        add_photos(api, project, [("평가 사진.png", png(dot=170)), ("학습 사진.png", png(dot=171))])
+        where, photo = record(app, project), pid_of(app, project, "평가 사진.png")
+        with store.transaction(where) as state:
+            state["labels"] = ["긁힘"]
+            for pid, row in state["photos"].items():
+                row["split"] = "test" if pid == photo else "train"
+        state = store.read_state(where)
+        digest = model_manifests.freeze(where, state, {})
+        with store.transaction(where) as state:
+            state["jobs"]["model"] = dict(kind="training", created_at=1.0, last_state="done", manifestDigest=digest)
+
+        def edited():
+            row, = model_manifests.changes(where, store.read_state(where), "model")
+            return row["edited"], row["splitOnlyCount"], row["count"]
+        assert edited() == ([], 0, 0)
+        if how == "hand":
+            draw(api, project, items(api, project)["평가 사진.png"], [dict(cls="긁힘", x=1, y=2, w=8, h=8)])
+        else:
+            report, _ = bring_in(api, project, [("평가 사진.png", png(dot=170)), coco({"평가 사진.png": [(0, [1, 2, 8, 8])]})],
+                                 format="coco", reviewed=True)
+            assert report["attachedPhotos"] == 1
+        assert edited() == ([photo], 0, 1)
+        after = saved(app, project)["평가 사진.png"]
+        # The part the photo belongs to and the revision move alike, and with them every digest made from the revision.
+        told[how] = after["split"], after["revision"], places(after["boxes"])
+    assert told["hand"] == told["import"] == ("test", 1, [("긁힘", 1, 2, 8, 8)])
 
 
 def test_classification_labels_move_the_photos_that_are_there(server):  # noqa: F811

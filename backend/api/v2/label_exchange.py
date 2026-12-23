@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -32,7 +33,7 @@ from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
 from .errors import ApiV2Error
 from .original_input import require_original
 from .response_models import JobResponse
-from . import duplicate_labels, label_pairing, review_claims
+from . import duplicate_labels, label_pairing, label_quality, review_claims
 
 router = APIRouter(prefix="/projects/{project_id}")
 Format = Literal["coco", "yolo", "voc", "folders", "labelme", "dota", "yolo_obb"]
@@ -101,6 +102,8 @@ class LabelPreview(BaseModel):
     # Every photo the files know and draw nothing on. Only a record of this product says "confirmed without a defect".
     photosWithoutMarks: int = 0
     sourceUnconfirmed: list[str] = Field(default_factory=list)
+    # Without a mark, and a record of this product says that nobody had confirmed them: no choice confirms them here.
+    unconfirmedEmpty: list[str] = Field(default_factory=list)
     authorsKept: int = 0
     # Photos that are in the project already (the same file or the same pixels) and what attach does with them.
     existingPhotos: int = 0
@@ -110,6 +113,8 @@ class LabelPreview(BaseModel):
     keptUnconfirmed: list[str] = Field(default_factory=list)
     replacedPhotos: list[str] = Field(default_factory=list)
     replacedConfirmed: int = 0
+    # Among replacedPhotos: the marks are deleted and the photo is stored as confirmed without a defect.
+    clearedPhotos: list[str] = Field(default_factory=list)
     protectedPhotos: dict[str, str] = Field(default_factory=dict)
     repeatedPhotos: list[str] = Field(default_factory=list)
     # Names the project does not have, each waiting for "new" or "the same as".
@@ -724,6 +729,33 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
     return data
 
 
+def half_done(added, waiting):
+    return (f"새 사진 {added:,}장은 추가했지만 이미 있는 사진 {waiting:,}장의 이름표는 저장하지 못했으니, "
+            "같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오.")
+
+
+def attach_after_import(request, project, jid, payload, targets, imported):
+    """The new photos are stored and committed. Until the labels of the photos that were there are stored as well, the
+    job says so, photo by photo (``labels_not_stored``): whoever reads it after a failure, a cut connection or a
+    server that stopped here knows what is missing."""
+    added = imported["import"]["added"]
+    message = half_done(added, len(targets))
+    try:
+        with store.edit_job(project, jid) as entry:
+            entry.update(attached=0, error=message, skipped=[
+                *entry["skipped"], *({"name": str(path), "reason": "labels_not_stored"} for path in targets)])
+        return attach_labels(request, project, jid, payload, targets, imported=imported)
+    except Exception as exc:
+        entry = store.job_entry(project, jid)
+        if entry.get("attached") == len(targets):
+            raise  # Everything is stored; only the answer could not be made.
+        logging.getLogger(__name__).exception("Labels of photos already in the project were not stored")
+        # The import of the photos did end: the record above is what the job answers from now on.
+        receiving.finish(project, jid, True)
+        raise ApiV2Error(500, "label_import_incomplete", message,
+                         details={"added": added, "attached": 0, "remaining": len(targets)}) from exc
+
+
 def attach_labels(request, project, jid, payload, targets, *, imported):
     """Label the photos the project has. The checks were made under the same project lock, before any photo was added."""
     started = time.time_ns()
@@ -734,7 +766,8 @@ def attach_labels(request, project, jid, payload, targets, *, imported):
         store.add_job(state, jid, "import", added=0, skipped=[], kept=[], receivedPaths=[], attached=len(targets),
                       finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
     else:
-        state["jobs"][jid]["attached"] = len(targets)
+        state["jobs"][jid].update(attached=len(targets), skipped=imported["import"]["skipped"])
+        state["jobs"][jid].pop("error", None)
     label_pairing.attach(request, project, state, payload, targets)
     return {**(imported or {**routes._job_view(request, project, jid, state["jobs"][jid]), "idempotentReplay": False}),
             "inputChanges": routes._input_changes(project, state)}
@@ -816,27 +849,47 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
     claimed = Counter(pid for p, pid in targets.items() if p not in repeated)
     doubtful.update(p for p, pid in targets.items() if claimed[pid] > 1 and p not in repeated)
     doubtful &= rows.keys()
-    kept, unconfirmed, replaced, protected = set(), set(), set(), {}
-    empty_records, confirmed_empty = [], []
+    kept, unconfirmed, replaced, cleared, protected = set(), set(), set(), set(), {}
+    empty_records, confirmed_empty, unconfirmed_empty = [], [], []
+
+    def without_marks(path):
+        """The list a photo without a mark belongs to, and whether this import confirms it without a defect.
+
+        Only a record of this product says that somebody had confirmed it, or that nobody had. For a file of another
+        tool the person says so with a choice of their own (reviewEmpty)."""
+        record = pairing.records.get(path, {})
+        if record.get("confirmedEmpty") is True:
+            return confirmed_empty, options.reviewed
+        if record.get("reviewed") is False:
+            return unconfirmed_empty, False
+        return empty_records, options.reviewed and options.reviewEmpty
+
     for path in [p for p in targets if p in doubtful | repeated | faulty_photos or p not in rows]:
         del targets[path]
     for path, pid in list(targets.items()):
         checkpoint()
         photo = state["photos"][pid]
-        # A record without a mark never takes a label away, unless the photo is confirmed without a defect.
-        restored = pairing.records.get(path, {}).get("confirmedEmpty") is True
-        empty = not rows[path] and not (options.reviewed and task != "classification" and (options.reviewEmpty or restored))
+        bare = not rows[path]
+        listed, confirms = without_marks(path) if bare and task != "classification" else (None, False)
         confirmed = not review_claims.needs_label(photo)
-        if confirmed or label_pairing.has_marks(photo, task):
-            if empty or not options.replaceExisting or confirmed and not options.replaceConfirmed:
+        # A second person who sent the label back said something too, also when the photo has no mark now.
+        marked = (label_pairing.has_marks(photo, task)
+                  or label_quality.active_rejection(state, pid, photo) is not None)
+        if confirmed or marked:
+            # A record without a mark takes nothing away. The one exception is a confirmation "without a defect" that
+            # this product wrote, and that only with the choices that replace a label.
+            replaces = not bare or marked and confirms and listed is confirmed_empty
+            if not replaces or not options.replaceExisting or confirmed and not options.replaceConfirmed:
                 (kept if confirmed else unconfirmed).add(path)
                 del targets[path]
                 continue
             replaced.add(path)
-        elif empty:
+            if bare:
+                cleared.add(path)
+        elif bare and not confirms:
             # The photo of the project has no label and stays unconfirmed. The preview counts it all the same.
-            if task != "classification" and options.duplicatePolicy == "attach":
-                (confirmed_empty if restored else empty_records).append(str(path))
+            if listed is not None and options.duplicatePolicy == "attach":
+                listed.append(str(path))
             del targets[path]
             continue
         if reason := label_pairing.refusal(request, project, state, pid):
@@ -952,12 +1005,13 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         if task == "classification":
             complete = bool(mapped)
         else:
-            restored = path in rows and not rows[path] and record.get("confirmedEmpty") is True
+            confirms = False
             if path in rows and not rows[path]:
-                (confirmed_empty if restored else empty_records).append(str(path))
+                listed, confirms = without_marks(path)
+                listed.append(str(path))
             if skipped_label:
                 omitted_photos.append(str(path))
-            complete = not skipped_label and (bool(mapped) or options.reviewEmpty or restored)
+            complete = not skipped_label and (bool(mapped) or confirms)
         if mapped and record.get("reviewed") is False and options.reviewed:
             source_unconfirmed.append(str(path))
             complete = False  # The export says that nobody had confirmed these labels.
@@ -975,6 +1029,12 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                 raise
             unmatched.add(str(path))
             payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False), origin=origin)
+        if path in replaced and path not in cleared and not label_pairing.has_marks(payload[path], task):
+            # The marks of the file are too small to leave a pixel: they take the place of nothing.
+            totals.subtract(cls for cls, *_ in mapped)
+            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]]) else kept).add(path)
+            replaced.discard(path)
+            del targets[path], payload[path]
     if task == "classification" and targets:
         # A defect that a model missed becomes good only with a written reason, one photo at a time.
         for label in {payload[p].get("label") for p in targets} - {None}:
@@ -1013,12 +1073,14 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                           ambiguousPhotos=sorted([*pairing.ambiguous, *map(str, doubtful - repeated)]),
                           photosWithoutMarks=sum(p in rows and not rows[p] for p in images) if task != "classification" else 0,
                           confirmedEmpty=sorted(confirmed_empty), sourceUnconfirmed=sorted(source_unconfirmed),
+                          unconfirmedEmpty=sorted(unconfirmed_empty),
                           authorsKept=authors_kept, existingPhotos=len(already),
                           newPhotos=len(payload.keys() - targets.keys()), attachedPhotos=len(targets),
                           keptConfirmed=sorted(map(str, kept)), keptUnconfirmed=sorted(map(str, unconfirmed)),
                           replacedPhotos=sorted(str(p) for p in replaced if p in targets),
                           replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]])
                                                 for p in replaced if p in targets),
+                          clearedPhotos=sorted(str(p) for p in cleared if p in targets),
                           protectedPhotos=protected, repeatedPhotos=sorted(map(str, repeated)),
                           projectLabels=sorted(project_labels, key=str.casefold), newLabels=sorted(new_names),
                           faultyLines=[FaultyLine(file=file, line=line, reason=reason)
@@ -1137,7 +1199,8 @@ def run(request, project, options, entries, jid, *, stage=False, folder_revision
             accepted = [(p, upload) for p, upload in entries if p in payload and p not in targets]
             result = routes._import(request, project, accepted, None, None, jid, exchange=(payload, hashes))
         if targets:
-            result = attach_labels(request, project, jid, payload, targets, imported=result)
+            result = (attach_labels(request, project, jid, payload, targets, imported=None) if result is None
+                      else attach_after_import(request, project, jid, payload, targets, result))
         return {"preview": report.model_dump(), "job": result}
 
 

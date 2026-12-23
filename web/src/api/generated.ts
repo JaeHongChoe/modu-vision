@@ -2313,6 +2313,7 @@ export type LabelPreview = {
   confirmedEmpty?: Array<string>;
   photosWithoutMarks?: number;
   sourceUnconfirmed?: Array<string>;
+  unconfirmedEmpty?: Array<string>;
   authorsKept?: number;
   existingPhotos?: number;
   newPhotos?: number;
@@ -2321,6 +2322,7 @@ export type LabelPreview = {
   keptUnconfirmed?: Array<string>;
   replacedPhotos?: Array<string>;
   replacedConfirmed?: number;
+  clearedPhotos?: Array<string>;
   protectedPhotos?: {
     [key: string]: string;
   };
