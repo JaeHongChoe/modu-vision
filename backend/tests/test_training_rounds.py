@@ -2,11 +2,13 @@
 import pytest
 
 from backend.api.v2 import search_jobs, training_history
-from backend.engine.training_rounds import (NOTHING_LEARNED, NOTHING_LEARNED_EXIT, kept_round, nothing_learned,
-                                            same_answer)
+from backend.engine.training_rounds import (FROM_NOTHING_EXIT, FROM_WEIGHTS_EXIT, NOTHING_LEARNED, kept_round,
+                                            nothing_learned, tells_nothing)
 
-RAW = (f"RuntimeError: getitune 학습 엔진이 오류로 끝났습니다 (종료 코드 {NOTHING_LEARNED_EXIT}). "
-       "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
+
+def raw(code):
+    return (f"RuntimeError: getitune 학습 엔진이 오류로 끝났습니다 (종료 코드 {code}). "
+            "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
 
 
 def rounds(*counts, defects=9, goods=18):
@@ -24,6 +26,8 @@ def rounds(*counts, defects=9, goods=18):
     ([(0, 0)], 1),
     # Rejecting all good photos while missing a defect is still two answers.
     ([(1, 18)], 1),
+    # Finding one defect of nine is enough to be kept when no round does better.
+    ([(9, 1), (8, 0), (0, 18), (9, 0)], 2),
 ])
 def test_the_kept_round_tells_the_two_kinds_apart(counts, kept):
     chosen = kept_round(rounds(*counts))
@@ -36,15 +40,30 @@ def test_the_kept_round_tells_the_two_kinds_apart(counts, kept):
     [(9, 0), (9, 0)],
     [(9, 0), (0, 18), (9, 0)],
     [(0, 18)],
-], ids=["every round rejects everything", "every round passes everything", "both in turn", "a single round"])
-def test_no_round_is_kept_when_every_one_gives_a_single_answer(counts):
+    [(9, 3)],
+], ids=["every round rejects everything", "every round passes everything", "both in turn", "a single round",
+        "no defect found and three good photos rejected"])
+def test_no_round_is_kept_when_none_tells_the_kinds_apart(counts):
     assert kept_round(rounds(*counts)) is None
     assert nothing_learned(rounds(*counts))
 
 
+@pytest.mark.parametrize("counts, kept", [
+    ([(0, 10), (10, 1)], None),
+    ([(10, 0), (0, 10), (10, 3)], None),
+    ([(0, 10), (9, 0), (10, 3)], (9, 0)),
+])
+def test_a_round_that_finds_no_defect_is_never_kept(counts, kept):
+    """Ten defects and ten good photos. A model that misses every defect must not come out of a training."""
+    seen = rounds(*counts, defects=10, goods=10)
+    chosen = kept_round(seen)
+    assert (chosen and (chosen["missed"], chosen["rejected"])) == kept
+    assert nothing_learned(seen) is (kept is None)
+
+
 def test_validation_photos_of_one_kind_do_not_decide_that_nothing_was_learned():
     only_defects = rounds((2, 0), (0, 0), (0, 0), defects=4, goods=0)
-    assert not any(map(same_answer, only_defects))
+    assert not any(map(tells_nothing, only_defects))
     assert kept_round(only_defects)["epoch"] == 2 and not nothing_learned(only_defects)
     only_goods = rounds((0, 3), (0, 0), defects=0, goods=4)
     assert kept_round(only_goods) is None and not nothing_learned(only_goods)
@@ -62,21 +81,30 @@ def test_the_round_kept_so_far_is_the_round_kept_at_the_end():
 
 
 def test_a_training_without_a_kept_round_fails_with_a_reason_and_a_next_step():
-    failure = training_history.explain(RAW)
-    assert failure == {"code": "unknown", "detail": NOTHING_LEARNED}
-    assert NOTHING_LEARNED.startswith("학습하지 못했습니다.") and NOTHING_LEARNED.endswith("십시오.")
-    # Other exit codes stay what they were.
-    other = RAW.replace(f"종료 코드 {NOTHING_LEARNED_EXIT}", f"종료 코드 {NOTHING_LEARNED_EXIT}0")
-    assert training_history.explain(other) == {"code": "unknown", "detail": other}
+    for code, sentence in NOTHING_LEARNED.items():
+        assert training_history.explain(raw(code)) == {"code": "unknown", "detail": sentence}
+        assert sentence.startswith("학습하지 못했습니다.") and sentence.endswith("십시오.")
+        # Other exit codes stay what they were.
+        other = raw(f"{code}0")
+        assert training_history.explain(other) == {"code": "unknown", "detail": other}
 
 
-def test_members_read_the_reason_too_but_no_worker_text():
-    entry = {"last_state": "failed", "runs": 1, "maxRuns": 2, "automatic": True, "error": RAW,
+def test_the_missing_file_comes_first_and_only_when_no_file_was_used():
+    without, used = NOTHING_LEARNED[FROM_NOTHING_EXIT], NOTHING_LEARNED[FROM_WEIGHTS_EXIT]
+    order = [without.index(word) for word in ("사전 학습 파일 없이", "관리자에게", "고급 학습", "사진을 늘려", "꼼꼼하게")]
+    assert order == sorted(order)
+    assert "파일" not in used and used.index("사진을 늘려") < used.index("꼼꼼하게")
+
+
+@pytest.mark.parametrize("code", NOTHING_LEARNED)
+def test_members_read_the_reason_too_but_no_worker_text(code):
+    error, sentence = raw(code), NOTHING_LEARNED[code]
+    entry = {"last_state": "failed", "runs": 1, "maxRuns": 2, "automatic": True, "error": error,
              "created_at": 1_000.0, "finished_at": 1_060.0,
-             "candidates": [{"options": {}, "jobId": "job_a", "state": "failed", "error": RAW}]}
+             "candidates": [{"options": {}, "jobId": "job_a", "state": "failed", "error": error}]}
     view = search_jobs.view({"id": "p"}, "job_search", entry)
     member = training_history.visible_job({**view, "kind": "search"}, {"administrator": False})
-    assert member["candidates"][0]["failure"] == {"code": "unknown", "detail": NOTHING_LEARNED}
+    assert member["candidates"][0]["failure"] == {"code": "unknown", "detail": sentence}
     assert "error" not in member and "error" not in member["candidates"][0]
     run = training_history.visible_run(training_history.row("job_search", entry, {}), {"administrator": False})
-    assert run["failure"] == {"code": "unknown", "detail": NOTHING_LEARNED}
+    assert run["failure"] == {"code": "unknown", "detail": sentence}

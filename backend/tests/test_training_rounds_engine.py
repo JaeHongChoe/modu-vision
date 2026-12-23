@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from backend.engine.training_rounds import NOTHING_LEARNED, NOTHING_LEARNED_EXIT, same_answer
+from backend.engine.training_rounds import FROM_NOTHING_EXIT, NOTHING_LEARNED, tells_nothing
 from backend.tests.test_api_v2 import create, imported, wait
 from backend.tests.test_getitune_journey import live_daemon
 
@@ -60,7 +60,7 @@ def test_a_round_with_a_missed_defect_beats_the_round_that_rejects_everything(tm
     kept = dict(metadata["checkpoint_selection"])
     print("kept", kept)
     assert kept.pop("metric") == "defect_recall"
-    assert kept in rounds and not same_answer(kept)
+    assert kept in rounds and not tells_nothing(kept)
     assert kept["missed"] >= 1 and kept["rejected"] < 4 and (kept["defects"], kept["goods"]) == (4, 4)
     assert metadata["trainingOptions"]["checkpointSelection"] == metadata["checkpoint_selection"]
     # The exported model is the kept round, not the last one or the one that rejects everything.
@@ -82,6 +82,7 @@ def test_validation_photos_of_one_kind_still_end_with_a_model(tmp_path):
 
 
 def test_a_training_that_only_gives_one_answer_ends_as_failed_with_the_reason(tmp_path):
+    sentence = NOTHING_LEARNED[FROM_NOTHING_EXIT]
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
@@ -92,11 +93,11 @@ def test_a_training_that_only_gives_one_answer_ends_as_failed_with_the_reason(tm
             "model": "efficientnet_b0", "inputSize": 128, "pretrained": False}}).json()["id"]
         ended = wait(api, project, job, timeout=600, while_moving=True)
         assert ended["state"] == "failed", ended
-        assert ended["failure"] == {"code": "unknown", "detail": NOTHING_LEARNED}
-        assert f"종료 코드 {NOTHING_LEARNED_EXIT}" in ended["error"]
+        assert ended["failure"] == {"code": "unknown", "detail": sentence}
+        assert f"종료 코드 {FROM_NOTHING_EXIT}" in ended["error"]
         latest = api.get(base).json()
-        assert latest["lastTraining"]["failure"]["detail"] == NOTHING_LEARNED and not latest["latestModelId"]
-        assert api.get(base + "/trainings").json()["items"][0]["failure"]["detail"] == NOTHING_LEARNED
+        assert latest["lastTraining"]["failure"]["detail"] == sentence and not latest["latestModelId"]
+        assert api.get(base + "/trainings").json()["items"][0]["failure"]["detail"] == sentence
         assert api.get(base + "/models").json()["items"] == []
         folder, = tmp_path.glob(f"projects/*/models/{job}")
         assert not list(folder.glob("*.onnx")) and not (folder / "model_meta.json").exists()

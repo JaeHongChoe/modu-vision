@@ -125,12 +125,27 @@ describe('남길 회차가 없는 학습', () => {
     resolve(process.cwd(), '../backend/engine/training_rounds.py'),
     'utf8',
   );
-  const block = /NOTHING_LEARNED = \(([\s\S]*?)"\)/.exec(source)![1]! + '"';
-  const sent = [...block.matchAll(/"([^"]*)"/g)].map((x) => x[1]).join('');
+  // 파이썬 상수 하나의 문자열 조각을 이어 읽는다.
+  const constant = (name: string) => {
+    const block = new RegExp(`^${name} = \\(?\\s*((?:"[^"]*"\\s*)+)`, 'm').exec(source)![1]!;
+    return [...block.matchAll(/"([^"]*)"/g)].map((x) => x[1]).join('');
+  };
 
-  it('서버가 보내는 한 줄은 이 파일의 원인과 할 일이고, 화면은 그 문장을 까닭으로 보인다', () => {
-    expect(sent).toBe(`${rounds.failure.reason} ${rounds.failure.next}`);
+  it.each([
+    ['NEXT_FROM_NOTHING', rounds.failure.nextFromNothing],
+    ['NEXT_FROM_WEIGHTS', rounds.failure.nextFromWeights],
+  ])('서버가 보내는 한 줄은 이 파일의 원인과 할 일이다: %s', (name, next) => {
+    const sent = `${constant('REASON')} ${constant(name)}`;
+    expect(sent).toBe(`${rounds.failure.reason} ${next}`);
     expect(serverSentence(sent)).toBe(sent);
     expect(failureReason({ code: 'unknown', detail: sent })).toBe(sent);
+  });
+
+  it('파일 없이 학습했으면 파일을 먼저 말하고, 꼼꼼하게는 늘 마지막에 말한다', () => {
+    const { nextFromNothing: without, nextFromWeights: used } = rounds.failure;
+    expect(without.indexOf('파일')).toBeLessThan(without.indexOf('사진을 늘려'));
+    for (const next of [without, used])
+      expect(next.indexOf('사진을 늘려')).toBeLessThan(next.indexOf('꼼꼼하게'));
+    expect(used).not.toContain('파일');
   });
 });

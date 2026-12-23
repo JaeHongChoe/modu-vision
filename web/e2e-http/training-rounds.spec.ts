@@ -77,7 +77,7 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
   test.setTimeout(900_000);
   const id = await project('배울 것이 없는 사진', true);
   expect((await train(id, {})).state).toBe('failed');
-  const said = `${rounds.failure.reason} ${rounds.failure.next}`;
+  const said = `${rounds.failure.reason} ${rounds.failure.nextFromNothing}`;
 
   await page.setViewportSize(SIZES[0]!);
   await page.goto(`/p/${id}/train`);

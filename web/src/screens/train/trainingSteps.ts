@@ -1,6 +1,11 @@
 import type { TrainingJob } from '../../api';
 import type { StepItem } from '../../components/StepList';
-import { automaticFraction, automaticStage, type AutomaticPosition } from '../../domain/progress';
+import {
+  automaticFraction,
+  automaticStage,
+  TRAINING_STAGE,
+  type AutomaticPosition,
+} from '../../domain/progress';
 import { progress as P } from '../../messages.progress';
 import { anomaly as A, train as M } from '../../messages';
 import { durationText, record as R } from '../../messages.record';
@@ -16,10 +21,13 @@ export function stepItems(
   stopping = false,
 ): StepItem[] {
   const n = job.trainCount + job.validationCount;
-  const finalCheck = Boolean(auto && auto.candidate === auto.total && job.stage === 4);
-  const stage = finalCheck ? 3 : auto ? automaticStage(job.stage, auto) : job.stage;
+  // 실패한 작업은 단계를 알리지 않아 0으로 온다. 자동 학습에서는 그 후보가 끝난 것이므로 목록이 뒤로 가지 않는다.
+  const failed = Boolean(auto && job.status === 'failed');
+  const at = failed ? TRAINING_STAGE.done : job.stage;
+  const finalCheck = Boolean(auto && auto.candidate === auto.total && at === TRAINING_STAGE.done);
+  const stage = finalCheck ? 3 : auto ? automaticStage(at, auto) : at;
   // 자동 학습의 가운데 후보들은 "모델 학습" 칸 안에서 준비·학습·검증을 모두 지난다
-  const inside = auto && auto.total > 1 && stage === 2 && job.stage !== 2;
+  const inside = auto && auto.total > 1 && stage === 2 && at !== 2;
   return M.stages.map((title, i): StepItem => {
     const state = i < stage ? 'done' : i === stage ? 'now' : 'todo';
     const item: StepItem = { title, state };
@@ -52,28 +60,28 @@ export function stepItems(
         ? A.stagePhotos(job.trainCount, job.validationCount)
         : M.stagePhotos(n, job.trainCount, job.validationCount);
     if (i === 1 && i <= stage && !stopping)
-      item.detail = auto && auto.candidate > 1 && job.stage < 2 ? P.firstDevice : job.deviceNote;
+      item.detail = auto && auto.candidate > 1 && at < 2 ? P.firstDevice : job.deviceNote;
     if (i === 2 && state === 'now') {
-      const own = inside
-        ? job.stage < 2
-          ? job.queued
-            ? P.candidateWaiting
-            : P.candidatePreparing
-          : P.candidateValidating
-        : !anomaly || job.totalRounds > 0
-          ? M.stageTraining(job.round, job.totalRounds)
-          : undefined;
+      const own = failed
+        ? undefined
+        : inside
+          ? at < 2
+            ? job.queued
+              ? P.candidateWaiting
+              : P.candidatePreparing
+            : P.candidateValidating
+          : !anomaly || job.totalRounds > 0
+            ? M.stageTraining(job.round, job.totalRounds)
+            : undefined;
       item.detail =
         auto && auto.total > 1
           ? [P.candidateOf(auto.candidate, auto.total), own].filter(Boolean).join(' · ')
           : own;
       item.progress =
-        auto && auto.total > 1
-          ? automaticFraction(job.stage, job.stageFraction, auto)
-          : job.stageFraction;
+        auto && auto.total > 1 ? automaticFraction(at, job.stageFraction, auto) : job.stageFraction;
       item.progressLabel = M.progressLabel;
     }
-    if (i === 2 && state === 'done')
+    if (i === 2 && state === 'done' && !failed)
       item.detail =
         auto && auto.total > 1
           ? P.candidateTrained(auto.candidate)

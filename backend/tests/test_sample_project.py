@@ -1,5 +1,9 @@
+import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 from backend.tests.test_api_v2 import photos, wait
 from backend.tests.test_team_server import login, team
@@ -53,7 +57,6 @@ def test_sample_is_private_idempotent_and_removable(team, monkeypatch):
 
 
 def test_sample_made_without_a_mode_is_read_as_good_and_defect(team, monkeypatch, tmp_path):
-    import json
     import sys
 
     from backend.api.v2 import store
@@ -73,31 +76,75 @@ def test_sample_made_without_a_mode_is_read_as_good_and_defect(team, monkeypatch
     assert again["id"] == made["id"] and again["variant"] == "goodbad"
 
 
-def test_sample_trains_with_the_default_product_cpu_recipe(team):
-    import os
+def test_the_sample_recipe_fills_in_only_what_nobody_chose(tmp_path, monkeypatch):
+    from types import SimpleNamespace
 
-    import pytest
+    from backend.api.v2 import sample_recipe
+    from backend.api.v2.training_options import Advanced, resolve
 
+    def config(**changed):
+        return SimpleNamespace(config_overrides={"backbone": "efficientnet_b0", "pretrained": False, "epochs": 5,
+                                                 "batch_size": 8, **changed})
+
+    def state(train):
+        return {"photos": {n: dict(label="양품", split="train" if n < train else "val") for n in range(train + 6)}}
+
+    project = {"task": "classification", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(sample_recipe, "is_sample", lambda p: True)
+    settings = sample_recipe.settings
+    chosen = settings(project, state(18), config(), None, False)
+    assert chosen.model_dump(exclude_none=True) == dict(
+        epochs=60, patience=50, inputSize=128, batchSize=4, learningRate=.01)
+    # Every value is one a customer can choose in the advanced training.
+    resolve("classification", chosen, {"pretrained": False}, "cpu")
+    # A candidate of the automatic training keeps its own option.
+    second = settings(project, state(18), config(), Advanced(inputSize=320, augmentation="strong"), True)
+    assert (second.inputSize, second.augmentation, second.epochs) == (320, "strong", 60)
+    # Added photos make a round longer, not the training, until the recipe's own number of rounds is reached.
+    assert settings(project, state(100), config(), None, False).epochs == 12
+    assert settings(project, state(4000), config(), None, False).epochs == 5
+    # Settings a person chose, another network and a network with its pretrained file stay as they are.
+    own = Advanced(epochs=3)
+    assert settings(project, state(18), config(), own, False) is own
+    assert settings(project, state(18), config(backbone="frozen_resnet18", pretrained=True), None, False) is None
+    assert settings(project, state(18), config(pretrained=True), None, False) is None
+    monkeypatch.setattr(sample_recipe, "is_sample", lambda p: False)
+    assert settings(project, state(18), config(), None, False) is None
+
+
+@pytest.mark.skipif(not os.environ.get("MODU_GETITUNE_PYTHON"), reason="GetiTune engine required")
+@pytest.mark.parametrize("feature_model", [True, False], ids=["with the feature model", "without the feature model"])
+@pytest.mark.parametrize("budget", [1, 2], ids=["one training", "automatic"])
+def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, feature_model, budget):
     from backend.api.v2.training_options import frozen_available
-    from backend.engine.training_rounds import NOTHING_LEARNED
 
-    if not os.environ.get("MODU_GETITUNE_PYTHON"):
-        pytest.skip("GetiTune engine required")
+    if not feature_model:
+        monkeypatch.delenv("MODU_ANOMALY_PYTHON", raising=False)
+        assert not frozen_available()
+    elif not frozen_available():
+        pytest.skip("The feature model's file is not on this machine")
     app, client = team
     app.state.core.state.v2_training_profile = "product"
     app.state.core.state.device_preference = "cpu"
     headers = login(client, "admin")
+    assert client.get(CAPABILITIES).json()["sampleProject"] is True
     sample = client.post(SAMPLE, headers=headers)
     assert sample.is_success, sample.text
-    project = sample.json()["id"]
+    base = f"/api/v2/projects/{sample.json()['id']}"
     start = time.monotonic()
-    response = client.post(f"/api/v2/projects/{project}/training", headers=headers, json={"speed": "fast"})
+    response = client.post(base + "/training", headers=headers, json={"speed": "fast", "candidateBudget": budget})
     assert response.status_code == 202, response.text
-    done = wait(client, project, response.json()["id"], timeout=180)
+    done = wait(client, sample.json()["id"], response.json()["id"], timeout=180 * budget)
     print(f"sample training wall seconds: {time.monotonic() - start:.2f}")
-    if frozen_available():
-        assert done["state"] == "done" and done["modelId"] and done["device"] == "cpu", done
+    assert done["state"] == "done", done
+    if budget == 1:
+        assert done["modelId"] and done["device"] == "cpu", done
     else:
-        # Without the feature model's file the sample trains a network from nothing for five short rounds. Every round
-        # gives all validation photos one answer, and the training says so instead of keeping such a model.
-        assert done["state"] == "failed" and done["failure"]["detail"] == NOTHING_LEARNED, done
+        # No candidate of the sample ends without a model either.
+        assert [row["state"] for row in done["candidates"]] == ["done"] * budget, done
+    model = client.get(base).json()["latestModelId"]
+    assert model
+    kept = client.get(f"{base}/models/{model}").json()
+    print("kept", json.dumps(kept.get("trainingOptions"), ensure_ascii=False))
+    run = client.get(base + "/trainings").json()["items"][0]
+    assert run["kind"] == ("quick" if budget == 1 else "automatic")

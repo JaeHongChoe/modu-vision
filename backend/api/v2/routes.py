@@ -40,7 +40,7 @@ from . import response_models as output
 from .access import DefaultRole
 from . import duplicate_labels, field_settings
 from . import training_history, training_curves, model_timing
-from . import inspection_region
+from . import inspection_region, sample_recipe
 from . import approval_revision
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs
@@ -1863,6 +1863,8 @@ def _large_photos(project, state, options=None):
 
 def _duration_basis(request, project, state, speed):
     basis = durations.basis(request,project,state,speed,_training_profile(request))
+    if sample_recipe.is_sample(project):
+        basis["sample"] = True  # its times say nothing about a customer's small project, and the other way round
     if project["task"] in ("detection", "segmentation"):
         from backend.engine.training_recipes import initialization
         basis.update(recipeVersion="dense-defaults-3", initialization=initialization(project["task"])["initialization"])
@@ -2145,8 +2147,9 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
                                model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
                                input_state=state)
-    if advanced is not None:
-        training_options.configure(request, project, source, state, advanced, config, validation_only)
+    chosen = sample_recipe.settings(project, state, config, advanced, bool(search_id and state["jobs"][search_id].get("automatic")))
+    if chosen is not None:
+        training_options.configure(request, project, source, state, chosen, config, validation_only)
     elif validation_only:
         config.config_overrides["validation_only"] = True
     if state.get("enhancementRecipe"):
