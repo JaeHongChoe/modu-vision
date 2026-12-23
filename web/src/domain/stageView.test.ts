@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addLook,
   cellSize,
+  common,
   isEnlarged,
   overviewBox,
   overviewCorner,
@@ -65,6 +66,16 @@ describe('본 자리의 비율', () => {
     const half = seenGrid(BIG);
     addLook(half, v, LOW, 400, { x: 0, y: 233, w: 952, h: 233 });
     expect(shareSeen(half, 1)).toBeCloseTo((950 * 225) / (5000 * 4000), 6);
+  });
+
+  it('두 상자에 함께 드는 부분만 남기고, 떨어져 있으면 아무것도 세지 않습니다', () => {
+    const a = { x: 0, y: 0, w: 100, h: 50 };
+    expect(common(a, { x: 40, y: -20, w: 100, h: 50 })).toEqual({ x: 40, y: 0, w: 60, h: 30 });
+    const none = common(a, { x: 300, y: 300, w: 10, h: 10 });
+    expect([none.w, none.h]).toEqual([0, 0]);
+    const g = seenGrid(BIG);
+    addLook(g, fitView(BIG, LOW), LOW, 1000, none);
+    expect(shareSeen(g, fitScale(BIG, LOW))).toBe(0);
   });
 
   it('크기가 없는 안내 칸은 아무것도 가리지 않습니다', () => {

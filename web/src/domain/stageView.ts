@@ -53,6 +53,18 @@ export function seenGrid(image: Size): SeenGrid {
 
 const stepOf = (scale: number) => Math.floor(Math.log2(scale) * STEPS_PER_OCTAVE + 1e-6);
 
+/** 두 상자에 함께 드는 부분 (없으면 넓이가 0이다) */
+export function common(a: Box, b: Box): Box {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return {
+    x,
+    y,
+    w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x),
+    h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y),
+  };
+}
+
 /** 이 보기로 ms 동안 보였다. shown은 창에 실제로 드러난 부분, covers는 사진을 가린 상자들. */
 export function addLook(
   grid: SeenGrid,
@@ -279,7 +291,8 @@ export function tourStops(image: Size, viewport: Size, scale: number): TourStop[
 
 /**
  * 원본을 보지 못한 이유. null이면 막힌 것이 없다(확대하지 않아 원본을 청하지 않은 것은 여기에 들지 않는다).
- * - not-loaded: 확대했지만 원본 해상도(조각 또는 원본 사진)를 받지 못했다
+ * - not-loaded: 확대했지만 원본 해상도(조각 또는 원본 사진)를 받지 못한 적이 있다. 다른 사진을 열거나, 다시 받기로
+ *   지금 보기에 필요한 것을 다 받을 때까지 남는다
  * - size-unknown: 원본 크기를 받지 못했다. 배율은 미리 보기의 것이다
  * - preview-only: 이 화면에는 미리 보기만 제공된다
  */

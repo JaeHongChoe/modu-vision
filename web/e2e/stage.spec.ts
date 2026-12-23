@@ -42,7 +42,8 @@ const picture = (id: string, w: number, h: number) =>
 interface Net {
   /** 이 사진의 바탕을 늦게 준다 (ms) */
   delay?: Record<string, number>;
-  tiles?: 'ok' | 'fail';
+  /** 원본(조각과 원본 사진)을 주는가. 시험하는 동안 바꿀 수 있다. one은 한 조각만 주지 않는다. */
+  tiles?: 'ok' | 'fail' | 'one';
 }
 
 async function openBench(page: Page, size = { width: 1366, height: 768 }, net: Net = {}) {
@@ -64,7 +65,9 @@ async function openBench(page: Page, size = { width: 1366, height: 768 }, net: N
       if (wait) await new Promise((done) => setTimeout(done, wait));
       return id === 'c' ? svg(1600, 1200) : svg(2048, 1638);
     }
-    if (net.tiles === 'fail') return route.fulfill({ status: 503, body: '' });
+    const lost = net.tiles === 'fail' || (net.tiles === 'one' && /tile-0-1-1/.test(url.pathname));
+    if (lost) return route.fulfill({ status: 503, body: '' });
+    if (url.pathname.endsWith('full.svg')) return svg(2600, 2000);
     return svg(Number(url.searchParams.get('w')), Number(url.searchParams.get('h')));
   });
   await page.goto('/stage-bench');
@@ -88,7 +91,7 @@ const values = (page: Page, scale?: number) =>
   page.evaluate((s) => window.bench.stage.values(s), scale);
 const open = async (page: Page, index: number) => {
   await page.evaluate((n) => window.bench.open(n), index);
-  await drawn(page, 'abc'[index]!);
+  await drawn(page, 'abcd'[index]!);
 };
 const filterOf = (page: Page) =>
   page
@@ -471,6 +474,207 @@ test.describe('사진 칸이 내주는 함수와 값', () => {
       );
       expect(small).toEqual([]);
     });
+});
+
+/** 100%에서 N으로 사진 전체를 훑고 맞춤으로 끝낸다. 자리마다 세는 시간보다 오래 머문다. */
+async function walk(page: Page) {
+  await page.evaluate(() => window.bench.stage.goTo(1));
+  for (let parts = 0; ; parts++) {
+    expect(parts).toBeLessThan(40);
+    const next = await page.evaluate(() => window.bench.stage.nextPart());
+    if (next === 'fitted') return expect(parts).toBeGreaterThan(5);
+    await page.waitForTimeout(750);
+  }
+}
+
+test.describe('받지 못한 원본은 본 것이 아니다', () => {
+  test.use({ viewport: { width: 1366, height: 768 } });
+  const FAILED = '원본 해상도를 불러오지 못해 줄인 사진으로 보입니다.';
+  const LOADING = '원본 해상도를 불러오는 중…';
+  const at100 = async (page: Page) => {
+    const v = await values(page, 1);
+    return { share: v.shareSeenAtAskedScale!.share, original: v.originalNotSeen };
+  };
+  const notSeen = { share: 0, original: 'not-loaded' };
+  const again = (page: Page) => page.getByRole('button', { name: '다시 받기' });
+
+  for (const way of ['tiles', 'detail'] as const) {
+    const name = way === 'tiles' ? '조각' : '원본 사진';
+
+    test(`${name}: 하나도 받지 못하면 100%로 다 훑어도 본 것이 0이고, 표시를 바꾸거나 맞춤에 다녀와도 그대로다`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await openBench(page, undefined, { tiles: 'fail' });
+      await page.evaluate((w) => window.bench.way(w), way);
+      await open(page, 3);
+      await walk(page);
+      expect(await at100(page)).toEqual(notSeen);
+      // 표시를 켜고 끄면 바탕의 주소와 tiles 객체가 바뀐다 (한 장씩 확인의 O)
+      for (const on of [true, false]) {
+        await page.evaluate((o) => window.bench.marks(o), on);
+        await expect(page.locator('.zs-held')).toHaveCount(0);
+        await page.waitForTimeout(600);
+        expect(await at100(page)).toEqual(notSeen);
+      }
+      await page.evaluate(() => window.bench.stage.goTo(1));
+      await page.waitForTimeout(900);
+      expect(await at100(page)).toEqual(notSeen);
+      // 받지 못한 것으로 끝났으면 받는 중이라고 하지 않고, 깨진 그림 대신 줄인 사진이 보인다
+      await expect(page.getByText(FAILED)).toBeVisible();
+      await expect(page.getByText(LOADING)).toHaveCount(0);
+      await expect(page.locator('.zs-tile, .zs-detail')).toHaveCount(0);
+      // 다른 사진은 새로 센다
+      await open(page, 2);
+      expect((await values(page)).originalNotSeen).toBeNull();
+      await expect(again(page)).toHaveCount(0);
+    });
+
+    test(`${name}: 다시 받기가 성공한 뒤에만 본 것이 늘고 값과 안내가 풀린다`, async ({ page }) => {
+      const net: Net = { tiles: 'fail' };
+      await openBench(page, undefined, net);
+      await page.evaluate((w) => window.bench.way(w), way);
+      await open(page, 3);
+      const retry = () => page.evaluate(() => window.bench.stage.retryOriginal());
+      expect(await retry()).toBe(false);
+      await page.evaluate(() => window.bench.stage.goTo(1));
+      await expect(page.getByText(FAILED)).toBeVisible();
+      // 또 받지 못하면 그대로다
+      expect(await retry()).toBe(true);
+      await page.waitForTimeout(900);
+      expect(await at100(page)).toEqual(notSeen);
+      await expect(page.getByText(FAILED)).toBeVisible();
+      // 맞춤에서는 다시 받을 것이 없다
+      await page.keyboard.press('0');
+      await expect(again(page)).toBeDisabled();
+      expect(await retry()).toBe(false);
+      await page.evaluate(() => window.bench.stage.goTo(1));
+      await expect(again(page)).toBeEnabled();
+      expect(await at100(page)).toEqual(notSeen);
+
+      net.tiles = 'ok';
+      await page.waitForTimeout(700);
+      expect(await at100(page)).toEqual(notSeen);
+      await again(page).click();
+      await expect(again(page)).toHaveCount(0);
+      await expect(page.getByText(FAILED)).toHaveCount(0);
+      await expect(viewport(page)).toBeFocused();
+      await expect.poll(async () => (await at100(page)).share).toBeGreaterThan(0.05);
+      expect((await at100(page)).original).toBeNull();
+    });
+  }
+
+  test('조각 하나만 받지 못해도 그 보기에서는 아무것도 세지 않고, 그 자리에는 줄인 사진이 보인다', async ({
+    page,
+  }) => {
+    const net: Net = { tiles: 'one' };
+    await openBench(page, undefined, net);
+    await open(page, 3);
+    await page.evaluate(() => window.bench.stage.goTo(1));
+    await expect(page.getByText(FAILED)).toBeVisible();
+    await expect.poll(() => page.locator('.zs-tile.ready').count()).toBeGreaterThan(1);
+    await page.waitForTimeout(900);
+    expect(await at100(page)).toEqual(notSeen);
+    await expect(page.locator('.zs-tile:not(.ready)')).toHaveCount(0);
+    await expect(page.getByText(LOADING)).toHaveCount(0);
+    // 다 있는 자리로 옮기면 그곳은 세지만, 이 사진에 받지 못한 부분이 있었다는 값은 남는다
+    await page.evaluate(() => window.bench.stage.goTo(1, { x: 0, y: 0, w: 10, h: 10 }));
+    await expect.poll(async () => (await at100(page)).share).toBeGreaterThan(0.03);
+    expect((await at100(page)).original).toBe('not-loaded');
+    await expect(page.getByText('이 사진의 원본 일부를 받지 못했습니다.')).toBeVisible();
+    await page.evaluate(() => window.bench.stage.goTo(1));
+    net.tiles = 'ok';
+    await expect(page.getByText(FAILED)).toBeVisible();
+    await again(page).click();
+    await expect.poll(async () => (await at100(page)).original).toBeNull();
+  });
+});
+
+test.describe('드러난 부분만 본 것이다', () => {
+  test.use({ viewport: { width: 1366, height: 768 } });
+  const HALF = 0.5;
+  const share = async (page: Page) => (await values(page, HALF)).shareSeenAtAskedScale!.share;
+  /** 창 안에 드러난 보기 칸이 사진 전체에서 차지하는 비율 */
+  const visibleShare = (box: Rect, bottom: number) =>
+    ((box.right - box.left) * (bottom - box.top)) / HALF ** 2 / (5000 * 4000);
+
+  test('스크롤 없이 창 아래로 밀려난 부분은 세지 않는다', async ({ page }) => {
+    await openBench(page);
+    await page.evaluate((s) => window.bench.stage.goTo(s), HALF);
+    // 세는 도중에 위의 내용이 늘어 사진 칸이 밀려난다
+    await page.waitForTimeout(150);
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('.review')!.style.paddingTop = '500px';
+    });
+    await page.waitForTimeout(1_500);
+    const box = await rect(page, '.zs-viewport');
+    expect(box.bottom).toBeGreaterThan(768 + 300);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    expect(await share(page)).toBeGreaterThan(visibleShare(box, 768) * 0.8);
+    expect(await share(page)).toBeLessThanOrEqual(visibleShare(box, 768));
+    // 다시 드러나면 센다
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('.review')!.style.paddingTop = '120px';
+    });
+    await expect.poll(() => share(page)).toBeGreaterThan(visibleShare(box, 768) * 1.5);
+  });
+
+  test('안쪽에서 스크롤되는 칸에 잘린 부분은 세지 않는다', async ({ page }) => {
+    await openBench(page);
+    await page.evaluate(() => {
+      const review = document.querySelector<HTMLElement>('.review')!;
+      review.style.height = '420px';
+      review.style.overflow = 'auto';
+    });
+    await page.evaluate((s) => window.bench.stage.goTo(s), HALF);
+    await page.waitForTimeout(1_200);
+    const [box, frame] = [await rect(page, '.zs-viewport'), await rect(page, '.review')];
+    expect(await share(page)).toBeGreaterThan(0);
+    expect(await share(page)).toBeLessThanOrEqual(visibleShare(box, frame.bottom));
+  });
+
+  for (const mark of ['data-over-photo', 'data-assistant-panel'])
+    test(`${mark}: 사진 위에 뜬 것에 가린 절반은 세지 않고, 치우면 센다`, async ({ page }) => {
+      await openBench(page);
+      const box = await rect(page, '.zs-viewport');
+      await page.evaluate(
+        ([name, left]) => {
+          const over = document.createElement('div');
+          over.id = 'over';
+          over.setAttribute(name as string, '');
+          over.style.cssText = `position:fixed;top:0;bottom:0;right:0;left:${left}px;background:#444`;
+          document.body.append(over);
+        },
+        [mark, (box.left + box.right) / 2],
+      );
+      await page.evaluate((s) => window.bench.stage.goTo(s), HALF);
+      await page.waitForTimeout(1_200);
+      const all = visibleShare(box, box.bottom);
+      expect(await share(page)).toBeGreaterThan(all * 0.4);
+      expect(await share(page)).toBeLessThanOrEqual(all / 2);
+      await page.evaluate(() => document.getElementById('over')!.remove());
+      await expect.poll(() => share(page)).toBeGreaterThan(all * 0.75);
+    });
+});
+
+test('좁은 창에서 도우미가 막과 함께 사진 위에 떠 있는 동안에는 본 것으로 세지 않는다', async ({
+  page,
+}) => {
+  // 1366 화면을 125%로 볼 때의 창
+  const heading = await openReview(page, { width: 1092, height: 614 });
+  const seen = () => page.locator('.zs').getAttribute('data-share-seen');
+  await expect.poll(async () => Number(await seen())).toBeGreaterThan(0);
+  await page.locator('.assistant-toggle').click();
+  await expect(page.locator('.ap-scrim')).toBeVisible();
+  const before = await heading.innerText();
+  await viewport(page).focus();
+  await page.keyboard.press(']');
+  await expect(heading).not.toHaveText(before);
+  await page.waitForTimeout(1_500);
+  expect(await seen()).toBe('0.0000');
+  await page.locator('.assistant-toggle').click();
+  await expect(page.locator('.ap-scrim')).toHaveCount(0);
+  await expect.poll(async () => Number(await seen())).toBeGreaterThan(0);
 });
 
 test.describe('편집기의 전체 사진 그림', () => {

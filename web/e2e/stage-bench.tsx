@@ -16,6 +16,10 @@ export interface Bench {
   stage: StageHandle;
   open: (index: number) => void;
   mode: (mode: Mode) => void;
+  /** 원본을 주는 방법: 조각(한 장씩 확인) 또는 원본 사진 한 장(편집기) */
+  way: (way: 'tiles' | 'detail') => void;
+  /** 표시를 켜고 끈다: 한 장씩 확인처럼 바탕의 주소와 tiles 객체가 함께 바뀐다 */
+  marks: (on: boolean) => void;
   toast: (message: string) => void;
   dialog: (open: boolean) => void;
   keys: string[];
@@ -31,6 +35,7 @@ const PHOTOS = [
   { id: 'a', width: 5000, height: 4000 },
   { id: 'b', width: 5000, height: 4000 },
   { id: 'c', width: 1600, height: 1200 },
+  { id: 'd', width: 2600, height: 2000 },
 ] as const;
 /** 모델이 표시한 자리 */
 const NEEDED = { scale: 1.5, area: { x: 4000, y: 3000, w: 60, h: 40 } };
@@ -38,17 +43,20 @@ const NEEDED = { scale: 1.5, area: { x: 4000, y: 3000, w: 60, h: 40 } };
 function Screen() {
   const [at, setAt] = useState(0);
   const [mode, setMode] = useState<Mode>('full');
+  const [way, setWay] = useState<'tiles' | 'detail'>('tiles');
+  const [marks, setMarks] = useState(false);
   const [dialog, setDialog] = useState(false);
   const stage = useRef<StageHandle>(null);
   const toast = useToast();
   const photo = PHOTOS[at]!;
-  const base = `/bench/${photo.id}/base.svg`;
+  const base = `/bench/${photo.id}/base.svg${marks ? '?marks=1' : ''}`;
   const tiles = useMemo<ZoomTiles>(
     () => ({
       grid: { width: photo.width, height: photo.height, tileSize: 1024, maxLevel: 3 },
-      url: (t) => `/bench/${photo.id}/tile-${t.level}-${t.col}-${t.row}.svg?w=${t.w}&h=${t.h}`,
+      url: (t) =>
+        `/bench/${photo.id}/tile-${t.level}-${t.col}-${t.row}.svg?w=${t.w}&h=${t.h}${marks ? '&marks=1' : ''}`,
     }),
-    [photo],
+    [photo, marks],
   );
   useEffect(() => {
     window.bench = {
@@ -56,6 +64,8 @@ function Screen() {
       stage: stage.current!,
       open: setAt,
       mode: setMode,
+      way: setWay,
+      marks: setMarks,
       toast: (message) => toast(message),
       dialog: setDialog,
       keys: window.bench?.keys ?? [],
@@ -85,7 +95,10 @@ function Screen() {
             image={mode === 'full' ? { width: photo.width, height: photo.height } : null}
             src={base}
             baseLongSide={2048}
-            tiles={mode === 'full' ? tiles : null}
+            tiles={mode === 'full' && way === 'tiles' ? tiles : null}
+            detailSrc={
+              mode === 'full' && way === 'detail' ? `/bench/${photo.id}/full.svg` : undefined
+            }
             alt={photo.id}
             name={photo.id}
             resetKey={photo.id}

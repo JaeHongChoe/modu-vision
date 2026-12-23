@@ -245,7 +245,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" aria-live="polite" ref={tray}>
         {toast && (
-          <div key={toast.id} className={toast.announce ? 'sr' : 'toast'} role="status">
+          <div
+            key={toast.id}
+            className={toast.announce ? 'sr' : 'toast'}
+            role="status"
+            // 피할 곳이 없어 사진을 덮으면 그 자리는 본 것으로 세지 않는다
+            data-over-photo={toast.announce ? undefined : ''}
+          >
             {toast.message}
             {toast.action && (
               <button

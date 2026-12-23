@@ -18,6 +18,11 @@ export const stage = {
   originalNotSeen: '미리 보기입니다. 원본은 보지 못했습니다.',
   originalNotSeenTitle:
     '원본 크기를 받지 못해 줄인 사진으로 보입니다. 배율과 좌표는 미리 보기 기준입니다.',
+  /** 원본 가운데 받지 못한 부분이 있었으나 지금 보는 자리에는 다 있다 */
+  partMissing: '이 사진의 원본 일부를 받지 못했습니다.',
+  retry: '다시 받기',
+  retryTitle: '지금 보는 자리의 원본 해상도를 다시 받습니다.',
+  retryLaterTitle: '확대해 원본이 필요한 배율에서 다시 받을 수 있습니다.',
   overviewTitle:
     '전체 사진에서 지금 보는 자리. 눌러서 옮깁니다. 옅게 칠한 부분은 이 크기로 본 자리입니다.',
 } as const;
