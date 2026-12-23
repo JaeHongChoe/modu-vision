@@ -213,6 +213,7 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
     const line = two.page.locator('.review-last');
     const agree = two.page.getByRole('button', { name: /판정에 동의/ });
     const path = () => new URL(two.page.url()).pathname;
+    const file = two.page.locator('.review-side .name');
     /** 동의를 누른다. 한 번 더 물으면 다시 누른다. */
     const agreed = async () => {
       const before = answers.length;
@@ -250,7 +251,6 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         .click();
       await expect(agree).toBeEnabled();
       // 어느 사진이 먼저 열리든 앞선 불합격이 있는 사진까지 간다.
-      const file = two.page.locator('.review-side .name');
       if ((await file.innerText()) !== 'part-3100.png') {
         await agreed();
         await expect(file).toHaveText('part-3100.png');
@@ -285,6 +285,13 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       expect(answers.slice(before)).toEqual(['disagree']);
       const disputed = await stored(first.run);
       expect([disputed.verdict, disputed.settlement.toSettle]).toEqual(['REVIEW', true]);
+      // 앞선 불합격이 있는 사진이 먼저 열렸으면 다른 사진이 아직 남아 이어서 열린다. 그 사진도 마친다.
+      if ((await stored(other.run)).secondCheck === 'pending') {
+        await expect(file).toHaveText('part-3200.png');
+        await agreed();
+      }
+      expect((await stored(other.run)).secondCheck).toBe('agreed');
+      await expect(two.page.getByRole('button', { name: '오늘 화면 열기' })).toBeVisible();
     });
 
     await test.step('다시 연 사진은 본인의 앞선 판정만 말한다', async () => {

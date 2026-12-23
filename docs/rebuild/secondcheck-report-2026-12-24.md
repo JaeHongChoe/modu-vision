@@ -24,14 +24,14 @@ Server tests are in `backend/tests/test_secondcheck_undo_2026_12_24.py` unless a
 
 | Ruling | Where | Proved by |
 | --- | --- | --- |
-| 1. A pass in the second check asks twice where the first review does; a reject is one press | The conditions are one function, `passAsksTwice` in `web/src/domain/reviewOpinion.ts`, used by `ReviewMode.tsx` for both. `ReviewMode.tsx` hands the sentence to the second check through the confirm guard (`passAsks`). Second press: `act` in `SecondInspectionCheck.tsx` | check spec, "모델이 불량으로 본 사진의 첫 합격에 동의하려면 한 번 더 누른다"; `reviewOpinion.test.ts`; team walk |
-| 2. An earlier reject of a person asks twice, in both forms and in 다시 확인 | Server: `REJECTED_BEFORE` and `attach_earlier` in `inspection.py`, field `rejectedBefore`. Page: `EarlierVerdict.tsx` and `passAsksTwice` | `test_a_photo_says_that_somebody_rejected_it_before_and_never_who`; team walk, first and second person |
-| 3. 다시 확인 names the person's own earlier verdict | Field `ownEarlierVerdict` from `attach_earlier`; `EarlierVerdict.tsx` | `test_a_person_is_told_their_own_earlier_verdict_and_nobody_elses`; team walk, step "다시 연 사진은 본인의 앞선 판정만 말한다" |
-| 4. One line says what was recorded | `line` in `SecondInspectionCheck.tsx` | check spec, "Z는 방금 기록한 답을 되돌리고 그 사진을 다시 연다"; team walk |
-| 5. Undo of one's own last answer | Server: `own_agreement` and `undo_agreement` in `review_queue.py`, `take_answer_back` in `review_claims.py`, called by `undo_inspection`. Page: `undo` in `SecondInspectionCheck.tsx` | `test_the_undo_of_an_agreement_takes_the_copy_out_of_the_pass_folder_and_the_pass_waits_again`, `test_the_undo_of_an_agreement_keeps_both_entries_and_corrects_the_receiver`, `test_only_the_latest_entry_of_a_photo_is_taken_back`; check spec; team walk |
-| 6. A settlement as a pass asks twice, on a photo seen for 0.4 s | `SettlePanel.tsx`; number of rejects: `settlement_state` in `opinions.py`; visible time: `Settlement.visibleMs` in `inspection.py` | adopt spec, "담당자는 이견이 남은 사진에서…"; `test_the_visible_time_goes_with_the_settlement`; team walk |
-| 7. No settlement while another person holds the photo | Server: first lines of `settle_inspection` (409 `claimed`). Page: `Held` in `SettlePanel.tsx` | `test_a_photo_somebody_else_holds_is_not_settled`; team walk |
-| 8. The undo of a settlement | `canUndo` from `attach_settlements`; `SettlementUndo` in `SettlePanel.tsx`. The undo route itself needed no change | `test_the_undo_of_a_settlement_works_for_whoever_made_it`, `test_a_settlement_is_not_taken_back_after_somebody_answered_it`; adopt spec; team walk |
+| 1. A pass in the second check asks twice where the first review does; a reject is one press | One function for both, `passAsksTwice` (`web/src/domain/reviewOpinion.ts:112`), used at `ReviewMode.tsx:496`, which hands the sentence to the second check through the confirm guard (`passAsks`, `ReviewMode.tsx:500`). Second press: `act` (`SecondInspectionCheck.tsx:279`) | check spec, "모델이 불량으로 본 사진의 첫 합격에 동의하려면 한 번 더 누른다" (nothing is sent by the first press); `reviewOpinion.test.ts`; team walk (one press does not record the pass of an earlier rejected photo, a different opinion is one press) |
+| 2. An earlier reject of a person asks twice, in both forms and in 다시 확인 | Server: `REJECTED_BEFORE` and `attach_earlier` (`inspection.py:1960`, `:1968`), field `rejectedBefore`. Page: `EarlierVerdict.tsx:15` and `passAsksTwice` | `test_a_photo_says_that_somebody_rejected_it_before_and_never_who`; team walk, first and second person |
+| 3. 다시 확인 names the person's own earlier verdict | Field `ownEarlierVerdict` from `attach_earlier`; `EarlierVerdict.tsx:15` | `test_a_person_is_told_their_own_earlier_verdict_and_nobody_elses`; team walk, step "다시 연 사진은 본인의 앞선 판정만 말한다" |
+| 4. One line says what was recorded | `line` (`SecondInspectionCheck.tsx:350`), sticky at the bottom of the side panel (`apply.css:369`) | check spec, "Z는 방금 기록한 답을 되돌리고 그 사진을 다시 연다"; team walk |
+| 5. Undo of one's own last answer | Server: `own_agreement` and `undo_agreement` (`review_queue.py:959`, `:983`), `take_answer_back` (`review_claims.py:254`), called by `undo_inspection` (`inspection.py:2915`). Page: `undo` (`SecondInspectionCheck.tsx:221`) | `test_the_undo_of_an_agreement_takes_the_copy_out_of_the_pass_folder_and_the_pass_waits_again`, `test_the_undo_of_an_agreement_keeps_both_entries_and_corrects_the_receiver`, `test_the_undo_of_an_agreement_with_a_reject_leaves_the_reject`, `test_the_undo_of_a_pass_that_disputed_a_reject_leaves_the_reject`, `test_only_the_latest_entry_of_a_photo_is_taken_back`; check spec; team walk |
+| 6. A settlement as a pass asks twice, on a photo seen for 0.4 s | `SettlePanel.tsx:159`; number of rejects: `settlement_state` (`opinions.py:133`); visible time: `Settlement.visibleMs` (`inspection.py:2936`) | adopt spec, "담당자는 이견이 남은 사진에서 남길 판정과 사유를 기록해 이견을 정리한다"; `test_the_visible_time_goes_with_the_settlement`; team walk |
+| 7. No settlement while another person holds the photo | Server: the start of `settle_inspection` (`inspection.py:2942`, 409 `claimed`). Page: `Held` (`SettlePanel.tsx:143`) | `test_a_photo_somebody_else_holds_is_not_settled`; team walk |
+| 8. The undo of a settlement | `canUndo` (`inspection.py:1955`); `SettlementUndo` (`SettlePanel.tsx:31`). The undo route itself needed no change | `test_the_undo_of_a_settlement_works_for_whoever_made_it`, `test_a_settlement_is_not_taken_back_after_somebody_answered_it`; adopt spec; team walk |
 | 9. The reason stays free text | unchanged | |
 
 A pass that is taken back leaves the pass folder through `live_copies.take_back`. Its correction is queued through `decision_records.announce`, which the agreement itself uses and which calls `queue_notice`.
@@ -42,20 +42,31 @@ A taken-back agreement counts as an agreement nowhere (`test_an_agreement_that_w
 
 - `web/src/screens/inspection/ReviewMode.tsx`: the import of `EarlierVerdict`; two names in the import from `reviewOpinion`; the pass conditions replaced by `passAsksTwice` together with `checkGuard`; one line `<EarlierVerdict>` under `<RecordedVerdict>`; the value of `ConfirmGuardContext.Provider`; the properties of `LastSettlement` and `SettlePanel`, and `visibleMs` in the settlement request.
 - `web/src/screens/inspection/LineReview.tsx`: one property, `asks`, on `SettlePanel`.
-- `web/src/screens/access/ProjectRoute.tsx`: `ClaimedReview` only. A photo that the person has just answered or taken back is not reported as changed by somebody else (`ownAnswer`).
+- `web/src/screens/access/ProjectRoute.tsx`: `ClaimedReview` only, four small places: the import of `saidDecision`; `opened`, `item` and the state `answered`; the condition that calls a photo changed by somebody else; the property `onAnswered` on `SecondInspectionCheck`. A photo that the person has just answered or taken back is no longer reported as changed by somebody else. The third place also repairs an older defect, see section 4.
 - `backend/api/v2/report_tables.py`: `inspection_checks` only: the total, the rows of taken-back agreements and the summary.
 - `backend/api/v2/review_claims.py` was not on the list of the task and not on the forbidden one: `undone_answers`, `take_answer_back`, and `inspection_check_version`, which now also changes when an answer is taken back.
 - `web/src/screens/inspection/useConfirmGate.ts`: one optional property on the guard's type.
 
+- `web/src/styles/apply.css`: one rule, the recorded line of the second check at the bottom of the side panel.
+- New files: `EarlierVerdict.tsx` (rulings 2 and 3) and `ArmedNote.tsx` (the sentence of a second press, scrolled into view in the side panel), both in `web/src/screens/inspection/`.
+
 No file on the forbidden list was changed. `access.py` and `line_inference.py` were not changed.
+
+## 4. What the browsers found, and what was changed for it
+
+- **A waiting pass always opened as "changed" in the form that shows the first opinion.** The page compared the first person's word with the photo's present decision. For a pass that waits for its second person the server says re-check there, so on a real server the check could not be opened from 오늘. This was so before this branch. The page now compares what the first person said (`saidDecision`).
+- **A disputed photo has another number in the list** (`blocked/…` instead of `inspection/…`). The undo tries both when it takes the photo again.
+- **Very fast answers.** When the server answered at once, the page lost the answer it was to name. The answer is now handed on with the step to the next photo, and the undo waits while an answer is being stored.
+- **At 1366x768 the recorded line and the sentence of the second press were below the visible part of the side panel.** The line now stays at the bottom of the panel, the sentence is scrolled into view, and the note field is below the buttons.
 
 @@RUNS@@
 
-## 6. Left open
+## 7. Left open
 
 - **The assistant's card for an undo.** `_from_inspection` in `backend/assistant/decision_preview.py` (the line `view["recordedAs"] = …`) asks the photo's history, which does not hold a second person's agreement. For somebody who takes back their own agreement it answers `disagreement`. The coordinator asked me not to change that file. The wrong sentences are `disagreement` and `disagreementNote` in `web/src/messages.assistantLocal.ts`: "다른 의견으로 기록 · …" and "되돌리기가 아닙니다. 다른 사람이 확정한 판정이므로 되돌리지 않고 …".
 - **The line page.** Its settlement has the second press and the 0.4 s. It has no refusal while another person holds the record, no visible time in the request and no undo, because `line_inference.py` was not to be changed. That is left to row R30.
 - **A reject given in the ordinary review.** With the usual setting an inspector gets a waiting pass as an ordinary re-check. Their pass can be taken back there. Their reject becomes a dispute, and the ordinary review offers no undo line for it, as before.
 - **A second check opened from 오늘 after its author took back a dispute** has an older number than the photo and opens as "changed". This was so before. The page's own undo goes around it.
+- **A different opinion is not told back as a reject.** In the form that shows the first opinion the second person presses 다른 의견, and the product keeps that as a word against the pass that did not say 불합격 (`stated` in `opinions.py`). When such a person opens the photo again, the page says that it was rejected before, and does not say "앞서 직접 불합격으로 판정하신". In the hidden form they pressed 불합격 themselves, and the page names it.
 - **The picture** `docs/manual/images/second-check.png` was taken before this change and does not show the new line.
 - `AGENTS.md`, which the task names, is not in the tree; I followed `CONTRIBUTING.md`.
