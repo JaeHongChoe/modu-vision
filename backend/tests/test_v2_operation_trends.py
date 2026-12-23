@@ -443,7 +443,7 @@ def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_
             db.execute("drop table mes.trend_run_reviews")
     assert report()["deletedPending"] == 3
     with ledger.connection(directory) as db:
-        put(ledger, db, photo(run, 1, "합격", human="OK"))
+        put(ledger, db, decided(photo(run, 1, "합격", human="OK")))
         put(ledger, db, photo(watch, 1, when="invalid"))
     repaired = report()
     assert repaired["uncertainRecords"] == 1 and repaired["openLineReviews"] is None

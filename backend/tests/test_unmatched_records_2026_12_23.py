@@ -7,7 +7,8 @@ import sqlite3
 
 import pytest
 
-from backend.api.v2 import decision_reasons, decision_records, field_evidence, live_copies, record_recovery, report_tables, store
+from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, live_copies, record_recovery,
+                            report_tables, store)
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_copy_folders_follow_2026_12_23 import KINDS, a_round_of_the_loop, floor  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
@@ -432,6 +433,21 @@ def test_a_blind_sample_stays_blind_when_the_rest_of_its_assignment_is_damaged(p
     assert row["verdict"] == REVIEW and row["fieldAssignment"] is None and row["regions"] == []
     assert not [name for name in ("modelVerdict", "modelWouldPass", "prediction", "score", "defectScore") if row.get(name) is not None]
     assert report_tables.blind_sample(dict(verdict="REVIEW", fieldAssignment=found))
+
+
+def test_a_second_word_on_a_photo_that_is_in_no_sample_reads_no_other_record(plant, monkeypatch):  # noqa: F811
+    """J3-12: the evidence is counted again only for a photo of which something was counted."""
+    percent(plant.manager, plant.base, 100)
+    run = inspected(plant, ("first", "OK"))
+    state, asked = store.metadata(plant.project)[0], []
+    monkeypatch.setattr(field_reviews, "_rebuild", lambda *_: asked.append(1) or True)
+    with decision_records.connection(plant.directory) as db:
+        db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',null) where id=?", (run_id(run) + "-1",))
+        word = dict(run=run_id(run), photoId=1, at="2026-12-24T00:00:00+00:00")
+        assert db.execute("select 1 from mes.field_checks where check_id=?", (run_id(run) + "-1",)).fetchone()
+        assert field_reviews.sync(db, state, previous=field_reviews._cached(db), opinion=word, verify=True) and asked == [1]
+        db.execute("delete from mes.field_checks")
+        assert not field_reviews.sync(db, state, previous=field_reviews._cached(db), opinion=word, verify=True) and asked == [1]
 
 
 WRITTEN = frozenset(("key config bundle group scope visual linkedBundles assignedAt receivedAt auditDeadline approximate photoScore seed "

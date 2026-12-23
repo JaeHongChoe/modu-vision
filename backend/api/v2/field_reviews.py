@@ -135,7 +135,9 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
         return False
     item = json.loads(row[0])
     if not field_evidence.countable(field_evidence.assigned(item)):
-        return _rebuild(db, state)   # it is no evidence any more, and what was counted of it goes (J3-12)
+        # No evidence. Where something is counted of it, it was some before and that goes (J3-12).
+        counted = db.execute("select 1 from mes.field_checks where check_id=?", (identifier,)).fetchone()
+        return bool(counted) and _rebuild(db, state)
     if update(db, item, state):
         item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], state)
         field_evidence.refresh(db, item, item, reviewed_at=opinion["at"])
