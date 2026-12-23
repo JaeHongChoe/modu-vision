@@ -12,9 +12,10 @@ import {
   moveQuestion,
   pressDuringSave,
   refusedAtStay,
+  stayReason,
 } from '../../domain/labelWalk';
 import type { MoveQuestion, View } from '../../domain/labelWalk';
-import { changedSince, NAMED, type SentPhoto } from '../../domain/moveConflict';
+import { changedSince, NAMED, unknownCount, type SentPhoto } from '../../domain/moveConflict';
 import { classBoard as K } from '../../messages.classboard';
 import { ExpertFlag, PhotoClaimSlot } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
@@ -301,8 +302,12 @@ export function ClassificationBoard({
     label?: Label;
     sent: SentPhoto[];
   } | null>(null);
-  /** 충돌한 사진이 목록의 앞쪽에 없을 때 따로 읽은 목록 */
-  const [conflictReads, setConflictReads] = useState<ClassificationDataset[]>([]);
+  /** 충돌한 뒤에 읽은 목록. listed가 아니면 화면의 목록은 충돌 전의 것이다. 읽는 동안에는 null */
+  const [conflictReads, setConflictReads] = useState<{
+    listed: boolean;
+    extra: ClassificationDataset[];
+  } | null>(null);
+  const conflictOf = useRef<readonly SentPhoto[] | null>(null);
   useEffect(() => {
     if (!retryMove) return;
     // 크게 보기가 닫히면서 초점을 섬네일로 돌려놓은 다음에 옮긴다. 먼저 옮기면 스크롤한 화면 밖에 남는다.
@@ -591,18 +596,21 @@ export function ClassificationBoard({
 
   /** 충돌한 뒤 다시 읽은 목록에 없는 사진은 한 장씩 읽어 지금 이름표를 말한다 */
   const readConflict = (sent: readonly SentPhoto[]) => {
-    setConflictReads([]);
-    const fresh = qc.getQueryData<Dataset>(keys.dataset(projectId));
-    const listed = fresh?.kind === 'classification' ? fresh.photos : {};
-    const unread = sent.filter(({ id }) => !(id in listed)).slice(0, NAMED);
-    if (!unread.length) return;
-    void Promise.allSettled(unread.map(({ id }) => api.getDataset(projectId, id))).then((found) =>
-      setConflictReads(
-        found.flatMap((r) =>
-          r.status === 'fulfilled' && r.value.kind === 'classification' ? [r.value] : [],
-        ),
-      ),
-    );
+    setConflictReads(null);
+    conflictOf.current = sent;
+    const key = keys.dataset(projectId);
+    const fresh = qc.getQueryData<Dataset>(key);
+    // 다시 읽지 못했으면 가진 목록은 충돌 전의 것이다.
+    const listed = !qc.getQueryState(key)?.isInvalidated;
+    const photos = listed && fresh?.kind === 'classification' ? fresh.photos : {};
+    const unread = sent.filter(({ id }) => !(id in photos)).slice(0, NAMED);
+    void Promise.allSettled(unread.map(({ id }) => api.getDataset(projectId, id))).then((found) => {
+      if (conflictOf.current !== sent) return;
+      const extra = found.flatMap((r) =>
+        r.status === 'fulfilled' && r.value.kind === 'classification' ? [r.value] : [],
+      );
+      setConflictReads({ listed, extra });
+    });
   };
 
   /** 여러 장을 한 요청으로 되돌린다. 서버는 되돌릴 수 있는 사진을 모두 되돌리거나 한 장도 되돌리지 않는다. */
@@ -628,7 +636,11 @@ export function ClassificationBoard({
   };
 
   /** 크게 보기의 Z: 이 보기에서 마지막에 붙인 이름표를 되돌리고 그 사진을 연다 */
-  const undoLast = () => {
+  const undoLast = (photo: Photo, by: PressedBy) => {
+    if (by === 'stray') {
+      setNotApplied({ file: photo.file, text: K.strayUndo });
+      return;
+    }
     const entry = walk.last;
     if (!entry || inFlight.current !== null || undo.isPending) return;
     const { id } = entry.photo;
@@ -832,8 +844,15 @@ export function ClassificationBoard({
       );
   };
   const changedPhotos = retryMove
-    ? changedSince(retryMove.sent, [dataset, full, ...conflictReads])
+    ? changedSince(retryMove.sent, [dataset, full, ...(conflictReads?.extra ?? [])])
     : [];
+  const unknownPhotos =
+    retryMove && conflictReads
+      ? unknownCount(retryMove.sent, [
+          ...(conflictReads.listed ? [dataset, full] : []),
+          ...conflictReads.extra,
+        ])
+      : 0;
   const lostMove =
     retryMove &&
     (retryMove.ids.some((id) => !binOf.has(id)) ||
@@ -872,7 +891,8 @@ export function ClassificationBoard({
             shortcut: 'z',
             anytime: true,
             disabled: busy,
-            onAction: undoLast,
+            aim: `${walk.last.photo.id}:${walk.last.after}`,
+            onAction: (by: PressedBy) => undoLast(p, by),
             onRefused: () => setNotApplied({ file: p.file, text: refusal('disabled') }),
           },
         ]
@@ -889,15 +909,17 @@ export function ClassificationBoard({
   };
   /** Z가 되돌릴 사진. 보고 있는 사진과 다를 수 있으므로 이름을 말한다 */
   const undoHint = labelUndo && mine && walk.last && K.undoHint(walk.last.photo.file);
-  const atEnd =
-    mine &&
-    zoomIndex === zoomPhotos.length - 1 &&
-    (zoomBin?.ids.length ?? 0) >= (zoomBin?.total ?? 0);
+  const complete = (zoomBin?.ids.length ?? 0) >= (zoomBin?.total ?? 0);
+  const atEnd = mine && zoomIndex === zoomPhotos.length - 1 && complete;
   /** 이름표를 붙인 뒤 머문 사진의 줄. 머문 순간부터 보이고, 다른 숫자 키를 누르면 거절한 까닭이 된다 */
   const stayedLine =
     zoomed && zoom.stayed !== undefined
       ? K.stayed(
-          Boolean(atEnd),
+          stayReason({
+            next: walk.next(zoomed.id),
+            complete,
+            atEnd: zoomIndex === zoomPhotos.length - 1,
+          }),
           dataset.labels.find((l) => l.id === zoom.stayed)?.name ?? M.unlabeled,
           Boolean(labelUndo),
         )
@@ -1026,6 +1048,7 @@ export function ClassificationBoard({
             </p>
           ))}
           {changedPhotos.length > NAMED && <p>{K.changedMore(changedPhotos.length - NAMED)}</p>}
+          {unknownPhotos > 0 && <p>{K.unknownNow(unknownPhotos, changedPhotos.length > 0)}</p>}
           <p>{retryMove.reason}</p>
           {lostMove && <p>{data.reselectLabelMove}</p>}
           <div className="acts">
@@ -1602,11 +1625,11 @@ export function ClassificationBoard({
           loadingMore={binLoading}
           onIndex={(i) => {
             const p = zoomPhotos[i];
-            if (p) {
-              setZoomMessage(null);
-              setNotApplied(null);
-              setZoom({ bin: zoom.bin, id: p.id });
-            }
+            // 끝 사진에서 누른 End, 첫 사진에서 누른 Home은 사진을 떠나지 않는다. 머문 사진의 줄과 규칙을 그대로 둔다.
+            if (!p || p.id === zoom.id) return;
+            setZoomMessage(null);
+            setNotApplied(null);
+            setZoom({ bin: zoom.bin, id: p.id });
           }}
           onClose={() => setZoom(null)}
           feedback={

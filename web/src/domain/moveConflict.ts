@@ -45,5 +45,11 @@ export function changedSince(
   });
 }
 
+/** 읽은 목록 어디에도 없어 지금 이름표를 모르는 사진의 수 */
+export const unknownCount = (
+  sent: readonly SentPhoto[],
+  reads: readonly ClassificationDataset[],
+): number => sent.filter(({ id }) => !reads.some((dataset) => id in dataset.photos)).length;
+
 /** 한 번에 이름을 말하는 사진 수. 목록의 앞쪽에 없어 따로 읽는 사진도 이만큼만 읽는다 */
 export const NAMED = 3;

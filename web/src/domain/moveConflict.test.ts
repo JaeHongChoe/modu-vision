@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ClassificationDataset, Photo } from '../api/types';
-import { changedSince, type SentPhoto } from './moveConflict';
+import { changedSince, unknownCount, type SentPhoto } from './moveConflict';
 
 const read = (rows: readonly (readonly [string, number, string | null])[]) =>
   ({
@@ -49,5 +49,12 @@ describe('저장이 엇갈린 사진', () => {
     expect(
       changedSince([{ ...sent('a'), revision: undefined }], [read([['a', 2, '양품']])]),
     ).toEqual([]);
+  });
+
+  it('어느 목록에도 없는 사진은 확인하지 못한 수로 센다', () => {
+    const reads = [read([['a', 1, null]]), read([['b', 2, '양품']])];
+    expect(unknownCount([sent('a'), sent('b'), sent('c'), sent('d')], reads)).toBe(2);
+    expect(unknownCount([sent('a')], reads)).toBe(0);
+    expect(unknownCount([sent('a')], [])).toBe(1);
   });
 });

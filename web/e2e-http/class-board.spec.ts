@@ -447,6 +447,17 @@ for (const viewport of SIZES)
       expect(await rows(id)).toEqual(stored);
       expect(sent.moves).toBe(2);
 
+      // 이미 열려 있는 끝 사진에서 누른 End는 사진을 떠나는 것이 아니다.
+      await page.keyboard.press('End');
+      await expect(opened(page)).toHaveText(title(1));
+      await page.keyboard.press('2');
+      await expect(line).toHaveText(
+        `${title(1)} · 누른 키는 적용하지 않았습니다. ${STAYED("'긁힘'을")}`,
+      );
+      await expect(line).toHaveAttribute('role', 'alert');
+      expect(await rows(id)).toEqual(stored);
+      expect(sent.moves).toBe(2);
+
       // Z로 되돌린 뒤의 키는 저장하고, 그 자리에서 다시 같은 규칙이 선다.
       await page.keyboard.press('z');
       await expect(lightbox(page).locator('.lb-caption')).toHaveText('이름표 없음');
@@ -537,6 +548,41 @@ for (const viewport of SIZES)
       await expect(kind(page, '긁힘')).toBeEnabled();
       expect(await labels(id)).toMatchObject({ [title(2)]: '긁힘', [title(3)]: null });
       expect(sent.moves).toBe(3);
+    });
+
+    test('되돌리기를 두 번 눌러도 이름표 하나만 되돌린다', async ({ page }) => {
+      const id = await project('두 번 누른 되돌리기', ['긁힘', '양품'], 3);
+      await open(page, id, 0);
+      for (const n of [0, 1, 2]) {
+        await expect(opened(page)).toHaveText(title(n));
+        await expect(kind(page, '긁힘')).toBeEnabled();
+        await page.keyboard.press('1');
+      }
+      await expect(lightbox(page).locator('.lb-stayed')).toBeVisible();
+      const undo = lightbox(page).getByRole('button', { name: /^되돌리기/ });
+      const press = async (clickCount: number) => {
+        await expect(undo).toBeEnabled();
+        const box = (await undo.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down({ clickCount });
+        await page.mouse.up({ clickCount });
+      };
+      const said = lightbox(page).getByRole('alert');
+      // 보고 있던 마지막 사진의 이름표를 되돌리면 사진은 그대로다. 그래도 둘째 누르기는 앞 사진의 이름표를 향한 것이 아니다.
+      // 그다음 한 번은 앞 사진을 연다. 둘째 누르기는 그 앞의 이름표를 되돌리지 않는다.
+      for (const n of [2, 1]) {
+        await press(1);
+        await expect(opened(page)).toHaveText(title(n));
+        await expect(lightbox(page).locator('.lb-caption')).toHaveText('이름표 없음');
+        await press(2);
+        await expect(said).toHaveText(
+          `${title(n)} · 이어 누른 것이어서 이름표를 더 되돌리지 않았습니다. 하나 더 되돌리려면 단추를 다시 누르십시오.`,
+        );
+        const now = await labels(id);
+        expect([0, 1, 2].map((i) => now[title(i)])).toEqual(
+          [0, 1, 2].map((i) => (i < n ? '긁힘' : null)),
+        );
+      }
     });
 
     test('되돌리기를 서버가 거절하면 까닭을 말하고, 한 장도 바뀌지 않은 채 다시 되돌릴 수 있다', async ({
@@ -697,6 +743,49 @@ for (const viewport of SIZES)
         `${late.name} · 그사이 '양품'으로 바뀌었습니다. 전에는 이름표가 없었습니다.`,
       );
       expect((await labels(id))[late.name]).toBe('양품');
+    });
+
+    test('엇갈린 뒤 지금 이름표를 읽지 못한 사진은 그 수를 말한다', async ({ page }) => {
+      const id = await project('읽지 못한 사진', ['긁힘', '양품'], 70);
+      const listed = await rows(id);
+      const move = (some: Row[]) =>
+        api(`/projects/${id}/photos/move`, {
+          ids: some.map((p) => p.id),
+          label: '양품',
+          revisions: Object.fromEntries(some.map((p) => [p.id, p.revision])),
+        });
+      const late = listed.slice(65);
+      await move(listed.slice(0, 65));
+      await page.goto(`/p/${id}/data`);
+      const conflict = async (some: Row[]) => {
+        for (const p of some)
+          await page.getByRole('button', { name: new RegExp(`^${p.name}(,|$)`) }).click();
+        await move(some);
+        await page
+          .getByRole('region', { name: '선택한 사진' })
+          .getByRole('button', { name: '→ 긁힘' })
+          .click();
+      };
+      const panel = page.getByRole('alert').filter({ hasText: '보관한 변경 사항' });
+      // 넷이 모두 첫 쪽 밖으로 갔다: 셋은 이름을, 하나는 수를 말한다.
+      await conflict(late.slice(0, 4));
+      await expect(panel).toContainText('지금 이름표를 확인하지 못한 사진이 1장 더 있습니다.');
+      for (const p of late.slice(0, 3))
+        await expect(panel).toContainText(`${p.name} · 그사이 '양품'으로 바뀌었습니다.`);
+      await expect(panel).not.toContainText(late[3]!.name);
+      await uncovered(panel);
+      await shot(page, 'j-conflict-unknown');
+      await panel.getByRole('button', { name: '변경 취소' }).click();
+      await expect(panel).toHaveCount(0);
+
+      // 따로 읽는 일이 실패하면 이름을 말하지 못한 까닭을 말한다.
+      await page.route('**/photos?photoId=*', (route) =>
+        route.fulfill({ status: 500, json: { code: 'internal', message: '' } }),
+      );
+      await conflict(late.slice(4));
+      await expect(panel).toContainText('지금 이름표를 확인하지 못한 사진이 1장 있습니다.');
+      await expect(panel).not.toContainText('그사이');
+      expect((await labels(id))[late[4]!.name]).toBe('양품');
     });
 
     test("'선택한 N장 이동' 단추의 이름은 칸마다 다르다", async ({ page }) => {

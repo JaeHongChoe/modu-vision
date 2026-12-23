@@ -26,6 +26,7 @@ for (const viewport of [
     await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
     await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
     const { context, second, userId } = await secondPerson(page, browser);
+    let made: string | undefined;
     try {
       const name = `종류 나누기 ${viewport.width}`;
       const created = await send(page, '/projects', 'POST', {
@@ -36,6 +37,7 @@ for (const viewport of [
       expect(created.status).toBe(201);
       const id = created.value.id as string;
       const path = `/projects/${id}`;
+      made = path;
       const given = await send(page, `${path}/access/assignment`, 'PUT', {
         userId,
         role: 'manager',
@@ -113,5 +115,7 @@ for (const viewport of [
       await shot(page, 'f-board');
     } finally {
       await context.close();
+      // 남은 확인 대기가 같은 서버를 쓰는 다음 시험의 '오늘' 목록(앞 5줄)을 채우지 않게 지운다.
+      if (made) expect((await send(page, made, 'DELETE')).status).toBe(200);
     }
   });

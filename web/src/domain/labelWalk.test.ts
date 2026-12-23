@@ -10,6 +10,7 @@ import {
   nextToLabel,
   pressDuringSave,
   refusedAtStay,
+  stayReason,
   strayClick,
   takenBack,
   viewOrder,
@@ -200,5 +201,24 @@ describe('두 번 누른 단추', () => {
 
   it('첫 누르기가 꺼진 단추에 있어 어디서 시작했는지 모르면 쓰지 않는다', () => {
     expect(strayClick(null, began, 2)).toBe(true);
+  });
+});
+
+describe('머문 까닭', () => {
+  const at = { next: null, complete: true, atEnd: true };
+
+  it('더 있는 사진을 읽지 못했으면 마지막이라거나 다 붙였다고 하지 않는다', () => {
+    expect(stayReason({ ...at, complete: false })).toBe('unread');
+    expect(stayReason({ ...at, complete: false, atEnd: false })).toBe('unread');
+  });
+
+  it('머문 뒤에 다음 사진을 읽어 왔으면 그렇게 말한다', () => {
+    expect(stayReason({ ...at, next: 'd', atEnd: false })).toBe('next');
+    expect(stayReason({ ...at, next: 'd', atEnd: false, complete: false })).toBe('next');
+  });
+
+  it('모두 읽었으면 마지막 사진과 뒤에 이미 붙인 사진이 있는 때를 나눈다', () => {
+    expect(stayReason(at)).toBe('last');
+    expect(stayReason({ ...at, atEnd: false })).toBe('labelled');
   });
 });

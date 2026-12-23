@@ -101,6 +101,24 @@ export function afterGiving(
 export const refusedAtStay = (view: View | null, photo: string, by: 'key' | 'click' | 'stray') =>
   by === 'key' && view?.id === photo && view.stayed !== undefined;
 
+/**
+ * 머문 까닭. next: 그 뒤에 읽어 온 다음 사진이 있다. unread: 목록에 더 있지만 아직 읽지 못했다.
+ * last: 목록의 마지막 사진이다. labelled: 뒤의 사진에는 이 보기에서 모두 이름표를 붙였다.
+ */
+export type StayReason = 'next' | 'unread' | 'last' | 'labelled';
+
+export function stayReason(now: {
+  next: string | null;
+  /** 목록의 사진을 모두 읽었다 */
+  complete: boolean;
+  /** 읽은 사진 가운데 맨 끝이다 */
+  atEnd: boolean;
+}): StayReason {
+  if (now.next !== null) return 'next';
+  if (!now.complete) return 'unread';
+  return now.atEnd ? 'last' : 'labelled';
+}
+
 /* ---------- 두 번 누른 단추 ---------- */
 
 /** 단추를 누른 자리 */

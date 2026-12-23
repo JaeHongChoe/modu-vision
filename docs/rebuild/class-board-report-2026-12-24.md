@@ -246,6 +246,15 @@ existing expected value was changed.
 | S268 | 61145d6e9 | The conflict panel names the photo and its present label |
 | S269 | d89141b81 | Each "선택한 N장 이동" button has its own name |
 | S267 | a56f7f677 | The empty page says that a server folder can be used |
+| The team test | c6d5616c4 | It leaves nothing behind for later tests (8.6) |
+
+Second return, at a8b6275f0:
+
+| Point | Commit | What it does |
+| --- | --- | --- |
+| End and Home; the double click on "되돌리기" | f87a7c76e | Neither key ends the rule of 8.1 without leaving the photo. One double click takes back one label |
+| Photos of a conflict that were not read | 4067d4f57 | The panel gives their number |
+| The reason for staying | deb0bb620 | The line is true when more photos follow |
 
 ### 8.1 The last photo
 
@@ -255,12 +264,15 @@ nothing and sends nothing. The same line turns into the refusal, begins with "�
 an alert. The rule is `afterGiving` and `refusedAtStay` in `web/src/domain/labelWalk.ts`.
 
 - A click on a label button works as before. So does Enter or Space on a focused button, because that is a named button.
-- The rule ends with Z and with leaving the photo. **A photo that is opened again with "이전", or the last photo after
+- The rule ends with Z and with leaving the photo. End on the last photo and Home on the first do not leave it. **A photo that is opened again with "이전", or the last photo after
   going away and coming back, takes a new label from a digit key, as every labelled photo does.**
 - The view can also stay on a photo that is not the last one, when all later photos were labelled in this view, or when
-  the next page of photos has not arrived. The rule holds there too. The line then begins "이어서 이름표를 붙일 사진이 없습니다."
+  the next page of photos has not arrived. The rule holds there too. The line then begins with the reason (`stayReason`):
+  "이어서 이름표를 붙일 사진이 없습니다.", "다음 사진을 아직 읽지 못했습니다.", or, when the photos arrived after the label was stored,
+  "다음 사진은 → 키로 여십시오." The last two follow a failed read and last only a moment. They are covered by unit tests, not
+  by a browser case.
 
-Cases: two photos (refusal of 2, 1 and 3 in a row, Z, a new label, a refusal again, a click, "이전", and back), and a list of
+Cases: two photos (refusal of 2, 1 and 3 in a row, End and then 2, Z, a new label, a refusal again, a click, "이전", and back), and a list of
 one photo. Both count the requests the page sent.
 
 ### 8.2 The double click
@@ -273,8 +285,10 @@ A click counts for the photo and the button on which its series of clicks began.
   computer, reads this sentence instead of labelling. The digit keys have no such limit.
 - If the second click comes while the first label is still being saved, the button is off. Nothing is stored and nothing
   is said, because the photo has not changed yet.
-- **Not changed:** a double click on "되돌리기" in the enlarged photo can take back two labels, one after the other. Each is
-  named on the page. This was not part of the point.
+- A double click on "되돌리기" in the enlarged photo takes back one label. The page says: "이어 누른 것이어서 이름표를 더 되돌리지
+  않았습니다. 하나 더 되돌리려면 단추를 다시 누르십시오." To ignore a click that began on another photo was not enough. On the last
+  photo the first click takes back the label of the photo that is open, so the photo does not change. The series is
+  therefore tied to the label that the button takes back (`aim` in `PhotoLightbox.tsx`). The case covers both ways.
 
 ### 8.3 The second half
 
@@ -287,7 +301,8 @@ board again after a refusal, and that answer has both. Photos whose revision ros
 "p-40.png · 그사이 '양품'으로 바뀌었습니다. 전에는 이름표가 없었습니다." (`web/src/domain/moveConflict.ts`).
 
 - A photo that is not among the photos the board loads first is read by itself, three at most. In a move of many photos of
-  which more than three are outside that part, the panel can name fewer photos than were changed.
+  which more than three are outside that part, or when a read fails, the panel says how many are left: "지금 이름표를
+  확인하지 못한 사진이 1장 더 있습니다."
 - The sentence does not say who changed the photo, because no answer says it.
 - Two faults were found on the way and repaired. After a conflict in the enlarged photo the focus went back to the
   thumbnail, and on a scrolled board the panel stayed out of sight. Then the fixed head of the page covered its first
@@ -310,6 +325,7 @@ Pictures from the browser tests with synthetic photos, at 1366x768 and 1920x1080
 | A tenth kind | The sentence is readable. With nine kinds "되돌리기" moves to a second row at 1366; at 1920 all are in one row. The tenth kind has no button in the enlarged photo, so its photos are moved on the board |
 | The kept key that was not stored | Two red lines, one for each photo |
 | The conflict panel | The file and the label are in the second line. The whole panel is visible at both sizes |
+| The conflict panel with three names and a number | Seven lines and the two buttons, all visible without scrolling at both sizes |
 | "선택한 N장 이동" | Unchanged to the eye |
 | The empty page and the drawer | At 1366 everything down to the sentence about the server is visible without scrolling |
 
@@ -328,10 +344,30 @@ fx-secondlabel-1 gives no conflict in a hand-written file that this branch chang
 
 ### 8.6 What was run
 
-The runs are listed in the last commit of this report.
+No backend file changed, so no backend test was run again. The last commit that changes the product is a56f7f677; after it
+only this report and one team test changed.
+
+| What | Where | Result |
+| --- | --- | --- |
+| `mvg web` (typecheck, lint, unit tests, build) | hosted, run 51440469765, at a56f7f677 | passed |
+| `e2e-http`: class-board, data-readiness, photo-work, label-confirmation, photo-import-checks, journey | hosted, run 51441084475, at 1583b0e5d | 109 passed, 1 failed: the anomaly case of section 5, which cannot end on a hosted machine |
+| That case alone | server | 1 passed. An earlier try failed because two of my runs shared one folder for results |
+| `e2e-http`: organize, exchange, folders, patch, today-single, label-quality | server | 50 passed |
+| `e2e`: the 13 specs of section 5, explanation, enhancement | server | 86 passed |
+| `e2e-team`: class-board, label-correction, photo-work, label-quality | hosted, run 51444569284, at 1583b0e5d | 13 passed, 1 failed (see below) |
+| The same four, after the repair | server, at c6d5616c4 | 14 passed |
+
+The failed team case was "분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 세지 않고 반려 의견을 사진과 함께 연다" in `photo-work.spec.ts`. The
+cause was the test of this branch, not the product. `e2e-team/class-board.spec.ts` left two projects with waiting photos
+on the shared team server. They took four of the five rows that the queue on 오늘 shows first, and the row of the other
+test was folded away. The test now deletes its projects (c6d5616c4). `photo-work.spec.ts` was not changed. The hosted
+team run was not repeated after the repair.
 
 ### 8.7 Seen, not changed
 
 - The server builds some of its refusals from two halves that do not fit in Korean ("이름표를 되돌릴" + "할 수 없습니다"). It
   concerns `_refuse_while_busy` in `routes.py` and about ten callers, `label_undo.py` of this branch among them. The page
   replaces these sentences with its own, so people read them only in other clients.
+- Read in the code, not tried: when the next page of photos cannot be read, the enlarged photo asks for it again as soon
+  as the failure arrives (the effect with `onNearEnd` in `PhotoLightbox.tsx`). While the server keeps failing, the
+  requests and the messages would repeat without a pause. This was so before this branch.

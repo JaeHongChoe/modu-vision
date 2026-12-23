@@ -30,6 +30,8 @@ export interface LightboxAction {
   primary?: boolean;
   /** 화면의 사진에 하는 일이 아니다 (예: 되돌리기). 사진을 불러오는 동안에도 받는다 */
   anytime?: boolean;
+  /** 같은 단추가 누를 때마다 다른 것에 하는 일이면 지금의 대상 (예: 되돌릴 이름표). 대상이 바뀌면 잇단 누르기는 끊긴다 */
+  aim?: string;
   onAction: (by: PressedBy) => void;
   /** 꺼져 있거나 사진이 아직 나오지 않아 쓰지 않은 키. 누른 사람에게 말없이 버리지 않게 한다 */
   onRefused?: (why: 'disabled' | 'loading') => void;
@@ -303,7 +305,7 @@ export function PhotoLightbox({
                     aria-pressed={a.pressed}
                     disabled={(!current.ready && !a.anytime) || a.disabled}
                     onClick={(e) => {
-                      const at = { photo: photo!.id, action: a.key };
+                      const at = { photo: photo!.id, action: a.aim ?? a.key };
                       const stray = strayClick(clickBegan.current, at, e.detail);
                       if (e.detail <= 1) clickBegan.current = at;
                       a.onAction(stray ? 'stray' : 'click');
