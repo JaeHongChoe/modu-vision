@@ -41,7 +41,7 @@ export async function expectCornersClear(page: Page, patch = 24) {
           { right, bottom, patch },
         );
       // 끝에 닿으면 멈춘다. 크게 키운 큰 사진은 여러 번 끌어야 끝에 닿는다.
-      for (let i = 0; i < 12 && !(i > 0 && (await seen()).inside); i++) {
+      for (let i = 0; i < 40 && !(i > 0 && (await seen()).inside); i++) {
         await page.mouse.move(middle.x, middle.y);
         await page.mouse.down({ button: 'middle' });
         await page.mouse.move(
