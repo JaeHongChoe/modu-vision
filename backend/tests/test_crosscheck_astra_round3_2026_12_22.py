@@ -7,7 +7,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from threading import Barrier, Event
+from threading import Barrier, Event, current_thread
 
 import pytest
 
@@ -464,6 +464,59 @@ with photo_pages.connection(project):
         assert list(pool.map(open_again, range(4))) == [1] * 4
 
 
+def test_a_reader_never_meets_a_half_made_catalogue(tmp_path, monkeypatch):
+    """목록을 만드는 쪽이 마지막 표 앞에서 멈춘 동안 다른 쪽이 같은 목록을 되풀이해 엽니다."""
+    project = dict(project_dir=str(tmp_path), task="classification")
+    store.init_project(project)
+    earlier = store.read_legacy(project)
+    for job in ("job_abcdef12", "job_abcdef34"):
+        store.add_job(earlier, job, "training", last_state="done")
+    store.state_file(project).write_text(json.dumps(earlier))
+    half, met, over = Event(), Event(), Event()
+    taken, connect, read_legacy = [], sqlite3.connect, store.read_legacy
+
+    def before_the_last_table(sql):
+        if "CREATE TABLE" in sql and " jobs(" in sql and not half.is_set():
+            half.set()
+            met.wait(3)   # a reader that waits for the creator cannot say so: it goes on after this
+
+    def maker_connects(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        if current_thread().name.startswith("maker"):
+            db.set_trace_callback(before_the_last_table)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", maker_connects)
+    monkeypatch.setattr(store, "read_legacy", lambda target: taken.append(1) or read_legacy(target))
+
+    def make():
+        try:
+            with photo_pages.connection(project) as db:
+                return set(photo_pages.records(db, "jobs"))
+        finally:
+            over.set()
+
+    def read():
+        assert half.wait(30)
+        seen = []
+        try:
+            while not over.is_set() or not seen:
+                store.metadata(project)
+                with photo_pages.connection(project) as db:
+                    seen.append(set(photo_pages.records(db, "jobs")))
+        finally:
+            met.set()
+        return seen
+
+    with ThreadPoolExecutor(1, "maker") as maker, ThreadPoolExecutor(1, "reader") as reader:
+        made, seen = maker.submit(make), reader.submit(read)
+        problems = [str(error) for error in (made.exception(60), seen.exception(60)) if error]
+    assert half.is_set() and not problems, problems
+    assert made.result() == set(earlier["jobs"]) and all(found == set(earlier["jobs"]) for found in seen.result())
+    assert len(taken) == 1
+    assert store.is_v2_project(tmp_path) and set(store.read_state(project)["jobs"]) == set(earlier["jobs"])
+
+
 def test_read_and_decline_leave_project_files_untouched(session):
     app, client = session
     pid, project, _ = imported_good(session)
@@ -665,7 +718,8 @@ def test_line_pass_card_reports_pending(session):
     with decision_records.preview_connection(store.v2_dir(project)) as db:
         row = json.loads(db.execute("select body from mes.decisions where id=?", (did,)).fetchone()[0])
     assert row["verdict"] == "재검" and row["lineSecondCheck"]["state"] == "pending"
-    if "pending" not in str(card) and "두 사람" not in str(card):
+    # 2026-12-24: the card says that only two people make a pass, and no longer forecasts the state of the record.
+    if card["target"]["review"].get("needsTwoPeople") is not True:
         raise Difference(("OK", row["verdict"], "pending"))
 
 

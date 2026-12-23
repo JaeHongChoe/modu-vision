@@ -135,15 +135,25 @@ def arrange(db, project):
 
 @contextmanager
 def connection(project):
-    if read_form.active():
-        with arranged_connection(project) as db:
+    from .approval_revision import previewing
+    if previewing.get():
+        with preview_connection(project) as db:
             yield db
         return
     db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
     try:
-        if not created(db):
-            create(db, project)
-        repair(db, project)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
+            db.executescript(SCHEMA)
+        if not db.execute("SELECT 1 FROM meta").fetchone():
+            with store.project_lock(project):
+                if not db.execute("SELECT 1 FROM meta").fetchone():
+                    replace(db, project, store.read_legacy(project))
+                    db.commit()
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='meta_revision'").fetchone():
+            db.executescript(REVISION_SCHEMA)
+        legacy_inputs.ensure_index(db, project)
+        if project.get("task") == "detection":
+            ensure_reviewed_boxes(db, project)
         store.register_search(db)
         try:
             yield db

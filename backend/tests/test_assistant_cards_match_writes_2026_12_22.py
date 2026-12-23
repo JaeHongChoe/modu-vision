@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -227,8 +228,17 @@ def test_one_damaged_byte_in_the_ledger_ends_no_card(session, monkeypatch, cut):
                 "select id, body from mes.decisions")}
             assert found[sound]["decisionId"] == sound and found[damaged] is None, (private, found)
     spoil(project, damaged, cut=cut)
-    rid, card = propose(session, pid, "review_inspection", jid=jid, pid=rows["1.png"]["id"], body=dict(
-        decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
+    # The running server compares the project again as soon as it meets the record, and answers 503 until that is done.
+    until, waited = time.monotonic() + 60, []
+    while True:
+        rid, card = propose(session, pid, "review_inspection", jid=jid, pid=rows["1.png"]["id"], body=dict(
+            decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
+        if card.get("status") != 503 or time.monotonic() > until:
+            break
+        answer = client.get(run)
+        waited.append((answer.status_code, answer.text[:300]))
+        time.sleep(1)
+    assert card["type"] == "approval", (card, waited)
     assert finish(client, rid, card, visibleMs=900)["state"] == "done"
 
 
