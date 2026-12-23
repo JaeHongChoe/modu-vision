@@ -9,6 +9,7 @@ from backend.api.v2 import decision_records, designation, line_inference, store
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import goodbad
 from backend.tests.test_team_server import login, team  # noqa: F401
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import around
 
 
 class Finding(AssertionError):
@@ -149,8 +150,9 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
             [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
 
 
-@finding("X21: webhook retry can deliver the original pass after its correction")
+# X21: a webhook retry could deliver the original pass after its correction
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
+    tmp_path = around(tmp_path)   # a pass is only sent when its project can be asked whether it stands
     sent = []
 
     def receiver(url, data, headers):
@@ -158,7 +160,8 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         return 503 if len(sent) == 1 else 200
 
     monkeypatch.setattr(decision_records.webhook_transport, "post", receiver)
-    item = dict(decisionId="one", time="2026-01-01T00:00:00+00:00", verdict="합격")
+    item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK",
+                pixels="p")
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'https://localhost','fixture')")
         decision_records.save(db, item)

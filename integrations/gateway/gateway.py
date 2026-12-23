@@ -227,7 +227,7 @@ class Part:
     def __init__(self, seq, token, deadline_at, key=None):
         self.seq, self.token, self.deadline_at = seq, token, deadline_at
         self.key = key or (seq, 0, 0)   # handshake.Command.key
-        self.armed_at = time.monotonic()
+        self.raised_at = self.armed_at = time.monotonic()   # `armed_at` moves to when its photo is asked for
         self.closed = threading.Event()
         self.code_conflict = False   # the code camera's second or unverified frame is in the decision
         self.code_unreadable = False
@@ -1309,7 +1309,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
 
     def record_close(outcome, error):
         nonlocal part, latest
-        elapsed = clock() - part.armed_at
+        elapsed = clock() - part.raised_at
         LOG.info("part=%d token=%s result=%d error=%d seconds=%.3f", part.seq, part.token, outcome, error, elapsed)
         health.update(lastPart=part.seq, lastResult=outcome, lastError=error, parts=health.data["parts"] + 1)
         health.data[COUNTERS[outcome]] += 1
@@ -1532,6 +1532,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         """Asks for the photo of the part: its record is on disk, so whatever comes of the photo finds its part, in a
         later process too."""
         nonlocal pending
+        part.armed_at = time.monotonic()   # a photo from before this moment is not its photo
         arm_hook(part)
         pending = asyncio.create_task(asyncio.to_thread(judge, part))
         answer(READY, RESULT[RECHECK], OK, [0] * 8)
@@ -1709,6 +1710,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     begin(part)
                     if await asyncio.to_thread(part.record.wait, config.poll):
                         ask()
+                    else:
+                        answer(WAITING, RESULT[RECHECK], OK, last_id)
                 else:
                     unarmed += 1
                     not_armed(f"{run}-u{unarmed}-{command.seq}")
@@ -1772,6 +1775,12 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     stray(*item[:3])
             rejects()
             if publisher is not None:
+                hand_over()
+                # Nobody is told of a reject before it is on disk, and this run has no later cycle for that.
+                until = clock() + RECORD
+                for record in receipts.waiting():
+                    await asyncio.to_thread(record.wait, until - clock())
+                rejects()
                 hand_over()
 
 

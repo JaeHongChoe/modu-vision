@@ -285,6 +285,10 @@ class Receipts:
             record.again = None
         return found
 
+    def waiting(self):
+        """The rejects still to be told whose record is not on disk yet."""
+        return [record for record in self.rejects if record.told == 0 and not record.stored.done()]
+
     def told(self, name, stored):
         """The outbox stored the reject of this cycle, or could not; None: there is no outbox. From any thread."""
         for record in [record for record in self.rejects if record.name == name and record.told == 0]:

@@ -740,13 +740,17 @@ def test_no_photo_is_asked_for_before_the_part_is_registered_on_disk(tmp_path, m
         record(results)
 
     monkeypatch.setattr(inspect.receipts, "_record", refusing)
-    inspect.arm = lambda part: armed.append((time.monotonic(), part.record.stored.done()))
+    inspect.arm = lambda part: armed.append((part.armed_at, part.record.stored.done()))   # a photo from before that is not its own
 
     async def run():
-        link = Link()
+        link = Holding()       # meanwhile "waiting" does not carry the number of the part before
+        link.folder = tmp_path
         task = await serving(tmp_path, link, inspect, deadline=.8)
         try:
-            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            await cycle(link, 1)
+            link.take()
+            await until(lambda: link.released and link.words[4] == 0)
+            armed.clear()
             until_then[0] = time.monotonic() + refused
             link.seq = 7
             await until(lambda: link.words[:2] == [7, 0] and link.words[15] == 2)
@@ -759,7 +763,7 @@ def test_no_photo_is_asked_for_before_the_part_is_registered_on_disk(tmp_path, m
     asyncio.run(run())
     assert [done for _, done in armed] == ([True] if refused < 1 else [])
     assert not armed or armed[0][0] >= until_then[0]
-    assert len(inspect.asked) == len(armed)
+    assert len(inspect.asked) == 1 + len(armed)
 
 
 def test_a_record_read_while_its_change_waits_for_the_disk_is_that_same_record(tmp_path, monkeypatch):
@@ -807,6 +811,38 @@ def test_nobody_is_told_of_a_reject_before_it_is_on_disk(tmp_path, monkeypatch):
     full[0] = False
     wait(lambda: store.writer is None)
     assert store.untold() == [record]
+
+
+def test_an_orderly_stop_waits_for_the_disk_and_then_tells_of_the_reject(tmp_path, monkeypatch):
+    inspect, box = Inspect(tmp_path, {7: REJECT}), mqtt_output.Outbox(settings(tmp_path))
+    record, slow = inspect.receipts._record, [0]
+
+    def writing(results):
+        time.sleep(slow[0])
+        record(results)
+
+    def confirm(part):
+        slow[0] = .3 if part.seq == 7 else 0
+        return part.seq != 7      # a second photo: written into the record of the reject once more
+
+    monkeypatch.setattr(inspect.receipts, "_record", writing)
+    inspect.confirm = confirm
+
+    async def run():
+        link = Link()
+        task = await serving(tmp_path, link, inspect, box=box)
+        try:
+            await cycle(link, 1)
+            link.take()
+            await until(lambda: link.words[15] == 0 and link.words[4] == 0)
+            link.seq = 7
+            await until(lambda: link.words[:2] == [7, 0] and link.words[15] == 2)
+            assert link.words[2] == 2
+        finally:
+            await stop(task)
+
+    asyncio.run(run())
+    wait(lambda: any(message["verdict"] == REJECT for _, message in rows(box)), 1)
 
 
 def test_a_part_left_open_before_the_last_registered_one_is_not_opened_again(tmp_path):

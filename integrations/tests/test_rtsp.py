@@ -336,7 +336,15 @@ def test_network_cut_and_reset_between_camera_and_collector(rig):
     with Background() as loop:
         proxy = loop.run(FaultProxy(rig["server"].port).start())
         line, collector, source = start_collector(rig, rig["server"].url(proxy.port))
-        reconnects = collector.counts["reconnects"]
+        # A part that a slowly opened stream cannot serve in time has the collector open it again. The faults have to
+        # hit a connection that stays, else nothing on it can be late.
+        for _ in range(12):
+            reconnects = collector.counts["reconnects"]
+            line.part()
+            if line.part(hold=6)["jpeg"] is not None and collector.counts["reconnects"] == reconnects:
+                break
+        else:
+            pytest.fail("no connection stayed and served a part")
         # A short one-way hold (TCP keeps the frames and delivers them late, in a burst), longer
         # one-way and two-way partitions (the reader gives up and reconnects), and a reset.
         for fault, seconds in (("down", 1.0), ("down", 2.5), ("both", 2.5), ("reset", 0)):
@@ -349,9 +357,14 @@ def test_network_cut_and_reset_between_camera_and_collector(rig):
             healer.start()
             line.part(hold=seconds + 1.5)  # armed during the fault, still armed when it heals
             healer.join()
-            for _ in range(10):
-                line.part(hold=5)
+            # While a new connection cannot show the time of a photo, a part is answered at once: ten of them can be
+            # over before it can. So the return is bounded in seconds, and every fault has to end in it.
+            healed, served = time.monotonic(), []
+            while len(served) < 10 or not all(served[-4:]):
+                assert time.monotonic() < healed + 20, f"no parts served again after {fault} {seconds}: {served}"
+                served.append(line.part(hold=5)["jpeg"] is not None)
                 time.sleep(.1)
+            print("rtsp back", rig["codec"], fault, seconds, len(served), round(time.monotonic() - healed, 1))
         loop.run(proxy.stop())
     result = audit(line, rig["publisher"], source)
     print("rtsp partition", rig["codec"], result, collector.counts)

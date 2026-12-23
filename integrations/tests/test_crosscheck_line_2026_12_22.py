@@ -167,7 +167,7 @@ def test_reused_number_file_after_registration(tmp_path, either, event):
 
     async def run():
         inspect = gateway.Inspector(Client(either.url, "fixture"), frames)
-        async with running(config(tmp_path, None, deadline=.5), inspect) as link:
+        async with running(config(tmp_path, None, deadline=2), inspect) as link:
             await begin(link, 1)
             await asyncio.sleep(.03)
             if event == "late-copy":
