@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [real, segment, sso]
+        part: [real, segment]
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
@@ -73,6 +73,12 @@ jobs:
       - name: First start, one stand-in after another
         if: matrix.part == 'start'
         run: python scripts/research/windows-trial/native_trial.py chain
+      - name: Is the watch on standard input what stops the engine?
+        if: matrix.part == 'segment'
+        run: python scripts/research/windows-trial/native_trial.py stdin
+      - name: A watch that does not block (this machine only)
+        if: matrix.part == 'segment' || matrix.part == 'real'
+        run: python scripts/research/windows-trial/native_trial.py patch-engine
       - name: The real entry point with every stand-in
         if: matrix.part == 'real'
         run: python scripts/research/windows-trial/native_trial.py real
@@ -104,6 +110,8 @@ jobs:
           if-no-files-found: ignore
 
   wsl2:
+    # Answered in the third round; by hand only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 100
     steps:
@@ -148,10 +156,17 @@ jobs:
             systemd-run --user --wait --quiet --collect -p "$setting" -p PrivateUsers=yes /bin/true || with=$?
             echo "$setting: alone $alone, with PrivateUsers $with"
           done
+          rest="-p NoNewPrivileges=yes -p ProtectSystem=strict -p PrivateTmp=yes -p ProtectKernelTunables=yes -p ProtectControlGroups=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes -p RestrictRealtime=yes"
+          for extra in "" "-p PrivateUsers=yes"; do
+            code=0
+            systemd-run --user --wait --quiet --collect --pipe $rest $extra /bin/sh -c 'touch "$HOME/probe" 2>/dev/null && echo "  can write the home folder: strict is NOT applied" || echo "  cannot write the home folder: strict is applied"' || code=$?
+            echo "all settings but ProtectKernelModules $extra: $code"
+          done
 
   # The same installer, service and first use on plain Ubuntu 22.04: what WSL2 is compared with.
   ubuntu:
     name: the installer on plain Ubuntu 22.04
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:

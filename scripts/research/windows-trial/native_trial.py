@@ -404,13 +404,65 @@ def alive(members):
     return left
 
 
+WATCH = {
+    "no watch": "",
+    "blocking read, as in the product": "import os, threading\nthreading.Thread(target=lambda: (os.read(0, 1), os._exit(1)), daemon=True).start()\n",
+    "looking every 0.2 s without blocking": """import ctypes, msvcrt, os, threading, time
+def watch():
+    peek = ctypes.WinDLL("kernel32").PeekNamedPipe
+    peek.argtypes = [ctypes.c_void_p] + [ctypes.c_void_p] * 5
+    handle = msvcrt.get_osfhandle(0)
+    while peek(handle, None, None, None, None, None):
+        time.sleep(0.2)
+    os._exit(1)
+threading.Thread(target=watch, daemon=True).start()
+""",
+}
+
+
+def stdin():
+    """Does the thread that waits on standard input keep the training engine from loading its libraries?"""
+    for library in ("numpy", "torch", "getitune.engine"):
+        for name, watch in WATCH.items():
+            head_, begun = "import " + library + ": " + name, time.monotonic()
+            child = subprocess.Popen([str(ENGINE), "-I", "-u", "-c", watch + "import time; time.sleep(0.5)\nimport %s\nprint('loaded', flush=True)\ntime.sleep(30)" % library],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            timer = __import__("threading").Timer(90, lambda: subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(child.pid)], capture_output=True))
+            timer.start()
+            line = child.stdout.readline().strip()
+            took = time.monotonic() - begun
+            timer.cancel()
+            say("   %-65s %s" % (head_, "loaded after %.1f s" % took if line == "loaded" else "NOT loaded in 90 s (%s)" % line[:80]))
+            if line == "loaded" and watch:
+                child.stdin.close()
+                begun = time.monotonic()
+                try:
+                    child.wait(20)
+                    say("   %-65s ended %.1f s after its owner closed the pipe" % ("", time.monotonic() - begun))
+                except subprocess.TimeoutExpired:
+                    say("   %-65s still running 20 s after its owner closed the pipe" % "")
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], capture_output=True)
+
+
+def patch_engine():
+    """On this machine only: the engine script looks at the pipe instead of blocking on it."""
+    script = REPO / "backend/engine/getitune_fit.py"
+    text = script.read_text(encoding="utf-8")
+    old = "    os.read(0, 1)\n    os._exit(1)\n"
+    assert old in text
+    body = WATCH["looking every 0.2 s without blocking"].split("def watch():\n")[1].split("threading.Thread")[0]
+    script.write_text(text.replace(old, "    import ctypes, msvcrt, time\n" + body), encoding="utf-8")
+    say("   engine script changed on this machine: non-blocking look at the pipe")
+
+
 def segment():
     """Segmentation training stayed at "preparing": is it slow or stuck, and in which call?"""
     import threading
     import psutil
     spec = WEB / "e2e-team/photo-work.spec.ts"
     text = spec.read_text(encoding="utf-8")
-    spec.write_text(text.replace("trainingMs = 170_000", "trainingMs = 900_000"), encoding="utf-8")
+    spec.write_text(text.replace("trainingMs = 170_000", "trainingMs = 400_000"), encoding="utf-8")
     over = threading.Event()
 
     def look():
@@ -478,7 +530,7 @@ def real():
                   "--data", data], env=env, tail=4, timeout=60)
     run([sys.executable, "-m", "backend.team_restore", "backup", data, base / "early.tar.gz"], env=env, tail=4, timeout=120)
     head("first use in the browser on the real server: account, project, photos, training, one photo judged")
-    playwright(up_url := "https://localhost:%d" % port, ["e2e-team/team.spec.ts"], base / "junit.xml", PASSWORD, minutes=32)
+    playwright(up_url := "https://localhost:%d" % port, ["e2e-team/team.spec.ts"], base / "junit.xml", PASSWORD, minutes=15)
     log_times(data)
     try:
         client = Client(port, PASSWORD)
@@ -561,4 +613,5 @@ if __name__ == "__main__":
         named = rest[:rest.index("--only")] if "--only" in rest else rest
         suite(named[0], EVERY if named[1:] == ["all"] else ",".join(named[1:]), ["e2e-team/" + spec for spec in only])
     else:
-        dict(facts=facts, chain=chain, engine=engine, real=real, segment=segment, patient=patient)[command]()
+        dict(facts=facts, chain=chain, engine=engine, real=real, segment=segment, stdin=stdin, patient=patient,
+             **{"patch-engine": patch_engine})[command]()
