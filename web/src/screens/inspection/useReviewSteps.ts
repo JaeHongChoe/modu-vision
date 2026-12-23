@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useApi, type InspectionRow } from '../../api';
 import { decisionWord, saidDecision } from '../../domain/inspection';
 import {
+  awaitingList,
   decidedHere,
   noneDecided,
   settledOrder,
@@ -70,7 +71,7 @@ export function useReviewSteps({
   const rows = useMemo(() => {
     const list = settledOrder(
       loaded,
-      (id) => claimed.has(id) && !saved.has(id),
+      (r) => awaitingList(r, claimed, saved),
       rank,
       prepended ? 1 : 0,
     );

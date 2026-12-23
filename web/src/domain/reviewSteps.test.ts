@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { InspectionRow } from '../api/inspection';
 import {
   afterUndo,
+  awaitingList,
   decidedHere,
   nextStep,
   noneDecided,
@@ -233,7 +234,7 @@ describe('목록 위치', () => {
     let open = 1;
     for (let i = 0; i < 6; i++) {
       const decided = open;
-      const pressed = settledOrder(rows, (id) => id === decided, rank);
+      const pressed = settledOrder(rows, (r) => r.id === decided, rank);
       const to = nextPending(
         pressed,
         pressed.findIndex((r) => r.id === decided),
@@ -262,9 +263,27 @@ describe('목록 위치', () => {
 
   it('행의 내용은 바꾸지 않고, 먼저 연 사진은 맨 앞에 둔다', () => {
     const rows = [row(9), row(1), row(2)];
-    const order = settledOrder(rows, (id) => id === 9 || id === 1, undefined, 1);
+    const order = settledOrder(rows, (r) => r.id === 9 || r.id === 1, undefined, 1);
     expect(order.map((r) => r.id)).toEqual([9, 2, 1]);
     expect(order.every(isPending)).toBe(true);
     expect(settledOrder(rows, () => false)).toBe(rows);
+  });
+
+  it('서버의 답이 목록에 옮겨지기 전에도 사진은 앞자리로 돌아가지 않는다', () => {
+    const none = new Map<number, InspectionRow>();
+    const pressed = new Set([1]);
+    const answered = new Map([[1, row(1, { decision: 'OK', decisionRevision: 1 })]]);
+    expect(awaitingList(row(1), new Set(), none)).toBe(false);
+    expect(awaitingList(row(1), pressed, none)).toBe(true);
+    expect(awaitingList(row(1), pressed, answered)).toBe(true);
+    const order = settledOrder([row(1), row(2)], (r) => awaitingList(r, pressed, answered));
+    expect(order.map((r) => r.id)).toEqual([2, 1]);
+    // 목록이 답을 받았다
+    expect(awaitingList(answered.get(1)!, pressed, answered)).toBe(false);
+    // 다른 창에서 되돌려 목록의 행이 더 새롭다
+    expect(awaitingList(row(1, { decisionRevision: 2 }), pressed, answered)).toBe(false);
+    // 의견이 갈려 아직 재검이다
+    const open = new Map([[1, row(1, { needsReview: true, decisionRevision: 1 })]]);
+    expect(awaitingList(row(1), pressed, open)).toBe(false);
   });
 });

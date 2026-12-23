@@ -288,9 +288,9 @@ export function SecondInspectionCheck({
   }, [last, undo, advance.isPending, save.isPending, release.isPending]);
   const act = useCallback(
     (choice: Choice, token: ConfirmToken) => {
+      if (performance.now() < closedUntil.current) return;
       if (finished || (!blind && !item.decision) || sending.current) return;
       if (release.isPending || undo.isPending) return;
-      if (performance.now() < closedUntil.current) return;
       if (recordsPass(item, choice) && passAsks) {
         if (!passReady) return;
         if (!armed) return setArmed(true);

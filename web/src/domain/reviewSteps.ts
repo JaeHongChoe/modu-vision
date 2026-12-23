@@ -105,22 +105,34 @@ export function verdictToTakeBack<T extends { rowId: number }>(
 }
 
 /**
+ * 확정을 눌렀는데 목록의 행은 아직 재검 대기인 사진. 서버의 답이 목록에 옮겨지기 전의 짧은 사이도 든다: 그때 사진이
+ * 앞자리로 돌아갔다 다시 뒤로 가지 않는다. 답이 '아직 재검'이거나 목록의 행이 답보다 새로우면 목록을 따른다.
+ */
+export function awaitingList(
+  row: InspectionRow,
+  claimed: ReadonlySet<number>,
+  saved: ReadonlyMap<number, InspectionRow>,
+): boolean {
+  if (!isPending(row) || !claimed.has(row.id)) return false;
+  const answer = saved.get(row.id);
+  return !answer || (!isPending(answer) && answer.decisionRevision >= row.decisionRevision);
+}
+
+/**
  * 확정을 눌러 기록하는 중인 재검 사진을 서버가 답한 뒤의 자리에 미리 놓는다. 목록 위치와 이전·다음이 누를 때 한 번,
  * 답이 올 때 또 한 번 바뀌지 않게 한다. 행의 내용은 바꾸지 않는다. first는 목록 순서에 넣지 않는 앞쪽 사진 수다.
  */
 export function settledOrder(
   rows: readonly InspectionRow[],
-  sending: (id: number) => boolean,
+  sending: (row: InspectionRow) => boolean,
   rank?: (row: InspectionRow) => number | null,
   first = 0,
 ): readonly InspectionRow[] {
-  if (!rows.some((r) => isPending(r) && sending(r.id))) return rows;
+  if (!rows.some(sending)) return rows;
   const kept = new Map(rows.map((r) => [r.id, r]));
   const settled = rows
     .slice(first)
-    .map((r) =>
-      isPending(r) && sending(r.id) ? { ...r, needsReview: false, decision: 'REVIEW' } : r,
-    );
+    .map((r) => (sending(r) ? { ...r, needsReview: false, decision: 'REVIEW' } : r));
   return [
     ...rows.slice(0, first),
     ...sortForReview(settled, rank).map((r) => kept.get(r.id) as InspectionRow),

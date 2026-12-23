@@ -86,9 +86,6 @@ import { formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
-import { useReviewSteps } from './useReviewSteps';
-import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
-import { reviewSteps as ST } from '../../messages.steps';
 import { photoKey, type ConfirmToken } from './confirmGate';
 import {
   ConfirmGuardContext,
@@ -104,6 +101,9 @@ import {
   passConfirmation,
   type PassButton,
 } from '../../domain/reviewOpinion';
+import { useReviewSteps } from './useReviewSteps';
+import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
+import { reviewSteps as ST } from '../../messages.steps';
 
 /**
  * 한 장씩 확인. 번호는 서버가 매긴 사진 번호라 바뀌지 않고, 순서는 재검 → 불합격 → 확정한 재검 → 합격이다.
@@ -710,8 +710,8 @@ export function ReviewMode({
     regionMode === 'visible' && highlight?.rowId === row.id ? highlight.index : null;
   const patch = row.candidates !== undefined;
   const confirmed = row.decision !== null && !row.decisionSourceRun && !row.needsReview;
-  /** 열어 보는 사진이 이 창에서 방금 판정한 사진이다 */
-  const mine = last?.rowId === row.id;
+  /** '이전'으로 되짚어 연, 이 창에서 판정한 사진 */
+  const mine = opened.from !== null && last?.rowId === row.id;
   const keyHelp = !check && !locked && (
     <p className="small muted">
       {unavailable
@@ -1137,7 +1137,9 @@ export function ReviewMode({
                       </span>
                     </span>
                     <span className="muted">
-                      {team && !processFailed && (!mine || row.secondCheck) ? (
+                      {team &&
+                      !processFailed &&
+                      (!mine || (row.secondCheck && row.secondCheck !== 'pending')) ? (
                         <CurrentSecondCheck projectId={project.id} run={run} row={row} />
                       ) : (
                         !mine && RF.savedNote
