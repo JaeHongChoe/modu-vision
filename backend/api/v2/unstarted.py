@@ -11,7 +11,7 @@ import json
 import logging
 import sqlite3
 import threading
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -39,6 +39,7 @@ _starts = {}        # project store -> dict(project=, at=, error=): its start ra
 _since = {}         # project store -> when a request first found its settings unreadable
 _inspections = {}   # project store -> {inspection: when its file was found unreadable}
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
+_failing = {}       # (project store, step of a loop) -> what it raised last (``logged``)
 _roles = {}         # project store -> the settings that say who has which role, as they were read last
 
 
@@ -162,7 +163,9 @@ def forget(app):
         for known in (_starts, _since, _inspections, _roles):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
-                pass_stops.started(key)
+        for key in [key for key in _failing if Path(key[0]).resolve().is_relative_to(root)]:
+            _failing.pop(key)
+    pass_stops.forget(root)
 
 
 def failed(directory, project, exc):
@@ -179,8 +182,50 @@ def failed(directory, project, exc):
         logging.getLogger(__name__).error("The project %s (%s) could not be started: every other project goes on",
                                           _name(project), project["id"], exc_info=exc)
     pass_stops.not_started(key)
+    pass_stops.begun(key)
     pass_stops.settings_round(project, start=True)
     live_copies.starting(project)
+
+
+def started(project):
+    """The last step of a start is made (``inspection.start_project``). Only now a project whose start had raised counts as
+    started: it answers again, its passes stand, and its files go back to the pass folder."""
+    from . import live_copies
+
+    key = _key(project)
+    with _guard:
+        entry = _starts.pop(key, None)
+    pass_stops.started(key)
+    pass_stops.begun(key)
+    live_copies.begun(project, again=entry is not None)
+    if entry:
+        logging.getLogger(__name__).warning("The project %s (%s) is started now", _name(project), project["id"])
+
+
+@contextmanager
+def logged(directory, what):
+    """One step of a loop that comes back every few moments, for one project (``directory``: its store). What it raises
+    ends the step and no other; it is in the log once, and again when it is another failure or the step had worked."""
+    try:
+        yield
+    except Exception as exc:
+        say(directory, what, exc)
+    else:
+        works(directory, what)
+
+
+def works(directory, what):
+    with _guard:
+        _failing.pop((str(directory), what), None)
+
+
+def say(directory, what, exc):
+    """``logged`` for a step that does more than end when it raises (and ``works`` when it does not)."""
+    key, said = (str(directory), what), f"{type(exc).__name__}: {exc}"
+    with _guard:
+        before, _failing[key] = _failing.get(key), said
+    if before != said:
+        logging.getLogger(__name__).error("%s (%s)", what, Path(directory).parent.name.rsplit("-", 1)[-1], exc_info=exc)
 
 
 def held(directory):
@@ -202,27 +247,25 @@ def unlisted(project):
 
 
 def start_again(app, directory):
-    """In each round of the follow-up loop, for a project whose start raised. Returns whether it is started now."""
+    """In each round of the follow-up loop, for a project whose start raised. Returns whether it is started now. Until the
+    last step is made it counts as not started, whatever the steps before it compared."""
     from . import carried, inspection
 
     from backend.api.routes_project import _load_project_unfenced
 
-    project, key = held(directory), str(Path(directory) / "v2")
+    key = str(Path(directory) / "v2")
+    with _guard:
+        if _starts[key].get("again"):
+            return False   # the comparison of this start still goes on in its own thread
     try:
         settings(_load_project_unfenced(Path(directory)))
     except Exception:   # nothing changed: the log has it from the start
         return False
     with _guard:
-        entry = _starts[key]
-    pass_stops.started(key)
-    carried.begin_again(project)
-    if not inspection.start_project(app, Path(directory)):   # ``failed`` has put it back
-        return False
-    with _guard:
-        if _starts.get(key) is entry:
-            _starts.pop(key)
-    logging.getLogger(__name__).warning("The project %s (%s) is started now", _name(project), project["id"])
-    return True
+        _starts[key]["again"] = True   # ``failed`` writes a new entry
+    carried.begin_again(held(directory))
+    inspection.start_project(app, Path(directory))
+    return held(directory) is None
 
 
 # ---------------------------------------------------------------- one inspection whose file cannot be opened

@@ -101,3 +101,50 @@ it.each([
     expect(calls).toEqual(offsets);
   },
 );
+
+const notice = (projectId: string | null, since = '2026-12-23T08:00:00Z') => ({
+  projectId,
+  name: projectId && `${projectId} 검사`,
+  since,
+  reason: 'project_settings_unreadable',
+  message: '관리자가 백업에서 프로젝트 설정을 복원해야 합니다.',
+  inspections: [],
+});
+const homeOf = async (...pages: { size: number; stoppedProjects?: unknown[] }[]) => {
+  const offsets: number[] = [];
+  const api = createHttpApi({
+    fetch: async (input) => {
+      const offset = Number(new URLSearchParams(String(input).split('?')[1]).get('offset') ?? 0);
+      const { size, ...rest } = pages[offsets.length]!;
+      offsets.push(offset);
+      const items = Array.from({ length: size }, (_, i) => ({ projectId: String(offset + i) }));
+      return Response.json({ items, ...rest });
+    },
+  });
+  const home = await api.site!.getHome!();
+  expect(offsets).toHaveLength(pages.length);
+  return home.stoppedProjects;
+};
+
+it('오늘 요약은 멈춘 프로젝트의 알림을 함께 준다', async () => {
+  expect(await homeOf({ size: 1, stoppedProjects: [notice('멈춤')] })).toEqual([notice('멈춤')]);
+});
+
+it('오늘 요약은 뒤쪽에만 있는 멈춘 프로젝트의 알림도 준다', async () => {
+  expect(
+    await homeOf(
+      { size: 100, stoppedProjects: [] },
+      { size: 0, stoppedProjects: [notice('멈춤')] },
+    ),
+  ).toEqual([notice('멈춤')]);
+});
+
+it('여러 쪽에 온 같은 알림은 한 번만, 번호 없는 알림은 빠뜨리거나 합치지 않고 준다', async () => {
+  const [a, b] = [notice(null), notice(null, '2026-12-23T09:00:00Z')];
+  expect(
+    await homeOf(
+      { size: 100, stoppedProjects: [notice('가'), a] },
+      { size: 3, stoppedProjects: [notice('가'), a, a, b, notice('나')] },
+    ),
+  ).toEqual([notice('가'), a, a, b, notice('나')]);
+});

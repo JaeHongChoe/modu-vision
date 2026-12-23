@@ -1,6 +1,7 @@
 """Resolve effective review ownership consistently at every access boundary."""
 
 import json
+import logging
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -89,10 +90,28 @@ def expires_at(claim):
     return datetime.fromisoformat(claim["at"]) + CLAIM_TTL if claim else None
 
 
+_no_time = set()   # the claims whose time cannot be read and that the log named: once each, and not without end
+
+
+def _timed(item, claim):
+    """Does the claim say when it was taken? One that does not holds nobody off: its item is assigned again."""
+    try:
+        if datetime.fromisoformat(claim["at"]).tzinfo is not None:
+            return True
+    except (KeyError, TypeError, ValueError):
+        pass
+    if item not in _no_time and len(_no_time) < 100:
+        _no_time.add(item)
+        logging.getLogger(__name__).warning("When the review item %s was taken cannot be read: it is assigned again", item)
+    return False
+
+
 def active_claim(state, item, at=None):
     claim = state.get("reviewClaims", {}).get(item)
     if not isinstance(claim, dict):
         # Legacy claims had no acquisition time and could otherwise block edits forever.
+        return {}
+    if claim and not _timed(item, claim):
         return {}
     if (at or utc_now()) >= expires_at(claim):
         return {}

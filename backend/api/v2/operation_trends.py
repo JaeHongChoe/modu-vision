@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import decision_records, review_claims, routes, store, verdicts
+from . import decision_records, field_evidence, review_claims, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -102,7 +102,7 @@ def would_pass(item):
         return True
     if verdict == "NG":
         return False
-    assignment = item.get("fieldAssignment") or {}
+    assignment = field_evidence.assigned(item)
     if assignment.get("withdrawn"):
         return None
     if isinstance(assignment.get("wouldPass"), bool):
@@ -160,7 +160,7 @@ def fact(item):
         raise ValueError("unrecognized verdict")
     passed = would_pass(item)
     routed = initial == "재검"
-    assignment = item.get("fieldAssignment") or {}
+    assignment = field_evidence.assigned(item)
     audit = assignment.get("stream") == "audit" and not assignment.get("withdrawn")
     human = item.get("humanVerdict") if item.get("humanVerdict") in ("OK", "NG") else None
     unproven = verdicts.capture_unproven(item)

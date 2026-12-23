@@ -272,6 +272,9 @@ export function createHttpSite(
       const projects: HomeSummary['items'] = [];
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
+      // 멈춘 프로젝트의 알림은 그 프로젝트를 지나간 쪽부터 뒤의 모든 쪽에 오고, 읽을 수 없는 검사의 알림은 그 프로젝트가
+      // 있는 쪽에만 온다. 모든 쪽의 알림을 한 번씩만 모은다. 번호가 없는 알림은 내용이 같아도 한 쪽에 온 수만큼 남긴다.
+      const stopped = new Map<string, NonNullable<HomeSummary['stoppedProjects']>[number]>();
       for await (const page of http.pages<HomeSummary>(
         '/home',
         (p) => p.items.length,
@@ -281,6 +284,13 @@ export function createHttpSite(
         projects.push(...page.items);
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;
+        const unnamed = new Map<string, number>();
+        for (const notice of page.stoppedProjects ?? []) {
+          const same = JSON.stringify(notice);
+          const nth = unnamed.get(same) ?? 0;
+          unnamed.set(same, nth + 1);
+          stopped.set(notice.projectId ?? `${nth} ${same}`, notice);
+        }
       }
       const items = projects.map((item) => {
         const n = item.latestFieldNotice as { lineDecisionId?: unknown } | null | undefined;
@@ -300,6 +310,7 @@ export function createHttpSite(
         items,
         trainingDevice: trainingDevice ?? null,
         storageWarning: storageWarning ?? null,
+        ...(stopped.size > 0 && { stoppedProjects: [...stopped.values()] }),
       };
     },
   };

@@ -217,6 +217,8 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
     previous = {}
+    if item.get("fieldAssignment") is not None and not field_evidence.assigned(item):
+        item["fieldAssignment"] = None   # what nobody can interpret is no evidence of the record that is written now
     if item.get("fieldAssignment"):
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
         previous = (record_recovery.readable(old[0]) if old else None) or {}
@@ -270,7 +272,7 @@ def skipped_frame(db, root, spec, number, name, digest, at, frozen):
 def _withdrawn_assignment(previous, details):
     # Keep the original unit links and stops for a still-usable model. A reject
     # of an unreadable photo can never improve its automatic-pass evidence.
-    assignment = previous.get("fieldAssignment")
+    assignment = field_evidence.assigned(previous)
     if details.get("inputIssue") and assignment and assignment.get("config"):
         return dict(assignment, excluded=True, withdrawn=True, photoScore=None)
 
@@ -293,7 +295,7 @@ def withdraw_prediction(db, jid, pid, decision, details):
     # corrections stay in the run DB and the chronological override history.
     reasons = [reason] if held else (["legacy_model_reviewed"] if details.get("modelInputIssue")
                                     else ["operator_decision", reason])
-    config = (item.get("fieldAssignment") or {}).get("config")
+    config = field_evidence.assigned(item).get("config")
     item.update(runId=jid, rowId=pid)
     for key in ("prediction", "alignment", "upright", "initialReasons"):
         item.pop(key, None)
@@ -473,7 +475,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     model_verdict = item.get("verdict")
     initial = "재검" if details.get("needsReview") or model_verdict not in ("OK", "NG") else runs.LABEL[model_verdict]
     would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
-                      or (item.get("fieldAssignment") or {}).get("wouldPass") is True)
+                      or field_evidence.assigned(item).get("wouldPass") is True)
     record = dict(fieldAssignment=item.get("fieldAssignment"), runId=root.name, rowId=pid, defectScore=suspicion, modelVerdict=item.get("verdict"), humanVerdict=item.get("decision"),
                   initialVerdict=initial, modelWouldPass=would_pass and not runs.failed(item),
                   **({"prediction": item["prediction"]} if isinstance(item.get("prediction"), str) else {}),
@@ -889,21 +891,42 @@ def current_check(row, state):
 
 
 def legible(row):
-    """Can every entry of the history of this record be read as one? (``shown_history`` marks one that cannot.)"""
+    """Can what the present verdict of this record rests on be read: every entry of its history (``shown_history`` marks
+    one that cannot), who gave the good that stands, and the sample it was assigned to?"""
     history = row.get("overrideHistory")
-    return history is None or isinstance(history, list) and all(
-        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)
+    return (history is None or isinstance(history, list) and all(
+        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
+            row, history) and (row.get("fieldAssignment") is None or bool(field_evidence.assigned(row)))
+
+
+def _good_is_signed(row, history):
+    """A person's good stands on an entry that says who gave it and, for a decision, which one it was and when. (A record
+    without any history, or one that repeats another record, is asked about elsewhere.)"""
+    if row.get("humanVerdict") != "OK" or not history or row.get("decisionSourceRun") or row.get("carriedDecision"):
+        return True
+    said = checked_entry(history)
+    return (isinstance(said.get("actor"), str) and bool(said["actor"].strip())
+            and (said.get("event") != "decision" or bool(said.get("at") and said.get("revision"))))
 
 
 # The same for a query over ``mes.decisions``.
-ILLEGIBLE = """(json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
+ILLEGIBLE = f"""((json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
     (json_type(body,'$.overrideHistory')!='array' or exists(
-        select 1 from json_each(body,'$.overrideHistory') where type!='object')))"""
+        select 1 from json_each(body,'$.overrideHistory') where type!='object')
+     or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.decisionSourceRun') is null
+        and json_extract(body,'$.carriedDecision') is null and (
+        select json_type(value,'$.actor') is not 'text' or trim(json_extract(value,'$.actor'))=''
+               or json_extract(value,'$.event')='decision' and (
+                   coalesce(json_extract(value,'$.at'),'')='' or coalesce(json_extract(value,'$.revision'),0)=0)
+        from json_each(body,'$.overrideHistory') where type='object' order by
+            case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement')
+                 then coalesce(json_extract(value,'$.stands'),0) else 0 end desc, key desc limit 1)))
+    or {field_evidence.ODD_ASSIGNMENT})"""
 
 
 def unmatched(row, state):
     """Is this the pass of an inspected photo that its own record cannot support: an entry of its history cannot be read
-    (it could have been anything, a reject too), or the second person's word cannot be matched with the decision? It is
+    (it could have been anything, a reject too), nobody signed the good that stands, or the second person's word cannot be matched with the decision? It is
     no pass, with the two-person check on or off, until a person decides again: their decision writes the history anew
     from the inspection (``photo_history``), and the entry that could not be read is gone.
     ``state``: the project's catalogue state, or a function that reads it."""
@@ -1236,9 +1259,10 @@ def decision_response(request, project, rows, limit, format):
                 {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
             for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
                 row.pop(key, None)
-        if (row.get("fieldAssignment") or {}).get("withdrawn"):
+        assignment = field_evidence.assigned(row)
+        if row.get("fieldAssignment") and (not assignment or assignment.get("withdrawn")):
             row["fieldAssignment"] = None
-        elif (row.get("fieldAssignment") or {}).get("stream") == "audit" and audit_pending(row):
+        elif assignment.get("stream") == "audit" and audit_pending(row):
             hide_pending_prediction(row)
         stop = stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None
         if stop:
@@ -1611,7 +1635,7 @@ def deliver(directory):
     """Send the next notice that is due, and queue what the receiver has to be told of records that nobody wrote
     (``notice_follow``). Returns False when there was nothing to send."""
     from backend.engine.runtime_process_control import runtime_state_lock
-    from . import notice_follow
+    from . import notice_follow, unstarted
 
     if not (directory / FILE).is_file():
         return False   # nothing was ever queued
@@ -1622,10 +1646,8 @@ def deliver(directory):
             stack.enter_context(runtime_state_lock(directory, filename="alert-delivery.lock"))
         except ValueError:
             return False
-        try:
+        with unstarted.logged(directory, "What the receiver holds could not be compared with the records"):
             notice_follow.follow(directory)
-        except Exception:
-            logging.exception("What the receiver holds could not be compared with the records")
         return _deliver_one(directory)
 
 
@@ -1829,6 +1851,8 @@ def _published(directory, notice):
         stored = item.get("verdict")   # a very old record can have none
         if stored in ("합격", "OK") and not lost:
             project = _manifest(directory)   # no pass leaves while its project cannot be read
+            if pass_stops.starting(project):
+                return None   # asked again in a moment: no pass is told before the start of the project is made
             if not carried.ready(project):
                 raise CannotTell("unchecked")
         held = show_verdict(item, lambda: {} if lost else store.metadata(project)[0]).get("verdict") != stored
@@ -1901,7 +1925,7 @@ def _still_newest(directory, oid, attempts, notice, settings):
             if not passing:
                 notice_follow.sending(db, oid, notice, json.loads(row[0]) if row else {})
                 return True
-            now = _settings(directory) if held and row else None
+            now = _settings(directory) if held and row and not pass_stops.starting(project) else None
             if now is not None:
                 try:
                     project = _manifest(directory)
@@ -2047,7 +2071,7 @@ def _deliver_one(directory):
 def dispatch(app):
     stop = app.state.inspection_shutdown
     def loop():
-        from . import operations_status
+        from . import operations_status, unstarted
 
         next_input_check = 0.
         while not stop.wait(.25):
@@ -2060,29 +2084,23 @@ def dispatch(app):
                         continue
                     # One damaged project (any error, a record that is not an object included) is logged and
                     # skipped: it must never end this loop, which delivers every project's alerts.
-                    try:
+                    with unstarted.logged(folder, "Inspection input status unavailable"):
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                         operations_status.queue_alerts(project)
-                    except Exception:
-                        logging.exception("Inspection input status unavailable")
             for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
                 if stop.is_set():
                     return
-                try:
+                with unstarted.logged(file.parent, "Decision delivery ledger unavailable"):
                     if not file.is_symlink() and not file.parent.parent.is_symlink():
                         from .drift import queue_alerts
-                        try:
+                        with unstarted.logged(file.parent, "Drift evidence unavailable"):
                             queue_alerts(file.parent)
-                        except Exception:
-                            logging.exception("Drift evidence unavailable")
                         # A change of a setting can concern many records at once: more than one notice in a round,
                         # as long as the receiver takes them quickly.
                         until = time.monotonic() + ROUND_SECONDS
                         while deliver(file.parent) and time.monotonic() < until and not stop.is_set():
                             pass
-                except Exception:
-                    logging.exception("Decision delivery ledger unavailable")
     thread = threading.Thread(target=loop,name="InspectionWebhook",daemon=True)
     thread.start()
     background(app, thread)

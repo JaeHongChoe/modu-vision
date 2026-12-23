@@ -998,7 +998,9 @@ def _act(project_id, request, body, *, take=False):
                     root = inspection.context(request, row["run"])
                     with inspection.connection(root) as db:
                         decision_records.begin_run_write(db, root)
-                        live_copies.take_back(project, db, root, int(row["photoId"]), "second_check_agreed", user, state=state)
+                        inspection.carried.require_compared(project)
+                        live_copies.take_back(project, db, root, int(row["photoId"]), "second_check_agreed", user, state=state,
+                                              judged=True)
                 if row["kind"] == "second" and row.get("source") == "photo":
                     if body.action == "disagree":
                         label_quality.reject(project, state, row, body, user)

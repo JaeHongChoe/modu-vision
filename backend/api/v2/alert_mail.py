@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import format_datetime, make_msgid
 import json
-import logging
 from pathlib import Path
 import threading
 import time
@@ -360,6 +359,8 @@ def _deliver_one(directory, origin):
 
 def dispatch(app):
     """A sender thread of its own, so a slow relay never delays the MES webhook."""
+    from . import unstarted
+
     stop = app.state.inspection_shutdown
 
     def loop():
@@ -368,12 +369,11 @@ def dispatch(app):
             for file in Path(app.state.project_dir).glob("*/v2/" + _ledger().FILE):
                 if stop.is_set():
                     return
-                try:
+                # One damaged project never ends every project's mail.
+                with unstarted.logged(file.parent, "Alert mail ledger unavailable"):
                     if file.is_symlink() or file.parent.parent.is_symlink():
                         continue
                     deliver(file.parent, origin)
-                except Exception:  # one damaged project never ends every project's mail
-                    logging.exception("Alert mail ledger unavailable")
 
     thread = threading.Thread(target=loop, name="AlertMail", daemon=True)
     thread.start()

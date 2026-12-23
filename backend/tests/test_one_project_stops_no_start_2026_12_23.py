@@ -6,12 +6,13 @@ import json
 import logging
 import sqlite3
 import time
+from collections import Counter
 from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, inspection, live_copies, pass_stops, store, unstarted
+from backend.api.v2 import carried, decision_records, drift_watch, inspection, live_copies, pass_stops, store, unstarted
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
 from backend.tests.test_crosscheck_paths import shade, until
@@ -20,13 +21,15 @@ from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evalu
 )
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, infer
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
+from backend.tests.test_record_recovery_2026_12_23 import answer
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
 from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 MEMORY = ((carried, ("_built", "_dirty", "_stale", "_behind", "_checking", "_failed", "_without_settings")),
           (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting")),
-          (pass_stops, ("_unread", "_said", "_not_started")), (decision_records, ("_sure",)))
+          (pass_stops, ("_unread", "_said", "_not_started", "_beginning")), (decision_records, ("_sure",)))
 
 
 class Plant:
@@ -218,6 +221,34 @@ def test_settings_that_become_unreadable_while_the_server_runs_are_told(plant):
     until(lambda: plant.folder(odd) == PASS, 30)
 
 
+@pytest.mark.parametrize("damage", (no_json, no_object))
+def test_what_a_loop_meets_again_in_every_round_is_in_the_log_once(plant, monkeypatch, damage):
+    """The loops of the sender, the change watch, the mail and the follow-up come back every moment. Each says once for a
+    project what it cannot do, and says it again when it has worked in between."""
+    rounds, tick = [], drift_watch.tick
+
+    def counted(directory):
+        rounds.append(directory)
+        return tick(directory)
+
+    def said():
+        return Counter((record.getMessage(), str(record.exc_info[1])) for record in plant.caplog.records if record.exc_info)
+
+    monkeypatch.setattr(drift_watch, "tick", counted)
+    kept, seen = _copy(plant.odd.settings), []
+    for _ in range(2):
+        plant.caplog.clear()
+        damage(plant.odd)
+        rounds.clear()
+        until(lambda: rounds.count(store.v2_dir(plant.odd.project)) >= 12, 60)
+        seen.append(said())
+        assert any("Drift watch unavailable" in line for line, _ in seen[-1]) and set(seen[-1].values()) == {1}, seen[-1]
+        _put_back(kept, plant.odd.settings)
+        rounds.clear()
+        until(lambda: rounds.count(store.v2_dir(plant.odd.project)) >= 3, 60)
+    plant.works(plant.other)
+
+
 def test_who_is_not_known_to_work_in_the_project_reads_no_name(plant):
     odd = plant.odd
     plant.restarted(lambda: no_json(odd))
@@ -292,6 +323,85 @@ def test_whatever_one_project_raises_holds_its_passes_until_it_starts(plant, mon
     until(lambda: plant.client.get(odd.base + "/operations-status").json()["stopped"] is None, 30)
     until(lambda: plant.folder(odd) == PASS, 30)
     plant.works(odd)
+
+
+def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, monkeypatch):
+    """The step that raises comes after the comparison, which finds the pass standing in every round. The folder and the
+    receiver are watched from the first failure on, through a second start of the service as well."""
+    odd, broken, rounds, moves = plant.odd, [True], [], []
+    receiver = Receiver(monkeypatch, odd.project)
+    for word in ("NG", "OK"):
+        answer(plant.client, odd.run, word).raise_for_status()
+        until(lambda: receiver.verdicts(odd.run)[-1:] == [{"NG": "불합격", "OK": "합격"}[word]], 30)
+    until(lambda: plant.folder(odd) == PASS, 30)
+    into, resume = live_copies._into, inspection.resume_inspections
+
+    def moved(parent, name, places, target):
+        found = into(parent, name, places, target)
+        if name in {path.name for path in odd.copy.rglob("*.png")}:
+            moves.append(found[2])
+        return found
+
+    def raises(app, request, project):
+        if broken and project["project_dir"] == odd.project["project_dir"]:
+            rounds.append((list(moves), receiver.verdicts(odd.run), plant.folder(odd)))
+            raise RuntimeError("the last step of a start")
+        return resume(app, request, project)
+
+    monkeypatch.setattr(live_copies, "_into", moved)
+    monkeypatch.setattr(inspection, "resume_inspections", raises)
+    before = len(receiver.verdicts(odd.run))
+    for _ in range(2):
+        plant.restarted(lambda: None)
+        begin = len(rounds)
+        until(lambda: len(rounds) >= begin + 3, 60)
+        until(lambda: plant.folder(odd) == REVIEW and receiver.verdicts(odd.run)[-1] == "재검", 30)
+        plant.refused(odd, unstarted.START)
+    plant.works(plant.other)
+    assert set(moves) == {REVIEW} and receiver.verdicts(odd.run)[before:] == ["재검"], (moves, rounds)
+    broken.clear()
+    until(lambda: plant.folder(odd) == PASS and receiver.verdicts(odd.run)[-1] == "합격", 30)
+    assert moves == [REVIEW, PASS] and receiver.verdicts(odd.run)[before:] == ["재검", "합격"]
+    plant.works(odd)
+
+
+def pages_of_home(client, limit):
+    """Every page of the first page's answer, read as the client reads it (``web/src/api/http/client.ts``, ``pages``): a
+    page with fewer items than its limit is the last one."""
+    out, offset = [], 0
+    while True:
+        page = client.get("/api/v2/home", params=dict(limit=limit, offset=offset)).raise_for_status().json()
+        out.append(page)
+        if len(page["items"]) != limit:
+            return out
+        offset += limit
+
+
+@pytest.mark.parametrize("damage", ("start", "settings"))
+def test_a_project_that_did_not_start_takes_no_other_off_the_first_page(plant, monkeypatch, damage):
+    """The project that raises is among the first of the list, which begins with the newest."""
+    more = [plant.client.post("/api/v2/projects", json=dict(name=f"More {n}", task="classification")).raise_for_status().json()["id"]
+            for n in range(4)]
+    listed = [item["projectId"] for item in plant.client.get("/api/v2/home").json()["items"]]
+    assert set(listed) == {*more, plant.odd.project["id"], plant.other.project["id"]} and listed[1] == more[2]
+    place, = (folder for folder in store.v2_dir(plant.odd.project).parent.parent.iterdir() if folder.name.endswith(more[2]))
+    real = carried.start_check
+
+    def raises(project, **values):   # a step that every project takes, one without an inspection as well
+        if project["id"] == more[2]:
+            raise RuntimeError("something nobody thought of")
+        return real(project, **values)
+
+    if damage == "start":
+        monkeypatch.setattr(carried, "start_check", raises)
+        plant.restarted(lambda: None)
+    else:
+        plant.restarted(lambda: no_json(SimpleNamespace(settings=place / "v2" / "catalog.sqlite")))
+    listed.remove(more[2])
+    for limit in (1, 2, 3, 5, 100):
+        pages = pages_of_home(plant.client, limit)
+        assert [item["projectId"] for page in pages for item in page["items"]] == listed, limit
+        assert more[2] in {said["projectId"] for page in pages for said in page["stoppedProjects"]}, limit
 
 
 def _damage(project, run, how):
