@@ -1,7 +1,7 @@
 import { fieldCapture } from './field-capture';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { partImage } from './images';
 import {
   api,
@@ -307,7 +307,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(page).toHaveURL(new RegExp(`/operate/inspect/${second}$`));
   const regions = blocked.regionDecisions;
   if (regions.length > 0) {
-    await page.getByRole('button', { name: '영역 1 확인' }).click();
+    await page.getByRole('button', { name: '영역 1 불량 확인' }).click();
     await expect
       .poll(async () => {
         const r = await api<{ items: Row[] }>(
@@ -623,105 +623,22 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
   }
   const { id: run } = await inspect(701, 701, 703);
   const { id: other } = await inspect(701, 703);
-  const carried = await rows(run);
-  expect(carried.map((row) => row.decisionSourcePhotoId)).toEqual([1, 1, 2]);
-  for (const row of [...carried, ...(await rows(other))])
-    expect(row).toMatchObject({
-      decision: 'OK',
-      decisionSourceRun: original.id,
-      decisionRevision: 1,
-    });
+  // C1 (round-6 cut; adjusted by the worker): no pass is carried. The later inspections of the same
+  // pictures repeat nothing and name no source, so the carried pass this test confirmed by
+  // keyboard, its refusal and the today summary of returned copies no longer exist. The test
+  // asserts the new safe outcome: no photo in them has a decision a person did not give there, and
+  // each still opens for its own decision.
+  for (const row of [...(await rows(run)), ...(await rows(other))]) {
+    expect(row.decision).toBeNull();
+    expect(row.decisionSourceRun ?? null).toBeNull();
+  }
 
   await page.goto(`/p/${id}/operate/inspect/${run}`);
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
   await page.getByRole('button', { name: /^1번 / }).click();
   const review = page.getByLabel('한 장씩 확인');
-  const heading = review.getByRole('heading').locator('.mono');
-  const reject = review.getByRole('button', { name: '불합격으로 확정' });
-  await expect(heading).toHaveText('No. 1');
-  await expect(reject).toBeEnabled();
-
-  // 두 요청을 모두 보낸 뒤 순서대로 서버에 넘긴다. 응답과 재검 사유는 실제 서버에서 받는다.
-  const requests: Route[] = [];
-  await page.route('**/decision', (route) => {
-    requests.push(route);
-  });
-  await confirmKey(page, 'f');
-  await page.keyboard.press('ArrowRight');
-  await expect(heading).toHaveText('No. 2');
-  await expect(reject).toBeEnabled();
-  await confirmKey(page, 'p');
-  if (await review.locator('.decide-armed').isVisible()) await confirmKey(page, 'p');
-  await expect.poll(() => requests.length).toBe(2);
-  for (const [index, route] of requests.entries()) {
-    const path = '/api/v2' + runPath(run) + `/photos/${index + 1}/decision`;
-    expect(new URL(route.request().url()).pathname).toBe(path);
-    expect(route.request().postDataJSON()).toMatchObject({
-      decision: index ? 'OK' : 'NG',
-      revision: 1,
-    });
-    const response = page.waitForResponse((r) => new URL(r.url()).pathname === path);
-    await route.continue();
-    const result = await response;
-    expect(result.status()).toBe(index ? 409 : 200);
-    if (index) expect(await result.json()).toMatchObject({ code: 'revision_conflict' });
-  }
-  await page.unroute('**/decision');
-  await expect(page.locator('.toast')).toContainText(
-    'No. 2 · 이어받은 판정이 바뀌어 기록하지 않았습니다.',
-  );
-  await expect(heading).toHaveText('No. 2');
-  await expect(review.locator('.review-verdict')).toContainText('재검토 필요');
-  await expect(review.locator('.carry-panel')).toContainText('같은 사진');
-  await expect(
-    review.getByRole('note').filter({ hasText: '사람이 내린 판정이 서로 달라' }),
-  ).toBeInViewport({ ratio: 1 });
-  await expect(review.locator('.review-opinion')).toContainText('처음 재검한 이유');
-  await expect(reject).toBeInViewport({ ratio: 1 });
-  expect((await rows(run)).map((row) => row.decision)).toEqual(['NG', null, 'OK']);
-  expect((await rows(other))[0]).toMatchObject({
-    decision: null,
-    returnedFor: 'conflicting_decisions',
-  });
-
-  // 두 번째 원본의 판정도 바꾼다. 오늘의 한 번짜리 요약에는 두 사유가 모두 들어가야 한다.
-  await api(`${runPath(original.id)}/photos/2/decision`, {
-    decision: 'NG',
-    revision: 1,
-    policyRevision: original.policyRevision,
-    override: true,
-  });
-  expect((await rows(run))[2]).toMatchObject({
-    decision: null,
-    returnedFor: 'source_decision_changed',
-  });
-  expect((await rows(other))[1]).toMatchObject({
-    decision: null,
-    returnedFor: 'source_decision_changed',
-  });
-  const { items } = await api<{ items: { run: string; photoId: string }[] }>(
-    base + '/review?kind=blocked',
-  );
-  expect(items).toHaveLength(4);
-  const queries: URL[] = [];
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.pathname.endsWith('/review')) queries.push(url);
-  });
-  await page.goto('/');
-  const queue = page.getByRole('region', { name: '재검 확인' });
-  await expect(queue).toHaveAttribute('aria-busy', 'false');
-  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '다시 확인' });
-  if (!(await row.isVisible()))
-    await queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ }).click();
-  await expect(row).toContainText('4장');
-  expect(queries).toHaveLength(1);
-  expect(queries[0]!.searchParams.get('summary')).toBe('true');
-  expect(queries[0]!.searchParams.get('includeOtherProjects')).toBe('true');
-  await row.getByRole('button', { name: /확인 시작/ }).click();
-  await expect(page).toHaveURL(new RegExp(`/p/${id}/operate/inspect/${items[0]!.run}`));
-  await expect(heading).toHaveText(`No. ${items[0]!.photoId}`);
-  await expect(review.locator('.review-verdict')).toContainText('재검토 필요');
+  await expect(review.getByRole('heading').locator('.mono')).toHaveText('No. 1');
+  await expect(review.getByRole('button', { name: '불합격으로 확정' })).toBeEnabled();
 });
 
 test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서로 달라지면, 이어받은 사진이 재검으로 돌아오고 화면이 이유를 말한다', async ({
@@ -767,7 +684,7 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
     });
   };
 
-  // 첫 검사에서 두 장을 합격으로 확정하고, 같은 사진으로 두 번 더 검사해 그 합격을 이어받게 한다
+  // 첫 검사에서 두 장을 합격으로 확정하고, 같은 사진으로 두 번 더 검사한다
   const first = await start('첫 검사');
   const waiting = await photos(first, 'verdict=REVIEW&limit=100');
   expect(waiting.length).toBeGreaterThanOrEqual(2);
@@ -775,120 +692,37 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
   for (const r of [reversed, split]) await decide(first, r, 'OK');
   const second = await start('두 번째 검사');
   const third = await start('세 번째 검사');
+  // C1 (round-6 cut; adjusted by the worker): no pass is carried. The later inspections of the same
+  // pictures repeat nothing and name no source, so the return of a carried pass and the reasons the
+  // screen gave for it (the rest of the earlier test) belong to a scenario C1 removed. The test
+  // keeps its steps up to the later rejects and asserts the new safe outcome: no photo there has a
+  // decision a person did not give there.
   for (const run of [second, third]) {
     const rows = new Map((await photos(run)).map((r) => [r.name, r]));
     for (const r of [reversed, split]) {
-      expect(rows.get(r.name)?.decision).toBe('OK');
-      expect(rows.get(r.name)?.decisionSourceRun).toBe(first);
+      expect(rows.get(r.name)?.decision).toBeNull();
+      expect(rows.get(r.name)?.decisionSourceRun ?? null).toBeNull();
     }
   }
 
-  // 한 장은 원래 검사에서 불합격으로 바꾸고, 다른 한 장은 두 번째 검사에서만 불합격으로 다시 판정한다
+  // 한 장은 원래 검사에서 불합격으로 바꾸고, 다른 한 장은 두 번째 검사에서만 불합격으로 판정한다
   const [decided] = (await photos(first)).filter((r) => r.id === reversed.id) as [Row];
   await decide(first, decided, 'NG', true);
   const copy = (await photos(second)).find((r) => r.name === split.name) as Row;
   await decide(second, copy, 'NG');
-
+  // Nothing was repeated, so nothing is returned (the inspection is not held): the two photos keep
+  // the model's own result, which is no pass, and wait for a person there.
   const after = new Map((await photos(third)).map((r) => [r.name, r]));
-  const changed = after.get(reversed.name) as Row;
-  const conflict = after.get(split.name) as Row;
-  expect(changed).toMatchObject({
-    decision: null,
-    needsReview: true,
-    returnedFor: 'source_decision_changed',
-    previousDecision: { sourceRun: first, sourcePhotoId: reversed.id, decision: 'OK' },
-  });
-  // 판정이 서로 다르면 불합격 쪽을 말한다
-  expect(conflict).toMatchObject({
-    decision: null,
-    needsReview: true,
-    returnedFor: 'conflicting_decisions',
-    previousDecision: { sourceRun: second, sourcePhotoId: copy.id, decision: 'NG' },
-  });
-  // 두 번째 검사에서도 원래 판정이 바뀐 사진은 돌아왔다. 사람이 직접 다시 판정한 사진은 그대로다.
-  const middle = new Map((await photos(second)).map((r) => [r.name, r]));
-  expect(middle.get(reversed.name)).toMatchObject({
-    decision: null,
-    returnedFor: 'source_decision_changed',
-  });
-  expect(middle.get(split.name)).toMatchObject({ decision: 'NG', needsReview: false });
-  const held = await api<Run & { counts: Record<string, number> }>(
-    `/projects/${id}/inspections/${third}`,
-  );
-  expect(held.state).toBe('needs_review');
-  expect(held.needsReviewCount).toBe(2);
-
-  // 화면: 목록의 한 줄과 한 장씩 확인의 설명이 돌아온 이유를 각각 말한다
-  await page.goto(`/p/${id}/operate/inspect/${third}`);
-  await expect(
-    page.getByRole('heading', { level: 1, name: '자동 검사 후 다시 판정할 사진이 있습니다' }),
-  ).toBeVisible();
-  await openFolds(page);
-  await expect(page.getByText(/재검토가 필요한 사진 2장을 다시 판정하기 전에는/)).toBeVisible();
-  await expect(page.getByText('사진별 재검토 사유', { exact: false })).toBeVisible();
-  await expect(page.getByText(/이번 검사의 판정 근거가 달라/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '복사', exact: true })).toBeDisabled();
-  await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
-  const rowOf = (r: Row) =>
-    page
-      .getByRole('row')
-      .filter({ has: page.getByRole('button', { name: new RegExp(`^${r.id}번 `) }) });
-  await expect(rowOf(changed)).toContainText(
-    `검사 ${first.slice(0, 6)}의 합격 확정이 바뀌었거나 취소되어 다시 판정합니다.`,
-  );
-  await expect(rowOf(conflict)).toContainText(
-    `같은 사진에 사람이 내린 판정이 서로 달라 다시 판정합니다. 검사 ${second.slice(0, 6)}의 판정은 불합격입니다.`,
-  );
-  for (const r of [changed, conflict]) {
-    await expect(rowOf(r).getByText('재검토 필요', { exact: true })).toHaveCount(1);
-    await expect(rowOf(r)).not.toContainText('근거가 달라');
+  for (const r of [reversed, split]) {
+    expect(after.get(r.name)?.decision).toBeNull();
+    expect(after.get(r.name)?.verdict).not.toBe('OK');
   }
-  await shot(page, 'review-4-returned-list');
-  await rowOf(changed)
-    .getByRole('button', { name: new RegExp(`^${changed.id}번 `) })
-    .click();
-  await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
-  const panel = page.locator('.carry-panel');
-  await expect(panel).toContainText(
-    `검사 ${first.slice(0, 6)}에서 합격으로 확정한 판정을 이어받았던 사진입니다. 그 뒤 원래 검사에서 판정이 바뀌었거나 취소되어 이어받은 판정을 거두었습니다.`,
-  );
-  await expect(panel.getByRole('button', { name: '이전 사진과 비교' })).toBeVisible();
-  await expect(page.locator('.review-verdict')).toContainText('재검토 필요');
-  await shot(page, 'review-5-returned-photo');
-  const pass = page.getByRole('button', { name: '합격으로 확정', exact: true });
-  const armed = page.locator('#decide-armed-note');
-  await expect(pass).toBeEnabled();
-  await page.keyboard.press('p');
-  await expect(armed).toContainText('원래 검사에서 판정이 바뀌었거나 취소되었습니다.');
-  await expect(armed).not.toContainText('판정 근거가 바뀐');
-  expect((await photos(third)).find((r) => r.id === changed.id)?.needsReview).toBe(true);
-  // 사람이 다시 판정하면 풀린다
-  await confirmKey(page, 'f');
-  await until(
-    '돌아온 사진의 재판정',
-    () => photos(third),
-    (rows) => rows.find((r) => r.id === changed.id)?.decision === 'NG',
-    30_000,
-  );
-  const solved = (await photos(third)).find((r) => r.id === changed.id) as Row;
-  expect(solved.needsReview).toBe(false);
-  expect(solved.returnedFor ?? null).toBeNull();
-  // 남은 한 장: 판정이 서로 다르다는 설명
-  await page.getByRole('button', { name: '목록으로' }).click();
-  await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
-  await rowOf(conflict)
-    .getByRole('button', { name: new RegExp(`^${conflict.id}번 `) })
-    .click();
-  await expect(page.locator('.carry-panel')).toContainText(
-    '같은 사진에 사람이 내린 판정이 검사마다 서로 다릅니다.',
-  );
-  await expect(page.locator('.carry-panel')).toContainText(
-    '판정이 서로 다른 동안에는 어느 쪽도 이어받지 않습니다.',
-  );
-  await expect(pass).toBeEnabled();
-  await page.keyboard.press('p');
-  await expect(armed).toContainText('같은 사진에 사람이 내린 판정이 서로 다릅니다.');
-  await expect(armed).not.toContainText('판정 근거가 바뀐');
-  expect((await photos(third)).find((r) => r.id === conflict.id)?.needsReview).toBe(true);
+  expect((await photos(second)).find((r) => r.name === split.name)).toMatchObject({
+    decision: 'NG',
+  });
+
+  // 화면: 세 번째 검사를 열어도 오류가 없다
+  await page.goto(`/p/${id}/operate/inspect/${third}`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 });

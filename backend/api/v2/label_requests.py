@@ -7,6 +7,9 @@ Until then the photo keeps its original label. With a single user the request st
 
 Open requests live in the project's catalogue record (``labelRequests``). The complete original label and every
 decided request live in the table ``label_requests``, written in the same catalogue commit (``settle``).
+
+A request that cannot be interpreted is held and named (in the log, and in the list as ``unreadable``): it changes no
+label, nobody can confirm it, and every other request, photo, evaluation and save goes on without it.
 """
 import json
 import time
@@ -112,8 +115,17 @@ class LabelRequestTotals(BaseModel):
     outdated: int
 
 
+class UnreadableRequest(BaseModel):
+    """A stored request that cannot be interpreted. It is held: no label changed because of it."""
+    id: str
+    photoId: str | None = None
+    photoName: str | None = None
+
+
 class LabelRequestPage(BaseModel):
     items: list[LabelRequestView]
+    # Entries of this page that cannot be interpreted. ``total`` counts them too, so a page has read items + unreadable.
+    unreadable: list[UnreadableRequest]
     total: int
     totals: LabelRequestTotals
 
@@ -209,8 +221,36 @@ def refuse_label(project, state, ids, label):
 
 # ---------------------------------------------------------------- storage
 
+def request_ids(state):
+    requests = state.get("labelRequests")
+    return tuple(requests) if isinstance(requests, dict) else ()
+
+
+def whole(identifier, record):
+    """The record has every field its readers use, in the form they use it."""
+    try:
+        LabelRequestView.model_validate(view(record, None, "", False, decided=True))
+        return record["id"] == identifier and type(record["revision"]) is int
+    except missed_evidence.ODD:
+        missed_evidence.name_it(None, f"the label request {identifier}")
+        return False
+
+
 def open_requests(state):
-    return state.get("labelRequests") or {}
+    """The open requests that can be interpreted. ``damaged`` has the others."""
+    return {identifier: state["labelRequests"][identifier] for identifier in request_ids(state)
+            if whole(identifier, state["labelRequests"][identifier])}
+
+
+def damaged(state):
+    """``id -> photo id``, or None where the record does not even say that."""
+    return {identifier: photo_of(state["labelRequests"][identifier]) for identifier in request_ids(state)
+            if not whole(identifier, state["labelRequests"][identifier])}
+
+
+def photo_of(record):
+    value = record.get("photoId") if isinstance(record, dict) else None
+    return value if isinstance(value, str) else None
 
 
 def _exists(db):
@@ -221,10 +261,8 @@ def settle(db, state):
     """Called inside every catalogue commit: move original labels and decided requests to their table."""
     missed_evidence.settle(db, state)
     requests = state.get("labelRequests")
-    if not requests:
-        return
     ready = False  # The table and its index are checked each by itself, once per commit that writes a request.
-    for identifier, record in tuple(requests.items()):
+    for identifier, record in open_requests(state).items():
         original = record.pop("originalRecord", None)
         if original is None and record["state"] == "open":
             continue
@@ -234,7 +272,13 @@ def settle(db, state):
             ready = True
         if original is None:
             saved = db.execute("SELECT body FROM label_requests WHERE id=?", (identifier,)).fetchone()
-            original = json.loads(saved[0])["originalRecord"] if saved else {}
+            try:
+                original = json.loads(saved[0])["originalRecord"] if saved else {}
+            except missed_evidence.ODD:
+                # The decision is stored in any case, together with the text that could not be read.
+                original = {}
+                record["unreadRecord"] = saved[0]
+                missed_evidence.name_it(None, f"the original label of the label request {identifier}")
         db.execute("INSERT OR REPLACE INTO label_requests(id,photo,at,state,body) VALUES(?,?,?,?,?)",
                    (identifier, record["photoId"], record["requestedAt"], record["state"],
                     json.dumps(dict(record, originalRecord=original))))
@@ -242,12 +286,31 @@ def settle(db, state):
             del requests[identifier]
 
 
-def saved_original(project, identifier):
+def stored(project, identifier):
+    """The complete copy of a request, written when it was made; None if there is none that can be interpreted."""
     with photo_pages.connection(project) as db:
         row = db.execute("SELECT body FROM label_requests WHERE id=?", (identifier,)).fetchone() if _exists(db) else None
-    if row is None:
-        raise ApiV2Error(409, "label_request_damaged", "요청할 때의 원래 이름표 기록을 찾을 수 없습니다. 담당자에게 문의하십시오.")
-    return json.loads(row[0])["originalRecord"]
+    try:
+        record = json.loads(row[0]) if row else None
+        if record is not None:
+            missed_evidence.checked_marks(record["originalRecord"])
+    except missed_evidence.ODD:
+        missed_evidence.name_it(project, f"the original label of the label request {identifier}")
+        return None
+    return record
+
+
+def original_of(project, identifier):
+    return (stored(project, identifier) or {}).get("originalRecord")
+
+
+def saved_original(project, identifier):
+    """For a step on this one request: it cannot go on without the original label."""
+    original = original_of(project, identifier)
+    if original is None:
+        raise ApiV2Error(409, "label_request_damaged", "요청할 때의 원래 이름표 기록을 찾을 수 없습니다. 담당자에게 문의하십시오.",
+                         details={"requestId": identifier})
+    return original
 
 
 def outdated(record, photo):
@@ -266,17 +329,39 @@ def pending(state, photo_id, photo):
 
 def original_photos(project, state):
     """Every photo as evaluations must see it. Marks being corrected for an open request are saved on the photo
-    before anybody confirms them; until then the photo counts with the marks it had when the request was made."""
+    before anybody confirms them; until then the photo counts with the marks it had when the request was made.
+
+    If nobody can read what those were, the photo counts as not labelled yet: nothing learns from marks that one person
+    may have changed alone. A recorded miss is counted from its own record in any case."""
     photos = dict(state["photos"])
-    for identifier, record in open_requests(state).items():
+    requests = open_requests(state)
+    for identifier, photo_id in damaged(state).items():
+        copy = stored(project, identifier)
+        # The copy made with the request says the rest where the open record cannot be read.
+        requests[identifier] = copy if copy and whole(identifier, copy) else dict(
+            photoId=photo_id or photo_of(copy), proposal=dict(kind="revise"))
+    for identifier, record in requests.items():
         photo = photos.get(record["photoId"])
-        if photo is None or record["proposal"]["kind"] != "revise":
+        if photo is None or record["proposal"]["kind"] != "revise" or project["task"] not in ("detection", "segmentation"):
             continue
-        original = missed_evidence.renamed(state, saved_original(project, identifier))
+        kept = {key: value for key, value in photo.items() if key not in MARKS}
+        original = original_of(project, identifier)
+        if original is None:
+            if not photo.get(missed_evidence.FLAG):
+                photos[record["photoId"]] = dict(kept, label=None, boxes=[], reviewed=False)
+            continue
+        original = missed_evidence.renamed(state, original)
         if photo.get("sha256") == original.get("sha256"):
-            kept = {key: value for key, value in photo.items() if key not in MARKS}
             photos[record["photoId"]] = dict(kept, **{key: original[key] for key in MARKS if key in original})
     return photos
+
+
+def by_photo(state):
+    """The open requests of every photo, for readers of all photos at once."""
+    found = {}
+    for identifier, record in open_requests(state).items():
+        found.setdefault(record["photoId"], []).append((identifier, record))
+    return found
 
 
 def claim_items(state, photo_id):
@@ -396,10 +481,10 @@ def ask_label_confirmation(project_id: str, request: Request, body: LabelRequest
     created = []
     with store.transaction(project) as state:
         rows = checked_request(project, state, body)
-        requests = state.setdefault("labelRequests", {})
+        requests, earlier = state.setdefault("labelRequests", {}), open_requests(state)
         for asked, (photo, proposal, missed) in zip(body.photos, rows):
             pid = asked.photoId
-            for record in requests.values():
+            for record in earlier.values():
                 if record["photoId"] == pid and record["state"] == "open":  # outdated: checked_request passed it
                     close(record, "outdated", user)
                     state.get("reviewClaims", {}).pop(f"correction/{record['id']}", None)
@@ -427,6 +512,8 @@ def list_label_requests(project_id: str, request: Request, limit: Limit = 50, of
             row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
             return json.loads(row[0]) if row else None
 
+        lost = [dict(id=identifier, photoId=pid, photoName=(photo(pid) or {}).get("file") if pid else None)
+                for identifier, pid in damaged(saved).items() if photoId is None or pid in (None, photoId)]
         current = [view(record, photo(record["photoId"]), user, manager) for record in open_requests(saved).values()
                    if photoId is None or record["photoId"] == photoId]
         current.sort(key=lambda row: (row["requestedAt"], row["id"]), reverse=True)
@@ -441,27 +528,43 @@ def list_label_requests(project_id: str, request: Request, limit: Limit = 50, of
             where, values = where + " AND photo=?", [photoId]
         if _exists(db):
             for name, count in db.execute(f"SELECT state,count(*) FROM label_requests WHERE {where} GROUP BY state", values):
-                totals[name] += count
+                if name in totals:
+                    totals[name] += count
                 decided += count
-        first = {"open": waiting, "decided": overtaken, "all": [*waiting, *overtaken]}[state]
-        items = first[offset:offset + limit]
-        if state != "open" and decided and len(items) < limit:
+        first = {"open": [*lost, *waiting], "decided": overtaken, "all": [*lost, *waiting, *overtaken]}[state]
+        page = first[offset:offset + limit]
+        lost, items = [row for row in page if "state" not in row], [row for row in page if "state" in row]
+        if state != "open" and decided and len(page) < limit:
             start = max(0, offset - len(first))
-            for (raw,) in db.execute(f"SELECT body FROM label_requests WHERE {where} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?",
-                                     (*values, limit - len(items), start)).fetchall():
-                record = json.loads(raw)
-                items.append(view(record, photo(record["photoId"]), user, manager, decided=True))
+            for identifier, pid, raw in db.execute(
+                    f"SELECT id,photo,body FROM label_requests WHERE {where} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?",
+                    (*values, limit - len(page), start)).fetchall():
+                record = _decided(identifier, raw)
+                if record is None:
+                    lost.append(dict(id=identifier, photoId=pid, photoName=(photo(pid) or {}).get("file")))
+                else:
+                    items.append(view(record, photo(record["photoId"]), user, manager, decided=True))
     total = len(first) + (decided if state != "open" else 0)
-    return dict(items=items, total=total, totals=totals)
+    return dict(items=items, unreadable=lost, total=total, totals=totals)
+
+
+def _decided(identifier, raw):
+    """A request of the table, or None: ``whole`` has named it."""
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        record = None
+    return record if whole(identifier, record) else None
 
 
 def _latest(db, saved, photo_id, photo, user, manager):
     waiting = [record for record in open_requests(saved).values() if record["photoId"] == photo_id]
     if waiting:
         return view(waiting[0], photo, user, manager)
-    row = db.execute("SELECT body FROM label_requests WHERE photo=? AND state!='open' ORDER BY at DESC,id DESC LIMIT 1",
-                     (photo_id,)).fetchone() if _exists(db) else None
-    return view(json.loads(row[0]), photo, user, manager, decided=True) if row else None
+    rows = db.execute("SELECT id,body FROM label_requests WHERE photo=? AND state!='open' ORDER BY at DESC,id DESC",
+                      (photo_id,)) if _exists(db) else ()
+    record = next(filter(None, (_decided(*row) for row in rows)), None)
+    return view(record, photo, user, manager, decided=True) if record else None
 
 
 @router.get("/photo/{photo_id}", response_model=PhotoLabelCheck, summary="사진 한 장의 이름표 확인 상태",
@@ -496,7 +599,10 @@ def label_request_detail(project_id: str, request_id: str, request: Request) -> 
         row = db.execute("SELECT body FROM label_requests WHERE id=?", (request_id,)).fetchone() if _exists(db) else None
         if row is None:
             raise not_found("이름표 확인 요청")
-        record = json.loads(row[0])
+        record = _decided(request_id, row[0])
+        if record is None or not isinstance(record.get("originalRecord"), dict):
+            raise ApiV2Error(409, "label_request_damaged", "이 요청의 기록을 읽을 수 없습니다. 담당자에게 문의하십시오.",
+                             details={"requestId": request_id})
         photo = db.execute("SELECT body FROM photos WHERE id=?", (record["photoId"],)).fetchone()
     shown = view(record, json.loads(photo[0]) if photo else None, identity(request), is_manager(saved, request),
                  decided=record["state"] != "open")
@@ -529,10 +635,10 @@ def withdraw_label_request(project_id: str, request_id: str, request: Request, b
 
 # ---------------------------------------------------------------- the second person's decision
 
-def queue_items(state, photo_id, photo, actor):
-    """Open requests on this photo, for everyone except the person who asked."""
-    for identifier, record in pending(state, photo_id, photo):
-        if review_claims.may_confirm(record["requestedBy"], actor):
+def queue_items(requests, photo, actor):
+    """Open requests on this photo (its entry in ``by_photo``), for everyone except the person who asked."""
+    for identifier, record in requests:
+        if not outdated(record, photo) and review_claims.may_confirm(record["requestedBy"], actor):
             yield dict(id=f"correction/{identifier}", kind="correction", flaggedBy=record["requestedBy"],
                        reason=record["reason"], at=record["requestedAt"], revision=photo.get("revision", 0),
                        correction={key: record.get(key) for key in ("original", "proposal", "missed", "evaluatedLabel")})
@@ -592,6 +698,13 @@ def decide(request, project, state, item, action, note, user):
         routes._assign(project, state)
         if project["task"] == "classification":
             store.write_split_manifest(project, state)
+    # Two people have now said what this photo shows. A request on it that nobody can read holds it no longer; the copy
+    # made with that request stays in the table.
+    replaced = [lost for lost, owner in damaged(state).items() if pid in (owner, photo_of(stored(project, lost)))]
+    for lost in replaced:
+        del state["labelRequests"][lost]
+    if replaced:
+        record["replaced"] = replaced
     close(record, "confirmed", user, note)
     # The agreement is kept with the picture content: it survives a rename, a deletion and a new photo number.
     missed_evidence.agree(state, "settled" if is_good(project, state, photo) else "truth", pid, photo, identifier,
@@ -626,7 +739,16 @@ def changes_between(project, job, trained, cohort_state, live, photos):
     """Compare the labels of the evaluated photos with those of the previous result of the same model.
 
     ``photos`` are the live records of the evaluated photos. A recorded miss is counted as a defect whatever its label
-    says, but a change of that label is still a change and is listed here."""
+    says, but a change of that label is still a change and is listed here. None (shown as not recorded): the earlier
+    result cannot be read, which does not stop the new one."""
+    try:
+        return _changes_between(project, job, trained, cohort_state, live, photos)
+    except (ApiV2Error, OSError, *missed_evidence.ODD):
+        missed_evidence.name_it(project, "the previous evaluation of a model")
+        return None
+
+
+def _changes_between(project, job, trained, cohort_state, live, photos):
     records = job.get("evaluations") or []
     previous = records[-1] if records else None
     earlier = trained["photos"]

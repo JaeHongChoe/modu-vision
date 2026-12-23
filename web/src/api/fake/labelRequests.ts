@@ -103,6 +103,7 @@ export function fakeLabelRequests(
       const shown = state === 'open' ? open : state === 'decided' ? decided : [...open, ...decided];
       return {
         items: shown.slice(offset, offset + limit).map((r) => ({ ...r })),
+        unreadable: [],
         total: shown.length,
         totals: {
           open: open.length,

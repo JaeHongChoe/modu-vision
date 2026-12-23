@@ -25,7 +25,9 @@ export function LabelRequestList({ projectId }: { projectId: string }) {
   });
   if (q.error) return <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />;
   if (!q.data) return <LoadingBlock />;
-  const { items, total, totals } = q.data;
+  const { items, unreadable, total, totals } = q.data;
+  const read = items.length + unreadable.length;
+  const names = unreadable.flatMap((row) => row.photoName ?? []);
   return (
     <Card pad className="stack">
       <h2>{M.title}</h2>
@@ -42,6 +44,14 @@ export function LabelRequestList({ projectId }: { projectId: string }) {
               totals.withdrawn + totals.outdated,
             )}
           </p>
+          {unreadable.length > 0 && (
+            <p role="status">
+              {M.unreadable(unreadable.length)}
+              {names.length > 0 && (
+                <bdi className="small muted note-line mono">{names.join(', ')}</bdi>
+              )}
+            </p>
+          )}
           <div className="table-scroll">
             <table className="data-table label-requests">
               <thead>
@@ -93,9 +103,9 @@ export function LabelRequestList({ projectId }: { projectId: string }) {
               </tbody>
             </table>
           </div>
-          {items.length < total && (
+          {read < total && (
             <div className="bin-more">
-              <span className="small muted">{M.shown(items.length, total)}</span>
+              <span className="small muted">{M.shown(read, total)}</span>
               <Button
                 size="sm"
                 onClick={() => setLimit(limit + (limit < REQUEST_PAGE ? 100 : REQUEST_PAGE))}

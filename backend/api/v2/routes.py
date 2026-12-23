@@ -1074,9 +1074,9 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                 if record and label and project["task"] in ("classification", "anomaly") and not (
                         missed_evidence.shows_defect(project, state, record, dict(label=label))):
                     # The same picture was recorded as a missed defect. Another copy cannot arrive as a good photo.
-                    label = missed_evidence.renamed(state, record.truth)["label"]
-                    label = labels_seen.setdefault(label_key(label), label)
-                    folder = store.photos_dir(project) / store.class_folder(label)
+                    label = missed_evidence.recorded_label(project, state, record)
+                    label = labels_seen.setdefault(label_key(label), label) if label else None
+                    folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
                     recorded_defects += 1
                 if folder not in folder_names:
                     if folder.is_symlink() or folder.parent.is_symlink():
@@ -3737,7 +3737,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   coverage=share, partial=share < 0.9 or bool(failed),
                   rankingAllowed=share >= 0.9 and not failed and not no_defects, metrics=scores,
                   recordedMisses=dict(total=len(kept), unreadable=sum(row["unreadable"] for row in kept),
-                                      photos=[row for row in kept if row["reason"] or row["unreadable"]]))
+                                      photos=[row for row in kept if row["reason"] or row["unreadable"]],
+                                      unreadModels=len(evidence.unread)))
     trained = model_manifests.read(project, job["manifestDigest"])["state"]
     with store.edit_job(project,model_id) as entry:
         if entry.get("deletedAt"):

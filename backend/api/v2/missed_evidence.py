@@ -11,11 +11,17 @@ it. Marks two people corrected together (``truth``) replace the recorded region.
 
 ``scan`` appends from every catalogue commit that writes a model's results. ``load`` reads the record. ``overlay``
 gives the photos as evaluations, training and exports must see them.
+
+One result, or one row of the record, that cannot be interpreted holds its own name and stops nothing else: no save, no
+list, no evaluation and no start (``name_it``). It counts on the strict side: a miss whose marks cannot be read stays a
+miss, an agreement whose two people cannot be read ends nothing, and a model with a result nobody can read is named with
+every new evaluation.
 """
 import base64
 import hashlib
 import io
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -36,6 +42,8 @@ DETECTION_FILES = ("detection_evaluation.json", "detection_evaluation_override.j
 # A recorded region is still marked when a present box overlaps it this much, or this share of a mask region is
 # still painted. Smaller corrections of the outline stay ordinary work.
 MIN_OVERLAP = .5
+ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)  # as decision_records.ODD: a record of another form
+_named = set()
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS missed_truths(digest TEXT PRIMARY KEY, body TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS missed_defects(
@@ -48,6 +56,15 @@ SCHEMA = (
     # Which results were already read, so an unchanged model costs one comparison. Not evidence.
     """CREATE TABLE IF NOT EXISTS missed_scans(job TEXT PRIMARY KEY, stamp TEXT NOT NULL, live INTEGER NOT NULL)""",
 )
+
+
+def name_it(project, what):
+    """A record that cannot be interpreted is in the log once, with its project where the caller knows it."""
+    where = Path(project["project_dir"]).name if project else "-"
+    if (where, what) not in _named and len(_named) < 1000:
+        _named.add((where, what))
+        logging.getLogger(__name__).warning("Project %s: %s cannot be interpreted. It is held and everything else goes on",
+                                            where, what, exc_info=True)
 
 
 def _ready(db):
@@ -101,10 +118,26 @@ def _region(row):
     return {k: float(row[k]) for k in keys} if all(isinstance(row.get(k), (int, float)) for k in keys) else None
 
 
-def _found(project, model_id, job, meta):
-    """Every photo a stored result counted as defective and the model would have passed."""
+def _found(project, model_id, job, meta, odd):
+    """Every photo a stored result counted as defective and the model would have passed. A row, or a whole result, that
+    cannot be interpreted is named in ``odd``; the others are read."""
     from . import verdict
     from .anomaly import verdict as distance_verdict
+
+    def each(what, rows, read):
+        try:
+            rows = list(rows() or ())
+        except ODD:
+            odd.append(what)
+            return
+        for row in rows:
+            try:
+                fact = read(row)
+            except ODD:
+                odd.append(what)
+                continue
+            if fact:
+                yield fact
 
     task = project["task"]
     trained = job.get("manifestDigest")
@@ -122,60 +155,81 @@ def _found(project, model_id, job, meta):
             try:
                 results.append(("training", json.loads(path.read_text(encoding="utf-8"))))
             except (OSError, ValueError):
-                continue  # The result screen refuses the same file. The other results still count.
+                odd.append(path.name)  # The result screen refuses the same file. The other results still count.
     cutoff = meta.get("review_threshold")
     for source, result in results:
         if not isinstance(result, dict):
+            if result is not None:
+                odd.append(source)
             continue
         if task == "detection":
             source = f"cutoff:{result.get('confidenceThreshold')}"
         facts = dict(common, source=source, cutoff=result.get("confidenceThreshold", result.get("threshold")))
-        for row in result.get("mistakes") or []:
+
+        def mistake(row):
             pid = row.get("photoId") or (row.get("photo") or {}).get("id")
             if task == "classification":
                 prediction, truth = row.get("prediction"), row.get("truth")
                 if prediction and truth:
                     names = verdict.project_normal_classes([prediction, truth], roles)
                     if prediction in names and truth not in names:
-                        yield dict(facts, photo=pid, label=truth, live=live, good=sorted({*good, prediction}))
+                        return dict(facts, photo=pid, label=truth, live=live, good=sorted({*good, prediction}))
             elif task == "detection" and row.get("missed"):
                 regions = [_region(box) for box in row["missed"]]
-                yield dict(facts, photo=pid, regions=regions if all(regions) else None)
-        if task == "classification" and state is not None:
+                return dict(facts, photo=pid, regions=regions if all(regions) else None)
+
+        def flagged():
             # A photo already counted by this record stays a defect even if its label became the good one.
-            flagged = {pid for pid, photo in state["photos"].items() if photo.get(FLAG)}
-            for row in result.get("predictionRows") or [] if flagged else ():
-                if row.get("photoId") in flagged and row.get("prediction") in verdict.project_normal_classes(
-                        [row["prediction"]], roles):
-                    yield dict(facts, photo=row["photoId"])
-        for row in result.get("photos") or []:
+            known = {pid for pid, photo in state["photos"].items() if photo.get(FLAG)}
+            return [row for row in result.get("predictionRows") or () if row.get("photoId") in known] if known else ()
+
+        def passed(row):
+            if row.get("prediction") in verdict.project_normal_classes([row["prediction"]], roles):
+                return dict(facts, photo=row["photoId"])
+
+        def judged(row):
             defective = row.get("label") == "defect" if task == "anomaly" else row.get("defective") is True
             if not defective:
-                continue
+                return None
             if "OK" in (row.get("verdictAtThreshold"), row.get("verdict")):
-                yield dict(facts, photo=row.get("photoId"))
-            elif cutoff is not None and task in ("anomaly", "segmentation") and result.get("policyVersion") != 3:
+                return dict(facts, photo=row.get("photoId"))
+            if cutoff is not None and task in ("anomaly", "segmentation") and result.get("policyVersion") != 3:
                 # The cut-off chosen since then is applied to the stored scores.
                 score = row.get("score")
                 at_cutoff = distance_verdict(score, cutoff) if task == "anomaly" else (
                     verdict.detection_verdict([dict(confidence=score)] if score else [], cutoff)
                     if isinstance(score, (int, float)) else None)
                 if at_cutoff == "OK":
-                    yield dict(facts, photo=row.get("photoId"), source=f"cutoff:{cutoff}", cutoff=cutoff)
-    for key, saved in (job.get("comparisonScores") or {}).items():
-        for model in (saved or {}).get("models") or []:
-            for row in model.get("photos") or []:
-                if row.get("missed") is True:
-                    criterion = saved.get("classificationCriterion", saved.get("reviewThresholdOverride"))
-                    yield dict(common, photo=row.get("photoId"), cutoff=criterion,
-                               source=f"comparison:{key}:{hashlib.sha256(_encoded(criterion).encode()).hexdigest()[:12]}")
-    for index, item in enumerate(job.get("evaluations") or []):
-        metrics = item.get("metrics") or {}
-        manifest = item.get("manifestDigest") or trained
-        for row in metrics.get("photos") or []:
+                    return dict(facts, photo=row.get("photoId"), source=f"cutoff:{cutoff}", cutoff=cutoff)
+
+        yield from each(source, lambda: result.get("mistakes"), mistake)
+        if task == "classification" and state is not None:
+            yield from each(source, flagged, passed)
+        yield from each(source, lambda: result.get("photos"), judged)
+
+    def compared():
+        return [(key, saved, row) for key, saved in (job.get("comparisonScores") or {}).items()
+                for model in (saved or {}).get("models") or [] for row in model.get("photos") or []]
+
+    def comparison(item):
+        key, saved, row = item
+        if row.get("missed") is True:
+            criterion = saved.get("classificationCriterion", saved.get("reviewThresholdOverride"))
+            return dict(common, photo=row.get("photoId"), cutoff=criterion,
+                        source=f"comparison:{key}:{hashlib.sha256(_encoded(criterion).encode()).hexdigest()[:12]}")
+
+    yield from each("comparisonScores", compared, comparison)
+    evaluations = job.get("evaluations") or []
+    if not isinstance(evaluations, list):
+        odd.append("evaluations")
+        evaluations = []
+    for index, item in enumerate(evaluations):
+        def evaluated(row):
             if row.get("missed") is True:
-                yield dict(common, photo=row.get("photoId"), source=f"evaluation:{item.get('id') or index}",
-                           manifest=manifest, cutoff=None)
+                return dict(common, photo=row.get("photoId"), source=f"evaluation:{item.get('id') or index}",
+                            manifest=item.get("manifestDigest") or trained, cutoff=None)
+
+        yield from each(f"evaluation {index + 1}", lambda: (item.get("metrics") or {}).get("photos"), evaluated)
 
 
 def _stored_photo(db, meta, pid):
@@ -189,30 +243,42 @@ def _stored_photo(db, meta, pid):
     return dict(sha256=digest, label=None) if digest else None
 
 
-def _rows(db, project, meta, model_id, job, known=()):
-    """New record rows of one model. ``live`` rows depend on today's roles and are never stored."""
+def _rows(db, project, meta, model_id, job, known, odd):
+    """New record rows of one model. ``live`` rows depend on today's roles and are never stored. What cannot be
+    interpreted is named in ``odd``."""
     seen = set(known)
-    for fact in _found(project, model_id, job, meta):
+    for fact in _found(project, model_id, job, meta, odd):
         pid, source = fact["photo"], fact["source"]
         if not isinstance(pid, str) or (pid, source) in seen:
             continue
         seen.add((pid, source))
-        state = frozen_state(project, fact["manifest"])
-        photo = (state or {}).get("photos", {}).get(pid) or _stored_photo(db, meta, pid)
-        if photo is None:
+        try:
+            row = _row(db, project, meta, model_id, fact)
+        except ODD:
+            odd.append(source)
             continue
-        truth = {k: v for k, v in photo.items() if k not in DROPPED}
-        if fact["label"] and truth.get("label") != fact["label"] and state is None:
-            truth["label"] = fact["label"]
-        if project["task"] == "anomaly":
-            truth["label"] = truth.get("label") or "defect"
-        truth.setdefault("file", pid)
-        yield dict(kind="missed", sha256=truth.get("sha256"), pixels=truth.get("pixelSha256"), photo=pid, model=model_id,
-                   source=source, truth=truth, at=time.time(), live=fact["live"],
-                   body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
-                             good=fact["good"],
-                             # When a person last said what this picture shows. A later agreement outweighs it.
-                             truthAt=max(photo.get("reviewedAt") or 0, photo.get("added_at") or 0)))
+        if row:
+            yield row
+
+
+def _row(db, project, meta, model_id, fact):
+    pid, source = fact["photo"], fact["source"]
+    state = frozen_state(project, fact["manifest"])
+    photo = (state or {}).get("photos", {}).get(pid) or _stored_photo(db, meta, pid)
+    if photo is None:
+        return None
+    truth = {k: v for k, v in photo.items() if k not in DROPPED}
+    if fact["label"] and truth.get("label") != fact["label"] and state is None:
+        truth["label"] = fact["label"]
+    if project["task"] == "anomaly":
+        truth["label"] = truth.get("label") or "defect"
+    truth.setdefault("file", pid)
+    return dict(kind="missed", sha256=truth.get("sha256"), pixels=truth.get("pixelSha256"), photo=pid, model=model_id,
+                source=source, truth=truth, at=time.time(), live=fact["live"],
+                body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
+                          good=fact["good"],
+                          # When a person last said what this picture shows. A later agreement outweighs it.
+                          truthAt=max(photo.get("reviewedAt") or 0, photo.get("added_at") or 0)))
 
 
 def _append(db, row):
@@ -231,7 +297,7 @@ def _keep_original(project, truth):
     if truth.get("sha256") and truth.get("file"):
         try:
             model_manifests.preserve(project, truth)
-        except (ApiV2Error, OSError, KeyError):
+        except (ApiV2Error, OSError, *ODD):
             pass  # Reported as unreadable by the next evaluation, and still counted.
 
 
@@ -251,8 +317,12 @@ def scan(db, project, meta, jobs, raw=None):
     meta = {"photos": {}, **meta}  # The commit of a single job reads the settings without the photos.
     ready = None
     for model_id, job in jobs.items():
-        outside = _outside(project, model_id, meta)
-        if not _measured(project, job, outside):
+        try:
+            outside = _outside(project, model_id, meta)
+            if not _measured(project, job, outside):
+                continue
+        except (OSError, *ODD):
+            name_it(project, f"the results of model {model_id}")  # Not marked as read: every reading tries it again.
             continue
         if ready is None:
             ready = _ready(db)
@@ -265,14 +335,16 @@ def scan(db, project, meta, jobs, raw=None):
             _create(db)
             ready = True
         known = db.execute("SELECT photo,source FROM missed_defects WHERE model=? AND kind='missed'", (model_id,)).fetchall()
-        live = False
-        for row in _rows(db, project, meta, model_id, job, known):
+        # ``live`` results are read again with every reading of the record: today's roles decide them, or a part of them
+        # cannot be interpreted and the reader has to be told so.
+        live, odd = False, []
+        for row in _rows(db, project, meta, model_id, job, known, odd):
             if row["live"]:
                 live = True
             else:
                 _append(db, row)
                 _keep_original(project, row["truth"])
-        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(live)))
+        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(live or bool(odd))))
 
 
 def refresh(project):
@@ -284,8 +356,23 @@ def refresh(project):
         if _ready(db):
             _create(db)  # Each table and each trigger that refuses changes is put back by itself if it is missing.
         meta, _ = photo_pages.metadata(db)
-        raw = {jid: body for jid, body in db.execute("SELECT id,body FROM jobs")}
-        scan(db, project, meta, {jid: json.loads(body) for jid, body in raw.items()}, raw)
+        raw, jobs = dict(db.execute("SELECT id,body FROM jobs")), {}
+        for jid, body in raw.items():
+            try:
+                jobs[jid] = json.loads(body)
+            except ODD:
+                name_it(project, f"the record of job {jid}")
+        scan(db, project, meta, jobs, raw)
+
+
+def refresh_at_start(project):
+    """The step of a start. What it raises stops neither the other steps of this project nor another project: the next
+    reading of the record reads the results (``load``)."""
+    try:
+        refresh(project)
+    except Exception:
+        logging.getLogger(__name__).exception("The record of missed defects of project %s was not brought up to date at the "
+                                              "start", Path(project["project_dir"]).name)
 
 
 def agree(state, kind, photo_id, photo, request_id, asked, confirmed):
@@ -333,10 +420,28 @@ class Record:
         return [*([(agreed["truth"], None)] if agreed else []), *((r["truth"], r["body"]["regions"]) for r in rows)]
 
     @property
+    def placed(self):
+        """Every place that still has to be marked can be read."""
+        return all(truth is not None or regions for truth, regions in self._marks())
+
+    @property
+    def _open(self):
+        agreed = self.agreed if self.agreed and (not self.settled or self.agreed["at"] > self.settled["at"]) else None
+        return [*([agreed] if agreed else []), *self.active]
+
+    @property
     def truth(self):
-        """What the picture shows according to the record: the marks two people agreed on, or the latest miss."""
-        agreed = [self.agreed] if self.agreed and (not self.settled or self.agreed["at"] > self.settled["at"]) else []
-        return max([*agreed, *self.active], key=lambda row: (row["body"].get("truthAt", row["at"]), row["at"]))["truth"]
+        """What the picture shows according to the record: the marks two people agreed on, or the latest miss. Of a
+        record whose marks cannot be read only the picture is known (``legible``)."""
+        rows = [row for row in self._open if row["truth"] is not None]
+        if not rows:
+            return dict(file=self.last["photo"], name=self.last["photo"], sha256=self.last["sha256"], label=None)
+        return max(rows, key=lambda row: (row["body"].get("truthAt", row["at"]), row["at"]))["truth"]
+
+    @property
+    def legible(self):
+        """False: a defect, and nobody can read where or of which kind."""
+        return any(row["truth"] is not None for row in self._open)
 
     @property
     def last(self):
@@ -344,16 +449,22 @@ class Record:
 
     @property
     def good(self):
-        return {name.casefold() for row in self.active for name in row["body"]["good"]}
+        return {name.casefold() for row in self.active for name in row["body"]["good"] or ()}
+
+    @property
+    def roles_known(self):
+        """The class that was good when the model passed the photo can be read for every miss."""
+        return all(row["body"]["good"] is not None for row in self.active)
 
     @property
     def evaluated_label(self):
-        return self.last["truth"].get("label")
+        return (self.last["truth"] or {}).get("label")
 
 
 class Evidence:
     def __init__(self):
         self.records, self.names = {}, {}
+        self.unread = set()  # Models with a stored result that cannot be interpreted: their misses may be more.
 
     def add(self, row):
         keys = [key for key in (row["sha256"], row["pixels"] and "pixels:" + row["pixels"], "photo:" + row["photo"]) if key]
@@ -375,6 +486,29 @@ class Evidence:
         return [record for record in self.records.values() if record.active]
 
 
+def checked_marks(truth):
+    """A stored label with its marks, of a form that evaluations can use; anything else raises one of ``ODD``."""
+    if not all(isinstance(box["cls"], str) and _region(box) for box in truth.get("boxes") or []):
+        raise ValueError("boxes")
+    if not isinstance(truth.get("label"), (str, type(None))) or not isinstance(truth.get("defectPixels") or {}, dict):
+        raise ValueError("label")
+    return truth
+
+
+def _facts_of(kind, body):
+    """What is stored beside a miss, or who agreed."""
+    from .verdicts import two_people
+    facts = json.loads(body)
+    if kind != "missed":
+        if not two_people(facts["requestedBy"], facts["confirmedBy"]):
+            raise ValueError("people")
+        return facts
+    regions = facts["regions"]
+    if regions is not None and not (isinstance(regions, list) and all(_region(region) for region in regions)):
+        raise ValueError("regions")
+    return dict(facts, truthAt=float(facts["truthAt"]), good=[name for name in facts["good"] if name.casefold()])
+
+
 def load(project, state, db=None):
     """The record, after adding results that no commit has read yet (a detector's own file, an upgraded project)."""
     from . import photo_pages
@@ -389,8 +523,13 @@ def load(project, state, db=None):
     scans = {job: (stamp, live) for job, stamp, live in db.execute("SELECT * FROM missed_scans")} if ready else {}
     rows = []
     for model_id, job in state["jobs"].items():
-        outside = _outside(project, model_id, state)
-        if not _measured(project, job, outside):
+        try:
+            outside = _outside(project, model_id, state)
+            if not _measured(project, job, outside):
+                continue
+        except (OSError, *ODD):
+            evidence.unread.add(model_id)
+            name_it(project, f"the results of model {model_id}")
             continue
         stamp, live = scans.get(model_id, (None, 0))
         if live or stamp is None or stamp.partition("|")[2] != outside:
@@ -400,15 +539,33 @@ def load(project, state, db=None):
                 live = ready and (db.execute("SELECT live FROM missed_scans WHERE job=?", (model_id,)).fetchone() or [0])[0]
             if live or previewing.get():
                 known = db.execute("SELECT photo,source FROM missed_defects WHERE model=?", (model_id,)) if ready else ()
-                rows.extend(_rows(db, project, state, model_id, job, known))
+                odd = []
+                rows.extend(_rows(db, project, state, model_id, job, known, odd))
+                if odd:
+                    evidence.unread.add(model_id)
+                    name_it(project, f"model {model_id}: {', '.join(dict.fromkeys(odd))}")
     if ready:
         truths = {}
         for kind, sha, pixels, photo, model, source, truth, at, body in db.execute(
                 "SELECT kind,sha256,pixels,photo,model,source,truth,at,body FROM missed_defects ORDER BY seq"):
             if truth not in truths:
-                truths[truth] = json.loads(db.execute("SELECT body FROM missed_truths WHERE digest=?", (truth,)).fetchone()[0])
-            evidence.add(dict(kind=kind, sha256=sha, pixels=pixels, photo=photo, model=model, source=source,
-                              truth=truths[truth], at=at, body=json.loads(body)))
+                try:
+                    stored = db.execute("SELECT body FROM missed_truths WHERE digest=?", (truth,)).fetchone()
+                    truths[truth] = checked_marks(json.loads(stored[0]))
+                except ODD:
+                    truths[truth] = None
+                    name_it(project, f"the marks of the missed defect on photo {photo}")
+            row = dict(kind=kind, sha256=sha, pixels=pixels, photo=photo, model=model, source=source, truth=truths[truth], at=at)
+            try:
+                row["body"] = _facts_of(kind, body)
+            except ODD:
+                name_it(project, f"the {'missed defect' if kind == 'missed' else 'agreement of two people'} on photo {photo}")
+                if kind != "missed":
+                    continue  # Who agreed cannot be read: the miss stays.
+                row["body"] = dict(cutoff=None, manifestDigest=None, regions=None, good=None, truthAt=at)
+            if kind == "truth" and row["truth"] is None:
+                continue
+            evidence.add(row)
     for row in rows:
         evidence.add(row)
     return evidence
@@ -472,12 +629,19 @@ def shows_defect(project, state, record, photo):
     if task == "classification":
         from . import verdict
         label = photo["label"]
+        if not record.roles_known:
+            # Which class was good at that time cannot be read: only the recorded defect itself is certainly one.
+            recorded = renamed(state, record.truth).get("label")
+            return bool(recorded) and label.casefold() == recorded.casefold()
         return label.casefold() not in record.good and label not in verdict.project_normal_classes([label], state)
+    if not record.placed:
+        return False  # Whether the marks are still in the recorded place cannot be told: two people have to look.
     if task == "segmentation":
-        return bool(photo.get("defectPixels")) and all(_masks_cover(truth, photo) for truth, _ in record._marks())
+        return bool(photo.get("defectPixels")) and all(
+            truth is not None and _masks_cover(truth, photo) for truth, _ in record._marks())
     boxes = photo.get("boxes") or []
     return bool(boxes) and all(any(_overlap(region, box) >= MIN_OVERLAP for box in boxes)
-                               for truth, regions in record._marks() for region in regions or truth.get("boxes") or [])
+                               for truth, regions in record._marks() for region in regions or (truth or {}).get("boxes") or [])
 
 
 # ---------------------------------------------------------------- the photos as evaluations must see them
@@ -517,20 +681,26 @@ def restore_marks(state, record, photo):
     truth = renamed(state, record.truth)
     for key in TRUTH:
         photo.pop(key, None)
-    photo.update({key: truth[key] for key in TRUTH if key in truth}, reviewed=True)
+    photo.update({key: truth[key] for key in TRUTH if key in truth}, reviewed=record.legible)
     photo.setdefault("label", None)
+    photo.setdefault("boxes", [])
     names = state.setdefault("labels", [])
     names.extend(cls for cls in dict.fromkeys([*(box["cls"] for box in photo.get("boxes") or []),
                                                *(photo.get("maskClasses") or [])]) if cls not in names)
 
 
+def recorded_label(project, state, record):
+    """The label a new copy of a recorded picture arrives with: None (not labelled yet) if nobody can read which."""
+    return renamed(state, record.truth).get("label") or ("defect" if project["task"] == "anomaly" else None)
+
+
 def names_in_use(project, state):
     """Classes that an open record or an open request still needs: deleting one would leave its truth without a name."""
-    from .label_requests import open_requests, saved_original
+    from .label_requests import original_of, request_ids
     if project.get("task") not in SUPPORTED:
         return set()
     photos = [record.truth for record in load(project, state).unsettled()]
-    photos.extend(saved_original(project, identifier) for identifier in open_requests(state))
+    photos.extend(filter(None, (original_of(project, identifier) for identifier in request_ids(state))))
     names = set()
     for photo in photos:
         photo = renamed(state, photo)
@@ -560,7 +730,10 @@ def counted(project, state, record, photo_id, photo, *, carried=False):
         row = {k: v for k, v in (photo or truth).items() if k not in (*TRUTH, *DROPPED)}
         row.update({key: truth[key] for key in TRUTH if key in truth})
         if project["task"] in ("detection", "segmentation"):
-            row["reviewed"] = True
+            row["reviewed"] = record.legible  # Without readable marks it is no photo to learn from (``trainable``).
+            row.setdefault("boxes", [])
+        elif project["task"] == "anomaly":
+            row["label"] = row.get("label") or "defect"
         if row.get("label") and (photo is None or row["label"] != photo.get("label")):
             # The frozen copy is stored by label folder and file name: never on top of another photo.
             stem, suffix = os.path.splitext(row["file"])
@@ -577,11 +750,13 @@ def counted(project, state, record, photo_id, photo, *, carried=False):
     if not readable and photo is not None:
         _keep_original(project, photo)
         readable = bool(digest) and object_path(project, digest).is_file()
+    readable = readable and (own or record.legible)
     row[FLAG] = dict(count=len(record.active), reason=None if own else _reason(project, photo),
                      # What the photo says today, so that the next evaluation can tell what changed since.
                      **({"present": {key: photo[key] for key in TRUTH if key in photo}}
                         if not own and photo is not None and confirmed(project, photo) else {}),
-                     **({"carried": True} if carried else {}), **({} if readable else {"unreadable": True}))
+                     **({"carried": True} if carried else {}), **({} if readable else {"unreadable": True}),
+                     **({} if own or record.legible else {"unknown": True}))
     return row
 
 
@@ -617,12 +792,11 @@ def overlay(project, state, db=None):
 
 def trainable(project, state):
     """The photos a new model may learn from. A recorded miss whose class has the good role today would be learned as
-    good: it is held out instead, like one that left the project (``left_out``)."""
+    good: it is held out instead, like one that left the project (``left_out``). So is one whose marks nobody can read."""
     from . import verdict
-    if project.get("task") != "classification":
-        return state
+    sorting = project.get("task") == "classification"
     photos = {pid: photo for pid, photo in state["photos"].items()
-              if not (photo.get(FLAG) and photo.get("label")
+              if not (flag(photo, "unknown") or sorting and photo.get(FLAG) and photo.get("label")
                       and photo["label"] in verdict.project_normal_classes([photo["label"]], state))}
     return dict(state, photos=photos) if len(photos) < len(state["photos"]) else state
 

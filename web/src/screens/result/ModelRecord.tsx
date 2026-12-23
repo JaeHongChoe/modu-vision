@@ -297,6 +297,9 @@ export function RecordedMissLines({ misses }: { misses?: Reevaluation['recordedM
       {misses.unreadable > 0 && (
         <span className="small note-line">{RM.unreadable(misses.unreadable)}</span>
       )}
+      {Boolean(misses.unreadModels) && (
+        <span className="small note-line">{RM.unreadModels(misses.unreadModels!)}</span>
+      )}
     </>
   );
 }

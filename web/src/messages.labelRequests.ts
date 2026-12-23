@@ -89,6 +89,8 @@ export const list = {
   people: '요청 · 확인',
   state: '상태',
   gone: '삭제하거나 제외한 사진',
+  unreadable: (n: number) =>
+    `요청 ${num(n)}건의 기록을 읽을 수 없어 이 요청은 더 진행되지 않습니다. 확인이 필요하면 해당 사진에서 다시 요청하십시오.`,
   more: '더 보기',
   shown: (n: number, total: number) => `${num(total)}건 중 ${num(n)}건`,
 } as const;
@@ -118,7 +120,9 @@ export const recorded = {
     unlabelled: (n: number) => `이름표가 없는 사진 ${num(n)}장`,
     moved: (n: number) => `불량 표시를 옮긴 사진 ${num(n)}장`,
   },
-  unreadable: (n: number) => `원본이 없어 놓친 불량으로 계산: ${num(n)}장`,
+  unreadable: (n: number) => `원본이나 기록을 읽을 수 없어 놓친 불량으로 계산: ${num(n)}장`,
+  unreadModels: (n: number) =>
+    `모델 ${num(n)}개의 평가 결과 일부를 읽을 수 없어, 놓친 불량이 더 있을 수 있습니다.`,
   notCompared: '평가에서 놓친 불량의 기록과 대조하지 않은 결과',
   leftOutUnknown:
     '이 모델을 학습할 때는 평가에서 놓친 불량을 따로 기록하지 않아, 위 결과에서 빠진 수를 알 수 없습니다.',

@@ -9,7 +9,8 @@ from .errors import ApiV2Error
 
 def requested(state):
     """A photo another person is asked to check must not disappear as a spare copy."""
-    return {record["photoId"] for record in state.get("labelRequests", {}).values()}
+    from .label_requests import photo_of, request_ids  # Also of a request that cannot be interpreted otherwise.
+    return {photo_of(state["labelRequests"][identifier]) for identifier in request_ids(state)} - {None}
 
 
 def _organized(db, ids):

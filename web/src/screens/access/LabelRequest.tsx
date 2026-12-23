@@ -81,14 +81,17 @@ export async function readRequests(
 ): Promise<LabelRequestPage> {
   const first = await api.list(projectId, 'all', Math.min(limit, REQUEST_PAGE));
   const items = new Map(first.items.map((item) => [item.id, item]));
-  let read = first.items.length;
+  const unreadable = [...first.unreadable];
+  let read = first.items.length + first.unreadable.length;
   while (read < Math.min(limit, first.total)) {
     const next = await api.list(projectId, 'all', Math.min(limit - read, REQUEST_PAGE), read);
-    if (!next.items.length) break;
-    read += next.items.length;
+    const rows = next.items.length + next.unreadable.length;
+    if (!rows) break;
+    read += rows;
+    unreadable.push(...next.unreadable.filter((row) => !unreadable.some((u) => u.id === row.id)));
     for (const item of next.items) if (!items.has(item.id)) items.set(item.id, item);
   }
-  return { ...first, items: [...items.values()] };
+  return { ...first, items: [...items.values()], unreadable };
 }
 
 /** 사진별 마지막 요청. 기다리는 요청이 앞에 오므로 먼저 나온 것이 그 사진의 현재 상태다. */
@@ -103,7 +106,9 @@ export function useLabelRequests(projectId: string) {
   for (const item of query.data?.items ?? [])
     if (!latest.has(item.photoId)) latest.set(item.photoId, item);
   // 목록을 다 읽지 못했으면 목록에 없는 사진을 요청이 없는 사진으로 보지 않는다
-  const complete = Boolean(query.data && query.data.items.length >= query.data.total);
+  const complete = Boolean(
+    query.data && query.data.items.length + query.data.unreadable.length >= query.data.total,
+  );
   return { supported: Boolean(api), latest, query, complete };
 }
 

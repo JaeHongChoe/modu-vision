@@ -20,6 +20,7 @@ from backend.tests.test_label_quality import photo_bytes
 from backend.tests.test_label_requests import (  # noqa: F401
     act, as_user, ask, marked, missed, one, record_miss, save, team,
 )
+from backend.tests.test_team_server import login
 
 SCORE = training_options._score  # the fixture ``evaluate`` replaces it
 
@@ -386,3 +387,152 @@ def test_an_older_editor_request_for_a_web_project_is_answered_with_a_refusal(se
     pid = client.post("/api/v2/projects", json={"name": "이전 편집기 요청", "task": "classification"}).json()["id"]
     reply = client.post("/api/dataset/split", json={}, headers={"X-Vision-Project": project_of(app, pid)["id"]})
     assert reply.status_code == 409 and "웹 화면" in json.dumps(reply.json(), ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- one record that cannot be interpreted
+
+ODD_ROWS = [7, dict(photoId="x", truth=["NG"], prediction="OK"), dict(photo="x", truth="NG", prediction="OK")]
+
+
+def ng(project, *besides):
+    return next(p for p, row in store.read_state(project)["photos"].items() if row["label"] == "NG" and p not in besides)
+
+
+def rewrite(project, statement, *values):
+    """Damage as a disk leaves it: the triggers that refuse a change are not asked."""
+    with closing(sqlite3.connect(store.v2_dir(project) / "catalog.sqlite")) as db, db:
+        for name, in db.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name LIKE 'missed_%'").fetchall():
+            db.execute(f"DROP TRIGGER {name}")
+        assert db.execute(statement, values).rowcount == 1
+
+
+def test_a_result_row_that_cannot_be_read_stops_no_save_and_hides_no_other_miss(missed, evaluate, caplog):  # noqa: F811
+    _, client, _, base, project, photo = missed
+    freeze(project)
+    other, last = ng(project, photo["id"]), ng(project, photo["id"], ng(project, photo["id"]))
+    with store.edit_job(project, "model") as entry:  # the commit itself reads the result
+        rows = entry["frozenResults"]["mistakes"]
+        rows[:] = [*ODD_ROWS, *rows, dict(photoId=other, truth="NG", prediction="OK")]
+        entry["comparisonScores"] = dict(a=["no comparison"], b=dict(models=[dict(photos=[dict(photoId=last, missed=True)])]))
+    assert all(record_of(project, pid) for pid in (photo["id"], other))
+    evidence = missed_evidence.load(project, store.read_state(project))
+    assert evidence.unread == {"model"}
+    client.patch(base, json={"name": "다른 이름"}, headers={"If-Match": client.get(base).headers["etag"]}).raise_for_status()
+    assert relabel(client, base, one(client, base, other), "OK").json()["code"] == "label_confirmation_required"
+    with store.edit_job(project, "model") as entry:
+        entry["comparisonScores"].pop("a")
+    assert record_of(project, last), "the readable comparison was not read again"
+    report, _ = evaluate(project)
+    assert report["recordedMisses"]["total"] == 3 and report["recordedMisses"]["unreadModels"] == 1
+    # It is said once, with the model, however often the record is read.
+    told = [r.getMessage() for r in caplog.records if "cannot be interpreted" in r.getMessage() and "model model" in r.getMessage()]
+    assert told and len(told) == len(set(told))
+
+
+@pytest.mark.parametrize("statement", [
+    "UPDATE missed_truths SET body='{'", "UPDATE missed_truths SET body='[]'", "DELETE FROM missed_truths",
+    "UPDATE missed_truths SET body='{\"label\": 7}'",
+])
+def test_a_miss_whose_marks_cannot_be_read_stays_a_miss_and_is_not_learned(missed, evaluate, monkeypatch, statement):  # noqa: F811
+    _, client, project_id, base, project, photo = missed
+    freeze(project)
+    stored = store.read_state(project)["photos"][photo["id"]]
+    image = store.photo_path(project, stored).read_bytes()
+    rewrite(project, statement)
+    assert relabel(client, base, photo, "OK").json()["code"] == "label_confirmation_required"
+    # Its own label still says defective: it is counted by that, and learned from.
+    counted = missed_evidence.overlay(project, store.read_state(project))["photos"][photo["id"]]
+    assert counted["label"] == "NG" and not missed_evidence.flag(counted, "unreadable")
+    client.delete(base + "/photos/" + photo["id"]).raise_for_status()
+    report, state = evaluate(project)
+    assert report["excluded"] == 0 and report["recordedMisses"]["unreadable"] == 1
+    monkeypatch.setattr(training_options, "_score", SCORE)
+    (Path(project["models_dir"]) / "model").mkdir(parents=True, exist_ok=True)
+    only = dict(state, jobs=store.read_state(project)["jobs"], photos={photo["id"]: state["photos"][photo["id"]]})
+    scored, = training_options._score(None, project, ["model"], "test", only)["models"]
+    assert (scored["total"], scored["missed"]) == (1, 1)
+    kept = missed_evidence.left_out(project, store.read_state(project))
+    assert missed_evidence.flag(kept[photo["id"]], "carried") and missed_evidence.flag(kept[photo["id"]], "unreadable")
+    # Another copy does not arrive as a good photo: nobody can say which defect it is, so it waits for a label.
+    reply = client.post(base + "/imports", files={"files": ("copy.png", image)}, data={"label": "OK"})
+    reply.raise_for_status()
+    assert wait(client, project_id, reply.json()["id"])["import"]["recordedDefects"] == 1
+    added, = [row for row in store.read_state(project)["photos"].values() if row["name"] == "copy.png"]
+    assert added["label"] is None
+    assert missed_evidence.names_in_use(project, store.read_state(project)) == set()  # the class check reads the record too
+    assert client.get(base + "/label-exports/coco").status_code == 200
+
+
+def test_marks_that_cannot_be_read_hold_a_detection_photo_out_of_the_training(team, evaluate):  # noqa: F811
+    app, client = team
+    _, base, project, pid = marked(app, client, "detection")
+    freeze(project)
+    rewrite(project, "UPDATE missed_truths SET body='{'")
+    rewrite(project, "UPDATE missed_defects SET body='{'")
+    record = record_of(project, pid)
+    assert record and not record.legible
+    state = missed_evidence.overlay(project, store.read_state(project))
+    row = state["photos"][pid]
+    assert row["reviewed"] is False and row["boxes"] == [] and missed_evidence.flag(row, "unknown")
+    assert pid not in missed_evidence.trainable(project, state)["photos"]
+    assert set(missed_evidence.left_out(project, missed_evidence.trainable(project, state))) == {pid}
+    report, _ = evaluate(project)
+    assert report["recordedMisses"]["unreadable"] == 1 and report["excluded"] == 0
+
+
+def test_an_agreement_that_cannot_be_read_ends_no_record(missed):
+    app, client, _, base, project, photo = missed
+    confirm(app, client, base, request_change(client, base, photo))
+    assert record_of(project, photo["id"]) is None
+    rewrite(project, "UPDATE missed_defects SET body='{}' WHERE kind='settled'")
+    assert record_of(project, photo["id"]).last["model"] == "model"
+
+
+def test_the_good_class_of_the_time_that_cannot_be_read_hides_no_miss(missed):
+    _, client, _, base, project, photo = missed
+    client.post(base + "/labels", json={"name": "third"}).raise_for_status()
+    rewrite(project, "UPDATE missed_defects SET body='[]'")
+    state = store.read_state(project)
+    record = record_of(project, photo["id"])
+    shows = lambda label: missed_evidence.shows_defect(project, state, record, dict(state["photos"][photo["id"]], label=label))
+    assert shows("NG") and not shows("third") and not shows("OK")
+
+
+def test_a_start_goes_on_when_the_results_of_one_project_cannot_be_read(team, monkeypatch, caplog):
+    """A real start with two projects. The step of this record raises in one of them, whatever the reason."""
+    from backend.api.v2 import designation
+    app, client = team
+    as_user(client, "admin")
+    bases, projects = [], []
+    for name in ("Odd", "Other"):
+        pid, base, project = goodbad(app.state.core, client, name)
+        imported(client, pid, per_label=2)
+        photo = ng(project)
+        with store.transaction(project) as state:
+            state["jobs"]["model"]["frozenResults"] = dict(mistakes=[dict(photoId=photo, truth="NG", prediction="OK")])
+        with closing(sqlite3.connect(store.v2_dir(project) / "catalog.sqlite")) as db, db:
+            db.execute("DELETE FROM missed_scans")  # as a project from before this record
+        bases.append(base)
+        projects.append(project)
+    real, reconciled, policy = missed_evidence.scan, [], designation.reconcile_pass_policy
+
+    def scan(db, project, *args):
+        if project["project_dir"] == projects[0]["project_dir"] and not reconciled_once:
+            raise RuntimeError("something nobody thought of")
+        return real(db, project, *args)
+
+    reconciled_once = []
+    monkeypatch.setattr(missed_evidence, "scan", scan)
+    monkeypatch.setattr(designation, "reconcile_pass_policy", lambda p: (reconciled.append(p["project_dir"]), policy(p))[1])
+    with client:
+        client.headers.update(login(client, "admin"))
+        assert {p["project_dir"] for p in projects} <= set(reconciled), "a step of the pass policy was left out"
+        told = [r.getMessage() for r in caplog.records if "missed defects of project" in r.getMessage()]
+        assert len(told) == 1 and Path(projects[0]["project_dir"]).name in told[0]
+        reconciled_once.append(True)
+        for base, project in zip(bases, projects):
+            for path in ("", "/photos", "/review", "/label-requests", "/operations-status", "/models"):
+                assert client.get(base + path).status_code == 200, path
+            photo = ng(project)
+            assert record_of(project, photo), "the next reading reads the results"
+            assert relabel(client, base, one(client, base, photo), "OK").json()["code"] == "label_confirmation_required"

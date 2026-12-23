@@ -570,3 +570,107 @@ def test_assistant_never_decides_a_request():
         assert decides_label_request(dict(item="correction/abc", action=action))
     assert not decides_label_request(dict(item="correction/abc", action="claim"))
     assert not decides_label_request(dict(item="second/photo/abc/1", action="agree"))
+
+
+# ---------------------------------------------------------------- one request that cannot be interpreted
+
+def damage(project, identifier, change, *, copy=None):
+    """Change the open record in the catalogue, and with ``copy`` the text of the complete copy in its table."""
+    from contextlib import closing
+    import sqlite3
+    with closing(sqlite3.connect(store.v2_dir(project) / "catalog.sqlite")) as db, db:
+        meta = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
+        if identifier in meta["labelRequests"]:
+            meta["labelRequests"][identifier] = change(meta["labelRequests"][identifier])
+        db.execute("UPDATE meta SET body=?", (json.dumps(meta),))
+        if copy is not None:
+            db.execute("UPDATE label_requests SET body=? WHERE id=?", (copy, identifier))
+
+
+@pytest.mark.parametrize("change", [
+    lambda r: 7, lambda r: {}, lambda r: dict(r, proposal=None), lambda r: dict(r, original=dict(r["original"], classes=3)),
+    lambda r: {k: v for k, v in r.items() if k != "requestedBy"}, lambda r: dict(r, revision=None),
+])
+def test_a_request_that_cannot_be_read_is_named_and_stops_nothing_else(missed, change):
+    _, client, pid, base, project, photo = missed
+    other = next(p for p in photos(client, pid)["items"] if p["label"] == "NG" and p["id"] != photo["id"])
+    lost, = ask(client, base, photo, dict(kind="label", label="OK")).json()["items"]
+    good, = ask(client, base, other, dict(kind="label", label="OK")).json()["items"]
+    damage(project, lost["id"], change)
+    page = client.get(base + "/label-requests").raise_for_status().json()
+    assert [row["id"] for row in page["items"]] == [good["id"]] and [row["id"] for row in page["unreadable"]] == [lost["id"]]
+    assert page["total"] == 2 and page["totals"]["open"] == 1
+    assert client.get(base + "/label-requests", params=dict(limit=1, offset=1)).json()["items"][0]["id"] == good["id"]
+    assert [i["id"] for i in client.get(base + "/label-requests", params={"state": "decided"}).json()["unreadable"]] == []
+    # A save, the photo board, an export and the photo itself answer.
+    client.post(base + "/labels", json={"name": "third"}).raise_for_status()
+    for path in ("/photos", "/label-exports/coco", f"/label-requests/photo/{photo['id']}", "/review"):
+        assert client.get(base + path).status_code == 200, path
+    as_user(client, "member")
+    assert [i["id"] for i in corrections(client, base)] == ["correction/" + good["id"]]
+    refused = act(client, base, "correction/" + lost["id"], "claim")
+    assert refused.status_code == 404
+    act(client, base, "correction/" + good["id"], "claim").raise_for_status()
+    act(client, base, "correction/" + good["id"], "agree").raise_for_status()
+    assert one(client, base, photo["id"])["label"] == "NG" and one(client, base, other["id"])["label"] == "OK"
+    # The photo can be asked about again, and that decision ends the request nobody can read.
+    again, = ask(client, base, one(client, base, photo["id"]), dict(kind="label", label="OK")).json()["items"]
+    as_user(client, "admin")
+    for action in ("claim", "agree"):
+        act(client, base, "correction/" + again["id"], action).raise_for_status()
+    assert not store.read_state(project)["labelRequests"]
+    assert client.get(base + "/label-requests").json()["unreadable"] == []
+
+
+def test_a_decided_request_that_cannot_be_read_is_named_in_its_place(missed):
+    _, client, _, base, project, photo = missed
+    made = []
+    for _ in range(3):
+        request, = ask(client, base, photo, dict(kind="label", label="OK")).json()["items"]
+        client.post(f"{base}/label-requests/{request['id']}/withdraw", json={}).raise_for_status()
+        made.append(request["id"])
+    damage(project, made[1], None, copy="{")
+    read = [client.get(base + "/label-requests", params=dict(limit=1, offset=n)).raise_for_status().json() for n in range(3)]
+    assert [[row["id"] for row in page["items"]] for page in read] == [[made[2]], [], [made[0]]]
+    assert [[row["id"] for row in page["unreadable"]] for page in read] == [[], [made[1]], []]
+    assert read[1]["unreadable"][0]["photoName"] and read[0]["total"] == 3
+    detail = client.get(f"{base}/label-requests/{made[1]}")
+    assert detail.status_code == 409 and detail.json()["code"] == "label_request_damaged"
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation"])
+@pytest.mark.parametrize("copy", [None, "{"])
+def test_marks_saved_for_a_request_that_cannot_be_read_never_count_as_confirmed(team, task, copy):
+    app, client = team
+    _, base, project, photo_id = marked(app, client, task)
+    with store.transaction(project) as state:  # the photo of an ordinary request: no model missed it
+        state["jobs"]["model"].pop("frozenResults")
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(store.v2_dir(project) / "catalog.sqlite")) as db, db:
+        for name in ("missed_defects", "missed_truths", "missed_scans"):
+            db.execute(f"DROP TABLE {name}")
+    before = model_manifests.truth(store.read_state(project)["photos"][photo_id])
+    request, = ask(client, base, one(client, base, photo_id), dict(kind="revise")).json()["items"]
+    save(client, base, task, photo_id, one(client, base, photo_id)["revision"], False).raise_for_status()
+    damage(project, request["id"], lambda r: dict(photoId=r["photoId"]), copy=copy)
+    state = store.read_state(project)
+    seen = label_requests.original_photos(project, state)[photo_id]
+    if copy is None:  # the copy made with the request still says what was marked
+        assert model_manifests.truth(seen) == before and seen["reviewed"]
+    else:
+        assert seen["reviewed"] is False and not seen["boxes"] and not seen.get("defectPixels")
+    assert client.get(base + "/label-exports/coco").status_code == 200
+
+
+def test_a_previous_evaluation_that_cannot_be_read_stops_no_new_one(missed, monkeypatch):
+    _, _, _, _, project, photo = missed
+    with store.transaction(project) as state:
+        for row in state["photos"].values():
+            row["split"] = "test"
+        state["jobs"]["model"]["manifestDigest"] = model_manifests.freeze(project, state, {})
+        state["jobs"]["model"]["evaluations"] = [dict(id="old", metrics=None)]
+    monkeypatch.setattr(routes, "_model", lambda req, project, mid, **kw: store.job_entry(project, mid))
+    monkeypatch.setattr(training_options, "_score", lambda *args: dict(models=[None]))
+    report = routes._reevaluate(SimpleNamespace(headers={}, state=SimpleNamespace()), project, "model")
+    assert report["labelChanges"] is None and report["recordedMisses"]["total"] == 1

@@ -939,9 +939,11 @@ class RecordedMissPhoto(BaseModel):
 class RecordedMisses(BaseModel):
     """Photos counted as defects because an evaluation recorded that a model would have passed them."""
     total: int
-    # The picture is gone: counted as a miss, not left out.
+    # The picture is gone, or nobody can read what was recorded of it: counted as a miss, not left out.
     unreadable: int
     photos: list[RecordedMissPhoto]
+    # Models with a stored result that cannot be interpreted: their misses may be more. Absent on older records.
+    unreadModels: int | None = None
 
 
 class ManifestEvaluation(BaseModel):

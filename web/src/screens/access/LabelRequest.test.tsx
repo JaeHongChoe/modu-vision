@@ -185,7 +185,16 @@ describe('놓친 불량 기록', () => {
     );
     expect(html).toContain('평가에서 놓친 불량으로 기록되어 불량으로 채점: 3장');
     expect(html).toContain('지금 이름표는 양품 1장 · 제외하거나 삭제한 사진 2장');
-    expect(html).toContain('원본이 없어 놓친 불량으로 계산: 1장');
+    expect(html).toContain('원본이나 기록을 읽을 수 없어 놓친 불량으로 계산: 1장');
+  });
+
+  it('결과를 읽지 못한 모델이 있으면 놓친 불량이 더 있을 수 있음을 말한다', () => {
+    const html = render(
+      <RecordedMissLines misses={{ total: 0, unreadable: 0, photos: [], unreadModels: 2 }} />,
+    );
+    expect(html).toContain(
+      '모델 2개의 평가 결과 일부를 읽을 수 없어, 놓친 불량이 더 있을 수 있습니다.',
+    );
   });
 
   it('대조하지 않은 이전 결과는 0장과 구분하고, 달라진 사진이 없으면 줄을 두지 않는다', () => {
@@ -206,7 +215,7 @@ describe('확인 요청 목록 읽기', () => {
         asked.push([limit, offset]);
         // 두 번째 쪽을 읽기 전에 새 요청이 앞에 들어와 한 건씩 밀렸다
         const rows = offset ? all.slice(offset - 1, offset - 1 + limit) : all.slice(0, limit);
-        return { items: rows, total: 501, totals: {} };
+        return { items: rows, unreadable: [], total: 501, totals: {} };
       },
     } as unknown as Parameters<typeof readRequests>[0];
     const read = await readRequests(api, 'p', Infinity);
@@ -216,5 +225,24 @@ describe('확인 요청 목록 읽기', () => {
     ]);
     expect(new Set(read.items.map((r) => r.id)).size).toBe(read.items.length);
     expect(read.items.length).toBe(501);
+  });
+
+  it('읽을 수 없는 요청도 읽은 줄로 세어 나머지를 빠뜨리지 않는다', async () => {
+    const all = page(502);
+    const api = {
+      list: async (_: string, __: string, limit: number, offset = 0) => {
+        const rows = all.slice(offset, offset + limit);
+        const lost = rows.filter((r) => r.id === '3' || r.id === '501');
+        return {
+          items: rows.filter((r) => !lost.includes(r)),
+          unreadable: lost.map((r) => ({ id: r.id, photoId: r.photoId, photoName: r.photoName })),
+          total: 502,
+          totals: {},
+        };
+      },
+    } as unknown as Parameters<typeof readRequests>[0];
+    const read = await readRequests(api, 'p', Infinity);
+    expect(read.items.length).toBe(500);
+    expect(read.unreadable.map((r) => r.id)).toEqual(['3', '501']);
   });
 });

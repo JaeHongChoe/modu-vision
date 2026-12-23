@@ -244,7 +244,8 @@ export function TodayQueue({
       </section>
     );
   }
-  const review = rows.filter((r) => isInspection(r.item));
+  const review = rows.filter((r) => isInspection(r.item) && !r.item.confirmsReject);
+  const rejects = rows.filter((r) => r.item.confirmsReject);
   const labels = rows.filter((r) => !isInspection(r.item));
   return (
     <>
@@ -259,13 +260,24 @@ export function TodayQueue({
           {...(held !== undefined ? { held } : {})}
         />
       )}
+      {rejects.length > 0 && (
+        <QueueBlock
+          id="home-rejects"
+          title={M.titleRejects}
+          queue={queue}
+          rows={rejects}
+          primary={primary && review.length === 0}
+          inspection
+          note={M.rejectsNote}
+        />
+      )}
       {labels.length > 0 && (
         <QueueBlock
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
           rows={labels}
-          primary={primary && review.length === 0}
+          primary={primary && review.length === 0 && rejects.length === 0}
           inspection={false}
         />
       )}
@@ -315,6 +327,7 @@ function QueueBlock({
   rows,
   primary,
   inspection,
+  note = M.scope,
   held,
 }: {
   queue: QueueRows;
@@ -324,6 +337,8 @@ function QueueBlock({
   /** 이 목록의 첫 줄이 오늘 화면의 권하는 일이다 */
   primary: boolean;
   inspection: boolean;
+  /** 제목 아래의 설명 (검사 사진의 목록에만) */
+  note?: string;
   held?: ReadonlyMap<string, boolean> | null;
 }) {
   const person = usePersonName();
@@ -366,7 +381,7 @@ function QueueBlock({
       <div className="home-head">
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
-        {inspection && shared && <p className="small muted">{M.scope}</p>}
+        {inspection && shared && <p className="small muted">{note}</p>}
       </div>
       {kinds.length > 1 && (
         <div className="seg-fit">
