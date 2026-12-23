@@ -191,6 +191,10 @@ Changed after the three merges and by the ruling "one label, one value":
 | `web/src/domain/inspection.test.ts` | the re-check number of a manager is without the waiting passes | the whole number, the waiting part apart | section 17 |
 | `web/e2e-team/waiting-pass.spec.ts` | `verdict` of an agreed photo is `OK`; a stored different opinion reads as a confirmed reject with an undo | the person's `decision` is `OK`, because `verdict` is the model's own word and that varies; neither the sentence nor the button is there | section 17 |
 | `web/e2e-team/second-check.spec.ts` | the inspector reads the number of second checks in `지금 할 일` and on the result screen | the inspector reads the re-check number and no word of the second check there; the failure of the list and its retry are checked with the manager | section 17 |
+| the same file, a reject that waits for its second person | an item among the re-checks of `오늘` | the list `불합격 두 번째 확인` of its own | section 19, point 5 |
+| `web/e2e-http/apply.spec.ts`, the header of the result file | `검사 구분` follows the verdict | `당시 판정` stands before it | section 9 |
+| `web/e2e-http/apply.spec.ts` and `review-state.spec.ts`, the button of a region | `영역 1 확인` | `영역 1 불량 확인` | the button says what it stores |
+| `test_notice_follow_2026_12_23.py`, the numbers of the follow-up message | `ended` and `standing` are the notices sent | they are the records that changed; `notices` is the number told | section 11 |
 
 Only the setup changed in `test_inspection_carry.py::test_held_model_carries_identical_decision_without_new_evidence`: it waits for the copies to rest before its last read. The product shows nobody two numbers that disagree: the record and the numbers of the field evidence are saved in one transaction (`decision_records.save` with `field_evidence.refresh`), and `return_to_review` is one transaction too. The test read twice, once before and once after the return.
 
@@ -293,6 +297,8 @@ The warning before the setting is changed says its numbers in both directions (`
 | off | `passFolder` | the files that move back to the pass folder |
 | both | `notices` | the notices that go out |
 
+After the change the follow-up message says the same numbers as the dialog before it: `ended` and `standing` are all records that changed, `notices` is how many of them a receiver had been told and is corrected now. For a change of another setting than the second check nobody counted the records before, so `notices` is null and the text speaks of the records a receiver had been told a pass of (`합격으로 통보한 기록`). The number of a change is kept with its name, `setting-<time>-<percent before>`, so a restart counts it the same (`test_one_change_has_one_number`, `test_a_change_of_another_setting_counts_what_was_told_and_says_so`). A project without a receiver still gets no such message.
+
 The numbers are counted with the evidence as the setting would leave it. `copies` and `lineAnswers` are always 0: no pass is carried. Tests: `test_notice_follow_2026_12_23.py`, `test_copy_folders_follow_2026_12_23.py` (the files leave the pass folder and come back), `messages.second.test.ts`.
 
 **The model's passes that fall with the setting.** With the check on, a catch that one person confirmed is no evidence until its second person agrees; too few of them close the automatic pass, and what the model passed under it is a re-check. `expected()` had asked only the passes that wait for their own second person. It asks now with the evidence as the setting would leave it (`field_reviews.supposed`, counted in a transaction that is taken back) about the passes of the model as well and about passes of the same picture (`test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches`). Switching the check off goes the other way by the same rule: the catches count again, the gate opens, the pass is one again and its notice is sent; the dialog says that number too. The follow-up compared the passes with the evidence of before when it looked between the two commits of the change; it waits for the count now (`test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it`).
@@ -386,12 +392,12 @@ The number under the plain label `재검` is the number of photos whose current 
 
 | Reader at that step | `오늘` | `지금 할 일` |
 | --- | --- | --- |
-| manager, administrator | 재검 7, 다시 확인 1, 두 사람 확인 9 | 재검 17, of these 8 need a first decision and 9 wait for their second person |
+| manager, administrator | 재검 7, 다시 확인 1, 두 사람 확인 9 passes and 3 rejects | 재검 17, of these 8 need a first decision and 9 wait for their second person |
 | first inspector, who passed the 9 | 재검 7, 다시 확인 1 | 재검 17 |
-| second inspector | 재검 16, 다시 확인 1 | 재검 17 |
+| second inspector | 재검 16, 다시 확인 1, 불합격 두 번째 확인 3 | 재검 17 |
 | viewer | no list of work | 재검 17, of these 8 and 9 |
 
-These rows are derived from the rule and from `test_every_page_says_one_re_check_number_and_the_parts_only_to_who_does_not_decide` and `test_today_holds_what_the_person_can_decide`, which build a shift of 17 photos of the same kinds. The walk itself was not repeated by me.
+These rows are derived from the rule and from `test_every_page_says_one_re_check_number_and_the_parts_only_to_who_does_not_decide` and `test_today_holds_what_the_person_can_decide`, which build a shift of 17 photos of the same kinds. The 3 rejects of that step are 불합격 for everybody and are in no number under the label `재검` (section 19, point 5). I did not repeat the walk itself.
 
 **What changed.**
 
@@ -403,7 +409,7 @@ These rows are derived from the rule and from `test_every_page_says_one_re_check
 | `오늘` | a waiting pass is an item `두 사람 확인` | for an inspector from whom the first opinion is hidden it is an item `재검` like any other, without name, opinion, time or source. Taking it takes the second check itself, so two people cannot take it under two names |
 | the overview | one number, reduced for a manager | the whole number, and under it the two parts for those who get them; the button opens an inspection with first decisions; when all wait, there is no button for a first decision |
 | the lead of an inspection and the start of the one-by-one review | the number of first decisions under the label `재검` | `재검 17장 가운데 첫 판정이 필요한 8장` where the two differ |
-| a second inspector's reject in the one-by-one review | also "불합격으로 확정해 서버에 기록했습니다" and `확정 되돌리기` | only the sentence that it was stored as a different opinion and the photo stays a re-check |
+| the sentence after a press in the one-by-one review, and the name of its undo | what the person pressed, for example "불합격으로 확정해 서버에 기록했습니다" for a second opinion that differs | what the server stored, in both directions (section 19, point 1) |
 
 For `rc-astra-1` and the assistant: `awaitingReviewCount` includes the waiting passes for everybody; `unconfirmedPassCount` is a part of it and is missing for an inspector. Nobody subtracts it or adds it. `tool_help.py` says so; `runtime.py` passes both fields on unchanged.
 
@@ -414,3 +420,54 @@ Three limits. A photo that a manager settled as good and that waits for another 
 ## 18. Exits owned elsewhere
 
 `field_learning.record()` asks no stop for an inspected photo. A model's pass that reads 재검 can therefore become (1) a label candidate `양품` through `send_candidate` and (2) a frozen good truth of the evaluation through `freeze_holdout`. Neither has a row in the exits table yet. Owner: `ft-lineorig-1`. Nothing of it was changed here.
+
+## 19. The five points of the repeated walk
+
+Built in `67e888fac`; the order of the list in point 2 in `382c92515`.
+
+| Point | Now | Test |
+| --- | --- | --- |
+| 1. The sentence after a press and the name of its undo | they say what the server answered: decided, waits for a second person, a different opinion, or still a re-check (`storedAs` in `useDecisions.ts`) | one unit test for each direction; `second-check.spec.ts` |
+| 2. `판정이 갈린 사진` and `/review/disagreements` | every photo and line record with differing opinions, also when the difference came from the ordinary review; a settled one leaves. Sorted by when somebody differed. Deleted inspections and sorting runs are left out | `test_every_photo_on_which_opinions_differ_is_in_the_list` |
+| 3. One change, one number | the dialog before and the message after say the number of records that changed, and the notices sent beside it | section 11 |
+| 4. A claim | ends when the decision it was taken for is stored, also a settlement; an undo does not end one. A claim of a line record is ended by `line_inference.py` as before, and not by a settlement | `test_a_claim_ends_when_the_decision_it_was_taken_for_is_stored` |
+| 5. A photo that is 불합격 for everybody | is in no number under `재검`. For a person who can confirm it, `오늘` has a list of its own, `불합격 두 번째 확인`; a waiting pass is in the one re-check list without a sign that somebody was first | `test_a_reject_to_confirm_is_a_list_of_its_own_and_no_re_check` |
+
+Seen on the walk and not changed here, for the screens: `오늘` does not say that opinions differ and opens the first photo of the group; a disputed photo has no reason of its own; the reason of a pass held by the setting does not name the setting; the button on a disputed photo still says `합격으로 확정`. The walk also named R3: a person cannot take their own pass back in the one-by-one review and has only `다른 의견`. It has no owner yet.
+
+## 20. What the counts, the filters and the list of what to confirm follow today
+
+**Places and columns.** The strict columns are `COUNTS` in the exits table.
+
+| Place | Column |
+| --- | --- |
+| the counts of an inspection | `summary_count` |
+| the verdict tabs and their filter | `pass_filter` |
+| the verdict filter of the record search | `search_filter` |
+| the trends | `day_count` |
+| the list of what to confirm (`/review` of one project) | `to_confirm` |
+| today's inspections (`/decision-summary`, `/operation-day`) | none |
+| `지금 할 일` (`/home`) | none |
+| `오늘` (`/review?summary=true&includeOtherProjects=true`) | none |
+| the list of inspections with its counts | none |
+| the totals the assistant gets (`inspection_status`, `operation_trends`, `operation_day`, `drift_report`) | none; its rows have `assistant_photos` and `assistant_records` |
+| the change watch | none |
+
+The places without a column read the same stored words as the ones with a column. `/home`, `오늘` and today's inspections were measured with the table below. The list of inspections, the assistant's totals and the change watch were not measured for a stop.
+
+**Conditions that can stop a pass a person confirmed.** The sentence that every stored pass without a person's confirmation is held covers the passes of the model alone. It does not cover these. Measured on the development server at `382c92515`, one inspected photo that a person passed for each row; the lists, photo rows and files said 재검 in all of them.
+
+| Entry of `CONDITIONS` | Counts, tabs, filters | List of what to confirm, `오늘`, `지금 할 일` |
+| --- | --- | --- |
+| `second_person` | follow: 재검 everywhere | in the list of the other person and in `오늘` |
+| `rejected_elsewhere`, the reject came after the pass | follow: the reject sends the photo back in the record itself | in all three |
+| `rejected_elsewhere`, the person passed the photo again knowing the reject | do not follow: 합격 | **in none** |
+| `rejected_elsewhere`, the photo kept no identity of its picture | do not follow: 합격 | in none |
+| `unlinked_reject` | do not follow: 합격 | in none; the project names the record that cannot be linked |
+| `inspection_there` | do not follow: 합격, as long as the inspection answers at all. When the file is there and only the photo is missing, the comparison of the start stores 재검 and everything follows | in none |
+| `ledger_agrees`, the ledger says 재검 and the inspection 합격 | in parts: the trends, today's inspections and the search say 재검; the counts of the inspection and its tabs 합격. The next start stores the return and all follow | in the list and in `오늘` as `blocked`; `지금 할 일` says 0 |
+| `not_repeated` (it repeats a person's pass from an earlier inspection) | do not follow until the comparison of the first start stores 재검, then all do | in none until then |
+
+`Stops.unread` is no entry of the list and stops a person's pass as well: while the settings cannot be read the lists say 재검 and every count 합격. No other entry is asked of a person's own pass on a photo: `NOT_ASKED` gives the reason for each. For a line record it is only `unlinked_reject`, and `not_repeated` for one that repeats.
+
+So one SQL condition on "no person confirmed it" is not enough for (d). A person's pass needs three facts beside it: a standing reject of the same picture, a row in `unlinked_words`, and a row in `unread_runs` or a difference between the inspection and the ledger. The last two are tables or rows of the ledger already. The state that matters most to people is the third row: such a photo reads 재검 on every list and nobody has it as work. The rows of the exits table for a person's pass cover `unlinked_reject`, the second and the third case of `rejected_elsewhere` and `not_repeated` with strict marks. A person's pass under `inspection_there` and `ledger_agrees` has no state in the table yet.

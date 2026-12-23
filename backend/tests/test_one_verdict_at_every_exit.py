@@ -922,14 +922,15 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
 
 def _change(api, run, pid, decision=None, *, reason=None):
     """What the buttons of the one-by-one review send: a decision, a settlement (``reason``), or the undo button."""
-    revision, policy = _photos(api, run)["items"][pid - 1]["decisionRevision"], api.get(run).json()["policyRevision"]
+    row, policy = _photos(api, run)["items"][pid - 1], api.get(run).json()["policyRevision"]
+    revision, stands = row["decisionRevision"], row["decision"] in ("OK", "NG") and not row["needsReview"]
     url = f"{run}/photos/{pid}/"
     if reason:
         return api.post(url + "settlement", json=dict(decision=decision, reason=reason, revision=revision, policyRevision=policy))
     if decision is None:
         return api.delete(url + "decision", params=dict(revision=revision, policyRevision=policy))
     return api.post(url + "decision", json=dict(decision=decision, revision=revision, policyRevision=policy, visibleMs=700,
-                                                **(dict(override=True) if revision else {})))
+                                                **(dict(override=True) if stands else {})))
 
 
 def test_a_reject_to_confirm_is_a_list_of_its_own_and_no_re_check(shift):

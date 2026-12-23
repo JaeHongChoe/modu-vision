@@ -764,7 +764,7 @@ def open_differences(project, state, listed):
             found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
                               photoName=record.get("name"), firstReviewer=first and first.person, who=later.person,
                               note="", at=later.at, **(dict(run=run, photoId=pid) if photo else {})))
-    return found
+    return sorted(found, key=lambda one: (one["at"] or "", one["item"]))
 
 
 def second_opinion(row, body, blind):
