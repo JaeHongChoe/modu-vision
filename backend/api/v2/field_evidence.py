@@ -2,10 +2,12 @@
 import hashlib
 import io
 import json
+import logging
 import re
 import secrets
 import time
 from contextvars import ContextVar
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -445,6 +447,46 @@ def fingerprint(data):
     return f"{bits:016x}"
 
 
+@lru_cache(maxsize=1024)
+def _names_a_model(key):
+    try:
+        named = json.loads(key)
+    except ValueError:
+        return False
+    return isinstance(named, list) and bool(named) and isinstance(named[0], str)
+
+
+_odd = set()   # the records whose sample assignment the log named: once each, and not without end
+
+
+def assigned(item):
+    """The sample assignment (``fieldAssignment``) of a record or of a judged photo, empty when there is none. One of
+    another form than any version writes (no object, a key that names no model) says nothing about the photo: it is no
+    evidence, and a pass that carries it is held until a person decides again (``decision_records.legible``)."""
+    found = item.get("fieldAssignment")
+    if found is None:
+        return {}
+    if isinstance(found, dict) and isinstance(found.get("config"), dict | None):
+        key = found.get("key")
+        if key is None or isinstance(key, str) and _names_a_model(key):
+            return found
+    name = item.get("decisionId") or item.get("id")
+    if name not in _odd and len(_odd) < 100:
+        _odd.add(name)
+        logging.getLogger(__name__).warning(
+            "The sample assignment of the record %s cannot be interpreted: it counts as no evidence", name)
+    return {}
+
+
+# The same for a query over ``mes.decisions``: an assignment that is there and says nothing.
+ODD_ASSIGNMENT = """(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
+    json_type(body,'$.fieldAssignment')!='object'
+    or coalesce(json_type(body,'$.fieldAssignment.config'),'null') not in ('object','null')
+    or case coalesce(json_type(body,'$.fieldAssignment.key'),'null') when 'null' then 0 when 'text' then
+        case when json_valid(json_extract(body,'$.fieldAssignment.key'))
+             then json_type(json_extract(body,'$.fieldAssignment.key'),'$[0]') is not 'text' else 1 end else 1 end))"""
+
+
 def assignments(db, key):
     """What the evidence reads of every record of a rule. Whatever ``missed_defect`` asks of a record is here too, so the
     excerpt and the whole record give one answer (a boolean stays one: SQLite would hand it over as a number)."""
@@ -706,7 +748,7 @@ def model_passed(row):
     """Whether the model saw the part of this decision record as good, whatever then became of its pass: held, timed out,
     taken back or given. True or False; None when the record cannot tell (a record of an early version, a withdrawn
     prediction)."""
-    assignment = row.get("fieldAssignment") or {}
+    assignment = assigned(row)
     if assignment.get("withdrawn"):
         return None
     if assignment.get("wouldPass") is True or row.get("wouldPass") is True:
@@ -727,7 +769,8 @@ def defect_stands(row):
     """Whether a person found this record's part defective and that still counts: the reading of ``opinions``, which
     says when a defect opinion ends. A record that stands as a person's reject is one in any case. ``row`` says itself
     who agreed with a decision on an inspected photo (``field_reviews``). A record whose history cannot be interpreted
-    says nothing of the kind: it is named, its pass is held and a person is asked (``decision_records.unmatched``)."""
+    says nothing of the kind: it is named, its pass is held and a person is asked (``decision_records.unmatched``). It says
+    nothing for the model either (``summarize``)."""
     from . import decision_records
     if row.get("humanVerdict") == "NG":
         return True
@@ -747,7 +790,7 @@ def missed_defect(row):
     miss", and whoever counts says how many such records there are. A prediction withdrawn later takes no miss back."""
     if not defect_stands(row):
         return False
-    return True if (row.get("fieldAssignment") or {}).get("wouldPass") is True else model_passed(row)
+    return True if assigned(row).get("wouldPass") is True else model_passed(row)
 
 
 def _charged(row):
@@ -797,7 +840,8 @@ def pending_run_review(db, run_id, state):
         if (item.get("trial") or not _direct(item)
                 or state.get("jobs", {}).get(item.get("modelId"), {}).get("deletedAt")):
             continue
-        a = item["fieldAssignment"]
+        if not (a := assigned(item)):
+            continue
         if confirmed(item):
             if decision_records.needs_second_check(item, state):
                 return True
@@ -847,6 +891,8 @@ def summarize(rows, *, complete_good=False):
     # evidence. That evidence unit was counted (or excluded) with the original.
     # A held-period reject no person confirmed is not an observation: it neither
     # counts nor waits. Misses are seen in full because every pass candidate is held.
+    from . import decision_records
+
     rows = [row for row in rows if row["fieldAssignment"]["stream"] != REJECTED_STREAM or confirmed(row)]
     canonical = unified_bundles(rows)
     rows = [row for row in rows if _counts_as_evidence(row)]
@@ -860,7 +906,7 @@ def summarize(rows, *, complete_good=False):
         bundle["excluded"] |= a["excluded"]
         history = row.get("overrideHistory") or []
         if history:
-            at = row.get("secondCheckedAt") or changed_at(history)
+            at = row.get("secondCheckedAt") or changed_at(history if isinstance(history, list) else ())
             if at:
                 totals["lastChange"] = max(totals["lastChange"] or at, at)
         truth = row.get("humanVerdict") if history else None
@@ -871,6 +917,9 @@ def summarize(rows, *, complete_good=False):
         unknown = bool(history) and missed_defect(row) is None
         if unknown:
             totals["missUnknown"] = totals.get("missUnknown", 0) + 1
+            bundle["unknown"] = True
+        # What stands in a history that nobody can read could have been a reject too: neither a catch nor a good part.
+        if history and not decision_records.legible(row):
             bundle["unknown"] = True
         if miss and truth != "NG":
             truth = None    # people disagree: the part is a miss and still waits for its settlement
@@ -935,7 +984,8 @@ def summarize(rows, *, complete_good=False):
         if "unsampled" in streams:
             b = streams["unsampled"]
             totals["unsampledConfirmations"] += b["good"] or b["defect"]
-            totals["unsampledGood"] += b["good"] and not b["defect"] and not bundle.get("drift")
+            totals["unsampledGood"] += (b["good"] and not b["defect"] and not bundle.get("drift")
+                                        and not bundle.get("unknown"))
             totals["unsampledDefects"] += b["defect"]
         eligible = [b for stream,b in streams.items() if stream != "unsampled"]
         pending |= any(b["pending"] for b in eligible)
@@ -949,7 +999,7 @@ def summarize(rows, *, complete_good=False):
                 totals["auditCaught"] += b["defect"] and not b["missed"] and not bundle.get("unknown")
                 totals["auditEligibleCaught"] += (b["defect"] and not b["missed"] and not pending
                                                   and not bundle.get("unknown"))
-                totals["auditGood"] += b["good"] and not b["defect"]
+                totals["auditGood"] += b["good"] and not b["defect"] and not bundle.get("unknown")
         if bundle.get("drift"):
             continue
         defective = any(b["defect"] for b in eligible)
@@ -963,6 +1013,7 @@ def summarize(rows, *, complete_good=False):
         totals["confirmedGood"] += (
             (not complete_good or not (pending or bundle["unseen"]))
             and any(b["good"] for b in (eligible if complete_good else streams.values())) and not missed_part
+            and not bundle.get("unknown")
             and not any(b["defect"] for b in streams.values())
         )
     totals["auditUpper95"] = upper95(totals["auditMissed"], totals["auditEligibleCaught"] + totals["auditMissed"])
@@ -1236,7 +1287,7 @@ def prior_field_inputs(project, photos):
     reused = []
     with decision_records.connection(directory) as db:
         for key, in db.execute("""select distinct json_extract(body,'$.fieldAssignment.key') as key
-                                  from mes.decisions where key is not null order by key"""):
+                                  from mes.decisions where json_type(body,'$.fieldAssignment.key')='text' order by key"""):
             rows = list(assignments(db, key))
             units = unified_bundles(rows)
             by_unit = {}

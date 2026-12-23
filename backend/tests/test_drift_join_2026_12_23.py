@@ -273,8 +273,12 @@ def test_a_look_that_keeps_raising_is_no_moment_behind_a_link_either(floor, mode
     assert not look_and_round() and floor.files(part.run) == [(part.pid, REVIEW)]
 
 
-def test_a_silent_watch_does_not_keep_a_file_that_a_person_rejected_elsewhere(floor, model_copy, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("earlier", (0, 1))
+def test_a_silent_watch_does_not_keep_a_file_that_a_person_rejected_elsewhere(floor, model_copy, monkeypatch, earlier):  # noqa: F811
+    """``earlier``: a file of a version that kept no list. It returns by no comparison, and leaves by every one."""
     part, project = model_copy, floor.project
+    with ledger.connection(store.v2_dir(project)) as db:
+        assert db.execute("update mes.copy_files set earlier=?", (earlier,)).rowcount == 1
     run, summary = floor.inspected("again.png")
     _age(project, drift_gate.STALL + 5)
     with monkeypatch.context() as patch:    # the loop alone finds it, as for a reject that queued no move

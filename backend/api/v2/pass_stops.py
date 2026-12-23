@@ -177,6 +177,8 @@ class Stops:
             return None
         if self.unread:
             return UNREADABLE
+        if record.get("fieldAssignment") is not None and not field_evidence.assigned(record):
+            return UNMATCHED
         return self._asked(lambda: self._first(self._given(record)))
 
     def watch_closed(self, state, gate):
@@ -185,9 +187,17 @@ class Stops:
         return any(drift_watch.closed_since_intake(state, record, ledger=self.ledger, gate=gate)
                    for record in self.watched.values())
 
+    def odd(self, record):
+        """Is it this record alone that keeps ``reason`` from answering, and not the project around it?"""
+        try:
+            self._given(record, kept=False)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            return True
+        return False
+
     def rejected(self, record):
         """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
-        return self._asked(lambda: _rejected(self, self._given(record))) == verdicts.CONFLICT
+        return self._asked(lambda: _rejected(self, self._given(record))) in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
     def momentary(self, record, why):
         """Is ``why`` only the drift watch without an answer for a moment, so that what was given of this pass stays
@@ -196,7 +206,7 @@ class Stops:
         return (record.get("verdict") == verdicts.LABEL["OK"] and drift_watch.momentary(self.state, why)
                 and (record.get("source") == "api" or not self.rejected(record)))   # asked of photos (``CONDITIONS``)
 
-    def _given(self, record):
+    def _given(self, record, *, kept=True):
         """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more,
         is shown as re-check before (``decision_records.show_verdict``) and does not get here."""
         from . import decision_records
@@ -208,11 +218,11 @@ class Stops:
         run, _, pid = record["decisionId"].rpartition("-")
         photo, judged, pixels = (record.get("runId") or run, int(pid)), record.get("passBasis"), record.get("pixels")
         intake = record.get("intake")
-        if judged is None and by != PERSON:
+        if kept and judged is None and by != PERSON:
             # Written before a record kept its basis: what its inspection kept when it judged the photo.
             judged, pixels, intake = self._kept(*photo)
         return Pass(
-            PHOTO, by, record.get("modelId"), judged, (record.get("fieldAssignment") or {}).get("config"),
+            PHOTO, by, record.get("modelId"), judged, field_evidence.assigned(record).get("config"),
             waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels,
             intake=intake)
 
@@ -225,7 +235,7 @@ class Stops:
             return UNREADABLE
         return self._asked(lambda: self._first(Pass(
             PHOTO, REPEATED if details.get("sourceRun") else PERSON if item.get("decision") else OWN,
-            recipe.get("modelId"), basis(recipe, item), (item.get("fieldAssignment") or {}).get("config"),
+            recipe.get("modelId"), basis(recipe, item), field_evidence.assigned(item).get("config"),
             waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"), intake=arrival(recipe, item))))
 
     def _first(self, given):
@@ -422,9 +432,9 @@ def _rejected(stops, given):
         pixels = known[0] if known else None
     pixels = pixels or picture(store.v2_dir(stops.project) / "inspections" / given.photo[0] / str(given.photo[1]))
     word = carried.standing(stops.ledger, pixels, None, trial=False, sorting=False, exclude=given.photo,
-                            state=None if given.by == PERSON else stops.state,
+                            state=None if given.by == PERSON else stops.state, catalogue=stops.state,
                             deleted=stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)))
-    return verdicts.CONFLICT if verdicts.against_pass(word) else None
+    return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
 
 
 def _of(*sources, by):
@@ -468,6 +478,7 @@ def _picture(path, changed, size):
 
 _said = set()    # project stores whose unreadable settings are in the log since they were read last
 _not_started = set()   # project stores whose start raised (``unstarted``): nobody compared what a pass of theirs needs
+_beginning = set()     # project stores whose start is under way: nothing becomes a pass outside before all its steps are made
 _unread = {}     # project store -> [since when the loop finds its settings unreadable, how many rounds in a row]
 
 
@@ -477,6 +488,27 @@ def not_started(key):
 
 def started(key):
     _not_started.discard(key)
+
+
+def beginning(key):
+    _beginning.add(key)
+
+
+def begun(key):
+    _beginning.discard(key)
+
+
+def starting(project):
+    """Is a start of the project under way? Its records are compared then, and what is no pass any more leaves the pass
+    folder; but no file enters it and no receiver is told of a pass before the last step of the start was made."""
+    return str(store.v2_dir(project)) in _beginning
+
+
+def forget(root):
+    """The service starts again for the projects of this folder."""
+    for keys in (_not_started, _beginning):
+        for key in [key for key in list(keys) if Path(key).resolve().is_relative_to(root)]:
+            keys.discard(key)
 
 
 def settings_read(project):
@@ -522,14 +554,15 @@ def unread_since(project):
 def settings_kept(project):
     """Are the project's settings there to be read? Any reading of lost settings (a page of the project is enough)
     leaves an empty catalogue behind, which holds nothing and asks for no second person. A project that gave a pass
-    has a model, so a catalogue without any is not its own."""
+    has a model, so a catalogue without any is not its own. Settings that can be read and are no object are none."""
     directory = store.v2_dir(project)
     catalogue = directory / "catalog.sqlite"
     if catalogue.is_file():
         with closing(sqlite3.connect(catalogue.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            kept = db.execute("select json_valid(body),body from meta").fetchone()
-            if kept and not kept[0]:
-                json.loads(kept[1])   # the reader of the product itself decides: SQLite refuses the NaN that it writes and reads
+            kept = db.execute("select case when json_valid(body) then json_type(body) end,body from meta").fetchone()
+            # The reader of the product itself decides what SQLite refuses: the NaN that it writes and reads.
+            if kept and (kept[0] or type(json.loads(kept[1]))) not in ("object", dict):
+                raise ValueError("The settings of a project are an object")
             return kept is not None and db.execute("select 1 from jobs limit 1").fetchone() is not None
     file = store.state_file(project)
     return file.is_file() and bool(json.loads(file.read_text(encoding="utf-8")).get("jobs"))

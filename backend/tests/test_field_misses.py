@@ -114,6 +114,31 @@ def test_a_defect_opinion_counts_until_two_people_settle_the_part(history, verdi
     assert not field.missed_defect(dict(row, fieldAssignment=dict(wouldPass=False)))
 
 
+@pytest.mark.parametrize("verdict", ["OK", "NG"])
+def test_a_history_that_nobody_can_read_speaks_for_no_model(verdict):
+    """An entry that cannot be read could have been a reject: the record is no good part and no catch, and no other photo
+    of the same part makes it one. What the person found still weighs against the model."""
+    def row(ident, history, *, group="7", passed=verdict == "OK"):
+        return inspected(history, decisionId=ident, photoHash=ident, humanVerdict=verdict, fieldAssignment=dict(
+            bundle=ident, group=group, excluded=False, config={}, wouldPass=passed, stream="held", automaticPass=False))
+
+    def speaks(*rows):
+        found = field.summarize(rows)
+        return found["confirmedGood"] + found["caught"]
+
+    whole = row("whole", [person("a", verdict)])
+    assert speaks(whole) == 1
+    for damage in ("x", None, 7, [1]):
+        broken = row("broken", [person("a", verdict)])
+        broken["overrideHistory"].insert(0, damage)
+        assert speaks(broken) == 0 and speaks(whole, broken) == 0
+        assert speaks(row("other", [person("a", verdict)], group="8"), broken) == 1     # one record stops no other
+    assert speaks(dict(whole, overrideHistory="x")) == speaks(dict(whole, overrideHistory=7)) == 0
+    missed = row("missed", [person("a", "NG")], passed=True)
+    missed.update(humanVerdict="NG", overrideHistory=["x", *missed["overrideHistory"]])
+    assert field.summarize([missed])["missed"] == 1
+
+
 @pytest.mark.parametrize("facts,saw", [
     (dict(modelWouldPass=True, modelVerdict="OK"), True),                                # held or timed out: still seen as good
     (dict(modelWouldPass=True, fieldAssignment=dict(wouldPass=False)), True),
@@ -185,6 +210,9 @@ def test_a_second_check_counts_only_with_the_name_of_somebody_else(who, settles)
     assert field.missed_defect(row)                                                       # a time names nobody
     agreed = dict(row, secondOpinions=[agreement(who)])
     assert field.missed_defect(agreed) is not settles
+    # The first person says their good once more after the agreement: it says the same, and the agreement holds.
+    repeated = dict(row["overrideHistory"][-1], revision=3)
+    assert field.missed_defect(dict(agreed, overrideHistory=[*row["overrideHistory"], repeated])) is not settles
     # Agreeing with somebody else's decision, or with one that is not in the history, is no word about this one.
     for other in (agreement(who, first="d"), agreement(who, revision=3)):
         assert field.missed_defect(dict(row, secondOpinions=[other]))

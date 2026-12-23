@@ -39,7 +39,9 @@ def _version(state):
 def _check(item, state):
     from . import decision_records
 
-    if item.get("humanVerdict") not in ("OK", "NG"):
+    from .field_evidence import assigned
+
+    if item.get("humanVerdict") not in ("OK", "NG") or not (key := assigned(item).get("key")):
         return
     outcome = decision_records.current_check(item, state)
     if outcome is None:
@@ -53,7 +55,7 @@ def _check(item, state):
     if outcome == "agreed" and agreed is None:
         # One record: it is no evidence until its second person can be read, and every other record is counted.
         logging.getLogger(__name__).warning("When the second person agreed to %s cannot be read", item.get("decisionId"))
-    return item["fieldAssignment"]["key"], agreed
+    return key, agreed
 
 
 def _keep_agreements(db, item, state):
@@ -157,7 +159,7 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
     if not row:
         return False
     item = json.loads(row[0])
-    if item.get("fieldAssignment") and update(db, item, state):
+    if field_evidence.assigned(item) and update(db, item, state):
         item["fieldReviewPolicy"] = field_evidence.current_controls(
             item["fieldAssignment"]["config"], state, stream=drift_watch.ANY_INPUT)
         field_evidence.refresh(db, item, item, reviewed_at=opinion["at"])

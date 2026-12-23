@@ -137,7 +137,7 @@ def fact(item):
         raise ValueError("unrecognized verdict")
     passed = field_evidence.model_passed(item)
     routed = initial == "재검"
-    assignment = item.get("fieldAssignment") or {}
+    assignment = field_evidence.assigned(item)
     audit = assignment.get("stream") == "audit" and not assignment.get("withdrawn")
     human = item.get("humanVerdict") if item.get("humanVerdict") in ("OK", "NG") else None
     unproven = verdicts.capture_unproven(item)
@@ -439,7 +439,8 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
             """select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id
                where f.model=? and f.held=1 and f.miss=1 and f.trial=0 and f.q>=? and f.q<?
                order by f.at desc limit ?""", (model, lower, upper, MISS_EVIDENCE)):
-        item = json.loads(body)
+        if (item := decision_records.record_recovery.readable(body)) is None:
+            continue
         removed = item["source"] in ("run", "watch") and item["decisionId"].rpartition("-")[0] in deleted
         misses.append(dict(decisionId=item["decisionId"], name=str(item.get("name") or ""), time=item["time"],
                            inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item)))
@@ -492,7 +493,8 @@ def operation_trends(project_id: str, request: Request,
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
                    and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
                 (lower, upper, review_claims.checking(checks))):
-            if decision_records.pass_held(json.loads(body), checks) is None:
+            item = decision_records.record_recovery.readable(body)
+            if item is not None and decision_records.pass_held(item, checks) is None:
                 continue
             fact = _row(fact)
             held_waiting += int(held_as(fact) == "held_ok" and fact["model"] == model)
@@ -572,7 +574,7 @@ def search_decisions(project_id: str, request: Request,
     # The verdict searched for is the one the page shows (``decision_records.show_verdict``): a pass that waits
     # for its second person is found under 재검, never under 합격.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
-               " and pass_held(d.body))")
+               " and pass_held(cast(d.body as blob)))")
     if verdict == "재검":
         filters.append(f"(f.final in ('R','Q') or {waiting})")
     elif verdict == "건너뜀":
@@ -600,7 +602,9 @@ def search_decisions(project_id: str, request: Request,
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
         db.execute("begin")
         state = store.metadata(project)[0] if verdict or defectType is not None else None
-        db.create_function("pass_held", 1, lambda body: int(decision_records.pass_held(json.loads(body), state) is not None))
+        readable = decision_records.record_recovery.readable   # what is no record is no pass, and is on no page
+        db.create_function("pass_held", 1, lambda body: int(
+            (item := readable(body)) is None or decision_records.pass_held(item, state) is not None))
         if not text.isascii():
             store.register_search(db)
         if after:
@@ -609,7 +613,7 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        rows = [json.loads(body) for (body,) in db.execute(
+        rows = [item for (body,) in db.execute(
             "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
-            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))]
+            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
     return decision_records.decision_response(request, project, rows, limit, format)

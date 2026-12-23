@@ -46,7 +46,7 @@
 | `test_crosscheck_drift_round3_2026_12_22.py`: `carried_replay_after_release` | 기대는 그대로다. 이어받은 합격은 이전 버전이 답한 것으로 만들고, 부품 번호 없이 보낸다 | C1 |
 | `test_drift_hold_paths.py`: `the_hold_stops_a_line_pass…` | 해제 뒤 보류 전의 라인 합격은 재검으로 읽히고 당시 합격이 함께 나온다 | V8 |
 | `test_unproven_photo.py`: `the_comparison_of_held_passes…[OK]` | 비교에서 빼던 것을 확인 대기 1건으로 센다. 양품 의견은 판정 칸이 아니라 이력에서 읽는다 | 하나의 판정 |
-| `test_field_misses.py` | 기대는 그대로다. 기록의 모양을 카탈로그의 동의와 같게 했고, 다른 사람의 판정이나 없는 판정에 한 동의는 세지 않는다는 단언을 더했다 | 의견은 `opinions.py`만 |
+| `test_field_misses.py`: `a_second_check_counts_only_with_the_name_of_somebody_else` | 한 경우의 기대가 바뀌었다. 두 번째 사람이 동의한 뒤 첫 사람이 같은 양품을 한 번 더 말하면, 이전에는 동의가 옛 판정에 대한 것이 되어 놓침으로 남았고(놓침), 이제는 동의가 그대로 서서 놓침이 아니다(놓침 아님). 첫 병합은 이 단언을 지우고 표에 적지 않았다. 셋째 병합에서 새 결과를 단언으로 되돌려 넣었다. 다른 사람의 판정이나 없는 판정에 한 동의는 세지 않는다는 단언은 더한 것이다. 기록의 모양은 카탈로그의 동의와 같게 했다 | 의견은 `opinions.py`만 |
 | `test_crosscheck_line_concurrency_2026_12_22.py` | 기대는 그대로다. 보류를 `drift_watch.place`로 만든다 | 없음 (준비 단계) |
 | `test_one_verdict_at_every_exit.py`: `held and released since it arrived`, `the hold cannot be read` | 기대는 그대로다. 보류와 해제를 실제 경로로 한다. 행 세 개를 더했다: 비교 기준 없음, 접수 때의 상태 없음, 사람의 합격과 끝난 보류 | V8 |
 | `test_operations_stage2.py`, `manual.test.ts` | 열 이름 "자동 합격 예외·보류 사유" | S24 |
@@ -209,7 +209,7 @@
 | 999, 1112 기록 하나의 오류 | 함. 위의 `drift.py`, `drift_watch.py` |
 | 1016, 1044 점수와 판정 항목이 없는 비교 기준 | 남김. 글에 "아직 요청이 아니다"라고 적혀 있고 fx-evalinput-1의 차례에 속한다 |
 | 1114 R7-3 | 함. 위의 절 |
-| 1132 다시 평가 | 업그레이드 뒤의 해결책으로 권하는 문장은 없다. 가까운 문장은 `docs/manual/drift-watch.md`의 "평가 사진을 늘려 다시 평가하십시오"(비교할 항목이 하나도 없을 때) 하나이며 바꾸지 않았다. 다시 평가가 저장된 수치를 새로 만들지 않는다면 이 문장도 맞는지 정해야 한다 |
+| 1132 다시 평가 | 업그레이드 뒤의 해결책으로 권하는 문장은 없다. 가까운 문장은 `docs/manual/drift-watch.md`의 "평가 사진을 늘려 다시 평가하십시오"(비교할 항목이 하나도 없을 때) 하나였다. 코드로 확인하니 틀린 문장이라 셋째 병합에서 고쳤다(아래) |
 | 모든 브랜치: `override=True`는 화면이 보낼 때만 | 확인함. 이 브랜치의 새 시험은 보내지 않는다. `test_crosscheck_verdict_second_2026_12_19.py`의 두 곳은 판정이 없고 모델이 판정한 사진이라 화면도 보낸다 |
 
 ## 시험 결과 (둘째 병합)
@@ -234,3 +234,37 @@
 - 첫 병합의 실패 13건은 모두 사라졌다.
 - 병합 뒤 통과할 것으로 적혀 있던 화면 시험(`waiting-pass`, `review-state`, `apply`, `viewer`의 20 MP, `line-review`, `line`의 기간)은 위의 두 레인에 들어 있다. `waiting-pass.spec.ts`는 `web/e2e-http`가 아니라 `web/e2e-team`에 있다. `oriented.spec.ts`는 돌리지 않았다.
 - 서버의 출력 파일은 `/tmp/rc-drift-1/`에 있다: `test_review_security_third_c_fx_verdictout_1_2026_12_23.txt`, `test_review_security_third_fx_verdictout_1_2026_12_22.txt`, `test_drift_join_2026_12_23.txt`, `drift_gate.txt`, `quiet_ledger_2026_12_23.txt`, `test_v2_drift.txt`, `test_unproven_photo.txt`, `test_settled_agreement_2026_12_23.txt`, 고친 시험의 `fix1.txt`~`fix8.txt`. 같은 폴더의 `drift_join_2026_12_23.txt`와 `drift_join_records.txt`는 고치기 전의 실패를 담고 있다.
+
+# 침묵한 감시의 수정과 셋째 병합: 줄기의 마지막 상태 `d07536ddf`
+
+## 수정 (`a6a34b1cc`)
+
+- 감시가 답하지 못하는 동안 이미 준 합격을 그대로 두는 것은, 그 밖에 합격을 끝내는 것이 없을 때뿐이다(`Stops.momentary`). 같은 사진을 사람이 다른 검사에서 불합격으로 판정했으면 파일도 통보도 기다리지 않는다. 파일, 통보, 보내기 직전의 확인(`_published`)이 같은 질문을 쓴다.
+- 감시의 답을 기다리는 기록은 `notice_look`에 남고, 바뀐 설정의 비교는 그 기록을 지나가지 않는다(`notice_follow.WAITS`).
+- 60초(`LASTS`)를 없앴다. 설정을 읽지 못할 때와 같은 규칙이다: 1분 간격의 확인에서 두 번 이어서 답이 없으면 잠깐이 아니다(`drift_watch.silence_round`). 확인이 1분마다이므로 실제 길이는 1분에서 2분이고, 멈춘 감시가 침묵으로 세지기까지 최대 10초(`drift_gate.STALL`)가 앞에 붙는다. 설명서에 적었다.
+- 침묵은 프로젝트 폴더의 실제 경로로 센다. 폴더가 링크여도, 확인할 때마다 오류가 나도 끝난다.
+
+## 충돌, 덩어리마다
+
+| 파일 | 고른 것 |
+|---|---|
+| `calibration.py` | 이 브랜치의 머리말(양품임을 증명하지 못한 사진)에 줄기의 `field_evidence.assigned` |
+| `decision_records._published` | 줄기의 `settings()`와 `unreadable()` 출구 둘을 두고, 그 뒤에 `stops.momentary`를 묻는다. 이 브랜치의 `settings`(설정 값)는 질문이 `Stops`로 옮겨 가서 필요 없다 |
+| `drift.queue_alerts` | 줄기의 `unstarted.logged` 안에서 `Busy`만 조용히 넘긴다 |
+| `drift_watch.py` | 이 브랜치의 창과 번호. 접수 시각과 배정은 `assigned`로 읽는다. 해석할 수 없는 배정을 가진 기록은 판정 없는 사진으로 센다 |
+| `field_reviews.sync` | `assigned(item)`과 `stream=ANY_INPUT` |
+| `inspection.label_now` | 이 브랜치의 마지막 확인에 줄기의 `pass_stops.starting(project)`을 더했다 |
+| `notice_follow.py` | 줄기의 읽을 수 없는 기록과 없어진 기록의 규칙(`left join`, `ODD`, `KNOWN`)에 `WAITS`를 더했다 |
+| `operation_trends.py` | `would_pass`는 `field_evidence.model_passed`로 옮겼으므로 지웠고, 그 함수와 `missed_defect`가 `assigned`를 읽는다 |
+| `pass_stops.py` | `odd`와 `watch_closed`를 모두 두었다. `_given(record, *, kept=True)`에 `intake`가 들어간다. 두 `Pass(...)`가 `assigned`를 읽는다 |
+
+## 충돌하지 않았지만 고친 것
+
+- `field_evidence.summarize`: 이력을 읽을 수 없는 기록(`decision_records.legible`)은 양품 근거도, 잡은 불량도 되지 않는다. 같은 부품의 다른 사진도 그 부품을 근거로 만들지 못한다. 사람이 찾은 불량은 여전히 놓침으로 센다. `defect_stands`의 답은 줄기의 것 그대로다.
+- `notice_follow._queue`: 비교와 저장 사이에 감시가 침묵하면 저장하지 않고 같은 기록을 다시 비교한다.
+- `live_copies._compare`: 줄기의 `earlier` 건너뛰기는 합격인 파일만, 침묵의 건너뛰기는 재검이 된 파일만 보므로 서로 가리지 않는다. 이전 버전의 파일로도 시험한다.
+- `docs/manual/drift-watch.md`: 비교할 항목이 하나도 없을 때 "평가 사진을 늘려 다시 평가"하라는 문장은 틀렸다. `다시 평가`는 학습할 때 나눠 둔 시험 사진만 다시 계산해 따로 저장하고, `비교 기준 만들기`는 처음 평가를 읽는다. 양품 사진을 더해 새로 학습한 모델을 지정하라는 문장으로 바꾸고 시험으로 고정했다(`test_v2_model_manifests.py`).
+
+## 시험 결과 (셋째 병합)
+
+실행이 끝난 뒤 적는다.

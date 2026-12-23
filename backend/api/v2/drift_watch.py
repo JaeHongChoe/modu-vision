@@ -707,14 +707,15 @@ def _as_record(identifier, body):
     """The ledger record in ``body``, or None when the watch cannot read what it needs of it. Such a record is named once
     in the log and counts as a photo without a judgement: a few change nothing, many close the input (``in_range``), and
     every other record is read. Its own pass is held at the exits (``pass_stops``)."""
-    from . import decision_records, record_recovery
+    from . import decision_records, field_evidence, record_recovery
     row = record_recovery.readable(body)
     try:
         if (row is not None and row["decisionId"] == identifier and all(
                 row.get(key) is None or isinstance(row[key], dict)
-                for key in ("fieldAssignment", "inputStats", "policy", "lineKey"))
+                for key in ("inputStats", "policy", "lineKey"))
+                and (row.get("fieldAssignment") is None or field_evidence.assigned(row))
                 and isinstance(row.get("receivedAt", 0.), (int, float, type(None)))
-                and isinstance((row.get("fieldAssignment") or {}).get("receivedAt", 0.), (int, float, type(None)))
+                and isinstance(field_evidence.assigned(row).get("receivedAt", 0.), (int, float, type(None)))
                 and datetime.fromisoformat(row["time"])):
             return row
     except decision_records.ODD:
@@ -735,7 +736,7 @@ def _window(directory, model_id, start, size=WINDOW, stream=None):
     judgement lie among them, and the time of the newest record.
 
     ``start``: ``beginning``, or a time (a project of an earlier version). ``stream``: only this input."""
-    from . import decision_records
+    from . import decision_records, field_evidence
     if not (directory / decision_records.FILE).is_file():
         return [], 0, None
     start = start if isinstance(start, dict) else dict(seq=None, at=start)
@@ -756,7 +757,7 @@ def _window(directory, model_id, start, size=WINDOW, stream=None):
                 skipped += 1
                 continue
             if boundary is not None:
-                received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
+                received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
                 if (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary:
                     continue
             decision_records.restore_sorting(row, directory, modes)

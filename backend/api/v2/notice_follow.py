@@ -33,9 +33,11 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from . import store
+from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
 PASS = ("합격", "OK")
+KNOWN = (*PASS, "재검", "불합격", "REVIEW", "NG", "")   # what a notice can have said of a part
 STEP = 200           # records compared before one delivery while something changed
 ROLL = 50            # ... and otherwise, once in ``ROLL_SECONDS``
 ROLL_SECONDS = 2
@@ -149,7 +151,7 @@ def expected(project, state, identifiers):
     change. With them change the model's passes that rested on what those people said: of the same picture, and, when the
     field evidence becomes another one, every pass of the model (one person's catches are none while they wait, and too few
     of them close the automatic pass)."""
-    from . import decision_records, field_evidence, field_reviews, pass_stops
+    from . import decision_records, field_evidence, field_reviews, pass_stops, record_recovery
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
@@ -178,7 +180,13 @@ def expected(project, state, identifiers):
 
         def passes(settings):
             stops, modes = pass_stops.Stops(project, settings, db), {}
-            return [_passes(directory, json.loads(body), settings, stops, modes) for *_, body in rows]
+            return [one(record_recovery.readable(body), settings, stops, modes) for *_, body in rows]
+
+        def one(item, *given):
+            try:
+                return item is not None and _passes(directory, item, *given)
+            except decision_records.ODD:
+                return False   # no pass with either setting, as ``_differing`` says it
 
         before, token = passes(now), field_evidence.supposed.set(evidence)
         try:
@@ -197,10 +205,12 @@ def expected(project, state, identifiers):
 def follow(directory):
     """Compare the next records and queue what the receiver has to be told. One call is short; ``deliver`` makes it
     again and again."""
-    from . import carried, decision_records
+    from . import carried, decision_records, pass_stops
 
     project = dict(project_dir=str(directory.parent))
     lost = _lost(directory)
+    if not lost and pass_stops.starting(project):
+        return   # a pass that is one again is told when the start of the project is made
     if not lost and not (directory / "catalog.sqlite").is_file() or carried.checking(project) or not carried.ready(project):
         return
     for change in CHANGES:
@@ -215,7 +225,7 @@ def follow(directory):
                 _keep(db, dict(place, change=None, after=""))   # nobody to tell
             return
         looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
-        rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t join mes.decisions d using(id)
+        rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
                              where t.pixels in (select value from json_each(?))""", (json.dumps(looked),)).fetchall() if looked else []
         seen = _seen.setdefault(str(directory), {})
         # A change is compared as fast as it goes, and how far it came is stored. The slow round starts anywhere.
@@ -326,8 +336,9 @@ def _keep(db, place):
 
 def _differing(directory, db, rows):
     """``{id: does it pass now}`` of the rows whose told verdict is not the one of now (None: nothing can be said about
-    any pass now), and the identifiers of those that wait for an answer of the drift watch (``WAITS``)."""
-    from . import decision_records, pass_stops
+    any pass now), and the identifiers of those that wait for an answer of the drift watch (``WAITS``). A record that is
+    gone from the ledger, or that nobody can read there, passes no more, and the others are compared as ever."""
+    from . import decision_records, pass_stops, record_recovery
 
     if not rows:
         return {}, set()
@@ -342,15 +353,31 @@ def _differing(directory, db, rows):
     for identifier, verdict, sure, oid, body in rows:
         if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
             continue   # the newest notice is on its way and will say what stands then
+        item = record_recovery.readable(body)
         try:
-            passes = _passes(directory, json.loads(body), state, stops, modes) if body else None
-        except (ApiV2Error, sqlite3.Error, OSError, *decision_records.ODD):
+            passes = item is not None and _passes(directory, item, state, stops, modes)
+        except (ApiV2Error, sqlite3.Error, OSError):
             continue
+        except decision_records.ODD:
+            passes, item = False, None
+        _named(directory, identifier, body is not None and item is None)
         if passes is WAITS:
             waits.add(identifier)
-        elif passes is not None and (passes != (verdict in PASS) or not sure):
+        # (What was told can be damaged itself: then nobody knows it, and it is told again.)
+        elif passes is not None and (passes != (verdict in PASS) or not sure or verdict not in KNOWN):
             found[identifier] = passes
     return found, waits
+
+
+def _named(directory, identifier, unreadable):
+    """Say once in the log which told pass cannot be read any more."""
+    names = _seen.setdefault(str(directory), {}).setdefault("unreadable", set())
+    if not unreadable:
+        names.discard(identifier)
+    elif identifier not in names:
+        names.add(identifier)
+        logging.getLogger(__name__).warning(
+            "The record %s, told as a pass, cannot be read; its receiver is told a re-check", identifier)
 
 
 def _passes(directory, item, state, stops, modes):
@@ -364,8 +391,27 @@ def _passes(directory, item, state, stops, modes):
         return None
     if state is None or decision_records.show_verdict(item, state).get("verdict") not in PASS:
         return False
+    if stops.odd(item):
+        raise ValueError("a field of the record is missing or of another kind")   # one of ``ODD``
     code = stops.reason(item)
     return None if code == pass_stops.UNREADABLE else WAITS if stops.momentary(item, code) else not code
+
+
+def gone(directory, identifier):
+    """What a receiver that holds a pass is told when the ledger has no record of it any more, or none that can be read:
+    a re-check."""
+    from . import record_recovery
+
+    return json.dumps(dict(decisionId=identifier, time=datetime.now(timezone.utc).isoformat(), project=_project_id(directory),
+                           verdict="재검", reasons=[record_recovery.DAMAGED],
+                           reasonDetails=reason_details([record_recovery.DAMAGED])), ensure_ascii=False)
+
+
+def _project_id(directory):
+    try:
+        return json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))["id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def _line_agrees(directory, identifier, passes):
@@ -384,7 +430,7 @@ def _line_agrees(directory, identifier, passes):
 def _queue(directory, looked, identifiers, page, place):
     """Ask again where nothing can change, and queue, in one step with how far the comparison came. A project that is
     busy does not keep the notices of the others waiting: the same records are compared again."""
-    from . import decision_records
+    from . import decision_records, unread_notices
 
     lock = store.project_lock(dict(project_dir=str(directory.parent)))
     if not lock.acquire(timeout=LOCK_SECONDS):
@@ -395,17 +441,19 @@ def _queue(directory, looked, identifiers, page, place):
             if place["change"] and place["mark"] != _mark(directory, db):
                 return   # changed once more: from the first on again
             rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body,t.pixels
-                                 from mes.notice_told t join mes.decisions d using(id)
+                                 from mes.notice_told t left join mes.decisions d using(id)
                                  where t.id in (select value from json_each(?)) or t.pixels in (select value from json_each(?))""",
                               (json.dumps(sorted(identifiers)), json.dumps(looked))).fetchall()
             bodies, before = {row[0]: row[4] for row in rows}, {row[0]: row[1] for row in rows}
             differs, waits = _differing(directory, db, [row[:5] for row in rows])
-            if differs is None:
-                return
+            if differs is None or waits & identifiers:
+                return   # (the drift watch fell silent since: the same records are compared again)
             for identifier, passes in differs.items():
                 if passes and identifier not in identifiers:
                     continue   # a pass only as it was asked above (``_line_agrees``)
-                decision_records.queue_notice(db, identifier, bodies[identifier], follow=True)
+                known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier
+                decision_records.queue_notice(db, identifier, bodies[identifier] if known else gone(directory, identifier),
+                                              follow=True)
                 if place["change"] and identifier in page and passes != (before[identifier] in PASS):
                     db.execute("insert or replace into mes.notice_change_items values(?,?,?,?)",
                                (place["change"], identifier, before[identifier], "합격" if passes else "재검"))
@@ -520,7 +568,8 @@ def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준�
     counts = dict(db.execute("select verdict,count(*) from mes.notice_change_items where change=? group by verdict", (change,)))
     ended, standing = counts.get("재검", 0), counts.get("합격", 0)
     lines = db.execute("""select count(*) from mes.notice_change_items i join mes.decisions d using(id)
-                          where i.change=? and json_extract(d.body,'$.source')='api'""", (change,)).fetchone()[0]
+                          where i.change=? and case when json_valid(d.body) then json_extract(d.body,'$.source') end='api'""",
+                       (change,)).fetchone()[0]
     db.execute("update mes.notice_changes set done=1,ended=?,standing=?,lines=? where change=?", (ended, standing, lines, change))
     kind, at, notices = db.execute("select kind,at,notices from mes.notice_changes where change=?", (change,)).fetchone()
     for old, in db.execute("""select change from mes.notice_changes where done=1 and change not in (
@@ -551,7 +600,8 @@ def _items(db, change, limit=20):
     return [dict(decisionId=identifier, name=name, verdict=verdict, **({"partId": part} if part else {}))
             for identifier, verdict, name, part in db.execute(
                 """select i.id,i.verdict,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId')
-                   from mes.notice_change_items i left join mes.decisions d using(id)
+                   from mes.notice_change_items i left join (select id,at,case when json_valid(body) then body end as body
+                                                             from mes.decisions) d using(id)
                    where i.change=? order by d.at desc,i.id limit ?""", (change, limit))]
 
 

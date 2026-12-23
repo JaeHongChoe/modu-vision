@@ -254,6 +254,51 @@ def test_training_finishes_on_original_test_photos_after_live_edits(tmp_path):
         assert api.get(url + "/results").json() == result
 
 
+def test_evaluating_again_makes_no_reference_for_the_drift_watch_and_a_new_training_does(tmp_path):
+    """What the drift manual says where nothing can be compared: photos added later are in no evaluation of a model that
+    was trained before, whichever version computed it, and the reference reads its first one."""
+    from fastapi.testclient import TestClient
+    from backend.api.v2 import drift_watch as watch
+    from backend.main import create_app
+    from backend.tests.test_api_v2 import create, imported, wait
+
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    app.state.device_preference = "cpu"
+    app.state.v2_training_profile = "smoke"
+    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+        pid = create(api)
+        imported(api, pid, per_label=20)
+        base = f"/api/v2/projects/{pid}"
+        project = {"project_dir": str(next((tmp_path / "projects").glob("*-" + pid))), "task": "classification"}
+
+        def trained():
+            model = api.post(base + "/training", json={}).json()["id"]
+            assert wait(api, pid, model)["state"] == "done"
+            with store.transaction(project) as state:
+                state["activeModelId"] = model
+            return model
+
+        def reference(model):
+            api.post(base + "/drift/watch/reference").raise_for_status()
+            state = store.read_state(project)
+            assert state[watch.REFERENCE]["modelId"] == model
+            return state[watch.REFERENCE], watch.unwatched(state, model, watch.ANY_INPUT)
+
+        model = trained()
+        with store.edit_job(project, model) as entry:
+            entry.pop("driftBaseline")          # an earlier version kept no figures of the training photos
+        before, hold = reference(model)
+        assert before["goodPhotos"] < watch.MIN_REFERENCE and hold == watch.NO_REFERENCE
+        imported(api, pid, labels=("OK",), per_label=60, root="more", offset=100)
+        again = api.post(base + f"/models/{model}/evaluations")
+        assert again.status_code == 201, again.text
+        assert again.json()["originalTotal"] == before["evaluationPhotos"]
+        after, hold = reference(model)
+        assert dict(after, builtAt=None) == dict(before, builtAt=None) and hold == watch.NO_REFERENCE
+        built, hold = reference(trained())
+        assert built["inputSource"] == "training" and hold != watch.NO_REFERENCE
+
+
 def test_background_transfer_restarts_at_checkpoint_and_continues_after_bad_photo(tmp_path, monkeypatch):
     from backend.api.v2 import original_transfer as transfer
     project = dict(project_dir=str(tmp_path),task="classification")
