@@ -138,10 +138,10 @@ class TakenBack:
         stopped.update({pid: dict(message=reason) for pid, reason in self.reasons.items()})
         for pid in self.passes:
             recorded.setdefault(pid, PASS)
-            if pid not in stopped:   # the pass was taken back by hand, and nothing else holds the photo
+            # A pass that waits for its second person says so in the state of its row, as at every exit; it is no stop.
+            if pid not in stopped and pid not in self.waiting:   # taken back by hand, and nothing else holds the photo
                 undone = (self.histories.get(pid) or [dict(event=None)])[-1]["event"] == "undo"
-                stopped[pid] = dict(message=reason_message(
-                    "second_check_pending" if pid in self.waiting else "decision_undone" if undone else "changed_evidence"))
+                stopped[pid] = dict(message=reason_message("decision_undone" if undone else "changed_evidence"))
         passes = set(self.passes)
         return dict(taken_back=len(passes), sent_back=len(set(self.others) | set(stopped) - passes))
 

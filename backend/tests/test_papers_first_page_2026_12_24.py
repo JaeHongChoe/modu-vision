@@ -122,7 +122,7 @@ def test_a_pass_that_waits_since_the_check_was_switched_on_is_taken_back(reviewe
     assert "합격 1장을" in sentence and said(tables, SENT_BACK) == []
     row = photos(tables)[1]
     assert (row["현재 판정"], row[pass_stops.RECORDED_HEADING], row["처리 상태"]) == ("재검", "합격", "두 사람 확인 대기")
-    assert row[pass_stops.HEADING] == reason_message("second_check_pending")
+    assert not row.get(pass_stops.HEADING)   # the state of the row is the reason; the column is for stops
     page, cells = written(tables, tmp_path)
     assert sentence in page and any(sentence in cell for cell in cells)
     second_check(api, base, 0)
