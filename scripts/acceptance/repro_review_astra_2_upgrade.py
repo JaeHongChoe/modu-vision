@@ -250,6 +250,13 @@ def verify_upgrade(snapshot, report):
             continue
         assert now["activeModelId"] == record["model"] and not now["designationRemoval"], key
         assert not entry["inputIssues"] and not entry["blockedModelIds"], key
+        if key == "operating":
+            # The project asks two people. Its one pass by one person waits for the second: it reads as a re-check
+            # everywhere, also in what the release before had counted as a pass (ruling C3, one current verdict).
+            waiting, = [row for row in old_run["rows"] if row["decision"] == "OK"]
+            waiting["decision"] = "REVIEW"
+            old_run["counts"]["REVIEW"] += old_run["counts"].pop("OK")
+            before["humanDecisions"][before["humanDecisions"].index(["OK", "합격"])] = ["OK", "재검"]
         assert now["inspections"] == before["inspections"], key
         assert now["humanDecisions"] == before["humanDecisions"], key
         assert entry["classificationMode"] == "inspection", key

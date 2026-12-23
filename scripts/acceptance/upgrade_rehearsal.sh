@@ -28,6 +28,7 @@ git checkout --quiet --detach "$previous"
 export MV_DATA="$root/data" MV_DEVICE=cpu CUDA_VISIBLE_DEVICES=""
 export MV_TEAM_UNIT="$unit" UV_CACHE_DIR="$root/uv-cache" npm_config_cache="$root/npm-cache"
 export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+export MV_TIMEZONE=UTC  # the time heading of the new CSV; the old release cannot tell its zone
 unset VISION_AI_PYTHON
 for flag in ANOMALY OCR OCR_SERVER OCR_TRAIN RFDETR_OBB ENHANCEMENT; do
     export "MV_ENABLE_$flag=0"
@@ -35,7 +36,7 @@ done
 admin_password=$(openssl rand -base64 30)
 printf "%s\n" "$admin_password" | deploy/install
 export PYTHONPATH="$PWD" MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python"
-.team-backend/bin/python "$fixture" seed "$MV_DATA" "$root/snapshot.json"
+.team-backend/bin/python "$fixture" seed "$MV_DATA" "$root/snapshot.json" --expanded-trial-csv
 
 port=$(.team-backend/bin/python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 origin="https://localhost:$port"
