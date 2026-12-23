@@ -328,6 +328,8 @@
 | `mvr` | `650ebdd72` | `test_review_security_third*` 2개 파일 | 통과 6, 예상 실패 1 |
 | `mvg web` 51223400056 | `8471272dc` | 형식·정적 검사, 단위 시험, 빌드 | 통과 |
 | `mvg http` 51223994148 | `8471272dc` | 브라우저 `line-originals`, `line-review`, `storage-admin` | 통과 12, 실패 2. `line-review`의 두 건은 위의 모델 등록으로 고쳤습니다. |
+| `mvg http` 51225919623 | `0f833bfb6` | 고친 뒤 `line-review`, `line-confirm-click` | 통과 5 |
+| `mvg team` 51224759724 | `8471272dc` | 팀 서버 브라우저 `line-review`, `second-check`, `waiting-pass` | 통과 4, 실패 1. `waiting-pass.spec.ts` 138·158행이며 합친 쪽에서 온 실패로 알려진 것입니다. |
 
 첫 묶음의 실패 4건은 `eb22b4286`만 꺼내 같은 컴퓨터(`mvl`)에서 돌려도 실패합니다. 이 브랜치에서 고치지 않았습니다.
 
@@ -342,3 +344,24 @@
 - `test_inspection_runs.py::test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_commit`
 
 나머지 두 건은 `test_inspection_runs.py::test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic`의 두 경우입니다. 이 시험과 시험이 부르는 `inspection.py`, `photo_pages.py`, `review_claims.py`, `decision_records.py`는 `eb22b4286`과 같습니다. 합친 쪽에서 직접 돌려 보지는 않았습니다.
+
+## 13. 재검인 합격은 이름표 후보도 평가의 정답도 아닙니다 · 2026년 12월 23일
+
+검사 사진의 합격은 다른 모든 출구에서 재검이어도 이름표 후보 `OK`로 보내거나 고정 평가의 정답 `OK`로 고정할 수 있었습니다. 같은 사진이 다른 검사에서 불합격이 된 경우가 그 예입니다. 그런 정답은 불량을 찾은 모델을 틀렸다고 하고 놓친 모델을 맞았다고 합니다. 라인 사진은 12절에서 이미 막았습니다.
+
+| 어디 | 바꾼 것 |
+|---|---|
+| `field_learning._require_pass` | 두 출구가 함께 쓰는 한 가지 물음입니다. 기록의 판정, `decision_records.pass_held`, `pass_stops.Stops.reason`이 모두 합격이라고 할 때만 통과합니다. 이유의 목록을 따로 두지 않습니다. 검사 사진은 409 `pass_stopped`, 라인 사진은 전과 같이 409 `line_not_confirmed`입니다. |
+| `record`, `_line_record` | 기록을 읽을 때 묻습니다. |
+| `_require_unchanged` | 프로젝트 잠금 안에서 다시 묻습니다. 후보로 보낼 때와 라인 사진을 고정할 때 부릅니다. 검사 사진을 고정할 때는 잠금 안에서 `record`를 다시 부르므로 거기에서 묻습니다. |
+| `_unsettled_truth` | 합격으로 고정한 사진의 기록이 지금 합격이 아니면 두 사람 확인을 기다리는 사진과 같이 셉니다. 고정 목록에서는 빼지 않고, 다시 합격이 되면 정답으로 돌아옵니다. |
+
+- **모델의 합격.** `검토 대상으로 표시`해 보내면 모델의 합격도 `OK`를 제안하므로 같은 물음을 받습니다. 멈춘 모델 합격은 원래 검사에서 사람이 확정한 뒤 보낼 수 있습니다.
+- **두 사람 확인을 기다리는 판정**은 전과 같이 `second_check_pending`입니다.
+- **불합격, 종류만 분류한 기록, 시험 검사**의 동작은 바꾸지 않았습니다. 불합격으로 고정한 사진이 나중에 합격으로 바뀌면 정답은 불합격으로 남습니다.
+- **비교.** 기다리는 사진이 한 장이라도 있으면 비교 전체를 거절하는 것이 전부터의 동작이며, 멈춘 정답도 같습니다. 그 사진만 빼고 비교하지는 않습니다. 고정 목록은 바꿀 수 없으므로 다른 검사의 불합격이 옳다면 그 프로젝트는 새 고정 평가를 만들 수 없고 비교도 할 수 없습니다. 이 경우를 푸는 방법은 정해야 할 일로 남깁니다.
+- **비용.** 고정한 사진마다 기록 한 줄과 같은 그림의 판정을 읽습니다. 최대 500장이며 라인의 응답이 쓰는 잠금은 쥐지 않습니다.
+
+출구 표에는 `photo_example`(이름표 후보), `photo_truth`(고정하는 순간), `kept_truth`(고정한 뒤)를 더했습니다. `WAYS_OUT`의 `field_learning._line_record`는 `field_learning._require_pass`가 되었고 `field_learning._unsettled_truth`가 늘었습니다. 잠금 직전에 시작한 멈춤은 `test_field_learning_stops.py`가 확인합니다.
+
+기대가 바뀐 기존 시험은 없습니다. `test_v2_field_learning.py`의 `test_proposals_and_holdouts_are_bound_to_the_displayed_review`와 `test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold`는 손으로 쓴 기록에 판정이 없어서, 실제 기록처럼 `verdict`와 `humanVerdict`를 적었습니다. 앞의 시험은 프로젝트에 모델도 등록합니다.

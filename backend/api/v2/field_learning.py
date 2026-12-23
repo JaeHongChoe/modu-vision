@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
 from . import (decision_records, duplicate_labels, evaluation_jobs, inspection, line_originals, model_manifests,
-               pass_stops, photo_pages, receiving, response_models, review_claims, routes, store, verdicts)
+               pass_stops, photo_pages, receiving, response_models, routes, store, verdicts)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -131,6 +131,40 @@ def _unsettled(row, state):
                 and decision_records.needs_second_check(row, state))
 
 
+def _reads_pass(row, stops):
+    """Whether this stored ledger record reads pass now, as every list says it: its own word, what holds the record
+    (``decision_records.pass_held``) and the stops. A trial has no stops; a sorting record is not asked."""
+    return (row.get("verdict") == inspection.LABEL["OK"] and decision_records.pass_held(row, stops.state) is None
+            and not stops.reason(row))
+
+
+def _proposed(photo):
+    return photo.get("decision") or photo.get("verdict") or photo.get("prediction")
+
+
+def _line_unconfirmed(d):
+    return ApiV2Error(
+        409, "line_not_confirmed",
+        "판정이 끝난 라인 사진만 사용할 수 있습니다. 재검 화면에서 합격 또는 불합격으로 확정된 뒤 사용하십시오.",
+        details={"staleDecisionId": d["decisionId"]})
+
+
+def _require_pass(project, d, photo, state, db):
+    """THE question of both ways out of this module, the label candidate and the frozen truth: what is taken as an
+    example of a good part, a person's pass or the model's own, reads pass now. Asked when the record is read and again
+    under the project's lock, where everything that can stop a pass is written. A decision that waits for its second
+    person is left to the callers, who refuse it with an answer of its own."""
+    if d.get("sorting") or _proposed(photo) != "OK" or _unsettled(d, state):
+        return
+    if _reads_pass(d, pass_stops.Stops(project, state, db)):
+        return
+    if d["source"] == "api":
+        raise _line_unconfirmed(d)
+    raise ApiV2Error(409, "pass_stopped",
+                     "이 사진의 합격은 지금 재검입니다. 원래 검사에서 재검 사유를 확인하고 합격 또는 불합격으로 확정한 뒤 사용하십시오.",
+                     details={"staleDecisionId": d["decisionId"]})
+
+
 def _closed(row, photo):
     history = row.get("overrideHistory") or []
     return bool(photo.get("closureReason") or (history and isinstance(history[-1], dict)
@@ -170,16 +204,18 @@ def _restore(event, records):
 
 
 def _unsettled_truth(project, state, frozen):
-    """The frozen photos whose decision waits for its second person now: frozen by an earlier version, or
-    given again since. Their stored truth is one person's word."""
+    """The frozen photos whose stored truth does not stand now: the decision waits for its second person (frozen by an
+    earlier version, or given again since), or a photo was frozen as a good part and its record does not read pass any
+    more. They stay in the frozen set."""
     waiting = set()
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
-    # A line record that waits says so itself. Of an inspected photo the present setting decides.
-    lines = "" if review_claims.checking(state) else " and json_extract(body,'$.source')='api'"
     with decision_records.connection(store.v2_dir(project)) as db:
-        for did, body in db.execute(f"select id,body from mes.decisions where id in (select value from json_each(?)){lines}",
-                                    (json.dumps(list(ids)),)):
-            if _unsettled(json.loads(body), state):
+        stops = pass_stops.Stops(project, state, db)
+        for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
+                                    (json.dumps(list(ids)),)).fetchall():
+            row, item = json.loads(body), frozen[ids[did]]
+            good = item.get("decision") == "OK" and not (item.get("sorting") or row.get("sorting"))
+            if _unsettled(row, state) or good and not _reads_pass(row, stops):
                 waiting.add(ids[did])
     return waiting
 
@@ -254,6 +290,8 @@ def record(project, did, expected=None, *, require_revision=False):
         if expected is not None and expected != revision:
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",
                              details={"staleDecisionId": did})
+    with decision_records.connection(store.v2_dir(project)) as db:
+        _require_pass(project, d, photo, store.metadata(project)[0], db)
     file=root/str(int(pid))
     if not file.is_file() or file.is_symlink() or store.sha256_file(file)!=d["photoHash"]:
         raise ApiV2Error(409,"original_unavailable","기록과 일치하는 원본을 찾을 수 없습니다.")
@@ -283,30 +321,26 @@ def _line_record(project, d, expected, require_revision):
     stale = {"staleDecisionId": d["decisionId"]}
     standing = verdicts.line(d)["standing"]
     human = d.get("humanVerdict")
-    unconfirmed = ApiV2Error(
-        409, "line_not_confirmed",
-        "판정이 끝난 라인 사진만 사용할 수 있습니다. 재검 화면에서 합격 또는 불합격으로 확정된 뒤 사용하십시오.", details=stale)
     if (human not in ("OK", "NG") or d["verdict"] != inspection.LABEL[human] or standing["kind"] != "decided"
             or standing["decision"]["verdict"] != human or d.get("carriedDecision") or d.get("decisionSourceRun")):
         # One answer for every decision that is not final, and before anything else is compared.
-        raise unconfirmed
+        raise _line_unconfirmed(d)
     revision = len(d.get("overrideHistory") or [])
     if expected is None and (require_revision or revision > 1):
         raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.", details=stale)
     if expected is not None and expected != revision:
         raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.", details=stale)
+    by = standing["decision"]
+    photo = dict(verdict=d.get("modelVerdict"), reason=(d.get("initialReasons") or d.get("reasons") or [None])[0],
+                 decision=human, reviewer=by.get("actor"), reviewedAt=by.get("at"))
     with decision_records.connection(store.v2_dir(project)) as db:
-        if pass_stops.Stops(project, store.metadata(project)[0], db).reason(d):
-            raise unconfirmed   # a pass that reads re-check everywhere now is no example of a good part
+        _require_pass(project, d, photo, store.metadata(project)[0], db)
         data = unverified_photo(db, d.get("photoHash"))
         state = line_originals.state_of(store.v2_dir(project), d, ledger=db)
     if data is None:
         raise ApiV2Error(409, "original_unavailable", f"원본이 없어 사용할 수 없습니다. {state.message or ''}".strip(), details=stale)
     if _photo_fault(data, d["photoHash"]):  # also refuses the inputs that ``record`` refuses for a stored file
         raise ApiV2Error(409, "original_unavailable", "기록과 일치하는 원본을 찾을 수 없습니다.", details=stale)
-    by = standing["decision"]
-    photo = dict(verdict=d.get("modelVerdict"), reason=(d.get("initialReasons") or d.get("reasons") or [None])[0],
-                 decision=human, reviewer=by.get("actor"), reviewedAt=by.get("at"))
     return d, photo, _LineOriginal(data)
 
 
@@ -406,16 +440,17 @@ def shares_a_part(project, state):
     return not _frozen_marks(project, frozen, looked_up).isdisjoint(_training_marks(project, state, looked_up))
 
 
-def _require_unchanged(project, d):
-    """The caller holds the project's lock, under which a line decision changes: the decision that was checked before
-    must still be the one that stands."""
+def _require_unchanged(project, d, photo, state):
+    """The caller holds the project's lock, under which decisions and stops change: the decision that was checked before
+    must still be the one that stands, and a pass must still read pass."""
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (d["decisionId"],)).fetchone()
-    now = json.loads(row[0]) if row else {}
-    if (any(now.get(key) != d.get(key) for key in ("verdict", "humanVerdict", "lineSecondCheck"))
-            or len(now.get("overrideHistory") or []) != len(d.get("overrideHistory") or [])):
-        raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",
-                         details={"staleDecisionId": d["decisionId"]})
+        now = json.loads(row[0]) if row else {}
+        if (any(now.get(key) != d.get(key) for key in ("verdict", "humanVerdict", "lineSecondCheck"))
+                or len(now.get("overrideHistory") or []) != len(d.get("overrideHistory") or [])):
+            raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",
+                             details={"staleDecisionId": d["decisionId"]})
+        _require_pass(project, dict(now, sorting=d.get("sorting")), photo, state, db)
 
 
 def _import_name(name, file):
@@ -510,7 +545,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     if not body.flagged and not (photo.get("reviewer") and photo.get("verdict") in ("NG","REVIEW")):
         raise ApiV2Error(409, "human_review_required",
                          "검사에서 불합격이나 재검으로 분류한 뒤 사람이 판정한 사진만 바로 보낼 수 있습니다. 그 밖의 사진은 검토 대상으로 표시하십시오.")
-    proposed=photo.get("decision") or photo.get("verdict") or photo.get("prediction")
+    proposed=_proposed(photo)
     actor=inspection.actor(request)
     run = "line" if d["source"] == "api" else file.parent.name
     event=dict(run=run,decisionId=d["decisionId"],decision=proposed,**_origin(d,photo),
@@ -519,8 +554,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     pixels = _picture(file)
     looked_up = _looked_up(project, {d["photoHash"]})
     with store.project_lock(project):
-        _require_unchanged(project, d)
         state=store.read_state(project)
+        _require_unchanged(project, d, photo, state)
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")
@@ -674,7 +709,7 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
             for index, did in enumerate(body.decisionIds, 1):
                 if did in lines:
                     d, p, _ = lines[did]
-                    _require_unchanged(project, d)
+                    _require_unchanged(project, d, p, state)
                 else:
                     d,p,_=selected(did)
                 digest=d["photoHash"]
@@ -833,7 +868,7 @@ def compare_holdout(request, project, model_id):
     summary = holdout_summary(project, state)
     if summary and summary["unverified"]:
         raise ApiV2Error(409, "invalid_holdout", 
-                         "출처나 합격·불합격 판정을 확인할 수 없거나 두 사람 확인을 기다리는 평가 사진이 있습니다.")
+                         "출처나 합격·불합격 판정을 확인할 수 없거나, 두 사람 확인을 기다리거나, 합격으로 고정한 뒤 합격이 아니게 된 평가 사진이 있습니다.")
     if summary and summary["unavailable"]:
         raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")
     if (previous and previous["activeModelId"] == active and previous.get("facts")

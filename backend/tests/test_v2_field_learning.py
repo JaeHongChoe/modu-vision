@@ -336,7 +336,9 @@ def test_proposals_and_holdouts_are_bound_to_the_displayed_review(server):
                        (i, f"{i}.png", json.dumps({"verdict": "REVIEW"})))
             db.execute("insert into decisions values(?,1)", (i,))
             decision_records.save(ledger, dict(decisionId=did, time="2026-01-01", source="run", name=f"{i}.png",
-                                               photoHash=hashlib.sha256(data).hexdigest()))
+                                               photoHash=hashlib.sha256(data).hexdigest(), verdict="합격", humanVerdict="OK"))
+    with store.transaction(project) as state:   # a project without any model has lost its settings: no pass of it is one
+        store.add_job(state, "model", "training", last_state="done")
     body = {"decisionId": first, "decisionRevision": 1}
     proposed = api.post(base + "/candidates", json=body).json()
     assert proposed["proposedLabel"] == "OK"
@@ -378,7 +380,8 @@ def test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold(server
                    (json.dumps({"verdict": "REVIEW", "heldModelGood": True}),))
     with decision_records.connection(store.v2_dir(project)) as db:
         decision_records.save(db, dict(decisionId=did, time="2026-01-01", source="run", name="trial.png",
-                                       photoHash=digest, trial=True, modelVerdict="REVIEW", modelWouldPass=True))
+                                       photoHash=digest, trial=True, modelVerdict="REVIEW", modelWouldPass=True,
+                                       verdict="합격", humanVerdict="OK"))
     body = {"decisionId": did}
     sent = api.post(base + "/field/candidates", json=body).json()
     event, = sent["provenance"]

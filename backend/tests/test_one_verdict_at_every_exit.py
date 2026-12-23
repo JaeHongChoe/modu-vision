@@ -600,6 +600,28 @@ def test_a_project_deletion_reads_a_share_of_an_earlier_version_as_every_pass(re
     assert (counts["secondChecks"], counts["undecided"]) == (1, 0)
 
 
+@pytest.mark.parametrize("state", STATES)
+def test_a_label_is_proposed_from_a_pass_only_while_it_is_one(state, reviewers, monkeypatch):
+    _counted(state, (photo_example,), reviewers, monkeypatch)
+
+
+@pytest.mark.parametrize("state", [state for state, (make, _, _) in STATES.items()
+                                   if make in (Case.by_person, Case.by_person_with_region, Case.repeated)])
+def test_a_pass_is_frozen_as_a_truth_only_while_it_is_one(state, reviewers, monkeypatch):
+    _counted(state, (photo_truth,), reviewers, monkeypatch)
+
+
+@pytest.mark.parametrize("state", [state for state, (make, _, _) in STATES.items()
+                                   if make in (Case.by_person, Case.by_person_with_region)])
+def test_a_frozen_pass_is_a_truth_only_while_it_is_one(state, reviewers, monkeypatch):
+    make, happen, expected = STATES[state]
+    case = make(Case(reviewers, monkeypatch))
+    assert (photo_truth(case), kept_truth(case)) == (PASS, PASS)
+    if happen is not None:
+        happen(case)
+    assert kept_truth(case) == expected[0]
+
+
 STILL_OPEN = pytest.mark.xfail(strict=True, raises=AssertionError, reason=OPEN)
 
 
@@ -1283,6 +1305,44 @@ def line_example(case):
     return PASS
 
 
+def _ask_field(case, path, codes, body):
+    """What field learning answers for the photo of the case: the answer, or None when it is refused as no pass now."""
+    answer = case.api.post(case.base + "/field/" + path, json=body)
+    if answer.status_code == 409:
+        assert answer.json()["code"] in codes, answer.text
+        assert answer.json()["code"] != "pass_stopped" or answer.json()["details"] == {"staleDecisionId": case.id}
+        return None
+    return answer.raise_for_status().json()
+
+
+def _revision(case):
+    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    return row["decisionRevision"]
+
+
+def photo_example(case):
+    """An inspected photo as an example to learn from: the label that is proposed for it."""
+    sent = _ask_field(case, "candidates", {"pass_stopped", "second_check_pending"},
+                      dict(decisionId=case.id, decisionRevision=_revision(case), flagged=True))
+    return WORDS[sent["proposedLabel"]] if sent else REVIEW
+
+
+def photo_truth(case):
+    """An inspected photo that a person passed, as a truth of the frozen evaluation. A photo that was sent back has no
+    decision of a person any more (``invalid_holdout``)."""
+    frozen = _ask_field(case, "holdout", {"pass_stopped", "second_check_pending", "invalid_holdout"},
+                        dict(decisionIds=[case.id], decisionRevisions={case.id: _revision(case)}))
+    assert frozen in (None, {"count": 1})
+    return PASS if frozen else REVIEW
+
+
+def kept_truth(case):
+    """What the frozen photo counts as now."""
+    kept = case.api.get(case.base + "/field").raise_for_status().json()["holdout"]
+    assert kept["count"] == 1 and (kept["byDecision"], kept["unverified"]) in (({"OK": 1}, 0), ({}, 1)), kept
+    return REVIEW if kept["unverified"] else PASS
+
+
 def change_answer(case, row):
     """The answer to a decision, an undo or a region answer is the row of the list."""
     listed, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
@@ -1327,7 +1387,8 @@ WAYS_OUT = {
     "line_inference.infer": (line_answer, line_resend),
     # What is lost with a project, and what a line photo is used for: a proposed label, the frozen evaluation.
     "project_removal._open_work": (removal_count,),
-    "field_learning._line_record": (line_example,),
+    "field_learning._require_pass": (line_example, photo_example, photo_truth),
+    "field_learning._unsettled_truth": (kept_truth,),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
     "line_inference.confirm_line": (line_list,),
     "line_inference.settle_line": (line_list,),
@@ -1357,7 +1418,7 @@ def test_every_way_out_has_a_row():
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
     assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card,
-                     removal_count, line_example} and set(HANDING_OUT) == set(ON_PHOTOS)
+                     removal_count, line_example, photo_example, photo_truth, kept_truth} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
