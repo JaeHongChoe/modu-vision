@@ -8,7 +8,7 @@ from pydantic import BaseModel
 AlertKind = Literal[
     "input_stopped", "frozen_camera", "backup_failed", "backup_overdue", "low_disk_space",
     "designation_removed", "drift_alert", "reject_suspended", "pass_copy_missing",
-    "line_pass_withdrawn", "drift_watch",
+    "line_pass_withdrawn", "drift_watch", "passes_changed",
 ]
 # Delivery, retention during an outage and the public retry lists must agree on every alert type.
 ALERT_KINDS = frozenset(get_args(AlertKind))
@@ -30,7 +30,7 @@ def _pending(*, mail: bool) -> str:
 
 
 def webhook_enabled(db) -> bool:
-    return db.execute("select 1 from mes.hook").fetchone() is not None
+    return db.execute("select 1 from mes.hook where url is not null").fetchone() is not None
 
 
 # Turning the webhook off preserves operating alerts, even before the first

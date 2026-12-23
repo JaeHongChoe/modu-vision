@@ -335,11 +335,14 @@ def test_background_recovery_without_browser_and_pause(tmp_path, tmp_path_factor
 
         settle(tmp_path)
         with client() as api:
-            assert api.get(run).json()["state"] == "aborted"
-            assert api.get(base + "/inspections").json()["items"][0]["state"] == "aborted"
+            # It says why it stopped, and a person can start it again (test_restore_followup.py); nothing else does.
+            stopped = api.get(run).json()
+            assert stopped["state"] == "failed" and stopped["stopReason"] == inspection.RESTORED_WATCH
+            assert api.get(base + "/inspections").json()["items"][0]["state"] == "failed"
             restored, = api.get(base + "/operations-status").json()["watches"]
             assert restored["state"] == "stopped" and not restored["inputStopped"]
-            assert api.post(run + "/watch/resume").json()["code"] == "job_finished"
+            assert restored["stopReason"] == inspection.RESTORED_WATCH and restored["canResume"]
+            assert api.post(run + "/watch/pause").json()["code"] == "job_finished"
             assert not inspection._workers
             assert calls == ["first.jpg"]
         return

@@ -386,7 +386,7 @@ export const line = {
     categoryFolders:
       '원본은 그대로 두고 분류한 사진은 ‘분류 · 이름표’ 폴더에, 재검할 사진은 ‘재검’ 폴더에 복사합니다. 나중에 결과를 고쳐도 기존 사본은 옮기지 않습니다.',
     sortHint:
-      '고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 나중에 합격을 거두면 합격 폴더의 사본을 재검 폴더로 옮깁니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.',
+      '고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 재검 사진을 사람이 합격이나 불합격으로 확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다. 두 번째 사람의 확인을 기다리는 사진은 재검 폴더에 둡니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.',
     sortNoOutput: '등록된 판정별 복사 폴더가 없습니다. 관리자에게 서버 폴더 등록을 요청하십시오.',
     sortNoOutputAdmin: '등록된 판정별 복사 폴더가 없습니다.',
     start: '실시간 검사 시작',
@@ -697,6 +697,16 @@ export const line = {
     saving: '저장하는 중…',
     off: '통보 끄기',
     replace: '통보 설정 교체',
+    reentryTitle: '수신 주소 재등록 필요',
+    reentryBody: (n: number) =>
+      `판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오. 통보 ${num(n)}건을 보관하고 있으며, 수신 주소를 저장하면 접수한 순서대로 그 주소로 보냅니다. 이 프로젝트에서 통보를 더 이상 보내지 않으면 ‘통보 끝내기’를 누르십시오.`,
+    end: '통보 끝내기',
+    confirmEnd: '이 프로젝트의 통보를 끝내시겠습니까?',
+    confirmEndNote: (name: string, n: number) =>
+      `프로젝트 ‘${name}’에 보관한 통보 ${num(n)}건 가운데 결정과 시험 통보를 삭제하고 더 이상 통보를 보내지 않습니다. 처리한 사람과 시각을 접근 기록에 남깁니다.`,
+    confirmReentry: '보관한 통보를 이 주소로 보내시겠습니까?',
+    confirmReentryNote: (name: string, n: number, target: string) =>
+      `프로젝트 ‘${name}’에 보관한 통보 ${num(n)}건을 접수한 순서대로 보냅니다. 새 서명 암호를 발급하므로 저장한 뒤 바로 수신 서버에 등록하십시오. 수신 주소 · ${receiverAddress(target)}`,
     confirmOff: '통보를 끄시겠습니까?',
     confirmChange: '통보 설정을 교체하시겠습니까?',
     confirmSame: '같은 주소의 서명 암호를 교체하시겠습니까?',
@@ -747,6 +757,7 @@ export const line = {
     stateLabel: '통보',
     stateOn: '켜짐',
     stateOff: '꺼짐',
+    stateReentry: '수신 주소 재등록 필요',
     pending: '전송 대기',
     pendingCount: (n: number) => (n === 0 ? '없음' : `${n.toLocaleString('ko-KR')}건`),
     failures: (n: number) =>

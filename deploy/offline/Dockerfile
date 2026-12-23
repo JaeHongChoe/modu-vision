@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 10001 modu && useradd --uid 10001 --gid 10001 --create-home modu && \
     install -d -o modu -g modu -m 0700 /data
-ENV MV_DATA=/data PYTHONDONTWRITEBYTECODE=1
+# No service manager in here: backup and restore must not look for the settings of an installed service.
+ENV MV_DATA=/data MODU_SERVICE_ENV=/dev/null PYTHONDONTWRITEBYTECODE=1
 ARG DEVICE=cpu
 ARG OPTIONS
 RUN --network=none --mount=type=bind,source=.,target=/bundle,readonly \

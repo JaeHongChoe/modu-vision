@@ -24,6 +24,9 @@ MANIFEST = ".team-backup.json"
 # Present from the first byte of a restore until its last check passes. A server refuses to start on a folder
 # that has it, and a new restore to the same folder removes the cut attempt first.
 INCOMPLETE = ".team-restore-incomplete"
+# A complete and compared restore that waits for the administrator's answer about pretrained weights. It keeps
+# INCOMPLETE, so no server starts on it, and names the archive that the same command may continue with.
+AWAITING = ".team-restore-awaiting.json"
 # Secrets stay with the installation, never in a backup: secret files named by the service environment, the
 # conventional secrets folder, any PEM private key (the TLS key lives in the data folder by default), and the
 # secret columns of these stores. Restore lists what has to be entered again.
@@ -602,6 +605,195 @@ def _distrust_derived(root):
             raise ValueError("재확인 필요 · 결정 기록 저장소를 다시 읽도록 표시하지 못했습니다.") from exc
 
 
+def _receivers(root):
+    """The decision stores that have a notification receiver: the fact alone, never its address or signing secret."""
+    found = []
+    for path in sorted(_decision_stores(root)):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if (db.execute("select 1 from sqlite_master where type='table' and name='hook'").fetchone()
+                    and db.execute("select 1 from hook").fetchone()):
+                found.append(str(path.relative_to(root)))
+    return found
+
+
+def _hold_notifications(root, manifest):
+    """A project that notified a receiver keeps its notices until the receiver is registered again.
+
+    The hook row without an address stands for "a receiver existed": every writer queues for a project with a hook
+    row, and nothing is sent without an address (decision_records). Returns the stores that now wait."""
+    names = manifest.get("receivers")
+    if names is None:
+        # Backups made before the list only say that connection details were removed. A receiver that was already
+        # switched off leaves the same trace; the administrator ends that state on the webhook screen.
+        names = [item.get("path") for item in manifest.get("withheld") or [] if item.get("kind") == "secret_rows"]
+    held = []
+    for path in sorted(_decision_stores(root)):
+        relative = str(path.relative_to(root))
+        if relative not in names or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                if not {"id", "url", "secret"} <= {row[1] for row in db.execute("pragma table_info(hook)")}:
+                    continue
+                db.execute("insert or ignore into hook(id,url,secret) values(1,null,null)")
+                if "held" in {row[1] for row in db.execute("pragma table_info(outbox)")}:
+                    # "The project cannot be read" was found out on the original server. This one asks when it sends.
+                    db.execute("update outbox set held=0 where held>0")
+        except sqlite3.Error as exc:
+            raise ValueError("재확인 필요 · 판정 통보 대기 상태를 기록하지 못했습니다.") from exc
+        held.append(relative)
+    return held
+
+
+def _renumber_notices(root):
+    """New notices get numbers that the original server cannot have used after this backup was made.
+
+    A receiver ignores a project and delivery number it has seen before. A restored server that counted on from the
+    backup would repeat the numbers of the days since then, and those verdicts would be dropped without a word."""
+    for path in sorted(_decision_stores(root)):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+                if not {"hook", "outbox", "sqlite_sequence"} <= tables or not db.execute("select 1 from hook").fetchone():
+                    continue
+                row = db.execute("select seq from sqlite_sequence where name='outbox'").fetchone()
+                number = max(row[0] if row else 0, int(time.time()))
+                db.execute("delete from sqlite_sequence where name='outbox'")
+                db.execute("insert into sqlite_sequence(name,seq) values('outbox',?)", (number,))
+        except sqlite3.Error as exc:
+            raise ValueError("재확인 필요 · 판정 통보 번호를 갱신하지 못했습니다.") from exc
+
+
+def _tell_again(root):
+    """What a receiver was told after this backup is not known here (``notice_follow``).
+
+    A record that it was last told as no pass is told again: it can have been told a pass since. One that it was told
+    as a pass is not: the newer revision would overwrite a reject that it got since. A notice that waits as no pass gets
+    a revision above everything the original server has sent, or the receiver would drop it as an older one."""
+    passes = "('합격','OK')"
+    for path in sorted(_decision_stores(root)):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+                if "notice_told" in tables:
+                    db.execute(f"update notice_told set sure=0 where verdict not in {passes}")
+                    db.execute(f"""update notice_told set sure=1 where verdict in {passes}
+                                   and coalesce(queued,0) not in (select id from outbox)""")
+                if "decision_revisions" not in tables:
+                    continue
+                waiting = db.execute(f"""select n.oid,r.id,r.revision from (select id as oid,revision,
+                        case when json_valid(body) then body end as body from outbox) n
+                    join decision_revisions r on r.id=json_extract(n.body,'$.decisionId') and r.revision=n.revision
+                    join decisions d on d.id=r.id
+                    where json_extract(n.body,'$.type') is null
+                    and coalesce(json_extract(n.body,'$.verdict'),'') not in {passes}
+                    and coalesce(case when json_valid(d.body) then json_extract(d.body,'$.verdict') end,'') not in {passes}
+                    """).fetchall()
+                for oid, identifier, revision in waiting:
+                    revision = max(revision + 1, int(time.time() * 1000))
+                    db.execute("update decision_revisions set revision=? where id=?", (revision, identifier))
+                    db.execute("update outbox set revision=? where id=?", (revision, oid))
+        except sqlite3.Error as exc:
+            raise ValueError("재확인 필요 · 다시 보낼 판정 통보를 기록하지 못했습니다.") from exc
+
+
+def _newer_decisions(snapshot_at):
+    """What nobody can see in the restored data: the decisions made after the backup."""
+    try:
+        moment = datetime.fromisoformat(snapshot_at).astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")
+        since = f"이 백업은 {moment}의 기록입니다."
+    except (TypeError, ValueError, OverflowError):
+        since = "이 백업에는 기준 시각이 기록되어 있지 않습니다. 백업 파일을 만든 시각을 기준으로 삼으십시오."
+    return (f"확인 필요 · {since} 그 뒤에 내린 판정은 불합격을 포함해 이 서버에 없습니다. 판정 통보나 라인 응답을 받는 시스템에 "
+            "그 뒤의 판정이 남아 있으면 그 판정이 더 새로운 것입니다. 그때부터 판정한 부품은 그 시스템의 기록으로 확인하십시오.")
+
+
+PRETRAINED_CACHE = "PRETRAINED_WEIGHTS_CACHE_DIR"
+
+
+def pretrained_cache(root):
+    """The pretrained weight folder the service reads: named by its environment file, else by this process."""
+    named = os.environ.get("MODU_SERVICE_ENV", "").strip()
+    config = Path(os.environ.get("XDG_CONFIG_HOME", "").strip() or Path.home() / ".config")
+    settings = {}
+    try:
+        for line in Path(named or config / "modu-team" / "env").read_text(encoding="utf-8").splitlines():
+            key, equals, value = line.strip().partition("=")
+            if equals and not key.startswith(("#", ";")):
+                settings[key.strip()] = value.strip().strip("\"'")
+    except (OSError, UnicodeDecodeError):
+        pass  # no service here: deploy/run, a container
+    value = settings.get(PRETRAINED_CACHE) or os.environ.get(PRETRAINED_CACHE)
+    if not value:
+        return root / "state" / "getitune-weights"
+    cache, served = Path(value), settings.get("MV_DATA")
+    if served and cache.is_relative_to(served):
+        return root / cache.relative_to(served)  # the service will read it below the folder it is given
+    return cache
+
+
+def _outside_cache(root):
+    """The pretrained weight folder when it holds files and lies outside the data folder, else None."""
+    cache = pretrained_cache(root)
+    if cache.resolve().is_relative_to(root.resolve()):
+        return None
+    try:
+        return str(cache) if any(cache.iterdir()) else None
+    except OSError:
+        return None
+
+
+class PretrainedReview(Exception):
+    """The restore is complete, but the first start would take the designation of these models away."""
+
+
+def _review_pretrained(root, archive_sha256, original, acknowledged):
+    """The check deploy/upgrade makes, at the end of a restore: which operating models lose their designation?"""
+    from backend.team_upgrade_precheck import affected
+
+    cache = pretrained_cache(root)
+    if original:
+        print(f"재확인 필요 · 원래 서버의 사전 학습 가중치 폴더 {original} 항목은 데이터 폴더 밖에 있어 백업에 없습니다. "
+              f"이 서버는 {cache} 폴더를 읽습니다.")
+    try:
+        models = [(directory.name, model) for directory, model in affected(root, cache)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        print("재확인 필요 · 첫 시작에서 지정이 해제될 운영 모델을 확인하지 못했습니다. 시작한 뒤 운영 모델 지정을 확인하십시오.")
+        models = []
+    if models and not acknowledged:
+        write_json(root / AWAITING, {"archiveSha256": archive_sha256, "original": original}, durable=True)
+        lines = ["복원 보류 · 데이터는 모두 복원했지만 사전 학습 가중치의 승인 기록이 없습니다. 이대로 시작하면 아래 모델의 "
+                 "운영 모델 지정이 해제되고, 다시 지정할 때까지 검사가 멈춥니다."]
+        lines += [f"  지정 해제 예정 | {folder} | {model}" for folder, model in models]
+        lines += ["다음 중 하나를 고른 뒤 같은 백업 파일로 다시 실행하십시오. 데이터를 다시 풀지 않고 이어서 끝냅니다.",
+                  f"  1. {'원래 서버의 ' + original if original else '원래 서버의 사전 학습 가중치'} 폴더를 {cache} 위치에 복사합니다.",
+                  "  2. 지정 해제를 받아들입니다. deploy/restore 다음에 --ack-pretrained-removal을 붙이고, "
+                  "시작한 뒤 모델을 검토해 운영 모델을 다시 지정합니다.",
+                  "그때까지 이 데이터 폴더로는 서버가 시작되지 않습니다."]
+        raise PretrainedReview("\n".join(lines))
+    for folder, model in models:
+        print(f"첫 시작에서 운영 모델 지정 해제 | {folder} | {model}")
+    (root / AWAITING).unlink(missing_ok=True)
+
+
+def _awaiting(root, archive):
+    """The restore of this same archive that only waits for the answer, or None."""
+    path = root / AWAITING
+    if not _interrupted(root, root) or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        waiting = json.loads(path.read_bytes())
+        return waiting if waiting["archiveSha256"] == digest(archive) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _administrators(summary):
     names = summary["administrators"] if summary else []
     return ", ".join(names) if names else "없음"
@@ -891,6 +1083,7 @@ def backup(root, archive, kind="manual", *, started=None):
     snapshot_at = datetime.now(timezone.utc).isoformat()
     expected = inventory(root)
     accounts = account_summary(root)
+    receivers, outside = _receivers(root), _outside_cache(root)
     # Publish the final name only after the archive is closed. A racing writer
     # cannot replace an existing backup. The partial file is named after this installation: a backup cut by a power
     # failure leaves one behind, and the next backup of the same installation (under the same data lock) removes it.
@@ -911,6 +1104,8 @@ def backup(root, archive, kind="manual", *, started=None):
                         weights=weights(root),
                         model_files=model_files(root),
                         withheld=withheld,
+                        receivers=receivers,
+                        pretrained_outside=outside,
                         accounts=accounts,
                     )
                 ).encode()
@@ -937,6 +1132,9 @@ def backup(root, archive, kind="manual", *, started=None):
     )
     write_json(_backup_folder(root) / BACKUP_STATUS, record, durable=True)
     record_backup(root, record)
+    if outside:
+        print(f"재확인 필요 · 사전 학습 가중치 폴더 {outside} 항목은 데이터 폴더 밖에 있어 백업에 포함하지 않았습니다. "
+              "이 폴더를 따로 보관하십시오. 복원한 서버에 이 폴더가 없으면 그 가중치로 학습한 운영 모델의 지정이 해제됩니다.")
     return record
 
 
@@ -1067,7 +1265,7 @@ def backup_summary(record):
     )
 
 
-def restore_legacy(root, archive_sha256):
+def restore_legacy(root, archive_sha256, *, acknowledged=False):
     # Manual tar archives used a top-level data directory. Upgrade archives used ".".
     if not (root / "projects").is_dir():
         children = [path for path in root.iterdir() if path.name != INCOMPLETE]
@@ -1083,8 +1281,11 @@ def restore_legacy(root, archive_sha256):
     dropped = _drop_subscriptions(root)
     _end_sign_ins(root)
     _distrust_derived(root)
+    _renumber_notices(root)
+    _tell_again(root)
     actual = inventory(root)
     _record_restore(root, archive_sha256, actual)
+    print(_newer_decisions(None))
     print("재확인 필요 · 구형 백업에는 수량과 해시 비교 기준이 없습니다. 사진, 모델, 판정, 계정과 권한을 비교하지 않았습니다.")
     print(SIGN_IN_NOTICE)
     if dropped:
@@ -1094,6 +1295,7 @@ def restore_legacy(root, archive_sha256):
         print(
             f"{pid} 열림 · 사진 {item['photos']} · 이름표 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']}"
         )
+    _review_pretrained(root, archive_sha256, None, acknowledged)
 
 
 def _reset_item(item):
@@ -1122,7 +1324,7 @@ def check_members(tar):
 
     for item in tar:
         name = PurePosixPath(item.name)
-        if INCOMPLETE in name.parts:
+        if INCOMPLETE in name.parts or AWAITING in name.parts:
             raise ValueError("백업 파일에 복원 중단 표시가 들어 있어 복원할 수 없습니다.")
         if name.is_absolute() or ".." in name.parts or not (item.isfile() or item.isdir() or item.issym()
                                                              or item.islnk()):
@@ -1162,6 +1364,20 @@ def _interrupted(root, folder):
     return folder == root and mark == b"restore in progress\n" and stat.S_IMODE(folder.stat().st_mode) == 0o700
 
 
+def _mounted(folder):
+    """Also for a volume on the same file system as its parent, which os.path.ismount cannot tell from a folder."""
+    if os.path.ismount(folder):
+        return True
+    name = os.path.realpath(folder)
+    for character in "\\ \t\n":
+        name = name.replace(character, f"\\{ord(character):03o}")
+    try:
+        mounts = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return False
+    return any(line.split(" ")[4] == name for line in mounts.splitlines())
+
+
 def _clear_stage(folder):
     # The service never opens this retired name. Keep the marker until its data is gone so the next
     # attempt can recognize a second interruption, too.
@@ -1173,7 +1389,8 @@ def _clear_stage(folder):
         else:
             child.unlink()
     (folder / INCOMPLETE).unlink()
-    folder.rmdir()
+    if not _mounted(folder):
+        folder.rmdir()
 
 
 def _retire_interrupted(root):
@@ -1181,10 +1398,26 @@ def _retire_interrupted(root):
     with data_lock(root):
         if not _interrupted(root, root):
             raise ValueError("복원 중단 표시를 확인하지 못했습니다. 기존 폴더를 보존하고 새 경로를 지정하십시오.")
+        if _mounted(root):
+            _clear_stage(root)  # a volume cannot be renamed; the marker goes last here, too
+            return
         retired = Path(tempfile.mkdtemp(dir=root.parent, prefix=_restore_prefix(root)))
         os.replace(root, retired)
         _sync_directory(root.parent)
         _clear_stage(retired)
+
+
+def _mark_restore(root, folder):
+    with (folder / INCOMPLETE).open("xb") as stream:
+        stream.write(_restore_mark(root, folder))
+        stream.flush()
+        os.fsync(stream.fileno())
+    _sync_directory(folder)
+
+
+def _empty_volume(root):
+    """A container's data folder is a mounted volume: it exists before anything is restored into it."""
+    return _mounted(root) and not any(root.iterdir())
 
 
 def begin_restore(root):
@@ -1192,21 +1425,21 @@ def begin_restore(root):
     if root.is_symlink():
         raise ValueError("복원 대상에 바로 가기를 사용할 수 없습니다.")
     if root.exists():
-        if not (root / INCOMPLETE).is_file():
+        if (root / INCOMPLETE).is_file():
+            _retire_interrupted(root)
+        elif not _empty_volume(root):
             raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
-        _retire_interrupted(root)
+        if _mounted(root):
+            os.chmod(root, 0o700)
+            _mark_restore(root, root)
+            return
     prefix = _restore_prefix(root)
     for stale in root.parent.iterdir():
         if stale.name.startswith(prefix) and _interrupted(root, stale):
             _clear_stage(stale)
     stage = Path(tempfile.mkdtemp(dir=root.parent, prefix=prefix))
     os.chmod(stage, 0o700)
-    marker = stage / INCOMPLETE
-    with marker.open("xb") as stream:
-        stream.write(_restore_mark(root, stage))
-        stream.flush()
-        os.fsync(stream.fileno())
-    _sync_directory(stage)
+    _mark_restore(root, stage)
     os.rename(stage, root)
     _sync_directory(root.parent)
 
@@ -1220,16 +1453,21 @@ def finish_restore(root):
         os.close(fd)
 
 
-def restore(root, archive):
+def restore(root, archive, *, acknowledged=False):
     if archive.resolve().is_relative_to(root.resolve()):
         raise ValueError("백업 파일이 복원 대상 안에 있습니다. 백업 파일과 분리된 새 경로에 복원하십시오.")
     # Serialize from admission until publication. A second command cannot distinguish a live restore
     # from a cut one by looking at the marker alone.
     with data_lock(root.parent, busy="같은 상위 폴더에서 다른 작업이 진행 중입니다. 완료 후 다시 확인하십시오."):
-        _restore_locked(root, archive)
+        if waiting := _awaiting(root, archive):
+            with data_lock(root):
+                _review_pretrained(root, waiting["archiveSha256"], waiting.get("original"), acknowledged)
+                finish_restore(root)
+            return
+        _restore_locked(root, archive, acknowledged=acknowledged)
 
 
-def _restore_locked(root, archive):
+def _restore_locked(root, archive, *, acknowledged=False):
     begin_restore(root)
     try:
         # Use one open file for extraction and the administrator's receipt, even if the path is replaced.
@@ -1244,7 +1482,7 @@ def _restore_locked(root, archive):
             if (before.st_size, before.st_ctime_ns) != (after.st_size, after.st_ctime_ns):
                 raise ValueError("복원 중 백업 파일이 바뀌었습니다. 파일을 대조한 뒤 다시 복원하십시오.")
         if not (root / MANIFEST).exists():
-            restore_legacy(root, archive_sha256)
+            restore_legacy(root, archive_sha256, acknowledged=acknowledged)
             finish_restore(root)
             return
         manifest = json.loads((root / MANIFEST).read_bytes())
@@ -1271,6 +1509,9 @@ def _restore_locked(root, archive):
         dropped = _drop_subscriptions(root)
         _end_sign_ins(root)
         _distrust_derived(root)
+        waiting = _hold_notifications(root, manifest)
+        _renumber_notices(root)
+        _tell_again(root)
         actual = inventory(root)
         for pid in actual.keys() | manifest["projects"].keys():
             expected = manifest["projects"].get(pid, {})
@@ -1309,6 +1550,10 @@ def _restore_locked(root, archive):
         excluded = manifest.get("withheld")
         for item in excluded or []:
             print("재설정 필요 · " + WITHHELD_NOTICE[_reset_item(item)].format(path=item.get("path")))
+        if waiting:
+            print(f"판정 통보 보관 · 프로젝트 {len(waiting)}개의 새 통보는 주소와 서명 암호를 다시 등록할 때까지 보내지 않고 "
+                  "보관하며, 등록하면 차례로 보냅니다. 더 이상 통보하지 않는 프로젝트는 판정 통보 화면에서 통보를 끝내십시오.")
+        print(_newer_decisions(snapshot_at))
         print(SIGN_IN_NOTICE)
         if dropped:
             print(SUBSCRIPTION_NOTICE)
@@ -1324,7 +1569,10 @@ def _restore_locked(root, archive):
             print("결정 기록 파일 해시 일치" if decisions_verified else "결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.")
         _record_restore(root, archive_sha256, actual, len(manifest["model_files"]), categories,
                         photos_verified=photos_verified, snapshot_at=snapshot_at, decisions_verified=decisions_verified)
+        _review_pretrained(root, archive_sha256, manifest.get("pretrained_outside"), acknowledged)
         finish_restore(root)
+    except PretrainedReview:
+        raise  # complete and compared: kept, marked, for the administrator's answer
     except BaseException:
         if _interrupted(root, root):
             _retire_interrupted(root)
@@ -1357,6 +1605,7 @@ def main():
     parser.add_argument("archive", type=Path, nargs="?")
     # deploy/backup-scheduled and deploy/upgrade name their runs so the storage screen can tell them apart.
     parser.add_argument("--kind", choices=BACKUP_KINDS, default=os.environ.get("MV_BACKUP_KIND") or "manual")
+    parser.add_argument("--ack-pretrained-removal", action="store_true")
     args = parser.parse_args()
     if args.action == "restore" and args.root.is_symlink():
         print("복원 실패 · 복원 대상에 바로 가기를 사용할 수 없습니다.", file=sys.stderr)
@@ -1371,10 +1620,14 @@ def main():
         else:
             if not args.archive:
                 parser.error("백업 파일을 지정하십시오.")
-            archive = args.archive.resolve()
+            typed = Path(os.path.abspath(args.archive))
+            archive = typed.resolve()
             if args.action == "backup":
                 started = datetime.now(timezone.utc)
                 try:
+                    if not archive.is_relative_to(root) and any(p.resolve().is_relative_to(root) for p in typed.parents):
+                        raise ValueError(f"백업 파일의 경로가 데이터 폴더 안의 바로 가기를 거쳐 폴더 밖으로 나갑니다 · {typed} "
+                                         "바로 가기를 지우거나 데이터 폴더 밖의 경로를 직접 지정하십시오.")
                     wait = backup_lock_wait()
                     with data_lock(root, busy=BACKUP_BUSY, wait=wait,
                                    waiting=BACKUP_WAITING.format(int(wait))), interruptible_backup():
@@ -1396,10 +1649,13 @@ def main():
                             pass
                     raise
             else:
-                if root.exists() and not (root / INCOMPLETE).is_file():
+                if root.exists() and not (root / INCOMPLETE).is_file() and not _empty_volume(root):
                     raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
-                restore(root, archive)
-                print("복원 완료 · 서비스 시작 후 검사 화면에서 실시간 검사를 다시 시작하십시오.")
+                restore(root, archive, acknowledged=args.ack_pretrained_removal)
+                print("복원 완료 · 서비스 시작 후 관리 화면에서 서버 폴더를 다시 승인하고 검사 화면에서 실시간 검사를 다시 시작하십시오.")
+    except PretrainedReview as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(3)
     except Exception as exc:
         print(f"{'복원' if args.action == 'restore' else '백업·이관'} 실패 · {exc}", file=sys.stderr)
         sys.exit(1)

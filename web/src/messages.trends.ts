@@ -244,6 +244,7 @@ export const search = {
     type: (t: string) => `불량 종류 ${t}`,
     untyped: '종류 없는 불합격',
     held: '보류 중 모델이 합격으로 판단한 사진',
+    change: '한 번의 변경으로 합격이 바뀐 기록',
     verdict: (v: string) => `판정 ${v}`,
   },
   empty: '조건에 맞는 기록이 없습니다.',

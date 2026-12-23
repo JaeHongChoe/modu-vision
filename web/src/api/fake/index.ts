@@ -1355,6 +1355,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                     source: 'inspection' as const,
                     firstReviewer: '민수',
                     decision: r.decision ?? '',
+                    confirmsReject: r.decision === 'NG' && run.mode !== 'sorting',
                     sorting: run.mode === 'sorting',
                     run: run.id,
                     photoId: String(r.id),
@@ -2124,8 +2125,53 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         activeModelId: training.designations(projectId).activeModelId,
         watches: [],
         lineKeys: [],
+        ...(reentry.held > 0
+          ? {
+              receiverReentry: {
+                message:
+                  '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
+                heldCount: reentry.held,
+              },
+            }
+          : {}),
         ...(scene.has('returned-inherited')
           ? { returnedInheritedDecisions: { count: 3, at: '2026-12-01T05:10:00Z' } }
+          : {}),
+        ...(scene.has('unlinked-reject')
+          ? {
+              unlinkedRejects: {
+                count: 22,
+                items: [
+                  {
+                    decisionId: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b-14',
+                    run: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b',
+                    photoId: 14,
+                    name: 'part-000731.png',
+                    why: 'picture' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: true,
+                  },
+                  {
+                    decisionId: '19d0b3c4e5f6478899aabbccddeeff00-3',
+                    run: '19d0b3c4e5f6478899aabbccddeeff00',
+                    photoId: 3,
+                    name: null,
+                    why: 'record' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: false,
+                  },
+                  {
+                    decisionId: 'line-0f3a',
+                    run: null,
+                    photoId: null,
+                    name: 'part-000698.png',
+                    why: 'line' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: true,
+                  },
+                ],
+              },
+            }
           : {}),
         ...(scene.has('line-pass-withdrawn')
           ? {
@@ -2199,6 +2245,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                     folder: '2라인 입고',
                     state: 'waiting' as const,
                     at: '2026-12-01T05:14:00Z',
+                    place: '합격',
+                    target: '불합격',
                   },
                 ],
               },
@@ -2678,6 +2726,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return { split: 'test', total, defects, missed, overcalls };
   }
 
+  const reentry = { held: scene.has('receiver-reentry') ? 4 : 0 };
   const site = createFakeSite(
     opts.speedUp,
     reading,
@@ -2705,6 +2754,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     {
       speedUp: opts.speedUp,
       today: scene.has('today'),
+      reentry,
       reservations,
       ...(api.trends ? { search: api.trends.search } : {}),
       startWatch: (id, watch) => {

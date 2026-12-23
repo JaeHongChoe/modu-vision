@@ -15,7 +15,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, inspection, photo_pages, routes, store
 from .errors import ApiV2Error
-from . import operations_status
+from . import operations_status, unstarted
 
 router = APIRouter()
 
@@ -81,6 +81,9 @@ class HomeSummary(BaseModel):
     items: list[HomeProject]
     trainingDevice: TrainingDeviceState | None = None
     storageWarning: StorageWarning | None = None
+    # The projects that are missing in ``items`` because they could not be started or read, and those with an inspection
+    # that cannot be read.
+    stoppedProjects: list[unstarted.StoppedProject] = []
 
 
 # The result screen says not to inspect with a spatial model whose validation photos were mostly not located.
@@ -140,7 +143,9 @@ def should_retrain(project, model_id, *, approval_missing=False):
 def review_queue(runs):
     """Prefer real inspection work while preserving newest-first order within each group."""
     pending = [run for run in runs if run["reviewCount"]]
-    first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
+    # An inspection with a first decision left goes before one that only waits for second persons.
+    first = next(iter(sorted(pending, key=lambda run: (not run.get("firstDecisions", run["reviewCount"]),
+                                                       bool(run.get("trial"))))), None)
     return first, sum(run["reviewCount"] for run in pending if run.get("trial"))
 
 
@@ -175,18 +180,21 @@ def summarize(project, actor=None):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
-                                    check_state=state, reader=(actor["username"] if actor and
-                                    access.role(state, actor) not in ("admin", "manager") else None))
-            # This is the work of the first decision. A pass that waits for its second person is offered as a
-            # second check (review_queue.py) and is not counted here once more.
-            run["reviewCount"] -= run.pop("unconfirmedPassCount", 0)
+                                    check_state=state)
+            # ``reviewCount`` is the photos that are a re-check now, for every reader and like every other page. The part
+            # of it that only waits for a second person decides here which inspection is opened first and is not told.
+            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
             continue
-        except sqlite3.OperationalError:
+        except ApiV2Error:
+            raise
+        except unstarted.UNREADABLE as exc:
             if (root / "run.sqlite").is_file():
-                raise
+                if unstarted.passing(exc):
+                    raise
+                unstarted.inspection_unreadable(project, root.name, exc)
     runs.sort(key=lambda run: (run["createdAt"] or "", run["id"]), reverse=True)
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
@@ -260,9 +268,12 @@ def summarize(project, actor=None):
 @router.get("/home", openapi_extra=policy("read"))
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
-    items = []
+    items, seen = [], []
     from . import carried
     for project in project_page(request, offset, limit):
+        if unstarted.held(project["project_dir"]):
+            continue
+        seen.append(project)
         # Counts, passes and the next review are not answered from a project whose inspections are still
         # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
         if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
@@ -280,4 +291,5 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     )):
         warning = dict(message=DISK_MESSAGE, freeBytes=free, minimumFreeBytes=minimum)
     # The device is shown on the home screen only when training cannot start because of it.
-    return {"items": items, "trainingDevice": training_device.problem(request), "storageWarning": warning}
+    return {"items": items, "trainingDevice": training_device.problem(request), "storageWarning": warning,
+            "stoppedProjects": unstarted.listed(request, seen)}

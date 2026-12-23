@@ -1,6 +1,8 @@
 """Translate stored evaluation and inspection evidence into printable tables."""
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
@@ -34,8 +36,10 @@ def label(value):
 
 
 class Tables(list):
-    """The report's tables, in order, with the first page (``cover``) that summarizes them."""
+    """The report's tables, in order, with the first page (``cover``) that summarizes them. ``written_from``: what an
+    inspection report was written from besides the inspection itself (``issuing``)."""
     cover = None
+    written_from = None
 
 
 def document_number(job_id):
@@ -685,6 +689,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             db.execute("begin")
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
             current = store.metadata(project)[0]
+        settings = _settings(deepcopy(current))
         model_id = spec["modelId"]
         entry = inspection._model_entry(project,model_id)
         sorting = spec.get("mode") == "sorting"
@@ -761,18 +766,12 @@ def make_inspection(request, project, root, generated, job_id=None):
             reviewers.update(row[4] for row in checks.rows)
             moments.extend(row[6] for row in checks.rows)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
-        unconfirmed = review_claims.unconfirmed_passes(db, current, jid) if not sorting else set()
-        stopped, heading, recorded = {}, pass_stops.HEADING, {}
+        unconfirmed, stopped, heading = set(), {}, pass_stops.HEADING
         if not sorting:
             # A new report says the verdicts of now. Why a pass is none any more is named beside it.
-            facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
-                     if table_exists(db, "evidence") else inspection.NO_FACTS)
             with decision_records.connection(store.v2_dir(project)) as ledger:
-                stops = pass_stops.Stops(project, current, ledger)
-                heading = stops.heading
-                stopped = inspection.handout_stops(
-                    db, stops, spec, jid,
-                    db.execute(f"select p.*, {facts} where p.result is not null"), unconfirmed)
+                unconfirmed, stopped, heading = _standing(project, db, spec, jid, current, ledger)
+        standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         for raw in db.execute("select * from photos order by id"):
             pid = raw["id"]
             stored = raw["decision"]
@@ -893,4 +892,66 @@ def make_inspection(request, project, root, generated, job_id=None):
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     if check_summary:
         tables.cover.facts.append(["두 사람 확인 이력", check_summary])
+    tables.written_from = None if sorting else standing, settings
     return tables
+
+
+def _settings(state):
+    """The project's settings without who is working on what at the moment, which no report says."""
+    return {key: value for key, value in state.items() if key not in ("stateRevision", "reviewClaims", "labelClaimsReconciled")}
+
+
+def _standing(project, db, spec, jid, state, ledger):
+    """What the project and its ledger say about this inspection's passes: the photos that wait for a second person, why
+    each other pass is none now, and the heading of that column."""
+    unconfirmed = review_claims.unconfirmed_passes(db, state, jid)
+    facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
+             if table_exists(db, "evidence") else inspection.NO_FACTS)
+    stops = pass_stops.Stops(project, state, ledger)
+    # A pass whose record cannot be matched waits for no second person: it is named with that reason.
+    asked = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(unconfirmed))
+             if outcome == "pending"}
+    stopped = inspection.handout_stops(
+        db, stops, spec, jid, db.execute(f"select p.*, {facts} where p.result is not null"), asked)
+    return unconfirmed - set(stopped), stopped, stops.heading
+
+
+@contextmanager
+def issuing(project, root):
+    """Around the writing of one inspection report. Gives ``issue(tables, publish)``: is everything still as the report
+    was written? Then ``publish()`` runs before anything can change (True). Otherwise nothing is published (False) and
+    the report has to be written again. A report that was issued stays as it is (``reports.issued``).
+
+    Compared: the inspection (any commit), the project's settings, and the ledger. The ledger gets a record with every
+    line answer, so a commit there is no difference by itself: what it says about this inspection's passes is."""
+    inspection.inspection_counts.ensure(root)
+    with inspection.connection(root) as db, decision_records.connection(store.v2_dir(project)) as ledger:
+        def versions():
+            return (db.execute("pragma data_version").fetchone()[0],
+                    ledger.execute("pragma mes.data_version").fetchone()[0])
+
+        read = versions()
+
+        def issue(tables, publish):
+            standing, settings = tables.written_from
+            with store.project_lock(project):
+                db.execute("begin immediate")
+                try:
+                    ledger.execute("begin immediate")
+                    try:
+                        now, state = versions(), store.metadata(project)[0]
+                        if now[0] != read[0] or _settings(state) != settings:
+                            return False
+                        if now[1] != read[1] and standing is not None:
+                            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                            unconfirmed, stopped, heading = _standing(project, db, spec, root.name, state, ledger)
+                            if (set(unconfirmed), stopped, heading) != standing:
+                                return False
+                        publish()
+                        return True
+                    finally:
+                        ledger.rollback()
+                finally:
+                    db.rollback()
+
+        yield issue

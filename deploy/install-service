@@ -7,6 +7,7 @@
 #
 # Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
 # ~/.config/modu-team/env (mode 600). Keep existing settings unless the operator explicitly supplies new roots.
+# Then asks a short-lived unit whether the write restriction holds here (docs/deploy.md, 3) and says what it found.
 # --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin name when they do not exist (trials only).
 # Stops before writing anything when the port is taken or this account's service runs another checkout (--replace).
 set -euo pipefail
@@ -40,6 +41,13 @@ key=${key:-$data/tls/server.key}
 for path in "$data" "$cert" "$key"; do
     [[ $path == /* ]] || { echo "절대 경로가 필요합니다: $path" >&2; exit 2; }
 done
+for path in "$root" "$data" "$cert" "$key"; do
+    case $(realpath -m -- "$path")/ in
+        /tmp/*|/var/tmp/*)
+            echo "임시 폴더(/tmp, /var/tmp)에 있는 경로는 쓸 수 없습니다. 서비스에서는 보이지 않고 서버를 재부팅하면 지워질 수 있습니다: $path" >&2
+            exit 2;;
+    esac
+done
 [[ -x .team-backend/bin/python ]] || { echo "먼저 deploy/install로 설치하십시오." >&2; exit 1; }
 MV_DATA="$data" deploy/check-other-installation --service --port "$port" "${replace[@]}"
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
@@ -72,8 +80,16 @@ IFS=: read -r -a roots <<< "$roots_value"
 for allowed in "${roots[@]}"; do
     [[ -n $allowed ]] || continue
     [[ $allowed == /* ]] || { echo "검사 폴더는 절대 경로로 지정하십시오." >&2; exit 2; }
+    case $(realpath -m -- "$allowed")/ in
+        /tmp/*|/var/tmp/*) echo "검사 폴더로 임시 폴더(/tmp, /var/tmp)를 쓸 수 없습니다. 서비스에서는 보이지 않습니다: $allowed" >&2; exit 2;;
+    esac
     writable+=" $(word "-$allowed")"
 done
+# The administrator screens install pretrained weights here, also when the folder lies outside the data folder.
+if [[ -f $config/env ]]; then
+    cache=$(sed -n 's/^PRETRAINED_WEIGHTS_CACHE_DIR=//p' "$config/env" | tail -n 1)
+    if [[ $cache == /* && $cache != "$data"/* && $cache != *[[:cntrl:]%\$\\\"\']* ]]; then writable+=" $(word "-$cache")"; fi
+fi
 if ((self_signed)) && [[ ! -e $cert && ! -e $key ]]; then
     name=${origin#*://}
     name=${name%%/*}
@@ -159,6 +175,31 @@ if grep -q '%h/modu-vision' "$units/modu-team.service" "$units/modu-team-backup.
     echo "서비스 파일에 기본 경로가 남았습니다." >&2
     exit 1
 fi
+
+# Does this machine apply the write restriction? Only a real unit tells: where user namespaces are not available, the
+# service either starts without the restriction and nobody is told, or it does not start at all.
+confinement() {
+    local settings answer status=0
+    mapfile -t settings < <(grep -E '^(NoNewPrivileges|PrivateUsers|PrivateTmp|Protect[A-Za-z]+|ReadWritePaths|Restrict[A-Za-z]+|LockPersonality)=' \
+        "$units/modu-team.service")
+    answer=$(timeout 60 systemd-run --user --quiet --wait --pipe "${settings[@]/#/--property=}" /bin/sh -c '
+        try() { file=$(mktemp "$1/.team-sandbox-probe.XXXXXXXX.log" 2>/dev/null) && rm -f -- "$file" && echo "$2"; }
+        try "$1" data; try "$2" outside; echo asked' _ "$data" "$root" < /dev/null 2>/dev/null) || status=$?
+    case $status:${answer//$'\n'/ } in
+        0:"data asked") echo "쓰기 제한 확인: 서비스는 데이터 폴더와 지정한 검사 폴더에만 쓸 수 있습니다.";;
+        0:*outside*)
+            echo "경고: 이 서버의 systemd가 쓰기 제한을 적용하지 않습니다($(systemctl --version 2>/dev/null | head -n 1))." >&2
+            echo "  서비스가 데이터 폴더 밖에도 쓸 수 있습니다. docs/deploy.md 3절의 '쓰기 제한'을 확인하십시오." >&2;;
+        0:asked|217:|226:)
+            # A server that does not start helps nobody. The restriction goes, in plain sight.
+            sed -E '/^(PrivateUsers|PrivateTmp|Protect[A-Za-z]+|ReadWritePaths)=/d' "$units/modu-team.service" > "$units/modu-team.service.tmp"
+            mv -f -- "$units/modu-team.service.tmp" "$units/modu-team.service"
+            echo "경고: 이 서버에서는 쓰기 제한을 켠 서비스가 시작되지 않아 제한 없이 등록했습니다." >&2
+            echo "  서비스가 이 계정으로 쓸 수 있는 모든 폴더에 쓸 수 있습니다. docs/deploy.md 3절의 '쓰기 제한'을 확인하고 원인을 해결한 뒤 이 명령을 다시 실행하십시오." >&2;;
+        *) echo "주의: 시험 서비스를 시작하지 못해 쓰기 제한이 적용되는지 확인하지 못했습니다. 서비스 계정으로 로그인한 터미널에서 이 명령을 다시 실행하십시오." >&2;;
+    esac
+}
+confinement
 
 if ((start)); then
     systemctl --user daemon-reload

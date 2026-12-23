@@ -182,7 +182,7 @@ def test_webhook_state_and_signed_test_delivery(team, monkeypatch):
     queued = api.post(url + "/test", headers=admin)
     assert queued.status_code == 202
     delivery = queued.json()["deliveryId"]
-    assert api.get(url).json() == dict(configuredBy="admin", enabled=True, url=address, pendingCount=1, failedCount=0, attempts=[])
+    assert api.get(url).json() == dict(configuredBy="admin", enabled=True, url=address, reentryRequired=False, pendingCount=1, failedCount=0, attempts=[])
 
     def post(url, data, headers, **kwargs):
         assert url == address
@@ -198,7 +198,7 @@ def test_webhook_state_and_signed_test_delivery(team, monkeypatch):
     assert result["pendingCount"] == 1 and attempt["deliveryId"] == delivery
     assert attempt["status"] == 503 and attempt["error"] == "http_error" and attempt["attemptedAt"]
     assert api.put(url, headers=admin, json={"url": None}).json() == {"enabled": False}
-    assert api.get(url).json() == dict(configuredBy=None, enabled=False, url=None, pendingCount=0, failedCount=0, attempts=[])
+    assert api.get(url).json() == dict(configuredBy=None, enabled=False, url=None, reentryRequired=False, pendingCount=0, failedCount=0, attempts=[])
     assert api.get(f"/api/v2/projects/{project}/decisions").json()["items"] == []
     bad_range = api.get(f"/api/v2/projects/{project}/decisions",
                         params={"start": "2026-12-02T00:00:00Z", "end": "2026-12-01T00:00:00Z"})

@@ -30,6 +30,7 @@ import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAl
 import { lineChangeUnconfirmed } from '../../api/line';
 import { inspectionWork, unprocessedCount } from './inspectionWork';
 import { UnprocessedRuns } from './UnprocessedRuns';
+import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -71,6 +72,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
@@ -687,6 +689,29 @@ function OperationalNotices({
           />
         )
       )}
+      {current?.receiverReentry && (
+        <WarningBox
+          tone="warn"
+          title={M.receiverReentry.title}
+          body={M.receiverReentry.body(
+            current.receiverReentry.message,
+            current.receiverReentry.heldCount,
+            admin,
+          )}
+        >
+          {admin && (
+            <Link
+              className="link"
+              to={`/admin/line-keys?project=${encodeURIComponent(project.id)}#webhook-title`}
+            >
+              {M.receiverReentry.link}
+            </Link>
+          )}
+        </WarningBox>
+      )}
+      {current?.unlinkedRejects && (
+        <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
+      )}
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
         <WarningBox
@@ -756,6 +781,42 @@ function OperationalNotices({
           </Link>
         </WarningBox>
       )}
+      {current?.passesChanged?.map((c) => (
+        <div
+          className="warn"
+          role="group"
+          key={c.change}
+          aria-label={M.passesChanged.title(c.kind === 'upgrade')}
+        >
+          <b>{M.passesChanged.title(c.kind === 'upgrade')}</b>
+          <p>
+            {M.passesChanged.body(
+              c.ended,
+              c.standing,
+              c.lines,
+              formatDateTime(c.at) || null,
+              c.kind === 'upgrade' ? undefined : (c.notices ?? null),
+            )}{' '}
+            {c.kind === 'upgrade' ? M.passesChanged.upgradeNote : M.passesChanged.settingNote}
+          </p>
+          <details className="adv">
+            <summary>{M.passesChanged.listLabel}</summary>
+            <ul aria-label={M.passesChanged.listLabel}>
+              {c.items.map((item) => (
+                <li key={item.decisionId}>
+                  {M.passesChanged.item(item.name ?? null, item.partId ?? null, item.verdict)}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <Link
+            className="link"
+            to={`/p/${project.id}/operate/records?change=${encodeURIComponent(c.change)}`}
+          >
+            {M.passesChanged.all(c.ended + c.standing)}
+          </Link>
+        </div>
+      ))}
       {current?.singlePersonLinePasses && (
         <div className="warn" role="group" aria-label={M.singleLine.title}>
           <b>{M.singleLine.title}</b>
@@ -838,6 +899,7 @@ function OperationalNotices({
           )}
         />
       )}
+      {current?.stopped && <StoppedNotice stopped={current.stopped} />}
       {current?.passCopyIssues && (
         <PassCopyNotice
           project={project}
@@ -911,7 +973,7 @@ function Todo({
     runs.isSuccess ? runs.data : [],
     removed.isSuccess ? removed.data : [],
   );
-  const { total, trialCount, first, runs: openCount } = reviewQueue(open);
+  const { total, waiting, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
   const linePending = line.enabled && line.query.isPending;
@@ -921,7 +983,9 @@ function Todo({
   const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
-  const otherChecks = field?.secondChecksPending ?? 0;
+  // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
     !linePending &&
     !lineError &&
@@ -981,6 +1045,7 @@ function Todo({
               {M.todo.reviewRuns(openCount)}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
+            {waiting > 0 && <p className="small">{M.todo.parts(total - waiting, waiting)}</p>}
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
             {!inspect && <p className="small muted">{M.todo.readOnly}</p>}
             {trialCount > 0 && (
@@ -989,11 +1054,20 @@ function Todo({
               </p>
             )}
           </div>
-          {inspect ? (
+          {inspect && waiting === total ? null : inspect ? (
             <Button
               variant="primary"
               size="big"
-              aria-label={trialOnly ? M.todo.startTrialAria(total) : M.todo.startAria(total)}
+              aria-label={
+                waiting > 0
+                  ? M.todo.startFirstAria(
+                      trialOnly ? M.todo.startTrial : M.todo.start,
+                      total - waiting,
+                    )
+                  : trialOnly
+                    ? M.todo.startTrialAria(total)
+                    : M.todo.startAria(total)
+              }
               onClick={() =>
                 navigate(operatePath(project.id, `inspect/${first.id}`), {
                   state: reviewEntryState,
@@ -1049,7 +1123,7 @@ function Todo({
               </p>
             </div>
             <Button
-              variant={total ? 'default' : 'primary'}
+              variant={total > waiting ? 'default' : 'primary'}
               size="big"
               aria-label={(line.withoutPhoto ? M.todo.lineRecordsStartAria : M.todo.lineStartAria)(
                 line.total,
@@ -1078,11 +1152,14 @@ function Todo({
         <div className="op-todo-row">
           <div>
             <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">{M.todo.secondScope}</p>
+            <p className="small muted">
+              {M.todo.secondScope}
+              {total > 0 && <> {M.todo.secondIncluded}</>}
+            </p>
             {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
           </div>
           <Button
-            variant={total || line.total ? 'default' : 'primary'}
+            variant={total > waiting || line.total ? 'default' : 'primary'}
             size="big"
             aria-label={M.todo.secondStartAria(second.total)}
             disabled={second.open.isPending}
@@ -1609,7 +1686,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
           error={today.error}
           message={
             today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? M.today.summaryUnavailable
+              ? today.error.message // 어느 기록인지 서버 문장이 말한다
               : M.today.failed
           }
           onRetry={() => void today.refetch()}
@@ -1631,6 +1708,9 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
     </Card>
   );
 }
+
+/** 이름을 다 적지 않고 보이는 기록 수 */
+const UNREADABLE_SHOWN = 5;
 
 function TodayFigures({
   state,
@@ -1660,6 +1740,30 @@ function TodayFigures({
         <p className="warn small" role="status">
           {M.today.capped(state.read)}
         </p>
+      )}
+      {(c.unreadable?.length ?? 0) > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.unreadable(c.unreadable!.length)}</p>
+          <ul aria-label={M.today.unreadableList}>
+            {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>
+                {id}{' '}
+                <Link
+                  className="link"
+                  to={operatePath(
+                    projectId,
+                    `inspect/${encodeURIComponent(id.slice(0, id.lastIndexOf('-')))}`,
+                  )}
+                >
+                  {M.passCopy.link}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {c.unreadable!.length > UNREADABLE_SHOWN && (
+            <p>{M.passCopy.more(c.unreadable!.length - UNREADABLE_SHOWN)}</p>
+          )}
+        </div>
       )}
       <div className={c.sorted > 0 ? 'stat-row op-stats with-sorting' : 'stat-row op-stats'}>
         <div>

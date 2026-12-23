@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 STATE = "inspection-device.json"
 TOLERANCE = 1e-3
@@ -166,10 +167,10 @@ def read(data=None):
 def write(data, result):
     path = state_path(data)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    scratch = path.with_suffix(".tmp")
-    scratch.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(scratch, 0o600)
-    os.replace(scratch, path)
+    # A new file under a random name (mode 600): a link left at a fixed name would be written through.
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as scratch:
+        scratch.write(json.dumps(result, ensure_ascii=False, indent=1))
+    os.replace(scratch.name, path)
 
 
 def main(argv=None):
