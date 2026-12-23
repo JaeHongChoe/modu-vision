@@ -17,6 +17,7 @@ import { dropKept, keepBoxes, keptBoxes, restoreKept } from '../../domain/boxKee
 import {
   followRename,
   goneKinds,
+  KIND_GONE,
   likelyRename,
   renamedKinds,
   sameExceptRenames,
@@ -30,9 +31,6 @@ import { useAccount } from '../TeamSession';
 
 /** 마지막 변경 뒤 이만큼 조용하면 저장한다 */
 export const SAVE_DELAY_MS = 400;
-
-/** 박스의 종류가 없어져 저장하지 않은 상태 (서버의 코드가 아니다) */
-export const KIND_GONE = 'kind_gone';
 
 /** 사진 한 장의 박스와 확인 상태. 되돌리기 이력도 이 둘을 함께 남긴다. */
 export type PhotoState = { boxes: Box[]; reviewed: boolean };

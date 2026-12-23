@@ -1,5 +1,8 @@
 import type { Box } from '../api/types';
 
+/** 박스의 종류가 없어져 저장하지 않은 상태 (서버의 코드가 아니다) */
+export const KIND_GONE = 'kind_gone';
+
 /** 종류 목록과 사진마다의 박스 (서버에서 한 번 읽은 값) */
 export interface KindsView {
   classes: readonly string[];
