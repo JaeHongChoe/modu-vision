@@ -157,8 +157,13 @@ class ProjectContextMiddleware:
                     project = registry.local_project(identifier, HTTPConnection(scope),workspace_id=explicit.workspace_id if explicit else None) if identifier else get_current_project(HTTPConnection(scope))
                 if v2_project and state.get('team_actor'):
                     from backend.api.v2.access import visible
+                    from backend.api.v2.errors import ApiV2Error
                     from starlette.concurrency import run_in_threadpool
-                    if not await run_in_threadpool(visible, project, state['team_actor']):
+                    try:
+                        seen = await run_in_threadpool(visible, project, state['team_actor'])
+                    except ApiV2Error:
+                        seen = True  # its settings cannot be read: access.enforce answers with the reason
+                    if not seen:
                         raise HTTPException(404, 'Unknown project')
                 if explicit and explicit.project_id != project['id']:
                     raise HTTPException(403, 'Explicit context project is not authorized')

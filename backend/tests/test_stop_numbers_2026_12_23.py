@@ -6,7 +6,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from backend.api.v2 import inspection, watch
+from backend.api.v2 import decision_records, inspection, watch
 from backend.tests.test_crosscheck_perf_round3_2026_12_22 import quiet_watch  # noqa: F401
 from backend.tests.test_inspection_runs import terminal
 from backend.tests.test_watch_replaced_photos import picture
@@ -137,3 +137,29 @@ def test_a_stop_is_not_confirmed_while_a_count_disagrees(quiet_watch, monkeypatc
     api.post(run + "/cancel").raise_for_status()
     ended = terminal(api, run)
     assert len(asked) == 4 and (ended["state"], ended["total"], ended["queueLength"]) == ("aborted", 1, 0)
+
+
+def test_a_photo_whose_record_raises_keeps_no_other_from_being_recorded(quiet_watch, monkeypatch, caplog):
+    """The rule for every loop over records: the one that raises is named, and the others are recorded all the same."""
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    for number in (2, 3):
+        (folder / f"more{number}.png").write_bytes(picture(10 * number))
+    until(lambda: api.get(run).json()["queueLength"] == 3)
+    original, broken = decision_records.run_record, [1]
+
+    def raises(db, root, project_id, spec, pid, *args):
+        if broken and pid == 2:
+            raise KeyError("something of this record")
+        return original(db, root, project_id, spec, pid, *args)
+
+    monkeypatch.setattr(decision_records, "run_record", raises)
+    api.post(run + "/cancel").raise_for_status()
+    until(lambda: "photos whose record raised: [2]" in caplog.text)
+    shown = api.get(run).json()
+    assert (shown["state"], shown["processed"], shown["counts"]) == ("stopping", 2, {"REVIEW": 2})
+    assert len(api.get(base + "/decisions").json()["items"]) == 2
+    broken.clear()
+    ended = terminal(api, run)
+    assert (ended["state"], ended["total"], ended["counts"], ended["queueLength"]) == ("aborted", 3, {"REVIEW": 3}, 0)
+    assert len(api.get(base + "/decisions").json()["items"]) == 3

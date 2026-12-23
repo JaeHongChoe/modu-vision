@@ -310,7 +310,7 @@ def test_a_stop_between_the_move_and_its_record_does_not_report_the_copy_missing
 
     def moved_then_stopped(project, row, known_pass):
         move(project, row, known_pass)
-        raise PowerCut()  # the file is in the review folder; the record still says it is waiting
+        raise PowerCut()  # the file is in the reject folder; the record still says it is waiting
 
     with monkeypatch.context() as cut:
         cut.setattr(live_copies, "_move", moved_then_stopped)
@@ -318,7 +318,7 @@ def test_a_stop_between_the_move_and_its_record_does_not_report_the_copy_missing
             decide(api, run, api.get(run).json(), 1, "NG", 0, override=True)
         except PowerCut:
             pass
-    assert copies() == {"재검": ["a.png"]}
+    assert copies() == {"불합격": ["a.png"]}   # adjusted: a reject is in 불합격
     live_copies._retry_at.clear()
     live_copies.retry_waiting(project)  # the server's own retry after the restart
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")], returns(project)
@@ -379,6 +379,8 @@ def test_a_pass_withdrawn_by_the_upgrade_input_check_leaves_the_pass_folder(watc
     with inspection.connection(root) as db:
         db.execute("drop index invalidated_input_ids")
         db.execute("update snapshots set copiedLabel=null,copiedName=null")
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("delete from mes.copy_files")   # nor did it keep a list of the copied files
     api.get(run + "/photos").raise_for_status()  # opening the receipt runs the check
     status = api.get(run).json()
     assert status["counts"].get("OK", 0) == 0, status["counts"]  # the pass is withdrawn inside the inspection
@@ -685,7 +687,7 @@ def test_a_move_that_runs_out_of_time_is_recorded_as_waiting_and_finished_by_the
     live_copies.retry_waiting(project)
     assert time.monotonic() - began < 2 and copies() == {"합격": ["a.png"]}
     released.set()  # the folder answers again; the move that was stuck in it now completes
-    until(lambda: copies() == {"재검": ["a.png"]})
+    until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
     live_copies._retry_at.clear()
     live_copies.retry_waiting(project)
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
@@ -1320,7 +1322,8 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         body["carriedDecision"].update(reviewer=None, reviewedAt=None)
         db.execute("update mes.decisions set body=? where id=?", (json.dumps(body, ensure_ascii=False), answers[2]))
     assert decide(api, sources[1][0], sources[1][1], 1, "NG", 1, override=True).status_code == 200
-    assert ledger(api, base)[answers[1]]["verdict"] == "합격"  # the earlier version left it a pass
+    left = ledger(api, base)[answers[1]]   # the earlier version left it a pass; no exit of this version says so
+    assert (left["verdict"], left["recordedVerdict"]) == ("재검", "합격"), left
     # C1 (round 6): no pass is carried, so the upgrade withdraws all three (before C1 it followed the first,
     # withdrew the second and marked the third unverified). The administrator sees the count before upgrading.
     assert team_upgrade_precheck.line_passes(folder) == (0, 3, 0)

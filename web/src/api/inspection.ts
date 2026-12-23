@@ -259,7 +259,7 @@ export interface InspectionRow extends AnomalyThresholds {
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
    * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
-   * 없을 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때 온다. 그 밖의 재검토에는 없다.
+   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
@@ -268,11 +268,14 @@ export interface InspectionRow extends AnomalyThresholds {
     | 'carried_pass_ended'
     | 'decision_undone'
     | 'legacy_history'
+    | 'record_behind'
     | 'settlement_open'
     | 'region_defect'
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
+  /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
+  settledPassAsks?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
   /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */

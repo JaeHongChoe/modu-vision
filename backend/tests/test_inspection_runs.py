@@ -854,7 +854,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
     from backend.api.v2.errors import ApiV2Error
     from backend.tests.test_polish_safety import receipt
 
-    project = {"project_dir": tmp_path}
+    project = {"project_dir": tmp_path, "task": "classification"}
     root = inspection.home(project) / ("a" * 32)
     root.mkdir(parents=True)
     receipt(root, result=dict(verdict="REVIEW"))
@@ -865,6 +865,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
         db.execute("update run set spec=?", (json.dumps(spec),))
         db.executemany("insert into photos values(?,?,?,NULL,NULL,NULL)",
                        [(i, f"{i}.png", '{"verdict":"REVIEW"}') for i in (2, 3, 4)])
+    inspection.store.metadata(project)   # the answer to a pass reads the catalogue, which would take the lock to make it
     requests = [(1, "NG", policy), (1, "NG", policy), (2, "NG", "stale"), (3, "OK", policy), (4, "NG", policy)]
     barrier = threading.Barrier(len(requests))
     lock = inspection.store.project_lock(project)
@@ -927,7 +928,8 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
             assert rows == records == []
             return
         assert sorted(answers[:2]) == ["NG", "revision_conflict"]
-        assert answers[2:] == ["policy_changed", "OK", "NG"]
+        # The pass is recorded; the answer says re-check, because this fragment of a project has no settings to read.
+        assert answers[2:] == ["policy_changed", "REVIEW", "NG"]
         assert rows == [(1, "NG", "담당"), (3, "OK", "담당"), (4, "NG", "확인")]
         assert [(v["rowId"], v["humanVerdict"], v["overrideHistory"][0]["actor"]) for v in records] == rows
         assert all(len(v["overrideHistory"]) == 1 for v in records)
@@ -995,7 +997,9 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
         bodies = [json.loads(body) for body, in db.execute("select body from mes.decisions")]
         assert not any(item.get("carriedDecision") for item in bodies), bodies
     rows = api.get(run + "/photos").json()["items"]
-    assert [r["decision"] for r in rows] == ["NG", "OK", "NG", "OK"]
+    # The second photo shows the same picture as the first, whose reject was saved before it: that pass does not leave.
+    assert [r["decision"] for r in rows] == ["NG", "REVIEW", "NG", "OK"]
+    assert rows[1]["recordedVerdict"] == "OK" and rows[1]["handoutStop"]["code"] == "conflicting_decisions"
     # The other inspection of the same picture repeats neither the pass nor the reject made after it was read.
     assert [r["decision"] for r in api.get(other + "/photos").json()["items"]] == [None, None]
     assert api.get(other).json()["counts"].get("OK", 0) == 0
