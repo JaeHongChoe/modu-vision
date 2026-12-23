@@ -1,5 +1,6 @@
 """Server-side evidence for the line PC cross-check. No network receiver or real model."""
 import json
+import sqlite3
 import threading
 import time
 
@@ -162,6 +163,10 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     monkeypatch.setattr(decision_records.webhook_transport, "post", receiver)
     item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK",
                 pixels="p")
+    (tmp_path / "inspections" / "one").mkdir(parents=True)
+    receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
+    receipt.execute("create table photos(name text, decision text)")
+    receipt.close()
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'https://localhost','fixture')")
         decision_records.save(db, item)
