@@ -143,7 +143,12 @@ def _schema(db):
     for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0"):   # an outbox of an earlier version
         if column.split()[0] not in columns:
             try:
+                within = db.in_transaction
                 db.execute(f"alter table mes.outbox add column {column}")
+                if column == "sent text":   # what that version sent under these numbers is not known (``_claim``)
+                    db.execute("update mes.outbox set sent=''")
+                    if not within:   # whoever opened the ledger begins their own transaction
+                        db.commit()
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc):  # another connection added it first
                     raise
@@ -1798,30 +1803,55 @@ def _next_notice(db, now, decisions):
 
 
 # In the place of ``outbox.sent``: the notice waited in a backup that was restored (``team_restore._tell_again``). The
-# original server can have delivered it since, and a person's reject after it. As a pass it leaves under the number it
-# had, however often it is tried and whatever else its text says, so that a receiver with anything newer drops it. As no
-# pass it gets a new number, or a receiver that has the pass under this one would keep the pass.
+# original server can have delivered it since, and a person's reject after it.
 RESTORED = "restored"
+# What makes a notice the same pass as the one that waited, beside the verdict.
+SAME_PASS = ("decisionId", "photoHash", "modelId")
+
+
+def _waited_pass(sent, body, notice):
+    """The one case in which a delivery number is sent again with another text: a pass that waited in a restored backup
+    and still stands, for the same record, the same photo and the same model. It leaves under the number and the revision
+    it had, so that a receiver that has it, or a reject told since, drops it. Under a higher revision it would stand above
+    that reject. Everything else that says something else is another content (``_claim``).
+
+    What may differ is every other field of ``notice_body.DECISION``, because the text is written when it leaves:
+    - which fields there are, and the wording of ``reasonDetails``, ``policy`` and ``modelDisplayName``: the backup can
+      come from another version of the program;
+    - ``overrideHistory``, ``humanVerdict``, ``reasons``, ``regionDecisions``, ``carriedDecision``, ``decisionSourceRun``
+      and the measured fields (``score``, ``regions``, ``prediction`` and the like): the first start after a restore can
+      write the record again from its inspection;
+    - ``fieldAssignment``: what it says of the automatic pass follows the project's settings.
+    The model that is named is the one that judged (``derive``: from the inspection's own record), not the one in use."""
+    if sent != RESTORED or notice.get("verdict") not in ("합격", "OK"):
+        return False
+    before = record_recovery.readable(body) or {}
+    return before.get("verdict") in ("합격", "OK") and all(before.get(key) in (None, notice.get(key)) for key in SAME_PASS)
 
 
 def _claim(db, oid, attempts, notice):
-    """The last look before a decision notice is handed to the network, inside the ledger's write lock: the
-    revision to send it under, or None when it is not sent (a newer revision exists, or the queue was
-    cleared). One revision never stands for two contents: a retry that says something else gets a new one.
-    The exception is a notice that waited in a restored backup (``RESTORED``)."""
-    row = db.execute("select revision,sent from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
+    """The last look before a decision notice is handed to the network, inside the ledger's write lock: the delivery
+    number and the revision to send it under, or None when it is not sent (a newer revision exists, or the queue was
+    cleared). Neither ever stands for two contents: the receiver can have the last attempt although its answer was lost,
+    and drops a delivery number it knows. So a retry that says something else is a new entry of the queue.
+    The one exception is ``_waited_pass``."""
+    row = db.execute("select revision,sent,body from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
     if row is None:
         return None
-    revision, sent = row
+    revision, sent, body = row
     if revision != _notice_revision(db, notice["decisionId"]):
         _discard(db, oid, attempts, "superseded")
         return None
     content = hashlib.sha256(json.dumps(notice, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    kept = sent == RESTORED and notice.get("verdict") in ("합격", "OK")
+    kept = _waited_pass(sent, body, notice)
     if sent is not None and sent != content and not kept:
-        revision = _new_revision(db, notice["decisionId"])
+        revision, known = _new_revision(db, notice["decisionId"]), oid
+        oid = db.execute("""insert into mes.outbox(body,attempts,due,follow)
+                            select body,attempts,due,follow from mes.outbox where id=?""", (known,)).lastrowid
+        db.execute("update mes.notice_told set queued=? where queued=? and id=?", (oid, known, notice["decisionId"]))
+        _discard(db, known, attempts, "superseded")
     db.execute("update mes.outbox set revision=?,sent=?,held=0 where id=?", (revision, sent if kept else content, oid))
-    return revision
+    return oid, revision
 
 
 # Why a notice is held back (``CannotTell``): the one code and sentence of every place that counts them.
@@ -2082,9 +2112,10 @@ def _deliver_one(directory):
         # The record can have changed since it was read.
         with connection(directory) as db:
             db.execute("begin immediate")
-            revision = _claim(db, oid, attempts, published)
-        if revision is None:
+            claimed = _claim(db, oid, attempts, published)
+        if claimed is None:
             return True
+        oid, revision = claimed
         notice = {**published, NOTICE_REVISION: revision}
         body = json.dumps(notice, ensure_ascii=False)
     else:
