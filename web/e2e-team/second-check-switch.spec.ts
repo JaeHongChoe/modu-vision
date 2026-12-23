@@ -109,6 +109,8 @@ test('두 사람 확인을 켜기 전에 재검이 되는 합격 중 삭제한 �
     };
     const counts = async () => (await send(page, project + '/operation-trends?days=7')).value;
     const first = await train();
+    // 모델의 판정은 학습마다 다르다. 모든 사진을 사람에게 보내 그 판정에 기대지 않는다.
+    expect((await send(page, project, 'PATCH', { reviewThreshold: 1 })).status).toBe(200);
 
     // 사람이 모두 확정한 검사: 한 장은 불합격, 나머지는 한 사람의 합격
     const files = Array.from({ length: 6 }, (_, i) => ({

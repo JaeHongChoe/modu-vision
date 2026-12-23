@@ -22,55 +22,77 @@ async function atBothSizes(page: Page, path: string, check: () => Promise<void>)
   }
 }
 
+interface Inspected {
+  id: string;
+  first: string;
+  run: string;
+  policyRevision: string;
+  review: { id: number; decisionRevision: number }[];
+}
+
+const designateTrained = async (id: string) => {
+  const model = await trainFast(id);
+  await api(`/projects/${id}/models/${model}/active`, { reason: '운영 수의 범위 시험' }, 'PUT');
+  return model;
+};
+const countsOf = (id: string) => api<OperationTrends>(`/projects/${id}/operation-trends?days=7`);
+
+/** 양품 여섯 장을 검사한 프로젝트. 그 여섯 장을 모델이 모두 합격으로 보았으나 보류되어 사람에게 왔는지는 답에 있다. */
+async function inspected(seed: number): Promise<Inspected> {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '운영 수의 범위',
+    task: 'classification',
+    normalLabel: '양품',
+  });
+  await upload(
+    id,
+    Array.from({ length: 48 }, (_, i) => ({
+      name: i + '.png',
+      path: (i < 24 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: partImage(seed + i, i >= 24),
+    })),
+  );
+  const first = await designateTrained(id);
+  const form = new FormData();
+  for (let i = 0; i < 6; i++)
+    form.append(
+      'files',
+      new Blob([new Uint8Array(partImage(seed + 100 + i, false))]),
+      `part-${i}.png`,
+    );
+  const sent = await call<{ id: string }>(`/projects/${id}/models/${first}/inspections/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  expect(sent.status).toBe(202);
+  const run = `/projects/${id}/inspections/${sent.body.id}`;
+  const { policyRevision } = await until(
+    '운영 검사',
+    () => api<{ state: string; policyRevision: string }>(run),
+    (r) => /^(completed|needs_review)$/.test(r.state),
+  );
+  const { items: review } = await api<{ items: Inspected['review'] }>(
+    run + '/photos?current=true&verdict=REVIEW',
+  );
+  return { id, first, run, policyRevision, review };
+}
+
 test('삭제·두 사람 확인·모델 지정 뒤에도 운영 현황과 운영 추이가 무엇을 센 수인지 말한다', async ({
   page,
 }) => {
   test.setTimeout(900_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '운영 수의 범위',
-    task: 'classification',
-    normalLabel: '양품',
-  });
+  // 짧게 학습한 모델은 양품을 모두 불량으로 보기도 한다. 보류된 합격이 있어야 하는 시험이므로 그때는 다른 사진으로
+  // 새 프로젝트에서 다시 시작한다. 화면의 기대는 어느 경우에도 같다.
+  let start = await inspected(4100);
+  for (let n = 1; n < 6 && (await countsOf(start.id)).hold!.held < 6; n++)
+    start = await inspected(4100 + n * 1000);
+  const { id, first, run, policyRevision, review } = start;
   const project = '/projects/' + id;
-  await upload(
-    id,
-    Array.from({ length: 48 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 24 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 4100, i >= 24),
-    })),
-  );
-  const train = async () => {
-    const model = await trainFast(id);
-    await api(`${project}/models/${model}/active`, { reason: '운영 수의 범위 시험' }, 'PUT');
-    return model;
-  };
-  const counts = () => api<OperationTrends>(project + '/operation-trends?days=7');
-  const first = await train();
-
-  // 사람이 모두 확정한 검사: 한 장은 불합격, 나머지는 한 사람의 합격
-  const form = new FormData();
-  for (let i = 0; i < 6; i++)
-    form.append('files', new Blob([new Uint8Array(partImage(5200 + i, false))]), `part-${i}.png`);
-  const sent = await call<{ id: string }>(`${project}/models/${first}/inspections/upload`, {
-    method: 'POST',
-    body: form,
-  });
-  expect(sent.status).toBe(202);
-  const run = `${project}/inspections/${sent.body.id}`;
-  const { policyRevision } = await until(
-    '운영 검사',
-    () => api<{ state: string; policyRevision: string }>(run),
-    (r) => /^(completed|needs_review)$/.test(r.state),
-  );
-  const review = (
-    await api<{ items: { id: number; decisionRevision: number }[] }>(
-      run + '/photos?current=true&verdict=REVIEW',
-    )
-  ).items;
+  const counts = () => countsOf(id);
   expect(review).toHaveLength(6);
+  // 사람이 모두 확정한다: 한 장은 불합격, 나머지는 한 사람의 합격
   for (const [i, photo] of review.entries())
     await api(`${run}/photos/${photo.id}/decision`, {
       decision: i === 0 ? 'NG' : 'OK',
@@ -125,7 +147,7 @@ test('삭제·두 사람 확인·모델 지정 뒤에도 운영 현황과 운영
   });
 
   await test.step('다른 모델을 지정한 뒤: 어느 모델의 수인지, 이전 모델이 놓쳤을 불량이 몇 장인지 말한다', async () => {
-    const second = await train();
+    const second = await designateTrained(id);
     expect(second).not.toBe(first);
     const { hold } = await counts();
     expect(hold).toMatchObject({ modelId: second, held: 0, confirmedFail: 0 });
