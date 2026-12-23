@@ -314,9 +314,9 @@ journalctl --user -u modu-team -n 100 --no-pager
 | Ubuntu 24.04, systemd 255, 설치 직후의 기본값(`kernel.apparmor_restrict_unprivileged_userns=1`) | 시작됨 | **적용되지 않음** |
 | Ubuntu 24.04, systemd 255, `kernel.apparmor_restrict_unprivileged_userns=0` | 시작됨 | 적용됨 |
 
-Ubuntu 24.04의 기본값에서는 일반 계정이 사용자 네임스페이스를 쓸 수 없어 `PrivateUsers`, `ProtectSystem`, `ProtectHome`, `ReadWritePaths`, `PrivateTmp`, `ProtectKernelTunables`, `ProtectControlGroups`가 아무 효과 없이 무시됩니다. 이때 서비스는 서비스 계정이 쓸 수 있는 모든 폴더에 쓸 수 있습니다. `NoNewPrivileges`, `RestrictSUIDSGID`, `LockPersonality`, `RestrictRealtime`은 세 경우에 모두 적용됩니다. 쓰기 제한이 필요하면 시스템 관리자가 `kernel.apparmor_restrict_unprivileged_userns=0`을 `/etc/sysctl.d`에 적고 적용한 뒤 `deploy/install-service`를 다시 실행하고 서비스를 다시 시작하십시오. 이 값은 서버 전체의 모든 계정에 사용자 네임스페이스를 허용하므로 다른 계정이 함께 쓰는 서버에서는 관리자가 먼저 판단해야 합니다.
+Ubuntu 24.04의 기본값에서는 일반 계정이 사용자 네임스페이스를 쓸 수 없어 `PrivateUsers`, `ProtectSystem`, `ProtectHome`, `ReadWritePaths`, `PrivateTmp`, `ProtectKernelTunables`, `ProtectControlGroups`가 아무 효과 없이 무시됩니다. 이때 서비스는 서비스 계정이 쓸 수 있는 모든 폴더에 쓸 수 있습니다. `NoNewPrivileges`, `RestrictSUIDSGID`, `LockPersonality`, `RestrictRealtime`은 세 경우에 모두 적용됩니다. 유닛에 `ProtectKernelModules`처럼 권한(capability)을 내려놓는 설정을 더하면 이 기본값에서는 서비스가 상태 218로 끝나 시작되지 않으므로 줄을 더하지 마십시오. 쓰기 제한이 필요하면 시스템 관리자가 `kernel.apparmor_restrict_unprivileged_userns=0`을 `/etc/sysctl.d`에 적고 적용한 뒤 `deploy/install-service`를 다시 실행하고 서비스를 다시 시작하십시오. 이 값은 서버 전체의 모든 계정에 사용자 네임스페이스를 허용하므로 다른 계정이 함께 쓰는 서버에서는 관리자가 먼저 판단해야 합니다.
 
-위 표는 새로 만든 Ubuntu에 `deploy/install`과 `deploy/install-service`로 설치한 서비스를 실제로 시작해 확인한 결과이며, 배포 파일이 바뀔 때마다 `.github/workflows/installed-service.yml`이 다시 확인합니다. 다른 시스템에서는 확인하지 않았습니다. `deploy/install-service`가 등록할 때마다 같은 설정의 시험 서비스를 잠시 시작해 데이터 폴더 밖에 실제로 써 보고 결과를 알립니다.
+위 표는 GitHub Actions의 Ubuntu 가상 서버에 `deploy/install`과 `deploy/install-service`로 설치한 서비스를 실제로 시작하고, 실행 중인 서비스의 위치에서 데이터 폴더, 홈 폴더 아래의 다른 폴더, `/srv` 아래의 폴더에 파일을 써 보고 확인한 결과입니다. 배포 파일이 바뀔 때마다 `.github/workflows/installed-service.yml`이 다시 확인합니다. 이 가상 서버는 위 설정값을 바꾸지 않은 상태이지만 새로 설치한 Ubuntu와 같지는 않으며, 다른 시스템에서는 확인하지 않았습니다. 현장 서버의 상태는 등록할 때 나오는 아래 문장으로 확인하십시오. `deploy/install-service`가 등록할 때마다 같은 설정의 시험 서비스를 잠시 시작해 데이터 폴더 밖에 실제로 써 보고 결과를 알립니다.
 
 - `쓰기 제한 확인`: 제한이 적용됩니다.
 - `systemd가 쓰기 제한을 적용하지 않습니다`: 서비스는 동작하지만 데이터 폴더 밖에도 쓸 수 있습니다. Ubuntu 24.04의 기본값이 이 경우입니다. 위 표와 설명에 따라 조치하십시오.

@@ -36,6 +36,18 @@ def test_a_long_host_name_goes_into_the_alternative_names_in_full(tmp_path):
     assert LONG in reply.stdout
 
 
+@pytest.mark.parametrize("length", [64, 65])
+def test_the_longest_common_name_and_one_character_more(tmp_path, length):
+    """The name is given here and not taken from the machine: every machine says the same."""
+    host = "inspection-01." + "a" * (length - 23) + ".internal"
+    assert len(host) == length
+    reply = make(tmp_path, "--name", host)
+    assert reply.returncode == 0, reply.stderr
+    text = certificate(tmp_path)
+    assert f"DNS:{host}," in text
+    assert text.splitlines()[0].replace(" ", "").endswith("CN=" + (host if length == 64 else "inspection-01"))
+
+
 def test_an_ordinary_name_stays_the_common_name(tmp_path):
     assert make(tmp_path, "--name", "vision.example.internal").returncode == 0
     text = certificate(tmp_path)

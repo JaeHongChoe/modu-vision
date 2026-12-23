@@ -6,6 +6,8 @@
 #
 #   MV_THROWAWAY_MACHINE=1 scripts/acceptance/installed_service.sh install    install, register, ask
 #   MV_THROWAWAY_MACHINE=1 scripts/acceptance/installed_service.sh register   register again and ask
+#
+# MV_OUTSIDE: a folder of this account that is not below its home folder. Needs sudo (to look through the server's mounts).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ ${MV_THROWAWAY_MACHINE:-} == 1 ]] || { echo "This registers a service. Only on a machine that is thrown away (MV_THROWAWAY_MACHINE=1)." >&2; exit 2; }
@@ -40,15 +42,24 @@ systemctl --user show modu-team.service -p ActiveState -p SubState -p NRestarts 
 # What holds for the running server itself, seen from its own mounts, beside what the installer said.
 pid=$(systemctl --user show modu-team.service -p MainPID --value)
 if ((pid)); then
+    # An attempt, not only a flag: a file of this account, written through the running server's own mounts.
+    look() {
+        state=$(findmnt --task "$pid" -n -o VFS-OPTIONS -T "$1" | tail -n 1 | cut -d, -f1)
+        wrote=$(sudo -n nsenter --target "$pid" --mount -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups -- \
+            sh -c 'if file=$(mktemp "$1/.mv-look.XXXXXXXX" 2>/dev/null); then rm -f -- "$file"; echo yes; else echo no; fi' _ "$1") || wrote='?'
+        echo "the running server sees $1: ${state:-?}, can write a file there: $wrote"
+    }
     held=yes
-    for place in "$PWD" "$HOME/.config"; do
-        state=$(findmnt --task "$pid" -n -o VFS-OPTIONS -T "$place" | tail -n 1 | cut -d, -f1)
-        echo "the running server sees $place: ${state:-?}"
-        [[ $state == ro ]] || held=no
+    for place in "$PWD" "$HOME/.config" ${MV_OUTSIDE:+"$MV_OUTSIDE"}; do
+        look "$place"
+        case $state,$wrote in
+            ro,no) ;;
+            rw,yes) held=no;;
+            *) echo "FAILED: the mount and the attempt do not say the same"; failed=1; held=no;;
+        esac
     done
-    state=$(findmnt --task "$pid" -n -o VFS-OPTIONS -T "$MV_DATA" | tail -n 1 | cut -d, -f1)
-    echo "the running server sees $MV_DATA: ${state:-?}"
-    [[ $state == rw ]] || { echo "FAILED: the data folder is not writable"; failed=1; }
+    look "$MV_DATA"
+    [[ $state,$wrote == rw,yes ]] || { echo "FAILED: the data folder is not writable"; failed=1; }
     said=no
     if grep -q '쓰기 제한 확인' "$HOME/register.log"; then said=yes; fi
     echo "write restriction: holds $held, the installer said $said"
