@@ -17,10 +17,10 @@
 | G5b | 중대 | 두 번째 사람을 기다리는 합격이 다음 검사에서는 대기 표시가 없는 합격 1장으로 셉니다. 두 번째 사람이 다른 의견을 내면 나중에 되돌아가지만, 그 전에는 한 사람의 합격이 최종으로 보입니다. | `backend/api/v2/carried.py`, `backend/api/v2/review_claims.py:153-160` | `test_an_unconfirmed_pass_is_not_repeated_as_final` | **고침**. 판정 규칙을 맡은 가지(`carried.apply`), `7a6de2fc4`에서 합침 |
 | G6 | 중대 | D1의 수정은 사진 칸이 한 픽셀만 걸쳐도 보인 것으로 셉니다. 사진의 아래쪽 2픽셀만 남기고 누른 합격을 기록했습니다. 좁은 화면에서 도우미 창이 사진을 완전히 가려도(81개 지점 모두 가림) 확정 키를 받습니다. | `web/src/screens/inspection/useConfirmGate.ts:58-71` | `web/e2e/review-claude-guard.spec.ts` 2건 | **고침** `54b9a31ef`. 사진 칸의 절반 이상이 실제로 보여야 합니다. 사진이 화면보다 두 배 넘게 크면 화면의 절반을 채우면 됩니다. |
 | G7 | 경미 | 담당자나 관리자가 두 번째 사람이면 대기열은 “가림”이라고 하지만 사진 응답에는 첫 판정과 이름이 들어 있습니다. 설명서는 이 두 역할이 판정을 볼 수 있다고 적습니다. | `backend/api/v2/access.py:92-98`, `docs/manual/administrator.md:547` | `test_the_second_person_is_blind_in_every_role`, `test_a_manager_is_blind_only_while_holding_the_check` | **고침** `3352e2280`. 담당자와 관리자도 두 번째 확인을 맡고 있는 동안에는 첫 판정을 받지 않습니다. |
-| G7b | 중대 | 라인의 불합격은 바로 확정되고 합격만 두 번째 사람을 기다립니다. 그래서 재검 목록의 라인 항목에 `revision` 1이 있으면 첫 판정이 합격이었다는 뜻입니다. 같은 사실이 이력의 개수, 재검 사유, 집계의 403, 도우미의 거절 문구에서도 드러났습니다. 다른 작업자가 찾았습니다. | `backend/api/v2/review_queue.py:298`, `backend/api/v2/decision_records.py`, `backend/api/v2/line_inference.py`, `backend/assistant/decision_preview.py` | `test_no_read_route_tells_that_a_line_photo_was_passed` 4건, `test_no_read_route_tells_it_for_a_live_inspection` 2건, `test_no_refusal_tells_that_a_line_photo_was_passed` 2건, `test_the_decision_number_of_a_line_photo_changes_and_does_not_count` | **고침** `3352e2280`. 이 계정에는 기다리는 라인 기록이 아직 아무도 판정하지 않은 기록과 똑같이 보입니다. |
+| G7b | 중대 | 라인의 불합격은 바로 확정되고 합격만 두 번째 사람을 기다립니다. 그래서 재검 목록의 라인 항목에 `revision` 1이 있으면 첫 판정이 합격이었다는 뜻입니다. 같은 사실이 이력의 개수, 재검 사유, 집계의 403, 도우미의 거절 문구에서도 드러났습니다. 다른 작업자가 찾았습니다. | `backend/api/v2/review_queue.py:298`, `backend/api/v2/decision_records.py`, `backend/api/v2/line_inference.py`, `backend/assistant/decision_preview.py` | `test_a_first_pass_of_a_line_photo_reads_as_a_recheck_without_what_was_said`, `test_a_live_inspection_leaves_out_only_what_was_said`, `test_no_refusal_tells_that_a_line_photo_was_passed` 2건, `test_the_number_of_a_line_record_is_the_plain_count_for_everybody` | **규칙이 바뀌었습니다**(10절 5, 6, `d55c62e1b`). 기다리는 합격은 모든 사람에게 재검이고 사람의 불합격은 모든 사람에게 불합격입니다. 누가 무엇을 말했는지와 기다린다는 표시만 보내지 않습니다. 기록 번호로 저장된 일이 있음을 짐작할 수 있습니다(9절). |
 | G8 | 중대 | B2와 같은 문이 도우미에도 있습니다. 승인 카드는 앞선 판정을 “없음”으로 보이고, 승인하면 가려진 불합격이 이견 기록 없이 합격이 됩니다. | `backend/assistant/decision_preview.py:299-302`, `backend/api/v2/inspection.py:2223-2226` | `test_assistant_pass_does_not_replace_the_hidden_reject` | **고침** `f635b7feb`. 첫 판정을 가려야 하는 사진은 도우미로 확정할 수 없습니다. |
 | G9 | 경미 | 정상 참조 검사에서 불량을 양품으로 바꾸며 보낸 사유를 서버가 받고도 저장하지 않습니다. | `backend/api/v2/routes.py:1458-1483` | `test_the_reason_for_a_defect_turned_good_is_kept_in_every_project` | **고침** `566db3fc9` |
-| G10 | 경미 | 현장 확인으로 자동 합격의 근거를 모으는 프로젝트에서, 모델이라면 합격시켰을 사진을 첫 사람이 불합격으로 판정하면 두 번째 확인 전에도 놓친 불량 1건으로 셉니다. 첫 합격이면 세지 않습니다. 두 번째 사람은 프로젝트 화면과 검토 설정의 `validationPolicy`에서 이 수를 읽으므로 앞뒤를 비교하면 첫 판정을 알 수 있습니다. 처리량 예측의 `field`도 같습니다. 모델 결과, `오늘`의 알림, 이상 영역 모델 패키지도 같은 근거를 씁니다. | `backend/api/v2/field_evidence.py`, `backend/api/v2/routes.py:269-318`, `backend/api/v2/review_queue.py` | `test_no_read_route_tells_that_a_miss_was_charged` 2건, `test_the_forecast_hides_a_miss_that_waits_for_its_second_person` | **고침** `f8dba4026`. 세는 것은 그대로이고, 두 번째 사람이 될 수 있는 계정에는 그 수와 그 수로 계산한 값을 보내지 않습니다. |
+| G10 | 경미 | 현장 확인으로 자동 합격의 근거를 모으는 프로젝트에서, 모델이라면 합격시켰을 사진을 첫 사람이 불합격으로 판정하면 두 번째 확인 전에도 놓친 불량 1건으로 셉니다. 첫 합격이면 세지 않습니다. 두 번째 사람은 프로젝트 화면과 검토 설정의 `validationPolicy`에서 이 수를 읽으므로 앞뒤를 비교하면 첫 판정을 알 수 있습니다. 처리량 예측의 `field`도 같습니다. 모델 결과, `오늘`의 알림, 이상 영역 모델 패키지도 같은 근거를 씁니다. | `backend/api/v2/field_evidence.py`, `backend/api/v2/routes.py:269-318`, `backend/api/v2/review_queue.py` | `test_a_miss_is_charged_at_once_and_read_by_everybody`, `test_the_forecast_counts_a_miss_at_once_for_every_reader` | **규칙이 바뀌었습니다**(10절 5, `d55c62e1b`). `f8dba4026`에서 두 번째 사람에게 이 수를 보내지 않게 했으나, 수는 읽는 사람에 따라 달라지지 않는다는 결정에 따라 다시 모든 사람에게 같은 수를 보냅니다. |
 
 G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을 기다리는 판정을 다음 검사로 옮기지 않으면 함께 닫힙니다. 비율을 첫 검사 뒤에 바꾸면 근거가 달라져 판정이 옮겨지지 않으므로, 재현하려면 비율을 먼저 정해야 합니다.
 
@@ -67,7 +67,7 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 
 ## 5. 집계와 보고서를 닫은 것이 필요한가
 
-첫 판정만 합격과 불합격으로 다른 두 프로젝트를 만들고, 검사자가 읽을 수 있는 모든 조회 경로의 응답을 비교했습니다(`test_no_read_route_tells_the_second_person_which_verdict_is_hidden`).
+첫 판정만 합격과 불합격으로 다른 두 프로젝트를 만들고, 검사자가 읽을 수 있는 모든 조회 경로의 응답을 비교했습니다(이 시험은 10절 5의 결정에 따라 `test_a_first_opinion_changes_no_verdict_or_number_by_who_reads`로 바뀌었습니다).
 
 - 지금처럼 닫으면 정상 응답한 49개 응답이 모두 같습니다. 다만 그 자료에는 자동 합격 근거를 모으는 사진이 없었습니다. 9절의 G7b를 보십시오.
 - 닫지 않으면 `운영 추이`와 `변화 감지`가 달라집니다. 하루 합격 수가 1과 0으로 갈립니다. **이 둘은 닫거나 숨긴 건을 재검으로 세어야 합니다.**
@@ -114,7 +114,7 @@ G5와 G5b는 번호를 나눴지만 원인이 같습니다. 두 번째 확인을
 
 - 전체 회귀 시험, 실제 장비, 실제 카메라, 큰 자료에서의 속도
 - 폴더로 가져온 사진의 이름표 두 사람 확인을 도우미로 처리하는 경우의 재현(코드로는 G1과 같은 도구)
-- 가림을 껐거나 선별 검사일 때 영역 답을 다른 사람이 덮어쓰면 이전 답이 이력 없이 사라지는지의 시험(코드로는 그렇습니다. `inspection.py:2356-2359`). 가린 동안의 덮어쓰기는 막았습니다(`test_second_person_cannot_replace_a_region_answer_that_is_hidden`).
+- 가림을 껐거나 선별 검사일 때 영역 답을 다른 사람이 덮어쓰면 이전 답이 이력 없이 사라지는지의 시험(코드로는 그렇습니다. `inspection.py:2356-2359`). 가린 동안의 덮어쓰기는 막았습니다(`test_an_answer_on_an_area_beside_a_hidden_one_replaces_nothing`).
 - G6의 남은 틈: 누르는 입력을 통과시키는(`pointer-events: none`) 덮개는 가린 것으로 보지 못합니다. 다른 프로그램의 창이 브라우저를 가리는 것도 알 수 없습니다.
 - 여러 작업자가 같은 순간에 요청하는 경우
 
