@@ -29,7 +29,7 @@ import sqlite3
 
 from PIL import Image
 
-from . import inspection_evidence, photo_history, verdicts
+from . import history_entries, inspection_evidence, photo_history, verdicts
 from .decision_reasons import reason_details
 from .original_input import INPUT_GUIDANCE
 
@@ -74,6 +74,7 @@ def as_text(db, directory):
 
     db.text_factory = read
     db.create_function("is_text", 1, lambda raw: raw is None or not read(raw).startswith(NO_TEXT), deterministic=True)
+    history_entries.register(db)
 
 
 def no_text(directory):
@@ -376,6 +377,21 @@ def is_behind(db, run, pid):
     return bool(newer(rows, entries)[0])
 
 
+def _believed(entry, photo):
+    """What of an entry of the ledger may be written into an inspection: the entry itself when a version wrote it
+    (``history_entries.accepted``), its place and its photo aside, which it gets anew. Of another one a reject stays, and
+    the rest is an entry nobody could read. An author or a time that is none is null."""
+    entry = dict(entry, pid=photo) if isinstance(entry, dict) else {}
+    for key, good in (("actor", history_entries.says), ("at", history_entries.timed), ("previous", history_entries.says)):
+        entry[key] = entry[key] if good(entry.get(key)) else None
+    place = entry.get("revision") if type(entry.get("revision")) is int and 0 < entry["revision"] < 2**31 else 2**31
+    if history_entries.accepted(dict(entry, revision=place), place, graded=False):
+        return entry
+    if entry.get("event") == "decision" and entry.get("decision") == "NG":
+        return dict(event="decision", decision="NG", previous=None, actor=entry["actor"], at=entry["at"])
+    return None
+
+
 def _meaning(entry, moved, model):
     """The action (``photo_history``) that a history entry of the ledger records. ``model``: the photo's own verdict,
     which an entry nobody can read must not bring back as a pass."""
@@ -423,19 +439,20 @@ def _add_actions(history, entries, seq):
     before = history.standing()["objections"] if parted else {}
     moved = {}
     for index, entry in enumerate(rest):
+        number, entry = entry.get("revision") if isinstance(entry, dict) else None, _believed(entry, history.pid)
         meta = _meaning(entry, moved, photo_history.model_verdict(history.row))
         if index == len(rest) - 1:
             meta["seq"] = seq
         entry = entry if isinstance(entry, dict) else {}
-        number = _append(history, entry.get("event") or "undo", entry.get("decision"), entry.get("actor"),
-                         entry.get("at"), meta, entry.get("previous"))
-        if type(entry.get("revision")) is int:
-            moved[entry["revision"]] = number
+        place = _append(history, entry.get("event") or "undo", entry.get("decision"), entry.get("actor"),
+                        entry.get("at"), meta, entry.get("previous"))
+        if type(number) is int:
+            moved[number] = place
         if entry.get("closureReason"):
             history.db.execute("""create table if not exists decision_notes(
                 pid integer, revision integer, reason text not null, primary key(pid, revision))""")
             history.db.execute("insert or replace into decision_notes values(?,?,?)",
-                               (history.pid, number, entry["closureReason"]))
+                               (history.pid, place, entry["closureReason"]))
     # Two histories that part have no common order: a reject of either stands, as among decisions without an order.
     after = history.standing()["objections"]
     for who, word in before.items():

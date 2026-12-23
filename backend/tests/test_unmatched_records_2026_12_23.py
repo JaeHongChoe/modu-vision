@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, inspection, line_inference,
+from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, history_entries, inspection, line_inference,
                             live_copies, record_recovery, report_tables, store)
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
@@ -101,11 +101,12 @@ def says_recheck(plant, run, *, checked):
 
 def test_the_query_and_the_program_ask_the_same_of_a_record():
     """``ILLEGIBLE`` picks the candidates of every count, ``legible`` answers for one record."""
-    good = dict(event="decision", actor="first", at="2026-12-24T00:00:00+00:00", revision=1, decision="OK")
-    sample = dict(key=json.dumps(["model", 1]), config=dict(modelId="model"))
-    histories = [None, [], {}, 3, "text", [None], [7], [good], [7, good], [good, 7], [good, dict(event="undo", actor="first")],
-                 [dict(good, stands=True), dict(event="undo", actor="first")],
-                 [dict(good, stands=True, actor=" "), dict(event="undo", actor="first")],
+    good = dict(pid=1, event="decision", actor="first", at="2026-12-24T00:00:00+00:00", revision=1, decision="OK", previous=None)
+    sample = dict(key=json.dumps(["model", 1]), config=dict(modelId="model"), bundle="b", group=None, stream="held", excluded=False,
+                  wouldPass=True)
+    undone = dict(good, event="undo", revision=2, previous="OK")
+    histories = [None, [], {}, 3, "text", [None], [7], [good], [7, good], [good, 7], [good, undone], [dict(good, stands=True), undone],
+                 [dict(good, stands=True, actor=" "), undone], [dict(good, stands=True), dict(good, stands=True, revision=2), undone],
                  [dict(good, event="settlement", at=None, revision=None)], [{}],
                  *([dict(good, **{field: value})] for field in ("actor", "at", "revision") for value in (
                      None, "", " ", "\t", "\n \u3000", "\u200b", "1", 0, 1, -1, 1.0, 2, True, False, [], ["first"], {})),
@@ -118,11 +119,13 @@ def test_the_query_and_the_program_ask_the_same_of_a_record():
     records += [dict(humanVerdict="OK", overrideHistory=[good], fieldAssignment=assignment) for assignment in samples]
     records += [dict(humanVerdict="OK"), dict(humanVerdict=None)]
     with sqlite3.connect(":memory:") as db:
+        history_entries.register(db)
         differ = [(record, bool(odd)) for record in records if bool(
             odd := db.execute(f"select {decision_records.ILLEGIBLE} from (select ? as body)", (json.dumps(record),)).fetchone()[0])
             is decision_records.legible(record)]
     assert not differ, differ[:5]
     assert decision_records.legible(dict(humanVerdict="OK", overrideHistory=[good], fieldAssignment=sample))
+    assert decision_records.legible(dict(humanVerdict="OK", overrideHistory=[dict(good, stands=True), undone]))
 
 
 GONE = object()

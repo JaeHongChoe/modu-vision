@@ -451,7 +451,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if spec.get("mode") == "sorting" and not d.get("sorting"):
                     decision_records.sorting_result(d)
-                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid))
+                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid), **{decision_records.history_entries.LAST_ONLY: True})
                 if decision_records.unmatched(record, state):
                     # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
                     # decide the photo (its first person too), and the reason says why.

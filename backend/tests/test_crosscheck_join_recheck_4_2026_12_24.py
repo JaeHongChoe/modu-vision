@@ -74,7 +74,6 @@ def test_a_marked_entry_beside_a_readable_decision(plant):
 
 
 @pytest.mark.parametrize("field", sorted(field_evidence._COUNTED))
-@finding("J4-4 집계에 필요한 배정 필드가 없어도 사진이 합격입니다")
 def test_missing_value_used_by_the_sample(plant, field):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["fieldAssignment"].pop(field))
@@ -120,14 +119,12 @@ def test_deleted_word_before_and_after_a_comparison(reviewers, how):
     check(during == "재검", (during, after))
 
 
-@finding("J4-5 빈 모델 이름만 담긴 배정 키로 합격이 유지됩니다")
 def test_config_holds_a_model_but_no_key_in_it_names_one(plant):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["fieldAssignment"].update(key='[""]'))
     check(seen == [HELD, HELD], seen)
 
 
-@finding("J4-6 판정 시각을 해석할 수 없어도 이중 확인을 끄면 합격입니다")
 def test_bad_time_with_no_clock_value(plant):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["overrideHistory"][-1].update(at="not a time"))
@@ -149,8 +146,8 @@ def test_white_space_and_revision(plant):
                 row["overrideHistory"][-1][field] = value
                 write(plant.project, run, row)
                 seen = views(plant, run)
-                if value in ("\u200b", 2 ** 80):
-                    # Not whitespace by str.strip, or a positive integer. A different first word may lack agreement.
+                if value == "\u200b":
+                    # Not whitespace by str.strip. A different first word may lack agreement.
                     if (not setting and seen != PASS) or (setting and not (seen[0] == seen[1] and seen[3:] == HELD[3:])):
                         different.append((setting, field, repr(value), seen))
                 elif seen != HELD:

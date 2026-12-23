@@ -14,6 +14,7 @@ from PIL import Image
 
 from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store
 from .field_reviews import sync as sync_reviews
+from .history_entries import BLANK, blank, says
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
 
@@ -412,7 +413,7 @@ def _names_a_model(key):
         named = json.loads(key)
     except ValueError:
         return False
-    return isinstance(named, list) and bool(named) and isinstance(named[0], str)
+    return isinstance(named, list) and bool(named) and says(named[0])
 
 
 _odd = set()   # the records whose sample assignment the log named: once each, and not without end
@@ -421,8 +422,7 @@ _odd = set()   # the records whose sample assignment the log named: once each, a
 def assigned(item):
     """The sample assignment (``fieldAssignment``) of a record or of a judged photo, empty when there is none. One of
     another form than any version writes says nothing about the photo: it is no evidence. The one rule for that is
-    ``complete``, also for a pass (``decision_records.legible``): every version since the first (2026-12-03) wrote the key
-    and the settings into each assignment, so an empty object, or one with neither, was not written by any."""
+    ``complete``, also for a pass (``decision_records.legible``)."""
     found = item.get("fieldAssignment")
     if found is None or complete(found):
         return found or {}
@@ -441,34 +441,55 @@ def audited(item):
     return isinstance(found, dict) and found.get("stream") == "audit"
 
 
-def complete(found):
-    """Does an assignment say what every version wrote into one: the key of its sample, which names the model, and the
-    settings it was drawn with? A pass that carries another one is held until a person decides again
-    (``decision_records.legible``)."""
-    return (isinstance(found, dict) and isinstance(found.get("config"), dict) and bool(found["config"])
-            and isinstance(found.get("key"), str) and _names_a_model(found["key"]))
-
-
-# The same for a query over ``mes.decisions``: an assignment that is there and is not ``complete``.
-ODD_ASSIGNMENT = """(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
-    json_type(body,'$.fieldAssignment')!='object' or json_type(body,'$.fieldAssignment.config') is not 'object'
-    or json_extract(body,'$.fieldAssignment.config')='{}'
-    or case when json_type(body,'$.fieldAssignment.key') is 'text' then
-        case when json_valid(json_extract(body,'$.fieldAssignment.key'))
-             then json_type(json_extract(body,'$.fieldAssignment.key'),'$[0]') is not 'text' else 1 end else 1 end))"""
 _COUNTED = frozenset(("stream", "bundle", "group", "excluded", "wouldPass"))   # what ``summarize`` reads of every one
-
-
+# Every stream a version drew a photo into: the first three since the first version (2026-12-03), the last since 2026-12-12.
 _STREAMS = ("audit", "held", "unsampled", REJECTED_STREAM)
 
 
+def _number(value):
+    return type(value) in (int, float)
+
+
+def complete(found):
+    """Does an assignment say what every version wrote into one (all of ``_COUNTED``, the key of its sample, which names the
+    model, and the settings it was drawn with), and is the rest that is counted what they write there? The one rule: a
+    pass that carries another one is held until a person decides again (``decision_records.legible``), and it is no
+    evidence (``assigned``). ``group`` is the unit as the operator named it, in any form, or null."""
+    return (isinstance(found, dict) and isinstance(found.get("config"), dict) and bool(found["config"])
+            and isinstance(found.get("key"), str) and _names_a_model(found["key"])
+            and _COUNTED <= found.keys() and isinstance(found["stream"], str) and found["stream"] in _STREAMS
+            and says(found["bundle"]) and isinstance(found["group"], str | None)
+            and all(type(found[name]) is bool for name in ("excluded", "wouldPass"))
+            and isinstance(found.get("linkedBundles", []), list) and all(map(says, found.get("linkedBundles", [])))
+            and all(_number(found.get(name, 0)) for name in ("assignedAt", "receivedAt"))
+            and (found.get("auditDeadline") is None or _number(found["auditDeadline"])))
+
+
+def _type(name):
+    return f"json_type(body,'$.fieldAssignment.{name}')"
+
+
+# The same for a query over ``mes.decisions``: an assignment that is there and is not ``complete``. (Every scored photo has
+# one, so it is asked of all the records and stays in SQL.)
+ODD_ASSIGNMENT = f"""(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
+    json_type(body,'$.fieldAssignment')!='object' or {_type('config')} is not 'object'
+    or json_extract(body,'$.fieldAssignment.config')='{{}}'
+    or case when {_type('key')} is 'text' then
+        case when json_valid(json_extract(body,'$.fieldAssignment.key'))
+             then {blank("json_extract(body,'$.fieldAssignment.key')", "$[0]")} else 1 end else 1 end
+    or {_type('stream')} is not 'text' or json_extract(body,'$.fieldAssignment.stream') not in {_STREAMS}
+    or {blank("body", "$.fieldAssignment.bundle")} or coalesce({_type('group')},'') not in ('text','null')
+    or coalesce({_type('excluded')},'') not in ('true','false') or coalesce({_type('wouldPass')},'') not in ('true','false')
+    or coalesce({_type('linkedBundles')},'array')!='array'
+    or exists(select 1 from json_each(body,'$.fieldAssignment.linkedBundles') where type!='text' or trim(value,{BLANK})='')
+    or coalesce({_type('assignedAt')},'real') not in ('integer','real')
+    or coalesce({_type('receivedAt')},'real') not in ('integer','real')
+    or coalesce({_type('auditDeadline')},'null') not in ('integer','real','null')))"""
+
+
 def countable(a):
-    """Can an ``assigned`` one be counted? One that lacks what is counted, or holds something else there, is no evidence."""
-    return (_COUNTED <= a.keys() and a["stream"] in _STREAMS and isinstance(a["bundle"], str) and a["excluded"] in (True, False)
-            and isinstance(a["group"], (str, type(None))) and isinstance(a.get("linkedBundles", []), list)
-            and all(isinstance(unit, str) for unit in a.get("linkedBundles", []))
-            and all(isinstance(a.get(name, 0), (int, float)) for name in ("assignedAt", "receivedAt"))
-            and isinstance(a.get("auditDeadline"), (int, float, type(None))))
+    """Can an ``assigned`` one be counted? One that is there says all that is counted (``complete``)."""
+    return complete(a)
 
 
 def assignments(db, key):

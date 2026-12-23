@@ -607,8 +607,14 @@ def to_move(project, identifiers, *, into_pass_folder):
 
 
 def _all_there(project, folder, copies):
-    """The verdict folder each of these files of one output folder lies in, without those that are not there."""
-    places, kept = [], {}
+    """The verdict folder each of these files of one output folder lies in, without those that are not there. The folders
+    are listed one after the other, and the mover can rename a file into one that was listed already: a file that is in
+    none is looked for once more before it counts as taken."""
+    places, kept, again = [], {}, set()
+
+    def lies(snapshot, name):
+        return [place for place, names in kept[snapshot].items() if name in names][:1]
+
     try:
         with _output(project, folder) as (_, output):
             for copy in copies:
@@ -618,7 +624,10 @@ def _all_there(project, folder, copies):
                 if snapshot not in kept:
                     kept[snapshot] = _names(output, snapshot)
                 name = _name_there(output, copy, copy["exact"])
-                places += [place for place, names in kept[snapshot].items() if name in names][:1]
+                if not lies(snapshot, name) and snapshot not in again:
+                    again.add(snapshot)
+                    kept[snapshot] = _names(output, snapshot)
+                places += lies(snapshot, name)
         return FOUND, places, None
     except ApiV2Error as exc:
         return FAILED, exc.code, None

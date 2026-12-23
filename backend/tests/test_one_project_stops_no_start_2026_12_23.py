@@ -66,9 +66,14 @@ class Plant:
         until(lambda: self.client.get(part.watch).json()["processed"] > before, 30)
 
     def folder(self, part):
-        found = [path.parent.name for path in part.copy.rglob("*.png") if not path.name.startswith(".")]
-        assert len(found) == 1, found
-        return found[0]
+        """Where the copy lies. The folders are listed one after the other, so a copy that is renamed from one into the other
+        meanwhile can be in neither list, or in both: it is asked again then."""
+        for _ in range(20):
+            found = [path.parent.name for path in part.copy.rglob("*.png") if not path.name.startswith(".")]
+            if len(found) == 1:
+                return found[0]
+            time.sleep(.05)
+        raise AssertionError(found)
 
     def restarted(self, between):
         """The service stops, ``between`` happens to the files, and it starts with nothing in memory."""

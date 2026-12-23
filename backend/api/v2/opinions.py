@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from . import review_claims, verdicts
+from . import history_entries, review_claims, verdicts
 from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, REGION, RETURN, SETTLE, UNDO
 
 GOOD, DEFECT = "OK", "NG"
@@ -131,22 +131,10 @@ def reading(record, state):
 
 
 def whole(record):
-    """Can every entry be read that ``reading`` takes the opinions on this photo record from? An entry that is no object is
-    read there as a dispute that names nobody and says no opinion; a value of another kind in one (a number in the place
-    of a verdict) says nothing at all; and one without its number (``verdicts.numbered``) cannot be the one an undo took
-    back, so what was taken back would stand. Any of them could have been a reject. So whoever lets a reject go for what a
-    reading does not say, or for a good it says, asks this first."""
-    def told(entry, *names):
-        return isinstance(entry, dict) and all(isinstance(entry.get(name), str | None) for name in names)
-
-    history, answers = record.get("overrideHistory"), record.get("regionHistory")
-    regions = record.get("regionDecisions") if answers is None else None
-    return (all(isinstance(rows, list | None) for rows in (history, answers, regions))
-            and all(told(entry, "event", "decision", "previous", "actor", "at") and entry.get("event") not in (None, "unreadable")
-                    and verdicts.numbered(entry)
-                    and isinstance(entry.get("act"), dict | None)
-                    and told(entry.get("act") or {}, "kind", "verdict", "opinion", "via") for entry in history or [])
-            and all(told(answer, "decision", "actor", "at") for answer in [*(answers or []), *(regions or [])]))
+    """Can every entry be believed that ``reading`` takes the opinions on this photo record from (``history_entries``, the
+    one reader)? Any other one could have been a reject. So whoever lets a reject go for what a reading does not say, or for
+    a good it says, asks this first."""
+    return history_entries.whole(record, words=not record.get("sorting")) and history_entries.last_answers(record)
 
 
 def settlement_state(said):
@@ -161,8 +149,8 @@ def settlement_state(said):
 
 def goods(said):
     """The identified people whose own stated good stands on the record now, one each (a ``Reading``). A dispute, an
-    undo, an agreement without a verdict of its own and an entry that names nobody are no good of anybody's."""
-    return {o.person for o in said.opinions if o.opinion == GOOD and o.stated and o.identified}
+    undo, an agreement without a verdict of its own and an entry that names nobody or no time are no good of anybody's."""
+    return {o.person for o in said.opinions if o.opinion == GOOD and o.stated and o.identified and history_entries.timed(o.at)}
 
 
 def settled(events):
@@ -263,14 +251,19 @@ def _region_answers(record):
 
 def _photo_events(record):
     """The history rows of an inspected photo as actions. ``act`` says what each was; a row stored without it is read
-    as what it certainly was."""
-    events = []
+    as what it certainly was. One that no version wrote (``history_entries.accepted``) says nothing for passing: where it is
+    a reject it stays one, and otherwise it is a dispute."""
+    events, words = [], not record.get("sorting")
     for index, row in enumerate(record.get("overrideHistory") or []):
-        if not isinstance(row, dict):
-            events.append(dict(rev=index + 1, kind=LEGACY, actor=None, at=None))
+        if not history_entries.accepted(row, index + 1, photo=record.get("rowId"), graded=words):
+            row = row if isinstance(row, dict) else {}
+            said = dict(rev=index + 1, actor=row["actor"] if history_entries.says(row.get("actor")) else None,
+                        at=row["at"] if history_entries.timed(row.get("at")) else None)
+            rejected = words and row.get("event") == "decision" and row.get("decision") == DEFECT
+            events.append(dict(said, kind=DECIDE, verdict=DEFECT) if rejected else dict(said, actor=None, kind=LEGACY))
             continue
-        name, decision, previous, act = row.get("event"), row.get("decision"), row.get("previous"), row.get("act")
-        event = dict(rev=row.get("revision", index + 1), actor=row.get("actor"), at=row.get("at"), pid=row.get("pid"),
+        name, decision, previous, act = row["event"], row["decision"], row["previous"], row.get("act")
+        event = dict(rev=row["revision"], actor=row["actor"], at=row["at"], pid=row["pid"],
                      decision=decision, event=name, previous=previous)
         if isinstance(act, dict) and act.get("kind"):
             event.update(kind=act["kind"], verdict=act.get("verdict"), target=act.get("target"), via=act.get("via"),
