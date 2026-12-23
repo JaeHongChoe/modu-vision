@@ -317,8 +317,29 @@ export function runReviewLead(run: InspectionRun, rows: readonly InspectionRow[]
     run.invalidatedReviewCount,
     run.modelInputReviewCount,
     changed,
+    Math.max(run.reviewCount, run.needsReviewCount ?? 0),
   );
 }
+
+/**
+ * 모델이 재검으로 보낸 사진에서 사람의 확정을 되돌렸다. 서버는 이 사진에 사유 코드(decision_undone)를 주지 않고
+ * 모델의 재검으로 돌려놓으므로, 판정이 없는데 판정 기록이 두 번 이상 있는 것으로 안다. 다른 사람의 판정을 가린
+ * 응답(reasonCode가 사람의 판정을 말한다)은 되돌린 것이 아니다.
+ */
+export const undoneToRecheck = (row: InspectionRow): boolean =>
+  !row.needsReview &&
+  row.decision === null &&
+  row.verdict === 'REVIEW' &&
+  row.decisionRevision >= 2 &&
+  !row.returnedForDisagreement &&
+  !row.handled &&
+  !row.secondCheck &&
+  row.reasonCode !== 'operator_decision' &&
+  row.reasonCode !== 'legacy_model_reviewed';
+
+/** 한 사람의 합격이 두 번째 사람을 기다린다. 아직 그 사진을 확인할 수 있는 사람에게는 서버가 이 표시를 주지 않는다. */
+export const isWaitingPass = (row: InspectionRow): boolean =>
+  row.decision === 'REVIEW' && row.recordedVerdict === 'OK' && row.secondCheck === 'pending';
 
 /** 지금 재검토를 요청한 이유만 사용한다. 처음 재검 사유나 이전 판정의 유무로 추정하지 않는다. */
 export function recheckReason(row: InspectionRow): string | null {
@@ -359,6 +380,7 @@ export function previousDecisionLine(
   if (row.returnedForDisagreement)
     return kind === 'row' ? M.decisionReturned : carryNotice.bodyDisagreement;
   const N = carryNotice;
+  if (undoneToRecheck(row)) return N.rowUndoneRecheck;
   if (row.returnedFor === 'decision_undone') return kind === 'row' ? N.rowUndone : N.bodyUndone;
   if (row.returnedFor === 'legacy_history') return kind === 'row' ? N.rowLegacy : N.bodyLegacy;
   if (row.returnedFor === 'settlement_open')
@@ -366,9 +388,12 @@ export function previousDecisionLine(
   if (row.returnedFor === 'region_defect')
     return kind === 'row' ? N.rowRegionDefect : N.recheckBody(N.recheckReason.region_defect);
   const p = row.previousDecision;
+  // 근거가 달라졌다는 말은 서버가 다른 이유를 주지 않은 사진에만 한다.
+  const knowsSource =
+    row.returnedFor === 'source_decision_changed' || row.returnedFor === 'conflicting_decisions';
   if (
     !p ||
-    (row.returnedFor && p.decision === null) ||
+    (row.returnedFor && (p.decision === null || !knowsSource)) ||
     (!row.returnedFor && row.reasonCode !== 'changed_evidence')
   ) {
     const reason = recheckReason(row);

@@ -82,6 +82,10 @@ export const reviewFlow = {
   keyHint: { pass: 'P', fail: 'F' },
   decidedLine: (decision: string, who: string | null, time: string | null) =>
     `확정함: ${decision}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  /** 지금은 재검인 합격: 재검으로 확정한 사람은 없다. 그 사람이 한 말을 적는다. */
+  saidLine: (decision: string, who: string | null, time: string | null) =>
+    `${decision}으로 판정함${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  waitingPass: '한 사람이 합격으로 판정했습니다. 다른 사람이 확인할 때까지 재검입니다.',
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
@@ -133,6 +137,7 @@ export const reviewFlow = {
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
+  savedWaiting: '다른 사람도 합격으로 판정하면 합격이 되고, 의견이 갈리면 재검으로 남습니다.',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
   overturned: '모델 판단과 다르게 확정',
   remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),

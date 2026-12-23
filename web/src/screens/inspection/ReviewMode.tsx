@@ -60,6 +60,8 @@ import {
   decisionWord,
   watchPeriods,
   rowVerdict,
+  isWaitingPass,
+  undoneToRecheck,
   saidDecision,
   isAuditSample,
   inspectionOutlines,
@@ -415,7 +417,11 @@ export function ReviewMode({
       ? RF.returned
       : row?.needsReview && !blind && !independent && !check
         ? previousDecisionLine(row, 'row', sorting)
-        : null;
+        : row && !check && undoneToRecheck(row)
+          ? previousDecisionLine(row, 'row', sorting)
+          : row && !check && isWaitingPass(row)
+            ? RF.waitingPass
+            : null;
   const showOverlay = overlay && !blind && !independent;
   // 모델이 본 곳 (분류): 사진은 있는 그대로 열리고 사람이 켤 때만 보인다. 양품으로 답한 사진은 그 한 장에서만 켜진다.
   // 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
@@ -677,7 +683,7 @@ export function ReviewMode({
       </Card>
     );
 
-  const { tone, text: word } = rowVerdict(row, sorting);
+  const { tone, text: word, waiting } = rowVerdict(row, sorting);
   const regionMode = blind
     ? 'blind'
     : !view || inspectionOutlines(row).offset === null
@@ -1123,7 +1129,11 @@ export function ReviewMode({
                 ) : confirmed ? (
                   <>
                     <span className="decide-saved">
-                      {RF.decidedLine(word, person(row.reviewer), formatTimeOfDay(row.reviewedAt))}
+                      {(waiting && row.recordedVerdict ? RF.saidLine : RF.decidedLine)(
+                        waiting && row.recordedVerdict ? decisionWord(row.recordedVerdict) : word,
+                        person(row.reviewer),
+                        formatTimeOfDay(row.reviewedAt),
+                      )}
                       <span className="saved-mark">
                         <CheckIcon size={14} /> {RF.saved}
                       </span>

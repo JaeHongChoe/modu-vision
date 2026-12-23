@@ -4162,6 +4162,7 @@ export type ReviewGroup = {
   mine: number;
   rejected: number;
   firstRejection?: LabelRejection | null;
+  sameReason?: boolean | null;
   runCount?: number | null;
 };
 

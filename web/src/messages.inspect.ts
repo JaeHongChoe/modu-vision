@@ -72,8 +72,9 @@ export const carryNotice = {
     source_decision_waiting:
       '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
     changed_evidence: '판정 근거가 바뀐 사진입니다.',
+    /** 서버의 carried_pass_ended 문장과 같다. 목록, 한 장씩 확인, ‘오늘’이 같은 말을 한다. */
     carried_pass_ended:
-      '다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 다시 판정해야 합니다.',
+      '다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 사람이 다시 판정해야 합니다.',
     undone: '확정이 취소되어 판정 근거를 다시 확인해야 합니다.',
     /** 담당자가 양품으로 정리했지만 불량 의견이 남은 사진·라인 기록 (서버의 settlement_open 문장과 같다) */
     settlement_open:
@@ -108,6 +109,8 @@ export const carryNotice = {
     `같은 사진에 사람이 내린 판정이 검사마다 서로 다릅니다. 검사 ${run}에서는 ${word}${particle(word, '으로/로')} 확정했습니다. 판정이 서로 다른 동안에는 어느 쪽도 이어받지 않습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.`,
   /** 사람이 확정을 되돌려 모델의 자동 판정으로 돌아가지 않고 다시 판정을 기다리는 사진 */
   rowUndone: '확정을 되돌린 사진이므로 자동 판정으로 돌아가지 않고 다시 판정합니다.',
+  /** 모델이 처음부터 재검으로 보낸 사진: 확정을 되돌리면 그 재검으로 돌아온다 */
+  rowUndoneRecheck: '사람의 확정을 되돌린 사진이므로 다시 판정합니다.',
   bodyUndone:
     '사람이 내린 확정을 되돌린 사진입니다. 사람이 한 번 판단한 사진은 모델의 자동 판정으로 돌아가지 않습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.',
   rowSettlementOpen:
@@ -125,7 +128,8 @@ export const carryNotice = {
   photo: (run: string, id: number, previous: boolean) =>
     `${previous ? '이전' : '이번'} 검사 ${run} · 사진 ${num(id)}번`,
   readOnly: '비교 전용 · 긴 변 최대 2,560픽셀',
-  runLead: (n: number, invalid = 0, model = 0, changed = 0) =>
+  /** n: 다시 판정해야 검사가 끝나는 사진. total: 재검 전체. 둘이 다르면 어느 사진의 수인지 말한다. */
+  runLead: (n: number, invalid = 0, model = 0, changed = 0, total = n) =>
     (invalid > 0
       ? `이전 버전에서 사진 ${num(invalid)}장을 온전히 읽지 못해 기존 판정을 사용할 수 없습니다. 처리 불가 사유를 적어 불합격으로 마감하고, 사진 형식을 바꾼 뒤 다시 검사하십시오. `
       : '') +
@@ -135,9 +139,14 @@ export const carryNotice = {
     (n > invalid + model
       ? changed === n - invalid - model
         ? `이전 검사에서 사람이 판정한 사진 ${num(changed)}장은 이번 검사의 판정 근거가 달라 다시 판정해야 합니다. `
-        : `사진 ${num(n - invalid - model)}장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. `
+        : (total > n && invalid + model === 0
+            ? ''
+            : `${invalid + model > 0 ? '그 밖의 ' : ''}사진 ${num(n - invalid - model)}장을 다시 판정해야 합니다. `) +
+          '목록에서 사진별 재검토 사유를 확인하십시오. '
       : '') +
-    '다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
+    (total > n
+      ? `재검 ${num(total)}장 가운데 ${num(n)}장은 다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.`
+      : '다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.'),
 } as const;
 
 /** 중지한 검사: 처리하지 못한 사진이 없으면 그 말을 하지 않는다 */
