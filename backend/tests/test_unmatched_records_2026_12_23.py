@@ -606,7 +606,9 @@ def test_a_photo_after_one_whose_assignment_says_nothing_is_a_unit_of_its_own(tm
         confirm(db, dict(found, fieldAssignment=damaged), "NG")
         # Writing the record drops nothing (J3-14): what a person decides does (``test_only_a_person_ends_the_wait...``).
         assert json.loads(db.execute("select body from mes.decisions where id='old'").fetchone()[0])["fieldAssignment"] == damaged
-        assert not any(field_evidence.read(db, key)["confirmed"] for key, in db.execute("select key from mes.field_summary"))
+        for key, in db.execute("select key from mes.field_summary").fetchall():
+            counted = field_evidence.read(db, key)
+            assert not any(counted[name] for name in ("caught", "missed", "confirmedGood", "unsampledDefects", "auditCaught", "auditMissed"))
 
 
 def test_an_entry_the_inspection_does_not_have_is_compared_first(plant):  # noqa: F811

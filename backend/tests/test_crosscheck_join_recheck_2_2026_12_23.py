@@ -283,9 +283,9 @@ def write_over(path, content):
         os.ftruncate(file.fileno(), len(content))
 
 
-def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened):
+def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened=False, compared=False):
     """J2-5 (J3-16). ``opened``: a thread of the server opens the file while the copy that writes over it has emptied it and
-    not written it yet. The loops of the notices do that by themselves (several openings a second, without the project
+    not written it yet; ``compared``: and the comparison this asks for ends before the copy goes on. The loops of the notices do that by themselves (several openings a second, without the project
     lock), so with ``path.write_bytes`` it was up to the machine which of the two cases was met."""
     from backend.api.v2 import carried
 
@@ -308,6 +308,9 @@ def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened):
             write_over(path, b"")
             with book(floor.project):
                 pass
+            if compared:
+                carried.ensure(floor.project)
+                assert carried.ready(floor.project)
         write_over(path, saved)
     with book(floor.project) as db:
         assert decision_records._shape(db, path)[:3] == before[:3]
@@ -334,6 +337,13 @@ def test_older_ledger_rewritten_in_place_while_the_server_opens_it(floor, monkey
     """Whoever opens the emptied file sees another ledger: the records are compared with the inspections again."""
     seen, first = an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True)
     assert seen == ("재검", [(1, "재검")]) and first == "불합격", (seen, first)
+
+
+@finding("알려진 한계(limits.md의 원장 파일 교체): J2-5(R79) 덮어쓰기가 끝나기 전에 대조가 끝나면 다른 검사에서 같은 사진이 합격입니다")
+def test_older_ledger_rewritten_in_place_after_a_comparison_in_the_gap(floor, monkeypatch):
+    """The comparison was made with the empty ledger the server created in the gap. The older one that follows has the same
+    file number and the same number of changes to the schema."""
+    an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True, compared=True)
 
 
 def test_correction_for_a_lost_record_before_restart(reviewers, monkeypatch):
