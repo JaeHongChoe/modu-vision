@@ -713,7 +713,7 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
   await page.goto('/');
   const queue = page.getByRole('region', { name: '재검 확인' });
   await expect(queue).toHaveAttribute('aria-busy', 'false');
-  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '다시 확인' });
+  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '재검토 필요' });
   if (!(await row.isVisible()))
     await queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ }).click();
   await expect(row).toContainText('4장');

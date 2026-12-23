@@ -218,7 +218,7 @@ export interface InspectionRow extends AnomalyThresholds {
   passCriterion?: PassCriterion;
   id: number;
   name: string;
-  /** 기계 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
+  /** 자동 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
   verdict: InspectionVerdict | null;
   prediction?: string;
   confidence?: number | null;
@@ -252,9 +252,9 @@ export interface InspectionRow extends AnomalyThresholds {
   returnedForDisagreement?: boolean;
   /**
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
-   * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
+   * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 번째 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
-   * 없을 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때 온다. 그 밖의 재검토에는 없다.
+   * 없을 때, 담당자가 합격으로 정리했지만 불합격 의견이 남아 있을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
@@ -356,7 +356,7 @@ export interface InspectionRowPage {
   items: InspectionRow[];
   /** 다음 쪽을 받을 때 after에 넣는다. 없으면 끝 */
   nextCursor: number | null;
-  /** 판정별 목록의 첫 쪽과 두 사람 확인 대기의 각 쪽에 제공하는 전체 장수 */
+  /** 판정별 목록의 첫 쪽과 두 번째 확인 대기의 각 쪽에 제공하는 전체 장수 */
   total?: number | null;
   /** 이 쪽 앞에서 여전히 두 번째 확인을 기다리는 장수 */
   pendingBefore?: number | null;
@@ -367,7 +367,7 @@ export interface InspectionRowQuery {
   changedAfter?: number;
   /** 첫 판정이나 맡은 사람에 관계없이 두 번째 확인을 기다리는 사진을 번호순으로 읽습니다. */
   awaitingSecond?: boolean;
-  /** 두 사람 확인 대기에서 이 사진 번호 바로 앞까지 읽습니다. */
+  /** 두 번째 확인 대기에서 이 사진 번호 바로 앞까지 읽습니다. */
   before?: number;
   verdict?: InspectionVerdict;
   /** 사람이 내린 확정과 재검토 여부까지 반영한 현재 판정으로 거른다. 기본값은 기계의 원래 판정이다. */

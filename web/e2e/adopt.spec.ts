@@ -225,13 +225,13 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(settle).toContainText('불합격 판정에 다른 의견이 기록되어 있습니다.');
     const submit = settle.getByRole('button', { name: '이견 정리 기록' });
     await expect(submit).toBeDisabled();
-    // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 저장된 상태를 말하고, 같은 정리를 다시 묻지 않는다.
+    // 합격으로 정리해도 불합격 의견이 남아 있으면 합격이 아니다. 저장된 상태를 말하고, 같은 정리를 다시 묻지 않는다.
     await settle.getByRole('radio', { name: '합격', exact: true }).check();
     await settle.getByLabel('정리 사유').fill('표면 얼룩으로 판단합니다.');
     await submit.click();
     await expect(
       page
-        .getByText('이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다.')
+        .getByText('이견 정리(합격)를 저장했습니다. 불합격 의견이 남아 있어 아직 합격이 아닙니다.')
         .first(),
     ).toBeVisible();
     await expect(settle).toHaveCount(0);

@@ -951,7 +951,7 @@ export const overview = {
     inspected: '검사',
     pass: '합격',
     fail: '불합격',
-    waiting: '재검 판정',
+    waiting: '확인 대기',
     confirmed: '사람이 확정',
     sorted: '종류 분류',
     count: (n: number) => `${ko(n)}장`,

@@ -158,7 +158,7 @@ test('오늘에서 이전 판정을 적용할 수 없는 이유를 판정 기준
 }) => {
   await runTwice(page);
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
-  const recheck = page.locator('.queue-row', { hasText: '다시 확인' });
+  const recheck = page.locator('.queue-row', { hasText: '재검토 필요' });
   await expect(recheck).toContainText('이전 판정을 그대로 적용할 수 없습니다.');
   await expect(recheck).toContainText('판정 근거를 다시 확인하십시오.');
   await expect(recheck).not.toContainText('판정 기준이 바뀌어');
