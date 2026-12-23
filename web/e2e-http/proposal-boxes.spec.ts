@@ -231,7 +231,8 @@ const placesBelow = (page: Page) =>
       )
       .map((e) => {
         const r = e.getBoundingClientRect();
-        const name = e.getAttribute('aria-label') ?? e.textContent;
+        const label = e.querySelector('.proposal-name') ?? e;
+        const name = e.getAttribute('aria-label') ?? label.textContent;
         return [name, Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(' | ');
       });
   });
@@ -409,47 +410,36 @@ for (const size of SIZES) {
   });
 }
 
-test('화면과 저장된 박스가 다르면 확인하지 않고 다시 읽는다', async ({ page }) => {
+test('목록을 읽은 뒤 다른 사람이 박스를 지운 사진은 불량 없음이라고 말하기 전에는 확인되지 않는다', async ({
+  page,
+}) => {
   const { id, photos } = await project('다른 곳에서 지운 박스', '긁힘', [
     { name: 'a.png', buffer: scratchPhoto(3) },
+    { name: 'b.png', buffer: scratchPhoto(4) },
   ]);
-  const photo = photos[0]!;
-  await api(
-    `/projects/${id}/photos/${photo.id}/annotation`,
-    {
-      revision: photo.revision,
-      reviewed: false,
-      boxes: [{ id: 'mine', cls: '긁힘', x: 600, y: 460, w: 50, h: 30 }],
-    },
-    'PUT',
-  );
-  await propose(id, {
-    [photo.id]: [{ cls: '긁힘', x: 90, y: 90, w: 80, h: 60, score: 0.03, certainty: 'ambiguous' }],
-  });
+  const photo = photos[1]!;
+  const save = (revision: number, boxes: Box[]) =>
+    api(
+      `/projects/${id}/photos/${photo.id}/annotation`,
+      { revision, reviewed: false, boxes },
+      'PUT',
+    );
+  await save(photo.revision, [{ id: 'mine', cls: '긁힘', x: 600, y: 460, w: 50, h: 30 }]);
+  // 모델이 이 사진에서 아무것도 찾지 못했다.
+  await propose(id, { [photos[0]!.id]: [], [photo.id]: [] });
   await withModel(page, id);
   await page.goto(`/p/${id}/data`);
-  await expect(rows(page)).toHaveCount(1, { timeout: 20_000 });
-  await page.keyboard.press('r');
   const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+  await expect(confirm).toHaveText('불량 없음으로 확인 완료 C', { timeout: 20_000 });
+  await save((await stored(id, photo.id)).photo.revision, []);
+  await page.keyboard.press(']');
   await expect(confirm).toHaveText('사진 확인 완료 C');
-  // 다른 사람이 그 박스를 지웠다. 이 화면은 첫 확인이 거절된 뒤 사전 박스만 새로 읽고, 박스 목록은 다시 읽지 못했다.
-  const { revision } = (await stored(id, photo.id)).photo;
-  await api(
-    `/projects/${id}/photos/${photo.id}/annotation`,
-    { revision, reviewed: false, boxes: [] },
-    'PUT',
-  );
-  const list = new RegExp(`/api/v2/projects/${id}/photos\\?`);
-  await page.route(list, (route) => route.abort());
-  await page.keyboard.press('c');
-  await expect(page.getByText(/최신 사진과 사전 박스를 다시 불러왔습니다/).first()).toBeVisible();
-  await expect(confirm).toHaveText('사진 확인 완료 C');
+  await expect(page.locator('.boxlist li')).toContainText('긁힘');
   await page.keyboard.press('c');
   await expect(page.getByText(/화면의 박스와 저장된 박스가 달라/).first()).toBeVisible();
   expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
-  // 목록을 다시 읽을 수 있으면 단추가 저장될 내용대로 바뀐다.
-  await page.unroute(list);
-  await page.keyboard.press('c');
   await expect(confirm).toHaveText('불량 없음으로 확인 완료 C');
-  expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
+  await confirm.click();
+  await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
+  expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: true, boxes: [] });
 });

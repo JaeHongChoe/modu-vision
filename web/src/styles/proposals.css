@@ -1,10 +1,13 @@
 /* ===== 편집기 옆 칸의 사전 박스 목록 (ProposalViews) ===== */
 
+.proposal-side.stack {
+  gap: var(--s-2);
+}
 /* 하나에 한 줄. 많으면 목록 안에서 넘긴다. 줄의 높이와 단추의 자리는 채택하거나 제외해도 그대로다. */
 .proposal-list {
   display: grid;
   gap: var(--s-1);
-  max-height: 178px;
+  max-height: 172px;
   margin: 0;
   padding: 2px;
   overflow-y: auto;
@@ -13,10 +16,10 @@
 }
 .proposal-list > li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) 72px 72px;
   align-items: center;
   gap: var(--s-1);
-  height: 40px;
+  height: 38px;
   padding: 0 var(--s-1) 0 0;
   border: 1px solid var(--line);
   border-radius: var(--r);
@@ -59,14 +62,27 @@
   color: var(--text-2);
   font-size: var(--fs-xs);
 }
-/* A와 R은 사진에서 고른 하나에만 듣는다. 다른 줄에서는 자리만 남긴다. */
+/* A와 R은 사진에서 고른 하나에만 듣는다. 단추의 폭은 줄마다 같다. */
+.proposal-list > li > .btn {
+  justify-content: center;
+  padding-inline: var(--s-1);
+}
 .proposal-list > li:not(.on) kbd {
-  visibility: hidden;
+  display: none;
+}
+/* 이전·다음·수정은 좁은 옆 칸에서도 한 줄이다. */
+.proposal-tools {
+  flex-wrap: nowrap;
+  gap: var(--s-1);
+}
+.proposal-tools > .btn {
+  padding-inline: var(--s-2);
+  white-space: nowrap;
 }
 
 /* 안내와 확인 단추의 칸: 가장 긴 안내만큼 높이를 잡아 둔다 */
 .proposal-slot {
-  min-height: 104px;
+  min-height: 100px;
 }
 .proposal-order[data-gone],
 .proposal-warning[data-gone] {

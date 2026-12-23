@@ -141,10 +141,22 @@ function ProposalPanel({
   batch: NonNullable<Review['batch']>;
   view: NonNullable<Review['view']>;
   boxes: readonly Box[];
-  list: RefObject<HTMLOListElement | null>;
+  list: RefObject<HTMLOListElement>;
 }) {
   const person = usePersonName();
   const { all, ordered, current, editBox } = review;
+  const slot = useRef<HTMLDivElement>(null);
+  // 마지막 하나를 정하면, 무엇으로 저장되는지 말하는 안내와 확인 단추가 옆 칸 안에 보이게 한다.
+  // 이미 모두 정해진 사진을 열었을 때는 옆 칸을 맨 위에서 시작한다.
+  const undecided = ordered.length > 0;
+  const asked = useRef(undecided);
+  useLayoutEffect(() => {
+    if (undecided) asked.current = true;
+    else if (asked.current && !review.busy) {
+      asked.current = false;
+      reveal(slot.current?.closest<HTMLElement>('.detside'), slot.current);
+    }
+  }, [undecided, review.busy]);
   const busy = review.busy || review.paused;
   const overlap = overlappingBox(
     boxes,
@@ -166,12 +178,6 @@ function ProposalPanel({
     <div className="proposal-side stack" aria-label={M.title} role="group">
       <p className="small">
         <b>{M.proposals}</b> · {N.count(ordered.length, all.length)}
-        {all.length > 0 && (
-          <>
-            <br />
-            <span className="muted">{M.notCounted}</span>
-          </>
-        )}
       </p>
       {all.length > 0 && both && (
         <p className="small proposal-order" data-gone={drafts === 0 || undefined}>
@@ -232,7 +238,7 @@ function ProposalPanel({
               );
             })}
           </ol>
-          <div className="row">
+          <div className="row proposal-tools">
             <Button
               size="sm"
               disabled={busy || !!editBox || ordered.length < 2}
@@ -261,21 +267,9 @@ function ProposalPanel({
               </Button>
             )}
           </div>
-          {all.length > 1 && (
-            <div className="proposal-cycle">
-              <Button
-                size="sm"
-                disabled={busy || !!editBox || ordered.length < 2}
-                aria-pressed={review.single}
-                onClick={() => review.setSingle(!review.single)}
-              >
-                {N.selectOnly}
-              </Button>
-            </div>
-          )}
         </>
       )}
-      <div className="proposal-slot stack">
+      <div className="proposal-slot stack" ref={slot}>
         {review.busy ? (
           <p role="status" className="small muted">
             {M.savingReview}
@@ -293,7 +287,11 @@ function ProposalPanel({
         {ordered.length > 0 ? (
           !review.busy &&
           !editBox &&
-          overlap === null && <p className="small muted">{N.pendingFirst}</p>
+          overlap === null && (
+            <p className="small muted">
+              {N.pendingFirst} {M.notCounted}
+            </p>
+          )
         ) : confirmed ? (
           <p className="small" role="status">
             {saved ? N.confirmedBoxes(by, saved) : N.confirmedNone(by)}
@@ -316,6 +314,18 @@ function ProposalPanel({
           )
         )}
       </div>
+      {all.length > 1 && (
+        <div className="proposal-cycle">
+          <Button
+            size="sm"
+            disabled={busy || !!editBox || ordered.length < 2}
+            aria-pressed={review.single}
+            onClick={() => review.setSingle(!review.single)}
+          >
+            {N.selectOnly}
+          </Button>
+        </div>
+      )}
       {seen.map((body) => {
         const now = warnings.find((w) => w.body === body);
         return (
