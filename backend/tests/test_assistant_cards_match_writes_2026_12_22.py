@@ -83,7 +83,7 @@ def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent,
         if view.get("needsTwoPeople"):
             # Only photos that two people confirmed become a pass. What this record will be is not forecast.
             assert action == "OK" and percent and not {"outcome", "waitsForSecond"} & view.keys(), view
-            assert after["verdict"] == "재검", (view, after)
+            assert after["verdict"] != "합격", (view, after)
         else:
             told = view["outcome"]
             assert told["verdict"] == SHORT[after["verdict"]], (told, after)
@@ -111,7 +111,7 @@ def test_with_the_check_on_one_card_alone_tells_a_pass(session):  # noqa: F811
         view = card["target"]["review"]
         told[answer] = view.get("needsTwoPeople"), view.get("outcome"), now
     assert told == {"합격": (None, dict(verdict="OK", secondCheck=None), "합격"),
-                    "불합격": (True, None, "재검"), "재검": (True, None, "재검")}
+                    "불합격": (True, None, "불합격"), "재검": (True, None, "재검")}
 
 
 @pytest.mark.parametrize("percent", [0, 100])

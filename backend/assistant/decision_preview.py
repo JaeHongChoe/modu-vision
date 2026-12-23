@@ -261,8 +261,9 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         elif target["verdict"] == "OK":
             if event.get("event") == "disagreement":
                 recorded = "disagreement"
-            # (The one pass that waits for nobody is that of the machine's own answer, which one person may confirm.)
-            if waits or recorded and review_claims.checking(state or {}):
+            # The one exception: a record that the machine itself answered as a pass stays one when one person confirms it.
+            alone = WORDS.get(item.get("verdict")) == "OK" and not recorded
+            if waits or review_claims.checking(state or {}) and not alone:
                 outcome, waits = None, False   # ``TWO_PEOPLE``
     view = {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
             "recordedAt": _text(item.get("time")), "imageAvailable": basis == "photo",
