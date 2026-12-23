@@ -1,4 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { api, backend, detectionImage, token, upload } from './site-helpers';
 
 /**
@@ -108,6 +110,44 @@ async function holdNextMove(page: Page) {
   );
   return release;
 }
+
+/** 화면이 보낸 이동 요청의 수. 거절한 키는 요청도 보내지 않는다. */
+function countMoves(page: Page) {
+  const sent = { moves: 0 };
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/photos/move')) sent.moves += 1;
+  });
+  return sent;
+}
+
+/** 12장을 모두 골라 '양품'으로 옮기고, 되돌리기 단추가 있는 알림을 돌려준다. */
+async function moveAllToGood(page: Page, id: string) {
+  await page.goto(`/p/${id}/data`);
+  await page.getByRole('button', { name: "'이름표 없음' 칸 사진 전체 선택" }).click();
+  await page
+    .getByRole('region', { name: '선택한 사진' })
+    .getByRole('button', { name: '→ 양품' })
+    .click();
+  await page.getByRole('button', { name: '옮기기', exact: true }).click();
+  await expect(page.getByRole('button', { name: '되돌리기' })).toBeVisible();
+}
+
+/** 화면 안에 있고, 위에 붙어 있는 머리글이나 아래 막대에 가리지 않는다. */
+const uncovered = (panel: Locator) =>
+  expect
+    .poll(() =>
+      panel.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return [box.top + 4, box.bottom - 4].every((y) =>
+          node.contains(document.elementFromPoint(box.left + box.width / 2, y)),
+        );
+      }),
+    )
+    .toBe(true);
+
+const STAYED = (name: string) =>
+  `이 목록의 마지막 사진입니다. 이 사진에는 방금 ${name} 붙였습니다. ` +
+  '바꾸려면 Z로 되돌린 뒤 다시 붙이거나 아래 이름표 단추를 누르십시오.';
 
 for (const viewport of SIZES)
   test.describe(`${viewport.width}x${viewport.height}`, () => {
@@ -335,6 +375,7 @@ for (const viewport of SIZES)
       await expect(
         lightbox(page).getByRole('alert').filter({ hasText: "'양품'을 저장하지 않았습니다." }),
       ).toContainText(title(1));
+      await shot(page, 'g-kept-not-stored');
       expect(new Set(Object.values(await labels(id)))).toEqual(new Set([null]));
     });
 
@@ -372,5 +413,335 @@ for (const viewport of SIZES)
       await page.keyboard.press('z');
       await expect(opened(page)).toHaveText(title(0));
       await expect.poll(() => facts(id)).toEqual(before);
+    });
+
+    test('이어 갈 사진이 없어 머문 마지막 사진의 이름표는 다른 숫자 키로 바뀌지 않는다', async ({
+      page,
+    }) => {
+      const id = await project('마지막 사진', ['긁힘', '양품', '이물'], 2);
+      const sent = countMoves(page);
+      const line = lightbox(page).locator('.lb-stayed');
+      await open(page, id, 0);
+      await page.keyboard.press('3');
+      await expect(opened(page)).toHaveText(title(1));
+      await expect(line).toHaveCount(0);
+      await expect(kind(page, '긁힘')).toBeEnabled();
+      await page.keyboard.press('1');
+      // 머문 순간부터 무엇이 붙어 있고 어떻게 바꾸는지 말한다.
+      await expect(line).toHaveText(`${title(1)} · ${STAYED("'긁힘'을")}`);
+      await expect(line).toHaveAttribute('role', 'status');
+      await expect(kind(page, '양품')).toBeEnabled();
+      const stored = await rows(id);
+      expect(await labels(id)).toEqual({ [title(0)]: '이물', [title(1)]: '긁힘' });
+      expect(sent.moves).toBe(2);
+      await shot(page, 'g-stayed');
+
+      // 같은 박자로 누른 다른 키와 같은 키는 아무것도 저장하지 않는다.
+      for (const key of ['2', '1', '3']) await page.keyboard.press(key);
+      await expect(line).toHaveText(
+        `${title(1)} · 누른 키는 적용하지 않았습니다. ${STAYED("'긁힘'을")}`,
+      );
+      await expect(line).toHaveAttribute('role', 'alert');
+      await expect(opened(page)).toHaveText(title(1));
+      await shot(page, 'g-stayed-refused');
+      expect(await rows(id)).toEqual(stored);
+      expect(sent.moves).toBe(2);
+
+      // Z로 되돌린 뒤의 키는 저장하고, 그 자리에서 다시 같은 규칙이 선다.
+      await page.keyboard.press('z');
+      await expect(lightbox(page).locator('.lb-caption')).toHaveText('이름표 없음');
+      await expect(line).toHaveCount(0);
+      await expect(kind(page, '양품')).toBeEnabled();
+      await page.keyboard.press('2');
+      await expect(line).toHaveText(`${title(1)} · ${STAYED("'양품'을")}`);
+      await expect(kind(page, '긁힘')).toBeEnabled();
+      await page.keyboard.press('1');
+      await expect(line).toHaveAttribute('role', 'alert');
+      expect((await labels(id))[title(1)]).toBe('양품');
+      expect(sent.moves).toBe(3);
+
+      // 이름을 보고 누른 단추는 이 사진을 향한 것이다.
+      await kind(page, '이물').click();
+      await expect(line).toHaveText(`${title(1)} · ${STAYED("'이물'을")}`);
+      expect((await labels(id))[title(1)]).toBe('이물');
+
+      // 사진을 떠나면 끝난다: '이전'으로 다시 연 사진과 돌아온 마지막 사진은 새 이름표를 받는다.
+      await page.keyboard.press('ArrowLeft');
+      await expect(opened(page)).toHaveText(title(0));
+      await expect(line).toHaveCount(0);
+      await expect(kind(page, '양품')).toBeEnabled();
+      await page.keyboard.press('2');
+      await expect.poll(async () => (await labels(id))[title(0)]).toBe('양품');
+      await page.keyboard.press('ArrowRight');
+      await expect(opened(page)).toHaveText(title(1));
+      await expect(kind(page, '긁힘')).toBeEnabled();
+      await page.keyboard.press('1');
+      await expect.poll(async () => (await labels(id))[title(1)]).toBe('긁힘');
+    });
+
+    test('한 장뿐인 목록에서도 다른 숫자 키는 방금 붙인 이름표를 바꾸지 않는다', async ({
+      page,
+    }) => {
+      const id = await project('한 장뿐인 목록', ['긁힘', '양품'], 1);
+      const sent = countMoves(page);
+      const line = lightbox(page).locator('.lb-stayed');
+      await open(page, id, 0);
+      await page.keyboard.press('1');
+      await expect(line).toHaveText(`${title(0)} · ${STAYED("'긁힘'을")}`);
+      await expect(kind(page, '양품')).toBeEnabled();
+      const stored = await rows(id);
+      await page.keyboard.press('2');
+      await expect(line).toHaveAttribute('role', 'alert');
+      await expect(line).toContainText(STAYED("'긁힘'을"));
+      expect(await rows(id)).toEqual(stored);
+      expect(await labels(id)).toEqual({ [title(0)]: '긁힘' });
+      expect(sent.moves).toBe(1);
+      await shot(page, 'g-single');
+    });
+
+    test('단추를 두 번 눌러도 둘째 누르기는 다음 사진에 이름표를 붙이지 않는다', async ({
+      page,
+    }) => {
+      const id = await project('두 번 누른 단추', ['긁힘', '양품'], 4);
+      const sent = countMoves(page);
+      await open(page, id, 0);
+      const box = (await kind(page, '양품').boundingBox())!;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      const press = async (clickCount: number) => {
+        await page.mouse.down({ clickCount });
+        await page.mouse.up({ clickCount });
+      };
+      // 저장과 다음 사진이 두 누르기 사이에 끝난 때: 둘째 누르기는 사진 2의 같은 단추에 닿는다.
+      await page.mouse.move(x, y);
+      await press(1);
+      await expect(opened(page)).toHaveText(title(1));
+      await expect(kind(page, '양품')).toBeEnabled();
+      await press(2);
+      await expect(lightbox(page).getByRole('alert')).toHaveText(
+        `${title(1)} · 앞 사진에서 이어 누른 것이어서 이 사진에는 이름표를 저장하지 않았습니다. 붙이려면 단추를 다시 누르십시오.`,
+      );
+      await shot(page, 'h-double-click');
+      await expect(opened(page)).toHaveText(title(1));
+      expect(await labels(id)).toMatchObject({ [title(0)]: '양품', [title(1)]: null });
+      expect(sent.moves).toBe(1);
+
+      // 새로 누른 단추는 이 사진의 것이다.
+      await press(1);
+      await expect(opened(page)).toHaveText(title(2));
+      expect((await labels(id))[title(1)]).toBe('양품');
+
+      // 브라우저가 이어서 보낸 두 번 누르기도 사진 하나에만 쓴다.
+      await expect(kind(page, '긁힘')).toBeEnabled();
+      await kind(page, '긁힘').dblclick();
+      await expect(opened(page)).toHaveText(title(3));
+      await expect(kind(page, '긁힘')).toBeEnabled();
+      expect(await labels(id)).toMatchObject({ [title(2)]: '긁힘', [title(3)]: null });
+      expect(sent.moves).toBe(3);
+    });
+
+    test('되돌리기를 서버가 거절하면 까닭을 말하고, 한 장도 바뀌지 않은 채 다시 되돌릴 수 있다', async ({
+      page,
+    }) => {
+      const id = await project('거절된 되돌리기', ['긁힘', '양품'], 12);
+      const before = await facts(id);
+      await moveAllToGood(page, id);
+      const moved = await facts(id);
+      const reason =
+        '사진 가져오기가 진행 중이어서 지금은 변경할 수 없습니다. 가져오기가 끝난 뒤 다시 시도하십시오.';
+      await page.route(
+        '**/photos/move/undo',
+        (route) => route.fulfill({ status: 409, json: { code: 'import_running', message: '' } }),
+        { times: 1 },
+      );
+      await page.getByRole('button', { name: '되돌리기' }).click();
+      await expect(page.locator('.undobar[role="alert"]')).toContainText(
+        `사진 12장의 이름표를 되돌리지 못했습니다. 한 장도 바뀌지 않았습니다. ${reason}`,
+      );
+      await shot(page, 'i-undo-refused');
+      expect(await facts(id)).toEqual(moved);
+      await page.getByRole('button', { name: '되돌리기' }).click();
+      await expect(page.getByText('사진 12장의 이름표를 되돌렸습니다.')).toBeVisible();
+      expect(await facts(id)).toEqual(before);
+    });
+
+    test('되돌리기의 답을 받지 못하면 되돌렸다고도 못 했다고도 하지 않는다', async ({ page }) => {
+      const id = await project('답이 없는 되돌리기', ['긁힘', '양품'], 12);
+      const before = await facts(id);
+      await moveAllToGood(page, id);
+      // 서버는 되돌렸지만 답은 오지 않는다.
+      await page.route(
+        '**/photos/move/undo',
+        async (route) => {
+          await route.fetch();
+          await route.abort();
+        },
+        { times: 1 },
+      );
+      await page.getByRole('button', { name: '되돌리기' }).click();
+      const bar = page.locator('.undobar[role="alert"]');
+      await expect(bar).toContainText(
+        '되돌리기의 결과를 받지 못했습니다. 사진의 이름표를 확인하십시오.',
+      );
+      await expect(bar.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
+      await expect(page.getByRole('region', { name: /^이름표 없음/ })).toContainText('12장');
+      await shot(page, 'i-undo-unknown');
+      expect(await facts(id)).toEqual(before);
+    });
+
+    test('여러 장을 옮기기 전에 가져온 이름표가 다른 사진의 수와 아직 없는 이름표를 말한다', async ({
+      page,
+    }) => {
+      const id = await project('섞인 이름표', ['긁힘', '양품'], 9);
+      await importLabels(
+        id,
+        ['긁힘', '긁힘', '이물'].map((name, n) => ({
+          path: `${name}/${title(20 + n)}`,
+          buffer: detectionImage(20 + n, true).buffer,
+        })),
+      );
+      const before = await facts(id);
+      await page.goto(`/p/${id}/data`);
+      await expect(page.getByRole('note').filter({ hasText: '가져온 이름표가' })).toContainText(
+        '이 화면에 아직 없는 이름표: 이물. 이름표를 추가한 뒤 옮기십시오.',
+      );
+      await shot(page, 'i-missing-kind');
+      await page.getByRole('button', { name: "'이름표 없음' 칸 사진 전체 선택" }).click();
+      await page
+        .getByRole('region', { name: '선택한 사진' })
+        .getByRole('button', { name: '→ 긁힘' })
+        .click();
+      const question = page.getByRole('alertdialog');
+      await expect(question).toContainText("사진 12장을 '긁힘'으로 옮깁니다.");
+      await expect(question).toContainText('1장은 가져온 이름표가 다릅니다. 옮기면 지워집니다.');
+      await shot(page, 'i-differing');
+      await question.getByRole('button', { name: '취소' }).click();
+      expect(await facts(id)).toEqual(before);
+    });
+
+    test('열째 종류에는 숫자 키가 없다고 말한다', async ({ page }) => {
+      const id = await project(
+        '종류 아홉 개',
+        Array.from({ length: 9 }, (_, i) => `종류${i + 1}`),
+        3,
+      );
+      await open(page, id, 0);
+      await addKind(id, '열째');
+      await page.keyboard.press('9');
+      await expect(opened(page)).toHaveText(title(1));
+      await expect(lightbox(page)).toContainText(
+        "새 종류 '열째'가 추가되었습니다. 단축키는 9개까지이므로 이 종류에는 없습니다.",
+      );
+      await shot(page, 'i-tenth-kind');
+      expect((await labels(id))[title(0)]).toBe('종류9');
+    });
+
+    test('다른 사람과 엇갈리면 어느 사진이 무슨 이름표로 바뀌었는지 말한다', async ({ page }) => {
+      const id = await project('엇갈린 저장', ['긁힘', '양품', '이물'], 70);
+      const listed = await rows(id);
+      const other = (n: number, label: string) => {
+        const photo = listed.find((p) => p.name === title(n))!;
+        return api(`/projects/${id}/photos/move`, {
+          ids: [photo.id],
+          label,
+          revisions: { [photo.id]: photo.revision },
+        });
+      };
+      await open(page, id, 40);
+      await other(40, '양품');
+      await page.keyboard.press('1');
+      const panel = page.getByRole('alert').filter({ hasText: '보관한 변경 사항' });
+      await expect(panel).toContainText(
+        `${title(40)} · 그사이 '양품'으로 바뀌었습니다. 전에는 이름표가 없었습니다.`,
+      );
+      await expect(panel).toBeFocused();
+      await uncovered(panel);
+      expect((await labels(id))[title(40)]).toBe('양품');
+      await shot(page, 'j-conflict');
+      await panel.getByRole('button', { name: '변경 취소' }).click();
+
+      // 여러 장을 옮길 때는 바뀐 사진만 말한다.
+      for (const n of [4, 5, 6])
+        await page.getByRole('button', { name: title(n), exact: true }).click();
+      await other(5, '이물');
+      await page
+        .getByRole('region', { name: '선택한 사진' })
+        .getByRole('button', { name: '→ 긁힘' })
+        .click();
+      await expect(panel).toContainText(
+        `${title(5)} · 그사이 '이물'로 바뀌었습니다. 전에는 이름표가 없었습니다.`,
+      );
+      await expect(panel).not.toContainText(title(4));
+      await expect(panel).not.toContainText(title(6));
+      await uncovered(panel);
+      await shot(page, 'j-conflict-several');
+      expect(await labels(id)).toMatchObject({ [title(4)]: null, [title(5)]: '이물' });
+    });
+
+    test('다른 사람이 옮긴 사진이 칸의 첫 쪽에 없어도 그 이름표를 말한다', async ({ page }) => {
+      const id = await project('첫 쪽 밖의 사진', ['긁힘', '양품'], 70);
+      const listed = await rows(id);
+      const move = (some: Row[]) =>
+        api(`/projects/${id}/photos/move`, {
+          ids: some.map((p) => p.id),
+          label: '양품',
+          revisions: Object.fromEntries(some.map((p) => [p.id, p.revision])),
+        });
+      const late = listed.at(-1)!;
+      await move(listed.slice(0, 65));
+      await page.goto(`/p/${id}/data`);
+      await page.getByRole('button', { name: `${late.name} 크게 보기` }).click();
+      await expect(kind(page, '긁힘')).toBeEnabled();
+      await move([late]);
+      await page.keyboard.press('1');
+      await expect(page.getByRole('alert').filter({ hasText: '보관한 변경 사항' })).toContainText(
+        `${late.name} · 그사이 '양품'으로 바뀌었습니다. 전에는 이름표가 없었습니다.`,
+      );
+      expect((await labels(id))[late.name]).toBe('양품');
+    });
+
+    test("'선택한 N장 이동' 단추의 이름은 칸마다 다르다", async ({ page }) => {
+      const id = await project('칸마다의 단추', ['긁힘', '양품', '이물'], 4);
+      await page.goto(`/p/${id}/data`);
+      for (const n of [0, 1, 2])
+        await page.getByRole('button', { name: title(n), exact: true }).click();
+      const buttons = page.locator('.bin-head button').filter({ hasText: '선택한 3장 이동' });
+      await expect(buttons).toHaveCount(3);
+      for (const name of ["'긁힘'으로", "'양품'으로", "'이물'로"])
+        await expect(
+          page.getByRole('button', { name: `선택한 3장을 ${name} 이동`, exact: true }),
+        ).toHaveCount(1);
+      await shot(page, 'k-move-selected');
+      await page.getByRole('button', { name: "선택한 3장을 '이물'로 이동", exact: true }).click();
+      await expect
+        .poll(() => labels(id))
+        .toEqual({ [title(0)]: '이물', [title(1)]: '이물', [title(2)]: '이물', [title(3)]: null });
+    });
+
+    test('사진이 없는 첫 화면은 서버의 폴더에서도 가져올 수 있다고 말한다', async ({ page }) => {
+      const id = await project('서버의 폴더', ['긁힘', '양품'], 0);
+      const folder = join(process.env.MV_E2E_INSPECT_IN!, '긁힘');
+      mkdirSync(folder);
+      try {
+        writeFileSync(join(folder, title(0)), detectionImage(0, true).buffer);
+        await page.goto(`/p/${id}/data`);
+        await expect(page.locator('#dropzone')).toContainText(
+          '사진이 서버에 등록된 폴더에 있으면 올리지 않고 그 폴더를 고를 수 있습니다.',
+        );
+        await shot(page, 'l-empty');
+        await page.getByRole('button', { name: '이름표가 있는 폴더 가져오기' }).click();
+        const drawer = page.getByRole('dialog');
+        await drawer.getByLabel('서버에 등록된 폴더').selectOption('라인 1 입고');
+        await shot(page, 'l-server-folder');
+        await drawer.getByRole('button', { name: /미리보기/ }).click();
+        await drawer
+          .getByRole('button', { name: /가져오기/ })
+          .last()
+          .click();
+        await expect
+          .poll(async () => (await rows(id)).map((p) => p.pendingLabel))
+          .toEqual(['긁힘']);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
     });
   });

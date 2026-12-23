@@ -618,6 +618,11 @@
 .footdock > .selbar.undobar > b {
   flex: 0 1 auto;
 }
+/* 크게 보기: 이름표를 붙인 뒤 머문 사진의 줄. 저장 알림보다 약하게 보이지 않게 한다 */
+.lb-feedback .lb-stayed {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
 /* 알림이 있는 동안 학습 안내는 자동 점검 아래에 보인다 */
 .footdock > .selbar.undobar + .footbar .why {
   display: none;

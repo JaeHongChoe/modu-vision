@@ -75,6 +75,47 @@ export function nextToLabel(
   return (at < 0 ? undefined : order.slice(at + 1).find((id) => !labelled.has(id))) ?? null;
 }
 
+/** 크게 보기가 보여 주는 사진 */
+export interface View {
+  bin: string;
+  id: string;
+  /** 이 사진에 방금 이름표를 붙였고, 이어서 열 사진이 없어 머물러 있다: 그 종류 */
+  stayed?: string;
+}
+
+/** 저장이 끝난 뒤의 보기: 이어서 열 사진이 있으면 그 사진, 없으면 머문다. 그사이 다른 사진으로 넘겼으면 그대로 둔다. */
+export function afterGiving(
+  view: View | null,
+  photo: string,
+  kind: string,
+  next: string | null,
+): View | null {
+  if (view?.id !== photo) return view;
+  return next === null ? { ...view, stayed: kind } : { bin: view.bin, id: next };
+}
+
+/**
+ * 머문 사진에 누른 다른 숫자 키는 없는 다음 사진을 향한 것일 수 있다. 방금 붙인 이름표를 덮어쓰지 않고 거절한다.
+ * 이름을 보고 누른 단추(click)는 이 사진을 향한 것이므로 받는다. 사진을 떠나거나 이름표를 되돌리면 stayed가 없어져 끝난다.
+ */
+export const refusedAtStay = (view: View | null, photo: string, by: 'key' | 'click' | 'stray') =>
+  by === 'key' && view?.id === photo && view.stayed !== undefined;
+
+/* ---------- 두 번 누른 단추 ---------- */
+
+/** 단추를 누른 자리 */
+export interface ClickPlace {
+  photo: string;
+  action: string;
+}
+
+/**
+ * 잇단 누르기의 둘째부터는 첫 누르기가 있던 사진과 단추에만 쓴다. 저장이 빨라 그사이 다음 사진이 열렸으면 그 사진에는 쓰지 않는다.
+ * clicks는 브라우저가 센 잇단 누르기의 수(event.detail)이다. 키보드로 누른 단추는 0이다.
+ */
+export const strayClick = (began: ClickPlace | null, at: ClickPlace, clicks: number) =>
+  clicks > 1 && (began?.photo !== at.photo || began.action !== at.action);
+
 /* ---------- 되돌리기 ---------- */
 
 /** 이 보기에서 붙인 이름표 하나 */

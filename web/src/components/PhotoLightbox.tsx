@@ -9,12 +9,16 @@ import { CloseIcon } from './icons';
 import { PhotoMarks } from './PhotoView';
 import { ZoomStage } from './ZoomStage';
 import { photoRenditions } from '../domain/photoRenditions';
+import { strayClick, type ClickPlace } from '../domain/labelWalk';
 import { photoPixels } from '../domain/pixels';
 import { shortcuts as SC } from '../messages.workscreen';
 import { useShortcuts } from './ShortcutSheet';
 import { photoWork } from '../messages.photowork';
 
 const W = photoWork.lightbox;
+
+/** 단축키(key), 이름이 적힌 단추(click), 앞 사진에서 시작한 잇단 누르기의 나머지(stray) */
+export type PressedBy = 'key' | 'click' | 'stray';
 
 export interface LightboxAction {
   key: string;
@@ -26,7 +30,7 @@ export interface LightboxAction {
   primary?: boolean;
   /** 화면의 사진에 하는 일이 아니다 (예: 되돌리기). 사진을 불러오는 동안에도 받는다 */
   anytime?: boolean;
-  onAction: () => void;
+  onAction: (by: PressedBy) => void;
   /** 꺼져 있거나 사진이 아직 나오지 않아 쓰지 않은 키. 누른 사람에게 말없이 버리지 않게 한다 */
   onRefused?: (why: 'disabled' | 'loading') => void;
 }
@@ -104,6 +108,11 @@ export function PhotoLightbox({
   const waiting = offset !== undefined && loadingMore;
   const photo = waiting ? undefined : photos[local];
   const acts = photo && !photo.inputIssue && actions ? actions(photo) : [];
+  /** 잇단 누르기가 시작된 사진과 단추. 사진이 바뀌면 그 뒤의 첫 누르기부터 다시 센다 */
+  const clickBegan = useRef<ClickPlace | null>(null);
+  useLayoutEffect(() => {
+    clickBegan.current = null;
+  }, [photo?.id]);
   const rend = photo ? photoRenditions(photo) : null;
   const src = rend?.base ?? '';
   const current = useStagePhoto(photo?.id, src, !photo?.inputIssue);
@@ -168,7 +177,7 @@ export function PhotoLightbox({
         e.preventDefault();
         if (a.disabled) a.onRefused?.('disabled');
         else if (!current.ready && !a.anytime) a.onRefused?.('loading');
-        else a.onAction();
+        else a.onAction('key');
       }
     }
   };
@@ -293,7 +302,12 @@ export function PhotoLightbox({
                     className={['btn', 'sm', a.primary && 'primary'].filter(Boolean).join(' ')}
                     aria-pressed={a.pressed}
                     disabled={(!current.ready && !a.anytime) || a.disabled}
-                    onClick={a.onAction}
+                    onClick={(e) => {
+                      const at = { photo: photo!.id, action: a.key };
+                      const stray = strayClick(clickBegan.current, at, e.detail);
+                      if (e.detail <= 1) clickBegan.current = at;
+                      a.onAction(stray ? 'stray' : 'click');
+                    }}
                   >
                     {a.label}
                     {a.shortcut && (

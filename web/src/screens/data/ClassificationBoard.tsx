@@ -7,11 +7,14 @@ import { useLabelWalk } from './useLabelWalk';
 import { useUndoLabels } from '../../api/labelUndo';
 import {
   ASK_ABOVE,
+  afterGiving,
   differsFromImported,
   moveQuestion,
   pressDuringSave,
+  refusedAtStay,
 } from '../../domain/labelWalk';
-import type { MoveQuestion } from '../../domain/labelWalk';
+import type { MoveQuestion, View } from '../../domain/labelWalk';
+import { changedSince, NAMED, type SentPhoto } from '../../domain/moveConflict';
 import { classBoard as K } from '../../messages.classboard';
 import { ExpertFlag, PhotoClaimSlot } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
@@ -43,6 +46,7 @@ import {
   useRemovePhotos,
   type ClassificationDataset,
   keys,
+  type Dataset,
   type Label,
   type Photo,
   type Project,
@@ -54,7 +58,7 @@ import { useNarrow } from '../../useNarrow';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { FolderIcon, LockIcon } from '../../components/icons';
-import { PhotoLightbox, type LightboxAction } from '../../components/PhotoLightbox';
+import { PhotoLightbox, type LightboxAction, type PressedBy } from '../../components/PhotoLightbox';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Tag } from '../../components/Tag';
@@ -202,7 +206,6 @@ const BoardThumb = memo(function BoardThumb({
   );
 });
 
-type ZoomTarget = { bin: string; id: string };
 const NO_IDS: readonly string[] = [];
 /** 크게 보기에서 저장하는 사진(보던 모습 그대로)과 저장한 뒤 열 사진 */
 type Advance = { from: Photo; to: string | null };
@@ -252,12 +255,18 @@ export function ClassificationBoard({
   const fixedRoles = dataset.anomaly !== undefined;
   const move = useMovePhotos(projectId);
   const undo = useUndoLabels(projectId);
-  const { labelUndo } = useApi();
+  const api = useApi();
+  const { labelUndo } = api;
   const lastingToast = useToast();
   /** 저장하고 있는 사진 (크게 보기가 아니면 빈 글자). 다시 그리기 전에 누른 키도 이것으로 가린다 */
   const inFlight = useRef<string | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const [notApplied, setNotApplied] = useState<{ file: string; text: string } | null>(null);
+  const [notApplied, setNotApplied] = useState<{
+    file: string;
+    text: string;
+    /** 머문 사진에 누른 숫자 키. 머문 사진의 줄이 이 말을 함께 한다 */
+    stayed?: boolean;
+  } | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
   const [question, setQuestion] = useState<
     (MoveQuestion & { label: Label | undefined; file: string; go: () => void }) | null
@@ -290,9 +299,19 @@ export function ClassificationBoard({
     ids: string[];
     target: string;
     label?: Label;
+    sent: SentPhoto[];
   } | null>(null);
+  /** 충돌한 사진이 목록의 앞쪽에 없을 때 따로 읽은 목록 */
+  const [conflictReads, setConflictReads] = useState<ClassificationDataset[]>([]);
   useEffect(() => {
-    if (retryMove) conflictNotice.current?.focus();
+    if (!retryMove) return;
+    // 크게 보기가 닫히면서 초점을 섬네일로 돌려놓은 다음에 옮긴다. 먼저 옮기면 스크롤한 화면 밖에 남는다.
+    // 위에 붙어 있는 머리글에 가리지 않게 화면 가운데로 가져온다.
+    const timer = setTimeout(() => {
+      conflictNotice.current?.focus({ preventScroll: true });
+      conflictNotice.current?.scrollIntoView({ block: 'center' });
+    }, 0);
+    return () => clearTimeout(timer);
   }, [retryMove]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<string | null>(null);
@@ -320,7 +339,7 @@ export function ClassificationBoard({
     normalControl.current?.scrollIntoView({ block: 'nearest' });
     normalControl.current?.focus({ preventScroll: true });
   }, [requestedRole, showNormal]);
-  const [zoom, setZoom] = useState<ZoomTarget | null>(() =>
+  const [zoom, setZoom] = useState<View | null>(() =>
     requested
       ? {
           id: requested,
@@ -505,6 +524,11 @@ export function ClassificationBoard({
         return revision === undefined ? [] : [[id, revision]];
       }),
     );
+    const sent = real.map((id): SentPhoto => {
+      const place = walk.place(id);
+      const label = dataset.labels.find((l) => l.id === place)?.name ?? null;
+      return { id, file: photoOf(id)?.file ?? '', revision: revisions[id], label };
+    });
     inFlight.current = advance?.from.id ?? '';
     const from = advance ? (walk.place(advance.from.id) ?? UNLABELED) : UNLABELED;
     if (advance) walk.hold(advance.from, from);
@@ -526,8 +550,7 @@ export function ClassificationBoard({
           if (advance) {
             walk.give(advance.from, from, target);
             notifyPhoto(advance.from.id, message);
-            const next = advance.to;
-            if (next) setZoom((z) => (z?.id === advance.from.id ? { ...z, id: next } : z));
+            setZoom((z) => afterGiving(z, advance.from.id, target, advance.to));
           } else if (canUndo && real.length > ASK_ABOVE) setTaken({ text: message, left });
           else toast(message, canUndo ? { label: K.undo, run: () => undoMove(left) } : undefined);
         },
@@ -553,7 +576,9 @@ export function ClassificationBoard({
               label,
               reason: err.message,
               changed: err.code === 'revision_conflict',
+              sent,
             });
+            readConflict(sent);
           } else notifyPhoto(real[0]!, err instanceof ApiError ? err.message : M.moveFailed, true);
         },
         onSettled: () => {
@@ -561,6 +586,22 @@ export function ClassificationBoard({
           setMoving(null);
         },
       },
+    );
+  };
+
+  /** 충돌한 뒤 다시 읽은 목록에 없는 사진은 한 장씩 읽어 지금 이름표를 말한다 */
+  const readConflict = (sent: readonly SentPhoto[]) => {
+    setConflictReads([]);
+    const fresh = qc.getQueryData<Dataset>(keys.dataset(projectId));
+    const listed = fresh?.kind === 'classification' ? fresh.photos : {};
+    const unread = sent.filter(({ id }) => !(id in listed)).slice(0, NAMED);
+    if (!unread.length) return;
+    void Promise.allSettled(unread.map(({ id }) => api.getDataset(projectId, id))).then((found) =>
+      setConflictReads(
+        found.flatMap((r) =>
+          r.status === 'fulfilled' && r.value.kind === 'classification' ? [r.value] : [],
+        ),
+      ),
     );
   };
 
@@ -599,7 +640,7 @@ export function ClassificationBoard({
           const revision = restored[id];
           if (revision === undefined) walk.forget(entry);
           else walk.takeBack(entry, revision);
-          setZoom((z) => z && { ...z, id });
+          setZoom((z) => z && { bin: z.bin, id });
           const label = dataset.labels.find((l) => l.id === entry.from)?.name ?? M.unlabeled;
           notifyPhoto(id, revision === undefined ? K.undoChanged : K.undoneOne(label), !revision);
         },
@@ -647,7 +688,15 @@ export function ClassificationBoard({
     },
     [lastingToast],
   );
-  const pressLabel = (photo: Photo, label: Label) => {
+  const pressLabel = (photo: Photo, label: Label, by: PressedBy) => {
+    if (by === 'stray') {
+      setNotApplied({ file: photo.file, text: K.strayClick });
+      return;
+    }
+    if (refusedAtStay(zoom, photo.id, by)) {
+      setNotApplied({ file: photo.file, text: K.keyRefused, stayed: true });
+      return;
+    }
     const saving = inFlight.current;
     const answer = pressDuringSave({
       photo: photo.id,
@@ -782,6 +831,9 @@ export function ClassificationBoard({
         },
       );
   };
+  const changedPhotos = retryMove
+    ? changedSince(retryMove.sent, [dataset, full, ...conflictReads])
+    : [];
   const lostMove =
     retryMove &&
     (retryMove.ids.some((id) => !binOf.has(id)) ||
@@ -806,7 +858,7 @@ export function ClassificationBoard({
         label: LB.moveTo(l.name),
         shortcut,
         disabled: same || !free,
-        onAction: () => pressLabel(p, l),
+        onAction: (by: PressedBy) => pressLabel(p, l, by),
         onRefused: (why: 'disabled' | 'loading') => {
           if (!same || !free) setNotApplied({ file: p.file, text: refusal(why) });
         },
@@ -841,6 +893,16 @@ export function ClassificationBoard({
     mine &&
     zoomIndex === zoomPhotos.length - 1 &&
     (zoomBin?.ids.length ?? 0) >= (zoomBin?.total ?? 0);
+  /** 이름표를 붙인 뒤 머문 사진의 줄. 머문 순간부터 보이고, 다른 숫자 키를 누르면 거절한 까닭이 된다 */
+  const stayedLine =
+    zoomed && zoom.stayed !== undefined
+      ? K.stayed(
+          Boolean(atEnd),
+          dataset.labels.find((l) => l.id === zoom.stayed)?.name ?? M.unlabeled,
+          Boolean(labelUndo),
+        )
+      : null;
+  const refusedHere = stayedLine !== null && notApplied?.stayed === true;
 
   /** 가져온 이름표(미확인)의 이름마다의 사진 수와, 그 가운데 아직 만들지 않은 이름 */
   const imported = Object.entries(full.importedLabels ?? {});
@@ -958,6 +1020,12 @@ export function ClassificationBoard({
               retryMove.label?.name,
             )}
           </p>
+          {changedPhotos.slice(0, NAMED).map(({ id, file, before, label }) => (
+            <p key={id}>
+              <bdi>{file}</bdi> · {K.changedSince(before, label)}
+            </p>
+          ))}
+          {changedPhotos.length > NAMED && <p>{K.changedMore(changedPhotos.length - NAMED)}</p>}
           <p>{retryMove.reason}</p>
           {lostMove && <p>{data.reselectLabelMove}</p>}
           <div className="acts">
@@ -1141,6 +1209,7 @@ export function ClassificationBoard({
                     <Button
                       size="sm"
                       disabled={busy}
+                      aria-label={K.moveSelectedAria(selected.size - inBin, label.name)}
                       onClick={() => moveTo([...selected], key, label)}
                     >
                       {M.moveSelected(selected.size - inBin)}
@@ -1556,7 +1625,20 @@ export function ClassificationBoard({
                     <bdi>{zoomMessage.file}</bdi> · <span>{zoomMessage.text}</span>
                   </p>
                 )}
-                {(undoHint || atEnd) && (
+                {stayedLine && (
+                  <p
+                    key={refusedHere ? 'refused' : 'stayed'}
+                    className={refusedHere ? 'form-error lb-stayed' : 'lb-stayed'}
+                    role={refusedHere ? 'alert' : 'status'}
+                  >
+                    <bdi>{zoomed?.file}</bdi> ·{' '}
+                    <span>
+                      {refusedHere && `${K.keyRefused} `}
+                      {stayedLine}
+                    </span>
+                  </p>
+                )}
+                {!stayedLine && (undoHint || atEnd) && (
                   <p className="small muted">
                     {[undoHint, atEnd && K.lastPhoto].filter(Boolean).join(' ')}
                   </p>
@@ -1566,7 +1648,7 @@ export function ClassificationBoard({
                     <bdi>{waiting.photo.file}</bdi> · <span>{K.waiting(waiting.label.name)}</span>
                   </p>
                 )}
-                {notApplied && (
+                {notApplied && !notApplied.stayed && (
                   <p className="form-error small" role="alert">
                     <bdi>{notApplied.file}</bdi> · <span>{notApplied.text}</span>
                   </p>

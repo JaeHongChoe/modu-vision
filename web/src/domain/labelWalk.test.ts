@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Photo } from '../api/types';
 import {
+  afterGiving,
   differsFromImported,
   given,
   holdKeys,
@@ -8,6 +9,8 @@ import {
   moveQuestion,
   nextToLabel,
   pressDuringSave,
+  refusedAtStay,
+  strayClick,
   takenBack,
   viewOrder,
 } from './labelWalk';
@@ -147,5 +150,55 @@ describe('옮기기 전의 물음', () => {
       differing: 1,
       imported: null,
     });
+  });
+});
+
+describe('이어서 열 사진이 없어 머문 사진', () => {
+  const view = { bin: 'none', id: 'c' };
+
+  it('다음 사진이 있으면 그 사진을 열고 머문 것으로 보지 않는다', () => {
+    const next = afterGiving({ ...view, id: 'a' }, 'a', '긁힘', 'b');
+    expect(next).toEqual({ bin: 'none', id: 'b' });
+    expect(refusedAtStay(next, 'b', 'key')).toBe(false);
+  });
+
+  it('머문 사진에 누른 숫자 키는 거절하고 단추는 받는다', () => {
+    const stayed = afterGiving(view, 'c', '긁힘', null);
+    expect(stayed).toEqual({ bin: 'none', id: 'c', stayed: '긁힘' });
+    expect(refusedAtStay(stayed, 'c', 'key')).toBe(true);
+    expect(refusedAtStay(stayed, 'c', 'click')).toBe(false);
+  });
+
+  it('저장하는 동안 다른 사진으로 넘겼으면 어느 사진에도 머문 것이 아니다', () => {
+    const elsewhere = { bin: 'none', id: 'b' };
+    expect(afterGiving(elsewhere, 'c', '긁힘', null)).toBe(elsewhere);
+    expect(afterGiving(elsewhere, 'c', '긁힘', 'd')).toBe(elsewhere);
+    expect(afterGiving(null, 'c', '긁힘', null)).toBeNull();
+  });
+
+  it('사진을 떠났다가 돌아오거나 이름표를 되돌린 보기에서는 거절하지 않는다', () => {
+    expect(refusedAtStay(view, 'c', 'key')).toBe(false);
+    expect(refusedAtStay(null, 'c', 'key')).toBe(false);
+  });
+});
+
+describe('두 번 누른 단추', () => {
+  const began = { photo: 'a', action: '양품' };
+
+  it('첫 누르기와 키보드로 누른 단추는 언제나 이 사진의 것이다', () => {
+    expect(strayClick(null, began, 1)).toBe(false);
+    expect(strayClick(began, { photo: 'b', action: '양품' }, 1)).toBe(false);
+    expect(strayClick(began, { photo: 'b', action: '양품' }, 0)).toBe(false);
+  });
+
+  it('둘째 누르기는 첫 누르기가 있던 사진과 단추에만 쓴다', () => {
+    expect(strayClick(began, began, 2)).toBe(false);
+    expect(strayClick(began, { photo: 'b', action: '양품' }, 2)).toBe(true);
+    expect(strayClick(began, { photo: 'b', action: '양품' }, 3)).toBe(true);
+    expect(strayClick(began, { photo: 'a', action: '긁힘' }, 2)).toBe(true);
+  });
+
+  it('첫 누르기가 꺼진 단추에 있어 어디서 시작했는지 모르면 쓰지 않는다', () => {
+    expect(strayClick(null, began, 2)).toBe(true);
   });
 });

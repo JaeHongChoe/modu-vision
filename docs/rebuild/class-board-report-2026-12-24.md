@@ -189,18 +189,20 @@ The whole backend suite was not run. "Server" is the development server.
 | What | Where | Result |
 | --- | --- | --- |
 | The 37 backend test files that name a changed module or the move of photos | hosted, run 51415092947, at b1e2a9d9b (the backend did not change after it) | 2079 passed, 0 failed, 13 skipped |
-| `test_class_board_2026_12_24.py` | server | 12 passed |
+| Nine backend files closest to the change: class_board, label_requests, crosscheck_labelask, acceptance_route_matrix, v2_photo_work, v2_photo_organize, api_v2_upload_controls, api_v2_label_exchange, acceptance_kill_label | server | 182 passed |
 | Web typecheck, lint, all unit tests | server | clean; 2082 passed in 210 files |
 | `e2e-team`: class-board, photo-work, roles, label-confirmation | server | 23 passed |
 | `e2e-http`: class-board, label-confirmation | server | 15 passed |
 | `e2e-http`: photo-work, all 22 cases | server | 22 passed |
-| `e2e-http`: organize, exchange, data-readiness, folders, patch, today-single | server | 57 passed |
+| `e2e-http`: organize, exchange, data-readiness, folders, patch, today-single | server | 57 passed. In the same run label-confirmation failed, because its move of 100 photos now asks first. The spec was adapted and passes in the row above |
 | `e2e`: data-ux, smoke, contracts, photo-screen-toast, toast-bars, viewer, organize, photo-work, label-quality, exchange, work-layout, label-confirmation, narrow | server | 79 passed |
+| `e2e-http`: journey, photo-work, class-board, label-timing | hosted, run 51429254688, at 969ada139 | 54 passed, 1 failed (see below) |
+| The failed journey case alone | server | 1 passed |
 | Counter-check: the team test with the old `DataScreen.tsx` | server | 2 failed, as intended |
-| `mvg web` (typecheck, lint, unit tests, build) | hosted | @@WEB@@ |
+| `mvg web` (typecheck, lint, unit tests, build) | hosted | run 51427839189, at 969ada139: passed |
 
-The photo-work cases ran before the last change to the layout of the bar at the bottom. `journey.spec.ts` was not run;
-its cases on the board move one photo or none, so the new question does not appear there.
+The one hosted failure is "이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기록된 자동 합격 예외 허용" in `journey.spec.ts`. The hosted
+machine has no engine for that training, and the same case fails there on the base (run 51168269356).
 
 ## 6. What I looked at
 

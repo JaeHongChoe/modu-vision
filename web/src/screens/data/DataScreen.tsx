@@ -372,7 +372,7 @@ function GenericDataScreen() {
         onPick={() => pick()}
         onPickFolder={task === 'location' ? () => pick(undefined, true) : undefined}
         onLabeled={
-          (task === 'location' || task === 'segmentation') && hasSite && canExchange(task)
+          hasSite && canExchange(task)
             ? // 도구 메뉴의 이름표 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
               openImport
             : undefined
