@@ -3,7 +3,17 @@ import type { QueueItem } from '../../api/projectAccess';
 import { limitedHome } from '../../messages.team';
 import { queue } from '../../messages.access';
 import { firstDecision, openingRun, target } from './TodayQueue';
-import { isInspectionCheck, nextCheck, checkCount } from './SecondInspectionCheck';
+import {
+  isInspectionCheck,
+  nextCheck,
+  checkCount,
+  recordsPass,
+  recordsReject,
+  reopenItems,
+} from './SecondInspectionCheck';
+import { secondCheck } from '../../messages.inspect';
+import { inspection } from '../../messages';
+import { holds } from '../inspection/SettlePanel';
 
 const item = (id: string, over: Partial<QueueItem> = {}): QueueItem => ({
   id,
@@ -34,6 +44,58 @@ it('라인 재검에는 같은 프로젝트의 결정 번호만 쓰고 원본 �
   for (const id of ['line/', 'line/../other', 'line/%2Fother', 'inspection/1']) {
     expect(target('p', { ...line, id })).toBeNull();
   }
+});
+
+describe('두 사람 확인의 답', () => {
+  it('직접 고른 합격과 표시된 합격에 대한 동의만 합격을 기록한다', () => {
+    expect(recordsPass({ decision: undefined }, 'OK')).toBe(true);
+    expect(recordsPass({ decision: 'OK' }, 'agree')).toBe(true);
+    expect(recordsPass({ decision: 'NG' }, 'agree')).toBe(false);
+    expect(recordsPass({ decision: 'OK', sorting: true }, 'agree')).toBe(false);
+    for (const choice of ['NG', 'disagree'] as const)
+      expect(recordsPass({ decision: 'OK' }, choice)).toBe(false);
+  });
+  it('방금 기록한 답은 사진 번호와 본인의 답만 말한다', () => {
+    const lines = (['OK', 'NG', 'agree', 'disagree'] as const).map((choice) =>
+      secondCheck.recorded(inspection.rowNo(39), choice),
+    );
+    expect(lines).toEqual([
+      'No. 39 · 합격으로 기록했습니다',
+      'No. 39 · 불합격으로 기록했습니다',
+      'No. 39 · 동의로 기록했습니다',
+      'No. 39 · 다른 의견으로 기록했습니다',
+    ]);
+  });
+  it('되돌린 사진은 같은 두 사람 확인으로, 아니면 일반 재검으로 다시 연다', () => {
+    const [again, blocked, recheck] = reopenItems(
+      item('second/inspection/run-1-7/2', { run: 'run-1' }),
+      {
+        run: 'run-1',
+        id: 7,
+      },
+    );
+    expect(again?.id).toBe('second/inspection/run-1-7/2');
+    for (const one of [blocked, recheck])
+      expect(target('p', one!)).toMatchObject({
+        path: '/p/p/operate/inspect/run-1',
+        state: { photoId: '7' },
+      });
+    expect(blocked?.id).toBe('blocked/run-1-7');
+    expect(recheck?.id).toBe('inspection/run-1-7');
+  });
+  it('이견 정리를 막는 맡기는 그 사진의 재검과 두 사람 확인이다', () => {
+    for (const id of ['inspection/r-7', 'blocked/r-7', 'second/inspection/r-7/2'])
+      expect(holds({ id }, 'r-7')).toBe(true);
+    for (const id of ['inspection/r-71', 'second/inspection/r-71/2', 'photo/r-7'])
+      expect(holds({ id }, 'r-7')).toBe(false);
+  });
+  it('맡긴 사진의 안내는 풀리는 시각과 넘겨받는 곳을 한 문장으로 말한다', () => {
+    const text = inspection.settle.held('15:20');
+    expect(text).toContain('늦어도 15:20까지는');
+    expect(text).toContain('프로젝트 설정의 ‘맡은 확인’');
+    expect(text.match(/[.]/g)).toHaveLength(1);
+    expect(inspection.settle.passArmed(2)).toContain('불합격 의견 2건이 있는 이 사진을 합격으로');
+  });
 });
 
 describe('다음 두 사람 확인', () => {
@@ -76,7 +138,7 @@ describe('다음 두 사람 확인', () => {
     expect(nextCheck(items, 'done')?.id).toBe('x');
     expect(isInspectionCheck(items[0])).toBe(false);
   });
-  it('검사 사진의 두 사람 확인만 세고 실제와 시험 검사 묶음을 합칩니다', () => {
+  it('검사 사진의 두 사람 확인만 세고 실제와 비운영 검사 묶음을 합칩니다', () => {
     const group = (total: number) => ({ total, mine: 0, rejected: 0 });
     expect(
       checkCount([
@@ -93,4 +155,19 @@ describe('다음 두 사람 확인', () => {
   it('남은 것이 없으면 없다', () => {
     expect(nextCheck([item('a')], 'a')).toBeUndefined();
   });
+});
+
+it('불합격만 기록하는 답: 직접 고른 불합격, 첫 불합격에 대한 동의, 첫 합격에 대한 다른 의견', () => {
+  const ng = item('a', { decision: 'NG' });
+  const ok = item('b', { decision: 'OK' });
+  expect(recordsReject(ng, 'NG')).toBe(true);
+  expect(recordsReject(ok, 'NG')).toBe(true);
+  expect(recordsReject(ng, 'agree')).toBe(true);
+  expect(recordsReject(ok, 'disagree')).toBe(true);
+  // 합격을 기록하거나 첫 불합격을 거두는 답은 사진 칸 전체가 보여야 받는다
+  expect(recordsReject(ok, 'OK')).toBe(false);
+  expect(recordsReject(ok, 'agree')).toBe(false);
+  expect(recordsReject(ng, 'disagree')).toBe(false);
+  // 종류를 고르는 검사에서는 동의와 다른 의견을 불합격으로 보지 않는다
+  expect(recordsReject(item('c', { decision: 'NG', sorting: true }), 'agree')).toBe(false);
 });

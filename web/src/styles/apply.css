@@ -87,6 +87,9 @@
 }
 
 /* 판정별 수 */
+.skipped-frames {
+  overflow-wrap: anywhere;
+}
 .run-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -247,6 +250,28 @@
   gap: var(--s-3);
   outline: none;
 }
+/* 한 장씩 확인의 머리 줄. 검사가 도는 동안의 진행 안내(.review-progress)는 검사가 끝나면 사라진다.
+   그 안내 때문에 줄이 바뀌면 검사가 끝나는 순간 머리 줄이 한 줄 줄어 사진과 확정 단추가 움직인다.
+   그래서 진행 안내는 줄 바꿈을 일으키지 않고 남은 폭 안에서 줄여 쓴다 (전체 문장은 title). */
+.review-head > .row:first-child {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+.review-head > .row:last-child {
+  margin-left: auto;
+}
+.review-progress {
+  flex: 1 1 0;
+  min-width: min(100%, 12ch);
+}
+.review-progress > .pill {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
 .review-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -339,6 +364,16 @@
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-sm);
   background: var(--surface-2);
+}
+/* 두 사람 확인: 다음 사진이 열린 동안 옆 칸의 어디를 보고 있어도 방금 기록한 답과 되돌리기가 보인다 */
+.review-last.check-last {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 0;
 }
 .review-last.review-key-help {
   padding: 0;
@@ -654,6 +689,20 @@ span[role='alert']:not([class]) {
 }
 .comparison-summary td.num {
   white-space: nowrap;
+}
+.compare-class-count {
+  display: grid;
+  gap: var(--s-1);
+  justify-items: start;
+  min-width: 15em;
+  max-width: 20em;
+  white-space: normal;
+  word-break: keep-all;
+}
+.compare-class-count.warn-text {
+  padding: var(--s-2);
+  background: var(--review-bg);
+  border-inline-start: 3px solid var(--review);
 }
 .comparison-summary .diff,
 .comparison-summary .comparison-timing {

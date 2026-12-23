@@ -18,6 +18,8 @@ import {
   type Project,
 } from '../../api';
 import { ApiError } from '../../api/types';
+import { useOperationDay } from '../../api/operationDay';
+import { operationStamp } from '../../domain/operationTime';
 import { storageWarning } from '../../api/storageWarning';
 import { evidence as E } from '../../messages.evidence';
 import { AutoPassRelease } from '../result/PassEvidence';
@@ -29,16 +31,21 @@ import {
   type Draft,
   type Input,
 } from './criteriaDraft';
-import type { Assignment } from '../../api/generated';
+import type {
+  Assignment,
+  backend__api__v2__review_queue__Settings as CheckSettings,
+} from '../../api/generated';
 import {
   CLAIM_MINUTES,
   expectedClaim,
+  forgetVerdicts,
   type Member,
   type ProjectAccessApi,
   type QueueItem,
   type Snapshot,
 } from '../../api/projectAccess';
-import { operation as O } from '../../messages.operation';
+import { operation as O, overview } from '../../messages.operation';
+import { field } from '../../messages.field';
 import { Pill } from '../../components/Tag';
 import { useAccount, usePersonName } from '../TeamSession';
 import { target } from './TodayQueue';
@@ -61,7 +68,7 @@ import {
   type RoleKey,
 } from '../../messages.access';
 import type { CriteriaField } from '../../domain/nextStep';
-import { common } from '../../messages';
+import { common, inspection as I } from '../../messages';
 import { usePageTitle } from '../../usePageTitle';
 
 const PAGE = 10;
@@ -220,6 +227,9 @@ export function ProjectSettings() {
             )}
             <Claims key={'claims-' + id} id={id} api={api} />
             <SecondCheck key={id} id={id} projectName={project.data.name} api={api} />
+            {api.passCopyHistory && (
+              <PassCopyHistory key={'copies-' + id} id={id} read={api.passCopyHistory} />
+            )}
             <Connections id={id} api={api} admin={access?.role === 'admin'} />
             {access?.role !== 'admin' && (
               <details className="adv line-settings">
@@ -653,7 +663,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                   role="radiogroup"
                   aria-labelledby={modeName + '-label'}
                 >
-                  {(['pass_while_unverified', 'hold_until_verified'] as const).map((m) => (
+                  {(['hold_until_verified'] as const).map((m) => (
                     <label key={m} className="pass-start-mode">
                       <input
                         disabled={pending || stale}
@@ -667,17 +677,13 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                       />
                       <span id={`${modeName}-${m}-label`}>{E.settings.mode[m].label}</span>
                       <span className="hint" id={`${modeName}-${m}`}>
-                        {m === 'pass_while_unverified'
-                          ? E.settings.mode[m].cost()
-                          : missValid
-                            ? E.settings.mode[m].cost(
-                                fieldNeeded(0, 0, missRate),
-                                rateText(missRate),
-                              )
-                            : E.settings.mode[m].needTarget}
+                        {missValid
+                          ? E.settings.mode[m].cost(fieldNeeded(0, 0, missRate), rateText(missRate))
+                          : E.settings.mode[m].needTarget}
                       </span>
                     </label>
                   ))}
+                  <p className="hint">{E.settings.modeFixed}</p>
                 </div>
               </>
             )}
@@ -685,12 +691,6 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
         )}
         <span className="form-label" />
         <div className="form-control">
-          {project.passEvidence?.passCriterion?.exceptionEnabled &&
-            changed.some((k) => k === 'miss' || k === 'share' || k === 'mode') && (
-              <p className="small" role="note">
-                {common.revokePassException}
-              </p>
-            )}
           <Button type="submit" disabled={blocked}>
             {E.settings.save}
           </Button>
@@ -1330,6 +1330,8 @@ function PeopleCard({
   );
 }
 
+type CheckSwitch = 'secondCheckBlind' | 'partCheckAllowed';
+
 function SecondCheck({
   id,
   api,
@@ -1340,7 +1342,7 @@ function SecondCheck({
   projectName: string;
 }) {
   const person = usePersonName();
-  const [draft, setDraft] = useState<{ before: number; text: string }>();
+  const [draft, setDraft] = useState<{ before: number; on: boolean }>();
   const [saved, setSaved] = useState<{ value: number; message: string }>();
   const [open, setOpen] = useState(false);
   const field = useId();
@@ -1359,7 +1361,8 @@ function SecondCheck({
   const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
   const stale = draft && applied !== undefined && draft.before !== applied;
   const done = saved && saved.value === applied ? saved.message : '';
-  const percent = draft?.text ?? (applied === undefined ? '' : String(applied));
+  // 이 판의 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다. 저장된 그 사이 값은 서버가 켜짐으로 읽는다.
+  const on = draft ? draft.on : applied === undefined ? undefined : applied !== 0;
   const save = useMutation({
     mutationFn: async ({ before, value }: { before: number; value: number }) => {
       // 표본 확인 비율과 달리 이 경로는 저장 조건을 받지 않는다. 적용 직전에 서버 값을 다시 확인한다.
@@ -1371,7 +1374,8 @@ function SecondCheck({
     onSuccess: (confirmed, { value }) => {
       if (!confirmed) return;
       setSaved({ value, message: M.second.saved(value, now()) });
-      cache.setQueryData(key, { secondCheckPercent: value });
+      // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
+      cache.setQueryData<CheckSettings>(key, (old) => ({ ...old, secondCheckPercent: value }));
       setDraft(undefined);
     },
     onError: async () => {
@@ -1386,10 +1390,64 @@ function SecondCheck({
       save.reset();
     }
   };
-  const value = Number(percent);
-  const valid = percent !== '' && Number.isInteger(value) && value >= 0 && value <= 100;
+  // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
+  const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
+  const partCheck = current.isSuccess ? current.data.partCheckAllowed !== false : undefined;
+  const [switchDone, setSwitchDone] = useState<{ name: CheckSwitch; message: string }>();
+  const saveSwitch = useMutation({
+    mutationFn: async ({
+      name,
+      before,
+      on,
+    }: {
+      name: CheckSwitch;
+      before: boolean;
+      on: boolean;
+    }) => {
+      const checked = await current.refetch();
+      if (!checked.isSuccess) throw checked.error ?? new Error(M.second.malformed);
+      if ((checked.data[name] !== false) !== before) return false;
+      await api.secondCheck(id, {
+        secondCheckPercent: checked.data.secondCheckPercent,
+        [name]: on,
+      });
+      return true;
+    },
+    onSuccess: (confirmed, { name, on }) => {
+      if (!confirmed) {
+        setSwitchDone({ name, message: M.second.blindChanged });
+        return;
+      }
+      cache.setQueryData<CheckSettings>(key, (old) => (old ? { ...old, [name]: on } : old));
+      setSwitchDone({
+        name,
+        message: (name === 'secondCheckBlind' ? M.second.blindSaved : M.second.partSaved)(
+          on,
+          now(),
+        ),
+      });
+    },
+    onError: async () => {
+      await current.refetch();
+    },
+  });
+  const value = on ? 100 : 0;
+  const valid = on !== undefined;
   const disabled = applied === undefined || stale || save.isPending;
-  const canSave = !disabled && valid && value !== applied;
+  // 켜면 이미 내린 합격도 두 번째 확인을 기다린다. 적용하기 전에 몇 건에 미치는지 서버에서 센다.
+  // 끄면 기다리던 합격이 확정되어 합격 통보가 나간다. 두 방향 모두 통보 건수를 미리 보여 준다.
+  const changing = valid && applied !== undefined && on !== (applied !== 0) && !disabled;
+  const raise = useQuery({
+    queryKey: ['access', id, 'second-check-raise', applied, value],
+    queryFn: () => api.raisePreview!(id, value),
+    enabled: changing && Boolean(api.raisePreview),
+  });
+  const canSave =
+    !disabled &&
+    valid &&
+    applied !== undefined &&
+    on !== (applied !== 0) &&
+    !(changing && api.raisePreview && raise.isPending);
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary id="second-check">
@@ -1433,34 +1491,30 @@ function SecondCheck({
             if (canSave && draft) save.mutate({ before: draft.before, value });
           }}
         >
-          <label className="form-label" htmlFor={field}>
+          <span className="form-label" id={field}>
             {M.second.percent}
-          </label>
+          </span>
           <div className="form-control">
             <div className="form-actions">
-              <span className="unit-input">
-                <input
-                  id={field}
-                  className="input num"
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  max="100"
-                  step="1"
-                  required
-                  disabled={disabled}
-                  value={percent}
-                  aria-invalid={!!draft && !valid}
-                  aria-describedby={field + '-hint'}
-                  onChange={(e) => {
-                    if (disabled || applied === undefined) return;
-                    setDraft({ before: applied, text: e.target.value });
-                    setSaved(undefined);
-                    save.reset();
-                  }}
-                />
-                <span>%</span>
-              </span>
+              <div role="radiogroup" aria-labelledby={field} aria-describedby={field + '-hint'}>
+                {([false, true] as const).map((choice) => (
+                  <label className="check" key={String(choice)}>
+                    <input
+                      type="radio"
+                      name={field + '-choice'}
+                      checked={on === choice}
+                      disabled={disabled}
+                      onChange={() => {
+                        if (disabled || applied === undefined) return;
+                        setDraft({ before: applied, on: choice });
+                        setSaved(undefined);
+                        save.reset();
+                      }}
+                    />
+                    {choice ? M.second.on : M.second.off}
+                  </label>
+                ))}
+              </div>
               <Button type="submit" disabled={!canSave}>
                 {M.second.apply}
               </Button>
@@ -1468,10 +1522,24 @@ function SecondCheck({
             <p className="hint" id={field + '-hint'}>
               {M.second.hint} {applied !== undefined && M.second.nowHint(applied)}
             </p>
-            {draft && !valid && <FormError>{M.second.invalid}</FormError>}
-            {canSave && draft && (
+            {valid && draft && !disabled && on !== (applied !== 0) && (
               <p className="small warn" role="status">
                 {M.second.change(draft.before, value)}
+              </p>
+            )}
+            {changing && draft && (
+              <p className="small warn" role="status" data-testid="second-raise">
+                {!api.raisePreview || raise.error
+                  ? on
+                    ? M.second.raiseUnknown
+                    : M.second.lowerUnknown
+                  : raise.isSuccess
+                    ? on
+                      ? M.second.raise(raise.data)
+                      : M.second.lower(raise.data)
+                    : on
+                      ? M.second.raiseLoading
+                      : M.second.lowerLoading}
               </p>
             )}
             {(save.isPending || save.error || done) && (
@@ -1479,6 +1547,44 @@ function SecondCheck({
             )}
           </div>
         </form>
+        {(
+          [
+            ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
+            ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
+          ] as const
+        ).map(([name, value, label, hint]) => {
+          const saving = saveSwitch.variables?.name === name;
+          const done = switchDone?.name === name ? switchDone.message : '';
+          return (
+            <div className="field" key={name}>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={value ?? true}
+                  disabled={value === undefined || saveSwitch.isPending || save.isPending}
+                  aria-describedby={field + '-' + name}
+                  onChange={(e) => {
+                    if (value === undefined) return;
+                    setSwitchDone(undefined);
+                    saveSwitch.mutate({ name, before: value, on: e.target.checked });
+                  }}
+                />
+                {label}
+              </label>
+              <p className="hint" id={field + '-' + name}>
+                {hint}
+              </p>
+              {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
+                <SaveLine
+                  pending={saving && saveSwitch.isPending}
+                  error={saving ? saveSwitch.error : null}
+                  done={done}
+                />
+              )}
+            </div>
+          );
+        })}
+        {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
         <h3 className="h4">{M.second.disagreements}</h3>
         {disputes.error ? (
           <RetryNotice message={disputes.error.message} onRetry={() => void disputes.refetch()} />
@@ -1495,6 +1601,7 @@ function SecondCheck({
                   <th scope="col">{M.second.first}</th>
                   <th scope="col">{M.second.second}</th>
                   <th scope="col">{M.second.comment}</th>
+                  <th scope="col">{M.second.basis}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1504,6 +1611,19 @@ function SecondCheck({
                     <td>{person(d.firstReviewer)}</td>
                     <td>{person(d.who)}</td>
                     <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
+                    <td>
+                      {d.source === 'photo' ? (
+                        <span className="muted">{M.second.basisLabel}</span>
+                      ) : (
+                        I.secondOpinionBasis[
+                          d.firstOpinionHidden === undefined
+                            ? 'unknown'
+                            : d.firstOpinionHidden
+                              ? 'hidden'
+                              : 'readable'
+                        ]
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1514,6 +1634,96 @@ function SecondCheck({
         )}
       </div>
     </details>
+  );
+}
+
+const PACE_DAYS = [7, 30, 90] as const;
+
+/** 사람별 1초 안의 판정과 측정하지 않은 판정 (담당자·관리자). 막지 않고 보여 주기만 한다. */
+function ReviewPace({
+  id,
+  read,
+}: {
+  id: string;
+  read: NonNullable<ProjectAccessApi['reviewPace']>;
+}) {
+  const person = usePersonName();
+  const field = useId();
+  const [days, setDays] = useState<(typeof PACE_DAYS)[number]>(7);
+  const pace = useQuery({
+    queryKey: ['access', id, 'review-pace', days],
+    queryFn: () => {
+      const end = new Date();
+      const start = new Date(end.getTime() - days * 86_400_000);
+      // 끝은 포함하지 않으므로 방금 내린 판정까지 들어가도록 1분 뒤로 둔다.
+      return read(id, start.toISOString(), new Date(end.getTime() + 60_000).toISOString());
+    },
+  });
+  return (
+    <section className="stack" aria-labelledby={field + '-title'}>
+      <h3 className="h4" id={field + '-title'}>
+        {M.pace.title}
+      </h3>
+      <p className="small muted">{M.pace.lead}</p>
+      <div className="row">
+        <label className="flabel" htmlFor={field}>
+          {M.pace.period}
+        </label>
+        <select
+          id={field}
+          className="input"
+          value={days}
+          onChange={(e) => setDays(Number(e.target.value) as (typeof PACE_DAYS)[number])}
+        >
+          {PACE_DAYS.map((n) => (
+            <option key={n} value={n}>
+              {M.pace.days(n)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {pace.error ? (
+        <RetryNotice
+          message={M.pace.readError(pace.error.message)}
+          onRetry={() => void pace.refetch()}
+        />
+      ) : !pace.data ? (
+        <p className="muted small" role="status">
+          {common.loading}
+        </p>
+      ) : pace.data.items.length ? (
+        <div className="table-scroll">
+          <table className="data-table" aria-label={M.pace.title}>
+            <thead>
+              <tr>
+                <th scope="col">{M.pace.reviewer}</th>
+                <th scope="col" className="num">
+                  {M.pace.decisions}
+                </th>
+                <th scope="col" className="num">
+                  {M.pace.fast}
+                </th>
+                <th scope="col" className="num">
+                  {M.pace.unmeasured}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {pace.data.items.map((r) => (
+                <tr key={r.reviewer}>
+                  <td>{person(r.reviewer)}</td>
+                  <td className="num">{M.pace.count(r.decisions)}</td>
+                  <td className="num">{M.pace.count(r.underOneSecond)}</td>
+                  <td className="num">{M.pace.count(r.unmeasured)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted small">{M.pace.empty}</p>
+      )}
+    </section>
   );
 }
 
@@ -1620,6 +1830,85 @@ function claimTarget(item: QueueItem) {
   return '';
 }
 
+function PassCopyHistory({
+  id,
+  read,
+}: {
+  id: string;
+  read: NonNullable<ProjectAccessApi['passCopyHistory']>;
+}) {
+  const m = M.copies;
+  const person = usePersonName();
+  const [open, setOpen] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  const calendar = useOperationDay(id, open);
+  const clock = calendar.error ? null : calendar.data;
+  const q = useQuery({
+    queryKey: ['access', id, 'pass-copy-history'],
+    queryFn: () => read(id),
+    enabled: open,
+    staleTime: 0,
+  });
+  return (
+    <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        {m.summary} <span className="muted small">{m.note}</span>
+      </summary>
+      <div className="body stack">
+        <p className="small muted">
+          {m.lead} {clock ? overview.today.zone(clock.timeZone, clock.legacy) : 'UTC'}
+        </p>
+        {q.error ? (
+          <RetryNotice
+            message={storageWarning(q.error) ?? m.failed}
+            onRetry={() => void q.refetch()}
+          />
+        ) : !q.data ? (
+          <p role="status">{common.loading}</p>
+        ) : !q.data.length ? (
+          <p className="small muted">{m.empty}</p>
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table className="data-table copy-history" aria-label={m.summary}>
+                <thead>
+                  <tr>
+                    <th scope="col">{m.when}</th>
+                    <th scope="col">{m.who}</th>
+                    <th scope="col">{m.target}</th>
+                    <th scope="col">{m.action}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {q.data.slice(0, limit).map((row) => (
+                    <tr key={row.at}>
+                      <td>{operationStamp(row.at, clock?.timeZone ?? 'UTC', true) ?? row.at}</td>
+                      <td>{person(row.actor)}</td>
+                      <td>
+                        {row.items.map(({ run, photoId }) => (
+                          <div key={`${run}-${photoId}`} title={run}>
+                            {field.send.selection(formatShortId(run), String(photoId))}
+                          </div>
+                        ))}
+                      </td>
+                      <td>{row.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {q.data.length > limit && (
+              <Button size="sm" onClick={() => setLimit(limit + PAGE)}>
+                {m.more(Math.min(PAGE, q.data.length - limit))}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
 /**
  * 맡은 확인: 누가 어느 항목을 언제부터 맡았는지. 맡은 지 30분이 지나면 서버가 풀고, 담당자·관리자는 넘겨받을 수 있다.
  * 접어 두면 서버에 묻지 않는다 (다른 사람이 맡은 항목까지 읽는 includeClaimed는 담당자·관리자만).
@@ -1685,6 +1974,7 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
       const to = target(id, { ...item, claimedBy: me, claimedAt: null });
       if (!to) throw new Error(M.claims.failed);
       await api.act(id, { item: item.id, action: 'claim' });
+      if (item.kind === 'second') forgetVerdicts(cache, id);
       return to;
     },
     onSuccess: (to) => navigate(to.path, { state: to.state }),

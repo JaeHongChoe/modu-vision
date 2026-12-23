@@ -5,6 +5,7 @@ import type {
   DeliveryAttempt,
   DeliveryQueued,
   KeySummary,
+  OperationDay,
   Operations,
   WebhookConfigured,
   WebhookState,
@@ -47,6 +48,8 @@ export interface InferenceKey {
 export type Decision = DecisionRecord;
 
 export interface DecisionQuery {
+  /** 기록과 CSV에 표시할 설치 서버 시간대 */
+  timeZone?: string;
   /** UTC ISO. 시작 포함 */
   start?: string;
   /** UTC ISO. 끝 제외 */
@@ -101,6 +104,7 @@ export interface LineApi {
   resumeInferenceKey(projectId: string, keyId: string): Promise<void>;
   revokeInferenceKey(projectId: string, keyId: string, revision?: string): Promise<void>;
   listDecisions(projectId: string, query: DecisionQuery): Promise<DecisionPage>;
+  operationDay(projectId: string): Promise<OperationDay>;
   decisionSummary(
     projectId: string,
     range: { start: string; end: string },
