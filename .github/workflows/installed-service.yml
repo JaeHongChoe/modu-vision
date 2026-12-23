@@ -50,9 +50,6 @@ jobs:
         run: scripts/acceptance/installed_service.sh install
         env:
           MV_EXPECT_RESTRICTION: ${{ matrix.restriction }}
-      - name: The same where ordinary accounts may use user namespaces
-        if: always() && matrix.os == 'ubuntu-24.04'
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          MV_OUTSIDE=/srv/mv-outside scripts/acceptance/service_settings.sh
-          MV_EXPECT_RESTRICTION=yes scripts/acceptance/installed_service.sh register
+      - name: Trial of a system unit
+        if: always()
+        run: scripts/acceptance/system_unit_trial.sh
