@@ -111,17 +111,19 @@ for (const size of SIZES) {
       const heading = review.getByRole('heading');
       const first = await heading.innerText();
       const panel = review.locator('.review-side');
-      await panel.hover();
+      // 스크롤되는 것은 확정 단추 위의 설명이다
+      const info = panel.locator('.review-info');
+      await info.hover();
       await page.mouse.wheel(0, 1050);
       if (size.width === 1366) {
-        await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        await expect.poll(() => info.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
       }
       // 안내를 끝까지 읽어도 확정 단추의 판정 이름과 단축키를 함께 볼 수 있다.
       await expect(panel.locator('.decide-buttons')).toBeInViewport({ ratio: 1 });
       await page.keyboard.press(']');
       await expect(heading).not.toHaveText(first);
       await expect(panel.locator('.name')).toBeInViewport({ ratio: 1 });
-      await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBe(0);
+      await expect.poll(() => info.evaluate((el) => el.scrollTop)).toBe(0);
       await page.keyboard.press('[');
       await expect(heading).toHaveText(first);
     });

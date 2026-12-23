@@ -234,6 +234,18 @@ for (const screen of SCREENS) {
     await expect(pass).toBeEnabled();
     await still();
     await wholly(p.last.getByRole('button'));
+
+    // 모두 마치면 안내와 되돌리기, 돌아가는 단추가 보이고, 답 단추가 있던 자리에는 단추가 없다
+    await reject.click();
+    await wholly(page.getByRole('button', { name: '오늘 화면 열기' }));
+    await wholly(p.last.getByRole('button'));
+    for (const [x, y, w, h] of [passAt, rejectAt])
+      expect(
+        await page.evaluate(
+          ([px, py]) => document.elementFromPoint(px!, py!)?.closest('button')?.innerText ?? null,
+          [x! + w! / 2, y! + h! / 2],
+        ),
+      ).toBeNull();
   });
 
   test(`${name} 영역이 표시된 사진: 영역 확인 단추가 함께 보인다`, async ({ page }) => {

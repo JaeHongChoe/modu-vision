@@ -132,8 +132,18 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     await expect(review.locator('.zs-viewport')).toBeInViewport({ ratio: 1 });
     await expect(pass).toBeInViewport({ ratio: 1 });
     await expect(fail).toBeInViewport({ ratio: 1 });
+    // 낮은 창에서도 사진 칸과 확정 단추가 함께 보이고, 확정한 뒤에도 단추가 제자리에 있다
+    await page.setViewportSize({ width: 911, height: 412 });
+    await expect(review.locator('.review-image')).toBeInViewport({ ratio: 1 });
+    await expect(pass).toBeInViewport({ ratio: 1 });
+    await expect(fail).toBeInViewport({ ratio: 1 });
+    await expect(pass).toBeEnabled();
+    const places = async () => [await pass.boundingBox(), await fail.boundingBox()];
+    const before = await places();
     await page.keyboard.press('f');
     await expect(review).toContainText('불합격으로 확정했습니다.');
+    expect(await places()).toEqual(before);
+    await page.setViewportSize({ width: 1366, height: 768 });
     expect(await lines()).toHaveLength(1);
     await page.keyboard.press('z');
     await expect(fail).toBeEnabled();
@@ -153,7 +163,23 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     await page.goto('/p/' + id + '/operate');
     await page.getByRole('button', { name: /라인 재검 2장 확인 시작/ }).click();
     await expect(fail).toBeEnabled();
-    await fail.click();
+    // 사진의 윗부분이 머리글 뒤에 있으면 합격은 받지 않고 불합격은 받는다
+    await page.setViewportSize({ width: 820, height: 700 });
+    await review.locator('.review-image').evaluate((node) => {
+      const bar = document.querySelector('.top')!.getBoundingClientRect().bottom;
+      window.scrollBy(0, node.getBoundingClientRect().top - bar + 20);
+    });
+    await expect(review).toContainText('사진 전체가 화면에 보이지 않아 합격을 받지 않습니다.');
+    await expect(pass).toBeDisabled();
+    await page.waitForTimeout(600);
+    await page.keyboard.press('p');
+    await expect(review).not.toContainText('한 번 더');
+    expect(await lines()).toHaveLength(2);
+    await expect(fail).toBeEnabled();
+    await page.keyboard.press('f');
+    await expect(review).toContainText('불합격으로 확정했습니다.');
+    expect(await lines()).toHaveLength(1);
+    await page.setViewportSize({ width: 1366, height: 768 });
     await review.getByRole('button', { name: '다음 사진 확인' }).click();
     await expect(review.getByRole('img', { name: '표면-2982.png' })).toBeVisible();
     await expect(pass).toBeEnabled();

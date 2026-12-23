@@ -15,6 +15,7 @@ import { ZoomStage } from '../../components/ZoomStage';
 import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
 import { carryNotice } from '../../messages.inspect';
+import { lowWindow as LW } from '../../messages.lowwindow';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
 import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
@@ -152,7 +153,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   // 키를 뗀 뒤의 누름만 이 결정 번호에 적용한다.
   const shownKey =
     ready && shown && typeof revision === 'number' ? `${decisionId}@${revision}` : null;
-  const gate = useConfirmGate(shownKey);
+  const gate = useConfirmGate(shownKey, undefined, 'f');
   useEffect(() => {
     if (!gate.open) setArmed(null);
   }, [gate.open]);
@@ -433,11 +434,13 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         className={
                           'btn decide-btn ' + (pass ? (confirm ? 'pass armed' : 'pass') : 'fail')
                         }
-                        disabled={!canDecide || !gate.open || (pass && !passReady)}
+                        disabled={!canDecide || !(pass ? gate.open && passReady : gate.rejectOpen)}
                         aria-label={label}
                         aria-keyshortcuts={key}
                         aria-describedby={pass && confirm ? 'line-pass-note' : undefined}
-                        {...confirmButtonHandlers(guard, shownKey, (token) => decide(v, token))}
+                        {...confirmButtonHandlers(guard, shownKey, (token) => decide(v, token), {
+                          reject: !pass,
+                        })}
                       >
                         <span>{label}</span>
                         <kbd aria-hidden="true">{key}</kbd>
@@ -467,7 +470,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                             : M.saved(saved.body.verdict === 'OK')}
                     </strong>
                   ) : gate.covered && !noPhoto && canDecide ? (
-                    R.notInView
+                    LW.notInView
                   ) : null}
                 </div>
               </div>
