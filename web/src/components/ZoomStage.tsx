@@ -1347,7 +1347,6 @@ export function ZoomStage({
         {missing && (
           <Button
             size="sm"
-            className="zs-retry"
             disabled={!needsDetail || wanting}
             title={needsDetail ? S.retryTitle : S.retryLaterTitle}
             onClick={() => {
