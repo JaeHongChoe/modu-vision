@@ -46,7 +46,6 @@ def child_env(parts="", utf8=True, **more):
                MV_TRIAL_SHIM=parts, MODU_GETITUNE_PRETRAINED="0", PYTHONUNBUFFERED="1")
     if ENGINE.is_file():
         env["MODU_GETITUNE_PYTHON"] = str(ENGINE)
-        env["MODU_ANOMALY_PYTHON"] = str(ENGINE)
     env["VISION_AI_PYTHON"] = sys.executable
     env.pop("PYTHONUTF8", None)
     if utf8:
@@ -511,6 +510,34 @@ def patient():
         path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
 
 
+TRACED = """
+import sys, traceback
+from pathlib import Path
+from backend import team_restore
+try:
+    team_restore.restore(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    print("restored")
+except BaseException as exc:
+    while exc is not None:
+        last = traceback.extract_tb(exc.__traceback__)[-1]
+        ours = [f for f in traceback.extract_tb(exc.__traceback__) if "backend" in f.filename][-1]
+        print(type(exc).__name__, str(exc)[:200], "| at", Path(ours.filename).name, ours.lineno, ours.name)
+        exc = exc.__cause__ or exc.__context__
+"""
+
+
+def patch_restore():
+    """On this machine only: compare paths with the separator of Windows, and free the name before the rename."""
+    script = REPO / "backend/team_restore.py"
+    text = script.read_text(encoding="utf-8")
+    for old, new in (('value.startswith(old + "/")', 'value.startswith((old + "/", old + os.sep))'),
+                     ("        os.replace(root, retired)\n", "        retired.rmdir()\n        os.replace(root, retired)\n")):
+        assert old in text
+        text = text.replace(old, new)
+    script.write_text(text, encoding="utf-8")
+    say("   restore changed on this machine: path separator, and the name freed before the rename")
+
+
 def real():
     parts = EVERY
     patient()
@@ -550,7 +577,9 @@ def real():
             for _ in range(180):
                 now = client.ask("GET", "/projects/%s/jobs/%s" % (project, job.get("id")))[1]
                 members = family(up.process.pid) or members
-                if now.get("state") == "running" and len(members) >= 1 and (now.get("progress") or 0) > 0.02:
+                if now.get("state") == "running" and any("getitune_fit" in words for _, words in members.values()):
+                    time.sleep(6)
+                    now = client.ask("GET", "/projects/%s/jobs/%s" % (project, job.get("id")))[1]
                     break
                 if now.get("state") in ("failed", "completed"):
                     break
@@ -585,9 +614,15 @@ def real():
     code, _ = run([sys.executable, "-m", "backend.team_restore", "backup", data, archive], env=env, tail=14)
     if code == 0:
         code, _ = run([sys.executable, "-m", "backend.team_restore", "restore", base / "restored", archive], env=env, tail=20)
+        if code != 0:
+            say(" the whole chain of errors behind that message")
+            run([sys.executable, "-c", TRACED, base / "traced", archive], env=dict(
+                env, VISION_AI_STUDIO_USER_DATA_DIR=str(base / "traced" / "state")), tail=40)
+            patch_restore()
+            code, _ = run([sys.executable, "-m", "backend.team_restore", "restore", base / "restored-2", archive], env=env, tail=20)
     if code == 0:
         head("the restored folder on its own: the first folder is moved away")
-        restored = base / "restored"
+        restored = base / ("restored-2" if (base / "restored-2").is_dir() else "restored")
         kept = [str(p.relative_to(restored)) for p in restored.rglob("*.json")
                 if json.dumps(str(data))[1:-1] in p.read_text(encoding="utf-8", errors="replace")]
         say("   JSON files that still name the first folder:", len(kept), kept[:3])
