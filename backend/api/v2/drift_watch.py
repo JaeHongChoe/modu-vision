@@ -211,6 +211,7 @@ def window(directory, model_id, start, size=WINDOW):
 
 def _window(directory, model_id, start, size=WINDOW):
     """Select scored inspections before limiting the sample. Count unscored arrivals separately."""
+    from . import field_evidence
     from . import decision_records
     if not (directory / decision_records.FILE).is_file():
         return [], 0
@@ -225,7 +226,7 @@ def _window(directory, model_id, start, size=WINDOW):
             (bound, model_id))
         for body, in cursor:
             row = json.loads(body)
-            received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
+            received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
             if boundary and (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary.timestamp():
                 continue
             decision_records.restore_sorting(row, directory, modes)

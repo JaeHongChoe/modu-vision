@@ -101,3 +101,62 @@ it.each([
     expect(calls).toEqual(offsets);
   },
 );
+
+const notice = (projectId: string | null, noticeKey = `알림 ${projectId}`) => ({
+  noticeKey,
+  projectId,
+  name: projectId && `${projectId} 검사`,
+  since: '2026-12-23T08:00:00Z',
+  reason: 'project_settings_unreadable',
+  message: '관리자가 백업에서 프로젝트 설정을 복원해야 합니다.',
+  inspections: [],
+});
+const homeOf = async (...pages: { size: number; stoppedProjects?: unknown[] }[]) => {
+  const offsets: number[] = [];
+  const api = createHttpApi({
+    fetch: async (input) => {
+      const offset = Number(new URLSearchParams(String(input).split('?')[1]).get('offset') ?? 0);
+      const { size, ...rest } = pages[offsets.length]!;
+      offsets.push(offset);
+      const items = Array.from({ length: size }, (_, i) => ({ projectId: String(offset + i) }));
+      return Response.json({ items, ...rest });
+    },
+  });
+  const home = await api.site!.getHome!();
+  expect(offsets).toHaveLength(pages.length);
+  return home.stoppedProjects;
+};
+
+it('오늘 요약은 멈춘 프로젝트의 알림을 함께 준다', async () => {
+  expect(await homeOf({ size: 1, stoppedProjects: [notice('멈춤')] })).toEqual([notice('멈춤')]);
+});
+
+it('오늘 요약은 뒤쪽에만 있는 멈춘 프로젝트의 알림도 준다', async () => {
+  expect(
+    await homeOf(
+      { size: 100, stoppedProjects: [] },
+      { size: 0, stoppedProjects: [notice('멈춤')] },
+    ),
+  ).toEqual([notice('멈춤')]);
+});
+
+it('쪽을 읽는 사이에 멈춘 프로젝트가 돌아와 목록이 밀려도 프로젝트는 한 번씩만 준다', async () => {
+  const ids = Array.from({ length: 105 }, (_, i) => String(i));
+  const read = [ids.slice(1, 101), ids.slice(100)];
+  const api = createHttpApi({
+    fetch: async () => Response.json({ items: read.shift()!.map((projectId) => ({ projectId })) }),
+  });
+  const { items } = await api.site!.getHome!();
+  expect(items.map((p) => p.projectId)).toEqual(ids.slice(1));
+});
+
+it('여러 쪽에 온 한 프로젝트의 알림은 이름을 알 수 없어도 한 번만, 다른 프로젝트의 알림은 내용이 같아도 따로 준다', async () => {
+  const [a, b] = [notice(null, 'a'), notice(null, 'b')];
+  const later = { ...a, since: '2026-12-23T09:00:00Z' };
+  expect(
+    await homeOf(
+      { size: 100, stoppedProjects: [notice('가'), a] },
+      { size: 3, stoppedProjects: [b, later, notice('가'), notice('나')] },
+    ),
+  ).toEqual([notice('가'), later, b, notice('나')]);
+});

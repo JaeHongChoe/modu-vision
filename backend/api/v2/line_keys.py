@@ -121,10 +121,16 @@ def audit(db, kid, project, event, actor):
         db.execute("update key_stats set last_used=?,total=total+1 where id=?", (now, kid))
 
 
+def _text(raw, errors="surrogateescape"):
+    """A text of this store, read as bytes (``cast(… as blob)``): SQLite's own error for one that is not UTF-8 would end
+    the reading of every other key. A damaged byte stays as a character that no name can have (``readable_name``)."""
+    return None if raw is None else raw.decode(errors=errors)
+
+
 def readable_name(name):
     # A paste must not merge equipment names or change the apparent order of the adjacent key number.
     return readable_review(name) and not any(
-        unicodedata.category(ch) in {"Cc", "Zl", "Zp"}
+        unicodedata.category(ch) in {"Cc", "Cs", "Zl", "Zp"}
         or ch in "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" for ch in name
     )
 
@@ -148,6 +154,7 @@ def issue(folder, project, actor, name, monitor=False):
 
 def _settings(project, kid, revoked, name, monitor_since):
     # The credential and normal equipment traffic never enter this version.
+    name = _text(name)
     data = json.dumps([project, kid, bool(revoked), name, monitor_since], separators=(",", ":"))
     # Keep the original name in the revision even when a legacy key must be identified by number.
     return dict(name=name if readable_name(name) else None, monitor=monitor_since is not None, revoked=bool(revoked),
@@ -156,7 +163,7 @@ def _settings(project, kid, revoked, name, monitor_since):
 
 def _review(db, project, kid):
     row = db.execute("""
-        select k.revoked,c.name,c.monitor_since from keys k
+        select k.revoked,cast(c.name as blob),c.monitor_since from keys k
         left join key_settings c on k.id=c.id where k.project=? and k.id=?
     """, (project, kid)).fetchone()
     return _settings(project, kid, *row) if row else None
@@ -237,13 +244,13 @@ def list_keys(folder, project, limit=100, offset=0):
 
     with connect(folder) as db:
         rows = db.execute("""
-            select k.id,k.revoked,s.creator,s.created,s.last_used,s.total,c.name,c.monitor_since
+            select k.id,k.revoked,cast(s.creator as blob),s.created,s.last_used,s.total,cast(c.name as blob),c.monitor_since
             from keys k join key_stats s on k.id=s.id
             left join key_settings c on k.id=c.id
             where k.project=? order by s.created desc,k.id limit ? offset ?
         """, (project,limit,offset))
         return [
-            dict(id=kid, createdBy=actor, createdAt=timestamp(created), scope="line_inference",
+            dict(id=kid, createdBy=_text(actor, "replace"), createdAt=timestamp(created), scope="line_inference",
                  lastUsedAt=timestamp(last_used), useCount=count,
                  **_settings(project, kid, revoked, name, monitor_since))
             for kid, revoked, actor, created, last_used, count, name, monitor_since in rows
@@ -283,8 +290,9 @@ def key_name(folder, kid):
     """The equipment name a key has now: None for a key of an earlier version that has none, or one whose
     stored name cannot be shown."""
     with connect(folder) as db:
-        row = db.execute("select name from key_settings where id=?", (kid,)).fetchone()
-    return row[0] if row and readable_name(row[0]) else None
+        row = db.execute("select cast(name as blob) from key_settings where id=?", (kid,)).fetchone()
+    name = _text(row[0]) if row else None
+    return name if readable_name(name) else None
 
 
 def only_key(folder, project, kid):
@@ -324,14 +332,30 @@ def set_error(folder, kid, at, message):
                        (kid, at, message, time.time()))
 
 
+DAMAGED_ERROR = "저장된 오류 내용을 읽을 수 없습니다."
+
+
+def _shown(raw, instead):
+    """The stored text, or ``instead`` when it is damaged: nothing of a damaged text reaches a screen or a notice."""
+    try:
+        return _text(raw, "strict")
+    except UnicodeDecodeError:
+        return instead
+
 
 def input_sources(folder, project):
+    """Every line of the project. One whose name or error cannot be read is listed and says so: its alerts, and those of
+    the others, leave as before."""
     if not (folder.parent / "line-keys.sqlite").is_file():
         return []
     with connect(folder) as db:
-        return db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,i.model,c.name,e.message
+        rows = db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,cast(i.model as blob),
+                                    cast(c.name as blob),cast(e.message as blob)
                              from keys k join key_stats s on k.id=s.id
                              left join key_input i on k.id=i.id
                              left join key_errors e on k.id=e.id
                              left join key_settings c on k.id=c.id
                              where k.project=? order by s.created,k.id""", (project,)).fetchall()
+    return [(kid, revoked, armed, last, _text(model, "replace"),
+             _shown(name, f"이름을 읽을 수 없는 라인 {kid[:8]}"), _shown(error, DAMAGED_ERROR))
+            for kid, revoked, armed, last, model, name, error in rows]

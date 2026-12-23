@@ -1946,7 +1946,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   settledPassAsks?: boolean;
   handoutStop?: DecisionReason | null;
@@ -2944,6 +2944,7 @@ export type OperationsStatus = {
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
   heldNotices?: HeldNotices | null;
+  unreadNotices?: UnreadNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -4553,6 +4554,7 @@ export type StartCheck = {
 };
 
 export type StoppedProject = {
+  noticeKey: string;
   projectId: string | null;
   name: string | null;
   since: string | null;
@@ -4853,6 +4855,19 @@ export type UnlinkedReject = {
 export type UnlinkedRejects = {
   count: number;
   items: Array<UnlinkedReject>;
+};
+
+export type UnreadNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  decisionId?: string | null;
+  foundAt: string;
+};
+
+export type UnreadNotices = {
+  count: number;
+  items: Array<UnreadNotice>;
 };
 
 export type UpgradeNoticesAcknowledged = {

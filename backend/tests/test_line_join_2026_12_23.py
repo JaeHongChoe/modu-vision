@@ -7,18 +7,27 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+from pathlib import Path
 import sqlite3
 from threading import Event
+import time
+from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, line_answers, line_inference, pass_stops, review_queue, store
+from backend.api.v2 import (carried, decision_records, inspection, line_answers, line_inference, line_keys, pass_stops, review_queue,
+                            store, verdicts)
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import decide
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
-from backend.tests.test_line_answers_2026_12_22 import sender  # noqa: F401  (fixture)
-from backend.tests.test_line_prerequisites_2026_12_22 import announced, eventually, own_pass, recorded, summary_of  # noqa: F401
-from backend.tests.test_record_recovery_2026_12_23 import key as photo_record, lose, stored
+from backend.tests.test_line_answers_2026_12_22 import notices, outputs, receiver, sender, vote  # noqa: F401  (fixture)
+from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
+    announced, evidence_project, eventually, own_pass, recorded, summary_of)
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import later, vote as second_answer
+from backend.tests.test_deleted_reject_2026_12_23 import deleted
+from backend.tests.test_line_pass_stop_2026_12_22 import listed
+from backend.tests.test_record_recovery_2026_12_23 import answer as decide_photo, key as photo_record, lose, stored
 from backend.tests.test_second_opinion_in_review_2026_12_23 import REVIEW, Waiting
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_enumeration import STATED
@@ -128,10 +137,20 @@ def test_a_hidden_line_record_keeps_what_an_earlier_version_stored_to_itself(rev
     assert "legacyState" not in theirs and theirs["humanVerdict"] is None and theirs["verdict"] == mine["verdict"] == "재검", theirs
 
 
-def test_one_kept_reject_that_cannot_be_read_holds_only_itself(sender, monkeypatch, caplog):  # noqa: F811
-    """The round of the loop: the others become records, the damaged one is named once and its request gets no pass."""
+DAMAGES = dict(
+    cut=lambda body: body[:20],
+    byte=lambda body: body[:20] + b"\xff" + body[21:],                          # one byte that is not UTF-8
+    form=lambda body: b"[" + body + b"]",                                      # valid JSON, and no record
+    value=lambda body: json.dumps(dict(json.loads(body), linePixels={"a": 1})).encode(),   # nothing the database can take
+)
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_one_kept_reject_that_cannot_be_read_holds_only_itself(damage, sender, monkeypatch, caplog):  # noqa: F811
+    """A real round of the loop: the two after it become records and the project's alerts are queued. The damaged one is
+    named once, it stays, and its request gets no pass and no other answer in place of the reject."""
     _, _, project, infer, _ = sender
-    evaluate = line_inference.evaluate
+    evaluate, folder = line_inference.evaluate, Path(project["project_dir"]).parent
 
     def interrupted(*_, **__):
         raise OSError("storage interrupted")
@@ -140,18 +159,110 @@ def test_one_kept_reject_that_cannot_be_read_holds_only_itself(sender, monkeypat
         patch.setattr(line_inference, "evaluate", lambda *args: dict(evaluate(*args), verdict="불합격", modelVerdict="NG",
                                                                      reasons=["NG"]))
         patch.setattr(line_inference, "record_line", interrupted)
-        for number, request in enumerate(("damaged", "whole")):
+        for number, request in enumerate(("damaged", "second", "third")):
             assert infer(request, data=png(dot=number + 1)).status_code == 503
+    receiver(project)
     with decision_records.connection(store.v2_dir(project)) as db:
-        assert db.execute("update mes.line_findings set body=substr(body,1,20) where key='damaged'").rowcount == 1
-        name, = db.execute("select decision from mes.line_findings where key='damaged'").fetchone()
+        name, body = db.execute("select decision,cast(body as blob) from mes.line_findings where key='damaged'").fetchone()
+        db.execute("update mes.line_findings set body=cast(? as text) where key='damaged'", (DAMAGES[damage](body),))
+        sound = [row[0] for row in db.execute("select decision from mes.line_findings where key<>'damaged' order by key")]
+    assert len(sound) == 2
+    line_keys.set_error(folder, line_keys.input_sources(folder, project["id"])[0][0], time.time(), "모델 오류")
+
+    def alerts():
+        with decision_records.connection(store.v2_dir(project)) as db:
+            return [json.loads(row[0]).get("type") for row in db.execute("select body from mes.outbox")].count("input_stopped")
+
+    def round_of_the_loop():
+        app = SimpleNamespace(state=SimpleNamespace(project_dir=str(folder), inspection_shutdown=Event()))
+        decision_records.dispatch(app)
+        try:
+            return eventually(alerts)
+        finally:
+            app.state.inspection_shutdown.set()
+            for thread in app.state.inspection_threads:
+                thread.join(30)
+
     monkeypatch.setattr(line_answers, "_INSTANCE", "after-restart")
+    monkeypatch.setattr(decision_records, "deliver", lambda *_, **__: False)   # nothing is sent
+    before = alerts()
     with caplog.at_level(logging.ERROR):
-        assert [line_answers.recover(project) for _ in range(3)] == [1, 0, 0]
+        assert round_of_the_loop(), "the alerts of the project were not queued"
+        assert [line_answers.recover(project) for _ in range(2)] == [0, 0]
+    assert before == 0 and alerts() == 1
     assert sum(name in record.getMessage() for record in caplog.records) == 1
-    whole = infer("whole", data=png(dot=2)).raise_for_status().json()
-    assert whole["reasons"] == ["not_delivered"] and recorded(project, whole)["modelVerdict"] == "NG"
-    answer = infer("damaged", data=png(dot=1))
-    assert answer.status_code != 200 or answer.json()["verdict"] != "합격", answer.text
+    for number, (request, decision) in enumerate(zip(("second", "third"), sound)):
+        assert len(notices(project, decision)) == 1
+        answer = infer(request, data=png(dot=number + 2)).raise_for_status().json()
+        assert (answer["decisionId"], answer["reasons"]) == (decision, ["not_delivered"])
+        assert recorded(project, answer)["modelVerdict"] == "NG"
+    for _ in range(2):
+        assert infer("damaged", data=png(dot=1)).status_code == 503
     with decision_records.connection(store.v2_dir(project)) as db:
-        assert db.execute("select count(*) from mes.line_findings").fetchone() == (1,)
+        assert db.execute("select decision from mes.line_findings").fetchall() == [(name,)]
+        assert not db.execute("select 1 from mes.decisions where id=?", (name,)).fetchone()
+
+
+def test_a_rule_whose_key_cannot_be_read_stops_no_other_rule(reviewers, monkeypatch):  # noqa: F811
+    """The rules of a project are counted whenever a policy is read, for a photo or a screen. One damaged key among them
+    is counted like any other and changes nothing else."""
+    api = reviewers[0]
+    _, project = evidence_project(api.app, api, monkeypatch, "규칙 손상", {"now": True})
+    state = store.metadata(project)[0]
+    before = inspection.run_policy(project, "model", state)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert into mes.field_units values(cast(? as text),0)", (b"a rule \xff",))
+    after = inspection.run_policy(project, "model", state)
+    assert before["verified"] and after["verified"] and after["reviewAllNormal"] == before["reviewAllNormal"]
+    assert (before["registeredUnits"], before["verifiedOpenedUnits"]) == (1, 1)
+    assert (after["registeredUnits"], after["verifiedOpenedUnits"]) == (2, 1)
+
+
+def rejected_then_deleted(api, other, base):
+    """The picture that ``sender`` sends, rejected by the second person in an inspection that was deleted since."""
+    run = later(api, base, "deleted.png")
+    decide_photo(other, run, "NG").raise_for_status()
+    deleted(api, run)
+
+
+def test_a_reject_of_a_deleted_inspection_holds_a_persons_pass_of_a_line_record(sender, reviewers):  # noqa: F811
+    """Every exit names the reason, and the line keeps the re-check it was given for it."""
+    api, base, project, infer, _ = sender
+    rejected_then_deleted(api, reviewers[1], base)
+    first = infer("part").raise_for_status().json()
+    assert first["verdict"] == "재검", summary_of(first)
+    vote(api, base, first, "OK").raise_for_status()
+    row = listed(api, base, first)
+    assert (row["verdict"], row["handoutStop"]["code"]) == ("재검", verdicts.DELETED_REJECT), row["handoutStop"]
+    assert outputs(api, base, first["decisionId"]) == ("재검", "재검")
+    again = infer("part").raise_for_status().json()
+    assert (again["verdict"], again["reasons"]) == ("재검", [verdicts.DELETED_REJECT])
+    record = recorded(project, first)
+    assert record["humanVerdict"] == "OK" and record["passStopped"]["reason"] == verdicts.DELETED_REJECT
+
+
+def test_a_reject_of_a_deleted_inspection_ends_for_a_line_record_when_its_author_agrees_as_the_second_person(sender, reviewers):  # noqa: F811
+    """The agreement stands in the project's settings, not in the record: the question of a line record has to read them."""
+    api, base, project, infer, _ = sender
+    other = reviewers[1]
+    rejected_then_deleted(api, other, base)
+    percent(api, base, 100)
+    run = later(api, base, "again.png")
+    decide_photo(api, run, "OK").raise_for_status()
+    second_answer(other, base, run, "OK")
+    percent(api, base, 0)
+    first = infer("part").raise_for_status().json()
+    vote(api, base, first, "OK").raise_for_status()
+    assert outputs(api, base, first["decisionId"]) == ("합격", "합격"), listed(api, base, first)["handoutStop"]
+    again = infer("part").raise_for_status().json()
+    assert again["verdict"] == "합격", summary_of(again)
+
+
+def test_a_line_that_was_refused_for_a_deleted_reject_leaves_a_record_that_is_no_pass(sender):  # noqa: F811
+    """The reject is a fact about the part (``ABOUT_THE_PART``): the model's own record becomes a re-check, not only its answer."""
+    _, _, project, infer, _ = sender
+    first = infer("part").raise_for_status().json()
+    assert first["verdict"] == recorded(project, first)["verdict"] == "합격", summary_of(first)
+    line_answers.keep_refusal(project, first["decisionId"], verdicts.DELETED_REJECT, data=png(dot=0))
+    record = recorded(project, first)
+    assert (record["verdict"], record["reasons"][-1]) == ("재검", verdicts.DELETED_REJECT), summary_of(record)

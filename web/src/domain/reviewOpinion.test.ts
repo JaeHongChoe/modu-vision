@@ -28,6 +28,10 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     ],
     [{ returnedFor: 'region_defect' }, '사람이 이 사진의 영역을 불량으로 확인했습니다.'],
     [
+      { returnedFor: 'deleted_inspection_reject' },
+      '삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다.',
+    ],
+    [
       { returnedFor: 'source_decision_waiting' },
       '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
     ],

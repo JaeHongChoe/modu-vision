@@ -308,7 +308,9 @@ So row R22 of the line-contract build is done here.
 
 ## 15. Tests
 
-No expectation of an existing test changed. New in `test_line_join_2026_12_23.py`: the four tests named in sections 12 and 13. They send what a
+No expectation of an existing test changed. One set-up: `test_copy_folders_follow_2026_12_23.py`, the line record of
+`a_line_reject_after_the_inspection_was_deleted`, calls `record_line` with the four arguments that the line path requires (`region_revision`,
+`wait_limit`, `deadline`, `answering`), as every other test does. New in `test_line_join_2026_12_23.py`: the four tests named in sections 12 and 13. They send what a
 screen or a line sends; no `override`.
 
 ## 16. Marks
@@ -342,3 +344,69 @@ line-contract build. The others are those of section 10.
 | 957 (R15) | left: a row of the line-contract build |
 | 1172, 1175, 1177 | done: sections 12 to 14 and 18; the two sentences of sections 8 and 10 are corrected |
 | 1181 (R22) | done: section 14 |
+
+## 18. What ran
+
+| Lane | Tree | What | Result |
+|---|---|---|---|
+| development server, `/tmp/fx-linehard-1/all/` | `b151b6bb5` | 133 test files: those that either branch changed, and those that name a resolved core file | 4611 passed, 2 failed, 45 expected failures, 13 skipped |
+| development server, `/tmp/fx-linehard-1/copies/` | with the set-up of section 15 | the two failed cases | 2 passed |
+| development server, `/tmp/fx-linehard-1/guards/` | the content of `b151b6bb5`, before its commit | each guard taken out; `with-guards.log`: all in place | the named tests fail; 7 passed |
+| hosted, line (51307119402) | `b151b6bb5` | `integrations/tests` with `test_soak.py` | 558 passed, 45 skipped |
+| hosted, web (51311737978) | `305fa3150` | types, lint, unit tests, build | passed |
+| hosted, team (51314597928) | `305fa3150` | line-review, line-resume, second-check, waiting-pass, review-claude-guard, roles | 19 passed |
+| hosted, http (51316235730) | `305fa3150` | line-review, line-confirm-click, line-keys, line, review-state, apply, viewer, operation | 35 passed |
+| hosted, browser (51323756845) | `305fa3150` | line, review-state | 18 passed |
+
+Each folder on the server has one log for each file and `summary.txt`; `head.txt` names the commit. After `b151b6bb5` no product file changed.
+The two failures were the old call of `record_line` (section 15). All seven failures of section 11 are gone, `web/e2e-team/second-check.spec.ts`
+with them. `web/e2e-http/waiting-pass.spec.ts` does not exist in this tree; the file of that name is in `web/e2e-team` and ran.
+
+**Not run:** the rest of the backend suite and of the browser specs (`oriented.spec.ts` too), the Windows line-PC job, training journeys.
+
+## 19. After the check of the third merge: a kept reject that is damaged in another way
+
+On `eb441d201`, without a merge.
+
+- **`line_answers.recover`.** All five columns are read as bytes, and each row is decoded inside its own `try`. One byte that is not UTF-8 in the text now holds that row only. The same byte in the request key or the decision number holds the row in `recover` too, but does not end like a damaged text and has no test (section 20). The `except` also takes `sqlite3.ProgrammingError`, `sqlite3.InterfaceError` and `OverflowError` (a number too large for the database). A locked or full database still ends the round as before: that is no property of one row.
+- **Valid JSON that is not an object** is treated like a text that cannot be read: held, not deleted, named once. One small reader (`_kept`) does this for `recover`, `take` and `found`. `take` had the gap: it deleted the reject and the record became 재검 `processing_failed`. The resend now gets 503 `decision_pending`, as for any other damage. No caller was changed.
+- **What stays as it was:** such a request gets 503 each time, and only the log names the reject. No screen shows it.
+
+**The same reading in other places of a start or a round (item 3).**
+
+| Place | Whose | State |
+| --- | --- | --- |
+| `field_evidence.apply`, the count of the rules | this branch (`dc8d0fb43`) | It read the keys of all rules as text, for every photo's policy. One damaged key made the policy of the whole project unreadable. Repaired in the same way (keys as bytes), with a test |
+| `line_answers.recover`, the first look at the numbers | this branch | Repaired with the function |
+| `line_keys.input_sources` | older | Reads names and error texts of all line keys of a project as text, in every round (`operations_status.status`). One damaged text stops the alerts of that project. Repaired in section 20 |
+| `drift.day_rows`, `drift_watch` (the rows of the ledger) | older | Read all records of a day or a model as text. `decision_records.dispatch` logs an error of `drift.queue_alerts` for each project and goes on. Not changed |
+
+**Runs** on the development server, only `backend/tests/test_line_join_2026_12_23.py` (logs in `/tmp/fx-linehard-1/kept/`):
+
+- With the repairs: 11 passed (`repaired-kept.log` 4, `repaired-rest.log` 7).
+- With `line_answers.py` and `field_evidence.py` of `eb441d201`: the damages `byte`, `form` and `value` fail and `cut` passes, because the third merge had repaired it (`without-kept.log`); the test of the damaged rule key fails (`without-rule.log`).
+- The test drives a real round of `decision_records.dispatch` with three kept rejects, the first one damaged. The two sound ones become records with one notice each, and the project's stopped-input alert is queued.
+- No other test file ran for this change, also none of the other files that use `field_evidence.apply`.
+
+## 20. A damaged name or error text of a line key
+
+On `ceb9dcd3e`, without a merge. All in `backend/api/v2/line_keys.py`; the texts are read as bytes and decoded one by one.
+
+| Reader | One byte that is not UTF-8 before | Now |
+| --- | --- | --- |
+| `input_sources` (alerts and `/operations-status`) | no alert of the project left, and the page failed | the line is listed as "이름을 읽을 수 없는 라인" with the start of its number, or with "저장된 오류 내용을 읽을 수 없습니다." as its error; the alerts leave, the other lines are unchanged |
+| `list_keys` (the administrator's list) | the whole list failed, so the name could not be repaired there | the key is shown without a name, like an old key whose name cannot be shown; renaming it repairs it |
+| `_review` (the check before a rename or a revocation) | failed | as in the list; the revision still differs from that of the sound name |
+| `key_name` (each photo of the line, commissioning) | by reading: each photo of that line failed before it was judged | no name, as for a key without one |
+| `set_error`, `resume`, `error_number`, `record_photo` | read no text in Python; they write over the damaged one | not changed |
+
+The model number of a line's last photo and the name of the person who issued a key are read the same way; damaged bytes show as replacement characters.
+A sound name gives the same text and the same revision as before. `readable_name` now also refuses the characters that stand for damaged bytes; such a name could never be stored.
+
+**Correction to section 19.** A kept reject with a damaged request key or decision number is not answered like one with a damaged text: the photo is judged again, or the request ends in 500. These cases, a missing decision number, `finding_of` and their tests are conditions of the commit that opens the line (row R29 of the line-contract build). `drift.day_rows` and `drift_watch` wait for the pass after the merges.
+
+**Runs** on the development server (logs in `/tmp/fx-linehard-1/keys/`):
+
+- `backend/tests/test_operations_stage2.py`, the only test file changed: 65 passed, in three parts (`stage2-a.log` 18, `stage2-b.log` 33, `stage2-c.log` 14).
+- With `line_keys.py` of `ceb9dcd3e`, both new cases (name and error text) fail (`without.log`).
+- Not run: the other files that use `line_keys`, `test_line_key_review.py` among them. The case of a photo sent by a line with a damaged name is tested at `key_name`, not with a request.
