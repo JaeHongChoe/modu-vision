@@ -87,7 +87,7 @@ class InspectionPhoto(BaseModel):
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
                          "decision_undone", "legacy_history", "record_behind", "settlement_open",
-                         "region_defect"] | None = None
+                         "region_defect", "deleted_inspection_reject"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
     # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).

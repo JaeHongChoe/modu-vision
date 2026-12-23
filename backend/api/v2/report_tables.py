@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -657,7 +657,7 @@ def blind_sample(value):
     # Older watches can carry assignment metadata on a closed automatic decision or a
     # sorted class. Only an actual audit review is blind, including after confirmation.
     return (value.get("reason") == "audit_sample"
-            or (value.get("fieldAssignment") or {}).get("stream") == "audit"
+            or field_evidence.assigned(value).get("stream") == "audit"
             and (value.get("verdict") == "REVIEW" or not value.get("decision")))
 
 

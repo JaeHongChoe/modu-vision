@@ -147,10 +147,11 @@ def _catalogue_holds(root):
 
 def _project_record(db, old, latest, details, decision, changed):
     """Update only the searchable projection. Never replay a release, a second check or a webhook."""
+    from . import field_evidence
     from . import operation_trends
     from .decision_reasons import reason_details
 
-    config = (old.get("fieldAssignment") or {}).get("config")
+    config = field_evidence.assigned(old).get("config")
     if details.get("modelInputIssue"):
         restored = dict(latest, fieldAssignment=None)
         reasons = ["legacy_model_inputs" if details["needsReview"] else "legacy_model_reviewed"]

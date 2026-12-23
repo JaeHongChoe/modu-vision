@@ -369,22 +369,23 @@ def test_no_statement_takes_the_place_of_the_waiting_pass(run, hidden):
     statement once took the place of the waiting pass, and A's second pass then stood as the decision of two people."""
     app, api, _, base, path, summary = run
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=hidden)).raise_for_status()
-    first, other = login(api, "admin"), login(api, "member")
     waiting = lambda: {k: api.get(path + "/photos").json()["items"][0].get(k) for k in (  # noqa: E731
         "decision", "reviewer", "decisionRevision", "secondCheck", "partCheck", "recordedVerdict")}
-    api.headers.update(first)
     decide(api, path, summary, 1, "OK", 0).raise_for_status()
     stood = waiting()
     assert (stood["reviewer"], stood["decisionRevision"], stood["partCheck"]) == ("admin", 1, None)
-    api.headers.update(other)
+    api.headers.update(login(api, "member"))
     for override in (False, True):
         refused(decide(api, path, summary, 1, "OK", 1, override=override, partChecked=True, note=".", seen=False), NOT_HERE)
-    api.headers.update(first)
+    api.headers.update(login(api, "admin"))
     assert waiting() == stood and checks(api, path) == (1, 0)
-    for override in (False, True):   # the same person is never the second one, with the photo open too
-        again = decide(api, path, summary, 1, "OK", 1, override=override)
-        assert again.status_code == 409, again.text
+    # The same person is never the second one, with the photo open too.
+    again = decide(api, path, summary, 1, "OK", 1)
+    assert again.status_code == 409 and again.json()["code"] == "already_decided", again.text
     assert waiting() == stood and checks(api, path) == (1, 0)
+    # Sent as a change of their own verdict it is stored as theirs once more, and still waits for somebody else.
+    decide(api, path, summary, 1, "OK", 1, override=True).raise_for_status()
+    assert waiting() == dict(stood, decisionRevision=2) and checks(api, path) == (1, 0)
 
 
 def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
@@ -412,6 +413,48 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     refused(api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note=NOTE)))
     assert len(line_history(project)) == 2
     api.put(url, json=dict(revision=revision, verdict="NG")).raise_for_status()
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["photo-kept", "photo-not-kept"])
+@pytest.mark.parametrize("first_step, hidden", [("reject", True), ("reject", False), ("undo", False)],
+                         ids=["reject-blind", "reject-open", "undo-open"])
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "R32, turn 'first commit in which a line record can be a pass': whoever has spoken on a line record can use the "
+    "statement about the part after another person's pass"))
+def test_r32_no_statement_after_another_persons_pass_on_a_line_record(team, monkeypatch, kept, first_step, hidden):  # noqa: F811
+    """A passes and waits. B, who never opened the photo, rejects or takes the pass back and then states that the part was
+    checked. B is not the second person any more at that moment, so the statement is taken today, and B's pass waits in
+    place of A's. With a kept photo A's next pass is then final, though only A ever saw it."""
+    from backend.api.v2 import line_inference
+    app, api = team
+    api.headers.update(login(api, "admin"))
+    _, base, project = goodbad(app.state.core, api, "라인 두 사람")
+    assign(app, api, base)
+    stand_in(monkeypatch, model_pass)
+    line_pass(project, monkeypatch, png(), "part")
+    if kept:
+        monkeypatch.setattr(line_inference, "confirmation_basis", lambda item: "photo")
+        monkeypatch.setattr(line_inference, "_review_bytes", lambda db, item: png())
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=hidden)).raise_for_status()
+
+    def say(who, verdict, **more):
+        api.headers.update(login(api, who))
+        return api.put(base + "/line-decisions/line-pass/confirmation",
+                       json=dict(revision=len(line_history(project)), verdict=verdict, **more))
+
+    say("admin", "NG").raise_for_status()
+    if kept:
+        look_line(api, base, "line-pass")
+    say("admin", "OK", **({} if kept else STATED)).raise_for_status()
+    say("member", "NG" if first_step == "reject" else None).raise_for_status()
+    before = len(line_history(project))
+    stated = say("member", "OK", **STATED)
+    if stated.status_code not in (200, 409, 422):
+        stated.raise_for_status()
+    if kept:
+        last = say("admin", "OK")
+        assert not (last.status_code == 200 and last.json()["verdict"] == "합격"), "final, and only one person saw the photo"
+    assert stated.status_code != 200 and len(line_history(project)) == before, "the statement took the waiting place"
 
 
 def test_a_line_photo_is_recorded_when_its_review_picture_is_sent(team, monkeypatch):  # noqa: F811

@@ -476,6 +476,9 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
 def test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder(watching, monkeypatch):
     from backend.api.v2 import live_copies
     api, base, project, start, drop, copies = watching
+    # The minute loop of this version finds such a copy by itself and moves it, whenever its round comes. It takes no part:
+    # the earlier version had none, and the request below has to move the copy without it.
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     assert allow_exception(api, base).status_code == 200
     box = dict(label="NG", x=4, y=4, width=8, height=8, confidence=.4)
     stand_in(monkeypatch, lambda name: dict(model_pass(name), boxes=[box]))
