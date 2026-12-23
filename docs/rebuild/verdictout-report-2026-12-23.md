@@ -1142,7 +1142,8 @@ They found two faults that the re-check does not name, repaired in `c85d4c61b`: 
 | `inspection`, opening one (`file_error`) | 503 for this inspection alone |
 | `inspection.resume_inspections` | it does not resume; the loop resumes it when it opens |
 | `inspection`, the lists; `home_summary` | it is left out of the list and the counts, and `stoppedProjects` and the operation status name it from the round of the loop that finds it |
-| `second_check_raise`, `live_copies`, `operations_status` | its copies go by the ledger, whose passes are held: the files leave the pass folder and come back when it opens |
+| `second_check_raise`, `live_copies` | its copies go by the list in the ledger, whose passes are held: the files leave the pass folder and come back when it opens. Where a copy is moved, a file that is there and does not open raises until the loop has waited for it (`live_copies._damaged`). When the ledger cannot be read either, nobody knows its files, and the message of the project sends a person to the folder |
+| `operations_status`, the watched folders; `carried.unlinked_rejects` | the inspection is left out of the watched folders, and a reject in it is shown as one that cannot be opened now; the status names the inspection |
 
 That the loop finds such a file by itself, without a request, is shown by `test_an_inspection_file_that_does_not_open_is_waited_for_one_round`.
 
