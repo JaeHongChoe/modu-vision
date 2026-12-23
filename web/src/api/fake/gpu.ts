@@ -256,7 +256,8 @@ export function createFakeGpu(
       await sleep(80 / speedUp);
       const row = folders.find((f) => f.id === id);
       if (!row) throw folderError('not_found', '등록 폴더를 찾을 수 없습니다.');
-      const { output: _, ...issues } = row.issues ?? {};
+      const issues = { ...row.issues };
+      delete issues.output;
       Object.assign(row, { issues, outputMark: 'confirmed' });
       return { ...row };
     },
