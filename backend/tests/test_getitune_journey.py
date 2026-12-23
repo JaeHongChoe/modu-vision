@@ -101,10 +101,14 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     assert sum(row["split"] == "test" for row in explanation_rows) == test_count
     first_row = explanation_rows[0]
     assert api.get(first_row["originalUrl"]).headers["content-type"] == "image/png"
-    response = api.get(first_row["heatmapUrl"])
-    assert response.status_code in (200, 422), response.text if response.status_code != 200 else ""
-    if response.status_code == 422:
-        assert response.json()["code"] == "explanation_unavailable"
+    status = api.get(first_row["explanationUrl"])
+    assert status.status_code == 200, status.text
+    status = status.json()
+    if status["available"]:
+        assert status["method"] == "reciprocam"
+        assert api.get(status["mapUrl"]).headers["content-type"] == "image/png"
+    else:
+        assert status["reasonCode"] in ("no_evidence", "time_limit", "busy") and status["reason"]
     explained = api.post(f"{base}/models/{job}/predict?explain=true",
                          files={"file": ("new.png", png(), "image/png")}).json()
     for key in ("prediction", "confidence", "verdict"):
@@ -217,7 +221,16 @@ def test_one_button_frozen_results_and_pass_gate(daemon):
     result = api.get(endpoint+"/results").json()
     assert result["trainingOptions"]["model"]=="frozen_resnet18"
     assert result["trainingOptions"]["trainingSeconds"] > 0
-    assert not result.get("explanationPhotos")
+    # The fast classifier's map is read from its stored graph: no retraining and no extra export.
+    explained = result["explanationPhotos"]
+    assert explained and {row["split"] for row in explained} <= {"val", "test"}
+    first = api.get(explained[0]["explanationUrl"]).json()
+    assert first["method"] == "class_activation"
+    assert first["available"] or first["reasonCode"] == "no_evidence", first
+    if first["available"]:
+        response = api.get(first["mapUrl"])
+        assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+        assert api.get(explained[0]["explanationUrl"]).json() == dict(first, milliseconds=None)
     policy = result["validationPolicy"]
     assert policy["reviewAllNormal"] and policy["missRateTarget"]==.05
     assert 0 < policy["independentDefects"] < 59
@@ -226,24 +239,24 @@ def test_one_button_frozen_results_and_pass_gate(daemon):
     predicted = api.post(endpoint+"/predict",files={"file":("new.png",png(),"image/png")}).json()
     assert predicted["verdict"] in ("NG","REVIEW")
     if policy["reason"]=="miss_bound_exceeded":
+        # No manager release turns this candidate into a pass; the server refuses it and nothing about the model changes.
         revision = api.get(base).json()["validationPolicy"]["releaseRevision"]
         response = api.put(endpoint+"/auto-ok", headers={"If-Match":revision}, json={"enabled":True,"writtenReason":"평가 기록을 검토했습니다.","reason":policy["reason"],
                                                       "threshold":policy["effectiveThreshold"]})
-        assert response.status_code==200, response.text
-        audit = response.json()["validationPolicy"]["autoOkOverride"]
+        assert response.status_code==409 and response.json()["code"]=="exception_miss_bound_exceeded", response.text
         operating = result["operatingEvidence"]
         assert operating["independentDefects"] == 0 and operating["status"] == "held"
-        assert audit["missRateUpper95"] == operating["missRateUpper95"] is None and audit["actor"]
-        assert api.get(endpoint+"/results").json()["operatingEvidence"]["status"] == "manager_release"
+        assert api.get(endpoint+"/results").json()["operatingEvidence"]["status"] == "held"
     assert api.get(endpoint+"/results").json()["validationPolicy"]==policy
 
 @pytest.mark.skipif(not ENGINE or not Path(ENGINE).is_file(), reason="Isolated GetiTune interpreter required")
-def test_live_model_replacement_remains_safe_across_restart(tmp_path, monkeypatch):
-    folder = tmp_path / "input"
+def test_live_model_replacement_remains_safe_across_restart(tmp_path, tmp_path_factory, monkeypatch):
+    folder = tmp_path_factory.mktemp("share") / "input"
     folder.mkdir()
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(folder)}}))
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
     gate = tmp_path / "gate"
     entered = tmp_path / "entered"
     setup = f"""

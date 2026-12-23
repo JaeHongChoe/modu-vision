@@ -104,6 +104,50 @@ test('미리보기는 프로젝트에 등록하지 않고, 매핑을 바꾸면 �
   await expect(page.getByRole('button', { name: '미리보기', exact: true })).toBeDisabled();
 });
 
+test('같게 보이는 이름표는 철자와 개수를 보여 주고, 사람이 정하기 전에는 가져오지 않는다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-bracket/data?fake=fast&record=label-spellings');
+  await openTool(page, '이름표 가져오기');
+  await pick(page, 2);
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  const report = page.getByRole('group', { name: '미리보기 결과' });
+  // 빈칸은 가운데점으로 보이고, 철자마다 개수가 따로 있다
+  await expect(report.getByRole('rowheader', { name: '긁힘·' })).toBeVisible();
+  await expect(report.getByRole('rowheader', { name: '긁힘', exact: true })).toBeVisible();
+  const alert = report.getByRole('alert');
+  await expect(alert).toContainText('같게 보이는 이름표는 자동으로 합치지 않습니다.');
+  await expect(alert).toContainText('‘긁힘·’ 이름표 1개는 ‘긁힘’ 이름표와 같게 보입니다.');
+  const importButton = page.getByRole('button', { name: '가져오기', exact: true });
+  await expect(importButton).toBeDisabled();
+  const rename = page.getByLabel('긁힘·의 새 이름');
+  await expect(rename).toHaveValue('');
+  await expect(rename).not.toHaveAttribute('aria-invalid', 'true');
+
+  await rename.fill('긁힘');
+  await page.getByRole('button', { name: '매핑을 적용해 다시 미리보기' }).click();
+  await expect(report.getByRole('alert')).toHaveCount(0);
+  await expect(report.getByText('‘긁힘·’ 이름표를 기존 ‘긁힘’ 이름표와 합칩니다.')).toBeVisible();
+  await expect(report.getByText('긁힘 · 2개')).toBeVisible();
+  await expect(importButton).toBeEnabled();
+  await importButton.click();
+  await expect(page.getByRole('status', { name: '가져오기를 마쳤습니다' })).toContainText(
+    '긁힘 · 2개',
+  );
+});
+
+test('Label Studio나 CVAT 파일은 미리보기에서 한 문장으로 거절한다', async ({ page }) => {
+  await page.goto('/p/recent-bracket/data?fake=fast&record=foreign-labels');
+  await openTool(page, '이름표 가져오기');
+  await pick(page, 2);
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    '이 형식은 지원하지 않습니다. 해당 도구에서 COCO 또는 YOLO로 내보낸 뒤 그 파일을 가져오십시오.',
+  );
+  await expect(page.getByRole('group', { name: '미리보기 결과' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '가져오기', exact: true })).toHaveCount(0);
+});
+
 test('가져오는 중에 취소하면 프로젝트에 등록하지 않았다고 말한다', async ({ page }) => {
   await open(page);
   await pick(page);
@@ -113,6 +157,14 @@ test('가져오는 중에 취소하면 프로젝트에 등록하지 않았다고
   await expect(
     page.getByText('가져오기를 취소했습니다. 프로젝트에 사진과 이름표를 등록하지 않았습니다.'),
   ).toBeVisible();
+});
+
+test('분류의 YOLO 내보내기는 사진별 이름표 번호와 이름 목록을 안내한다', async ({ page }) => {
+  await page.goto('/p/recent-screw/data?fake=fast');
+  await openTool(page, '이름표 내보내기');
+  const dialog = page.getByRole('dialog', { name: '이름표 내보내기' });
+  await expect(dialog).toContainText(/photos\.json.*images\/.*classId.*classes\.txt.*data\.yaml/);
+  await expect(dialog).toContainText('이름표별 폴더와 사진별 .txt 파일은 만들지 않습니다.');
 });
 
 test('내보내기: COCO와 YOLO zip을 내려받는다', async ({ page }) => {

@@ -13,14 +13,20 @@ import {
 } from '../../api';
 import { withoutDirection } from '../../domain/boxEdit';
 import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
+import { reviewedAfter, reviewedToSend } from '../../domain/reviewedState';
 import { detection as M } from '../../messages';
 import { saveState as S } from '../../messages.editor';
 
 /** 마지막 변경 뒤 이만큼 조용하면 저장한다 */
 export const SAVE_DELAY_MS = 400;
 
-// 마지막 박스를 삭제하거나 되돌린 상태와 직접 '불량 없음'으로 확인한 상태를 구분한다.
-type BoxEdit = { boxes: Box[]; confirmedEmpty: boolean };
+/** 사진 한 장의 박스와 확인 상태. 되돌리기 이력도 이 둘을 함께 남긴다. */
+export type PhotoState = { boxes: Box[]; reviewed: boolean };
+/**
+ * 아직 저장하지 않은 상태. confirming은 확인을 누르기 전의 확인 상태다: 확인이 저장되기 전에 박스를 또 바꾸면
+ * 그 변경까지 확인한 것으로 보지 않는다.
+ */
+type BoxEdit = PhotoState & { confirming?: boolean };
 
 export type SaveStatus =
   | { kind: 'idle' }
@@ -54,7 +60,7 @@ export function useBoxEdits({
   const save = useSaveAnnotation(projectId);
   const [edits, setEdits] = useState<Record<string, BoxEdit>>({});
   const editsRef = useRef(edits);
-  const histories = useRef(new Map<string, History<Box[]>>());
+  const histories = useRef(new Map<string, History<PhotoState>>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const inflight = useRef(new Map<string, Promise<boolean>>());
   // 저장할 때 다시 읽은 리비전을 쓰면 다른 사진의 충돌로 갱신된 뒤 남아 있던 편집이 남의 박스를 덮어쓴다.
@@ -77,16 +83,22 @@ export function useBoxEdits({
   const mutateRef = useRef(save.mutateAsync);
   mutateRef.current = save.mutateAsync;
 
+  /** 서버에서 받은 이 사진의 박스와 확인 상태. 저장 응답은 다음 그리기 전에도 여기에 있다. */
+  const stored = useCallback(
+    (photoId: string): Annotation => {
+      const cached = qc.getQueryData<Dataset>(keys.dataset(projectId));
+      const data = cached?.kind === 'detection' ? cached : datasetRef.current;
+      return data.annotations[photoId] ?? { reviewed: false, boxes: [] };
+    },
+    [qc, projectId],
+  );
+
   const setLocal = useCallback(
-    (photoId: string, boxes: Box[] | undefined, confirmedEmpty = false) => {
+    (photoId: string, edit: BoxEdit | undefined) => {
       const next = { ...editsRef.current };
-      if (boxes) {
-        if (!bases.current.has(photoId))
-          bases.current.set(
-            photoId,
-            datasetRef.current.annotations[photoId] ?? { reviewed: false, boxes: [] },
-          );
-        next[photoId] = { boxes, confirmedEmpty };
+      if (edit) {
+        if (!bases.current.has(photoId)) bases.current.set(photoId, stored(photoId));
+        next[photoId] = edit;
       } else {
         bases.current.delete(photoId);
         delete next[photoId];
@@ -94,7 +106,7 @@ export function useBoxEdits({
       editsRef.current = next;
       setEdits(next);
     },
-    [],
+    [stored],
   );
 
   const forget = useCallback(
@@ -140,7 +152,7 @@ export function useBoxEdits({
 
   const sendOnce = useCallback(
     async (photoId: string, edit: BoxEdit): Promise<boolean> => {
-      const { boxes, confirmedEmpty } = edit;
+      const { boxes, reviewed } = edit;
       const cached = qc.getQueryData<Dataset>(keys.dataset(projectId));
       const data = cached?.kind === 'detection' ? cached : datasetRef.current;
       const photo = data.photos.find((p) => p.id === photoId);
@@ -156,10 +168,12 @@ export function useBoxEdits({
           photo,
           annotation: {
             ...annotation,
-            // 사전 박스 사진은 박스를 옮겨도 검수 중이다. 확인은 제안 검수의 confirm만 맡는다.
-            reviewed:
-              (boxes.length > 0 || confirmedEmpty) &&
-              !qc.getQueryData<PhotoPrelabel>(prelabelKeys.photo(projectId, photoId))?.batch,
+            reviewed: reviewedToSend(
+              reviewed,
+              Boolean(
+                qc.getQueryData<PhotoPrelabel>(prelabelKeys.photo(projectId, photoId))?.batch,
+              ),
+            ),
             boxes: stripRef.current ? boxes.map(withoutDirection) : boxes,
           },
         });
@@ -226,36 +240,56 @@ export function useBoxEdits({
     [flush, setStatus],
   );
 
-  const current = (photoId: string) => editsRef.current[photoId]?.boxes ?? serverBoxes(photoId);
+  /** 지금 화면의 박스와, 다음 편집이 이어받을 확인 상태 */
+  const current = (photoId: string): PhotoState => {
+    const edit = editsRef.current[photoId];
+    const { boxes, reviewed } = edit ?? stored(photoId);
+    return { boxes, reviewed: edit?.confirming ?? reviewed };
+  };
+  const remember = (photoId: string, before: PhotoState, group?: string) =>
+    histories.current.set(
+      photoId,
+      record(historyFor(photoId) ?? emptyHistory<PhotoState>(), before, group),
+    );
 
   /** 화면 상태를 바꾸고 저장을 예약한다. group이 같은 연속 동작(화살표 여러 번)은 되돌리기 한 단계다. */
   const change = (photoId: string, next: Box[], group?: string) => {
     const before = current(photoId);
-    if (sameBoxes(before, next)) return;
-    histories.current.set(
-      photoId,
-      record(historyFor(photoId) ?? emptyHistory<Box[]>(), before, group),
-    );
-    setLocal(photoId, next);
+    if (sameBoxes(before.boxes, next)) return;
+    remember(photoId, before, group);
+    setLocal(photoId, {
+      boxes: next,
+      reviewed: reviewedAfter(before.reviewed, { kind: 'edit', marks: next.length }),
+    });
     schedule(photoId);
   };
 
-  /** 박스가 그대로여도 확인한 사진으로 저장한다 (불량 없음: 박스 없는 사진을 확인) */
-  const confirm = (photoId: string, next: Box[]) => {
-    const before = current(photoId);
-    if (!sameBoxes(before, next))
-      histories.current.set(photoId, record(historyFor(photoId) ?? emptyHistory<Box[]>(), before));
-    setLocal(photoId, [...next], next.length === 0);
+  /**
+   * 사람이 이 사진을 확인했다: `사진 확인 완료`는 지금 박스 그대로('boxes'), `불량 없음`은 박스 없이('none').
+   * 화면의 박스가 부른 쪽의 뜻과 다르면 아무것도 하지 않는다.
+   */
+  const confirm = (photoId: string, as: 'boxes' | 'none'): Promise<boolean> => {
+    const { boxes, reviewed } = current(photoId);
+    if (boxes.length > 0 !== (as === 'boxes')) return Promise.resolve(false);
+    setLocal(photoId, {
+      boxes,
+      reviewed: reviewedAfter(reviewed, { kind: 'confirm' }),
+      confirming: reviewed,
+    });
     return flush(photoId);
   };
 
   const step = (photoId: string, dir: 'undo' | 'redo'): boolean => {
     const h = historyFor(photoId);
     if (!h) return false;
-    const res = (dir === 'undo' ? undo : redo)(h, current(photoId));
+    const now = current(photoId);
+    const res = (dir === 'undo' ? undo : redo)(h, now);
     if (!res) return false;
     histories.current.set(photoId, res.history);
-    setLocal(photoId, res.value);
+    setLocal(photoId, {
+      boxes: res.value.boxes,
+      reviewed: reviewedAfter(now.reviewed, { kind: 'restore', reviewed: res.value.reviewed }),
+    });
     schedule(photoId);
     return true;
   };
@@ -285,11 +319,18 @@ export function useBoxEdits({
   }, [flush, hasUnsaved]);
 
   return {
-    recordAccepted: (photoId: string, before: Box[], revision: number) => {
-      histories.current.set(photoId, record(historyFor(photoId) ?? emptyHistory<Box[]>(), before));
+    recordAccepted: (photoId: string, before: PhotoState, revision: number) => {
+      remember(photoId, before);
       historyRevisions.current.set(photoId, revision);
     },
     boxesOf: (photoId: string): Box[] => edits[photoId]?.boxes ?? serverBoxes(photoId),
+    /** 화면의 박스에 대한 확인 상태. 저장하지 못한 확인은 아직 확인이 아니다. */
+    reviewedOf: (photoId: string): boolean => {
+      const edit = edits[photoId];
+      return edit
+        ? (edit.confirming ?? edit.reviewed)
+        : Boolean(dataset.annotations[photoId]?.reviewed);
+    },
     change,
     confirm,
     undo: (photoId: string) => step(photoId, 'undo'),
@@ -309,7 +350,7 @@ export function useBoxEdits({
       setEdits({});
     },
     hasChanges: (photoId: string) => photoId in edits,
-    onlyEmpty: Object.values(edits).every((edit) => edit.confirmedEmpty),
+    onlyEmpty: Object.values(edits).every((edit) => edit.reviewed && !edit.boxes.length),
     pending,
     statusFor: (photoId: string): SaveStatus => {
       const here = states.get(photoId);

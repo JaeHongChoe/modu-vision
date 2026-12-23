@@ -21,6 +21,7 @@ import {
   MAX_STROKES,
   applyStroke,
   classColor,
+  countAreas,
   paletteAfter,
   pixelsPerClass,
   rasterToRgba,
@@ -35,6 +36,8 @@ export type MaskTool = 'brush' | 'erase' | 'polygon' | 'rectangle' | 'pan';
 export interface MaskCanvasHandle {
   /** 저장하지 않은 획 (서버의 지금 마스크 위에 더한다) */
   strokes: () => MaskStroke[];
+  /** 지금 화면에 칠해진 영역의 수 (저장하지 않은 획 포함) */
+  areas: () => number;
   /** 진행 중인 획과 닫지 않은 도형은 아직 저장할 수 없다. */
   drawing: () => boolean;
   /** 한 단계 되돌리기·다시 실행 (저장하지 않은 획이 없으면 저장된 단계로 넘긴다) */
@@ -79,6 +82,12 @@ interface Props {
   onNavigate: (delta: number) => void;
   /** Shift+N: 결함 없음으로 저장하고 다음 사진 */
   onNoDefect: () => void;
+  /** C: 칠한 영역을 저장하고 확인 완료한 뒤 다음 사진 */
+  onConfirm: () => void;
+  /** 사진 위에 먼저 보일 안내 (줄여 본 사진의 불량 없음 확인) */
+  warning?: ReactNode;
+  /** 사진이 화면에 나왔는가 */
+  onShown: (photoId: string | null) => void;
   /** 한도를 넘는 등 그릴 수 없을 때 알린다 */
   onProblem: (message: string) => void;
   /** 사진 위에 함께 그리는 것 (초안 등). 원본 좌표를 백분율로 놓는다. */
@@ -172,6 +181,9 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     redoAccepted,
     undoAccepted,
     onNoDefect,
+    onConfirm,
+    warning,
+    onShown,
     onProblem,
     overlay,
     pick = null,
@@ -218,6 +230,8 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const image = useStagePhoto(photo.id, renditions.base);
   const ready = image.ready && load.state === 'ready' && load.revision === info.revision;
   const restored = useRef<MaskStroke[] | null>(null);
+  const shownId = image.ready ? photo.id : null;
+  useEffect(() => onShown(shownId), [onShown, shownId]);
 
   /* ---------- 서버 마스크 읽기 ---------- */
   const [reload, setReload] = useState(0);
@@ -351,6 +365,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     ref,
     () => ({
       strokes: () => strokesNow.current,
+      areas: () => (work.current ? countAreas(work.current) : 0),
       drawing: () => brush.current !== null || draft.length > 0,
       undo,
       redo: redoStroke,
@@ -506,7 +521,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
       ),
     );
   // 편집 영역 밖(사진 띠, 본문)에 초점이 있어도 단축키 목록의 도구·표시·브러시 크기·저장 키가 같은 일을 한다.
-  // [ ], 1–9, Shift+N과 되돌리기는 화면(SegmentationEditor)이 맡고, 십자 표시 키는 편집 영역 안에서만 쓴다.
+  // [ ], 1–9, C, Shift+N과 되돌리기는 화면(SegmentationEditor)이 맡고, 십자 표시 키는 편집 영역 안에서만 쓴다.
   const outsideKey = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
   outsideKey.current = (e) => {
     const t = e.target;
@@ -577,6 +592,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     if (e.key === 'N' && e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) return onNoDefect();
+      return;
+    }
+    if (key === 'c') {
+      e.preventDefault();
+      if (!e.repeat) return onConfirm();
       return;
     }
     if (key === 'o' && !e.shiftKey) {
@@ -726,6 +746,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         stable
         notice={
           image.notice ??
+          warning ??
           (!showMask ? (
             <p className="mask-hint" role="status">
               {M.maskHidden}

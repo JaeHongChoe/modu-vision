@@ -417,3 +417,13 @@
 .prelabel-bar > details[open] {
   flex-basis: 100%;
 }
+
+/* 사진 띠: 박스나 영역이 저장되었지만 확인 전인 사진. 확인한 사진(초록, 체크)과 구별한다. */
+.strip .thumb .flag:has(.unconfirmed) {
+  background: var(--surface);
+  color: var(--text-2);
+}
+/* ‘+ 박스 추가’로 놓았지만 아직 저장하지 않은 박스 */
+.box.placed {
+  border-style: dashed;
+}

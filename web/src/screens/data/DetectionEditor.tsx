@@ -1,4 +1,6 @@
-import { prelabel as PM } from '../../messages.site';
+import { labelEdit as L } from '../../messages.labeledit';
+import { useReducedPhoto } from '../../components/useReducedPhoto';
+import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
@@ -129,6 +131,10 @@ export function DetectionEditor({
   const cur = Math.max(0, found);
   const [pickedClass, setCls] = useState('');
   const [sel, setSel] = useState<string | null>(null);
+  // 고른 박스를 사람이 직접 골랐는가(hand), 방금 그려서 골라졌는가(drawn). 키는 직접 고른 박스만 바꾼다.
+  const [held, setHeld] = useState<{ id: string; by: 'hand' | 'drawn' } | null>(null);
+  /** `+ 박스 추가`로 놓았지만 아직 저장하지 않은 박스 */
+  const [added, setAdded] = useState<{ photoId: string; box: Box } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [shape, setShape] = useState<'axis' | 'rotated'>(() =>
     Object.values(annotations).some((a) => a.boxes.some((b) => b.rotated)) ? 'rotated' : 'axis',
@@ -203,8 +209,11 @@ export function DetectionEditor({
   });
   const boxes = photo ? edits.boxesOf(photo.id) : [];
   const selectedBox = boxes.find((b) => b.id === sel) ?? null;
-  const cls =
-    selectedBox?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
+  const addedBox = added && added.photoId === photo?.id ? added.box : null;
+  const handPicked = held?.by === 'hand' && held.id === sel ? selectedBox : null;
+  const justDrawn = held?.by === 'drawn' && held.id === sel ? selectedBox : null;
+  const cls = handPicked?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
+  const reduced = useReducedPhoto({ root: fit, photoId: photo?.id, ready: image.ready });
   const status = edits.statusFor(photo?.id ?? '');
   const conflict = status.kind === 'error' && status.code === 'revision_conflict';
   const reloadFailed = status.kind === 'error' && status.code === 'annotation_reload_failed';
@@ -251,6 +260,10 @@ export function DetectionEditor({
     selectedBoxId: selectedBox?.id ?? null,
     upcoming: () => list.slice(listIndex + 1).filter((p) => !p.inputIssue && !reviewed(p.id)),
     hasLabels: boxes.length > 0,
+    savedLabels: (id: string, revision: number) => {
+      const saved = annotations[id];
+      return saved?.revision === revision ? saved.boxes.length : ('unknown' as const);
+    },
     reviewed: photo ? reviewed(photo.id) : false,
     settle: async () => {
       if (!photo || !(await edits.flush(photo.id))) return null;
@@ -261,7 +274,7 @@ export function DetectionEditor({
       if (!photo?.original) return;
       const size = photo.original;
       const before = edits.boxesOf(photo.id);
-      edits.recordAccepted(photo.id, before, revision);
+      edits.recordAccepted(photo.id, { boxes: before, reviewed: reviewed(photo.id) }, revision);
       const added = accepted.map((d) => ({
         id: d.id,
         cls: d.cls,
@@ -297,6 +310,33 @@ export function DetectionEditor({
   };
   const drafts = useLabelDrafts(draftHost);
 
+  useEffect(() => {
+    if (sel === null) setHeld(null);
+  }, [sel]);
+  const pickBox = (id: string, by: 'hand' | 'drawn') => {
+    setSel(id);
+    setHeld({ id, by });
+  };
+  const boxNumber = (id: string) => boxes.findIndex((b) => b.id === id) + 1;
+
+  const left = useLeftUnconfirmed({
+    projectId,
+    current: photo?.id,
+    settle: edits.flush,
+    describe: (id) => {
+      const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
+      const saved = data?.kind === 'detection' ? data.annotations[id] : undefined;
+      const number = photos.findIndex((p) => p.id === id) + 1;
+      if (!canLabel || !number || !saved?.boxes.length || saved.reviewed) return null;
+      return {
+        number,
+        content: JSON.stringify(saved.boxes),
+        message: L.leftBoxes(number, saved.boxes.length),
+      };
+    },
+    open: (id) => void goToId(id),
+  });
+
   const focusBox = (id: string) => {
     stage.current
       ?.querySelector<HTMLButtonElement>(`[data-key="bx-${CSS.escape(id)}"]`)
@@ -315,7 +355,9 @@ export function DetectionEditor({
     if (assistBusy || !id || !photo || id === photo.id) return;
     // 이 사진의 남은 변경은 지금 보낸다 (기다리지 않고 넘긴다. 저장은 사진마다 이어진다).
     if (assisting && acceptPending.current && !(await acceptPending.current())) return;
-    void edits.flush(photo.id);
+    void left(photo.id);
+    if (addedBox) toast(L.addedDropped);
+    setAdded(null);
     gesture.current = null;
     setDraft(null);
     setDraftPhoto(null);
@@ -329,23 +371,49 @@ export function DetectionEditor({
     if (photo) edits.change(photo.id, next, group);
   };
 
-  const addBox = (r: Rect) => {
-    if (locked || !cls || !photo) return;
+  const newBox = (r: Rect): Box => {
     const plain: Box = { id: crypto.randomUUID(), cls, ...r };
-    const b: Box = shape === 'rotated' && pixelSize ? toRotatedBox(plain, pixelSize) : plain;
+    return shape === 'rotated' && pixelSize ? toRotatedBox(plain, pixelSize) : plain;
+  };
+
+  /** 새 박스를 저장한다. by가 hand면(놓은 박스를 직접 옮긴 때) 이어서 누르는 키도 그 박스를 바꾼다. */
+  const storeBox = (b: Box, by: 'hand' | 'drawn', group?: string) => {
+    if (!photo) return;
     if (review.batch && !locked) {
       // 사전 박스가 있는 사진은 직접 그린 박스도 검수 기록(직접 추가 수)에 남긴다.
       void review.addBox(b).then((ok) => {
         if (ok && currentPhoto.current === photo.id) {
           pendingFocus.current = b.id;
-          setSel(b.id);
+          pickBox(b.id, by);
         }
       });
       return;
     }
-    setBoxes([...boxes, b]);
+    setBoxes([...boxes, b], group);
     pendingFocus.current = b.id;
-    setSel(b.id);
+    pickBox(b.id, by);
+  };
+
+  const addBox = (r: Rect) => {
+    if (locked || !cls || !photo) return;
+    storeBox(newBox(r), 'drawn');
+  };
+
+  /** `+ 박스 추가`: 화면에만 놓는다. 옮기거나 크기를 바꾸거나 Enter를 눌러야 저장한다. */
+  const placeBox = () => {
+    if (locked || !cls || !photo) return;
+    const box = addedBox ?? newBox(KEYBOARD_BOX);
+    setAdded({ photoId: photo.id, box });
+    pendingFocus.current = box.id;
+    pickBox(box.id, 'hand');
+  };
+  const storeAdded = (box: Box, by: 'hand' | 'drawn', group?: string) => {
+    setAdded(null);
+    storeBox(box, by, group);
+  };
+  const dropAdded = () => {
+    setAdded(null);
+    setSel(null);
   };
 
   const point = (e: PointerEvent): Point =>
@@ -364,13 +432,14 @@ export function DetectionEditor({
         ? review.editBox?.id === proposal.id
           ? review.editBox
           : proposalBox(proposal, size)
-        : boxes.find((b) => b.id === target?.dataset.boxId);
+        : [...boxes, ...(addedBox ? [addedBox] : [])].find((b) => b.id === target?.dataset.boxId);
     const handle = e.target instanceof HTMLElement ? e.target : null;
     const rotate = Boolean(handle?.classList.contains('rotate-handle')) && Boolean(box?.rotated);
     const corner: Corner | null = handle?.classList.contains('resize-handle')
       ? 'se'
       : ((handle?.dataset.corner as Corner | undefined) ?? null);
-    setSel(proposal ? null : (box?.id ?? null));
+    if (box && !proposal) pickBox(box.id, 'hand');
+    else setSel(null);
     target?.focus({ preventScroll: true });
     const start = point(e);
     gesture.current = {
@@ -424,20 +493,38 @@ export function DetectionEditor({
       if (dx || dy) review.editProposal(box.id, { ...box, ...rect });
       else review.select(box.id);
     } else if (box) {
-      if (dx || dy) setBoxes(boxes.map((b) => (b.id === box.id ? { ...b, ...rect } : b)));
+      if ((dx || dy) && box.id === addedBox?.id) storeAdded({ ...box, ...rect }, 'hand');
+      else if (dx || dy) setBoxes(boxes.map((b) => (b.id === box.id ? { ...b, ...rect } : b)));
     } else if (dx >= 3 && dy >= 3) addBox(rect);
   };
 
   const removeBox = (id: string) => {
+    const confirmed = !!photo && edits.reviewedOf(photo.id);
     setBoxes(boxes.filter((b) => b.id !== id));
     setSel(null);
-    toast(boxes.length === 1 ? S.emptyBoxes(cur + 1) : M.boxDeleted);
+    toast(
+      boxes.length > 1
+        ? M.boxDeleted
+        : confirmed
+          ? L.emptiedConfirmed(cur + 1)
+          : S.emptyBoxes(cur + 1),
+    );
   };
 
-  /** 고른 박스: 화살표 1 px(Shift 10 px), Ctrl·Alt+화살표 크기, 쉼표·마침표 회전, Delete 삭제, Esc 선택 해제 */
+  /**
+   * 직접 고른 박스: 화살표 1 px(Shift 10 px), Ctrl·Alt+화살표 크기, 쉼표·마침표 회전, Delete 삭제, Esc 선택 해제.
+   * 방금 그렸거나 Tab으로 지나가는 박스는 바꾸지 않고, 바꾸려면 먼저 고르라고 알린다.
+   */
   const onBoxKey = (e: KeyboardEvent, id: string) => {
-    const b = boxes.find((x) => x.id === id);
+    const placed = addedBox?.id === id ? addedBox : null;
+    const b = placed ?? boxes.find((x) => x.id === id);
     if (!b || locked || e.metaKey) return;
+    if (placed && e.key === 'Enter') {
+      e.preventDefault();
+      // `+ 박스 추가`를 누른 Enter를 떼지 않은 채로는 저장하지 않는다.
+      if (!e.repeat) storeAdded(placed, 'drawn');
+      return;
+    }
     const px = stageSize.read();
     const moved = isArrowKey(e.key)
       ? px &&
@@ -445,40 +532,78 @@ export function DetectionEditor({
       : !e.ctrlKey && !e.altKey
         ? turnKey(b, e.key, e.shiftKey, pixelSize, directionEnabled)
         : null;
-    if (moved) {
-      e.preventDefault();
+    const remove = e.key === 'Delete' || e.key === 'Backspace';
+    if (!moved && !remove) return;
+    e.preventDefault();
+    const group = `${isArrowKey(e.key) ? 'nudge' : 'turn'}:${b.id}`;
+    if (placed) {
+      if (moved) storeAdded(moved, 'hand', group);
+      else dropAdded();
+    } else if (handPicked?.id !== b.id) {
+      if (!e.repeat) toast(L.pickFirst(boxNumber(b.id)));
+    } else if (moved)
       setBoxes(
         boxes.map((x) => (x.id === b.id ? moved : x)),
-        `${isArrowKey(e.key) ? 'nudge' : 'turn'}:${b.id}`,
+        group,
       );
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      e.preventDefault();
-      removeBox(b.id);
-    }
+    else removeBox(b.id);
   };
 
-  const pickClass = (c: string) => {
+  const pickClass = (c: string, target: Box | null = selectedBox) => {
     setCls(c);
-    if (selectedBox && selectedBox.cls !== c)
-      setBoxes(boxes.map((x) => (x.id === selectedBox.id ? { ...x, cls: c } : x)));
+    if (added && addedBox && !target) setAdded({ ...added, box: { ...addedBox, cls: c } });
+    if (!target || target.cls === c) return;
+    setBoxes(boxes.map((x) => (x.id === target.id ? { ...x, cls: c } : x)));
+    toast(L.classChanged(boxNumber(target.id), c));
+  };
+  /** 번호 키: 직접 고른 박스가 있으면 그 박스를, 아니면 다음에 그릴 박스의 종류만 바꾼다. */
+  const classKey = (c: string) => {
+    pickClass(c, handPicked);
+    if (justDrawn) toast(L.classNext(c, boxNumber(justDrawn.id), justDrawn.cls));
   };
 
   const undoStep = (redo: boolean) => {
     if (!photo) return;
+    if (addedBox && !redo) return dropAdded();
     const done = redo ? edits.redo(photo.id) : edits.undo(photo.id);
     if (done) setSel((s) => (edits.boxesOf(photo.id).some((b) => b.id === s) ? s : null));
+  };
+
+  /** 그리는 중이거나 놓아 둔 박스가 있으면 확인하지 않는다: 화면에 보이는 박스가 빠진 채 확인된다. */
+  const unfinished = () => {
+    const reason = gesture.current ? S.drawing : addedBox ? L.addedFirst : null;
+    if (reason) toast(reason);
+    return reason !== null;
+  };
+
+  const confirmBoxes = () => {
+    if (!photo || locked || awaitingProposals || review.batch) return;
+    if (edits.reviewedOf(photo.id) || boxes.length === 0 || unfinished()) return;
+    const id = photo.id;
+    const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
+    void edits.confirm(id, 'boxes').then((ok) => {
+      if (!ok || currentPhoto.current !== id) return;
+      const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
+      const saved = data?.kind === 'detection' ? data.annotations[id] : undefined;
+      // 저장하는 동안 박스를 또 바꿨으면 아직 확인 전이다. 이 사진에 머문다.
+      if (!saved?.reviewed || !saved.boxes.length) return;
+      toast(L.confirmedBoxes(cur + 1, saved.boxes.length));
+      if (next) void goToId(next);
+    });
   };
 
   const markNoDefect = () => {
     if (!photo) return;
     if (locked) return;
+    if (unfinished()) return;
     if (awaitingProposals || review.ordered.length > 0) return toast(E.noDefectBlocked);
     if (edits.boxesOf(photo.id).length > 0) return toast(E.hasBoxes);
+    if (!reduced.pass()) return;
     const id = photo.id;
     setSel(null);
     const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
     // 제안 유무와 관계없이 확인을 저장한 뒤에만 다음 사진으로 이동한다.
-    const save = review.batch ? review.confirm() : edits.confirm(id, []);
+    const save = review.batch ? review.confirm() : edits.confirm(id, 'none');
     void save.then((ok) => {
       if (!ok || currentPhoto.current !== id) return;
       const saved = cache.getQueryData<Dataset>(keys.dataset(projectId));
@@ -513,30 +638,21 @@ export function DetectionEditor({
         const c = classes[Number(e.key) - 1];
         if (c) {
           e.preventDefault();
-          pickClass(c);
+          classKey(c);
         }
       } else if (e.key === 'N' && e.shiftKey && !locked) {
         e.preventDefault();
         markNoDefect();
-      } else if (
-        key === 'c' &&
-        !assisting &&
-        !locked &&
-        !awaitingProposals &&
-        !review.batch &&
-        !reviewed(photo.id) &&
-        boxes.length &&
-        !edits.pending
-      ) {
+      } else if (key === 'c' && !assisting && !review.batch) {
         e.preventDefault();
-        void edits.confirm(photo.id, boxes);
+        confirmBoxes();
       } else if (key === 'o' && !e.shiftKey && !assisting) {
         e.preventDefault();
         clearGesture();
         setHideBoxes((v) => !v);
-      } else if (e.key === 'Escape' && sel) {
+      } else if (e.key === 'Escape' && (addedBox || sel)) {
         e.preventDefault();
-        setSel(null);
+        dropAdded();
         (document.activeElement as HTMLElement | null)?.blur?.();
       }
     };
@@ -637,13 +753,20 @@ export function DetectionEditor({
             }}
             flag={(p: Photo) => {
               const a = annotations[p.id];
-              return a?.reviewed ? (
-                <>
-                  <CheckIcon size={10} /> {a.boxes.length}
-                </>
+              if (a?.reviewed)
+                return (
+                  <>
+                    <CheckIcon size={10} /> {a.boxes.length}
+                  </>
+                );
+              return a?.boxes.length ? (
+                <span className="unconfirmed">{a.boxes.length}</span>
               ) : undefined;
             }}
-            ariaLabel={(p: Photo) => `${p.file}${reviewed(p.id) ? M.reviewedAria : ''}`}
+            ariaLabel={(p: Photo) => {
+              const n = annotations[p.id]?.boxes.length;
+              return `${p.file}${reviewed(p.id) ? M.reviewedAria : n ? L.openBoxesAria(n) : ''}`;
+            }}
             label={M.photoList}
           />
         )}
@@ -660,7 +783,7 @@ export function DetectionEditor({
           <UndoRedo
             undo={() => undoStep(false)}
             redo={() => undoStep(true)}
-            canUndo={edits.canUndo(photo.id)}
+            canUndo={edits.canUndo(photo.id) || addedBox !== null}
             canRedo={edits.canRedo(photo.id)}
             undoSteps={edits.undoSteps(photo.id)}
             redoSteps={edits.redoSteps(photo.id)}
@@ -692,7 +815,7 @@ export function DetectionEditor({
                 w: (100 * w) / size.width,
                 h: (100 * h) / size.height,
               };
-              edits.recordAccepted(photo.id, boxes, revision);
+              edits.recordAccepted(photo.id, { boxes, reviewed: reviewed(photo.id) }, revision);
               cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
                 d?.kind === 'detection'
                   ? {
@@ -719,8 +842,9 @@ export function DetectionEditor({
               stable
               notice={
                 image.notice ??
-                (queue.reason(photo.id) || hideBoxes ? (
+                (queue.reason(photo.id) || hideBoxes || (reduced.notice && !boxes.length) ? (
                   <>
+                    {!boxes.length && reduced.notice}
                     {queue.reason(photo.id) && <p>{queue.reason(photo.id)}</p>}
                     {hideBoxes && <p role="status">{E.hidden}</p>}
                   </>
@@ -751,14 +875,20 @@ export function DetectionEditor({
                     <ProposalLayer review={review} classes={classes} stage={stageSize.size} />
                   )}
                   {!outdated &&
-                    boxes.map((b) => {
+                    [...boxes, ...(addedBox ? [addedBox] : [])].map((b) => {
                       const selected = sel === b.id;
+                      const placed = b.id === addedBox?.id;
                       const shown: Draft = draft && gesture.current?.box?.id === b.id ? draft : b;
                       return (
                         <button
                           key={b.id}
                           type="button"
-                          className={['box', shown.rotated && 'rotated', selected && 'sel']
+                          className={[
+                            'box',
+                            shown.rotated && 'rotated',
+                            selected && 'sel',
+                            placed && 'placed',
+                          ]
                             .filter(Boolean)
                             .join(' ')}
                           data-key={`bx-${b.id}`}
@@ -767,11 +897,19 @@ export function DetectionEditor({
                           data-angle={shown.rotated?.angle}
                           style={{ ...boxCss(shown, pixelSize), ...boxColorStyle(classes, b.cls) }}
                           aria-label={
-                            M.boxAria(b.cls, selected) +
+                            (placed
+                              ? L.addedAria(b.cls)
+                              : selected && handPicked?.id !== b.id
+                                ? L.unpickedAria(b.cls)
+                                : M.boxAria(b.cls, selected)) +
                             (shown.rotated ? `, ${RM.boxTag(shown.rotated.angle)}` : '')
                           }
-                          onClick={() => setSel(b.id)}
-                          onFocus={() => setSel(b.id)}
+                          onClick={() => pickBox(b.id, 'hand')}
+                          onFocus={() => {
+                            // Tab으로 지나가는 것은 고른 것이 아니다. 누르거나 Enter로 골라야 키가 박스를 바꾼다.
+                            setSel(b.id);
+                            setHeld((h) => (h?.id === b.id ? h : null));
+                          }}
                           onKeyDown={(e) => onBoxKey(e, b.id)}
                         >
                           <BoxCaption
@@ -805,11 +943,11 @@ export function DetectionEditor({
             )}
             {panels.side === 'closed' && saveLine}
             <Button disabled={listIndex <= 0} onClick={() => step(-1)}>
-              {M.prev} <kbd aria-hidden="true">[</kbd>
+              {L.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
             <span className="muted self-center nav-pos">{lightbox.position(cur + 1, total)}</span>
             <Button disabled={listIndex >= list.length - 1} onClick={() => step(1)}>
-              {M.next} <kbd aria-hidden="true">]</kbd>
+              {L.next} <kbd aria-hidden="true">]</kbd>
             </Button>
           </div>
         </div>
@@ -891,20 +1029,16 @@ export function DetectionEditor({
                   )}
                   <ShapePicker shape={shape} onShape={setShape} />
                   <div className="row">
-                    <Button
-                      size="sm"
-                      disabled={Boolean(locked || !cls)}
-                      onClick={() => addBox(KEYBOARD_BOX)}
-                    >
+                    <Button size="sm" disabled={Boolean(locked || !cls)} onClick={placeBox}>
                       {M.addBox}
                     </Button>
-                    {!review.batch && !reviewed(photo.id) && boxes.length > 0 && !edits.pending ? (
+                    {!review.batch && !edits.reviewedOf(photo.id) && boxes.length > 0 ? (
                       <Button
                         size="sm"
                         disabled={Boolean(locked || awaitingProposals)}
-                        onClick={() => void edits.confirm(photo.id, boxes)}
+                        onClick={confirmBoxes}
                       >
-                        {PM.confirmPhoto} <kbd>C</kbd>
+                        {L.confirm} <kbd aria-hidden="true">C</kbd>
                       </Button>
                     ) : (
                       <Button
@@ -925,10 +1059,18 @@ export function DetectionEditor({
                       </Button>
                     )}
                   </div>
+                  {addedBox && (
+                    <p className="small" role="status">
+                      {L.addedOpen}
+                    </p>
+                  )}
                   {!outdated && (
                     <div>
                       <div className="boxlist-head">
                         <span className="flabel">{M.boxesOfPhoto(boxes.length)}</span>
+                        <span className="small muted">
+                          {edits.reviewedOf(photo.id) ? L.stateConfirmed : L.stateOpen}
+                        </span>
                       </div>
                       <ul className="boxlist">
                         {boxes.length ? (
@@ -940,6 +1082,7 @@ export function DetectionEditor({
                                 data-key={`bs-${b.id}`}
                                 onClick={() => {
                                   // 이미 고른 박스에는 상태 변경이 없다. 다음 키를 받도록 지금 초점을 옮긴다.
+                                  pickBox(b.id, 'hand');
                                   focusBox(b.id);
                                 }}
                               >
@@ -970,7 +1113,11 @@ export function DetectionEditor({
                         ) : (
                           // 불량 종류가 없으면 끌어도 박스가 생기지 않는다: 먼저 할 일을 말한다.
                           <li className="muted small dashed">
-                            {classes.length === 0 ? E.emptyNoClass : E.empty}
+                            {reviewed(photo.id) && edits.reviewedOf(photo.id)
+                              ? L.confirmedNone
+                              : classes.length === 0
+                                ? E.emptyNoClass
+                                : E.empty}
                           </li>
                         )}
                       </ul>

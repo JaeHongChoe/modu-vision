@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import type { MaskInfo, useSaveMask } from '../../api';
 import { emptyHistory, record, undo, redo, type History } from '../../domain/editHistory';
+import { reviewedAfter } from '../../domain/reviewedState';
 
 export interface Snapshot {
   png: string;
@@ -54,7 +55,8 @@ export function useMaskProposalHistory(
           revision: info.revision,
           base: 'empty',
           strokes: [],
-          reviewed,
+          // 영역과 그 단계의 확인 상태를 함께 되살린다.
+          reviewed: reviewedAfter(info.reviewed, { kind: 'restore', reviewed }),
           pngBase64: png,
           maskClasses: classes,
         },
