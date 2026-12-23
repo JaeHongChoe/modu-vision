@@ -1435,18 +1435,19 @@ function SecondCheck({
   const valid = on !== undefined;
   const disabled = applied === undefined || stale || save.isPending;
   // 켜면 이미 내린 합격도 두 번째 확인을 기다린다. 적용하기 전에 몇 건에 미치는지 서버에서 센다.
-  const raising = valid && applied === 0 && value === 100 && !disabled;
+  // 끄면 기다리던 합격이 확정되어 합격 통보가 나간다. 두 방향 모두 통보 건수를 미리 보여 준다.
+  const changing = valid && applied !== undefined && on !== (applied !== 0) && !disabled;
   const raise = useQuery({
     queryKey: ['access', id, 'second-check-raise', applied, value],
     queryFn: () => api.raisePreview!(id, value),
-    enabled: raising && Boolean(api.raisePreview),
+    enabled: changing && Boolean(api.raisePreview),
   });
   const canSave =
     !disabled &&
     valid &&
     applied !== undefined &&
     on !== (applied !== 0) &&
-    !(raising && api.raisePreview && raise.isPending);
+    !(changing && api.raisePreview && raise.isPending);
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary id="second-check">
@@ -1526,13 +1527,19 @@ function SecondCheck({
                 {M.second.change(draft.before, value)}
               </p>
             )}
-            {raising && draft && (
+            {changing && draft && (
               <p className="small warn" role="status" data-testid="second-raise">
                 {!api.raisePreview || raise.error
-                  ? M.second.raiseUnknown
+                  ? on
+                    ? M.second.raiseUnknown
+                    : M.second.lowerUnknown
                   : raise.isSuccess
-                    ? M.second.raise(raise.data)
-                    : M.second.raiseLoading}
+                    ? on
+                      ? M.second.raise(raise.data)
+                      : M.second.lower(raise.data)
+                    : on
+                      ? M.second.raiseLoading
+                      : M.second.lowerLoading}
               </p>
             )}
             {(save.isPending || save.error || done) && (

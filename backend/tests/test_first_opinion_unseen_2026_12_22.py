@@ -177,7 +177,7 @@ def test_the_number_of_a_line_record_is_the_plain_count_for_everybody(line_recor
 
 
 @pytest.mark.parametrize("line", [False, True], ids=["inspection", "line"])
-def test_taking_back_a_verdict_of_somebody_else_that_waits_is_refused_and_leaves_no_trace(line_records, line):
+def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no_trace(line_records, line):
     """``DELETE`` answers a possible second person as on a photo nobody decided (SB-rc-guard-1-1): neither the answer
     nor the history tells more than the verdict everybody reads."""
     app, api, by, put, first_pass, confirm = line_records
@@ -203,6 +203,38 @@ def test_taking_back_a_verdict_of_somebody_else_that_waits_is_refused_and_leaves
         assert refused.json() == undecided.json()
     by("admin")
     assert api.get(base + "/decisions").json() == stored
+
+
+def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck(team, monkeypatch):
+    """A reject counts at once for every reader, so it is not hidden (ruling of 08:14, section 12 of the joined branch).
+    What a second person takes back is stored as a different opinion, and nobody is named to them before or by it."""
+    app, api = team
+    api.headers.update(login(api, "admin"))
+    base, run, summary = selected_run(app, api, monkeypatch, "불합격의 다른 의견")
+    decide(api, run, summary, 1, "NG", 0, visibleMs=617).raise_for_status()
+    record, = api.get(base + "/decisions").json()["items"]
+    said = ("admin", record["overrideHistory"][0]["at"][:19], "617")
+    api.headers.update(login(api, "member"))
+    before = [api.get(url).raise_for_status() for url in (
+        run + "/photos", run + "/rows", run + "/results.csv", base + "/decisions", base + "/decisions?format=csv",
+        base + "/decision-search?q=a", base + "/review", base + "/review?kind=second")]
+    row, = before[0].json()["items"]
+    assert (row["decision"], row["reviewer"], row["reviewedAt"], row.get("secondCheck")) == ("NG", None, None, None)
+    assert before[3].json()["items"][0]["overrideHistory"] == [{"revision": 1}]
+    item, = before[7].json()["items"]
+    assert item["confirmsReject"] and item["blind"] and "decision" not in item
+    undone = api.delete(run + "/photos/1/decision", params=dict(revision=1, policyRevision=summary["policyRevision"]))
+    assert undone.status_code == 200, undone.text
+    for answer in (*before, undone):
+        assert not [word for word in said if word in answer.text], (answer.url, answer.text)
+    for reader in ("member", "admin"):
+        api.headers.update(login(api, reader))
+        assert api.get(run).json()["counts"] == {"REVIEW": 1}
+        row, = api.get(run + "/photos").json()["items"]
+        assert (row["decision"], row["verdict"], row["returnedForDisagreement"]) == (None, "REVIEW", True), row
+        record, = api.get(base + "/decisions").json()["items"]
+        assert record["verdict"] == "재검" and [event["event"] for event in record["overrideHistory"]] == [
+            "decision", "disagreement"], record
 
 
 def test_who_still_has_a_second_opinion_to_give_settles_nothing_and_does_not_control_the_watch(line_records, monkeypatch):

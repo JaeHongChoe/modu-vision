@@ -100,8 +100,10 @@ def invalidated_review_count(db):
 
 
 def _hold(db, pid, decision, sorting, **reason):
+    from .inspection_evidence import interpreted
+
     existing = db.execute("SELECT details FROM evidence WHERE pid=?", (pid,)).fetchone()
-    details = json.loads(existing[0]) if existing else dict(
+    details = interpreted(existing[0])[0] if existing else dict(
         fingerprint=None, pixels=None, regions=[], sourceRun=None, needsReview=False)
     # A sorting class called NG is not a human reject. Preserve stronger holds.
     if sorting or decision != "NG" or details.get("sourceRun"):
@@ -112,11 +114,13 @@ def _hold(db, pid, decision, sorting, **reason):
 
 
 def _check_old_inputs(db, root):
-    """Once per older run, hold unusable predictions without changing the recorded result or decisions."""
+    """Once per older run, hold unusable predictions without changing the recorded result or decisions. Returns how many
+    were held."""
     from .original_input import stored_issue
 
+    held = 0
     if inputs_checked(db):
-        return
+        return held
     if root is not None:
         row = db.execute("SELECT spec FROM run").fetchone() if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='run'").fetchone() else None
@@ -127,8 +131,10 @@ def _check_old_inputs(db, root):
             if not issue:
                 continue
             _hold(db, pid, decision, sorting, inputIssue=issue)
+            held += 1
     db.execute("""CREATE INDEX invalidated_input_ids ON evidence(pid)
                   WHERE json_extract(details,'$.inputIssue') IS NOT NULL""")
+    return held
 
 
 def _affected_intervals(db, root):
@@ -155,8 +161,9 @@ def _affected_intervals(db, root):
 def _check_old_models(db, root):
     from .inspection import failed
 
+    held = 0
     if model_inputs_checked(db):
-        return
+        return held
     if root is not None:
         for first, last, spec in _affected_intervals(db, root):
             for pid, decision, raw in db.execute("""SELECT id,decision,result FROM photos
@@ -165,11 +172,14 @@ def _check_old_models(db, root):
                     (first, last)):
                 if not failed(json.loads(raw)):
                     _hold(db, pid, decision, spec.get("mode") == "sorting", modelInputIssue=True)
+                    held += 1
     db.execute("""CREATE INDEX invalidated_model_ids ON evidence(pid)
                   WHERE json_extract(details,'$.modelInputIssue')=1""")
+    return held
 
 
 def initialize(db, *, legacy_root=None):
+    """Returns how many photos of an older inspection the checks of its stored inputs held."""
     db.execute("CREATE TABLE IF NOT EXISTS evidence(pid INTEGER PRIMARY KEY, details TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS completed_photo_ids ON photos(id) WHERE result IS NOT NULL")
     create_review_order(db)
@@ -181,8 +191,7 @@ def initialize(db, *, legacy_root=None):
                   ON photos(json_extract(result,'$.verdict'),id) WHERE result IS NOT NULL""")
     db.execute("""CREATE INDEX IF NOT EXISTS blocked_photo_ids ON evidence(pid)
                   WHERE json_extract(details,'$.needsReview')=1""")
-    _check_old_inputs(db, legacy_root)
-    _check_old_models(db, legacy_root)
+    held = _check_old_inputs(db, legacy_root) + _check_old_models(db, legacy_root)
     db.execute("""CREATE VIEW status_values AS
         SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
                (decision IS NULL AND verdict='REVIEW') IS 1 AS pending, blocked
@@ -213,6 +222,7 @@ def initialize(db, *, legacy_root=None):
         db.execute("CREATE TABLE withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
         db.execute("CREATE TABLE preview_repairs(pid INTEGER PRIMARY KEY)")
         db.execute("CREATE TABLE held_copies_checked(n INTEGER NOT NULL)")
+    return held
 
 
 def _connect(root):
@@ -220,7 +230,7 @@ def _connect(root):
 
 
 def _upgrade(root):
-    """Returns whether a watch's pass copies now wait to leave the pass folder."""
+    """Returns whether a watch's pass copies now wait to leave the pass folder, and whether this step held photos."""
     from . import decision_records, field_evidence, live_copies, preview_repair
 
     queued = 0
@@ -234,12 +244,11 @@ def _upgrade(root):
         # This step holds photos itself when one of the two checks of stored inputs has not been made yet.
         holds = not installed(db) or not inputs_checked(db) or not model_inputs_checked(db)
         if not installed(db):
-            initialize(db, legacy_root=root)
+            held = initialize(db, legacy_root=root)
         else:
             _index_reject_stop(db)
             index_decided(db)
-            _check_old_inputs(db, root)
-            _check_old_models(db, root)
+            held = _check_old_inputs(db, root) + _check_old_models(db, root)
         db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
         affected = preview_repair.receipts(db, root, stored)
         if stored:
@@ -261,23 +270,31 @@ def _upgrade(root):
             except Exception:
                 # The holds above must still be kept. Without the marker this is tried again next time.
                 logging.getLogger(__name__).exception("Pass copies of held photos could not be checked")
-                return True
+                return True, held > 0
             if not marked:
                 db.execute("CREATE TABLE held_copies_checked(n INTEGER NOT NULL)")
                 db.execute("INSERT INTO held_copies_checked VALUES(?)", (queued,))
-        # This step may have held photos before their table had a change trigger. The inspection is read
-        # again at the next start (carried.rebuild).
+        # This step may have held photos before their table had a change trigger. The ledger does not follow the
+        # inspection then until it was read again, and holds its passes (carried.follows). Where it held none, nothing
+        # changed that the ledger knows.
         from . import carried
         if carried.marked(db):
-            carried.mark_schema(db, touch=True)
-    return bool(queued)
+            carried.mark_schema(db, touch=held > 0)
+    return bool(queued), held > 0
 
 
 def ensure(root):
     with _connect(root) as db:
         if ready(db):
             return
-    if _upgrades.submit(_upgrade,root).result():
+    queued, held = _upgrades.submit(_upgrade,root).result()
+    if held:
+        # The ledger is behind this inspection now. It is compared here, before the caller reads the inspection (a comparison
+        # that starts while a route reads it would wait for that route, which waits for the comparison), and not when
+        # somebody passes the first photo of it and is told that the two differ.
+        from . import carried
+        carried.compare_again(root)
+    if queued:
         from . import live_copies
         live_copies.after_upgrade(root)
 

@@ -1,5 +1,6 @@
 import { particle } from './domain/josa';
 import { num } from './domain/num';
+import { recheckPart } from './messages.inspect';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
  * 기존 용어는 바꾸지 않고 이 파일에서만 더한다.
@@ -173,7 +174,7 @@ export const reviewFlow = {
 export const runStart = {
   /** 검사 목록의 번호 앞 6자리: 이어받은 판정 문구가 가리키는 번호와 맞춰 볼 수 있다 */
   runIdTitle: (id: string) => `검사 번호 ${id}`,
-  startTitle: (n: number) => `재검 ${num(n)}장`,
+  startTitle: (n: number, total = n) => recheckPart(n, total),
   startNote: (sorting: boolean, hasProcessingFailure: boolean) => {
     const task = sorting
       ? '사진을 한 장씩 보고 종류를 확정합니다.'

@@ -533,7 +533,7 @@ def test_unrelated_frame_with_same_name(reviewers):
 
     after_ok = different(1)
     decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
-    assert not photo(other, run)["decision"]
+    seen_by_the_second(other, run, "NG")
     after_ng = different(2)
     check(after_ok == after_ng, (after_ok, after_ng))
 
@@ -610,8 +610,9 @@ def test_line_to_folder_and_another_part(reviewers, line, state):
         other.put(url, json=dict(revision=2, verdict="NG")).raise_for_status()
     if state == "undone":
         undo_result = api.put(url, json=dict(revision=2, verdict=None)).raise_for_status().json()
-        assert undo_result["verdict"] == "불합격"
-        api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()
+        # Ruling of 2026-12-23: the undo leaves its author no earlier statement, their reject included (before: it
+        # stood again and needed an undo of its own).
+        assert undo_result["verdict"] == "재검"
     _restart(project)
     again = later(api, base)
     assert not passed(api, again) and not photo(api, again).get("decisionSourceRun")
@@ -708,7 +709,8 @@ def test_same_watch_repeated_pixels(watching, share, first):
     drop("a.png", 200)
     until(lambda: copies() == {"합격": ["a.png"]}, 30)
     decide(api, run, api.get(run).json(), 1, first, 0, override=True, visibleMs=700).raise_for_status()
-    until(lambda: copies() == {"재검": ["a.png"]}, 30)
+    # Adjusted: a reject is in 불합격; a pass that waits for its second person is in 재검.
+    until(lambda: copies() == {"불합격" if first == "NG" else "재검": ["a.png"]}, 30)
     assert not passed(api, run)
     drop("b.png", 200, "second encoding")
     until(lambda: sum(map(len, copies().values())) == 2, 30)
@@ -757,7 +759,7 @@ def test_read_across_raise_and_decision(reviewers, monkeypatch):
     real = inspection.status
 
     def pause(*args, **kwargs):
-        if not entered.is_set():   # the inspector's read is the first
+        if "tell_waiting" in kwargs and not entered.is_set():   # a person's request (the server's own readings do not say it)
             entered.set()
             assert release.wait(45)
         return real(*args, **kwargs)
@@ -850,7 +852,9 @@ def _under_both_first_votes(reviewers):
         claimed = [r for r in visible if r.get("claimedBy")]
         assert len(claimed) == 1 and not claimed[0].get("decision")
         rows = other.get(run + "/rows?order=defect").raise_for_status().json()["items"]
-        assert all(not r.get("decision") and not r.get("reviewer") and r["decisionRevision"] == revision + 1 for r in rows)
+        # The verdict of now is told to everybody (a reject at once), never who said it.
+        assert {r["id"]: r.get("decision") for r in rows} == {pid: "NG" if v == "NG" else None for pid, v in enumerate(pair, 1)}
+        assert all(not r.get("reviewer") and r["decisionRevision"] == revision + 1 for r in rows)
         assert all(not r.get("humanVerdict") and all(not e.get("decision") for e in r["overrideHistory"])
                    for r in ledger(other, base).values() if r.get("runId") == run_id(run))
         views.append(([r["photoId"] for r in queue], [r["id"] for r in rows], claimed[0]["photoId"]))
@@ -963,7 +967,7 @@ def test_repeat_of_newly_drawn_reject(reviewers):
     assert photo(api, copy)["decisionSourceRun"] == run_id(original)
     percent(api, base, 100)
     _restart(project, upgrade=True)
-    assert photo(other, original)["decision"] is None
+    seen_by_the_second(other, original, "NG")
     row = photo(other, copy)
     check(row.get("decision") != "NG" and (row.get("previousDecision") or {}).get("decision") != "NG",
           (row.get("decision"), row.get("decisionSourceRun"), row.get("previousDecision")))

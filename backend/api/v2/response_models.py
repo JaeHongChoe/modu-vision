@@ -509,7 +509,7 @@ class ExplanationResponse(BaseModel):
 
 
 class WaitingForFieldReview(BaseModel):
-    # Whether the photo waits for its second person. Absent for an account that is not told so (``inspection.told``).
+    # Whether the photo waits for its second person. Absent for an account that is not told so (``access.enforce``, ``tell_waiting``).
     secondCheck: bool | None = None
     runId: str | None = None
     rowId: int | str | None = None

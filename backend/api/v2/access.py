@@ -49,12 +49,10 @@ def team_default(state):
 
 
 def visible(project, actor):
-    from .photo_pages import connection, metadata
+    from . import unstarted
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
-    with connection(project) as db:
-        state, _ = metadata(db)
-    return bool(role(state, actor))
+    return bool(role(unstarted.settings(project), actor))
 
 
 def check_photo_claim(request, state, photo_id):
@@ -75,9 +73,11 @@ def enforce(request: Request):
     if "project_id" in request.path_params and (not project or not store.is_v2_project(Path(project["project_dir"]))):
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     if project:
+        from . import unstarted
         from .photo_pages import connection, metadata
-        with connection(project) as db:
-            state, _ = metadata(db)
+        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        if state is None:
+            return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)
     else:
         assigned = "admin" if not actor or actor["administrator"] else "team"
@@ -102,15 +102,24 @@ def enforce(request: Request):
         params = request.path_params
         if actor and assigned not in ("manager", "admin"):
             request.state.review_reader = actor["username"]   # not shown how long anyone looked at a photo
+            # Every count of re-checks is the same for every reader. How many of them only wait for a second person is told
+            # to managers, administrators and viewers, never to somebody who decides photos (``inspection.status``).
+            request.state.tell_waiting = "inspect" not in allowed_actions(assigned)
         if plain := plain_reader(state, actor, assigned):
             request.state.plain_reader = plain
         if blind := blind_reader(project, state, actor, assigned):
+            # What the first person SAID (name, opinion, time, history) is kept from whoever can still decide second on
+            # the record. The current verdict and every count are the same for every reader.
             request.state.blind_reader = blind
-            if not plain:
+            if route_name in {"create_inspection_report", "create_model_report", "download_report"}:
+                # No report with rows left out is issued: a manager who holds a second check decides or releases it first.
+                from .decision_records import require_unmasked_document
+                require_unmasked_document(project, state, blind)
+            elif assigned in ("manager", "admin"):
                 # A manager who holds a second check gives their own opinion first.
                 if route_name in ("review_region", "settle_inspection") and str(params.get("pid")).isdecimal():
                     require_own_answer_first(project, state, params, blind)   # the route itself refuses any other number
-                if route_name == "settle_line":
+                elif route_name == "settle_line":
                     require_own_line_answer_first(project, state, params["decision_id"], blind)
         if "jid" in params:
             request.state.inspection_archives = state.get("archivedInspections", {})
@@ -120,7 +129,8 @@ def enforce(request: Request):
                           "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
-                request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
+                request.state.inspection_claims = review_claims.inspection_claims(
+                    state, params["jid"], actor["username"], second=hasattr(request.state, "blind_reader"))
         if route_name in ("inspection_results", "inspection_rows") and "inspect" in allowed_actions(assigned):
             # Older runs record the reason for a return only in the project history.
             request.state.inspection_review_results = state.get("reviewResults", {})
@@ -144,7 +154,11 @@ def plain_reader(state, actor, assigned=None):
     opinion waits nor how many do, and what they answer is stored as the second opinion.
 
     The verdict of a record and every number are the same for them as for everybody else."""
-    if not actor or not state.get("secondCheckBlind", True) or not review_claims.checking(state):
+    return _decides_photos(state, actor, assigned) if review_claims.checking(state) else None
+
+
+def _decides_photos(state, actor, assigned=None):
+    if not actor or not state.get("secondCheckBlind", True):
         return None  # a single-user installation has no second person
     given = assigned or role(state, actor)
     return actor["username"] if given in ALLOWED["inspect"] and given != "manager" else None
@@ -152,14 +166,15 @@ def plain_reader(state, actor, assigned=None):
 
 def blind_reader(project, state, actor, assigned=None):
     """THE ONE SOURCE of who is not shown what the first person said (name, opinion, time, memo, history) on a record
-    they can still give the second opinion on: ``plain_reader``, and a manager or an administrator while they hold a
-    second check. None for everyone else: a viewer decides nothing. Which records those are is
+    they can still give the second opinion on: whoever decides on photos and manages nothing, also after the check was
+    turned off (a line answer may still wait, and an unreadable record may be one that does), and a manager or an
+    administrator while they hold a second check. None for everyone else: a viewer decides nothing. Which records those are is
     ``review_claims.hidden_checks`` for an inspection and ``decision_records.hidden_review`` for the ledger.
 
     Only what was said is left out. It does not make anybody ignorant of it: the verdict, the numbers and what they
     saw before say what they say, and none of this is tracked."""
-    if plain := plain_reader(state, actor, assigned):
-        return plain
+    if deciding := _decides_photos(state, actor, assigned):
+        return deciding
     if (actor and state.get("secondCheckBlind", True) and review_claims.checking(state)
             and (assigned or role(state, actor)) in ("manager", "admin")
             and holds_second_check(project, state, actor["username"])):

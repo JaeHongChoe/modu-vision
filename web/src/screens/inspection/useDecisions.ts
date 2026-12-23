@@ -8,7 +8,6 @@ import {
 } from '../../api';
 import { canOverride, isCarried, isPending, rowVerdict } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
-import { lineReview as LR } from '../../messages.review';
 
 export interface LastDecision {
   rowId: number;
@@ -66,6 +65,19 @@ export function currentLast(last: LastDecision | null, rows: readonly Inspection
     latest.decision === last.row.decision
     ? last
     : null;
+}
+
+/**
+ * 누른 단추가 아니라 서버가 저장한 것. 저장한 뒤의 문장과 되돌리기 단추는 이 값만 따른다.
+ * disagreement: 다른 사람의 판정과 달라 다른 의견으로 남았다. review: 기록했지만 사진은 재검으로 돌아갔다.
+ * waiting: 이 사람의 합격이 남았으나 지금 판정은 재검이다(두 번째 확인, 내보낼 수 없는 합격).
+ */
+export function storedAs(
+  recorded: InspectionRow,
+  choice: string,
+): 'decided' | 'waiting' | 'disagreement' | 'review' {
+  if (recorded.needsReview) return recorded.disputedOpinion === choice ? 'disagreement' : 'review';
+  return recorded.decision === 'REVIEW' ? 'waiting' : 'decided';
 }
 
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
@@ -194,24 +206,16 @@ export function useDecisions(
         .then(
           (recorded) => {
             settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
-            const disputed = recorded.disputedOpinion === choice.decision;
-            if (isPending(recorded) && (recorded.returnedForDisagreement || disputed)) {
-              // 앞선 사람의 판정과 달라 확정이 아니라 다른 의견으로 기록되었다. 되돌릴 확정이 없고, 이 사진은
-              // 재검으로 남는다.
-              release(row.id);
-              rowNotice.current = {
-                id: row.id,
-                dismiss: notify(
-                  `${M.rowNo(row.id)} · ${disputed && choice.decision === 'OK' ? M.decidedAsDisagreement : LR.savedDisagreed}`,
-                ),
-              };
-              return;
-            }
+            // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
+            const stored = storedAs(recorded, choice.decision);
+            if (stored === 'disagreement')
+              notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
+            if (stored === 'review') notify(`${M.rowNo(row.id)} · ${M.decidedStaysReview}`);
             if (rowNotice.current?.id === row.id) {
               rowNotice.current.dismiss();
               rowNotice.current = null;
             }
-            if (request === order.current)
+            if (request === order.current && (stored === 'decided' || stored === 'waiting'))
               setLast({ rowId: row.id, label: choice.label, row: recorded });
             setSaved((m) => new Map(m).set(row.id, recorded));
           },

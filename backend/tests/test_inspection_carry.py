@@ -199,7 +199,8 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     assert status["needsReviewCount"] == 1 and status["state"] == "needs_review"
     assert status["reviewCount"] == 1 and status["counts"] == {"REVIEW": 1}
     assert api.get(third + "/photos?verdict=REVIEW").json()["items"][0]["needsReview"]
-    assert row["needsReview"] and row["decision"] is None and row["verdict"] == "OK"
+    # It waits for a person: the current verdict is re-check, and the model's word is kept beside it.
+    assert row["needsReview"] and row["decision"] is None and (row["verdict"], row["recordedVerdict"]) == ("REVIEW", "OK")
     # The first inspection still says reject and the second says pass: the reject is named and a person decides.
     assert row["previousDecision"] == dict(sourceRun=first.split("/")[-1], sourcePhotoId=1,
                                             sourceSorting=False, decision="NG")
@@ -210,14 +211,15 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
         return next(csv.DictReader(io.StringIO(res.content.decode("utf-8-sig"))))
 
     blocked = export()
-    assert blocked["자동 판정"] == "합격" and not blocked["수정 판정"]
+    assert (blocked["자동 판정"], blocked["당시 판정"], blocked["수정 판정"]) == ("재검", "합격", "")
     assert blocked["현재 판정"] == "재검" and blocked["재검토 사유"] == row["reasonMessage"]
     assert "판정이 서로 달라" in blocked["재검토 사유"]
     look(api, third, 1)
     api.post(third + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     reviewed = export()
-    assert reviewed["자동 판정"] == reviewed["수정 판정"] == reviewed["현재 판정"] == "합격"
-    assert not reviewed["재검토 사유"]
+    # The first inspection still says reject of the same picture, so the pass given here is no pass now.
+    assert reviewed["자동 판정"] == reviewed["수정 판정"] == reviewed["현재 판정"] == "재검"
+    assert reviewed["당시 판정"] == "합격" and "같은 사진에 합격이 아니라는" in reviewed["재검토 사유"]
     assert api.get(third).json()["state"] == "completed"
     assert api.get(third + "/photos").json()["items"][0]["previousDecision"] is None
 
@@ -355,6 +357,7 @@ def held_worker(server, monkeypatch, cfg):
 def field_numbers(directory, key, without=None):
     from backend.api.v2 import decision_records, field_evidence
     with decision_records.connection(directory) as db:
+        db.execute("begin")   # one moment: a photo that is returned in the background is saved between two reads
         stored = field_evidence.read(db, key)
         rows = [r for r in field_evidence.assignments(db, key)]
     records = rows if without is None else [r for r in rows if not without(r)]
@@ -362,6 +365,7 @@ def field_numbers(directory, key, without=None):
 
 
 def test_held_model_carries_identical_decision_without_new_evidence(server, monkeypatch):
+    from backend.api.v2 import carried
     from backend.tests.test_api_v2 import png
     from backend.tests.test_field_evidence import config
     cfg = config("held", n=12)
@@ -406,6 +410,7 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
 
     # A person decides the waiting photo; that is their own decision on this run.
     api.post(second + f"/photos/{rows['y.png']['id']}/decision", json=dict(decision="NG")).raise_for_status()
+    assert carried.idle(30)   # the same picture in the first run is returned in the background after this reject
     redecided = ledger_rows()[f"{second_id}-{rows['y.png']['id']}"]
     assert redecided["carriedDecision"] is None and redecided["decisionSourceRun"] is None
     stored, recomputed, _ = field_numbers(directory, cfg["key"])
@@ -504,7 +509,9 @@ def test_running_inspection_uses_new_target_on_next_photo(server, monkeypatch):
         return dict(verdict="OK", boxes=[])
     monkeypatch.setattr(inspection.routes, "_predict", predict)
     run, _, rows = inspect("frozen", [("first.png", png(10)), ("second.png", png(200)), ("third.png", png(80))])
-    assert rows["first.png"]["verdict"] == "OK"
+    # The rule its pass was given by was changed since, so the first photo is a re-check now and says what it was.
+    first = rows["first.png"]
+    assert (first["verdict"], first["recordedVerdict"], first["reasonCode"]) == ("REVIEW", "OK", "pass_rule_changed")
     assert rows["first.png"]["fieldAssignment"]["config"]["target"] == .05
     assert rows["second.png"]["verdict"] == "REVIEW"
     assert rows["second.png"]["fieldAssignment"]["config"]["target"] == .01
@@ -531,7 +538,8 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
     from threading import Barrier
     from datetime import datetime
 
-    api, inspect, ledger_rows, _, _ = held_worker(server, monkeypatch, config("model"))
+    api, inspect, ledger_rows, directory, _ = held_worker(server, monkeypatch, config("model"))
+    register_test_models(server[0], directory.parent.name.rsplit("-", 1)[-1], "model")   # a project whose settings can be read
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(verdict="NG", boxes=[]))
     monkeypatch.setattr(inspection, "run_policy", lambda *args: None)
     run, status, rows = inspect("model", [("a.png", png(dot=1)), ("b.png", png(dot=2))])

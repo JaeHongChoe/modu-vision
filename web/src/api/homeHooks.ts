@@ -7,7 +7,7 @@ import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
 import { ApiError, type ProjectSummary } from './types';
 import { overview } from '../messages.operation';
-import { openReviewCount, reviewQueue } from '../domain/inspection';
+import { reviewQueue } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
 
 /** 서버 요약이 없을 때 첫 화면이 재검을 묻는 프로젝트 수의 상한. 최근 프로젝트부터 본다. */
@@ -46,6 +46,8 @@ export interface HomeState {
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
   trainingDevice: TrainingDeviceState | null;
   storageWarning?: HomeOverview['storageWarning'];
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트 (서버 요약이 있을 때만) */
+  stoppedProjects?: HomeOverview['stoppedProjects'];
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
@@ -202,17 +204,15 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           manager: item.access.actions.includes('manage'),
         });
       const project = byId.get(item.projectId);
-      // 두 번째 확인만 남은 사진은 두 사람 확인 줄에서 세므로 재검에서 한 번 뺀다.
-      const total = item.awaitingReviewCount - (item.unconfirmedPassCount ?? 0);
-      if (!project || !item.reviewRunId || total <= 0) continue;
+      if (!project || !item.reviewRunId || item.awaitingReviewCount <= 0) continue;
       entries.push({
         project,
         runId: item.reviewRunId,
-        runCount: review ? openReviewCount(review) : null,
+        runCount: review?.reviewCount ?? null,
         runName: review?.displayName ?? null,
         runCreatedAt: review?.createdAt ?? null,
-        total,
-        trialCount: (item.trialReviewCount ?? 0) - (item.trialUnconfirmedPassCount ?? 0),
+        total: item.awaitingReviewCount,
+        trialCount: item.trialReviewCount ?? 0,
         runs: null,
       });
     }
@@ -228,6 +228,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
+      stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
       failed: summary.isFetchedAfterMount && summary.isError,
@@ -243,7 +244,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       entries.push({
         project,
         runId: latest.id,
-        runCount: openReviewCount(latest),
+        runCount: latest.reviewCount,
         runName: null,
         runCreatedAt: latest.createdAt,
         total,

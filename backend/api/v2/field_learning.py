@@ -109,7 +109,7 @@ def _legacy_records(project, entries):
     if ids:
         directory = store.v2_dir(project)
         modes = {}
-        with decision_records.connection(directory) as db:
+        with decision_records.reading(directory) as db:
             for start in range(0, len(ids), 400):
                 group = ids[start:start + 400]
                 marks = ",".join("?" * len(group))
@@ -172,7 +172,7 @@ def _unsettled_truth(project, state, frozen):
         return set()
     waiting = set()
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
-    with decision_records.connection(store.v2_dir(project)) as db:
+    with decision_records.reading(store.v2_dir(project)) as db:
         for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
                                     (json.dumps(list(ids)),)):
             if _unsettled(json.loads(body), state):
@@ -422,7 +422,7 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
             if digest in state.get("frozenTrainingSplits", {}):
                 raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
             hidden = decision_records.hidden_review(d, state, getattr(request.state, "blind_reader", None))
-            if hidden and inspection.told(request):    # the manager holds the second check; which verdict waits is not said
+            if hidden and getattr(request.state, "tell_waiting", True):    # the manager holds the second check; which verdict waits is not said
                 raise invalid(index, did, "두 사람 확인을 마치지 않아 비교에 쓸 수 없습니다.")
             if hidden or not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
                 raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")

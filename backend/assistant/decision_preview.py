@@ -274,8 +274,9 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
 
 
 def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
-    """``plain``: this account, when it is not told that somebody's opinion on the photo waits for the second one
-    (``access.plain_reader``). The card and every refusal are then made from the photo as it is shown to them."""
+    """``plain``: this account, when somebody's pass waits for the second person and they are not told so
+    (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
+    it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``)."""
     from backend.api.v2 import decision_records, inspection, pass_stops, review_claims
 
     pid, jid = target["pid"], target["jid"]
@@ -287,7 +288,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     # An older photo from a live input can belong to a different model.
     recipe = inspection.photo_recipe(db, spec, pid)
     if plain:
-        row = dict(row, verdict="NG" if row["decision"] == "NG" else "REVIEW", decision=None, reviewer=None, reviewedAt=None)
+        row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
         evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
     previous = row.get("decision")
     failed = inspection.failed(row)
@@ -407,33 +408,37 @@ def decision_preview(core, user, name, target):
                 with decision_records.connection(directory) as db:
                     raw = _snapshot(db, ident)
                     view = _from_line(raw, target, user, db, state, project,
-                                      access.blind_reader(project, state, user))
+                                      review_claims.checking(state) and access.blind_reader(project, state, user))
                     _check_image(db, target, raw, view)
             else:
                 root = inspection.receipt(project, target["jid"])
                 with inspection.connection(root) as db:
                     decision_records.attach(db, directory)
                     db.execute("begin")
-                    plain = access.plain_reader(state, user)
+                    reader = access.blind_reader(project, state, user)
                     waits = (json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting"
-                             and bool(review_claims.hidden_checks(db, state, target["jid"], access.blind_reader(
-                                 project, state, user), [target["pid"]])))
-                    hidden = waits and not plain   # a manager who holds a second check: their opinion is given there
+                             and bool(review_claims.hidden_checks(db, state, target["jid"], reader, [target["pid"]])))
+                    # Whoever is told that a first opinion waits (everybody of a reject, a manager who holds the check of a
+                    # pass too) gives theirs in the second check.
+                    unseen = waits and access.plain_reader(state, user) and inspection.photo(db, target["pid"])["decision"] == "OK"
+                    hidden = waits and not unseen
                     if hidden and name == "review_region":
                         # Also the refusal of an unchanged answer would tell what the first person said.
                         raise HTTPException(409, HIDDEN)
                     view = _from_inspection(db, target, name, project, user, state,
-                                            plain if waits else None)
+                                            reader if unseen else None)
                     raw = _snapshot(db, ident)
                     if hidden:
-                        view.update(previous=None, initial="REVIEW", reviewAfterUndo=True, blind=True)
-                        # Neither may tell what the hidden decision is.
-                        view.pop("waitsForSecond", None)
+                        # The card shows the verdict every reader gets, not that the first person said something.
+                        view["blind"] = True
                         view.pop(pass_stops.RECORDED, None)
-                        if name == "review_inspection":
-                            view.pop("recordedAs", None)
-                            if target["decision"] == "OK":
-                                view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
+                        if view["previous"] != "NG":
+                            view.update(previous=None, initial="REVIEW", reviewAfterUndo=True)
+                            view.pop("waitsForSecond", None)
+                            if name == "review_inspection":
+                                view.pop("recordedAs", None)
+                                if target["decision"] == "OK":
+                                    view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
                     _check_image(db, target, raw, view)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None

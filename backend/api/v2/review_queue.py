@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import json
+import logging
 import sqlite3
 from itertools import groupby, islice
 from typing import Literal
@@ -16,7 +17,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import second_check_raise
+from . import live_copies, second_check_raise
 from .decision_reasons import reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -96,6 +97,9 @@ class ReviewItem(ClaimView):
     decision: str | None = None
     # A blind second check: the first decision is not sent; the person sends their own verdict (``decide``).
     blind: bool = False
+    # On Today: one person's reject that a second person confirms. It reads 불합격 for everybody and is no re-check, so it is
+    # a list of its own there.
+    confirmsReject: bool = False
     sorting: bool = False
     reason: str | None = None
     defectScore: float | None = None
@@ -148,13 +152,20 @@ class ReviewSettingsView(Settings):
 
 
 class RaisePreview(BaseModel):
-    """What turning the two-person check on (``secondCheckPercent`` 100) would reach now (``second_check_raise``)."""
+    """What turning the two-person check on (``secondCheckPercent`` 100) or off (0) would reach now
+    (``second_check_raise``)."""
     secondCheckPercent: int
     current: int
-    waiting: int      # people's passes that start waiting for a second person (one person's pass again if turned off)
-    passFolder: int   # their files in a pass folder (a watch's copy, a per-verdict copy), moved to its review folder
+    waiting: int      # people's passes that start waiting for a second person
+    fallen: int       # the model's passes that lose their ground: catches of one person are no evidence while they wait
+    ended: int        # turned on: the passes that become a re-check, ``waiting`` and ``fallen`` together
+    standing: int     # turned off: the records that are a pass again
+    # Their files (a watch's copy, a per-verdict copy) that move out of the pass folder, or into it if off. None: an output
+    # folder does not answer, and the number is not known.
+    passFolder: int | None
     copies: int       # always 0: no pass is carried (kept for clients that read it)
     lineAnswers: int  # always 0: no pass is carried (kept for clients that read it)
+    notices: int      # notices the receiver gets: a correction of each pass it was told of, a pass when turned off
 
 
 class Action(BaseModel):
@@ -184,7 +195,8 @@ def identity(request):
 
 
 # The queue needs neither the model policy nor the potentially large region arrays.
-_QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction", "modelVerdict", "humanVerdict")
+_QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction", "modelVerdict", "humanVerdict",
+                 "source", "decisionSourceRun", "carriedDecision")
 
 
 # Which line records a person can decide is one rule (line_inference.confirmation_basis). With it: who
@@ -257,15 +269,27 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                     THEN coalesce(CASE WHEN json_extract(body,'$.overrideHistory[#-1].event') IN ('undo','disagreement') THEN (
                         -- After an undo or a disagreement, the decision it let stand (decision_records.checked_entry).
                         SELECT value FROM json_each(body,'$.overrideHistory')
-                        WHERE json_extract(value,'$.stands') ORDER BY key DESC LIMIT 1) END,
+                        WHERE CASE WHEN type='object' THEN json_extract(value,'$.stands') END ORDER BY key DESC LIMIT 1) END,
                         json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
                json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
                {_LINE_COLUMNS},
-               json_extract(body,{paths}) AS summary
+               json_extract(body,{paths}) AS summary,
+               -- A pass that is looked at with its whole record: one with an entry nobody can read
+               -- (decision_records.unmatched), whether the two-person check is on or off; with the check on, a person's
+               -- pass whose history holds a manager's settlement (checked by who stands behind it, J5) or ends in no
+               -- entry of a decision.
+               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.verdict')='합격' AND (
+                    {decision_records.ILLEGIBLE}
+                    OR ? AND json_extract(body,'$.humanVerdict')='OK' AND (
+                        json_type(body,'$.overrideHistory[#-1]') IS NOT 'object'
+                        OR EXISTS (SELECT 1 FROM json_each(body,'$.overrideHistory')
+                                   WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
+                    THEN body END AS whole
         FROM mes.decisions
         WHERE (source='api' AND basis IS NOT NULL AND json_extract(body,'$.verdict')='재검')
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
-               OR (? AND json_extract(latest,'$.event')='decision')))""", (second_checks,))
+               OR (? AND json_extract(latest,'$.event')='decision')
+               OR whole IS NOT NULL))""", (second_checks, second_checks))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -305,9 +329,6 @@ def training_label_checks(state, request):
 def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False):
     actor = identity(request)
     role = access.role(state, getattr(request.state,"team_actor",None))
-    # In this account's queue a photo whose pass waits for its second person is an ordinary re-check. They answer it
-    # like any other; no separate item tells that somebody was there first.
-    plain = access.plain_reader(state, getattr(request.state, "team_actor", None))
     percent = review_claims.percent(state)
     def row(kind, identifier, **fields):
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
@@ -386,17 +407,18 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         score = inspection.defect_score(json.loads(saved[0]), spec) if saved and saved[0] else None
                         db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
             records = db.execute("""SELECT d.id, summary, latest,
-                       CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score
+                       CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
+                       d.whole
                 FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id WHERE d.source!='api'
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
-            for did, summary, latest, score in records:
+            for did, summary, latest, score, whole in records:
                 d = dict(zip(_QUEUE_FIELDS, json.loads(summary)))
                 d["overrideHistory"] = [json.loads(latest)] if latest else []
                 run, pid = _run_photo(did)
                 if run in unavailable:
                     continue
                 root = inspection.home(project) / run
-                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"]):
+                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"] or whole):
                     continue
                 if run not in run_names:
                     path = root / "run.sqlite"
@@ -415,6 +437,21 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if run in sorting_runs and not d.get("sorting"):
                     decision_records.sorting_result(d)
+                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid))
+                if decision_records.unmatched(record, state):
+                    # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
+                    # decide the photo (its first person too), and the reason says why.
+                    code = decision_records.record_recovery.UNMATCHED
+                    yield row("inspection", did, **fields, reason=code, reasonText=reason_message(code))
+                    continue
+                if d["verdict"] != "재검" and whole:
+                    # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
+                    # not of one whose good already stands on it.
+                    if (decision_records.settled_check(record, state) in review_claims.UNCONFIRMED
+                            and actor not in decision_records.settled_goods(record, state)):
+                        yield row("inspection", did, **fields)
+                    if decision_records.settled_check(record, state) is not None:
+                        continue
                 if d["verdict"] == "재검":
                     yield row("blocked" if "changed_evidence" in d["reasons"] else "inspection", did, **fields)
                 else:
@@ -432,12 +469,6 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         continue
                     if d.get("sorting"):
                         fields["sorting"] = True
-                    elif plain:
-                        # A reject counts at once and asks nothing of them. Their own pass waits for somebody else.
-                        if value == "OK":
-                            for _ in second("inspection", did, event.get("actor"), value, revision):
-                                yield row("inspection", did, **fields)
-                        continue
                     yield from second("inspection", did, event.get("actor"), value, revision, at=event.get("at"), **fields)
     def pending():
         yield from inspections()
@@ -489,7 +520,8 @@ def _overview(rows, user, focus=None):
     for row in rows:
         # Keep photo and inspection second checks in their own sections, and trials separate.
         kind = row["kind"]
-        key = kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False
+        key = (kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False,
+               bool(row.get("confirmsReject")))
         counts[count_key(row)] += 1
         if key not in groups:
             groups[key] = dict(row, group=dict(total=0, mine=0, rejected=0))
@@ -586,8 +618,13 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
 
         blind = blind_second_check(state)
         reader = access.blind_reader(project, state, getattr(request.state, "team_actor", None))
+        ordinary = blind_role(state, role)   # a person's own work: which photos somebody passed before them is not told
 
         def public_item(item):
+            if ordinary and waits_unseen(item):
+                return as_recheck(item)
+            if (today or ordinary) and confirms_reject(item):
+                item["confirmsReject"] = True   # that it is a reject everybody sees
             # Only the submitted agreement reveals the first label. Inspection
             # checks do need the verdict, and the internal review record retains it.
             if (item["kind"] == "second" and item.get("source") == "photo"
@@ -598,7 +635,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                 item.pop("decision", None)
                 item["blind"] = True
                 if reader:
-                    # A manager who holds a second check: neither the name nor the time.
+                    # Whoever may decide second, a manager while they hold a check: neither the name nor the time.
                     item.pop("firstReviewer", None)
                     item.pop("at", None)
             return item
@@ -608,7 +645,8 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                 project, state, request, photos=rows, catalog=db, only_line=kind == "line",
                 only_inspection=source == "inspection")) as queue:
             user = identity(request)
-            available = (public_item(r) for r in queue if (not kind or r["kind"] == kind)
+            # The filters see an item as it is shown: a waiting pass is no second check for who decides photos.
+            available = (r for r in map(public_item, queue) if (not kind or r["kind"] == kind)
                          and (source is None or r.get("source") == source)
                          and (r["claimedBy"] is not None if claimedOnly
                               else includeClaimed or r["claimedBy"] in (None, user)))
@@ -634,7 +672,7 @@ def get_review_settings(project_id: str, request: Request) -> ReviewSettingsView
 @router.get("/settings/raise", openapi_extra=policy("read"))
 def review_settings_raise(project_id: str, request: Request,
                           percent: int = Query(ge=0, le=100)) -> RaisePreview:
-    """Before the check is turned on: how many earlier passes it would reach (the dialog says so)."""
+    """Before the check is turned on or off: how many earlier passes and notices it would reach (the dialog says so)."""
     project = routes._project(request)
     state = store.read_state(project)
     if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
@@ -661,15 +699,20 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
             access.audit(state, request, "part_check_allowed", previous=shown.part_check_allowed(state),
                          current=body.partCheckAllowed)
         state.update(body.model_dump(exclude_none=True))
-        if body.secondCheckPercent > before:
+        if review_claims.percent(state) != before:
             # The follow-up is stored with the change that causes it (R6-9): what cannot be reached now is retried.
             state[second_check_raise.FOLLOW] = dict(at=datetime.now(timezone.utc).isoformat(),
                                                     actor=(getattr(request.state, "team_actor", None) or {}).get("username"))
         blind, part_check = blind_second_check(state), shown.part_check_allowed(state)
-    if body.secondCheckPercent > before:
-        # Turned on: a pass one person gave is no pass from now on; its copies in a pass folder follow at once
-        # (``second_check_raise``).
-        second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        changed = review_claims.percent(state) != before
+    if changed:
+        # Turned on: a pass one person gave is no pass from now on. Turned off: it stands. Its copies follow at once,
+        # out of the pass folder or into it (``second_check_raise``).
+        try:
+            second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        except Exception:
+            # The setting is stored, and with it what follows from it: the minute loop carries that out.
+            logging.getLogger(__name__).exception("The copies follow the change of the second check later")
     return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind, partCheckAllowed=part_check)
 
 
@@ -709,18 +752,82 @@ def flag_expert(project_id:str, request:Request, body:Flag) -> dict:
 
 @router.get("/disagreements",openapi_extra=policy("read"))
 def disagreements(project_id:str, request:Request, limit: Limit = 100, offset: Offset = 0) -> dict:
-    with photo_pages.connection(routes._project(request)) as db:
-        rows = db.execute("""select r.value from meta, json_each(meta.body,'$.reviewResults') r
-                           where json_extract(r.value,'$.action')='disagree' limit ? offset ?""", (limit, offset))
-        return {"items": [json.loads(body) for (body,) in rows]}
+    """Every photo on which people's opinions differ: what a second person said in a second check, and every other
+    difference that a manager has to settle, whichever screen it was recorded on (``open_differences``). In the order in
+    which somebody differed; a photo stands in it once, and leaves with the settlement or with its inspection."""
+    project = routes._project(request)
+    state = store.metadata(project)[0]
+    deleted, items, said = inspection.deleted_run_ids(state), [], {}
+    for body in state.get("reviewResults", {}).values():
+        if not isinstance(body, dict) or body.get("action") != "disagree":
+            continue
+        if body.get("source") != "inspection":
+            items.append(body)
+        elif body.get("run") not in deleted and not body.get("sorting"):
+            key = body.get("run"), str(body.get("photoId"))
+            if key not in said or str(body.get("at")) > str(said[key].get("at")):
+                said[key] = body
+    found, answered = open_differences(project, state, deleted, said)
+    items += [body for key, body in said.items() if key not in answered] + found
+    items.sort(key=lambda one: str(one.get("at") or ""))
+    return {"items": items[offset:offset + limit]}
 
 
-def second_opinion(project, state, user, row, body, blind):
+def open_differences(project, state, deleted, listed):
+    """The records of the decision ledger on which people disagree and that no settlement has answered since
+    (``opinions.Reading.to_settle``), without the inspected photos in ``listed``; and those of ``listed`` on which nothing
+    is open any more. ``who`` said the later opinion, or disputed the earlier one; ``firstReviewer`` said the one it
+    differs from."""
+    ledger = store.v2_dir(project) / decision_records.FILE
+    found, answered = [], set()
+    if not ledger.is_file():
+        return found, answered
+    with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+        if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
+            return found, answered
+        # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
+        rows = db.execute("""select id,body from (select id,at,case when json_valid(body) then body end as body from decisions)
+                             where json_array_length(body,'$.overrideHistory')>1
+                                or (json_array_length(body,'$.overrideHistory')=1
+                                    and (json_array_length(body,'$.regionHistory')>0 or json_array_length(body,'$.regionDecisions')>0
+                                         or json_type(body,'$.initialCarriedDecision')='object'
+                                         or json_type(body,'$.carriedDecision')='object'))
+                             order by at,id""")
+        for identifier, body in rows:
+            record = json.loads(body)
+            run, _, pid = identifier.rpartition("-")
+            photo = record.get("source") != "api"
+            if record.get("sorting") or photo and run in deleted:
+                continue
+            try:
+                said = opinions.reading(dict(record, decisionId=identifier), state)
+            except decision_records.ODD:   # one record: what was said of it in a second check stays in the list
+                decision_records.uninterpreted(record)
+                continue
+            if photo and (run, pid) in listed:
+                if not said.to_settle:
+                    answered.add((run, pid))
+                continue
+            if not said.to_settle:
+                continue
+            stated = [o for o in said.opinions if o.opinion]
+            later = said.disputes[-1] if said.disputes else stated[-1]
+            first = next((o for o in stated if o.person != later.person
+                          and (said.disputes or o.opinion != later.opinion)), None)
+            found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
+                              photoName=record.get("name"), firstReviewer=first and first.person, who=later.person,
+                              note="", at=later.at, **(dict(run=run, photoId=pid) if photo else {})))
+    return found, answered
+
+
+def second_opinion(project, state, user, row, body, blind, stated=False):
     """The second person's action as it is recorded: ``agree`` or ``disagree`` with the first decision.
 
     In a blind check of an inspected photo the person sends their own ``verdict`` (``decide``) and the server
     compares it with the first decision; ``agree`` and ``disagree`` would tell that they saw it. A pass needs the
-    server's record that this person was sent the photo, whichever way it is sent; a reject is the safe side."""
+    server's record that this person was sent the photo, whichever way it is sent; a reject is the safe side.
+    ``stated``: the person states that the part itself was checked. That only ever disputes a reject; it confirms no pass
+    (``second_in_review``). Returns the action, and whether it rests on that statement."""
     first = row.get("decision")
     inspection_check = row.get("source") == "inspection"
     passing = lambda verdict: verdict is not None and (verdict != "NG" or bool(row.get("sorting")))  # noqa: E731
@@ -736,16 +843,114 @@ def second_opinion(project, state, user, row, body, blind):
             raise ApiV2Error(409, "blind_second_check", "첫 확인자의 이름과 의견을 표시하지 않는 설정입니다. 화면을 다시 열어 판정을 고르십시오.")
         # Agreeing with a pass lets it stand; a disagreement always leaves the photo for review.
         chose_pass = body.action == "agree" and passing(first)
-    if inspection_check and chose_pass:
-        shown.require(project, state, user, shown.inspected(row["run"], int(row["photoId"])))
-    return body
+    basis = inspection_check and chose_pass and shown.require(
+        project, state, user, shown.inspected(row["run"], int(row["photoId"])), stated=stated)
+    return body, basis == "part"
+
+
+def blind_role(state, role):
+    """Whether somebody with this role decides second without being told that a first opinion waits: everybody who decides
+    photos and does not manage them, while the first opinion is hidden (``access.enforce``: ``blind_reader``)."""
+    return blind_second_check(state) and role not in ("admin", "manager")
+
+
+def confirms_reject(item):
+    """A second check of an inspected photo that is a reject for everybody already, not a re-check."""
+    return (item["kind"] == "second" and item.get("source") == "inspection" and not item.get("sorting")
+            and item.get("decision") == "NG")
+
+
+def waits_unseen(item):
+    """A second check of a pass: the photo is a re-check for everybody until its second person agrees."""
+    return (item["kind"] == "second" and item.get("source") == "inspection" and not item.get("sorting")
+            and not confirms_reject(item))
+
+
+def as_recheck(item):
+    """A photo that waits for its second person, in the lists of a person who may be that one: a re-check like any other.
+    Its decision is recorded as the second opinion (``second_in_review``)."""
+    kept = {key: value for key, value in item.items() if key not in ("firstReviewer", "decision", "source", "at")}
+    return {**kept, "kind": "inspection", "id": f"inspection/{item['run']}-{item['photoId']}"}
+
+
+def second_item(project, state, request, item):
+    """The second check behind such a re-check (``as_recheck``), so that it is taken once, whichever list it is taken
+    from. ``item`` itself when nothing of the photo waits for this person."""
+    run, _, pid = item.removeprefix("inspection/").rpartition("-")
+    if (not item.startswith("inspection/") or not run or not pid.isdecimal() or not review_claims.checking(state)
+            or not blind_role(state, access.role(state, getattr(request.state, "team_actor", None)))):
+        return item
+    return next((row["id"] for row in entries(project, state, request, only_inspection=True)
+                 if waits_unseen(row) and (row["run"], str(row["photoId"])) == (run, pid)), item)
 
 
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
+    return _act(project_id, request, body)
+
+
+def waiting_for(db, state, jid, pid, user):
+    """Does this photo of a run wait for a second person who may be ``user``?"""
+    return "pending" in (outcome for _, outcome in review_claims.inspection_check_outcomes(
+        db, state, jid, [pid], exclude_actor=user))
+
+
+def second_in_review(request, project_id, jid, pid, body):
+    """The second person's decision, given in the ordinary one-by-one review of an inspection instead of from the list
+    of second checks: a photo that waits for them is an ordinary re-check there. Recorded as their opinion exactly as
+    from the list (the same word agrees, another one is a difference of opinion). True when it was; False: the photo
+    waits for nobody's second word, and the decision is one like any other.
+    ``body``: ``inspection.Review``, with the revision and the policy the person saw."""
+    project = routes._project(request)
+    root = inspection.context(request, jid)
+
+    def waits(state):
+        if not review_claims.checking(state):
+            return False
+        with inspection.connection(root) as db:
+            return bool(waiting_for(db, state, jid, pid, identity(request)))
+
+    # Asked without the lock first: decisions that need nothing of this share one commit (``_commit_review``).
+    if not waits(store.metadata(project)[0]):
+        return False
+    with store.project_lock(project):
+        state = store.metadata(project)[0]
+        if not waits(state):
+            return False
+        row = next((r for r in entries(project, state, request, only_inspection=True) if r["kind"] == "second"
+                    and r["source"] == "inspection" and (r["run"], r["photoId"]) == (jid, str(pid))), None)
+        if row is None or row.get("sorting"):
+            return False
+        # Whoever is not told of the first opinion may state that the part itself was checked, as on any photo. That
+        # confirms nobody's pass: beside one it is a decision of their own, which waits as the first one does.
+        note = body.note if body.partChecked and getattr(request.state, "plain_reader", None) else ""
+        if note and row["decision"] == body.decision == "OK" and shown.part_check_allowed(state):
+            return False
+        with inspection.connection(root) as db:
+            decision_records.attach(db, store.v2_dir(project))
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            if body.policyRevision != inspection.policy_revision(jid, spec, db):
+                raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
+            if body.revision != inspection.decision_revision(db, dict(id=pid)):
+                raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
+            if check := decision_records.check_before_save.get():
+                # An agreement writes no record of the photo: what a caller binds its decision to is asked here.
+                check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))
+        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs,
+                                          note=note), take=True, stated=bool(note) and body.decision == "OK")
+        request.state.inspection_check_state = store.metadata(project)[0]
+    return True
+
+
+def _act(project_id, request, body, *, take=False, stated=False):
+    """``take``: the person did not take the item before; it is theirs for this one step unless somebody else has it.
+    ``stated``: ``second_opinion``."""
     project=routes._project(request)
     user=identity(request)
+    asked = body.item
     with store.project_lock(project), moves.journaled(project), field_reviews.transaction(project, body) as state:
+        if body.action in ("claim", "release"):
+            body = body.model_copy(update={"item": second_item(project, state, request, body.item)})
         claims=state.setdefault("reviewClaims",{})
         at = review_claims.utc_now()
         claim = review_claims.active_claim(state, body.item, at)
@@ -763,6 +968,9 @@ def review_action(project_id:str,request:Request,body:Action) -> dict:
                          previousClaimedAt=claim["at"], note=body.note)
         if not (takeover or release) and owner and owner!=user:
             raise ApiV2Error(409,"claimed","다른 사람이 검토 중입니다.")
+        if take and not owner:
+            claim, owner = {"owner": user, "at": at.isoformat()}, user
+            claims[body.item] = claim
         if release and owner:
             del claims[body.item]
         else:
@@ -771,7 +979,12 @@ def review_action(project_id:str,request:Request,body:Action) -> dict:
             if not row:
                 raise ApiV2Error(404,"not_found","검토 항목을 찾을 수 없습니다.")
             if owner == user and row["kind"] == "second" and body.action in ("agree", "disagree", "decide"):
-                body = second_opinion(project, state, user, row, body, blind_second_check(state))
+                body, part = second_opinion(project, state, user, row, body, blind_second_check(state), stated)
+                # Whether the first opinion was displayed to this person before theirs is stored with it. Everyone in a
+                # sorting inspection could read it, and a manager or an administrator before they took the check.
+                unaware = row.get("source") == "inspection" and not row.get("sorting") and access.unaware(
+                    state, getattr(request.state, "team_actor", None),
+                    *inspection.said_before(request, row["run"], int(row["photoId"]), int(body.item.rsplit("/", 1)[1])))
             if takeover:
                 if owner in (None, user):
                     raise ApiV2Error(409, "invalid_review", "다른 사람이 맡은 항목을 선택하십시오.")
@@ -797,12 +1010,24 @@ def review_action(project_id:str,request:Request,body:Action) -> dict:
                     decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}")
                 state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
                 if row["kind"] == "second" and row.get("source") == "inspection":
-                    # Whoever answers here (a manager, an administrator, everyone in a sorting inspection or with
-                    # the hiding switched off) could read the first opinion before.
-                    state["reviewResults"][body.item]["firstOpinionHidden"] = False
+                    state["reviewResults"][body.item]["firstOpinionHidden"] = unaware
+                    if part:
+                        state["reviewResults"][body.item]["partChecked"] = True
+                if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
+                        and body.verdict is None):
+                    # J2: an agreement given after seeing the first decision is that decision in the second person's
+                    # own words: the value agreed with is stored with it, so that it can be compared.
+                    state["reviewResults"][body.item]["verdict"] = row.get("decision")
                 if row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree":
                     # Its place among the photo's actions: a clock does not say what came first (``opinions``).
                     state["reviewResults"][body.item].update(inspection.answer_place(request, row["run"], int(row["photoId"])))
+                    # The pass stands from the commit below on, and its copies belong in the pass folder. They are queued
+                    # first and compared again under the project lock when they are moved, so a stop in between, or an
+                    # answer that is not saved after all, ends in the right folder.
+                    root = inspection.context(request, row["run"])
+                    with inspection.connection(root) as db:
+                        decision_records.begin_run_write(db, root)
+                        live_copies.take_back(project, db, root, int(row["photoId"]), "second_check_agreed", user, state=state)
                 if row["kind"] == "second" and row.get("source") == "photo":
                     if body.action == "disagree":
                         label_quality.reject(project, state, row, body, user)
@@ -819,4 +1044,5 @@ def review_action(project_id:str,request:Request,body:Action) -> dict:
                 del claims[body.item]
             else:
                 raise ApiV2Error(409,"invalid_review","항목을 맡고 해당 검토 작업을 선택하십시오.")
-    return {"item": body.item, **review_claims.claim_fields(claims.get(body.item, {}))}
+    live_copies.settle(project, join=True)   # after the commit; what a disagreement queued is under way already
+    return {"item": asked, **review_claims.claim_fields(claims.get(body.item, {}))}

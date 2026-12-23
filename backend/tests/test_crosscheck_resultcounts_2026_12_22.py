@@ -109,8 +109,11 @@ def test_blind_repeat(team, monkeypatch, first):
     api.headers.update(login(api, "member"))
     original = api.get(run).raise_for_status().json()
     # Ruling of 2026-12-23: the current verdict and every count are the same for every reader. A reject is a reject.
-    assert original["counts"] == {"REVIEW" if first == "OK" else "NG": 1}
-    assert "secondChecks" not in original   # for an inspector the photo is an ordinary re-check: no sign, no count
+    # How many wait for a second person is told to those who direct the work, not to the one who judges (ruling of
+    # the same day: the count would tell that somebody has decided already).
+    assert original["counts"] == {"REVIEW" if first == "OK" else "NG": 1} and "secondChecks" not in original
+    api.headers.update(login(api, "admin"))
+    assert api.get(run).raise_for_status().json()["secondChecks"]["pending"] == 1
     # Nothing is repeated of a decision that waits for its second person: that photo is asked anew, for every reader.
     for who in ("member", "admin"):
         api.headers.update(login(api, who))
@@ -211,7 +214,12 @@ def test_disagreement_and_settlement(one, monkeypatch):
     # A pass over another person's standing reject is one more disagreement; a manager settles it.
     row, = api.get(run + "/photos").json()["items"]
     assert (trends(api, base)["passed"], trends(api, base)["pending"]) == (0, 1)
-    settle(api, run, summary, "OK", row["decisionRevision"]).raise_for_status()
+    # J5 (fx-verdict-6, 9b39f43d5): with the check on, a settlement is the settling person's one good beside first's.
+    # This server has no sign-in, so its own token would settle, which names nobody and is no good; the manager who
+    # settles is therefore named, as on a team server.
+    with monkeypatch.context() as person:
+        person.setattr(inspection, "actor", lambda request: "manager")
+        settle(api, run, summary, "OK", row["decisionRevision"]).raise_for_status()
     counts = trends(api, base)
     assert (counts["passed"], counts["pending"]) == (1, 0)
 
