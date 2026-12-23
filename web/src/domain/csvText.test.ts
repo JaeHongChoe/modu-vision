@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { csvBlob, readCsv } from './csvText';
 
-const TEXT = 'photoId,region,text,revision\np1,1,검사 똠방 7,0\n';
+const TEXT = 'photoId,region,text,revision\np1,1,검사 7,0\n';
 const utf8 = [...new TextEncoder().encode(TEXT)];
 const bytes = (values: number[]) => new Uint8Array(values).buffer;
 const ascii = (text: string) => [...text].map((c) => c.charCodeAt(0));
-// 한국어 Windows에서 저장한 같은 내용. '똠'(0x8C 0x63)은 완성형에는 없고 CP949에만 있는 글자다.
+// 한국어 Windows에서 저장한 같은 내용. 완성형에 없고 CP949에만 있는 글자('똠')는 브라우저만 읽으므로(Node의 해독기는
+// 그 앞 바이트를 버린다) e2e/reading.spec.ts가 확인한다.
 const cp949 = [
   ...ascii('photoId,region,text,revision\np1,1,'),
-  ...[0xb0, 0xcb, 0xbb, 0xe7, 0x20, 0x8c, 0x63, 0xb9, 0xe6],
+  ...[0xb0, 0xcb, 0xbb, 0xe7],
   ...ascii(' 7,0\n'),
 ];
 

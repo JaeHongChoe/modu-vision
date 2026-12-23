@@ -150,7 +150,8 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   const [head, ...lines] = template.toString('utf8').slice(1).trim().split('\n');
   const photoId = lines[lines.length - 1]!.split(',')[0]!;
   const rows = lines.filter((line) => line.startsWith(photoId + ','));
-  const korean = Buffer.from([0xb0, 0xcb, 0xbb, 0xe7]); // CP949의 '검사'
+  // CP949의 '검사 똠'. '똠'은 완성형에 없고 CP949에만 있다
+  const korean = Buffer.from([0xb0, 0xcb, 0xbb, 0xe7, 0x20, 0x8c, 0x63]);
   await pickCsv(
     Buffer.concat([
       Buffer.from(head + '\n'),
@@ -163,7 +164,7 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   await expect(page.getByText(transcriptFile.readAsCp949)).toBeVisible();
   await expect(page.getByText('사진 1장의 전사를 임시 저장했습니다.')).toBeVisible();
   await page.locator('#tr-photo').selectOption(photoId);
-  await expect(page.getByLabel('영역 1 전사')).toHaveValue('검사');
+  await expect(page.getByLabel('영역 1 전사')).toHaveValue('검사 똠');
   await pickCsv(Buffer.from([0xff, 0xfe, 0x70, 0x00]));
   await expect(page.getByText(transcriptFile.unreadable)).toBeVisible();
   await expect(page.getByText(transcriptFile.readAsCp949)).toHaveCount(0);
