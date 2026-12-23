@@ -94,7 +94,8 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
   const person = usePersonName();
   const noteId = useId();
   const [note, setNote] = useState('');
-  const passed = (useLocation().state as Passed | null) ?? {};
+  const location = useLocation();
+  const passed = (location.state as Passed | null) ?? {};
   const checked = passed.checked ?? 0;
   const finished = passed.finished === true;
   /** 합격 답을 한 번 더 기다린다 */
@@ -111,6 +112,14 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
     return { items: list.filter((one) => one.confirmsReject) };
   };
   const sending = useRef(false);
+  /** 이 칸이 아직 화면에 있다 */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   // 한 장씩 확인 화면의 확정 보호를 함께 쓴다: 사진이 다 그려져 0.4초 보인 뒤, 키를 뗀 뒤의 누름만 받는다.
   const guard = useConfirmGuard();
   const photo = guard?.photo ?? null;
@@ -133,8 +142,9 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', projectId] }),
   });
   // 현재 사진의 저장과 다음 사진 맡기를 분리합니다. 저장한 뒤 연결이 끊겨도 다시 쓰지 않습니다.
+  // 기록한 답은 인자로 받는다: 서버가 바로 답하면 화면을 다시 그리기 전에 이어지므로 save의 값은 아직 비어 있다.
   const advance = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (choice: Choice) => {
       // 처음 읽은 목록을 다 써도 그사이 새 확정이나 재확정이 들어올 수 있습니다.
       let list = await loadChecks();
       let next = nextCheck(list.items, item.id);
@@ -155,21 +165,21 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       }
       await cache.cancelQueries({ queryKey: key, exact: true });
       cache.setQueryData(key, list);
-      return next;
+      return { next, choice };
     },
-    onSuccess: (next) => {
+    onSuccess: ({ next, choice }) => {
       const to = next ? target(projectId, next) : null;
-      const done = { checked: checked + 1, last: { item, choice: save.variables!.choice } };
+      const done = { checked: checked + 1, last: { item, choice } };
       if (next && to) {
         setNote('');
         navigate(to.path, { replace: true, state: { ...to.state, ...done } });
       } else {
         // 마지막 사진에 머문다: 기록한 답이 보이고, 잘못 눌렀으면 되돌릴 수 있다.
         void cache.invalidateQueries({ queryKey: ['review-queue'] });
-        const here = target(projectId, item)!;
-        navigate(here.path, {
+        const stay = target(projectId, item)!;
+        navigate(stay.path, {
           replace: true,
-          state: { ...here.state, ...done, finished: true, ownAnswer: true },
+          state: { ...stay.state, ...done, finished: true, ownAnswer: true },
         });
       }
     },
@@ -185,6 +195,10 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
           : { item: item.id, action: choice, note, visibleMs },
       ),
     onSuccess: () => {
+      // 이 사진의 기록은 이제 본인의 답으로 바뀐다. 다음 사진이 열릴 때까지 다른 사람이 바꾼 것으로 보지 않는다.
+      // 그사이 다른 화면으로 옮긴 사람을 다시 데려오지 않는다.
+      if (here.current)
+        navigate(location, { replace: true, state: { ...passed, ownAnswer: true } });
       if (item.run) settleDecision(cache, projectId, item.run, undefined);
     },
     onError: (error) => {
@@ -276,7 +290,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       save.mutate(
         { choice, visibleMs: shownFor(token.visibleMs) },
         {
-          onSuccess: () => advance.mutate(),
+          onSuccess: () => advance.mutate(choice),
           onError: () => {
             sending.current = false;
           },
@@ -364,7 +378,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
           <>
             {line}
             <p role="alert">{M.nextFailed}</p>
-            <Button variant="primary" onClick={() => advance.mutate()}>
+            <Button variant="primary" onClick={() => advance.mutate(save.variables.choice)}>
               {M.retryNext}
             </Button>
           </>
