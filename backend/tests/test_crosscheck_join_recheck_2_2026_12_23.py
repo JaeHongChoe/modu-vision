@@ -1,6 +1,8 @@
 """Joined verdict repairs. Only a final comparison may be marked as an expected failure."""
+import os
 import sqlite3
 from contextlib import closing, contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -275,18 +277,20 @@ def nobody_reads(path):
 
 
 def write_over(path, content):
-    """The content of a file in place: its number stays."""
+    """The content of a file in place: its number stays, and it is never empty on the way (``path.write_bytes`` empties it)."""
     with nobody_reads(path), path.open("r+b") as file:
-        file.write(content)
-        file.truncate()
+        assert os.pwrite(file.fileno(), content, 0) == len(content)
+        os.ftruncate(file.fileno(), len(content))
 
 
 def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened):
     """J2-5 (J3-16). ``opened``: a thread of the server opens the file while the copy that writes over it has emptied it and
-    not written it yet. The service does that by itself (the delivery loop opens every ledger about four times a second), so
-    with ``path.write_bytes`` it was up to the machine which of the two cases was met."""
+    not written it yet. The loops of the notices do that by themselves (several openings a second, without the project
+    lock), so with ``path.write_bytes`` it was up to the machine which of the two cases was met."""
     from backend.api.v2 import carried
 
+    told, real = [], carried.ledger_exchanged
+    monkeypatch.setattr(carried, "ledger_exchanged", lambda directory: (told.append(Path(directory)), real(directory)))
     monkeypatch.setattr(decision_records, "deliver", lambda directory: False)
     path = store.v2_dir(floor.project) / decision_records.FILE
     first, summary = floor.inspected("first.png")
@@ -305,16 +309,19 @@ def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened):
             with book(floor.project):
                 pass
         write_over(path, saved)
-        assert carried.ready(floor.project) is not opened
     with book(floor.project) as db:
         assert decision_records._shape(db, path)[:3] == before[:3]
+    noticed = [path.parent] if opened else []
+    assert list(dict.fromkeys(told)) == noticed, told
     until(lambda: floor.api.get(floor.base + "/decisions").status_code == 200, 30)
     part = floor.copied("sorted")
     floor.say(part, "OK")
     live_copies.settle(floor.project, wait=None, join=True)
     seen = floor.said(part), floor.files(part.run)
     assert photo(floor.api, first)["decision"] == "NG"
+    assert list(dict.fromkeys(told)) == noticed, told   # no other failure than the last line is the expected one
     check(seen[0] != "합격" and seen[1] != [(1, "합격")], seen)
+    return seen, ledger(floor.api, floor.base)[key(first)]["verdict"]
 
 
 @finding("알려진 한계(limits.md의 원장 파일 교체): J2-5 같은 파일에 이전 원장을 복원하면 다른 검사에서 같은 사진이 합격입니다")
@@ -325,7 +332,8 @@ def test_older_ledger_rewritten_in_place(floor, monkeypatch):
 
 def test_older_ledger_rewritten_in_place_while_the_server_opens_it(floor, monkeypatch):
     """Whoever opens the emptied file sees another ledger: the records are compared with the inspections again."""
-    an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True)
+    seen, first = an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True)
+    assert seen == ("재검", [(1, "재검")]) and first == "불합격", (seen, first)
 
 
 def test_correction_for_a_lost_record_before_restart(reviewers, monkeypatch):

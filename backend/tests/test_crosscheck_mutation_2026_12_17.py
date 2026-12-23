@@ -598,8 +598,8 @@ def test_a_photo_the_model_was_trained_or_evaluated_on_is_not_a_calibration_conf
             ledger.save(db, dict(decisionId=name, modelId="model", time="2026-01-01T00:01:00Z", photoHash=name,
                                  name=f"{name}.png", humanVerdict="NG", modelVerdict="REVIEW", prediction="good",
                                  score=.9, overrideHistory=[dict(at="2026-01-01T00:02:00Z", decision="NG", revision=1)]))
-        db.execute("""update mes.decisions set body=json_set(body, '$.fieldAssignment', json_object('excluded', json('true')))
-                      where id='training'""")
+        db.execute("""update mes.decisions set body=json_set(body, '$.fieldAssignment', json_object(
+                      'key', '["model"]', 'config', json_object('model', 'model'), 'excluded', json('true'))) where id='training'""")
         rows, _ = calibration.confirmed_rows(db, "model", {"good"}, {})
     assert len(rows) == 1 and rows[0]["truth"] == "NG"
 
