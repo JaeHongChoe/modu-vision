@@ -150,8 +150,10 @@ def main():
         # Do not start the app lifespan or any background input and delivery jobs.
         try:
             # A backup of an earlier release is first brought up to date with the rules of this one. That is done before
-            # the records are read: it writes them, and an open reading would hold it up.
-            ask(client, "GET", args.project, "")
+            # the records are read: it writes them, and an open reading would hold it up. The list of photos needs no model.
+            response, _ = ask(client, "GET", args.project, "/photos?limit=1")
+            if not response.is_success:
+                raise CheckNotDone(f"프로젝트를 열지 못했습니다({response.status_code}).")
             emit({"summary": replay(project, args.model, predict, emit)})
         except CheckNotDone as exc:
             parser.exit(1, f"사진을 다시 판독하지 못했습니다. {exc} 비교를 마치지 못했습니다.\n")

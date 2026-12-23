@@ -92,7 +92,7 @@ SETTINGS = {
     "directionEnabled": "방향 표시", "enhancementRecipe": "화질 개선 설정", "customSplit": "학습·평가 분할 설정",
     "labelAgreementThreshold": "이름표 일치 기준", "defectBook": "불량 종류 설명", "keepRecentModels": "최근 모델 보관 수",
     "projectRoles": "프로젝트 역할", "accessMode": "프로젝트 공개 범위", "teamDefaultRole": "팀 기본 역할",
-    "projectOwner": "프로젝트 소유자",
+    "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }
 RECORDS = {
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",
@@ -236,7 +236,10 @@ def _table_rows(entry, now_path, kept_path, name_of, project=None):
         for label in dict.fromkeys(entry.secret.values()):
             columns = [column for column, words_ in entry.secret.items() if words_ == label]
             if any(after[column] != before.get(column) for column in columns):
-                yield _row(entry.code, title, "새 값", "이전 값", project=project, field=label, identifier=identifier)
+                # A copy made from a backup holds no secret at all: nothing comes back in its place.
+                told = (word if any(side.get(column) for column in columns) else NOTHING
+                        for side, word in ((after, "새 값"), (before, "이전 값")))
+                yield _row(entry.code, title, *told, project=project, field=label, identifier=identifier)
 
 
 def _settings(folder):

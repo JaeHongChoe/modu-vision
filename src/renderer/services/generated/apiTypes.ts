@@ -343,20 +343,39 @@ export type AutoSelectorOrigin = {
   created_at: string;
 };
 
+export type BackupControls = {
+  start: BackupStart;
+  keep: KeepSetting;
+  drill?: DrillStatus | null;
+  scheduleCommands?: Array<string>;
+};
+
 export type BackupFiles = {
   count: number;
   bytes: number;
   keptCount: number;
   keptBytes: number;
-  nextFits: boolean;
+  nextFits: boolean | null;
+  upgradesToRemove?: Array<string>;
 };
 
 export type BackupOverview = {
   teamInstall: boolean;
   lastSuccessAt?: string | null;
-  schedule: "active" | "inactive" | "unknown";
+  lastSuccessAhead?: boolean;
+  lastArchive?: string | null;
+  lastArchiveSha256?: string | null;
+  sameFileSystem?: boolean | null;
+  upgradeKeep?: number;
+  schedule: "active" | "inactive" | "missing" | "other" | "unknown";
   nextRunAt?: string | null;
+  lastTriggerAt?: string | null;
+  intervalSeconds?: number | null;
+  alertAfterSeconds?: number | null;
+  running?: boolean;
   scheduledFailureAt?: string | null;
+  scheduledFailureReason?: string | null;
+  scheduledCutAt?: string | null;
   issues?: Array<"backup_failed" | "backup_overdue">;
   history?: Array<BackupRecord>;
   historyIncomplete?: boolean;
@@ -377,8 +396,18 @@ export type BackupRecord = {
   photos?: number | null;
   models?: number | null;
   decisions?: number | null;
+  archiveSha256?: string | null;
+  skippedFiles?: number | null;
   error?: string | null;
   photoProjectId?: string | null;
+  requestedBy?: string | null;
+};
+
+export type BackupStart = {
+  blockedBy?: "no_team" | "schedule_unknown" | "no_schedule" | "other_installation" | "not_the_service" | "backup_running" | "maintenance_running" | "drill_running" | "disk_nearly_full" | null;
+  expectedBytes?: number | null;
+  expectedSeconds?: number | null;
+  runningWork: RunningWork;
 };
 
 export type BackupStatus = {
@@ -867,6 +896,50 @@ export type ConvertRequest = {
   photoId: string;
   label: string;
   boxes: Array<[number, number, number, number]>;
+};
+
+export type CopyReport = {
+  name: string;
+  output: string;
+  checkedAt?: number | null;
+  days?: number;
+  removed?: number;
+  removedTotal?: number;
+  removedAt?: number | null;
+  left?: {
+    [key: string]: number;
+  };
+  unrecorded?: number | null;
+  unrecordedAt?: number | null;
+  unrecordedFolders?: Array<string>;
+  error?: string | null;
+};
+
+export type CopyReports = {
+  items: Array<CopyReport>;
+};
+
+export type CopyRetention = {
+  days?: number | null;
+  source: "saved" | "environment";
+  environmentDays?: number | null;
+  savedAt?: string | null;
+  savedBy?: string | null;
+  error?: string | null;
+  appliesAfter?: string | null;
+  includedCopies?: number | null;
+  countedAt: string;
+  existingCopies?: number | null;
+  uncoveredCopies?: number | null;
+  countError?: string | null;
+};
+
+export type CopyRetentionChange = {
+  password: string;
+  days: number | null;
+  includeEarlier?: boolean | null;
+  earlierCopies?: number | null;
+  countedAt?: string | null;
 };
 
 export type CreateRun = {
@@ -1407,6 +1480,29 @@ export type DriftWatch = {
   canManage: boolean;
   reference: WatchReference | null;
   history: Array<WatchEvent>;
+};
+
+export type DrillStatus = {
+  state: "running" | "succeeded" | "unverified" | "failed" | "interrupted" | "cancelled";
+  startedAt: string;
+  finishedAt?: string | null;
+  durationSeconds?: number | null;
+  by?: string | null;
+  archive: string;
+  archiveBytes?: number | null;
+  latest?: boolean;
+  backupAt?: string | null;
+  projects?: number | null;
+  photos?: number | null;
+  models?: number | null;
+  decisions?: number | null;
+  modelFiles?: number | null;
+  photosVerified?: boolean | null;
+  decisionFilesVerified?: boolean | null;
+  storesVerified?: boolean | null;
+  recordCompared?: boolean | null;
+  error?: string | null;
+  leftover?: string | null;
 };
 
 export type DuplicateFrames = {
@@ -2295,6 +2391,21 @@ export type InspectionRegionState = {
   canEdit: boolean;
 };
 
+export type KeepChange = {
+  password: string;
+  count: number | null;
+};
+
+export type KeepSetting = {
+  count?: number | null;
+  source: "saved" | "environment";
+  environmentCount?: number | null;
+  savedAt?: string | null;
+  savedBy?: string | null;
+  error?: string | null;
+  changeable: boolean;
+};
+
 export type KeyIssued = {
   id: string;
   key: string;
@@ -3034,6 +3145,10 @@ export type PassCriterionChange = {
   expectedRegionRevision?: number;
 };
 
+export type PasswordOnly = {
+  password: string;
+};
+
 export type PendingUpload = {
   uploadId: string;
   recipe: string;
@@ -3717,6 +3832,9 @@ export type RestoreRecord = {
   archiveSha256?: string | null;
   snapshotAt?: string | null;
   decisionFilesVerified?: boolean | null;
+  storesVerified?: boolean | null;
+  newerThanServer?: boolean | null;
+  access?: RestoredAccess | null;
   latestDecisionAt?: string | null;
   undatedDecisions?: number | null;
   clockMismatch?: boolean;
@@ -3731,6 +3849,36 @@ export type RestoreRecord = {
 export type RestoreRequest = {
   target_dir: string;
   expected_archive_sha256: string;
+};
+
+export type RestoredAccess = {
+  backedUpAt: string | null;
+  listed: boolean;
+  lineKeysCount: number | null;
+  accountsCount: number | null;
+  openProjectsCount: number | null;
+  lineKeys: Array<RestoredKey> | null;
+  accounts: Array<RestoredAccount> | null;
+  openProjects: Array<RestoredRole> | null;
+};
+
+export type RestoredAccount = {
+  username: string;
+  administrator: boolean;
+  disabled: boolean;
+  roles: Array<RestoredRole> | null;
+};
+
+export type RestoredKey = {
+  id: string;
+  name: string | null;
+  project: string;
+  issuedAt: string | null;
+};
+
+export type RestoredRole = {
+  project: string;
+  role: string;
 };
 
 export type RetentionPinRequest = {
@@ -3943,6 +4091,12 @@ export type RoutingForecast = {
 export type RunRequest = {
   output_dir: string;
   run_id: string;
+};
+
+export type RunningWork = {
+  training?: number;
+  inspections?: number;
+  other?: number;
 };
 
 export type RuntimeFlowReviewRequest = {
@@ -4177,6 +4331,11 @@ export type StagedLabelApply = {
   previewToken: string;
   jobId?: string | null;
   folder?: string | null;
+};
+
+export type StartBackup = {
+  password: string;
+  acceptInterruption?: boolean;
 };
 
 export type StartCheck = {
@@ -4461,6 +4620,27 @@ export type UpgradeChangedPhoto = {
   scoreAfter?: number | null;
 };
 
+export type UpgradeCheck = {
+  state: "running" | "succeeded" | "failed";
+  startedAt: string;
+  finishedAt?: string | null;
+  by?: string | null;
+  revision?: string | null;
+  needsAcknowledgement?: boolean;
+  lines?: Array<string>;
+  omitted?: number;
+  error?: string | null;
+};
+
+export type UpgradeCommands = {
+  pauseSchedule: string;
+  resumeSchedule: string;
+  upgrade?: string | null;
+  rollback?: string | null;
+  restore: string;
+  bundleCheck: string;
+};
+
 export type UpgradeComparisons = {
   teamInstall: boolean;
   recentPhotos: number;
@@ -4513,6 +4693,25 @@ export type UpgradeNoticesAcknowledged = {
 export type UpgradeOverride = {
   reason: string;
   password?: string | null;
+};
+
+export type UpgradeReadiness = {
+  checkout: boolean;
+  folder: string;
+  dataFolder: string;
+  runningRevision?: string | null;
+  installedRevision?: string | null;
+  localChanges?: number | null;
+  freeBytes: number;
+  minimumFreeBytes: number;
+  lastBackupAt?: string | null;
+  lastBackupBytes?: number | null;
+  runningWork: RunningWork;
+  maintenanceRunning: boolean;
+  rollbackPrevious?: string | null;
+  rollbackArchive?: string | null;
+  check?: UpgradeCheck | null;
+  commands: UpgradeCommands;
 };
 
 export type UpgradeReference = {
@@ -5252,6 +5451,10 @@ export interface ApiRequestBody {
   };
   "POST /api/v2/projects/{project_id}/training/search": Search;
   "PUT /api/v2/projects/{project_id}/upgrade-reference": UpgradeReferenceChange;
+  "POST /api/v2/server/backups/drill": PasswordOnly;
+  "PUT /api/v2/server/backups/keep": KeepChange;
+  "POST /api/v2/server/backups/start": StartBackup;
+  "PUT /api/v2/server/copy-retention": CopyRetentionChange;
   "PUT /api/v2/server/gpus/settings": GPUSettings;
   "POST /api/v2/server/inspection-folders": FolderRegistration;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolderAddition;
@@ -5417,6 +5620,14 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/upgrade-reference": UpgradeComparisons;
   "GET /api/v2/server/admin-summary": AdminSummary;
   "GET /api/v2/server/backups": BackupOverview;
+  "GET /api/v2/server/backups/controls": BackupControls;
+  "DELETE /api/v2/server/backups/drill": BackupControls;
+  "POST /api/v2/server/backups/drill": BackupControls;
+  "PUT /api/v2/server/backups/keep": BackupControls;
+  "POST /api/v2/server/backups/start": BackupControls;
+  "GET /api/v2/server/copy-reports": CopyReports;
+  "GET /api/v2/server/copy-retention": CopyRetention;
+  "PUT /api/v2/server/copy-retention": CopyRetention;
   "GET /api/v2/server/disk-usage": ServerDiskReport;
   "GET /api/v2/server/gpus": GPUInventory;
   "GET /api/v2/server/gpus/settings": GPUSettingsView;
@@ -5436,4 +5647,6 @@ export interface ApiResponseBody {
   "GET /api/v2/server/queue": ServerQueue;
   "GET /api/v2/server/upgrade-comparisons": UpgradeComparisons;
   "POST /api/v2/server/upgrade-comparisons/{report_id}/approval": UpgradeComparisons;
+  "GET /api/v2/server/upgrade-readiness": UpgradeReadiness;
+  "POST /api/v2/server/upgrade-readiness/check": UpgradeReadiness;
 }

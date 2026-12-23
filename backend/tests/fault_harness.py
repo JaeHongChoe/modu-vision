@@ -493,16 +493,17 @@ ROOMY = 1 << 31  # a tmpfs only takes memory for what is written to it
 
 
 def no_reserve():
-    """Report a zero free-space reserve to the product's admission check (``lifecycle.capacity``).
+    """Report a zero free-space reserve to the product's admission checks (``lifecycle.capacity``, and ``disk_space.capacity`` for a backup).
 
     The product refuses a write while the volume has less than its reserve (256 MiB to 5 GiB) free, so a volume that
     fills a few kilobytes later would only ever meet that check (507 disk_nearly_full, nothing written). With no
     reserve the space runs out after the check passed, as when another program fills the disk meanwhile, and the
     writes themselves fail part-way."""
+    from backend import disk_space
     from backend.api.v2 import lifecycle
 
     real = lifecycle.capacity
-    lifecycle.capacity = lambda path: (*real(path)[:2], 0)
+    lifecycle.capacity = disk_space.capacity = lambda path: (*real(path)[:2], 0)
 
 
 def used_bytes(path: Path) -> int:

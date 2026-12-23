@@ -25,7 +25,11 @@ return are kept in the checkout, with the digests of the tools, of the record an
 is run, moved or deleted before they agree, and no path is taken from a file in the data folder.
 
 Everything here can be cut at any point and run again: entries move by renaming, and an entry that is no longer in the
-kept folder has already been put back.
+kept folder has already been put back. While the data is half exchanged it carries MARKER_FILE, the mark of an unfinished
+restore: no release that knows the mark starts on it.
+
+There is one way back. When the kept copy is gone, return_from_backup.py makes it again from the backup, and the return
+is this one.
 """
 
 import argparse
@@ -56,13 +60,15 @@ KEPT = ".before-upgrade"       # in the data folder
 RUNTIMES = ".team-previous"    # in the checkout
 RECORD = "return.json"         # written last: a folder without it is an unfinished copy
 LINKS = "links.jsonl"
+RESTORED = "last-restore.json"  # team_restore.RESTORE_STATUS, of a copy made from a backup
 TOOLS = "tools"                # in RUNTIMES, with SEAL: only the installing account writes there
 SEAL = "seal.json"
 AFTER = re.compile(r"\.after-upgrade-\d{8}T\d{6}Z")
+MARKER_FILE = ".team-restore-incomplete"  # team_restore.INCOMPLETE
 NOTES = ".upgrade-returns"     # in the checkout: what a return has undone, to be done again
 # The backups stay, so do temporary files and caches: nothing in them decides a verdict or is a record. lost+found
 # belongs to the file system: it is there when the data folder is a mount point, and only root may read or move it.
-LEFT = {"backups", "tmp", "cache", "lost+found", KEPT}
+LEFT = {"backups", "tmp", "cache", "lost+found", KEPT, MARKER_FILE}
 ONCE = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp",
         ".pt", ".pth", ".onnx", ".bin", ".safetensors", ".ckpt", ".npz"}
 SPARE = 256 * 1024**2
@@ -129,8 +135,8 @@ def verify(data, checkout):
         text = (data / KEPT / RECORD).read_bytes()
     except FileNotFoundError:
         return None
-    changed = Refused("되돌리기용 사본의 기록이나 도구가 만들 때와 달라 아무것도 실행하거나 지우지 않았습니다. 누가 바꾸었는지 확인하고 "
-                      "docs/deploy.md의 순서로 업그레이드 전 백업을 복원하십시오.")
+    changed = Refused("되돌리기용 사본의 기록이나 도구가 만들 때와 달라 아무것도 실행하거나 지우지 않았습니다. 누가 바꾸었는지 "
+                      "확인하십시오.")
     try:
         seal = json.loads((checkout / RUNTIMES / SEAL).read_text(encoding="utf-8"))
         links = data / KEPT / LINKS
@@ -140,7 +146,8 @@ def verify(data, checkout):
         names = [*facts.get("entries", []), *facts.get("runtimes", [])]
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise changed from exc
-    outside = [name for name in names if not isinstance(name, str) or Path(name).name != name or name in LEFT | {".", ".."}]
+    outside = [name for name in names if not isinstance(name, str) or Path(name).name != name or name in {".", ".."}
+               or _stays(name)]
     if not same or outside or facts.get("checkout") != str(checkout) or any(
             not name.startswith(".team-") or name == RUNTIMES for name in facts.get("runtimes", [])):
         raise changed
@@ -185,8 +192,30 @@ def written_once(path, runtime):
     return path.suffix.lower() in ONCE or re.fullmatch(r"\d+|[0-9a-f]{64}", path.name) is not None
 
 
+def _stays(name):
+    """Entries at the top of the data folder that neither the copy nor the exchange touches."""
+    return name in LEFT or name.startswith(".after-upgrade-")
+
+
 def entries(data):
-    return sorted(path.name for path in data.iterdir() if path.name not in LEFT)
+    return sorted(path.name for path in data.iterdir() if not _stays(path.name))
+
+
+def mount_points():
+    """Also a folder bound from the same file system, which os.path.ismount does not see."""
+    try:
+        lines = os.fsdecode(Path("/proc/self/mountinfo").read_bytes()).split("\n")
+    except OSError:
+        return set()
+    return {re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), line.split(" ")[4]) for line in lines if line}
+
+
+def refuse_mounts(data):
+    """A mount point cannot be renamed. What stays (backups on a volume of their own) may be one."""
+    for point in sorted(mount_points()):
+        if Path(point).is_relative_to(data) and point != str(data) and not _stays(Path(point).relative_to(data).parts[0]):
+            raise Refused(f"데이터 폴더 안에 따로 마운트한 폴더가 있습니다: {point}. 데이터를 되돌릴 때 함께 옮길 수 없습니다. "
+                          "서비스를 멈추고 이 폴더의 내용을 데이터 폴더와 같은 디스크에 둔 뒤 다시 실행하십시오.")
 
 
 def runtimes(checkout):
@@ -210,6 +239,7 @@ def room(data, checkout):
     if unfinished and unfinished["phase"] != "opened":
         raise Refused("끝나지 않은 업그레이드가 있습니다. 먼저 이전 버전으로 되돌리십시오: "
                       f"{checkout / RUNTIMES / TOOLS / 'upgrade'} --return {checkout} {checkout / 'deploy' / 'teamctl'}")
+    refuse_mounts(data)
     device = data.stat().st_dev
     need = photos = 0
     for name in entries(data):
@@ -713,13 +743,37 @@ def _exchange(kept, live, aside, names, current):
         os.rename(source, live / name)
 
 
+def _new_aside(data):
+    """Where the data of the new release goes. Entries only move within one disk: beside the data folder, or in its
+    backups folder when it is a mount point, or in it when the backups have a volume of their own as well."""
+    name, points = f".after-upgrade-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}", mount_points()
+
+    def same_disk(folder):
+        return folder.stat().st_dev == data.stat().st_dev
+    if same_disk(data.parent) and str(data) not in points and os.access(data.parent, os.W_OK):
+        return data.with_name(data.name + name)
+    backups = data / "backups"
+    backups.mkdir(exist_ok=True)
+    return (backups if same_disk(backups) and str(backups) not in points else data) / name
+
+
 def _aside(data, checkout):
-    """Where the data of the new release goes. Its name is in the checkout, and it lies in one of two places."""
+    """The name chosen by _new_aside. It is in the checkout."""
     aside = Path(json.loads((checkout / RUNTIMES / SEAL).read_text(encoding="utf-8"))["aside"])
-    if aside.parent not in (data.parent, data / "backups") or not (
-            aside.name.startswith(data.name) and AFTER.fullmatch(aside.name[len(data.name):])):
+    prefix = {data.parent: data.name, data / "backups": "", data: ""}.get(aside.parent)
+    if prefix is None or not aside.name.startswith(prefix) or not AFTER.fullmatch(aside.name[len(prefix):]):
         raise Refused("새 버전의 데이터를 둘 위치가 올바르지 않아 되돌리지 않았습니다.")
     return aside
+
+
+def _mark(data):
+    """No server starts on data that is half exchanged. The server can write here: never through a link."""
+    path = data / MARKER_FILE
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+        stream.write("set aside in progress\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _write_again(checkout, rows):
@@ -745,22 +799,22 @@ def put_back(data, checkout, accepted=None):
     kept, code = data / KEPT, checkout / RUNTIMES
     facts = verify(data, checkout)
     if facts is None:
-        raise Refused("되돌릴 사본이 없습니다. docs/deploy.md의 순서로 업그레이드 전 백업을 복원하십시오.")
+        raise Refused("되돌릴 사본이 없습니다.")
     notes = []
     with data_lock(data):
+        refuse_mounts(data)
         if facts["phase"] != "returning":
             # Until the new service was started nobody could record or withdraw anything: the line stood still.
             rows = [] if facts["phase"] == "switching" else losses(data)
             if rows and loss_digest(rows) != accepted:
                 raise LossNotAccepted("업그레이드 뒤에 새로 남은 기록이 있어 되돌리지 않았습니다.")
-            aside = data.with_name(f"{data.name}.after-upgrade-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}")
-            if not os.access(data.parent, os.W_OK) or data.parent.stat().st_dev != data.stat().st_dev:
-                aside = data / "backups" / aside.name  # entries only move within one disk
+            aside = _new_aside(data)
             opened = facts["phase"] == "opened"
             facts.update(phase="returning", ended=opened)
             write_record(data, checkout, facts, aside=str(aside),
                          again=str(_write_again(checkout, rows)) if rows else None)
         aside = _aside(data, checkout)
+        _mark(data)
         altered = _altered(kept / "data", kept / LINKS)
         if altered:
             _repair(kept / "data", altered, Path(facts["archive"]))
@@ -775,8 +829,10 @@ def put_back(data, checkout, accepted=None):
             raise Refused(f"이전 버전의 파일을 모두 되돌리지 못했습니다. 설치 폴더의 권한을 확인하십시오. {done.stderr.strip()[:500]}")
         if facts["branch"] and _git(checkout, "rev-parse", facts["branch"]) == facts["previous"]:
             _git(checkout, "checkout", "-q", facts["branch"])
-        reinstall = False
-        if code.is_dir():
+        reinstall = facts.get("install", False)  # a copy made from a backup holds no runtimes: deploy/install makes them
+        if reinstall:
+            pass
+        elif code.is_dir():
             reinstall = bool(_altered(code, code / LINKS))
             scrap = code / "new"
             _exchange(code, checkout, scrap, facts["runtimes"], runtimes(checkout))
@@ -793,6 +849,13 @@ def put_back(data, checkout, accepted=None):
         # Run again after a start, the old service may have added its own since. None may be missing.
         if any(found.get(name, 0) < count for name, count in facts["decisions"].items()):
             raise Refused("되돌린 데이터의 판정 기록 수가 업그레이드 전과 다릅니다. 서비스를 시작하지 마십시오.")
+        receipt = kept / "data" / "backups" / RESTORED
+        if receipt.is_file() and not receipt.is_symlink():
+            # Written there, not moved: the backups can lie on a volume of their own.
+            write_json(data / "backups" / RESTORED, json.loads(receipt.read_bytes()))
+            receipt.unlink()
+        (data / MARKER_FILE).unlink()
+        notes += facts.get("told", ())
         notes.append(f"이전 커밋 {facts['previous'][:12]} · 판정 기록 {sum(found.values()):,}건 확인")
         if again := json.loads((code / SEAL).read_text(encoding="utf-8")).get("again"):
             notes.append(f"again {again}")

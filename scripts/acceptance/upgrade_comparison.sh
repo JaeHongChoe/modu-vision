@@ -19,7 +19,7 @@ git clone --quiet --shared --no-checkout "$checkout" "$root/install"
 cd "$root/install"
 git checkout --quiet --detach "$old"
 export MV_DATA="$root/data" MV_DEVICE=cpu CUDA_VISIBLE_DEVICES=""
-export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MODU_SERVICE_ENV=/dev/null
 unset VISION_AI_PYTHON PYTHONPATH
 for flag in ANOMALY OCR OCR_SERVER OCR_TRAIN RFDETR_OBB ENHANCEMENT; do export "MV_ENABLE_$flag=0"; done
 printf '%s\n' "$(openssl rand -hex 20)Aa1!" | deploy/install > "$root/install-old.log" 2>&1
@@ -180,6 +180,24 @@ fi
 running "$old"
 [[ $(records) == "$before" ]]
 say "a person returned: ${old:0:12} runs with the same decisions"
+
+# The same once the copy is gone: it is made again from the backup, which holds neither the private key nor the runtimes.
+rc=0; upgrade "$new" again || rc=$?
+[[ $rc == 0 ]] || { echo "the second upgrade ended with $rc" >&2; tail -40 "$root/again.log" >&2; exit 1; }
+deploy/upgrade --discard-previous "$PWD"
+rc=0; deploy/upgrade --return "$PWD" "$root/controller" > "$root/from-backup.log" 2>&1 || rc=$?
+name=$(sed -n 's/.* --from-backup \([^ ]*\) .*/\1/p' "$root/from-backup.log" | head -1)
+[[ $rc == 1 && -n $name ]] || { cat "$root/from-backup.log" >&2; exit 1; }
+rc=0; deploy/upgrade --return --from-backup "$name" "$PWD" "$root/controller" > "$root/from-backup.log" 2>&1 || rc=$?
+cat "$root/from-backup.log"
+[[ $rc == 3 ]]
+running "$new"
+digest=$(sed -n 's/.*--accept-loss \([0-9a-f]\{16\}\).*/\1/p' "$root/from-backup.log" | tail -1)
+rc=0; deploy/upgrade --return ${digest:+--accept-loss "$digest"} "$PWD" "$root/controller" > "$root/from-backup.log" 2>&1 || rc=$?
+[[ $rc == 0 ]] || { tail -60 "$root/from-backup.log" >&2; exit 1; }
+running "$old"
+[[ $(records) == "$before" ]]
+say "a person returned from the backup $name: ${old:0:12} runs with the same decisions"
 stop_service
 trap - EXIT
 cd "$checkout"

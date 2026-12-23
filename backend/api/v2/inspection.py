@@ -38,7 +38,7 @@ from backend.engine.job_store import UnknownJob, ledger
 from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
-from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry
+from . import anomaly, calibration, copy_records, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry
 from .errors import ApiV2Error, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
@@ -416,9 +416,10 @@ def pending_rows(request, project, root, recipe, db, load_model):
         if not options or request.app.state.inspection_shutdown.is_set():
             return
         if options.get("copyTo"):
-            with registry.registered(request, "output", options["copyTo"]) as (_, fd):
+            with registry.registered(request, "output", options["copyTo"]) as (path, fd):
                 try:
-                    copy_watch_results(root, db, fd, recipe=recipe, project=project)
+                    copy_watch_results(root, db, fd, recipe=recipe, project=project,
+                                       records=copy_records.Output(request, options["copyTo"], path, fd))
                 except ApiV2Error as exc:
                     if exc.code != "disk_nearly_full":
                         raise
@@ -473,7 +474,8 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project):
     return copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)[0]
 
 
-def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
+def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, records=None):
+    """``records``: the copy_records.Output to write each copy down in. Without it no copy is ever cleaned up."""
     from .lifecycle import check_space
 
     limit = os.fpathconf(output_fd, "PC_NAME_MAX")
@@ -489,7 +491,7 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
         # Stage outside the verdict folders. A decision or a hold can arrive during a slow copy.
         temporary = "." + uuid.uuid4().hex
         try:
-            copy_file(src, output_fd, temporary)
+            written = copy_file(src, output_fd, temporary)
             # The verdict is read where nobody can change it until the file is visible and recorded as copied: a
             # decision before this goes into the folder's name, one after it takes the copy back.
             with store.project_lock(project) if project is not None else nullcontext():
@@ -499,7 +501,7 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
                     decision_records.begin_run_write(db, root)
                 try:
                     label = watch_copy_label(root, db, pid, limit, recipe=recipe or {}, project=project)
-                    with child_directory(output_fd, label, copies=True) as dest:
+                    with child_directory(output_fd, label) as dest:
                         name = copy_photo_name(dest, f"{root.name}-{pid}-", row["name"])
                         os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
                     live_copies.copied(db, pid, label, name)
@@ -512,6 +514,20 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None):
                 os.unlink(temporary, dir_fd=output_fd)
             except FileNotFoundError:
                 pass
+        if records is not None:
+            # Last, and outside the locks: until the row above is committed a withdrawn pass cannot leave the pass
+            # folder, so nothing waits for this record. The copy may have gone to the review folder meanwhile.
+            records.wrote([(f"{_copy_folder(output_fd, label, name, written)}/{name}", written)])
+
+
+def _copy_folder(output_fd, label, name, written):
+    for folder in (label, LABEL["REVIEW"]):
+        try:
+            if written is not None and written.looks_like(os.stat(f"{folder}/{name}", dir_fd=output_fd, follow_symlinks=False)):
+                return folder
+        except OSError:
+            pass
+    return label
 
 
 def recover_watches(app):
@@ -2869,45 +2885,42 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
     zone = display_names.display_zone(request)
     project = routes._project(request)
-    with registry.registered(request, "output", body.folder) as (_, fd):
+    with registry.registered(request, "output", body.folder) as (path, fd):
         return sorted_copy(root, body.folder, fd, project_name=project["name"],
                            unprocessed=facts["total"] - facts["processed"], zone=zone,
-                           project=project)
+                           project=project, records=copy_records.Output(request, body.folder, path, fd))
 
 
 @contextmanager
-def child_directory(parent_fd, name, *, copies=False):
-    """``copies``: a folder created here holds inspection copies, so the retention period applies to it."""
-    from .inspection_retention import mark_folder
-
-    created = True
+def child_directory(parent_fd, name):
     try:
         os.mkdir(name, mode=0o700, dir_fd=parent_fd)
     except FileExistsError:
-        created = False
+        pass
     child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
     try:
-        if created and copies:
-            mark_folder(child)
         yield child
     finally:
         os.close(child)
 
 
 def copy_file(source, dest_fd, name):
+    """Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
     import errno
 
-    from .inspection_retention import mark_copy
     from .lifecycle import DISK_MESSAGE, check_space
 
+    content, at = hashlib.sha256(), time.time()
     with source.open("rb") as stream:
         check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
             with os.fdopen(handle, "wb") as output:
-                shutil.copyfileobj(stream, output)
-                output.flush()
-                mark_copy(output.fileno())
+                while chunk := stream.read(1 << 20):
+                    content.update(chunk)
+                    output.write(chunk)
+            info = os.stat(name, dir_fd=dest_fd, follow_symlinks=False)
+            return copy_records.Written(info.st_size, info.st_mtime_ns, info.st_ino, content.hexdigest(), at)
         except OSError as exc:
             if exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise ApiV2Error(507, "disk_nearly_full", DISK_MESSAGE) from exc
@@ -3005,12 +3018,15 @@ def _passes_changed(db, project, spec, before, passes, ledger):
                for pid in passes)
 
 
-def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, project=None):
-    """``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
+def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, project=None, records=None):
+    """``records``: the copy_records.Output to write each copy down in. Without it no copy is ever cleaned up.
+
+    ``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
     settings are not in this inspection, so the inspection's own version does not tell of their change)."""
     inspection_counts.ensure(root)
     stage = "." + uuid.uuid4().hex
     copied = {}
+    written, folders = [], {}
     missing = 0
     passes = []
     pass_files = []   # (photo, file name) in the copy's pass folder, recorded with the publication
@@ -3018,7 +3034,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
         from .lifecycle import check_space
 
         check_space(parent_fd)
-        with (child_directory(parent_fd, stage, copies=True) as stage_fd, connection(root) as db,
+        with (child_directory(parent_fd, stage) as stage_fd, connection(root) as db,
               decision_records.connection(root.parent.parent) if project is not None else nullcontext() as ledger,
               SpooledTemporaryFile(max_size=1 << 20, mode="w+", encoding="utf-8", dir=root) as plan):
             read = _ledger_version(ledger)   # before the plan reads it: a commit in between is asked about again
@@ -3034,8 +3050,10 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     # A watch may have a review record even when no bytes could be saved.
                     missing += 1
                     continue
-                with child_directory(stage_fd, label, copies=True) as dest:
-                    copy_file(src, dest, file_name := copy_photo_name(dest, f"{prefix}{pid}-", name))
+                with child_directory(stage_fd, label) as dest:
+                    file_name = copy_photo_name(dest, f"{prefix}{pid}-", name)
+                    written.append((label, file_name, copy_file(src, dest, file_name)))
+                    folders[f"/{label}"] = os.fstat(dest).st_ino
                 if label == LABEL["OK"]:
                     pass_files.append((pid, file_name))
                 copied[label] = copied.get(label, 0) + 1
@@ -3071,6 +3089,12 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     live_copies.exported(db, snapshot, folder, pass_files)
                 os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
                 db.commit()
+            if records is not None:
+                # After the publication and outside its locks. A pass withdrawn meanwhile is in the review folder.
+                folders[""] = os.fstat(stage_fd).st_ino
+                records.wrote([(f"{snapshot}/{_copy_folder(stage_fd, label, name, item)}/{name}", item)
+                               for label, name, item in written],
+                              [(snapshot + path, ino) for path, ino in folders.items()])
     finally:
         shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

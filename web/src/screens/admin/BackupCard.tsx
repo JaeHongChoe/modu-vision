@@ -1,14 +1,18 @@
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
-import { useBackups } from '../../api/setupHooks';
 import { Card } from '../../components/Card';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import { restoreFacts } from './restoreFacts';
+import { RestoredAccess } from './RestoredAccess';
 import { LoadingBlock } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { formatEventTime, formatGiB } from '../../domain/format';
 import { backups as M } from '../../messages.adminSetup';
+import { schedule as S } from '../../messages.serverCare';
+import { BackupActions } from './BackupActions';
+import { Command } from './CareForm';
+import { useBackupControls, useBackups } from '../../api/setupHooks';
 
 /** 이전 형식의 기록에 경로가 섞여 있어도 관리자에게 파일 이름만 표시한다. */
 function ArchiveName({ archive }: { archive: string }) {
@@ -29,6 +33,7 @@ export function BackupCard() {
   const receipt = b?.lastRestore;
   const facts = receipt && restoreFacts(receipt);
   const history = b?.history ?? [];
+  const commands = useBackupControls(false).data?.scheduleCommands ?? [];
   useSettingsAnchor('backup-title', !backups.isPending, 'start');
   return (
     <section aria-labelledby="backup-title" className="stack" {...cardHelpProps('backup')}>
@@ -71,17 +76,39 @@ export function BackupCard() {
                 <th scope="row">{M.schedule}</th>
                 <td>{M.scheduleState(b.schedule, formatEventTime(b.nextRunAt))}</td>
               </tr>
-              {b.scheduledFailureAt && (
+              {(b.intervalSeconds != null ||
+                b.schedule === 'active' ||
+                b.schedule === 'inactive') && (
                 <tr>
-                  <th scope="row">{M.scheduledFailure}</th>
-                  <td>{formatEventTime(b.scheduledFailureAt)}</td>
+                  <th scope="row">{S.interval}</th>
+                  <td>{S.every(b.intervalSeconds)}</td>
                 </tr>
+              )}
+              <tr>
+                <th scope="row">{S.alert}</th>
+                <td>{S.alertAfter(b.alertAfterSeconds)}</td>
+              </tr>
+              {b.scheduledFailureAt && (
+                <>
+                  <tr>
+                    <th scope="row">{M.scheduledFailure}</th>
+                    <td>{formatEventTime(b.scheduledFailureAt)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">{S.reason}</th>
+                    <td>{b.scheduledFailureReason ?? S.noReason}</td>
+                  </tr>
+                </>
               )}
               <tr>
                 <th scope="row">{M.files}</th>
                 <td>
                   {b.files ? M.filesTotal(b.files.count, formatGiB(b.files.bytes)) : M.unknownTime}
                 </td>
+              </tr>
+              <tr>
+                <th scope="row">{M.place}</th>
+                <td>{M.placeState(b.sameFileSystem)}</td>
               </tr>
             </tbody>
           </table>
@@ -96,19 +123,54 @@ export function BackupCard() {
               {M.filesUnknown}
             </p>
           )}
+          {b.files?.upgradesToRemove && b.files.upgradesToRemove.length > 0 && (
+            <p className="prelabel-note warn">{M.upgradesToRemove(b.files.upgradesToRemove)}</p>
+          )}
+          <p className={b.sameFileSystem === false ? 'small muted' : 'prelabel-note warn'}>
+            {M.sameDisk}
+          </p>
+          {b.lastArchiveSha256 && (
+            <details className="backup-file small">
+              <summary>{M.lastDigest}</summary>
+              <p>{M.lastDigestHint}</p>
+              <bdi className="mono">{b.lastArchiveSha256}</bdi> <bdi>{b.lastArchive}</bdi>
+            </details>
+          )}
+          {b.files && b.files.nextFits == null && <p className="small muted">{M.firstSize}</p>}
           {b.files?.nextFits === false && (
             <p role="alert" className="prelabel-note warn">
               {M.lowSpace}
             </p>
           )}
-          {b.schedule === 'unknown' && (
-            <p role="status" className="prelabel-note warn">
-              {M.unknownSchedule}
+          {b.running && (
+            <p role="status" className="prelabel-note">
+              {S.running}
             </p>
           )}
-          {b.schedule === 'inactive' && (
-            <p role="status" className="prelabel-note warn">
-              {M.off}
+          {b.schedule !== 'active' && (
+            <>
+              <p role="status" className="prelabel-note warn">
+                {S[b.schedule]}
+              </p>
+              {commands.length > 0 && <Command text={commands.join('\n')} label={M.schedule} />}
+              {b.schedule === 'missing' && <p className="small muted">{S.missingNote}</p>}
+            </>
+          )}
+          {!!b.intervalSeconds &&
+            !!b.alertAfterSeconds &&
+            b.alertAfterSeconds <= b.intervalSeconds && (
+              <p role="status" className="prelabel-note warn">
+                {S.alertShort}
+              </p>
+            )}
+          {b.lastSuccessAhead && (
+            <p role="alert" className="prelabel-note warn">
+              {S.ahead}
+            </p>
+          )}
+          {b.scheduledCutAt && (
+            <p role="alert" className="prelabel-note warn">
+              {S.cut(formatEventTime(b.scheduledCutAt))}
             </p>
           )}
           {(b.issues ?? []).map((issue) => (
@@ -174,6 +236,11 @@ export function BackupCard() {
                   </p>
                 ))}
               {facts.checked && receipt.decisions > 0 && <p>{M.decisionsVerified}</p>}
+              {receipt.verified && receipt.storesVerified !== false && (
+                <p className={receipt.storesVerified ? undefined : 'small muted'}>
+                  {receipt.storesVerified ? M.storesVerified : M.storesUnknown}
+                </p>
+              )}
               <p className="small">
                 {M.restoreCounts(
                   receipt.projects,
@@ -182,6 +249,7 @@ export function BackupCard() {
                   receipt.decisions,
                 )}
               </p>
+              <RestoredAccess access={receipt.access} />
               {receipt.resetItems == null ? (
                 <p role="status" className="prelabel-note warn">
                   {M.resetUnknown}
@@ -256,13 +324,21 @@ export function BackupCard() {
                           </>
                         )}
                       </td>
-                      <td>{M.kind[row.kind]}</td>
+                      <td>
+                        {M.kind[row.kind]}
+                        {row.requestedBy && (
+                          <span className="small muted"> · {S.requestedBy(row.requestedBy)}</span>
+                        )}
+                      </td>
                       <td title={row.error ?? undefined}>
                         <strong>{M.result[row.result]}</strong>
                         {row.result === 'succeeded' && row.archive && (
                           <ArchiveName archive={row.archive} />
                         )}
                         {row.error ? <span className="small muted"> · {row.error}</span> : null}
+                        {!!row.skippedFiles && (
+                          <div className="small muted">{M.skipped(row.skippedFiles)}</div>
+                        )}
                         {row.result === 'failed' && row.photoProjectId && (
                           <div>
                             <Link
@@ -294,6 +370,7 @@ export function BackupCard() {
           )}
         </Card>
       )}
+      {b?.teamInstall && <BackupActions />}
     </section>
   );
 }

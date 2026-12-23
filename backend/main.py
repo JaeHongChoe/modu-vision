@@ -48,6 +48,7 @@ httpx.Client.__init__ = _compat_httpx_init
 
 from backend.api.routes_automation import router as automation_router
 from backend.automation.catalog import is_catalog_metadata
+from backend.product_version import VERSION
 from backend.api.routes_annotation import router as annotation_router
 from backend.api.routes_compute import router as compute_router
 from backend.api.routes_dataset import router as dataset_router
@@ -106,7 +107,6 @@ from backend.utils.error_catalog import (
 
 logger = logging.getLogger("vision_ai_studio.daemon")
 
-VERSION = "0.1.0"
 
 from backend.contracts.context import (
     ArtifactRef, ArtifactRegistration, ContextRegistry, current_project_context,
@@ -325,6 +325,8 @@ async def _admitted_lifespan(app: FastAPI):
             inspection.recover_watches(app)
             inspection_retention.start(app)
             upgrade_comparisons.start(app)
+            from backend.api.v2 import server_care
+            server_care.recover(app)
             inspection.decision_records.dispatch(app)
             # Away from the delivery loop: a busy inspection or an output folder that does not answer
             # must not hold up the alerts.

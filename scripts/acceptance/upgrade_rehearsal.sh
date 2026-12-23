@@ -50,6 +50,7 @@ MV_DEVICE=cpu
 CUDA_VISIBLE_DEVICES=
 PRETRAINED_WEIGHTS_CACHE_DIR=$MV_DATA/state/getitune-weights
 EOF
+export MODU_SERVICE_ENV="$root/env"  # the backups ask what this service is set to, not the one of this account
 sed -e "s|%h/modu-vision|$PWD|g" \
     -e "s|%h/.config/modu-team/env|$root/env|g" \
     -e "s|%h/.local/share/modu-team|$MV_DATA|g" \

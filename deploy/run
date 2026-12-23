@@ -7,8 +7,10 @@ data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
 export MV_DATA="$data"
 # After a power failure in the middle of an upgrade the machine starts this service by itself. Its verdicts were not
 # compared with those of the release before, and the installation or the data may be half converted.
-if grep -qs '"phase": "switching"' "$data/.before-upgrade/return.json"; then
-    echo "끝나지 않은 업그레이드가 있어 시작하지 않았습니다. 다음 명령으로 이전 버전으로 되돌리십시오." >&2
+kept="$data/.before-upgrade/return.json"
+if grep -qs '"phase": "switching"' "$kept" ||
+        { [[ -e $data/.team-restore-incomplete ]] && grep -qs '"phase": "returning"' "$kept"; }; then
+    echo "끝나지 않은 업그레이드 또는 되돌리기가 있어 시작하지 않았습니다. 다음 명령으로 이전 버전으로 되돌리십시오." >&2
     echo "  MV_DATA=$(printf %q "$data") $(printf %q "$PWD/.team-previous/tools/upgrade") --return $(printf %q "$PWD") $(printf %q "$PWD/deploy/teamctl")" >&2
     exit 1
 fi

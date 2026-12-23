@@ -239,7 +239,11 @@ function backupTile(b: Summary['backup']): Tile {
       ? M.backup.next(next)
       : b.schedule === 'inactive'
         ? M.backup.off
-        : M.backup.unknown,
+        : b.schedule === 'missing'
+          ? M.backup.missing
+          : b.schedule === 'other'
+            ? M.backup.other
+            : M.backup.unknown,
   );
   const receipt = b.lastRestore;
   if (receipt) {

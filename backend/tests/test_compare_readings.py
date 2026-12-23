@@ -27,6 +27,10 @@ def restore(*args):
         return rebuild(*args, **kwargs)
     carried.rebuild = slow
 team_restore.restore = restore
+if len(sys.argv) > 5:
+    from types import SimpleNamespace
+    status = int(sys.argv.pop())
+    compare_readings.ask = lambda *args, **sent: (SimpleNamespace(is_success=False, status_code=status), {})
 compare_readings.main()
 """
 
@@ -54,9 +58,9 @@ def earlier(tmp_path_factory):
     return site["project"], site["model"], archive
 
 
-def compared(earlier, tmp_path, seconds, stalled):
+def compared(earlier, tmp_path, seconds, stalled, *answer):
     project, model, archive = earlier
-    return python("-c", COMMAND, seconds, stalled, project, archive, "--model", model, TMPDIR=str(tmp_path))
+    return python("-c", COMMAND, seconds, stalled, project, archive, "--model", model, *answer, TMPDIR=str(tmp_path))
 
 
 def test_a_backup_of_an_earlier_release_is_compared_once_its_records_are_checked(earlier, tmp_path):
@@ -71,6 +75,13 @@ def test_a_check_that_does_not_end_is_said_and_no_photo_is_called_unavailable(ea
     assert done.returncode == 1 and done.stdout == ""
     assert "사진을 다시 판독하지 못했습니다" in done.stderr and "진행되지 않았습니다" in done.stderr
     assert not list(tmp_path.glob("modu-compare-*"))   # the restored copy is gone
+
+
+def test_a_project_that_cannot_be_opened_ends_the_comparison(earlier, tmp_path):
+    """Its records are not up to date then: no photo is compared and none is called unavailable."""
+    done = compared(earlier, tmp_path, 0, 60, 500)
+    assert done.returncode == 1 and done.stdout == "" and "Traceback" not in done.stderr
+    assert "사진을 다시 판독하지 못했습니다. 프로젝트를 열지 못했습니다(500)" in done.stderr
 
 
 def test_reread_detects_text_and_keeps_the_stored_decision(tmp_path):

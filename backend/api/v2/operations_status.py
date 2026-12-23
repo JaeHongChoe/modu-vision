@@ -563,6 +563,7 @@ STORAGE_MESSAGES = {
 
 
 def storage_issues(root, now):
+    from backend import backup_schedule
     from .lifecycle import backup_finished_at, capacity
 
     issues = []
@@ -570,19 +571,17 @@ def storage_issues(root, now):
     if free < minimum:
         issues.append("low_disk_space")
 
-    try:
-        max_age = int(os.environ.get("MODU_BACKUP_MAX_AGE_SECONDS", "0"))
-    except ValueError:
-        max_age = 0
-    marker = root / "backups" / "last-scheduled-failure"
-    try:
-        failed_at = marker.stat().st_mtime if not marker.parent.is_symlink() and not marker.is_symlink() else None
-    except (FileNotFoundError, NotADirectoryError):
-        failed_at = None
-    if max_age > 0 or failed_at is not None:
+    max_age = backup_schedule.alert_age(root) or 0
+    failed_at, _ = backup_schedule.failure(root)
+    schedule = backup_schedule.recent(root) if backup_schedule.team_data(root) else backup_schedule.Schedule("unknown")
+    cut = backup_schedule.cut_short(root, schedule)
+    if max_age > 0 or failed_at is not None or cut:
         finished = backup_finished_at(root)
         success = finished.timestamp() if finished is not None else None
-        if failed_at is not None and (success is None or failed_at > success):
+        if success is not None and success > now + backup_schedule.CLOCK_SLACK:
+            # Stamped before the clock was set back. It would hide every missing backup until that time comes.
+            success = None
+        if cut or failed_at is not None and (success is None or failed_at > success):
             issues.append("backup_failed")
         if success is None:
             # A new installation has no backup yet: install-service recorded when its schedule began.

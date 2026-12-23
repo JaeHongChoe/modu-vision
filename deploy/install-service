@@ -8,6 +8,7 @@
 # Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
 # ~/.config/modu-team/env (mode 600). Keep existing settings unless the operator explicitly supplies new roots.
 # --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin name when they do not exist (trials only).
+# Exit status 3: registered and started, but the service will not start by itself after a reboot.
 # Stops before writing anything when the port is taken or this account's service runs another checkout (--replace).
 set -euo pipefail
 umask 077
@@ -124,7 +125,7 @@ EOF
     mkdir -p -- "$data/backups"
     touch -- "$data/backups/schedule-started"
     echo "서비스 환경 파일을 만들었습니다: $config/env"
-    echo "  성공한 백업이 26시간 동안 없으면 알립니다(MODU_BACKUP_MAX_AGE_SECONDS=93600). 예약 주기를 바꾸면 이 값도 맞추십시오."
+    echo "  성공한 백업이 26시간 동안 없으면 알립니다(MODU_BACKUP_MAX_AGE_SECONDS=93600). 예약 주기를 바꾸면 그 간격에 맞춰 알립니다."
     [[ $device != cuda ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
     if [[ -z $zone ]]; then
         echo "  MV_TIMEZONE이 비어 있어 서버 시계의 시간대로 시각을 표시합니다. 현장 시간대가 다르면 MV_TIMEZONE=Asia/Seoul처럼 적으십시오."
@@ -169,8 +170,16 @@ if ((start)); then
     systemctl --user daemon-reload
     systemctl --user enable --now modu-team.service modu-team-backup.timer
     systemctl --user --no-pager status modu-team.service | head -5 || true
-    deploy/teamctl check-boot || true
+    boot=0
+    deploy/teamctl check-boot || boot=3
 else
     echo "시작하려면: systemctl --user daemon-reload && systemctl --user enable --now modu-team modu-team-backup.timer"
+    echo "시작한 뒤 deploy/teamctl check-boot로 재부팅 후에도 자동으로 시작되는지 확인하십시오."
+    boot=0
 fi
 echo "접속 주소: $origin"
+if ((boot)); then
+    echo "등록과 시작은 마쳤지만 서버를 재부팅한 뒤에는 서비스와 예약 백업이 자동으로 시작되지 않습니다. 위 경고를 해결한 뒤 deploy/teamctl check-boot로 다시 확인하십시오." >&2
+    echo "  로그인 전 시작 설정(boot_linger_unconfirmed)은 시스템 관리자가 켭니다: sudo loginctl enable-linger $(id -un)" >&2
+fi
+exit "$boot"

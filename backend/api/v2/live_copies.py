@@ -31,12 +31,11 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as NotYet
-from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import decision_records, store
+from . import copy_records, decision_records, store
 from .errors import ApiV2Error
 
 ALERT = "pass_copy_missing"
@@ -52,6 +51,8 @@ _retry_at = {}
 _guard = threading.Lock()
 _waiting = set()
 _mover = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pass-copy")
+# The record of the copy's new place is for its removal much later. Neither the decision nor its move waits for it.
+_recorder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="copy-record")
 _passes = {}  # project store -> the pass over its queue that is running, and whether to go round again
 _stuck = {}   # output folder -> the thread still inside a move that did not come back in time
 
@@ -292,6 +293,8 @@ def _output(project, folder):
 def _move(project, row, known_pass):
     """Returns (state, detail). Never raises: the decision that caused this is already durable.
 
+    ``row["placed"]`` (output folder, path before, path now) is set for a copy that is in the review folder now.
+
     ``row["exact"]`` False: the name is not the one the watch stored (an earlier version, or a stored name
     that could not be used), so the folder's own shortening of a long name is worked out again."""
     from . import inspection
@@ -302,8 +305,8 @@ def _move(project, row, known_pass):
     if not plain(name):
         return FAILED, "invalid_name"
     try:
-        with _output(project, row["folder"]) as (_, output):
-            fd = output
+        with _output(project, row["folder"]) as (registered, output):
+            fd, within = output, ""
             if row.get("snapshot") is not None:
                 # A per-verdict copy: its own pass and review folders inside the folder named with its time.
                 if not plain(row["snapshot"]):
@@ -312,6 +315,7 @@ def _move(project, row, known_pass):
                     fd = os.open(row["snapshot"], flags, dir_fd=output)
                 except FileNotFoundError:
                     return MISSING, "copy_folder_gone"
+                within = row["snapshot"] + "/"
             try:
                 source = os.open(ok, flags, dir_fd=fd)
             except FileNotFoundError:
@@ -334,13 +338,13 @@ def _move(project, row, known_pass):
                         # The earlier version copied it under another verdict: it was never in the pass folder.
                         return None, None
                     if known_pass and _present(fd, review, name):
+                        row["placed"] = str(registered), f"{within}{ok}/{name}", f"{within}{review}/{name}"
                         # An earlier attempt moved it and stopped (or ran out of time) before saying so.
                         return MOVED, "already_in_review_folder"
                     return MISSING, "not_in_pass_folder"
-                with suppress(ApiV2Error), inspection.child_directory(fd, review, copies=True):
-                    pass  # made here, it is a folder of copies: the retention period applies. No mark stops no move
                 with inspection.child_directory(fd, review) as dest:
                     os.replace(name, name, src_dir_fd=source, dst_dir_fd=dest)
+                row["placed"] = str(registered), f"{within}{ok}/{name}", f"{within}{review}/{name}"
                 return MOVED, None
             finally:
                 if source is not None:
@@ -419,6 +423,8 @@ def _carry_out(project, retry):
             db.execute(f"update mes.{table} set state=?,settledAt=?,detail=? where {key}", (state, at, detail, *values))
             if state == MISSING:
                 _notify(db, project, row, at)
+        if state == MOVED and row.get("placed"):
+            _recorder.submit(copy_records.moved, Path(project["project_dir"]).resolve().parent.parent, *row["placed"])
         if state == FAILED:
             logging.getLogger(__name__).warning("A withdrawn pass could not be taken out of its folder (%s)", detail)
     return len(rows)

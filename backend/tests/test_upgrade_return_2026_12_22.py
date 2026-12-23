@@ -144,7 +144,7 @@ exit 7
 
 @pytest.mark.parametrize("name,text", [
     ("deploy/install", BROKEN_INSTALL),
-    ("backend/team_restore.py", "raise SystemExit('migration failed')\n"),
+    ("backend/team_restore.py", rollback.MIGRATION_FAILS),
     ("backend/team_server.py", "raise SystemExit('the new server does not start')\n"),
 ], ids=["install fails and damages the runtime", "migration fails", "the service does not start"])
 def test_a_step_that_fails_after_the_switch_returns_code_and_data(site, name, text):
@@ -160,21 +160,24 @@ def test_a_step_that_fails_after_the_switch_returns_code_and_data(site, name, te
 def test_a_migration_that_changes_data_before_it_fails_leaves_no_trace(site):
     photo, = site.data.glob(f"projects/*/v2/inspections/{site.seeded['run']}/1")
     before = photo.read_bytes()
+    # The tool that makes the backup is the one that migrates.
     release = site.release("backend/team_restore.py", f"""
-import sqlite3, sys
-with open({str(photo)!r}, "r+b") as stream:
-    stream.write(b"written over in place")
-with sqlite3.connect({str(site.ledger)!r}) as db:
-    db.execute("drop table decisions")
-    db.execute("delete from hook")
-with sqlite3.connect({str(site.data / "assistant" / "assistant.sqlite")!r}) as db:
-    db.execute("delete from settings")
-    db.execute("drop table local_secret")
-for name in ("tls/server.key", "secrets/note", "mail password"):
-    with open({str(site.data)!r} + "/" + name, "w") as stream:
-        stream.write("gone")
-sys.exit(5)
-""")
+import sys
+if __name__ == "__main__" and sys.argv[1] == "migrate":
+    import sqlite3
+    with open({str(photo)!r}, "r+b") as stream:
+        stream.write(b"written over in place")
+    with sqlite3.connect({str(site.ledger)!r}) as db:
+        db.execute("drop table decisions")
+        db.execute("delete from hook")
+    with sqlite3.connect({str(site.data / "assistant" / "assistant.sqlite")!r}) as db:
+        db.execute("delete from settings")
+        db.execute("drop table local_secret")
+    for name in ("tls/server.key", "secrets/note", "mail password"):
+        with open({str(site.data)!r} + "/" + name, "w") as stream:
+            stream.write("gone")
+    sys.exit(5)
+""" + site.source("backend/team_restore.py"))
     done = site.upgrade(release)
     assert done.returncode == 5, (done.stdout, done.stderr)
     assert "새 버전이 고쳐 쓴 파일 1개를 업그레이드 전 백업에서 가져왔습니다." in done.stdout
@@ -192,25 +195,39 @@ def test_a_release_that_cannot_judge_is_a_missing_comparison(site):
     site.returned()
 
 
-def test_a_backup_that_fails_starts_the_untouched_service_again(site):
-    rollback.script(site.checkout / "deploy" / "backup", "#!/bin/sh\necho disk error >&2\nexit 9\n")
-    site.previous = site.commit()
-    release = site.release("deploy/install", "#!/bin/sh\nexit 0 # new\n")
-    done = site.upgrade(release)
-    assert done.returncode == 9, (done.stdout, done.stderr)
+@pytest.mark.parametrize("name,failing", [
+    ("backend/team_restore.py", """import sys
+if __name__ == "__main__" and sys.argv[1] == "backup":
+    sys.exit("disk error")
+"""),
+    # Enough room when the upgrade was checked, too little once the service stands still.
+    ("backend/disk_space.py", """
+import sys
+if sys.argv[1:2] == ["backup"]:
+    def capacity(path):
+        return 10 * 1024**4, 0, 5 * 1024**3
+""")], ids=["the tool fails", "too little space"])
+def test_a_backup_that_fails_starts_the_untouched_service_again(site, name, failing):
+    source = site.source(name)
+    done = site.upgrade(site.release(name, source + failing if name.endswith("space.py") else failing + source))
+    assert done.returncode == 1 and "The backup before the upgrade failed" in done.stderr, (done.stdout, done.stderr)
+    assert ("디스크" in done.stderr) == name.endswith("space.py"), done.stderr
     assert f"이전 버전이 실행 중입니다: {site.previous}" in done.stdout
     assert site.calls() == ["start", "stop", "start"]
+    assert not [path for path in (site.data / "backups").iterdir() if ".tar" in path.name or path.name.startswith(".backup-")]
     site.returned()
 
 
 def test_a_check_that_fails_only_after_the_stop_starts_the_untouched_service_again(site, tmp_path):
     release = site.release("backend/team_upgrade_precheck.py", f"""
 import pathlib, sys
-seen = pathlib.Path({str(tmp_path / "checked once")!r})
-if seen.exists():
-    sys.exit(3)
-seen.touch()
-""")
+if __name__ == "__main__":  # the tool that makes the backup imports this file
+    seen = pathlib.Path({str(tmp_path / "checked once")!r})
+    if seen.exists():
+        sys.exit(3)
+    seen.touch()
+    sys.exit()
+""" + site.source("backend/team_upgrade_precheck.py"))
     done = site.upgrade(release)
     assert done.returncode == 3, (done.stdout, done.stderr)
     assert f"이전 버전이 실행 중입니다: {site.previous}" in done.stdout
