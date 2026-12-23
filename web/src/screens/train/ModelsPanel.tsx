@@ -515,6 +515,7 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
 }
 
 function Metrics({ item }: { item: ModelListItem }) {
+  const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
   const testFirst = (item.metrics.test?.missed ?? -1) >= (item.metrics.val?.missed ?? -1);
@@ -522,6 +523,9 @@ function Metrics({ item }: { item: ModelListItem }) {
   const measured = item.metrics.val?.missed != null || item.metrics.test?.missed != null;
   return (
     <>
+      {again && (
+        <MetricLine warn>{`${R.reevaluateFirst(again)}: ${R.reevaluateWhy(again)}`}</MetricLine>
+      )}
       {(testFirst ? [test, val] : [val, test]).map((line) =>
         line ? <MetricLine key={line}>{line}</MetricLine> : null,
       )}
@@ -531,7 +535,7 @@ function Metrics({ item }: { item: ModelListItem }) {
       {!!item.testPhotoUses?.length && (
         <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
       )}
-      {!measured && (
+      {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
         </span>

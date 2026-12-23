@@ -112,7 +112,8 @@ import {
   type MaskState,
 } from './segmentation';
 import { readPackage } from '../../domain/zip';
-import type { AdvancedOptions } from '../training';
+import type { AdvancedOptions, MetricSummary } from '../training';
+import type { EvaluationRequired } from '../generated';
 import { FakeTraining, fakeCatalogue } from './training';
 import { createFakeTrainingInsight } from './trainingInsight';
 import { pixelsPerClass } from '../../domain/mask';
@@ -576,6 +577,60 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       e.sinceModel.add(id);
       e.sinceRun?.add(id);
     }
+  };
+  const listWithFigures = async (projectId: string) => {
+    const listed = training.list(projectId);
+    const models = {
+      ...listed,
+      items: listed.items.map((item) => ({
+        ...item,
+        timing: trainingInsight.timingOf(projectId, item.id),
+      })),
+    };
+    if (!models.items.length) return models;
+    const facts = await fakeTestFacts(projectId);
+    if (!facts) return models;
+    return {
+      ...models,
+      items: models.items.map((item) => ({
+        ...item,
+        metrics: {
+          ...item.metrics,
+          test: item.validationOnly
+            ? null
+            : {
+                total: facts.total,
+                missed: facts.missed,
+                failed: 0,
+              },
+        },
+      })),
+    };
+  };
+  /**
+   * 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 모델. 서버(evaluation_orientation)와 같은 답을 모든 화면에 준다.
+   * turned-photos: 평가 사진만, turned-learned: 학습 사진만, turned-training: 둘 다,
+   * turned-checking: 서버가 아직 확인하고 있다. 다시 평가하면 평가 안내만 없어지고 저장된 수치는 돌아오지 않는다.
+   */
+  const orientationOf = () => {
+    const checking = scene.has('turned-checking');
+    const fact = (photos: number) =>
+      checking
+        ? { status: 'unknown' as const, photos: 0, unread: photos, checking }
+        : { status: 'affected' as const, photos, unread: 0 };
+    const measured = [...reevaluations.values()].flat().some((e) => !e.partial);
+    const required: EvaluationRequired | null =
+      checking || scene.has('turned-photos') || scene.has('turned-training')
+        ? {
+            ...fact(3),
+            canReevaluate: true,
+            evaluatedAt: '2026-12-01T00:00:00+00:00',
+            reevaluatedAt: measured ? '2026-12-23T00:00:00+00:00' : null,
+          }
+        : null;
+    const learned =
+      checking || scene.has('turned-learned') || scene.has('turned-training') ? fact(12) : null;
+    return { required, learned };
   };
   /** 다시 평가한 기록 (모델 id → 최신 순) */
   const reevaluations = new Map<string, Reevaluation[]>();
@@ -1260,7 +1315,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               0,
             )
           : undefined;
-      return fakeRoutingForecast(
+      const forecast = fakeRoutingForecast(
         modelId,
         trial && evidence?.override ? { ...evidence, override: null } : evidence,
         fieldSettingsOf(projectId).fieldAuditPercent,
@@ -1270,6 +1325,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         openExample,
         labelled,
       );
+      const { required, learned } = orientationOf();
+      return {
+        ...forecast,
+        ...(required
+          ? { held: true, evaluationOrientation: required, evaluation: null, daily: null }
+          : {}),
+        ...(learned ? { held: true, trainingOrientation: learned, stored: null, fastest: [] } : {}),
+      };
     },
     async labelQueue(projectId, modelId) {
       const ds = rec(projectId).dataset;
@@ -1941,19 +2004,21 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
-      // 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 평가: 다시 평가하면 안내가 없어진다.
-      // 학습 사진까지 그대로 읽은 모델(turned-training)은 다시 평가해도 학습 사진 문단이 남는다.
-      const measured = [...reevaluations.values()].flat().some((e) => !e.partial);
-      const learned = scene.has('turned-training');
-      if (learned || (scene.has('turned-photos') && !measured))
+      const { required, learned } = orientationOf();
+      if (learned || (required && !required.reevaluatedAt))
         results.evaluationOrientation = {
-          ...(measured
-            ? { status: 'unaffected' as const, photos: 0 }
-            : { status: 'affected' as const, photos: 3 }),
-          unread: 0,
+          ...(required && !required.reevaluatedAt
+            ? {
+                status: required.status,
+                photos: required.photos,
+                unread: required.unread,
+                checking: required.checking,
+              }
+            : { status: 'unaffected' as const, photos: 0, unread: 0 }),
           canReevaluate: true,
-          ...(learned ? { training: { status: 'affected' as const, photos: 12, unread: 0 } } : {}),
+          ...(learned ? { training: learned } : {}),
         };
+      if (required) results.evaluationRequired = required;
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
@@ -2059,31 +2124,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return fakeCatalogue(rec(projectId).project.task, opts.rotatedUnapproved);
     },
     async listModels(projectId) {
-      const listed = training.list(projectId);
-      const models = {
-        ...listed,
-        items: listed.items.map((item) => ({
-          ...item,
-          timing: trainingInsight.timingOf(projectId, item.id),
-        })),
-      };
-      if (!models.items.length) return models;
-      const facts = await fakeTestFacts(projectId);
-      if (!facts) return models;
+      const known = await listWithFigures(projectId);
+      const { required } = orientationOf();
+      if (!required) return known;
+      const bare = (m: MetricSummary | null) =>
+        m && { total: m.total, correct: null, failed: null };
       return {
-        ...models,
-        items: models.items.map((item) => ({
+        ...known,
+        items: known.items.map((item) => ({
           ...item,
-          metrics: {
-            ...item.metrics,
-            test: item.validationOnly
-              ? null
-              : {
-                  total: facts.total,
-                  missed: facts.missed,
-                  failed: 0,
-                },
-          },
+          evaluationRequired: required,
+          metrics: { val: bare(item.metrics.val), test: bare(item.metrics.test) },
         })),
       };
     },
@@ -2120,10 +2171,33 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const models = training.list(projectId).items;
       const forModel = (id: string | null) =>
         models.some((item) => item.id === id && !item.validationOnly) ? facts : null;
+      const { required, learned } = orientationOf();
+      const current = !!preview.currentModelId && preview.currentModelId !== modelId;
       return {
         ...preview,
         candidateTest: forModel(modelId),
         currentTest: forModel(preview.currentModelId),
+        ...(required || learned
+          ? { passCriterion: { rule: 'held' as const, minimumDefects: 30, reason: null } }
+          : {}),
+        ...(required
+          ? {
+              candidate: null,
+              current: null,
+              candidateTest: null,
+              currentTest: null,
+              warning: 'evaluation_not_upright' as const,
+              reasonRequired: true,
+              candidateReevaluation: required,
+              ...(current ? { currentReevaluation: required } : {}),
+            }
+          : {}),
+        ...(learned
+          ? {
+              candidateTrainingOrientation: learned,
+              ...(current ? { currentTrainingOrientation: learned } : {}),
+            }
+          : {}),
       };
     },
     async retryOperationalAlert(projectId, deliveryId) {

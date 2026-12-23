@@ -105,8 +105,9 @@ def model_from_before(project, *, turned=(), region=None, copies=False):
 
 
 def started(project):
-    """What a server start and every opening of the project do."""
+    """What a server start and every opening of the project do, and the check of the photos that follows them."""
     designation.reconcile_pass_policy(project)
+    assert orientation.idle(60)
     return store.job_entry(project, MODEL)
 
 
@@ -213,9 +214,9 @@ def test_a_model_from_before_is_examined_once_and_only_an_unaffected_one_may_pas
         api.get(base + path).raise_for_status()
     charts(api, project["id"])
     assert not read, "a request read photo files"
-    # A definite answer is kept. One that could not be determined is tried again.
+    # The answer is kept. For one that could not be determined the next start looks again and reads nothing twice.
     again = started(project)
-    assert bool(read) is (expected["status"] == "unknown")
+    assert not read
     assert again["evaluationOrientation"] == kept
 
 
@@ -491,7 +492,8 @@ def test_a_new_evaluation_records_that_it_was_read_upright(prepared, monkeypatch
     assert source.is_dir() and evaluation["readUpright"] is True
     # Two photos lie on their side in the file.
     assert sizes == {(24, 12), (12, 24)}
-    # The older validation scores were examined with it, so nothing waits for the next start.
+    # The older validation scores are examined after it, in the background, so nothing waits for the next start.
+    assert orientation.idle(60)
     entry = store.job_entry(project, MODEL)
     assert entry["evaluationOrientation"]["status"] == "unaffected" and orientation.stands(project, MODEL)
 

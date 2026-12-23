@@ -7,6 +7,7 @@ import type { LabelDraftsApi } from './labelDrafts';
 import type {
   EvaluationCharts,
   EvaluationOrientation,
+  EvaluationRequired,
   InputIssues,
   InputIssueSample,
   LabelQueue,
@@ -677,6 +678,8 @@ export type { EvaluationOrientation };
 export interface Results {
   /** 저장한 평가가 방향 정보가 있는 사진을 검사와 다르게 읽었을 때만 있다. 다시 평가하면 없어진다. */
   evaluationOrientation?: EvaluationOrientation | null;
+  /** 저장된 평가의 수치가 검사 성능이 아니다. 다시 평가해 위 안내가 없어진 뒤에도 남는다. */
+  evaluationRequired?: EvaluationRequired | null;
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;

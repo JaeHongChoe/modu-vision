@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
-from .evaluation_orientation import EvaluationOrientation
+from .evaluation_orientation import EvaluationOrientation, EvaluationRequired
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
@@ -613,6 +613,8 @@ class CorrectionTarget(BaseModel):
 
 class ModelResultsResponse(Extensible):
     evaluationOrientation: EvaluationOrientation | None = None
+    evaluationRequired: EvaluationRequired | None = None
+    """The stored figures in this answer do not describe inspection, whether or not a later re-evaluation has others."""
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False
@@ -796,6 +798,8 @@ class ModelResponse(BaseModel):
     """How this model would inspect now, without scoring its held-out photos."""
     testPhotoUses: list[Literal["comparison", "enhancement"]] | None = None
     """Known additional uses of the test cohort. Missing records do not prove the photos have never been seen."""
+    evaluationRequired: EvaluationRequired | None = None
+    """The stored evaluation did not measure what inspection judges. ``metrics`` then holds photo totals only."""
     recordedClassificationMode: Literal["sorting", "inspection"] | None = None
     """The role used for this model's recorded metrics, unknown without a readable training manifest."""
     pretrainedWeights: PretrainedWeights | None = None

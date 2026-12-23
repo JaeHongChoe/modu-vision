@@ -141,7 +141,7 @@ export function ThresholdPreviewCard({
         <h2>{M.title}</h2>
         {data.evaluationOrientation ? (
           <p className="small" role="status">
-            <strong>{record.reevaluateFirst}.</strong>{' '}
+            <strong>{record.reevaluateFirst(data.evaluationOrientation)}.</strong>{' '}
             {record.reevaluateWhy(data.evaluationOrientation)}
           </p>
         ) : (

@@ -2093,7 +2093,8 @@ def current_verdicts(db, project, jid, items, *, reader=None, ledger=None):
     """Give each photo that is shown the verdict of now (``pass_stops``). A pass that was returned to a person, waits
     for its second person or is held by something since is re-check with the reason; what was said at the time goes to
     ``recordedVerdict``.
-    The last step of an answer: whatever else is attached reads the decision as it is recorded.
+    What reads the decision as it is recorded is attached before. After this only ``explanation_access.withhold`` runs:
+    it takes the explanation of a photo away and reads no verdict.
     ``reader``: a person who is to decide without knowing what was said (``blind_reader``): not told of a pass taken back.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
     ended = {item["id"] for item in items if item.pop("saidPass", False) and not reader}

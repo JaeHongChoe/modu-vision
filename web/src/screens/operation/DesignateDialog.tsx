@@ -160,6 +160,9 @@ function Body({
   });
   const pretrainedAdvice = usePretrainedNeedsText(inspectionNeedsPretrained, pretraining);
   const again = preview.candidateReevaluation;
+  // 종류 분류에는 자동 합격이 없다.
+  const learned = sorting ? null : preview.candidateTrainingOrientation;
+  const currentLearned = sorting ? null : preview.currentTrainingOrientation;
   const failed = candidateModel?.metrics.val?.failed;
   const noneTitle = failed ? M.dialog.warnPartialTitle : M.dialog.warnNoneTitle;
   const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
@@ -301,7 +304,9 @@ function Body({
         : filesChanged
           ? M.dialog.filesChangedTitle
           : notUpright
-            ? M.dialog.notUprightTitle
+            ? again?.checking
+              ? record.reevaluateFirst(again)
+              : M.dialog.notUprightTitle
             : preview.warning === 'no_defect_comparison'
               ? noneTitle
               : null;
@@ -562,15 +567,20 @@ function Body({
       )}
       {again && !notUpright && (
         <p className="small candidate-risk" role="note">
-          <strong>{record.reevaluateFirst}.</strong> {record.reevaluateWhy(again)}
+          <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
         </p>
       )}
       {preview.currentReevaluation && (
         <p className="small" role="note">
           <strong>
-            {M.dialog.colCurrent} · {record.reevaluateFirst}.
+            {M.dialog.colCurrent} · {record.reevaluateFirst(preview.currentReevaluation)}.
           </strong>{' '}
           {record.reevaluateWhy(preview.currentReevaluation)}
+        </p>
+      )}
+      {currentLearned && (
+        <p className="small" role="note">
+          <strong>{M.dialog.colCurrent}.</strong> {record.trainingHold(currentLearned)}
         </p>
       )}
       {changedFilesBesideWarning(preview) && (
@@ -578,7 +588,7 @@ function Body({
           <strong>{M.dialog.filesChangedTitle}.</strong> {M.dialog.filesChanged}
         </p>
       )}
-      {(verdictTitle || verdictLine || holdNotice || regionHold) && (
+      {(verdictTitle || verdictLine || holdNotice || regionHold || learned) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
           {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
@@ -594,7 +604,13 @@ function Body({
               <strong>{region.status.hold[regionHold]}</strong>
             </>
           )}
-          {held && !holdNotice && !regionHold && (
+          {learned && (
+            <>
+              {' '}
+              <strong data-testid="designation-learned">{record.trainingHold(learned)}</strong>
+            </>
+          )}
+          {held && !holdNotice && !regionHold && !learned && (
             <>
               {' '}
               <strong>{R2.verdictHeld}</strong>
@@ -748,7 +764,11 @@ function Body({
               <strong>{M.dialog.passAfter}</strong>{' '}
               {holdNotice
                 ? M.dialog.passStopped
-                : overview.passCriterion[preview.passCriterion.rule]}
+                : learned && preview.passCriterion.rule === 'held'
+                  ? learned.checking
+                    ? record.reevaluateFirst(learned)
+                    : record.trainingHeld
+                  : overview.passCriterion[preview.passCriterion.rule]}
               <br />
               {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
               {preview.passCriterion.reason &&

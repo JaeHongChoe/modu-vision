@@ -1542,6 +1542,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         selection,
         evaluationFacts,
         evaluationOrientation: (raw as ServerEvaluation).evaluationOrientation,
+        evaluationRequired: (raw as ServerEvaluation).evaluationRequired,
       };
     },
 

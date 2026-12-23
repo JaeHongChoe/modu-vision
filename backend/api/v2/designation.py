@@ -173,6 +173,9 @@ class DesignationPreview(BaseModel):
     candidateReevaluation: evaluation_orientation.EvaluationRequired | None = None
     """The candidate's stored evaluation is not given: it did not measure what inspection judges."""
     currentReevaluation: evaluation_orientation.EvaluationRequired | None = None
+    candidateTrainingOrientation: evaluation_orientation.TrainingOrientation | None = None
+    """The model learned from turned photos as stored, or that is not known: it passes nothing until a new training."""
+    currentTrainingOrientation: evaluation_orientation.TrainingOrientation | None = None
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
@@ -680,6 +683,9 @@ def _preview(request, project, model_id):
     candidate, candidate_test, training, held_out, again = facts_for(model_id, candidate_photos)
     current_facts, current_test, current_training, _, current_again = (
         facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, None))
+    # Such figures may stand and meet the criterion. The model still passes nothing, which the figures do not show.
+    learned = evaluation_orientation.training(project, model_id)
+    current_learned = evaluation_orientation.training(project, current) if current and current != model_id else None
     entry = state["jobs"].get(model_id, {})
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
@@ -732,6 +738,8 @@ def _preview(request, project, model_id):
         current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
         **({"candidateReevaluation": again} if again else {}),
         **({"currentReevaluation": current_again} if current_again else {}),
+        **({"candidateTrainingOrientation": learned} if learned else {}),
+        **({"currentTrainingOrientation": current_learned} if current_learned else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
         pretrainedRequired=needs_pretrained_file(project, model_id))
 
@@ -778,7 +786,9 @@ def designate(request, project, model_id, body: Designation | None):
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
-                   "evaluation_not_upright": "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
+                   "evaluation_not_upright": evaluation_orientation.CHECKING + " 지금 지정하려면 사유를 적으십시오."
+                                             if (preview.get("candidateReevaluation") or {}).get("checking") else
+                                             "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
                                              "필요한 모델입니다. 지금 지정하려면 사유를 적으십시오.",
                    "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. 표시한 평가는 바뀌기 전 파일의 결과입니다. "
                                           "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
@@ -1298,7 +1308,7 @@ def reconcile_pass_policy(project):
     released = withdraw_unavailable_exceptions(project)
     reset = reset_loose_miss_target(project)
     raised = reset_low_minimum(project)
-    evaluation_orientation.check_project(project)
+    evaluation_orientation.schedule(project)   # in the background: no start and no opening waits for photos
     return bool(released or reset is not None or raised is not None)
 
 

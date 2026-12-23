@@ -2651,8 +2651,8 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
                   "confusion": {"labels": labels, "cells": cells} if labels and isinstance(cells, list) else None}
     with store.edit_job(project,model_id) as current:
         current["evaluation"] = evaluation
-    # The validation scores of an older model may still have been read as stored.
-    evaluation_orientation.check(project, model_id)
+    # The validation scores and the training photos of an older model may still have been read as stored.
+    evaluation_orientation.schedule(project)
     return evaluation
 
 
@@ -2816,7 +2816,10 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
     notice = evaluation_orientation.notice(project, model_id, store.job_entry(project, model_id))
-    return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}))
+    # The notice of the figures goes with a complete re-evaluation. The stored figures above do not come back with it.
+    required = evaluation_orientation.required(project, model_id, store.job_entry(project, model_id))
+    return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
+                **({"evaluationRequired": required} if required else {}))
 
 
 def _operating_evidence(project, model_id, result, state=None):

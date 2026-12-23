@@ -36,6 +36,7 @@ HELD_REASONS = {
     "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
     "model_not_designated": "운영 모델이 아닙니다.",
 }
+LEARNED = "학습 사진 방향"
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
 MODEL_DECISION = "운영 판정 (표본 확인 전)"
 MODEL_SCOPE = "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다."
@@ -822,7 +823,8 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
 
 
 def model_cover(*, project, model_id, entry, result, rows, policy, policy_known, sources, generated, document,
-                person, zone, current, title):
+                person, zone, current, title, learned=None):
+    """``learned``: why this model passes nothing whatever its figures are, when its training photos are the reason."""
     total = len(rows)
     defects = [r for r in rows if r.get("defective") is True]
     goods = [r for r in rows if r.get("defective") is False]
@@ -909,8 +911,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
             line += f" · 놓칠 수 있는 비율의 상한(95% 신뢰수준) {upper:.1f}%"
         basis.append(["현장 확인", line])
     if status == "held":
-        why = reason or held_reason(evidence.get("reason") or policy.get("fieldReason"),
-                                    evidence.get("reentryEvidence") or policy.get("reentryEvidence")) or (
+        why = reason or learned or held_reason(evidence.get("reason") or policy.get("fieldReason"),
+                                               evidence.get("reentryEvidence") or policy.get("reentryEvidence")) or (
             "저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다.")
         basis.append(["보류 사유", why])
     basis.extend(exception_rows(policy, criterion if active else None, person))
@@ -938,7 +940,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         first = Chart("정답 종류별 분류 결과", "사진 수 (장)", "장", bars,
                       legend=legend(("맞게 분류", "accent"), ("다르게 분류", "fail")),
                       note="양품 이름표가 없어 정답 종류별 분류 결과를 그렸습니다.")
-    notes = []
+    notes = [f"{LEARNED}: {learned}"] if learned else []
     if not policy_known:
         notes.append("양품 이름표 또는 사진별 판정 근거가 부족해 운영 판정 수를 미측정으로 표시했습니다.")
     if result.get("stale"):

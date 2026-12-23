@@ -1394,7 +1394,7 @@ def recorded_test_photo_uses(entry):
             openapi_extra=policy("read"))
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
-    from . import inspection, model_manifests, model_timing, photo_pages, routes, store
+    from . import evaluation_orientation, inspection, model_manifests, model_timing, photo_pages, routes, store
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     project = routes._project(request)
@@ -1510,6 +1510,10 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                     metric["wrong"] = sum(truth != pred for truth, pred, _ in scores)
         if project["task"] == "detection":
             metrics["val"] = detector_history(entry, folder, metrics["val"])
+        if again := evaluation_orientation.required(project, model, entry):
+            # As everywhere: figures of photos read another way than inspection reads them are not this model's.
+            metrics = {split: metric and dict(total=metric.get("total"), correct=None, failed=None)
+                       for split, metric in metrics.items()}
         items.append(
             dict(
                 id=model,
@@ -1530,6 +1534,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 searchId=entry.get("searchId") or legacy_searches.get(model),
                 validationOnly=bool(entry.get("validationOnly")),
                 metrics=metrics,
+                **({"evaluationRequired": again} if again else {}),
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),

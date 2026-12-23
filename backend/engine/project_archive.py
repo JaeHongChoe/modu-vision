@@ -49,6 +49,8 @@ def _files(root: Path, excluded_root: Path | None = None, *, skip_sqlite_journal
             if name.startswith('.annotation-atomic-'):
                 continue  # Private publication backups are not project artifacts.
             path = parent / name
+            if path == root / 'v2' / 'photo-orientation.jsonl':
+                continue  # Grows while the photos of older models are checked. A restored project is checked again.
             if path.is_symlink():
                 raise ArchiveError("Project or source contains an unsupported file or symbolic link")
             if skip_sqlite_journals and name.endswith(("-wal", "-shm")) and _sqlite_file(path.with_name(name[:-4])):

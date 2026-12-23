@@ -159,7 +159,7 @@ export function DecisionStrip({
           <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
           {orientation && !measured ? (
             <>
-              <strong className="decision-num">{record.reevaluateFirst}</strong>
+              <strong className="decision-num">{record.reevaluateFirst(orientation)}</strong>
               <span className="decision-sub">{record.reevaluateWhy(orientation)}</span>
               {missed && (
                 <span className="decision-sub">

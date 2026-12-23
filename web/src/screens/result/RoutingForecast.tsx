@@ -69,7 +69,7 @@ export function ReviewFigure({
         </span>
       ) : f?.evaluationOrientation ? (
         <>
-          <strong className="decision-num">{record.reevaluateFirst}</strong>
+          <strong className="decision-num">{record.reevaluateFirst(f.evaluationOrientation)}</strong>
           <span className="decision-sub">{record.reevaluateWhy(f.evaluationOrientation)}</span>
         </>
       ) : f?.holdReason === 'normal_label_changed' ||
@@ -205,9 +205,12 @@ export function ForecastView({
   // 지정 창은 위에서 같은 말을 이미 한다.
   const orientationNote = f.evaluationOrientation && variant !== 'dialog' && (
     <>
-      <strong>{record.reevaluateFirst}.</strong> {record.reevaluateWhy(f.evaluationOrientation)}
+      <strong>{record.reevaluateFirst(f.evaluationOrientation)}.</strong>{' '}
+      {record.reevaluateWhy(f.evaluationOrientation)}
     </>
   );
+  // 불량 사진을 더 넣거나 현장에서 더 확인해도 열리지 않는다. 그 안내 대신 이유를 보인다.
+  const learned = f.trainingOrientation;
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
@@ -312,7 +315,13 @@ export function ForecastView({
       )}
       {unavailable && variant === 'dialog' && <p className="small">{E.field.deletedReview}</p>}
       {designationBlocked && <p className="small">{designationBlocked}</p>}
+      {learned && variant !== 'dialog' && (
+        <p className="small" data-testid="routing-training">
+          <strong>{record.trainingHold(learned)}</strong>
+        </p>
+      )}
       {f.held &&
+        !learned &&
         f.holdReason !== 'rotated_pass_not_offered' &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
           <div className="routing-missing">

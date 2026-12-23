@@ -212,6 +212,7 @@ export interface ServerEvaluation {
   explanationPhotos?: ModelResultsResponse['explanationPhotos'];
   /** 저장한 평가가 검사와 다른 방향으로 읽은 사진 (이전에 평가한 분류 모델에만) */
   evaluationOrientation?: ModelResultsResponse['evaluationOrientation'];
+  evaluationRequired?: ModelResultsResponse['evaluationRequired'];
 }
 
 export interface ServerJudgment {

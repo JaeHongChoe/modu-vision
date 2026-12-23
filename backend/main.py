@@ -357,8 +357,9 @@ async def _admitted_lifespan(app: FastAPI):
                 worker.join(max(0, until - time.monotonic()))
             app.state.inspection_threads = []
             # Repeats still to be returned stay queued in the ledger and are returned at the next start.
-            from backend.api.v2 import carried
+            from backend.api.v2 import carried, evaluation_orientation
             carried.idle(max(0, until - time.monotonic()), drop=True)
+            evaluation_orientation.idle(max(0, until - time.monotonic()), drop=True)
         app.state.search_shutdown = True
         logger.info("Initiating Vision AI Studio backend shutdown...")
         try:

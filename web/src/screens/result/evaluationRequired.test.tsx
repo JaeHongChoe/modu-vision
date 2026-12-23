@@ -61,3 +61,36 @@ describe('다시 평가가 필요한 모델의 예상량', () => {
     expect(html).toContain('다시 평가한 수치는 결과 확인의 평가 기록에 있습니다.');
   });
 });
+
+describe('학습 사진만 다른 방향으로 읽은 모델', () => {
+  const learned = {
+    modelId: 'm',
+    held: true,
+    auditPercent: 0,
+    trainingOrientation: { status: 'affected', photos: 12, unread: 0 },
+    stored: null,
+    field: { confirmed: 0, missed: 0, needed: 58, target: 0.05, waiting: false, met: false },
+    fastest: [],
+  } as unknown as RoutingForecast;
+
+  it('불량 사진이나 현장 확인을 더 요구하지 않고 이유를 보인다', () => {
+    const html = show(<ForecastView forecast={learned} variant="full" titleId="t" />);
+    expect(html).toContain('학습 사진 12장을 검사와 다른 방향으로 학습한 모델입니다.');
+    expect(html).toContain('새로 학습할 때까지 자동 합격을 보류');
+    expect(html).not.toMatch(/58|불량 사진을 더|가장 빠른/);
+  });
+
+  it('확인이 끝나지 않았으면 그렇게 말하고 다시 평가하라고 하지 않는다', () => {
+    const facts = { ...forecast.evaluationOrientation!, status: 'unknown', photos: 0, checking: true };
+    const html = show(
+      <ForecastView
+        forecast={{ ...forecast, evaluationOrientation: facts } as RoutingForecast}
+        variant="summary"
+        titleId="t"
+      />,
+    );
+    expect(html).toContain('방향 확인 중');
+    expect(html).toContain('확인은 자동으로 진행');
+    expect(html).not.toContain('다시 평가');
+  });
+});

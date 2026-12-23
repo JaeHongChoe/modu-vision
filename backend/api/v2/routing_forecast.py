@@ -110,6 +110,8 @@ class RoutingForecast(BaseModel):
     can clear the region hold, but does not replace the saved per-photo scores."""
     evaluationOrientation: evaluation_orientation.EvaluationRequired | None = None
     """The stored evaluation did not measure what inspection judges, so nothing is forecast from it."""
+    trainingOrientation: evaluation_orientation.TrainingOrientation | None = None
+    """The model learned from turned photos as stored, or that is not known. Only a new training opens its passes."""
     evaluation: RoutedCounts | None = None
     fieldBatch: FieldBatch | None = None
     daily: DailyLoad | None = None
@@ -275,6 +277,9 @@ def forecast(request, project, model_id):
     if again := evaluation_orientation.required(project, model_id):
         out.update(held=True, evaluationOrientation=again)
         known = False
+    if learned := evaluation_orientation.training(project, model_id):
+        out.update(held=True, trainingOrientation=learned)
+        held = True
     mismatch = applied.get("regionMismatch")
     if mismatch or applied.get("regionHold"):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
@@ -303,11 +308,12 @@ def forecast(request, project, model_id):
     missed = facts["missed"] if facts else 0
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
-    out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
-                         **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
-                         **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
-                         minimum=minimum, needed=max(0, minimum - defects),
-                         met=bool(facts) and not designation.has_misses(facts) and defects >= minimum)
+    if not learned:   # Otherwise an evaluation that stands would read as missing, or as short of defects.
+        out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
+                             **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
+                             **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
+                             minimum=minimum, needed=max(0, minimum - defects),
+                             met=bool(facts) and not designation.has_misses(facts) and defects >= minimum)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
     if "additionalZeroMissDefectsNeeded" in gate:
@@ -322,8 +328,8 @@ def forecast(request, project, model_id):
         out["fieldBatch"] = field_batch(project, model_id, state, gate, percent)
     labelled = labelled_defects(project, state) if project["task"] in ("classification", "anomaly") else None
     out["labelledDefects"] = labelled
-    if applied.get("regionHold") or hold_reason:
-        # Current-rule counts alone cannot clear these holds.
+    if applied.get("regionHold") or hold_reason or learned:
+        # Current-rule counts alone cannot clear these holds, and neither more defects nor confirmations undo a training.
         return out
     if not out["stored"]["met"] and not again:
         if missed or located or class_errors:

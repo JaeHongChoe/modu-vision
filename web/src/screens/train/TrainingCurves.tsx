@@ -14,6 +14,7 @@ import { ErrorBlock } from '../../components/StateMessage';
 import { metricLine } from '../../domain/training';
 import { trainingRunNumber } from '../../domain/modelNames';
 import { common as actions, training } from '../../messages';
+import { record } from '../../messages.record';
 import { scorePercentText } from '../../domain/thresholdText';
 import { Card } from '../../components/Card';
 import { TrainingPages } from '../../components/TrainingPages';
@@ -258,6 +259,7 @@ function SingleFitValidation({ projectId, jobId }: { projectId: string; jobId: s
   const [open, setOpen] = useState(false);
   const models = useModels(projectId, open);
   const model = models.data?.items.find((m) => m.id === jobId);
+  const again = model?.evaluationRequired;
   const summary = metricLine('val', model?.metrics.val ?? null);
   return (
     <details className="adv" onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -270,6 +272,10 @@ function SingleFitValidation({ projectId, jobId }: { projectId: string; jobId: s
             </p>
           ) : models.isError ? (
             <ErrorBlock message={models.error.message} onRetry={() => void models.refetch()} />
+          ) : again ? (
+            <p className="small">
+              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+            </p>
           ) : summary ? (
             <div className="stack-sm">
               <p>{summary}</p>

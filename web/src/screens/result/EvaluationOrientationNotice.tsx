@@ -12,19 +12,25 @@ export function EvaluationOrientationNotice({
   projectId,
   modelId,
   facts,
+  readOnly = false,
 }: {
   projectId: string;
   modelId: string | null;
   facts: EvaluationOrientation;
+  /** 다시 평가할 권한이 없는 역할: 문장만 보인다 */
+  readOnly?: boolean;
 }) {
   const api = useApi();
   const run = useReevaluate(projectId, modelId);
   const { status } = facts;
+  const again = status !== 'unaffected' && !facts.checking;
   return (
     <div className="warn" role="status" data-testid="evaluation-orientation">
       {status !== 'unaffected' && <p>{M.orientation({ ...facts, status })}</p>}
-      {facts.training && <p>{M.orientationTraining(facts.training)}</p>}
-      {status !== 'unaffected' && facts.canReevaluate && modelId && api.evaluations && (
+      {facts.training && !(facts.checking && facts.training.checking) && (
+        <p>{M.orientationTraining(facts.training)}</p>
+      )}
+      {again && !readOnly && facts.canReevaluate && modelId && api.evaluations && (
         <div className="acts">
           <Button
             size="sm"
