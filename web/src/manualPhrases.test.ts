@@ -43,6 +43,7 @@ const FROM_SERVER: Record<string, string> = {
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
   '부품 직접 확인': 'backend/api/v2/decision_records.py',
   '판정 당시 검사 영역': 'backend/api/v2/inspection.py',
+  '지금 합격으로 내보내지 않는 이유': 'backend/api/v2/pass_stops.py',
   '카메라 시각 확인': 'integrations/gateway/commission_report.py',
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
