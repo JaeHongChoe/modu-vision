@@ -209,7 +209,7 @@ describe('단위는 제목과 같다', () => {
 
 describe('사전 학습 파일 없이 학습한 모델은 지정할 수 있다고 하지 않는다', () => {
   const next = (value: string) => ({ recall: null, next: value }) as never;
-  it('서버 설정으로 끈 모델도 위치 검증을 통과해야 시험 검사를 알린다', () => {
+  it('서버 설정으로 끈 모델도 위치 검증을 통과해야 비운영 검사를 알린다', () => {
     const allowed = { recall: null, next: 'pretrainedServer' } as const;
     expect(serverTrialOnly(allowed)).toBe(true);
     expect(inspectionBlock(allowed)).toBeNull();

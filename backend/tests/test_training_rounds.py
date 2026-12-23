@@ -1,0 +1,82 @@
+"""Which validated round a training keeps, and what a person reads when none is left (S151). No engine runs here."""
+import pytest
+
+from backend.api.v2 import search_jobs, training_history
+from backend.engine.training_rounds import (NOTHING_LEARNED, NOTHING_LEARNED_EXIT, kept_round, nothing_learned,
+                                            same_answer)
+
+RAW = (f"RuntimeError: getitune 학습 엔진이 오류로 끝났습니다 (종료 코드 {NOTHING_LEARNED_EXIT}). "
+       "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
+
+
+def rounds(*counts, defects=9, goods=18):
+    return [dict(epoch=n, missed=missed, rejected=rejected, defects=defects, goods=goods)
+            for n, (missed, rejected) in enumerate(counts, 1)]
+
+
+@pytest.mark.parametrize("counts, kept", [
+    # The walk of 2026-12-23: round 3 calls every photo a defect, a later one gets 22 of 27 right with two misses.
+    ([(9, 0), (9, 0), (0, 18), (2, 3)], 4),
+    ([(2, 3), (0, 18)], 1),
+    # Among usable rounds the order stays: fewest missed defects, then fewest over-rejects, then the earliest.
+    ([(1, 0), (0, 17), (0, 5), (0, 6)], 3),
+    ([(1, 4), (1, 2), (1, 2)], 2),
+    ([(0, 0)], 1),
+    # Rejecting all good photos while missing a defect is still two answers.
+    ([(1, 18)], 1),
+])
+def test_the_kept_round_tells_the_two_kinds_apart(counts, kept):
+    chosen = kept_round(rounds(*counts))
+    assert chosen["epoch"] == kept
+    assert not nothing_learned(rounds(*counts))
+
+
+@pytest.mark.parametrize("counts", [
+    [(0, 18), (0, 18), (0, 18)],
+    [(9, 0), (9, 0)],
+    [(9, 0), (0, 18), (9, 0)],
+    [(0, 18)],
+], ids=["every round rejects everything", "every round passes everything", "both in turn", "a single round"])
+def test_no_round_is_kept_when_every_one_gives_a_single_answer(counts):
+    assert kept_round(rounds(*counts)) is None
+    assert nothing_learned(rounds(*counts))
+
+
+def test_validation_photos_of_one_kind_do_not_decide_that_nothing_was_learned():
+    only_defects = rounds((2, 0), (0, 0), (0, 0), defects=4, goods=0)
+    assert not any(map(same_answer, only_defects))
+    assert kept_round(only_defects)["epoch"] == 2 and not nothing_learned(only_defects)
+    only_goods = rounds((0, 3), (0, 0), defects=0, goods=4)
+    assert kept_round(only_goods) is None and not nothing_learned(only_goods)
+    assert kept_round([]) is None and not nothing_learned([])
+
+
+def test_the_round_kept_so_far_is_the_round_kept_at_the_end():
+    """The training writes its checkpoint whenever the newest round is the kept one."""
+    seen, saved = [], None
+    for row in rounds((0, 18), (3, 1), (9, 0), (1, 6), (1, 6), (0, 18), (1, 2)):
+        seen.append(row)
+        if kept_round(seen) is row:
+            saved = row
+    assert saved is kept_round(seen) and saved["epoch"] == 7
+
+
+def test_a_training_without_a_kept_round_fails_with_a_reason_and_a_next_step():
+    failure = training_history.explain(RAW)
+    assert failure == {"code": "unknown", "detail": NOTHING_LEARNED}
+    assert NOTHING_LEARNED.startswith("학습하지 못했습니다.") and NOTHING_LEARNED.endswith("십시오.")
+    # Other exit codes stay what they were.
+    other = RAW.replace(f"종료 코드 {NOTHING_LEARNED_EXIT}", f"종료 코드 {NOTHING_LEARNED_EXIT}0")
+    assert training_history.explain(other) == {"code": "unknown", "detail": other}
+
+
+def test_members_read_the_reason_too_but_no_worker_text():
+    entry = {"last_state": "failed", "runs": 1, "maxRuns": 2, "automatic": True, "error": RAW,
+             "created_at": 1_000.0, "finished_at": 1_060.0,
+             "candidates": [{"options": {}, "jobId": "job_a", "state": "failed", "error": RAW}]}
+    view = search_jobs.view({"id": "p"}, "job_search", entry)
+    member = training_history.visible_job({**view, "kind": "search"}, {"administrator": False})
+    assert member["candidates"][0]["failure"] == {"code": "unknown", "detail": NOTHING_LEARNED}
+    assert "error" not in member and "error" not in member["candidates"][0]
+    run = training_history.visible_run(training_history.row("job_search", entry, {}), {"administrator": False})
+    assert run["failure"] == {"code": "unknown", "detail": NOTHING_LEARNED}

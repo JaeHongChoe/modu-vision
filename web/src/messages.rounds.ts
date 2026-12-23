@@ -1,0 +1,29 @@
+/**
+ * 모든 사진에 같은 답을 내는 모델: 그런 회차뿐이라 학습이 실패로 끝났을 때와, 모델 비교표에 그런 모델이 있을 때의 문장.
+ * 용어는 messages.ts 첫머리의 용어집을 따른다.
+ */
+import { num } from './domain/num';
+
+export const rounds = {
+  /**
+   * 남길 회차가 없어 실패한 학습. 서버(backend/engine/training_rounds.py의 NOTHING_LEARNED)가 두 문장을 이어
+   * 한 줄로 보낸다. 실패 까닭의 code가 생기면 원인과 할 일을 나누어 보인다.
+   */
+  failure: {
+    reason:
+      '학습하지 못했습니다. 모든 회차의 모델이 검증 사진 전체에 같은 판정을 내려 보관할 모델이 없습니다.',
+    next: '이름표를 확인하고 양품과 불량 사진을 늘린 뒤 학습 강도를 ‘꼼꼼하게’로 정해 다시 학습하십시오. 반복되면 서버의 사전 학습 파일 상태를 관리자와 확인하십시오.',
+  },
+  compare: {
+    order: '놓친 불량이 적은 순서이고, 같으면 과검출, 재검이 적은 순서입니다.',
+    criterionOrder:
+      '저장한 판정 기준에서 놓친 불량이 적은 순서입니다. 같으면 과검출, 재검이 적은 순서입니다.',
+    lastPlace: '양품을 모두 불량으로 본 모델은 놓친 불량이 적어도 맨 아래에 둡니다.',
+    everyGood: (goods: number) =>
+      goods === 1 ? '양품 1장을 불량으로 봄' : `양품 ${num(goods)}장을 모두 불량으로 봄`,
+    fewestRejects: '동률 중 과검출 최소',
+    reviewMostly: (name: string, review: number, total: number) =>
+      `‘${name}’ 모델은 비교한 ${num(total)}장 중 ${num(review)}장을 재검으로 보냈습니다.`,
+    reviewAdvice: '놓친 불량 수와 함께 사람이 확인해야 하는 장수도 살펴보십시오.',
+  },
+} as const;

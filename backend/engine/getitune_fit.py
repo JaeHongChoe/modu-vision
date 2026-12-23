@@ -244,9 +244,12 @@ def fit(path, work):
 
     normal_ids = {classes.index(name) for name in recipe.get("normal_classes", []) if name in classes}
     recall_checkpoint = work / "defect-recall.ckpt"
+    # -I removes the script directory. Only add the trusted engine source directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from training_rounds import NOTHING_LEARNED_EXIT, kept_round, nothing_learned
+    rounds = []
 
     class Progress(Callback):
-        best_errors = None
         loss_sum = loss_batches = 0
         validated = None
 
@@ -281,14 +284,11 @@ def fit(path, work):
             if budget and time.monotonic() - self.fit_started >= budget:
                 trainer.should_stop = True
                 observed["timeBudgetReached"] = True
-            if not self.defects:
-                return
-            errors = (self.misses, self.rejects)
-            if self.best_errors is None or errors < self.best_errors:
-                self.best_errors = errors
+            rounds.append(dict(epoch=trainer.current_epoch + 1, missed=self.misses, rejected=self.rejects,
+                               defects=self.defects, goods=self.goods))
+            if kept_round(rounds) is rounds[-1]:
                 trainer.save_checkpoint(recall_checkpoint)
-                observed["checkpoint_selection"] = dict(metric="defect_recall", epoch=trainer.current_epoch + 1,
-                                                        missed=self.misses, rejected=self.rejects, defects=self.defects)
+                observed["checkpoint_selection"] = dict(metric="defect_recall", **rounds[-1])
 
         def on_train_start(self, trainer, pl_module):
             self.fit_started = time.monotonic()
@@ -353,6 +353,10 @@ def fit(path, work):
                  callbacks=[*callbacks, Progress()])
     if cancel.exists():
         return
+    if nothing_learned(rounds):
+        # The worker log keeps the counts. No model file is written.
+        print("No round kept, every one gave all validation photos the same answer: " + json.dumps(rounds), flush=True)
+        sys.exit(NOTHING_LEARNED_EXIT)
     if detection:
         observed["checkpoint_metric"] = engine.trainer.checkpoint_callback.monitor
     chosen = recall_checkpoint if recall_checkpoint.is_file() else Path(engine.checkpoint)
