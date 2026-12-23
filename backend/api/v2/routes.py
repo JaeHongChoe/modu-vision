@@ -2786,10 +2786,10 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             result = dict(result, currentLabels=targets)
     from .designation import needs_pretrained_file, summarize
     state, counts = store.metadata(project)
+    facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
     if project["task"] == "classification" and result.get("mistakes"):
         from .missed_evidence import mistake_kinds
-        result = dict(result, mistakes=mistake_kinds(project, entry, state, result["mistakes"]))
-    facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
+        result = dict(result, mistakes=mistake_kinds(project, entry, facts_state, result["mistakes"]))
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).

@@ -359,6 +359,24 @@ def test_stored_mistakes_keep_the_kind_they_had_when_measured(missed):
     assert [row["kind"] for row in kinds] == ["missed", "falseAlarm", "other"]
 
 
+def test_the_result_opens_after_a_good_label_is_chosen_for_a_model_that_only_sorted(missed, evaluate):  # noqa: F811
+    """The settings alone, without the photos, are what the result request has at hand. (``evaluate`` stands in for the
+    lookup of a trained model.)"""
+    _, client, _, base, project, photo = missed
+    with store.transaction(project) as state:
+        store.set_normal_label(state, None)
+        state["explicit_roles"] = True
+    freeze(project)
+    url = base + "/models/model/results"
+    before = client.get(url)
+    assert before.status_code == 200, before.text
+    assert ["kind" in row for row in before.json()["mistakes"]] == [False]
+    client.patch(base, json={"normalLabel": "OK"}, headers={"If-Match": client.get(base).headers["etag"]}).raise_for_status()
+    after = client.get(url)
+    assert after.status_code == 200, after.text
+    assert [row["kind"] for row in after.json()["mistakes"]] == ["missed"]
+
+
 def test_reading_the_record_changes_nothing_and_an_unchanged_model_is_read_once(missed, monkeypatch):
     _, _, _, _, project, photo = missed
     calls = []
