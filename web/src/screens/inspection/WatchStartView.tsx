@@ -24,6 +24,7 @@ import { inspection as I } from '../../messages';
 import { line as L } from '../../messages.line';
 import { operation as O } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
+import { InputFolderFacts, inputOptions, useInputFolder } from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
@@ -69,6 +70,7 @@ export function WatchStartView({ project }: { project: Project }) {
     select: setCopyTo,
     missing: missingOutput,
   } = useFolderChoice(outputs, false);
+  const source = useInputFolder(project.id, folders.data, chosen);
   const watching =
     !runs.isError && runs.data?.find((r) => r.watch?.folder === chosen && isOpenRun(r));
   const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
@@ -192,6 +194,7 @@ export function WatchStartView({ project }: { project: Project }) {
                   <FolderSelect
                     id="watch-folder"
                     className="select"
+                    displayName={source.label}
                     value={chosen}
                     onChange={(e) => setFolder(e.target.value)}
                   >
@@ -200,10 +203,13 @@ export function WatchStartView({ project }: { project: Project }) {
                         {I.folderAgain}
                       </option>
                     )}
-                    {inputs.map((c) => (
-                      <option key={c}>{c}</option>
+                    {inputOptions(folders.data).map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.label}
+                      </option>
                     ))}
                   </FolderSelect>
+                  {chosen && <InputFolderFacts folder={source} live marker={mode === 'marker'} />}
                   <span className="hint">{L.watch.folderNote}</span>
                 </div>
               )}
@@ -387,6 +393,7 @@ export function WatchStartView({ project }: { project: Project }) {
                 Boolean(missingOutput) ||
                 error?.code === 'not_found' ||
                 chosen === '' ||
+                source.hold ||
                 start.isPending ||
                 forbidden ||
                 gatePending

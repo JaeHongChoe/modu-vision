@@ -2,6 +2,7 @@ import type { AnomalyThresholds } from './anomaly';
 import type {
   AppliedInspectionRegion,
   DuplicateFrames,
+  InspectionInput,
   InspectionModelSwitch,
   PassCriterion,
   RegionReview,
@@ -98,6 +99,8 @@ export interface InspectionRun {
   createdAt: string | null;
   /** 서버에 등록된 입력 폴더 이름. 사진을 올린 검사는 null */
   folder: string | null;
+  /** 이 검사가 읽은 입력 폴더에 딸린 복사 폴더의 등록 이름. 서버가 폴더 자체를 대조하며, 알 수 없으면 null */
+  ownOutput?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
   /** 확정·되돌리기를 보낼 때 함께 보낸다. 검사 기준이 바뀌면 달라진다. */
@@ -156,6 +159,8 @@ export interface WatchSettings {
 
 export interface InspectionFolders {
   input: string[];
+  /** 입력 폴더마다 경로(관리자에게만), 열 수 있는지, 학습 사진을 가져온 폴더인지. 이전 서버에는 없다. */
+  inputs?: InspectionInput[];
   output: string[];
   outputNames?: Record<string, string>;
 }

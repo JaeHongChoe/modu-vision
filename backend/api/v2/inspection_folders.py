@@ -351,13 +351,13 @@ def registry(request, *, migrate=True, preview=False):
         if "outputName" not in {col["name"] for col in db.execute("pragma table_info(folders)")}:
             db.execute("alter table folders add column outputName text")
         db.execute("create table if not exists label_inputs(folder_id text primary key, identity text not null)")
+        db.execute("create table if not exists migration(id integer primary key)")
         # Which folders the photos of a project were imported from, by the identity of the folder. Imports before
         # ``training_recorded.at`` were not recorded. Every import opens this registry, so a new one has missed none.
         db.execute("""create table if not exists training_inputs(project text not null, identity text not null,
                    at real not null, primary key(project, identity))""")
         db.execute("create table if not exists training_recorded(id integer primary key, at real not null)")
         db.execute("insert or ignore into training_recorded values(1,?)", (0 if first else time.time(),))
-        db.execute("create table if not exists migration(id integer primary key)")
         db.execute("""create table if not exists audit(at real, actor text, event text,
                    folder_id text, previous text, current text)""")
         db.execute("""create table if not exists roots(id text primary key, path text unique not null,
@@ -482,6 +482,19 @@ def _check_label_input(projects, path, opened, saved):
         raise ApiV2Error(412, "folder_changed", "등록한 입력 폴더가 바뀌었습니다. 이름표를 가져오려면 경로를 확인하고 다시 등록하십시오.")
 
 
+def record_import(request, project, options, result):
+    """Photos of this project now come from this folder. Called while the import still claims the registration, after
+    ``label_input`` has compared the opened folder with its saved identity. Never fails a finished import."""
+    if request is None or not result["job"] or options.duplicatePolicy == "attach":
+        return      # an upload, a preview, or labels for photos the project already had
+    try:
+        with registry(request) as db:
+            db.execute("""insert or ignore into training_inputs select ?, l.identity, ? from label_inputs l
+                       join folders f on f.id=l.folder_id where f.name=?""", (project["id"], time.time(), options.folder))
+    except (ApiV2Error, OSError, sqlite3.Error):
+        logger.exception("The folder of a finished import could not be recorded")
+
+
 @contextmanager
 def label_input(request, project, name, *, preview=False):
     """Open the same scoped source for a direct import or either assistant approval.
@@ -523,19 +536,6 @@ def registered(request, kind, name, *, db=None):
         if expected is not None and expected.get(kind) != directory_revision(row, kind, opened[1]):
             raise ApiV2Error(412, "folder_changed", "승인한 서버 폴더가 바뀌었습니다. 등록 정보를 다시 확인하십시오.")
         yield opened
-
-
-def record_import(request, project, options, result):
-    """Photos of this project now come from this folder. Called while the import still claims the registration, after
-    ``label_input`` has compared the opened folder with its saved identity. Never fails a finished import."""
-    if request is None or not result["job"] or options.duplicatePolicy == "attach":
-        return      # an upload, a preview, or labels for photos the project already had
-    try:
-        with registry(request) as db:
-            db.execute("""insert or ignore into training_inputs select ?, l.identity, ? from label_inputs l
-                       join folders f on f.id=l.folder_id where f.name=?""", (project["id"], time.time(), options.folder))
-    except (ApiV2Error, OSError, sqlite3.Error):
-        logger.exception("The folder of a finished import could not be recorded")
 
 
 def _registration_revision(row):

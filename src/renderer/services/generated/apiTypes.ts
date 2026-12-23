@@ -2004,13 +2004,6 @@ export type FolderName = {
   outputName?: string | null;
 };
 
-export type FolderPhotos = {
-  photos: number | null;
-  photosMore: boolean;
-  countedAt: string;
-  unreadable: boolean;
-};
-
 export type FolderRegistration = {
   name: string;
   outputName?: string | null;
@@ -2290,6 +2283,13 @@ export type InspectionInput = {
   unreadable: boolean;
   training: boolean | null;
   output: boolean;
+};
+
+export type InspectionInputPhotos = {
+  photos: number | null;
+  photosMore: boolean;
+  countedAt: string;
+  unreadable: boolean;
 };
 
 export type InspectionReceipt = {
@@ -5299,7 +5299,7 @@ export interface ApiResponseBody {
   "DELETE /api/v2/projects/{project_id}/inference-keys/{kid}": KeyRevoked;
   "PUT /api/v2/projects/{project_id}/inference-keys/{kid}": KeySettings;
   "GET /api/v2/projects/{project_id}/inspection-folders": InspectionFolders;
-  "GET /api/v2/projects/{project_id}/inspection-folders/photos": FolderPhotos;
+  "GET /api/v2/projects/{project_id}/inspection-folders/photos": InspectionInputPhotos;
   "GET /api/v2/projects/{project_id}/inspection-region": InspectionRegionState;
   "PUT /api/v2/projects/{project_id}/inspection-region": InspectionRegionState;
   "DELETE /api/v2/projects/{project_id}/inspections/{jid}": ArchivedInspection;

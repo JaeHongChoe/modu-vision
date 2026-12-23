@@ -48,9 +48,10 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
+from . import folder_facts
 from .verdict import project_normal_classes
 from . import display_names
-from . import folder_facts, inspection_region
+from . import inspection_region
 from .decision_reasons import reason_message
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -74,7 +75,7 @@ def inspection_folders(project_id: str, request: Request, limit: Limit = 100, of
 
 
 @router.get("/inspection-folders/photos", openapi_extra=policy("read"))
-def inspection_folder_photos(project_id: str, request: Request, folder: str) -> folder_facts.FolderPhotos:
+def inspection_folder_photos(project_id: str, request: Request, folder: str) -> folder_facts.InspectionInputPhotos:
     routes._project(request)
     return folder_facts.count_photos(request, folder, SUFFIXES)
 
@@ -1370,6 +1371,7 @@ def start_watch(project_id: str, model_id: str, request: Request, body: watch.Wa
 
 @router.post("/inspections/{jid}/watch/{action}", responses={200: {"model": InspectionStatus}},
              openapi_extra=policy("destructive"))
+@folder_facts.with_own_output
 def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"], request: Request):
     root = context(request, jid)
     project = routes._project(request)
@@ -1387,9 +1389,8 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
         db.commit()
         if action == "resume":
             launch(request, project, root)
-    summary = status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                     tell_waiting=getattr(request.state, "tell_waiting", True))
-    return _status_for_reader(_with_own_output(request, project, summary), display_names.display_zone(request))
+    return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
+                                     tell_waiting=getattr(request.state, "tell_waiting", True)), display_names.display_zone(request))
 
 
 def context(request, jid):
@@ -1759,11 +1760,6 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     return view
 
 
-def _with_own_output(request, project, summary):
-    spec = json.loads(registered_job(project, summary["id"])["spec_json"])
-    return dict(summary, ownOutput=folder_facts.own_output(request, spec))
-
-
 def _status_for_reader(summary, zone, state=None):
     """Translate the response, never the policy snapshot, revision, or deleted-run summary."""
     entries = (state or {}).get("jobs") or {}
@@ -1853,6 +1849,7 @@ def list_inspections(project_id: str, request: Request,
 
 
 @router.get("/inspections/{jid}", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("read"))
+@folder_facts.with_own_output
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
     summary = status(context(request, jid), project=routes._project(request), check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
@@ -1860,11 +1857,11 @@ def inspection_status(project_id: str, jid: str, request: Request):
     claims = getattr(request.state, "inspection_claims", None)
     if claims is not None:
         summary["reviewClaims"] = claims
-    summary = _with_own_output(request, routes._project(request), summary)
     return _status_for_reader(summary, display_names.display_zone(request), state)
 
 
 @router.post("/inspections/{jid}/cancel", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("destructive"))
+@folder_facts.with_own_output
 def cancel_inspection(project_id: str, jid: str, request: Request):
     project = routes._project(request)
     root = receipt(project, jid)
@@ -1879,9 +1876,8 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
             transition(jid, "abort")
         elif state == "running":
             transition(jid, "stop")
-    summary = status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                     tell_waiting=getattr(request.state, "tell_waiting", True))
-    return _status_for_reader(_with_own_output(request, project, summary), display_names.display_zone(request))
+    return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
+                                     tell_waiting=getattr(request.state, "tell_waiting", True)), display_names.display_zone(request))
 
 
 def attach_undo_records(db, request, items):

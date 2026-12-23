@@ -1675,13 +1675,6 @@ export type FolderName = {
   outputName?: string | null;
 };
 
-export type FolderPhotos = {
-  photos: number | null;
-  photosMore: boolean;
-  countedAt: string;
-  unreadable: boolean;
-};
-
 export type FolderRegistration = {
   name: string;
   outputName?: string | null;
@@ -1918,6 +1911,13 @@ export type InspectionInput = {
   unreadable: boolean;
   training: boolean | null;
   output: boolean;
+};
+
+export type InspectionInputPhotos = {
+  photos: number | null;
+  photosMore: boolean;
+  countedAt: string;
+  unreadable: boolean;
 };
 
 export type InspectionList = {
@@ -5821,7 +5821,7 @@ export interface Operations {
       folder: string;
     };
     responses: {
-      "200": FolderPhotos;
+      "200": InspectionInputPhotos;
       "422": HTTPValidationError;
     };
   };

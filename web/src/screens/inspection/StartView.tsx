@@ -37,6 +37,7 @@ import { line as L } from '../../messages.line';
 import { RunStatus } from './RunStatus';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
+import { InputFolderFacts, inputOptions, useInputFolder } from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
@@ -73,6 +74,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const kind: SourceKind = picked ?? 'upload';
   const admin = useCanAdminister();
   const { chosen, select: setFolder, missing: removed } = useFolderChoice(choices);
+  const source = useInputFolder(project.id, folders.data, kind === 'folder' ? chosen : '');
   const listingStorage = storageWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
   const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
@@ -92,7 +94,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
     !storage &&
     !locked &&
     (kind === 'folder'
-      ? chosen !== '' && !folders.isError && startError?.code !== 'not_found'
+      ? chosen !== '' && !source.hold && !folders.isError && startError?.code !== 'not_found'
       : files.length > 0 && !overLimit);
 
   const begin = () => {
@@ -240,6 +242,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                       <FolderSelect
                         id="insp-folder"
                         className="select"
+                        displayName={source.label}
                         value={chosen}
                         onChange={(e) => {
                           start.reset();
@@ -251,10 +254,13 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                             {M.folderAgain}
                           </option>
                         )}
-                        {choices.map((c) => (
-                          <option key={c}>{c}</option>
+                        {inputOptions(folders.data).map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.label}
+                          </option>
                         ))}
                       </FolderSelect>
+                      {chosen && <InputFolderFacts folder={source} />}
                       <span className="hint">{M.folderNote}</span>
                       <span className="hint">{M.folderOnce}</span>
                     </div>

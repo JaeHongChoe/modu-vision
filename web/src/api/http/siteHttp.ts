@@ -21,6 +21,7 @@ import { createHttpLifecycle } from './lifecycleHttp';
 import { createHttpLine } from './lineHttp';
 import type { InspectionChoice } from '../inspection';
 import { createHttpReading } from './readingHttp';
+import { createHttpFolders } from './foldersHttp';
 import { createHttpSynthetic } from './syntheticHttp';
 import { createHttpEnhancement } from './enhancementHttp';
 import { createHttpAlertMail } from './alertMailHttp';
@@ -190,6 +191,7 @@ export function createHttpSite(
     ...createHttpLifecycle(http),
     ...createHttpLine(http, resolveModel),
     ...createHttpReading(http),
+    ...createHttpFolders(http),
     ...createHttpSynthetic(http),
     ...createHttpEnhancement(http),
     ...createHttpAlertMail(http),

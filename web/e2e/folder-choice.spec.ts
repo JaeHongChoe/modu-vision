@@ -165,3 +165,112 @@ test('판정별 복사: 다른 라인의 대상만 있으면 고르지 않고 �
     page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' }),
   ).toContainText('2라인 입고 · 판정별 복사 폴더');
 });
+
+const STATES = [
+  '가져온 학습 사진',
+  '대량 입고',
+  '느린 드라이브',
+  '연결이 끊긴 드라이브',
+  '1라인 입고',
+];
+const UNREADABLE = /이 폴더를 열 수 없어 검사를 시작할 수 없습니다/;
+
+/** 고른 폴더 아래의 경로와 사진 수 */
+const facts = (page: Page) => page.locator('.folder-facts');
+
+test('폴더 검사: 고른 폴더의 경로와 사진 수를 시작 전에 말하고, 열 수 없는 폴더는 시작을 막는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const replaced = await register(page, { input: STATES, output: [] });
+  await openStart(page);
+  replaced();
+  const start = page.getByRole('button', { name: '검사 시작', exact: true });
+  await expect(facts(page)).toHaveCount(0);
+  // 학습 사진을 가져온 폴더는 그렇게 표시하고 맨 뒤에 둔다
+  await expect(input(page).locator('option')).toHaveText([
+    '선택하지 않음',
+    ...STATES.slice(1),
+    '가져온 학습 사진 (학습 사진을 가져온 폴더)',
+  ]);
+
+  await input(page).selectOption('1라인 입고');
+  await expect(facts(page)).toContainText('서버 경로 /data/lines/1라인 입고');
+  await expect(facts(page)).toContainText('이 폴더에 사진 12장이 있습니다.');
+  await expect(start).toBeEnabled();
+  await expect(facts(page)).toBeInViewport({ ratio: 1 });
+
+  // 새 폴더를 묻는 동안 앞 폴더의 수가 남지 않는다
+  const seen = page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const texts: string[] = [];
+        const box = document.querySelector('.folder-facts') as HTMLElement;
+        new MutationObserver(() => {
+          texts.push(box.innerText);
+          if (box.innerText.includes('이상')) resolve(texts);
+        }).observe(box, { childList: true, subtree: true, characterData: true });
+      }),
+  );
+  await input(page).selectOption('대량 입고');
+  await expect(facts(page)).toContainText('이 폴더에 사진 5,000장 이상이 있습니다.');
+  const texts = await seen;
+  expect(texts[0]).toContain('폴더의 사진 수를 확인하고 있습니다.');
+  expect(texts.filter((text) => text.includes('대량') && text.includes('12장'))).toEqual([]);
+
+  await input(page).selectOption('느린 드라이브');
+  await expect(facts(page)).toContainText('이 폴더의 사진 수를 확인하지 못했습니다.');
+  await expect(facts(page)).not.toContainText(/\d장/);
+  await expect(start).toBeEnabled();
+
+  await input(page).selectOption('연결이 끊긴 드라이브');
+  await expect(facts(page)).toContainText(UNREADABLE);
+  await expect(facts(page)).not.toContainText(/\d장/);
+  await expect(start).toBeDisabled();
+  await page.getByRole('button', { name: '폴더 다시 확인' }).click();
+  await expect(facts(page)).toContainText(UNREADABLE);
+  await expect(start).toBeDisabled();
+
+  // 학습 사진의 폴더도 고를 수 있다
+  await input(page).selectOption('가져온 학습 사진');
+  await expect(facts(page)).toContainText('사진 240장');
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page.locator('#main')).toContainText("서버 폴더 '가져온 학습 사진'");
+});
+
+test('실시간 검사: 이미 있는 사진도 검사한다고 시작 전에 말하고, 열 수 없는 폴더는 시작을 막는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const replaced = await register(page, { input: [...STATES, '빈 폴더'], output: [] });
+  await page.goto('/p/recent-screw/operate/inspect/watch?fake=fast');
+  replaced();
+  const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+  await input(page).selectOption('1라인 입고');
+  await expect(facts(page)).toContainText(
+    '이 폴더에 이미 사진 12장이 있습니다. 시작하면 이 사진들도 검사합니다.',
+  );
+  await expect(facts(page)).toBeInViewport({ ratio: 1 });
+  await expect(start).toBeEnabled();
+  await input(page).selectOption('대량 입고');
+  await expect(facts(page)).toContainText('이미 사진 5,000장 이상이 있습니다. 시작하면');
+  await input(page).selectOption('빈 폴더');
+  await expect(facts(page)).toContainText('이 폴더에 아직 사진이 없습니다.');
+  await input(page).selectOption('연결이 끊긴 드라이브');
+  await expect(facts(page)).toContainText(UNREADABLE);
+  await expect(start).toBeDisabled();
+  await input(page).selectOption('1라인 입고');
+  await expect(start).toBeEnabled();
+  // 완료 표시 방식은 완료 표시가 있는 사진만 검사한다
+  await page.locator('input[name="arrival"][value="marker"]').check({ force: true });
+  await expect(facts(page)).toContainText('이 가운데 완료 표시가 있는 사진도 검사합니다.');
+});
+
+test('경로는 관리자에게만 보인다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&role=manager');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await input(page).selectOption('2라인 입고');
+  await expect(facts(page)).toContainText('사진 12장이 있습니다.');
+  await expect(facts(page)).not.toContainText('서버 경로');
+});

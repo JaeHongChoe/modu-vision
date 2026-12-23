@@ -8,3 +8,11 @@
   order: 1;
   flex-basis: 100%;
 }
+/* 두 시작 화면: 고른 폴더의 서버 경로와 사진 수 */
+.folder-facts {
+  display: grid;
+  gap: var(--s-1);
+}
+.folder-facts .mono {
+  overflow-wrap: anywhere;
+}

@@ -14,7 +14,7 @@ describe('폴더 고르기', () => {
     expect(folderChoice([], undefined, null)).toEqual({ chosen: '', missing: '' });
   });
 
-  it('검사의 입력 폴더와 같은 등록 항목만 미리 고르고, 없으면 다른 라인을 고르지 않는다', () => {
+  it('검사의 입력 폴더에 딸린 복사 폴더만 미리 고르고, 없으면 다른 라인을 고르지 않는다', () => {
     expect(folderChoice(LINES, undefined, '3라인 입고').chosen).toBe('3라인 입고');
     expect(folderChoice(['1라인 입고'], undefined, '3라인 입고')).toEqual({
       chosen: '',
@@ -44,9 +44,14 @@ describe('화면에서 처음 고른 폴더', () => {
     folder: string | null,
     options = LINES,
     offerOwn?: boolean,
+    ownOutput: string | null | undefined = folder,
   ) => {
     const client = new QueryClient();
-    client.setQueryData(keys.inspection('p1', 'r1'), { id: 'r1', folder } as InspectionRun);
+    client.setQueryData(keys.inspection('p1', 'r1'), {
+      id: 'r1',
+      folder,
+      ownOutput,
+    } as InspectionRun);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <InspectionPlace.Provider value={{ projectId: 'p1', ...(runId ? { runId } : {}) }}>
@@ -70,5 +75,12 @@ describe('화면에서 처음 고른 폴더', () => {
     expect(first('r1', null)).toBe('[|]');
     // 읽지 않은 다른 검사
     expect(first('r2', '3라인 입고')).toBe('[|]');
+  });
+
+  it('이름이 아니라 서버가 폴더를 대조한 답을 따르고, 답이 없으면 고르지 않는다', () => {
+    // 등록 이름이 바뀌었다
+    expect(first('r1', '3라인 입고', LINES, true, '2라인 입고')).toBe('[2라인 입고|]');
+    // 이름은 같지만 다른 폴더에 다시 쓰였거나, 폴더를 대조할 기록이 없다
+    expect(first('r1', '3라인 입고', LINES, true, null)).toBe('[|]');
   });
 });

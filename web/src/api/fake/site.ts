@@ -9,6 +9,7 @@ import type { EnhancementApi } from '../enhancement';
 import { createFakeAlertMail } from './alertMail';
 import type { SetupApi } from '../setup';
 import type { RegionApi } from '../region';
+import { createFakeFolders } from './folders';
 
 type LifecycleDeps = Parameters<typeof createFakeLifecycle>[0];
 type LineDeps = Parameters<typeof createFakeLine>[0];
@@ -39,5 +40,6 @@ export function createFakeSite(
     ...createFakeAlertMail(speedUp, failedMail),
     ...setup,
     ...region,
+    ...createFakeFolders(speedUp),
   };
 }

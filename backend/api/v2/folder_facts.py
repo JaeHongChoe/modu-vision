@@ -2,6 +2,8 @@
 the training photos came from it, how many photos it holds, and which copy folder belongs to it."""
 from contextlib import closing
 from datetime import datetime, timezone
+from functools import wraps
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -10,6 +12,7 @@ import time
 
 from pydantic import BaseModel, Field
 
+from backend.engine.job_store import ledger
 from . import inspection_folders as folders
 from .errors import ApiV2Error, not_found
 
@@ -22,7 +25,7 @@ class InspectionInput(BaseModel):
     output: bool = Field(description="This registration also has a folder for copies.")
 
 
-class FolderPhotos(BaseModel):
+class InspectionInputPhotos(BaseModel):
     photos: int | None = Field(description="Supported files now, sub-folders included; null if not counted, never 0 for that")
     photosMore: bool = Field(description="Counting stopped at its limit of files or of time; there may be more.")
     countedAt: str
@@ -172,3 +175,13 @@ def own_output(request, spec):
     if len(names) == 1:
         return names[0]
     return spec.get("folder") if spec.get("folder") in names else None
+
+
+def with_own_output(route):
+    """Every answer of one inspection's status names its copy folder: a screen keeps the last answer it got, also the
+    one to a stop or a pause. The run file drops the identity after the intake; the job ledger keeps it."""
+    @wraps(route)
+    def answer(*, jid, request, **values):
+        summary = route(jid=jid, request=request, **values)
+        return dict(summary, ownOutput=own_output(request, json.loads(ledger().record(jid)["spec_json"])))
+    return answer

@@ -9,7 +9,7 @@ export const InspectionPlace = createContext<{ projectId: string; runId?: string
 });
 
 /**
- * 폴더는 사람이 고른다. 사람이 고르기 전에는 이 검사의 입력 폴더와 같은 등록 항목(own)만 미리 고르고,
+ * 폴더는 사람이 고른다. 사람이 고르기 전에는 이 검사의 입력 폴더에 딸린 복사 폴더(own)만 미리 고르고,
  * 그런 항목이 없으면 하나뿐인 폴더라도 고르지 않는다. 이름 순서로 고르면 다른 라인의 폴더를 읽거나 쓴다.
  * 고른 폴더의 등록이 해제되면 다른 폴더로 바꾸지 않고 멈춘다.
  */
@@ -23,7 +23,10 @@ export function folderChoice(
   return { chosen, missing: chosen ? '' : (picked ?? '') };
 }
 
-/** offerOwn: 연 검사의 입력 폴더와 이름이 같은 등록 항목을 미리 고른다. 시작 화면에서는 고를 것이 없다. */
+/**
+ * offerOwn: 연 검사의 입력 폴더에 딸린 복사 폴더를 미리 고른다. 이름은 다른 폴더에 다시 쓸 수 있으므로 서버가
+ * 폴더 자체를 대조한 답(ownOutput)만 쓴다. 시작 화면에서는 고를 것이 없다.
+ */
 export function useFolderChoice(options: readonly string[], offerOwn = true) {
   const { projectId, runId } = useContext(InspectionPlace);
   // 검사 화면은 검사를 읽은 뒤에 폴더 목록을 그리고, 검사의 입력 폴더는 바뀌지 않는다. 그래서 다시 요청하지 않는다.
@@ -37,7 +40,7 @@ export function useFolderChoice(options: readonly string[], offerOwn = true) {
     ...folderChoice(
       options,
       pick?.place === place ? pick.name : undefined,
-      offerOwn ? run?.folder : null,
+      offerOwn ? run?.ownOutput : null,
     ),
     select: (name: string) => setPick({ place, name }),
   };
