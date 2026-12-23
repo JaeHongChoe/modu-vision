@@ -74,6 +74,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as NotYet
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from hashlib import file_digest, sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -1830,7 +1831,8 @@ def unfinished(project):
     with decision_records.connection(directory) as db:
         if not db.execute("select 1 from mes.copy_files where published=0 limit 1").fetchone():
             return 0
-    # Whoever publishes holds the project lock from the plan to the end, so what is open now was left by a stop.
+    # Whoever publishes holds the project lock from the plan until the files are visible, so what is open now was left by a
+    # stop, or is a pass of a watch that is visible and gets its receipt: ``_there`` has the drive write it first as well.
     with store.project_lock(project), decision_records.connection(directory) as db:
         rows = db.execute("""select run,snapshot,folder,stage,at,case when snapshot='' then pid end,min(name)
                              from mes.copy_files where published=0 group by 1,2,3,4,5,6""").fetchall()
@@ -1840,7 +1842,8 @@ def unfinished(project):
             settled += _unfinished(project, directory, *row)
         except Exception:
             # One inspection that cannot be read leaves its own copy open (``issues``) and stops no other.
-            logging.getLogger(__name__).exception("An interrupted copy is compared later")
+            logging.getLogger(__name__).exception("An interrupted copy of the inspection %s (project %s) is compared later",
+                                                  row[0], project["id"])
     return settled
 
 
@@ -1900,15 +1903,18 @@ def _unfinished_file(project, copy, found):
 
 # ---------------------------------------------------------------- what really lies in the folders
 
+NOT_LOOKED_INTO = "The copies in a folder of the project %s could not be compared with their list"
 _COPY_NAME = re.compile(r"([0-9a-f]{32})-([1-9][0-9]*)-(.+)", re.DOTALL)
 
 
-def look(project, *, again=False):
+def look(project, *, unlisted, again=False):
     """At a start: the folders themselves are asked where the copied files lie. A store that was restored from a backup is
     older than its folders: a file can lie in the pass folder while the list says 재검, or be in no list at all. The list
     is corrected, and the comparison that follows moves what does not belong there. Where a file recorded as a pass lies in
     another folder nothing is corrected: a decision that was lost may have put it there, and it does not go back by itself.
 
+    ``unlisted``: also the files that are in no list. Not while the settings cannot be read yet: then nothing comes on the
+    list (``list_receipts``), because everything on it would leave the pass folder.
     ``again``: only the folders that could not be looked into before. A folder that does not answer, or whose pass folder is
     not there, is asked again in each round. Returns whether the list was corrected."""
     directory, key = store.v2_dir(project), str(store.v2_dir(project))
@@ -1920,7 +1926,7 @@ def look(project, *, again=False):
     groups = {}
     for copy in copies:
         groups.setdefault((copy["folder"], copy["registration"]), ([], {}))[0].append(copy)
-    for folder, registration, run, names in _watches(project):
+    for folder, registration, run, names in _watches(project) if unlisted else ():
         groups.setdefault((folder, registration), ([], {}))[1][run] = names
     if again:
         groups = {group: groups[group] for group in before or () if group in groups}
@@ -1931,7 +1937,7 @@ def look(project, *, again=False):
             blocked = _locate(project, first)
             if blocked and blocked[1] == RELEASED:
                 continue   # the server may not look into it any more
-            found = blocked or _in_time(first["open"] or folder, lambda: _lying(project, first, mine, runs), MOVE_SECONDS)
+            found = blocked or _in_time(first["open"] or folder, partial(_lying_or_named, project, first, mine, runs), MOVE_SECONDS)
             if found[0] != FOUND:
                 left.add((folder, registration))
                 continue
@@ -1942,8 +1948,7 @@ def look(project, *, again=False):
                 corrected = _correct(project, directory, changes) or corrected
         except Exception:   # one folder that raises leaves the others to be looked into
             left.add((folder, registration))
-            logging.getLogger(__name__).exception("The copies in a folder of the project %s could not be compared with their list",
-                                                  project["id"])
+            logging.getLogger(__name__).exception(NOT_LOOKED_INTO, project["id"])
     with _guard:
         _unseen.pop(key, None)
         if left:
@@ -1973,6 +1978,15 @@ def _watches(project):
             continue
         for registration in registrations or {None}:
             yield folder, registration, root.name, names
+
+
+def _lying_or_named(project, *folder):
+    """``_lying`` in the thread that waits for the folder: what it raises is told with the name of the project."""
+    try:
+        return _lying(project, *folder)
+    except Exception as exc:
+        logging.getLogger(__name__).exception(NOT_LOOKED_INTO, project["id"])
+        return FAILED, type(exc).__name__, None
 
 
 def _lying(project, first, copies, runs):
@@ -2059,22 +2073,22 @@ def _compare_due(project):
         starting = key in _starting
         _starting.discard(key)
     if starting:
-        done, listed = None, ()
+        done, listed, all_files = None, (), state is not None
         try:
             if state is None:
                 pass_stops.settings_round(project, start=True)
-                if unstarted.unlisted(project):
+                if all_files := unstarted.unlisted(project):
                     listed = list_receipts(project, {})
             else:   # not before: while a first start converts the settings they cannot be read, and no file may move for that
                 listed = list_receipts(project, state)
-            look(project)
+            look(project, unlisted=all_files)
             done = _compare(project, state, "1", again=state is not None, listed=listed)
         finally:
             if done is None or state is None:
                 with _guard:
                     _starting.add(key)
         return done or 0
-    if key in _unseen and look(project, again=True):
+    if key in _unseen and look(project, unlisted=state is not None, again=True):
         return _compare(project, state, "1", again=state is not None) or 0
     began = time.monotonic()
     if began < _compare_at.get(key, 0):
@@ -2117,7 +2131,8 @@ def _carry_out(project, retry):
                     break
         except Exception:
             # One inspection that cannot be read keeps its file on record and stops no other.
-            logging.getLogger(__name__).exception("A copied file was left in its queue")
+            logging.getLogger(__name__).exception("A copied file of the inspection %s (project %s) was left in its queue",
+                                                  row["run"], project["id"])
     return len(rows)
 
 

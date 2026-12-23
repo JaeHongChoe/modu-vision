@@ -16,7 +16,9 @@ from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import (  #
 )
 from backend.tests.test_crosscheck_paths import decide, shade, stop, until
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
-from backend.tests.test_pass_copy_place_2026_12_22 import alerts, listen, receipt, shown, staged
+from backend.tests.test_pass_copy_place_2026_12_22 import (  # noqa: F401  (no_round_by_itself: autouse fixture)
+    alerts, listen, no_round_by_itself, receipt, shown, staged,
+)
 
 
 def base_of(run):
@@ -313,6 +315,13 @@ def start_again(project):
     live_copies.settle(project, retry=True, wait=None, start=True)
 
 
+def rejected_with_its_removal_lost(api, run, monkeypatch):
+    """No round follows either: the round compares the list with the records, and would find the copy."""
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        assert decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code == 200
+
+
 @pytest.mark.parametrize("named", [True, False])
 def test_a_start_finds_the_second_removal_that_was_lost_and_does_not_repeat_it(sorted_pass, monkeypatch, named):  # noqa: F811
     """The photo was withdrawn once before. Its second rejection was kept and the removal of the second copy was not.
@@ -323,9 +332,7 @@ def test_a_start_finds_the_second_removal_that_was_lost_and_does_not_repeat_it(s
         db.execute("insert into mes.live_copy_returns(run,pid,publication,name,folder,state,at) "
                    "values(?,1,?,?,'검사','moved','2026-12-22T00:00:00+00:00')",
                    (run.split("/")[-1], ".earlier" if named else "", copy.name))
-    with monkeypatch.context() as patch:
-        patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
-        reject(api, run, project)
+    rejected_with_its_removal_lost(api, run, monkeypatch)
     assert copy.exists() and len(rows(project)) == 1
     start_again(project)
     found = rows(project)
@@ -339,9 +346,7 @@ def test_a_start_finds_the_second_removal_that_was_lost_and_does_not_repeat_it(s
 def test_an_open_removal_without_a_name_is_this_copys(sorted_pass, monkeypatch, state, detail):  # noqa: F811
     """A second row for the same copy would be a second alert, and one more to record."""
     api, project, run, _, _, _, copy = sorted_pass
-    with monkeypatch.context() as patch:
-        patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
-        reject(api, run, project)
+    rejected_with_its_removal_lost(api, run, monkeypatch)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("insert into mes.live_copy_returns(run,pid,name,folder,state,detail,at) values(?,1,?,'검사',?,?,'1')",
                    (run.split("/")[-1], copy.name, state, detail))

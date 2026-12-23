@@ -266,7 +266,7 @@ def test_a_pass_taken_back_right_after_its_copy_is_published_leaves_the_pass_fol
 
     monkeypatch.setattr(live_copies.StagedCopy, "confirm", reject_first)
     drop("a.png", 200)
-    until(lambda: len(seen) == 2 and copies() == {"재검": ["a.png"]})  # the file moves before the request answers
+    until(lambda: len(seen) == 2 and copies() == {"불합격": ["a.png"]})  # the file moves before the request answers
     assert seen == [{"합격": ["a.png"]}, 200] and passed(api, run) == 0
     # The server moves the file, makes that durable on the drive, and only then puts it on record.
     until(lambda: returns(project) == [("a.png", "sorted", "moved", "decision_changed")])
@@ -482,6 +482,7 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
     with monkeypatch.context() as earlier:
         earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
         earlier.setattr(copy_verdict, "copy_verdict", lambda label, item, facts, now: (label, None))
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)   # it asked once, before the copy
         run = start()
         drop("a.png", 200, "a")
         until(lambda: copies() == {"합격": ["a.png"]})

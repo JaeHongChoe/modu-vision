@@ -14,7 +14,7 @@ from threading import Event
 from fastapi.testclient import TestClient
 import pytest
 
-from backend.api.v2 import decision_records, inspection, inspection_folders as folders, live_copies, store
+from backend.api.v2 import carried, decision_records, inspection, inspection_folders as folders, live_copies, store
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: F401  (fixtures)
     REG, ROOTS, allow, client_for, isolated, local, register, shared,
 )
@@ -25,6 +25,13 @@ from backend.tests.test_crosscheck_paths import decide, returns, shade, stop, un
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_review_claude_allowed_folders_2026_12_22 import REPO, replace_folder
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401  (fixture)
+
+
+@pytest.fixture(autouse=True)
+def no_round_by_itself(isolated, monkeypatch):  # noqa: F811
+    """The loop that looks at interrupted copies must not come between a stop and the look at what it left; a test that
+    needs a round makes one."""
+    monkeypatch.setattr(carried, "RETRY_SECONDS", 3600)
 
 
 def receipt(project, run):

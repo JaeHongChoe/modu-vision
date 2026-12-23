@@ -14,7 +14,7 @@ import pytest
 
 from backend.api.v2 import decision_records, inspection, live_copies, store
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixture)
-    KINDS, PASS, REJECT, REVIEW, floor, folders,
+    KINDS, PASS, REJECT, REVIEW, floor, folders, team,
 )
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: F401  (fixtures)
     REG, allow, client_for, isolated, local,
@@ -26,7 +26,10 @@ from backend.tests.test_crosscheck_paths import decide, shade, stop, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, goodbad, model_pass, stand_in, stored_evaluation_pass,
 )
-from backend.tests.test_pass_copy_place_2026_12_22 import alerts, listen, receipt, shown
+from backend.tests.test_one_project_stops_no_start_2026_12_23 import MEMORY
+from backend.tests.test_pass_copy_place_2026_12_22 import (  # noqa: F401  (no_round_by_itself: autouse fixture)
+    alerts, listen, no_round_by_itself, receipt, shown,
+)
 from backend.tests.test_pass_copy_publications_2026_12_22 import record, unclear  # noqa: F401  (fixture)
 
 
@@ -56,7 +59,7 @@ def test_a_planned_pass_that_is_nowhere_is_not_copied_again(unclear, monkeypatch
         with monkeypatch.context() as patch:
             patch.setattr(live_copies, "settle", lambda *args, **kwargs: 0)
             for word, revision in (("NG", 0), ("OK", 1)):
-                answer = decide(api, run, api.get(run).json(), 1, word, revision, override=bool(revision), visibleMs=700)
+                answer = decide(api, run, api.get(run).json(), 1, word, revision, override=True, visibleMs=700)
                 assert answer.status_code == 200, answer.text
         assert status_of_copy(project)[0] == "pending"
         live_copies.settle(project, wait=None)
@@ -229,6 +232,10 @@ def test_a_project_whose_folders_cannot_be_compared_stops_no_other_at_a_start(tm
             file, = (share / "out" / REJECT).glob("*part.png")
             file.rename(share / "out" / PASS / file.name)   # the store is older than the folder
             parts.append(SimpleNamespace(base=base, project=project, share=share, name=file.name))
+    until(lambda: not inspection._workers, 30)
+    for module, names in MEMORY:   # a new process knows nothing of what this one compared
+        for name in names:
+            getattr(module, name).clear()
     broken, whole = parts
     lying, raising = live_copies._lying, [True]
 
