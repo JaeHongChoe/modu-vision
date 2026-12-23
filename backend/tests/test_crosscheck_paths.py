@@ -987,9 +987,11 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
     copy = again[chosen["name"]]
     others = [p for p in again.values() if p["name"] != chosen["name"]]
     assert all(p["decision"] is None and p["verdict"] in ("REVIEW", "NG") for p in others), others
-    # No pass is carried (C1, ruling of 2026-12-23): the same photo in the next inspection waits for a person again, on
-    # identical evidence too, for the reason the model gave the first time.
-    assert chosen["verdict"] == copy["verdict"] == "REVIEW" and copy.get("reason") == chosen.get("reason"), (chosen, copy)
+    # No pass is carried (C1, ruling of 2026-12-23): on the same photo the next inspection says again exactly what the
+    # model said the first time, for the same reason. The anomaly model leaves it to a person.
+    assert (copy["verdict"], copy.get("reason")) == (chosen["verdict"], chosen.get("reason")), (chosen, copy)
+    if task == "anomaly":
+        assert copy["verdict"] == "REVIEW", copy
     assert copy["decision"] is None and copy["decisionSourceRun"] is None, copy
     assert after["counts"].get("OK", 0) == 0
     # The person rejects it after all: nothing becomes a pass, here or in the next inspection.
