@@ -128,7 +128,7 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
         assert target["review"]["region"] == {
             "count": 1, "bounds": [1, 2, 8, 3], "previous": None, "inherited": False,
             "imageSize": [64, 64], "points": [[1, 2], [9, 2], [9, 5], [1, 5]],
-            "evidenceHash": fingerprint,
+            "evidenceHash": fingerprint, "endsPass": False,
         }
     writes = []
 

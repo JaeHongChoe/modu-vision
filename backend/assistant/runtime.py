@@ -1261,7 +1261,7 @@ class Runtime:
             if name in ("confirm_line", "undo_inspection", "review_inspection"):
                 # What the server recorded: a pass that still waits for its second person is no pass yet. An
                 # agreement or a reject needs no word here.
-                waiting = (raw.get("lineSecondCheck") or {}).get("state") if name == "confirm_line" else (
+                waiting = ("pending" if "second_check_pending" in raw["reasons"] else None) if name == "confirm_line" else (
                     raw.get("secondCheck") if raw.get("recordedVerdict") == "OK" else None)
                 result.pop("secondCheck", None)
                 if waiting in ("pending", "unmatched"):

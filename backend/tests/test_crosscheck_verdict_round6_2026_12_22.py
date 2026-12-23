@@ -758,8 +758,8 @@ def test_read_across_raise_and_decision(reviewers, monkeypatch):
     check(not seen["counts"].get("OK"), seen["counts"])
 
 
-@finding("Part B (C4): R6-27 가림 대상으로 배정되는 관리자가 첫 판정을 바로 읽습니다")
 def test_blind_assignee_with_management_access(reviewers):
+    """Part B (C4): R6-27 가림 대상으로 배정되는 관리자가 첫 판정을 바로 읽습니다."""
     api, other, base, _ = reviewers
     percent(api, base, 100)
     run = later(api, base)

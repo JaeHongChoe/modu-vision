@@ -647,7 +647,8 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
     if body.secondCheckPercent > before:
         # Turned on: a pass one person gave is no pass from now on; its copies in a pass folder follow at once
         # (``second_check_raise``).
-        second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        with store.after_approval():
+            second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
     return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind)
 
 

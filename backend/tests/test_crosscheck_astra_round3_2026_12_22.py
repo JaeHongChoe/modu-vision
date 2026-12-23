@@ -581,16 +581,19 @@ def test_undo_after_two_decisions(session, monkeypatch):
     decide(client, run, summary, 1, "NG", 1, override=True, visibleMs=800).raise_for_status()
     fields = dict(revision=2, policyRevision=summary["policyRevision"])
     rid, card = propose(session, pid, "undo_inspection", jid=run.split("/")[-1], pid=1, **fields)
+    # C2: 취소는 합격을 되살리지 않습니다. 먼저 합격으로 판정한 기록이 있어도 사진은 재검으로 남고, 카드가 그렇게 말합니다.
     if card["type"] == "approval":
         view = card["target"]["review"]
-        assert view["initial"] == "OK" and not view["reviewAfterUndo"]
+        assert view["reviewAfterUndo"] and view["initial"] == "REVIEW"
         decline(client, rid, card)
     else:
         assert card["type"] == "error" and card["status"] == 422
     # 같은 사진과 같은 개정 번호로 화면이 보내는 요청을 보냅니다.
     direct = client.delete(run + "/photos/1/decision", params=fields)
     direct.raise_for_status()
-    assert direct.json()["decision"] == "OK"
+    left = direct.json()
+    assert "OK" not in (left["verdict"], left["decision"]) and left["returnedFor"] == "decision_undone", left
+    assert not client.get(run).json()["counts"].get("OK")
     if card["type"] == "error":
         raise Difference((card["status"], direct.status_code))
 

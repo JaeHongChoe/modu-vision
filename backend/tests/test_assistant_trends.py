@@ -6,9 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.api.v2 import decision_records, operation_trends
+from backend.api.v2 import carried, decision_records, operation_trends
 from backend.tests.test_assistant_product_journeys import API, result, session, start_journey, wait
 from backend.tests.test_assistant_project_removal import project_path
+from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_v2_operation_trends import line
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -167,6 +168,11 @@ def test_a_reading_counts_earlier_records_without_storing_the_index(session, pro
     when = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     with decision_records.connection(path) as db:
         decision_records.save(db, line("one", "합격", when=when))
+    # The first request of any kind makes the server compare the project's records with its inspections once
+    # (``carried.compare``). That is stored and is not the reading's: it is over before the bytes are taken.
+    session[1].get(f"{API}/{pid}").raise_for_status()
+    assert carried.ready(project_of(session[0].state.core, pid))
+    with decision_records.connection(path) as db:
         for table in ("trend_facts", "trend_totals", "trend_ready"):
             db.execute(f"delete from mes.{table}")
     before = (path / decision_records.FILE).read_bytes()
