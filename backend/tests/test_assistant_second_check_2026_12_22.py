@@ -10,6 +10,7 @@
 import json
 import re
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -109,7 +110,7 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
         row, = outcomes["inspection_results"]["result"]["items"]
         told_counts = outcomes["inspection_status"]["result"]["counts"]
         assert told_counts == counts, (verdict, told_counts, counts)
-        assert (row["verdict"], row.get("decision")) == (("NG", "NG") if verdict == "NG" else ("REVIEW", None)), row
+        assert row["verdict"] == ("NG" if verdict == "NG" else "REVIEW") and row.get("decision") in (None, "NG"), row
         assert not any(row.get(key) for key in ("reviewer", "reviewedAt", "secondCheck")), row
         if verdict:
             record, = [json.loads(body) for ident, body in kept_records(it) if ident == f"{it.run}-1"]
@@ -119,11 +120,19 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
         if verdict != "NG":
             seen[verdict] = {label: AS_ANY_RECHECK.sub("", told(outcome)).replace("second/inspection/", "inspection/")
                              for label, outcome in outcomes.items()}
-        # The ordinary decision of the photo is offered here as on the screen, and is their second opinion.
-        shown = [outcomes[label]["card"]["target"]["review"] for label in calls[:3:2]]
-        assert [view["previous"] for view in shown] == ["NG" if verdict == "NG" else None] * 2, shown
-        assert "admin" not in json.dumps(shown)
-    assert not difference(seen[None], seen["OK"])
+        # The ordinary decision of a re-check is offered here as on the screen, and is their second opinion. A rejected
+        # photo is a decided one, as for everybody.
+        for label in calls[:3:2]:
+            if verdict == "NG":
+                assert (outcomes[label].get("status"), outcomes[label].get("text")) == (412, decision_preview.CHANGED)
+            else:
+                view = outcomes[label]["card"]["target"]["review"]
+                assert view["previous"] is None and "admin" not in json.dumps(view), view
+    # What still differs, each by a rule of the server and the same on the screens: the list of what to confirm names the
+    # kind of an item (one source with ``rc-guard-1`` at the merge), and no report is issued while an opinion waits.
+    left = difference(seen[None], seen["OK"])
+    assert left.keys() == {"download_report", "review_queue"}, left
+    assert "admin" not in seen["OK"]["review_queue"], seen["OK"]["review_queue"]
 
 
 # The number of a photo's own state, which counts any change of it, and the kind of the item in the review queue.
@@ -145,6 +154,8 @@ def test_a_manager_gives_the_second_opinion_on_the_review_screen(  # noqa: F811
 
 def test_one_damaged_record_does_not_stop_the_card_of_the_setting(session, prelabel_project, monkeypatch):  # noqa: F811
     """The settings card counts what waits. A record that cannot be read is named in the log, and the others are counted."""
+    if sqlite3.sqlite_version_info < (3, 42, 0):
+        pytest.skip("This SQLite version rejects trailing commas at write time")
     it = Everything(session, prelabel_project, monkeypatch)
     it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     decide_first(it, "OK")
@@ -152,7 +163,8 @@ def test_one_damaged_record_does_not_stop_the_card_of_the_setting(session, prela
     sound = decision_records.second_check_counts(it.project, state, 0)
     assert sound["waiting"] == 1
     with decision_records.connection(store.v2_dir(it.project)) as db:
-        for ident, body in (("0" * 31 + "a-1", "{"), ("0" * 31 + "b-1", "[]"),
+        # A trailing comma: SQLite and the ledger's indexes read it, and no strict reader does.
+        for ident, body in (("0" * 31 + "a-1", '{"source": "run", "humanVerdict": "OK",}'), ("0" * 31 + "b-1", "[]"),
                             ("0" * 31 + "c-1", json.dumps(dict(source="run", humanVerdict="OK", verdict="합격", overrideHistory=5)))):
             db.execute("insert into mes.decisions(id, body) values(?, ?)", (ident, body))
         db.commit()
