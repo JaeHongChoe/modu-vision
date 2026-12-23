@@ -16,7 +16,7 @@ const integer = (v: unknown, min = 0): v is number =>
 const readable = (v: unknown): v is string =>
   typeof v === 'string' && !!v.trim() && !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(v);
 const recordedAs = (v: unknown) => v === 'undo' || v === 'disagreement';
-/** 승인한 뒤에도 두 번째 사람을 기다리는 합격이면 true. 서버는 해당할 때만 이 값을 보낸다. */
+/** 되돌리면 앞선 합격이 두 번째 사람을 다시 기다리면 true. 서버는 해당할 때만 이 값을 보낸다. */
 const validWait = (v: unknown) => v === undefined || v === true;
 const asVerdict = (v: unknown) => (v === 'OK' ? '합격' : v === 'NG' ? '불합격' : null);
 /** 지금의 판정. 합격이 지금은 재검이면 서버가 REVIEW와 당시 판정(recordedVerdict)을 함께 보낸다. */
@@ -45,15 +45,28 @@ function outcomeOf(review: Record<string, unknown>, verdictLabel: (v: unknown) =
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const { verdict, secondCheck } = value as Record<string, unknown>;
   const after = verdict === 'REVIEW' ? '재검' : verdictLabel(verdict);
-  // 두 번째 사람을 기다리는 합격은 지금 합격이 아니다.
-  if (
-    !after ||
-    (secondCheck !== null && secondCheck !== 'pending') ||
-    (secondCheck === 'pending' && verdict !== 'REVIEW')
-  )
-    return null;
-  return { after, waits: secondCheck === 'pending' };
+  return after && secondCheck === null ? after : null;
 }
+
+/**
+ * 두 사람 확인을 켠 동안 낸 합격. 서버는 기록한 뒤의 판정을 보내지 않고, 카드도 말하지 않는다.
+ * 다른 값과 함께 오면 어느 쪽도 믿지 않는다(null).
+ */
+function twoPeople(review: Record<string, unknown>, pass: boolean) {
+  if (review.needsTwoPeople === undefined) return false;
+  return review.needsTwoPeople === true &&
+    pass &&
+    review.outcome === undefined &&
+    review.waitsForSecond === undefined
+    ? true
+    : null;
+}
+const passForTwo = (current: string, disputed: boolean) => [
+  D.opinion('합격'),
+  D.recorded(current),
+  ...(disputed ? [D.disagreementRecorded] : []),
+  D.twoPeople,
+];
 
 function regionChange(target: ApprovalItem['target'], review: Record<string, unknown>) {
   const value = review.region;
@@ -128,8 +141,8 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   // 지금 기록의 판정이다. 앞서 낸 사람의 의견(previous)과 다를 수 있다.
   const current = review.standing === 'REVIEW' ? '재검' : asVerdict(review.standing);
   const opinion = asVerdict(verdict);
-  const undone = verdict === null && machine ? { after: machine, waits: false } : null;
-  const outcome = undone ?? (opinion && outcomeOf(review, asVerdict));
+  const forTwo = twoPeople(review, verdict === 'OK');
+  const after = verdict === null || forTwo ? machine : opinion && outcomeOf(review, asVerdict);
   const stamp = typeof recordedAt === 'string' ? formatEventTime(recordedAt, true) : null;
   if (
     !runId(id) ||
@@ -139,21 +152,21 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
     !machine ||
     !current ||
     (previous !== null && !asVerdict(previous)) ||
-    !outcome ||
+    !after ||
+    forTwo === null ||
     previous === verdict ||
     (previous !== null && revision === 0) ||
     review.mode !== 'line' ||
     !readable(review.photoName)
   )
     return null;
-  const { after } = outcome;
   // 다른 사람의 판정은 되돌리지 않는다: 그 판정에 대한 다른 의견으로 기록되며 재검이 된다.
   // 다른 사람의 불합격이 있는데 합격을 누른 경우도 같다.
   const disputed = review.recordedAs === 'disagreement';
   const waits = review.waitsForSecond === true;
   if (
     !validWait(review.waitsForSecond) ||
-    (opinion !== null && waits !== outcome.waits) ||
+    (opinion !== null && waits) ||
     (review.recordedAs !== undefined &&
       (verdict === 'NG' ||
         !recordedAs(review.recordedAs) ||
@@ -163,20 +176,22 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   const lines = [
     '라인 검사 · 결정 번호 ' + id.slice(0, 8),
     stamp,
-    ...(disputed
-      ? [D.disagreement(current, '재검')]
-      : opinion
-        ? [D.opinion(opinion), waits ? D.passWaiting(current) : D.outcome(current, after)]
-        : [
-            waits
-              ? D.undo(current, D.waiting)
-              : current === after
-                ? D.sameUndo(machine)
-                : D.undo(current, after),
-          ]),
+    ...(forTwo
+      ? passForTwo(current, disputed)
+      : disputed
+        ? [D.disagreement(current, '재검')]
+        : opinion
+          ? [D.opinion(opinion), D.outcome(current, after)]
+          : [
+              waits
+                ? D.undo(current, D.waiting)
+                : current === after
+                  ? D.sameUndo(machine)
+                  : D.undo(current, after),
+            ]),
   ];
-  if (disputed) lines.push(verdict === null ? D.disagreementNote : D.disagreementPass);
-  if (waits) lines.push(verdict === null ? D.undoWaits : D.passWaits);
+  if (disputed && !forTwo) lines.push(verdict === null ? D.disagreementNote : D.disagreementPass);
+  if (waits) lines.push(D.undoWaits);
   if (previous !== null && verdict !== null) lines.push('최초 판정 · ' + machine);
   if (verdict === null && initial === 'OK' && !disputed && !waits) lines.push(D.undoPass);
   if (verdict === 'OK') lines.push(D.pass);
@@ -305,9 +320,9 @@ export function decisionChange({ tool, target }: ApprovalItem) {
       )
         return null;
       const opinion = sorting ? label(decision) : asVerdict(decision);
-      const outcome = opinion && outcomeOf(review, sorting ? label : asVerdict);
-      if (!outcome) return null;
-      const { after } = outcome;
+      const forTwo = twoPeople(review, decision === 'OK' && !sorting && !failed);
+      const after = forTwo ? current : opinion && outcomeOf(review, sorting ? label : asVerdict);
+      if (!opinion || !after || forTwo === null || waits) return null;
       if (failed) {
         if (decision !== 'NG' || !readable(closureReason) || target.override) return null;
         lines.push('불합격으로 마감 · ' + current + ' → ' + after, '마감 사유 · ' + closureReason);
@@ -316,14 +331,13 @@ export function decisionChange({ tool, target }: ApprovalItem) {
         const disputed = review.recordedAs === 'disagreement';
         if (review.recordedAs !== undefined && (!disputed || sorting || decision !== 'OK'))
           return null;
-        if (waits !== outcome.waits || (waits && (sorting || decision !== 'OK'))) return null;
         lines.push(
-          ...(disputed
-            ? [D.disagreement(current, '재검토 필요')]
-            : [D.opinion(opinion), waits ? D.passWaiting(current) : D.outcome(current, after)]),
+          ...(forTwo
+            ? passForTwo(current, disputed)
+            : disputed
+              ? [D.disagreement(current, '재검토 필요'), D.disagreementPass]
+              : [D.opinion(opinion), D.outcome(current, after)]),
         );
-        if (disputed) lines.push(D.disagreementPass);
-        if (waits) lines.push(D.passWaits);
         if (!sorting && decision === 'OK') lines.push(D.pass);
       }
     } else return null;

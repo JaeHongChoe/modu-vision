@@ -1527,11 +1527,11 @@ const storedPhoto = {
   inherited: false,
   reviewAfterUndo: false,
 };
-/** 두 사람 확인을 켠 프로젝트에서 한 사람이 합격을 낸 뒤의 상태 */
-const waitingOutcome = {
-  waitsForSecond: true,
-  outcome: { verdict: 'REVIEW', secondCheck: 'pending' },
-};
+/** 두 사람 확인을 켠 프로젝트에서 합격을 내는 카드. 서버는 기록한 뒤의 판정을 보내지 않는다. */
+const forTwo = { needsTwoPeople: true, outcome: undefined };
+const TWO_PEOPLE = '두 사람이 합격으로 확인한 사진만 합격이 됩니다.';
+/** 카드가 앞으로의 판정을 말하는 표현 */
+const forecast = /기록한 뒤|→|확인 대기|때까지/;
 const proposal = {
   project_id: 'demo',
   jid: 'd'.repeat(32),
@@ -1597,14 +1597,24 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
   expect(waiting).toContain('되돌리기 · 불합격 → 재검(두 사람 확인 대기)');
   expect(waiting).toContain('다른 사람이 동의할 때까지 이 사진은 재검입니다.');
   expect(waiting).not.toContain('합격으로 돌아갑니다');
+  // 두 사람 확인을 켠 동안의 합격: 문장 하나로 말하고 기록한 뒤의 판정은 말하지 않는다.
   const drawn = roleChange('review_inspection', {
     ...proposal,
-    review: { ...storedPhoto, ...waitingOutcome },
+    review: { ...storedPhoto, ...forTwo },
   });
   expect(drawn).toContain('합격 의견을 기록합니다.');
-  expect(drawn).toContain('합격 판정 기록 · 불합격 → 재검(두 사람 확인 대기)');
+  expect(drawn).toContain('지금 판정 · 불합격');
+  expect(drawn).toContain(TWO_PEOPLE);
   expect(drawn).toContain('사진 전체를 확인한 뒤 합격');
-  expect(drawn).not.toContain('불합격 → 합격');
+  expect(drawn).not.toMatch(forecast);
+  const against = roleChange('review_inspection', {
+    ...proposal,
+    review: { ...storedPhoto, ...forTwo, recordedAs: 'disagreement' },
+  });
+  expect(against).toContain('그 판정에 대한 다른 의견으로 기록합니다.');
+  expect(against).toContain(TWO_PEOPLE);
+  expect(against).not.toMatch(forecast);
+  expect(first).not.toContain(TWO_PEOPLE);
   const opposed = roleChange('review_inspection', {
     ...proposal,
     review: { ...storedPhoto, recordedAs: 'disagreement' },
@@ -1613,10 +1623,15 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
   expect(opposed).toContain('합격으로 확정되지 않습니다.');
   for (const bad of [
     { review: { ...storedPhoto, waitsForSecond: 'yes' } },
-    { review: { ...storedPhoto, ...waitingOutcome }, decision: 'NG' },
-    // 기다린다는 값과 기록한 뒤의 판정이 어긋나면 어느 쪽도 믿지 않는다.
+    { review: { ...storedPhoto, ...forTwo }, decision: 'NG' },
+    { review: { ...storedPhoto, ...forTwo, needsTwoPeople: 'yes' } },
+    { review: { ...storedPhoto, ...forTwo, mode: 'sorting' } },
+    // 두 사람이 필요하다는 값과 기록한 뒤의 판정이 함께 오면 어느 쪽도 믿지 않는다.
+    { review: { ...storedPhoto, needsTwoPeople: true } },
+    { review: { ...storedPhoto, ...forTwo, waitsForSecond: true } },
     { review: { ...storedPhoto, waitsForSecond: true } },
-    { review: { ...storedPhoto, ...waitingOutcome, waitsForSecond: undefined } },
+    { review: { ...storedPhoto, outcome: undefined } },
+    { review: { ...storedPhoto, outcome: { verdict: 'REVIEW', secondCheck: 'pending' } } },
     {
       review: {
         ...storedPhoto,
@@ -1824,12 +1839,36 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
   const madeWaiting = roleChange('confirm_line', {
     ...target,
     verdict: 'OK',
-    review: { ...review, ...waitingOutcome },
+    review: { ...review, ...forTwo },
   });
   expect(madeWaiting).toContain('합격 의견을 기록합니다.');
-  expect(madeWaiting).toContain('두 사람 확인이 끝날 때까지 이 사진은 재검입니다.');
-  expect(madeWaiting).toContain('합격 판정 기록 · 불합격 → 재검(두 사람 확인 대기)');
-  expect(madeWaiting).not.toContain('불합격 → 합격');
+  expect(madeWaiting).toContain('지금 판정 · 불합격');
+  expect(madeWaiting).toContain(TWO_PEOPLE);
+  expect(madeWaiting).not.toMatch(forecast);
+  const againstLine = roleChange('confirm_line', {
+    ...target,
+    verdict: 'OK',
+    review: { ...review, ...forTwo, recordedAs: 'disagreement' },
+  });
+  expect(againstLine).toContain('그 판정에 대한 다른 의견으로 기록합니다.');
+  expect(againstLine).toContain(TWO_PEOPLE);
+  expect(againstLine).not.toMatch(forecast);
+  // 장비가 스스로 합격으로 답한 기록만 예외다. 한 사람이 확인해도 합격 그대로이므로 그렇게 말한다.
+  const confirmed = roleChange('confirm_line', {
+    ...target,
+    verdict: 'OK',
+    revision: 0,
+    review: {
+      ...review,
+      revision: 0,
+      initial: 'OK',
+      standing: 'OK',
+      previous: null,
+      outcome: { verdict: 'OK', secondCheck: null },
+    },
+  });
+  expect(confirmed).toContain('기록한 뒤에도 합격 상태입니다.');
+  expect(confirmed).not.toContain(TWO_PEOPLE);
   const same = roleChange('confirm_line', {
     ...target,
     verdict: 'NG',

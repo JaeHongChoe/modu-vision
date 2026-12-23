@@ -46,6 +46,12 @@
 
 **비운영 검사에서 기다리는 합격.** 운영 모델이 아닌 모델로 검사한 사진에서는 합격 조건을 묻지 않으므로, 두 번째 사람을 기다릴 합격인데도 카드의 결과가 합격이었습니다. 목록은 재검으로 보입니다. 이제 기다리는 합격의 결과는 언제나 재검입니다. 새로 쓴 `test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first`가 찾았습니다. 앞선 머리에도 있던 결함입니다.
 
+## 시험이 찾은 결함 두 가지
+
+**잠금 파일 때문에 거절된 프로젝트 삭제 승인.** 삭제 카드는 프로젝트의 파일 목록을 요약해 두고, 승인할 때 그대로인지 비교합니다. 통보 회차는 처음 도는 때에 빈 `alert-delivery.lock`을 만듭니다. 카드를 만든 뒤에 만들어지면 아무도 바꾸지 않은 프로젝트의 승인이 412로 거절되었습니다. 여유가 적은 실행 환경에서 `test_no_project_removal_after_a_concurrent_change`의 두 경우와 `test_only_confirmed_removal_returns_a_minimal_receipt`의 두 경우가 때때로 실패한 이유입니다. 바뀐 항목을 적는 임시 시험으로 확인했고 그 시험은 지웠습니다. 이제 이름이 `.lock`으로 끝나고 크기가 1바이트 이하인 파일은 비교하지 않습니다(Windows에서는 1바이트입니다). 내용이 있으면 이름과 관계없이 비교합니다. 새 시험: `test_a_lock_that_the_server_makes_meanwhile_does_not_refuse_the_removal`. 같은 파일의 두 단언에는 실패할 때 보일 내용만 더했습니다.
+
+**판정 기록이 없는 프로젝트의 추이.** 합쳐진 쪽의 `reading`은 기록이 없는 프로젝트에 빈 사본을 주고, 이 브랜치의 사본은 쓰기를 막습니다. 그래서 추이 화면과 기록 검색이 409로 답했습니다. 병합하면서 이 브랜치가 만든 결함입니다. `operation_trends.prepared`가 그런 프로젝트의 집계를 저장하지 않는 사본에서 끝냅니다. 원장은 만들지 않습니다. `test_quiet_ledger…::test_a_project_that_nobody_decided_in_has_no_ledger`와 `test_v2_operation_trends…::test_open_line_reviews_are_all_dates_excluding_trials_and_resolved_records`가 찾았습니다.
+
 ## 되돌려 보낸 판정의 세 가지
 
 1. **영역 카드의 문구 시험.** `RunTimeline.test.ts`에 `expect(html).toContain('사진과 표시된 영역');`를 되돌려 놓았습니다. 앞선 회차에서 지우고 적지 않은 것이 잘못이었습니다. 제품의 문구는 바뀐 적이 없습니다.
@@ -65,6 +71,7 @@
 | 같은 파일 `test_one_damaged_record_does_not_stop_the_card_of_the_setting` | 없음 | 읽을 수 없는 기록 세 가지가 있어도 설정 카드의 건수가 그대로입니다. | 기록 하나가 나머지를 막지 않음 |
 | `test_crosscheck_review_guard…::test_second_reviewer_cannot_read_first_verdict[assistant]` | 409도 받아들임 | 합쳐진 쪽 그대로: 카드의 지금 판정이 불합격이고 이름이 없습니다. | 12절 |
 | 6차 `test_blind_assignee_with_management_access` | 이 브랜치의 넓은 가림으로 통과 | 합쳐진 쪽 그대로이며 엄격한 예상 실패 표시(R6-27)가 돌아왔습니다. `rc-guard-1`의 `blind_reader`가 닫습니다. | G9 |
+| `test_assistant_trends…::test_a_reading_counts_earlier_records_without_storing_the_index` | 서버의 첫 대조(`carried.compare`)가 끝난 뒤 원장의 내용을 비교 | 통보를 위한 첫 대조(`notice_follow.first_start`)도 끝난 뒤 비교합니다. 단언은 그대로입니다. | 합쳐진 쪽의 새 회차. 읽기가 쓴 것이 아님 |
 
 화면이 보내지 않는 `override=True`를 보내는 이 브랜치의 시험은 `test_blind_second_override_does_not_pass_rejected_part`(R2-20) 하나입니다. 화면을 거치지 않은 요청이 합격을 만들지 못하는지 보는 시험이므로 그대로 둡니다. 화면과 같은 요청은 `test_assistant_second_check…`가 보냅니다.
 
@@ -102,3 +109,26 @@
 | 755, 806, 817, 829, 853, 861, 873, 888, 947 | 바탕을 합치는 사람이나 검토자의 줄입니다. 853의 조건 `created(db)`는 이 브랜치에 그대로 있습니다. |
 | 19:14의 두 결정 | 첫 불합격을 숨기지 않는 것과 보고서를 거절하는 것 모두 이 머리의 동작과 같습니다. |
 | 19:36, 19:49 | 합쳐진 쪽 저자가 고치는 중입니다. 새 머리가 정해지면 차이를 합칩니다. |
+
+## 실행 결과
+
+이 문서를 뺀 코드의 머리는 `a5638a974`입니다. 모두 고른 파일만 실행했습니다.
+
+| 곳 | 대상 | 머리 | 결과 |
+| --- | --- | --- | --- |
+| 외부 실행 51337396653 | 이 브랜치의 시험 18개 파일(`test_one_verdict_at_every_exit.py` 포함), `test_quiet_ledger…`, `test_v2_operation_trends.py` | `a5638a974` | 통과 750, 실패 0, 예상 실패 33, 건너뜀 4 |
+| 외부 실행 51325471829 | 병합이 고친 파일을 다루는 합쳐진 쪽의 시험 40개 파일 | `fde7f1b65` | 통과 1519, 실패 2, 예상 실패 5, 건너뜀 12. 실패 2건은 위의 추이 결함이며, 두 파일은 `a5638a974`에서 모두 통과했습니다. 나머지 38개 파일은 다시 실행하지 않았습니다. |
+| 외부 실행 51348028738 | 웹 형식 검사, 린트, 단위 시험, 빌드 | `a5638a974` | 성공 |
+| 외부 실행 51348548869 | `e2e-team`: `second-check`, `waiting-pass`, `review-claude-guard`, `line-review` | `a5638a974` | 통과 6, 실패 0 |
+| 외부 실행 51350073142 | `e2e-http`: `review-state`, `apply`, `viewer`, `line-review`, `line`, `assist`, `trends`, `operation`, `operation-review-order`, `result-correction`, `organize` | `a5638a974` | 통과 43, 실패 0, 건너뜀 4(`assist.spec.ts`의 전용 엔진이 필요한 경우) |
+| 개발 서버 `thirteenth-1.txt` | `test_assistant_project_removal.py`, `test_assistant_trends.py` | `a5638a974` | 통과 21 |
+| 개발 서버 `thirteenth-2.txt` | `test_quiet_ledger…`, `test_assistant_reads_change_nothing…` | `a5638a974` | 통과 22 |
+| 개발 서버 `twelfth-2.txt` | `test_v2_operation_trends.py` | `a5638a974`와 같은 `operation_trends.py` | 통과 53 |
+| 개발 서버 `second-2.txt` | 2차와 3차 시험 | `28d611bc3` | 통과 73, 예상 실패 2 |
+| 개발 서버 `fourteenth-1.txt` | `test_review_security_third*` 세 파일(외부 실행이 받지 않음) | `a5638a974` | 통과 7, 예상 실패 4 |
+| 개발 서버 `fourteenth-2.txt` | `test_second_opinion*` | `a5638a974` | 통과 11 |
+| 개발 서버 `generators-2.txt` | 생성 파일 세 가지의 `--check` | `a5638a974` | 모두 최신 |
+
+개발 서버의 파일은 `/tmp/rc-astra-1/`에 있습니다. 같은 폴더의 다른 파일은 고치는 동안의 실행이며, 실패가 적힌 것(`second-1`, `third-1`, `fourth-1`, `fifth-1`, `fifth-2`, `sixth-1`, `twelfth-1`)은 위의 결함과 새 시험의 잘못이고 모두 고쳤습니다. 외부 실행 51308937011은 58개 파일을 한 번에 돌리다 실행 환경이 멈춰 결과가 없습니다. 51318891216(`4e8d71c39`, 통과 682, 실패 5)과 51334624591(임시 시험, 통과 36, 실패 7)의 실패는 카드의 결함과 잠금 파일입니다.
+
+**실행하지 않은 것.** 백엔드 전체 시험, 브라우저 전체 시험, 실제 언어 모델을 쓰는 도우미, GPU 학습, Windows 설치본.

@@ -626,7 +626,9 @@ def test_the_approval_card_says_what_the_server_does(server, monkeypatch):
         card = preview(app, "review_inspection", asked)
         decide(api, run, summary, 1, "OK", 0).raise_for_status()
         waits = photo(api, run).get("secondCheck") == "pending"
-        assert bool(card.get("waitsForSecond")) is waits is (value == 100) and "recordedAs" not in card, card
+        # (2026-12-23: with the check on the card says that two people are needed, and forecasts nothing.)
+        assert bool(card.get("needsTwoPeople")) is waits is (value == 100) and "recordedAs" not in card, card
+        assert ("outcome" in card) is not waits and "waitsForSecond" not in card, card
         card = preview(app, "undo_inspection", target_of(base, run, summary, 1))
         assert "waitsForSecond" not in card   # nothing stands behind the first decision
         decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()

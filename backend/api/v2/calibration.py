@@ -150,6 +150,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
     was trained or evaluated on (``fieldAssignment.excluded``)."""
+    from . import field_evidence
     from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
@@ -162,7 +163,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             order by at,id""", (model_id,)):
         item = json.loads(body)
-        assignment = item.get("fieldAssignment") or {}
+        assignment = field_evidence.assigned(item)
         prediction, score = item.get("prediction"), item.get("score")
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
@@ -361,7 +362,9 @@ def safety_view(row, n, k):
 
 def refresh_safety(db, item):
     """Re-evaluate reject safety after a decision on a sampled reject; suspend once and raise an alert."""
-    assignment = item.get("fieldAssignment") or {}
+    from . import field_evidence
+
+    assignment = field_evidence.assigned(item)
     model_id = item.get("modelId")
     if not model_id or not assignment.get("rejected") or not (assignment.get("sampled") or assignment.get("stream") == "audit"):
         return None

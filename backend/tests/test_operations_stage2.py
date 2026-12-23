@@ -783,12 +783,13 @@ def test_automatic_alert_readmission_respects_interval_and_first_failure(tmp_pat
 
 
 def test_line_publication_checks_the_current_stored_evaluation_minimum(server, monkeypatch):
-    from backend.api.v2 import decision_records, line_inference, store
+    from backend.api.v2 import carried, decision_records, line_inference, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
     app, api = server
     project = _project(app, create(api))
+    carried.ensure(project)  # the route compares the project before it stores a line record; this case calls past it
     with store.transaction(project) as state:
         # A missing model record independently holds a pass. This case varies only the evidence.
         store.add_job(state, "current", "training", last_state="done")

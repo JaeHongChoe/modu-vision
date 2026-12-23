@@ -126,9 +126,11 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             else:
                 view = outcomes[label]["card"]["target"]["review"]
                 assert view["previous"] is None and "admin" not in json.dumps(view), view
-                expected = dict(verdict="REVIEW", secondCheck="pending") if view["outcome"]["secondCheck"] else dict(
-                    verdict="NG", secondCheck=None)
-                assert view["outcome"] == expected, view
+                if outcomes[label]["card"]["target"]["decision"] == "OK":
+                    # Only photos that two people confirmed become a pass: true for both, and no forecast.
+                    assert view["needsTwoPeople"] is True and not {"outcome", "waitsForSecond"} & view.keys(), view
+                else:
+                    assert view["outcome"] == dict(verdict="NG", secondCheck=None) and "needsTwoPeople" not in view, view
     # What still differs, each by a rule of the server and the same on the screens: the list of what to confirm names the
     # kind of an item (one source with ``rc-guard-1`` at the merge), and no report is issued while an opinion waits.
     if seen:
@@ -167,7 +169,11 @@ def test_one_damaged_record_does_not_stop_the_card_of_the_setting(session, prela
     with decision_records.connection(store.v2_dir(it.project)) as db:
         # A trailing comma: SQLite and the ledger's indexes read it, and no strict reader does.
         for ident, body in (("0" * 31 + "a-1", '{"source": "run", "humanVerdict": "OK",}'), ("0" * 31 + "b-1", "[]"),
-                            ("0" * 31 + "c-1", json.dumps(dict(source="run", humanVerdict="OK", verdict="합격", overrideHistory=5)))):
+                            ("0" * 31 + "c-1", json.dumps(dict(source="run", humanVerdict="OK", verdict="합격", overrideHistory=5))),
+                            # A good that nobody signed (``decision_records.legible``).
+                            ("0" * 31 + "d-1", json.dumps(dict(
+                                source="run", humanVerdict="OK", verdict="합격", runId="0" * 31 + "d", rowId=1, overrideHistory=[
+                                    dict(event="decision", decision="OK", pid=1, revision=1, at="2026-12-10T00:00:00+00:00")])))):
             db.execute("insert into mes.decisions(id, body) values(?, ?)", (ident, body))
         db.commit()
     assert decision_records.second_check_counts(it.project, state, 0) == sound

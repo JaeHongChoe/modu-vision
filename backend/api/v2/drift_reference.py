@@ -63,8 +63,10 @@ def evaluation_score(task, row, normal, threshold=None):
 
 def ledger_score(task, row):
     """The same defect score, read from a decision ledger row of folder, live or line inspection."""
+    from . import field_evidence
+
     if task in ("detection", "segmentation"):
-        for value in ((row.get("fieldAssignment") or {}).get("photoScore"), row.get("fieldPhotoScore")):
+        for value in (field_evidence.assigned(row).get("photoScore"), row.get("fieldPhotoScore")):
             if valid(value):
                 return float(value)
         regions = row.get("regions")
@@ -96,11 +98,13 @@ def evaluation_call(task, row, policy):
 
 
 def ledger_call(row):
+    from . import field_evidence
+
     if row.get("modelVerdict") not in ("OK", "NG", "REVIEW"):
         return None
     if row.get("modelWouldPass") is True or row.get("wouldPass") is True:
         return "pass"
-    if row["modelVerdict"] == "NG" or (row.get("fieldAssignment") or {}).get("rejected") or row.get("sampleOf") == "NG":
+    if row["modelVerdict"] == "NG" or field_evidence.assigned(row).get("rejected") or row.get("sampleOf") == "NG":
         return "reject"
     return "review"
 

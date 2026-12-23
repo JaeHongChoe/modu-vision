@@ -30,6 +30,10 @@ UNPROVEN = "실물을 확인한 사람이 직접 기록해야 합니다."
 SECOND = ("두 번째 확인은 검토 화면에서 사진을 직접 보고 하십시오. "
           "도우미는 두 번째 확인 대상 사진의 판정을 기록하지 않습니다.")
 HIDDEN = OWN_SCREEN_ONLY = WAITING = SECOND
+# On the card of every pass while the two-person check is on, in place of ``outcome``: only photos that two people
+# confirmed as good become a pass. What the record would become is not said, for whoever may be the second person would
+# learn from it whether somebody was first. After the approval the state is told as it was recorded.
+TWO_PEOPLE = "needsTwoPeople"
 # For whoever must not learn a first verdict: the same words for every line photo in re-check. A refusal of only
 # those that wait for a second person would tell that the first person passed them.
 RECHECK = ("두 사람 확인을 사용하는 프로젝트에서는 재검 중인 라인 사진의 판정을 도우미에서 기록하지 않습니다. "
@@ -198,7 +202,7 @@ def _line_after(db, item, target, actor, state, project, unreadable=False):
 
 
 def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=None):
-    from backend.api.v2 import line_inference, line_revision, pass_stops
+    from backend.api.v2 import line_inference, line_revision, pass_stops, review_claims
 
     item = json.loads(raw) if raw else {}
     actor = (user or {}).get("username", "process-token")
@@ -254,8 +258,12 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         outcome = {"verdict": now(after), "secondCheck": "pending" if waits else None}
         if undoing:
             initial = outcome["verdict"]
-        elif target["verdict"] == "OK" and event.get("event") == "disagreement":
-            recorded = "disagreement"
+        elif target["verdict"] == "OK":
+            if event.get("event") == "disagreement":
+                recorded = "disagreement"
+            # (The one pass that waits for nobody is that of the machine's own answer, which one person may confirm.)
+            if waits or recorded and review_claims.checking(state or {}):
+                outcome, waits = None, False   # ``TWO_PEOPLE``
     view = {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
             "recordedAt": _text(item.get("time")), "imageAvailable": basis == "photo",
             "revision": len(history), "previous": previous, "initial": initial, "standing": now(item)}
@@ -263,6 +271,8 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         view[pass_stops.RECORDED] = "OK"   # what was answered, beside what it is now
     if outcome is not None:
         view["outcome"] = outcome
+    elif stops and target["verdict"] == "OK":
+        view[TWO_PEOPLE] = True
     if recorded is not None:
         view["recordedAs"] = recorded
     if waits:
@@ -401,22 +411,19 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
         meta, out, waits = _inspection_after(
             db, project, state or {}, target, recipe, spec, actor, decision=decision, closure_reason=closure,
             previous=previous, revision=revision)
+        passing = decision == "OK" and not sorting and not failed
+        if passing and meta["kind"] == inspection.verdicts.DISAGREE:
+            view["recordedAs"] = "disagreement"   # someone else's reject stands: this pass does not replace it
+        if passing and review_claims.checking(state or {}):
+            view[TWO_PEOPLE] = True
+            return view
         after = "REVIEW" if out["needsReview"] or out["decision"] is None else out["decision"]
         if after == "OK" and not sorting:
             # The pass this person gives is asked what every exit asks of it, as it will stand.
             given = {key: value for key, value in evidence.items() if key != "sourceRun"}
             after = pass_stops.current(after, pass_stops.Stops(project, state or {}, db).photo(
                 recipe, dict(row, id=pid, decision="OK"), given, target["jid"], waiting=waits, proposed=True))
-        if unsaid and previous is None and decision == "OK":
-            waits = True   # as the card of any re-check says of a pass: none on its own
-        if waits:
-            after = "REVIEW"   # also in an inspection with a model that is not in operation
-        view["outcome"] = {"verdict": after, "secondCheck": "pending" if waits else None}
-        if decision == "OK" and not sorting and not failed:
-            if meta["kind"] == inspection.verdicts.DISAGREE:
-                view["recordedAs"] = "disagreement"   # someone else's reject stands: this pass does not replace it
-            elif waits:
-                view["waitsForSecond"] = True
+        view["outcome"] = {"verdict": after, "secondCheck": None}
     return view
 
 
