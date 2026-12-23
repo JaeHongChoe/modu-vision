@@ -14,6 +14,7 @@ import {
   ApiError,
   type DiskReport,
 } from '../../api';
+import { useBackups } from '../../api/setupHooks';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
@@ -22,7 +23,6 @@ import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
 import { CopyRetentionCard } from './CopyRetentionCard';
-import { useAccount } from '../TeamSession';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import {
   diskCapacity,
@@ -41,7 +41,7 @@ const M = lifecycle.disk;
 const R = lifecycle.retention;
 
 export function StoragePanel() {
-  const account = useAccount();
+  const backups = useBackups();
   const server = useServerDisk();
   const { hash } = useLocation();
   const projects = useProjects();
@@ -93,7 +93,7 @@ export function StoragePanel() {
         )}
       </section>
       <BackupCard />
-      <CopyRetentionCard team={Boolean(account)} />
+      <CopyRetentionCard team={Boolean(backups.data?.teamInstall)} />
       <section aria-labelledby="disk-project" className="stack">
         <h2 id="disk-project" className="h3">
           {requestedMissing ? (
