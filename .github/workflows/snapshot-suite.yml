@@ -13,53 +13,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-pick:
-    name: chosen backend tests
+  web:
+    name: web typecheck, lint, unit tests, build
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      LC_ALL: C.UTF-8
-      CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '4'
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Packages of the web folder (some backend tests run its unit tests)
-        run: npm ci
-        working-directory: web
-      - name: Machine settings the tests expect
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          mkdir -p .team-backend/bin
-          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
-          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
-      - name: Chosen tests
-        run: |
-          python -m pytest 'backend/tests/test_acceptance_admission.py' 'backend/tests/test_acceptance_backup.py' 'backend/tests/test_acceptance_body_admission.py' 'backend/tests/test_acceptance_input.py' 'backend/tests/test_acceptance_object_ids.py' 'backend/tests/test_acceptance_rollback_2026_12_22.py' 'backend/tests/test_acceptance_service_sandbox.py' 'backend/tests/test_acceptance_service_unit.py' 'backend/tests/test_alert_mail.py' 'backend/tests/test_api_v2_lifecycle.py' 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_api_v2_upload_controls.py' 'backend/tests/test_assistant_decision_preview.py' 'backend/tests/test_assistant_settings_preview.py' 'backend/tests/test_backend_lifespan_cleanup.py' 'backend/tests/test_backup_lock_wait_2026_12_19.py' 'backend/tests/test_backup_restore_review_2026_12_22.py' 'backend/tests/test_backup_secrets_by_hand_2026_12_22.py' 'backend/tests/test_camera_preview_upgrade.py' 'backend/tests/test_carried_decisions.py' 'backend/tests/test_comparison_durable_jobs.py' 'backend/tests/test_copy_retention_2026_12_22.py' 'backend/tests/test_crosscheck_allowed_folders_2026_12_20.py' 'backend/tests/test_crosscheck_astra_fix_2026_12_20.py' 'backend/tests/test_crosscheck_existing_verdict_2026_12_22.py' 'backend/tests/test_crosscheck_existing_verdictout_2026_12_22.py' 'backend/tests/test_crosscheck_explain_2026_12_20.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_crosscheck_review_guard_2026_12_20.py' 'backend/tests/test_crosscheck_security_2026_12_17.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_decision_summary.py' 'backend/tests/test_drift_hold_paths.py' 'backend/tests/test_drift_watch.py' 'backend/tests/test_e08_backup_recovery.py' 'backend/tests/test_e08_restore_recovery.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_installer_first_day.py' 'backend/tests/test_labeling_workflow_features.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_local_web_backup_restore.py' 'backend/tests/test_local_web_cli.py' 'backend/tests/test_migration_writer_snapshot_order.py' 'backend/tests/test_model_lifecycle_evidence.py' 'backend/tests/test_notice_fields_2026_12_23.py' 'backend/tests/test_ocr_family.py' 'backend/tests/test_offline_bundle.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_opinions_2026_12_22.py' 'backend/tests/test_project_archive_runtime_locks.py' 'backend/tests/test_release_backend_acceptance_lifecycle.py' 'backend/tests/test_repro_review_ops_backup_key_marker.py' 'backend/tests/test_restore_ends_carried_passes_2026_12_23.py' 'backend/tests/test_review_claims.py' 'backend/tests/test_review_guard_carry_2026_12_22.py' 'backend/tests/test_review_pace_2026_12_20.py' 'backend/tests/test_review_security_fixes_2026_12_17.py' 'backend/tests/test_review_upgrade.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_fourth_2026_12_19.py' 'backend/tests/test_review_verdict_fourth_fixes_2026_12_20.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_round6_cut_2026_12_23.py' 'backend/tests/test_runtime_deadline_tree.py' 'backend/tests/test_runtime_lifecycle_review.py' 'backend/tests/test_second_check_draw_2026_12_22.py' 'backend/tests/test_server_care_2026_12_22.py' 'backend/tests/test_server_setup.py' 'backend/tests/test_service_s1_05.py' 'backend/tests/test_team_operational_storage.py' 'backend/tests/test_team_relocation.py' 'backend/tests/test_team_restore_decisions.py' 'backend/tests/test_team_restore_photos.py' 'backend/tests/test_team_restore_receipts.py' 'backend/tests/test_team_server.py' 'backend/tests/test_training_cancel_before_launch.py' 'backend/tests/test_undo_recorded_as_disagreement.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_v2_photo_organize.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_verdict_merge_2026_12_22.py' 'backend/tests/test_verdict_round5_fixes_2026_12_22.py' 'backend/tests/test_verdict_settlement_2026_12_20.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py' 'backend/tests/test_watch_intake.py' 'backend/tests/test_websocket_telemetry.py' -q --tb=short --durations=25 -p no:cacheprovider \
-            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
-      - name: What the user service manager logged (only after a failure)
-        if: failure()
-        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-backend-pick
-          path: junit-backend-pick.xml
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
 
