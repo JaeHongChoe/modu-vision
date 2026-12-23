@@ -14,6 +14,7 @@ import { ErrorBlock } from '../../components/StateMessage';
 import { metricLine } from '../../domain/training';
 import { trainingRunNumber } from '../../domain/modelNames';
 import { common as actions, training } from '../../messages';
+import { foundText } from '../../domain/resultDecision';
 import { scorePercentText } from '../../domain/thresholdText';
 import { Card } from '../../components/Card';
 import { TrainingPages } from '../../components/TrainingPages';
@@ -150,6 +151,8 @@ export function SeriesCurves({
     label: M.score.labels[k],
     values: valuesOf(points, k),
     ...styleAt(i),
+    // 재현율은 찾은 비율이므로 올려 쓰지 않는다
+    ...(k === 'recall' ? { format: (v: number) => foundText(v, 1) } : {}),
   }));
   const verdict = present(
     has(points, 'missed') && {

@@ -1,4 +1,5 @@
 import { PHOTO_LOCATION_TARGET, RELIABLE } from './domain/denseReading';
+import { foundText } from './domain/resultDecision';
 import { thresholdPercent } from './domain/thresholdText';
 import { num } from './domain/num';
 /**
@@ -28,8 +29,6 @@ const ko = (n: number) => n.toLocaleString('ko-KR');
 const eul = (unit: string) => (unit === '곳' ? '을' : '를');
 /** 내부 평가의 규모 가운데 이 프로젝트에 가장 가까운 것 */
 const studySize = (photos: number) => [50, 100, 300].find((size) => photos <= size) ?? 1000;
-const pct = (hit: number, total: number) =>
-  total > 0 ? `${Math.round((hit / total) * 100)}%` : '–';
 
 export const weak = {
   approvalMissing:
@@ -102,9 +101,9 @@ export const weak = {
   none: '없음',
   item: {
     photo: (hit: number, total: number) =>
-      `불량 위치를 찾은 사진: 검증 불량 사진 ${ko(total)}장 중 ${ko(hit)}장에서 불량을 하나 이상 찾았습니다 (${pct(hit, total)}).`,
+      `불량 위치를 찾은 사진: 검증 불량 사진 ${ko(total)}장 중 ${ko(hit)}장에서 불량을 하나 이상 찾았습니다 (${foundText(hit, total)}).`,
     object: (hit: number, total: number, unit: string) =>
-      `불량 하나하나의 위치: 불량 ${ko(total)}${unit} 중 ${ko(hit)}${unit}${eul(unit)} 찾았습니다 (${pct(hit, total)}).`,
+      `불량 하나하나의 위치: 불량 ${ko(total)}${unit} 중 ${ko(hit)}${unit}${eul(unit)} 찾았습니다 (${foundText(hit, total)}).`,
     falseMarks: (n: number, unit: string, noisy: boolean) => {
       const mark = unit === '곳' ? '박스' : '영역';
       return `정답과 짝이 맞지 않은 ${mark}${unit === '곳' ? '가' : '이'} ${ko(n)}개 있습니다. ${noisy ? '맞게 찾은 수보다 많습니다.' : '같은 불량을 중복으로 표시한 경우도 포함합니다.'}`;

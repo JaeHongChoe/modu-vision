@@ -38,6 +38,19 @@ export function shareText(part: number, whole: number): string {
   return tenths >= 1000 ? '99.9% 초과' : `${(tenths / 10).toFixed(1)}%`;
 }
 
+/**
+ * 찾은 불량의 비율을 퍼센트 글자로 (소수 한 자리, 0과 100은 정수). 실제보다 많이 찾았다고 쓰지 않도록 늘 내린다.
+ * 하나라도 놓쳤으면 100%라고 쓰지 않는다. 서버가 0~1의 비율만 줄 때는 전체를 1로 넘긴다.
+ */
+export function foundText(part: number, whole: number): string {
+  if (whole <= 0) return '—';
+  if (part <= 0) return '0%';
+  if (part >= whole) return '100%';
+  // 0.29 * 1000 = 290처럼 딱 떨어지는 값이 계산 오차로 한 칸 내려가지 않게 한다
+  const tenths = Math.floor((part * 1000) / whole + 1e-9);
+  return tenths < 1 ? '0.1% 미만' : `${(tenths / 10).toFixed(1)}%`;
+}
+
 /** 이미 반올림한 하루 장수를 다시 환산하면 적은 검사량에서 크게 왜곡된다. */
 export function reviewLoad(forecast?: RoutingForecast | null) {
   const ev = forecast?.evaluation;
