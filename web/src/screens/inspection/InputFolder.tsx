@@ -66,7 +66,7 @@ function ServerPath({ path }: { path: string }) {
   // 한글은 로마자보다 넓다. 끝부분이 들어갈 자리를 남긴다.
   const room = tail.reduce((sum, c) => sum + (c.codePointAt(0)! < 0x1100 ? 0.62 : 1.02), 0);
   return (
-    <p className="folder-path">
+    <p className="folder-facts-path">
       {M.path}{' '}
       <bdi className="mono" title={path}>
         <span style={{ maxWidth: `calc(100% - ${room.toFixed(2)}em)` }}>
@@ -92,7 +92,7 @@ export function InputFolderFacts({
   return (
     <div className="folder-facts small">
       {path && <ServerPath path={path} />}
-      <div className="folder-answer">
+      <div className="folder-facts-answer">
         <div role="status">
           {counting ? (
             <p>{M.counting}</p>

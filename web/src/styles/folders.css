@@ -16,30 +16,30 @@
   min-width: 0;
   gap: var(--s-1);
 }
-.folder-path {
+.folder-facts-path {
   display: flex;
   gap: var(--s-1);
   white-space: nowrap;
 }
-.folder-path > bdi {
+.folder-facts-path > bdi {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: pre;
   user-select: all;
 }
-.folder-path > bdi > span {
+.folder-facts-path > bdi > span {
   display: inline-block;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
-.folder-answer {
+.folder-facts-answer {
   display: flex;
   align-items: last baseline;
   gap: var(--s-3);
 }
-.folder-answer > button {
+.folder-facts-answer > button {
   flex: none;
   margin-block: calc(-1 * var(--s-2));
 }

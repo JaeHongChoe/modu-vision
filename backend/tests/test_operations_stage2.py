@@ -134,6 +134,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
 
         monkeypatch.setattr(inspection.registry, "registered", registered)
         monkeypatch.setattr(inspection.registry, "registry", registry)
+        monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)
         monkeypatch.setattr(decision_records, "run_record", record)
         endpoint = "folder" if source == "folder" else "watch"
         body = {"folder": "input"}

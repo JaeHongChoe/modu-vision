@@ -290,7 +290,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
 
 test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 준비를 안내한다', async ({ page }) => {
   test.setTimeout(720_000);
-  const { id, input, registered } = await folderProject('접수 점검');
+  const { id, input, registered, model } = await folderProject('접수 점검');
   try {
     await page.goto(`/p/${id}/operate/inspect`);
     const start = async () => {
@@ -315,7 +315,15 @@ test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 �
     const sub = join(input, 'nested');
     mkdirSync(sub);
     for (let i = 0; i < 5000; i += 1) writeFileSync(join(sub, i + '.png'), '');
-    await start();
+    // 화면은 서버가 거절할 시작을 내주지 않는다. 서버의 거절은 같은 검사를 서버에 바로 요청해 확인한다
+    await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('접수 점검');
+    await expect(page.getByText(/사진이 5,000장보다 많아 한 번에 검사할 수 없습니다/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
+    const run = await api<{ id: string }>(`/projects/${id}/models/${model}/inspections/folder`, {
+      folder: '접수 점검',
+    });
+    await page.goto(`/p/${id}/operate/inspect/${run.id}`);
     await expect(failed).toContainText('5,000장, 4 GiB', { timeout: 60_000 });
     await page.reload();
     await expect(failed).toContainText('폴더를 나누어 검사하십시오.');

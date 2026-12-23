@@ -190,7 +190,7 @@ test('폴더 검사: 고른 폴더의 경로와 사진 수를 시작 전에 말�
   replaced();
   const start = page.getByRole('button', { name: '검사 시작', exact: true });
   // 도우미를 열어 둔 좁은 화면에서는 시작 단추가 안내 문장 아래로 내려간다. 여기서는 닫은 화면을 본다
-  await page.getByRole('button', { name: '도우미 접기', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: '도우미 접기' }).click();
   await expect(facts(page)).toHaveCount(0);
   // 학습 사진을 가져온 폴더는 그렇게 표시하고 맨 뒤에 둔다
   await expect(input(page).locator('option')).toHaveText([
