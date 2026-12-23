@@ -229,6 +229,15 @@ test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 �
     await expect(mark(page)).toBeVisible();
   }
 
+  // 안내의 링크는 설정 카드가 다 보이는 곳으로 간다
+  await page.setViewportSize(SIZES[0]!);
+  await open(page, run, 'large-a.png');
+  await note(page).getByRole('link', { name: '프로젝트 설정' }).click();
+  const card = page.locator('#smallest-defect');
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(1_500);
+  await expect(card).toBeInViewport({ ratio: 1 });
+
   await state(4);
   await known(4);
   for (const size of SIZES) {

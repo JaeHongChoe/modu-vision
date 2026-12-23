@@ -8,6 +8,7 @@ import { smallestDefect as M } from '../../messages.seen';
 import '../../styles/seen.css';
 
 export const SMALLEST_DEFECT = 'smallest-defect';
+const FOLLOW_MS = 3_000;
 
 /** 프로젝트 설정: 찾아야 하는 가장 작은 불량의 크기. 검토 화면이 필요한 배율을 이 크기에서 셈한다. */
 export function SmallestDefectCard({ projectId }: { projectId: string }) {
@@ -19,8 +20,21 @@ export function SmallestDefectCard({ projectId }: { projectId: string }) {
   const [invalid, setInvalid] = useState(false);
   const { hash } = useLocation();
   const asked = hash === `#${SMALLEST_DEFECT}` && data !== undefined;
+  // 위의 카드가 늦게 채워지면 이 카드가 아래로 밀린다: 사람이 손대기 전까지 잠시 따라간다.
   useEffect(() => {
-    if (asked) card.current?.scrollIntoView({ block: 'start' });
+    const page = card.current?.parentElement;
+    if (!asked || !page) return;
+    const watch = new ResizeObserver(() => card.current?.scrollIntoView({ block: 'start' }));
+    const stop = () => watch.disconnect();
+    watch.observe(page);
+    const timer = window.setTimeout(stop, FOLLOW_MS);
+    const touches = ['wheel', 'pointerdown', 'keydown'] as const;
+    for (const touch of touches) window.addEventListener(touch, stop);
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      for (const touch of touches) window.removeEventListener(touch, stop);
+    };
   }, [asked]);
   if (error) return <FormError>{error.message}</FormError>;
   if (!data) return null;

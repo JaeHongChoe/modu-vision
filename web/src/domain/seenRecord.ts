@@ -30,8 +30,8 @@ export interface SeenRecord {
 }
 
 /**
- * 라인 확인의 저장 요청이 이 기록을 받는가. 서버의 line_inference.py가 아직 받지 않으며, 모르는 항목이 있는 요청은
- * 거절될 수 있으므로 받기 전에는 보내지 않는다.
+ * 라인 확인의 저장 요청이 이 기록을 받는가. 서버의 line_inference.py는 모르는 항목을 말없이 버리므로, 받기 전에는
+ * 보내지 않는다.
  */
 export const LINE_ROUTE_TAKES_SEEN: boolean = false;
 

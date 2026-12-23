@@ -163,7 +163,8 @@ test('두 사람 확인의 합격도 일부만 보았으면 그 사유를 말하
   await expect(armed(page)).toContainText(PART);
   await page.waitForTimeout(500);
   await page.keyboard.press('p');
-  await expect(page.getByText('두 사람 확인을 마쳤습니다', { exact: false })).toBeVisible();
+  await expect(page.locator('.review-last')).toContainText('합격으로 기록했습니다');
+  await expect(page.getByLabel('한 장씩 확인')).toContainText('두 사람 확인을 모두 마쳤습니다.');
 });
 
 test('프로젝트 설정에서 찾아야 하는 가장 작은 불량 크기를 정한다', async ({ page }) => {
