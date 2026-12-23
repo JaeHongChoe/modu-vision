@@ -16,7 +16,13 @@ const line = (page: Page) => page.locator('.save-line');
 const undo = (page: Page) => page.getByRole('button', { name: '되돌리기', exact: true });
 const percent = (page: Page) => page.getByLabel(/^배율 \d+%$/);
 const question = (page: Page) => page.locator('.reduced-photo');
-const none = (page: Page) => page.getByRole('button', { name: '불량 없음', exact: true });
+const none = (page: Page) => page.getByRole('button', { name: /^불량 없음/ });
+const confirm = (page: Page) => page.getByRole('button', { name: '사진 확인 완료', exact: true });
+/** 물음이 화면에 나온 뒤 읽을 시간(QUESTION_READ_MS, 1초)이 지나야 다시 누른 것이 답이다 */
+const readQuestion = async (page: Page) => {
+  await expect(question(page)).toBeVisible();
+  await page.waitForTimeout(1100);
+};
 
 /** 사진 칸보다 큰 합성 사진 (2,400×1,800) */
 const large = [0, 1, 2].map((i) => () => {
@@ -316,7 +322,7 @@ for (const viewport of [
       expect(await saved(id, 1)()).toEqual({ reviewed: true, boxes: 0 });
       // 앞 사진에서 100%로 본 것은 이 사진에 이어지지 않는다. 단추와 키는 같은 물음을 쓴다.
       await none(page).click();
-      await expect(question(page)).toBeVisible();
+      await readQuestion(page);
       expect(await saved(id, 2)()).toEqual({ reviewed: false, boxes: 0 });
       await none(page).click();
       await at(page, 3, 3);
@@ -373,7 +379,7 @@ for (const viewport of [
       await expect(undo(page)).toBeEnabled();
       await page.keyboard.press('Control+z');
       await expect(page.getByText('확인한 사진 0 / 2장')).toBeVisible();
-      await expect(page.getByText('아직 확인하지 않음', { exact: true })).toBeVisible();
+      await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
       await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
       await expect(undo(page)).toBeEnabled();
       await page.keyboard.press('c');
@@ -398,7 +404,7 @@ for (const viewport of [
       await expect(thumb.locator('.flag')).toHaveText('영역');
       await toast(page).getByRole('button', { name: '1번 사진 열기' }).click();
       await at(page, 1, 2);
-      await expect(page.getByText('아직 확인하지 않음', { exact: true })).toBeVisible();
+      await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
       // 칠한 영역이 있으면 불량 없음은 몇 곳이 있는지 말하고 거절한다.
       await drag(page, [0.6, 0.7], [0.8, 0.7]);
       await page.keyboard.press('Shift+N');
@@ -446,9 +452,17 @@ for (const viewport of [
       await page.keyboard.press('Shift+N');
       await at(page, 2, 3);
       expect(await savedArea(id, 1)()).toEqual({ reviewed: true, areas: [] });
+      // 배율은 다음 사진에도 이어진다. 이 사진은 아직 일부만 보았으므로 그렇다고 묻는다.
+      await expect(percent(page)).toHaveText('100%');
       const button = page.getByRole('button', { name: '불량 없음으로 저장' });
       await button.click();
-      await expect(question(page)).toBeVisible();
+      await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
+      await question(page).getByRole('button', { name: '사진 전체 보기' }).click();
+      await expect(question(page)).toHaveCount(0);
+      await expect(percent(page)).toHaveText(shown);
+      await button.click();
+      await expect(question(page)).toContainText(`사진을 ${shown}로 줄여 보고 있습니다.`);
+      await readQuestion(page);
       expect((await photo(id, 2)).reviewed).toBe(false);
       await button.click();
       await at(page, 3, 3);
@@ -538,4 +552,138 @@ test('단축키 목록의 보이는 줄에 확인 완료(C)가 있다', async ({
   const row = page.getByRole('row', { name: /박스가 있는 사진을 확인 완료하고 다음 사진/ });
   await expect(row).toBeInViewport();
   await expect(row).toContainText('C');
+});
+
+for (const task of ['detection', 'segmentation'] as const) {
+  const box = task === 'detection';
+  const editor = box ? '검출' : '영역';
+  const open = box ? openBoxes : openAreas;
+  /** 두 번 클릭의 첫 클릭과, 다음 사진이 열린 뒤에 도착한 둘째 클릭 (저장이 빠른 서버) */
+  const firstClick = async (page: Page, button: ReturnType<typeof none>) => {
+    const r = (await button.boundingBox())!;
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    await page.mouse.down({ clickCount: 1 });
+    await page.mouse.up({ clickCount: 1 });
+  };
+  const secondClick = async (page: Page) => {
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+  };
+  /** n번째 사진에 박스나 영역을 그려 저장한다 (확인 전) */
+  const mark = async (page: Page, id: string, n: number) => {
+    await drag(page, [0.2, 0.3], [0.4, 0.5]);
+    if (!box) await page.keyboard.press('Control+s');
+    await expect(line(page)).toContainText('저장됨');
+    expect((await photo(id, n)).reviewed).toBe(false);
+  };
+
+  test(`${editor}: 누르고 있는 Enter와 두 번 클릭은 줄여 본 사진의 물음에 답하지 않는다`, async ({
+    page,
+  }) => {
+    const id = await project(task, `한 동작 ${editor}`, largePhotos());
+    await open(page, id);
+    const start = await photosOf(id);
+    const unchanged = async (n: number) => {
+      await expect(question(page)).toBeVisible();
+      await expect(position(page)).toHaveText(`${n} / 3`);
+    };
+    await none(page).focus();
+    // 읽을 시간보다 오래 누르고 있어도 답이 아니다.
+    for (let i = 0; i < 15; i++) {
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(100);
+    }
+    await unchanged(1);
+    expect(await photosOf(id)).toEqual(start);
+    await page.keyboard.up('Enter');
+    await unchanged(1);
+    await page.keyboard.press('Enter');
+    await at(page, 2, 3);
+    expect((await photosOf(id)).map((p) => p.reviewed)).toEqual([true, false, false]);
+
+    await none(page).dblclick();
+    await unchanged(2);
+    // 읽기 전에 따로 누른 것도 답이 아니다. 물음은 그대로 있다.
+    await page.keyboard.press('Shift+N');
+    await unchanged(2);
+    await page.waitForTimeout(1500);
+    await unchanged(2);
+    expect((await photosOf(id)).map((p) => p.reviewed)).toEqual([true, false, false]);
+    await none(page).click();
+    await at(page, 3, 3);
+    expect((await photosOf(id)).map((p) => p.reviewed)).toEqual([true, true, false]);
+  });
+
+  test(`${editor}: 사진 확인 완료를 두 번 클릭해도 다음 사진은 확인 전이다`, async ({ page }) => {
+    const id = await project(task, `두 번 클릭 ${editor}`, smallPhotos(4));
+    await open(page, id);
+    for (const n of [1, 2, 3]) {
+      await at(page, n, 4);
+      await mark(page, id, n);
+      if (n < 3) await page.keyboard.press(']');
+    }
+    for (const n of [2, 1]) {
+      await page.keyboard.press('[');
+      await at(page, n, 4);
+    }
+    const checked = async () => (await photosOf(id)).map((p) => p.reviewed);
+    // 다음 사진에 확인 전인 박스나 영역이 있다: 둘째 클릭이 그 사진의 같은 단추에 떨어진다.
+    await firstClick(page, confirm(page));
+    await at(page, 2, 4);
+    await expect(confirm(page)).toBeEnabled();
+    await secondClick(page);
+    await page.waitForTimeout(1000);
+    await expect(position(page)).toHaveText('2 / 4');
+    expect(await checked()).toEqual([true, false, false, false]);
+    // 누르고 있는 Enter도 한 장만 확인한다.
+    await confirm(page).focus();
+    await page.keyboard.down('Enter');
+    await at(page, 3, 4);
+    await expect(confirm(page)).toBeEnabled();
+    await confirm(page).focus();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(100);
+    }
+    await page.keyboard.up('Enter');
+    await expect(position(page)).toHaveText('3 / 4');
+    expect(await checked()).toEqual([true, true, false, false]);
+    // 다음 사진은 100%로 맞고 박스가 없다: 박스 편집기에서는 같은 자리가 불량 없음 단추다.
+    await page.waitForTimeout(600);
+    await firstClick(page, confirm(page));
+    await at(page, 4, 4);
+    await expect(none(page)).toBeEnabled();
+    await secondClick(page);
+    await page.waitForTimeout(1000);
+    expect(await checked()).toEqual([true, true, true, false]);
+    await expect(question(page)).toHaveCount(0);
+    // 따로 누르면 확인한다.
+    await none(page).click();
+    await expect.poll(checked).toEqual([true, true, true, true]);
+  });
+
+  test(`${editor}: 불량 없음을 두 번 클릭해도 다음 사진은 확인 전이다`, async ({ page }) => {
+    const id = await project(task, `불량 없음 두 번 ${editor}`, smallPhotos(2));
+    await open(page, id);
+    await firstClick(page, none(page));
+    await at(page, 2, 2);
+    await expect(none(page)).toBeEnabled();
+    await secondClick(page);
+    await page.waitForTimeout(1000);
+    expect((await photosOf(id)).map((p) => p.reviewed)).toEqual([true, false]);
+  });
+}
+
+test('100%로 본 채 다음 사진을 열어도 그 사진은 다시 묻는다', async ({ page }) => {
+  const id = await project('detection', '100% 이어지지 않음', largePhotos());
+  await openBoxes(page, id);
+  const fitted = (await percent(page).textContent())!;
+  await page.keyboard.press('Shift+0');
+  await expect(percent(page)).toHaveText('100%');
+  await page.keyboard.press(']');
+  await at(page, 2, 3);
+  await expect(percent(page)).toHaveText(fitted);
+  await page.keyboard.press('Shift+N');
+  await expect(question(page)).toContainText(`사진을 ${fitted}로 줄여 보고 있습니다.`);
+  expect(await saved(id, 2)()).toEqual({ reviewed: false, boxes: 0 });
 });

@@ -1,5 +1,6 @@
-import { josa } from './domain/josa';
+import { josa, particle } from './domain/josa';
 import { num } from './domain/num';
+import { CLAIM_MINUTES } from './api/projectAccess';
 import type { KeyRow } from './messages.editor';
 
 /**
@@ -13,7 +14,63 @@ export const labelEdit = {
   /** 이 사진의 지금 상태 */
   stateConfirmed: '확인됨',
   stateOpen: '확인 전',
+  confirmedAria: ', 확인됨',
   confirmedNone: '불량 없음으로 확인한 사진입니다.',
+
+  /** 사진을 불러오는 동안 확인하는 키나 단추를 누른 때 */
+  loading: '사진을 불러오는 중입니다. 사진이 나온 뒤 다시 누르십시오.',
+
+  /** 확인한 사진이 고친 뒤 확인 전으로 돌아간 때 */
+  reopened: (photo: number) =>
+    `${num(photo)}번 사진이 확인 전으로 바뀌었습니다. 내용을 보고 다시 확인하십시오.`,
+  reopenedByDraft: (photo: number) =>
+    `초안을 채택해 ${num(photo)}번 사진이 확인 전으로 바뀌었습니다. 내용을 보고 다시 확인하십시오.`,
+  reopenedByAssist: (photo: number) =>
+    `제안을 채택해 ${num(photo)}번 사진이 확인 전으로 바뀌었습니다. 내용을 보고 다시 확인하십시오.`,
+
+  /** 영역 편집기의 도형 */
+  secondCorner: '맞은편 꼭짓점을 누르십시오. Esc를 누르면 취소합니다.',
+  outlineDropped: '마치지 않은 도형을 지웠습니다. 되돌리기를 누르면 이어서 그릴 수 있습니다.',
+  tooSmallArea: '화면에서 너무 짧게 끌어 영역을 그리지 않았습니다. 사진을 확대한 뒤 그리십시오.',
+  tooSmallBox:
+    '화면에서 3픽셀보다 짧게 끌어 박스를 그리지 않았습니다. 사진을 확대한 뒤 그리십시오.',
+
+  /** 종류 목록에서 없어진 종류의 박스. 서버가 저장을 거절했고, 박스는 화면에 남는다. */
+  kindRenamed: (from: string, to: string, boxes: number) =>
+    `종류 '${from}'의 이름이 '${to}'${particle(to, '으로/로')} 바뀌어, 저장하지 않은 박스 ${num(boxes)}개도 새 이름으로 바꿨습니다.`,
+  kindGone: (gone: readonly { cls: string; count: number }[]) =>
+    gone
+      .map(
+        ({ cls, count }) =>
+          `박스 ${num(count)}개의 종류 '${cls}'${particle(cls, '이/가')} 목록에 없어 사진의 변경을 저장하지 못했습니다.`,
+      )
+      .join(' '),
+  kindLikely: (from: string, to: string) =>
+    `'${from}'의 이름이 '${to}'${particle(to, '으로/로')} 바뀐 것으로 보입니다.`,
+  kindAsk: '박스는 그대로 있습니다. 이 박스의 종류를 고르십시오.',
+  kindNone: '박스는 그대로 있습니다. 먼저 불량 종류를 추가하십시오.',
+  kindPick: (cls: string) => `'${cls}' 박스에 정할 종류`,
+  kindChoose: '종류 선택',
+  kindApply: '이 종류로 저장',
+  kindFirst: '종류가 목록에 없는 박스가 있습니다. 그 박스의 종류를 고른 뒤 확인하십시오.',
+  kindBeforeTrain:
+    '종류가 목록에 없어 저장하지 못한 박스가 있습니다. 종류를 고른 뒤 학습으로 이동하십시오.',
+  boxesKept:
+    '종류가 목록에 없어 저장하지 못한 박스를 이 브라우저에 남겼습니다. 그 사진을 다시 열고 종류를 고르십시오.',
+
+  /** 맡은 확인이 끝난 뒤의 막대: 까닭 하나와 다음 대기 사진 */
+  claimDone: '이 사진의 확인이 끝났습니다.',
+  claimOpen: `이 사진의 배정이 풀렸습니다. 맡은 지 ${CLAIM_MINUTES}분이 지나면 자동으로 풀립니다.`,
+  claimTaken: '다른 사람이 이 사진을 맡았습니다.',
+  claimNext: '다음 대기 사진 열기',
+
+  /** 축 정렬 박스와 회전 박스가 섞인 프로젝트 */
+  mixedShapes: (axis: number, rotated: number) =>
+    `축 정렬 박스 ${num(axis)}개와 회전 박스 ${num(rotated)}개가 섞여 있습니다. 섞인 채로는 회전 박스 모델을 학습할 수 없습니다.`,
+
+  /** 박스 안에서 끌기 시작한 때 (편집기를 연 뒤 한 번) */
+  drawOver:
+    '박스 안에서 끌면 그 박스를 옮깁니다. 겹친 자리에 새 박스를 그리려면 Shift를 누른 채 끄십시오.',
 
   /** 확인한 뒤 한 줄 */
   confirmedBoxes: (photo: number, boxes: number) =>
@@ -63,6 +120,10 @@ export const labelEdit = {
   reduced: (percent: string) =>
     `사진을 ${percent}로 줄여 보고 있습니다. 작은 불량은 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.`,
   toFull: '100%로 보기',
+  /** 앞 사진에서 이어진 배율로 열려 사진의 일부만 보고 있을 때 */
+  partial:
+    '사진의 일부만 보고 있습니다. 보이지 않는 곳에 불량이 있을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.',
+  toWhole: '사진 전체 보기',
 
   exportUnreviewed:
     '확인하지 않은 사진은 내보낼 수 없습니다. 사진 확인을 완료하거나 불량 없음으로 확인한 뒤 내려받으십시오.',
@@ -73,6 +134,7 @@ export const labelEditKeys = {
   confirm: ['C', '박스가 있는 사진을 확인 완료하고 다음 사진'] as KeyRow,
   confirmMask: ['C', '칠한 영역을 저장하고 확인 완료한 뒤 다음 사진'] as KeyRow,
   classes: ['1–9', '종류 선택 (클릭해 고른 박스가 있으면 그 박스의 종류를 바꿉니다)'] as KeyRow,
+  over: ['Shift+끌기', '다른 박스 안에서도 새 박스 그리기'] as KeyRow,
   added: ['Enter  /  Esc', '‘+ 박스 추가’로 놓은 박스를 저장 / 지우기'] as KeyRow,
   save: ['Ctrl+S', '지금 저장 (확인 상태는 바뀌지 않습니다)'] as KeyRow,
 } as const;

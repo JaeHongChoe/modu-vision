@@ -109,5 +109,94 @@ test('오늘에서 맡은 사진은 첫 박스가 아니라 사진 확인 완료
   await page.keyboard.press('c');
   await expect(page.locator('.toast')).toContainText('박스 3개로 확인했습니다.');
   expect(await mine()).toEqual({ reviewed: true, boxes: 3 });
-  await expect(bar).not.toContainText('내가 맡은 확인');
+  // 다음 사진이 열렸다. 끝난 사진의 막대는 따라오지 않는다.
+  await expect(bar).toHaveCount(0);
+});
+
+test('맡은 확인이 끝난 막대는 까닭 하나와 다음 대기 사진을 보이고, 다른 사진에서는 사라진다', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByLabel('로그인 아이디').fill('admin');
+  await page.getByLabel('비밀번호', { exact: true }).fill(process.env.MV_TEAM_TEST_PASSWORD!);
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const id = (await send(page, '/projects', 'POST', { name: '이어서 확인', task: 'detection' }))
+    .value.id as string;
+  await send(page, `/projects/${id}/labels`, 'POST', { name: '긁힘' });
+  await upload(
+    page,
+    id,
+    [0, 1, 2].map((i) => ({
+      name: `step-${i}.png`,
+      data: blobPhoto(i + 3).buffer.toString('base64'),
+    })),
+  );
+  await page.goto('/');
+  await page
+    .getByRole('button', { name: /‘이어서 확인’ .*맡고 확인 시작/ })
+    .first()
+    .click();
+  const bar = page.locator('.claim-bar');
+  const stage = page.getByRole('group', { name: /마우스로 드래그/ });
+  const opened = async () => {
+    await expect(stage).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+    return (await stage.getAttribute('aria-label'))!.split('. ')[0]!;
+  };
+  const claimed = async (): Promise<string[]> =>
+    (await send(page, `/projects/${id}/review?kind=photo`)).value.items
+      .filter((row: { claimedBy: string | null }) => row.claimedBy)
+      .map((row: { id: string }) => row.id);
+  await expect(bar).toContainText('내가 맡은 확인');
+  const first = await opened();
+
+  // 배정이 풀렸다: 목록에 그대로 남아 있다.
+  const [item] = await claimed();
+  expect(
+    (
+      await send(page, `/projects/${id}/review/actions`, 'POST', {
+        item,
+        action: 'release',
+      })
+    ).status,
+  ).toBeLessThan(300);
+  await page.reload();
+  await expect(bar).toContainText('이 사진의 배정이 풀렸습니다.');
+  await expect(bar).not.toContainText('확인이 끝났습니다');
+  await expect(bar.getByRole('link', { name: '오늘로' })).toBeVisible();
+
+  // 다른 사진을 열면 막대가 사라지고, 그 사진으로 돌아오면 다시 있다.
+  await opened();
+  const strip = page.locator('.strip button');
+  const other = strip.and(page.locator('[aria-pressed="false"]')).first();
+  await other.click();
+  await expect(bar).toHaveCount(0);
+  await strip.and(page.getByRole('button', { name: new RegExp(first) })).click();
+  await expect(bar).toContainText('이 사진의 배정이 풀렸습니다.');
+
+  // 다음 대기 사진: 맡고 바로 연다.
+  await bar.getByRole('button', { name: '다음 대기 사진 열기' }).click();
+  await expect(bar).toContainText('내가 맡은 확인');
+  await expect(stage).not.toHaveAttribute('aria-label', new RegExp(`^${first}`));
+  const second = await opened();
+  await expect(bar).toContainText(second);
+  await expect.poll(async () => (await claimed()).length).toBe(1);
+
+  // 확인을 마쳤다: 까닭이 다르고, 남은 사진을 이어서 연다.
+  const r = (await stage.boundingBox())!;
+  await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width * 0.5, r.y + r.height * 0.5, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.save-line')).toContainText('저장됨');
+  await page.keyboard.press('c');
+  // C는 다음 사진을 연다. 확인한 사진으로 돌아오면 막대가 까닭을 적는다.
+  await expect(stage).not.toHaveAttribute('aria-label', new RegExp(`^${second}`));
+  await expect(bar).toHaveCount(0);
+  await strip.and(page.getByRole('button', { name: new RegExp(second) })).click();
+  await expect(bar).toContainText('이 사진의 확인이 끝났습니다.');
+  await expect(bar).not.toContainText('배정이 풀렸습니다');
+  await bar.getByRole('button', { name: '다음 대기 사진 열기' }).click();
+  await expect(bar).toContainText('내가 맡은 확인');
+  await expect(stage).not.toHaveAttribute('aria-label', new RegExp(`^${second}`));
 });

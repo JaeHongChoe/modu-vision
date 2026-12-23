@@ -111,6 +111,7 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await page.keyboard.press('Shift+N');
   await expect(page.locator('.reduced-photo')).toContainText('줄여 보고 있습니다');
   await expect(position(page)).toHaveText('16 / 24');
+  await page.waitForTimeout(1100); // 물음을 읽을 시간이 지난 뒤의 누름만 답이다
   await page.keyboard.press('Shift+N');
   await expect(
     page.getByText('16번 사진을 불량 없음으로 표시했습니다.', { exact: true }),

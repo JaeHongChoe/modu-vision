@@ -634,9 +634,14 @@ main:has(> .reading-data .reading-editor) {
 .det-rail-side {
   overflow: hidden;
 }
-/* 보조 도구 칸의 안내(사진 위에 겹치는 첫 줄) */
-.zs-notice .assist-lead {
-  max-width: 72ch;
+/* 보조 도구의 안내와 진행 상태: 사진 아래. 문장이 바뀌어도 사진 칸이 움직이지 않게 세 줄 높이를 지킨다. */
+.assist-status {
+  min-height: calc(3 * 1.5em);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.assist-status p {
+  margin: 0;
 }
 
 /* 편집 칸을 접으면 사진 이동 단추 높이 안에 저장 안내를 두 줄까지 보인다. */

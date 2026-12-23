@@ -34,6 +34,8 @@ export function useMaskProposalHistory(
   save: ReturnType<typeof useSaveMask>,
   notify: (s: string) => void,
   onBusy: (v: boolean) => void,
+  /** 되돌리기·다시 실행으로 확인한 사진이 확인 전이 되었다 */
+  onReopened: () => void,
 ) {
   const histories = useRef(new Map<string, { revision: number; history: History<Snapshot> }>());
   const pending = useRef<Snapshot | null>(null);
@@ -62,6 +64,7 @@ export function useMaskProposalHistory(
         },
       });
       histories.current.set(photo, { revision: result.mask.revision, history: res.history });
+      if (info.reviewed && !result.mask.reviewed) onReopened();
     } catch (e) {
       notify(e instanceof Error ? e.message : '영역을 저장하지 못했습니다.');
     } finally {

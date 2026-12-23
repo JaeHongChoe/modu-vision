@@ -48,6 +48,7 @@ export function boxKeyRows(opts: {
     K.noDefect,
     LK.classes,
     K.undo,
+    LK.over,
     K.move,
     K.resize,
     K.remove,

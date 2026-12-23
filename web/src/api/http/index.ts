@@ -1068,7 +1068,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               id: b.id,
               cls: b.cls,
               // 회전 박스는 픽셀 좌표와 그 외접 사각형(서버가 1e-3 안에서 같아야 받는다)을 보낸다.
-              ...(b.rotated ? { rotated: b.rotated, ...envelope(b.rotated) } : toPixels(b, size)),
+              // 축 정렬 박스는 null로 알린다: 빼고 보내면 서버는 외접 사각형이 같은 회전을 그대로 둔다.
+              ...(b.rotated
+                ? { rotated: b.rotated, ...envelope(b.rotated) }
+                : { rotated: null, ...toPixels(b, size) }),
             })),
           }),
         },

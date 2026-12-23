@@ -180,6 +180,15 @@ test('보조 도구를 기다리거나 서버가 거절해도 직접 편집할 �
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
+  // 보조 도구가 있는 서버로 보인다. 없는 서버는 도구를 고른 때 바로 알린다(label-tools.spec.ts).
+  await page.route('**/label-drafts/engines', async (route) => {
+    const response = await route.fetch();
+    const engines = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...engines, outline: { ...engines.outline, engine: 'sam' } },
+    });
+  });
   await page.route('**/smart-proposal', async (route) => {
     if (route.request().method() === 'GET') return route.continue();
     await pending;

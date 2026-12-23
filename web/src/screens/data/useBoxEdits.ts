@@ -5,6 +5,7 @@ import {
   keys,
   prelabelKeys,
   type PhotoPrelabel,
+  useReloadEditedPhoto,
   useSaveAnnotation,
   type Annotation,
   type Box,
@@ -12,13 +13,26 @@ import {
   type DetectionDataset,
 } from '../../api';
 import { withoutDirection } from '../../domain/boxEdit';
+import { dropKept, keepBoxes, keptBoxes, restoreKept } from '../../domain/boxKeep';
+import {
+  followRename,
+  goneKinds,
+  likelyRename,
+  renamedKinds,
+  sameExceptRenames,
+} from '../../domain/boxKinds';
 import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
 import { reviewedAfter, reviewedToSend } from '../../domain/reviewedState';
 import { detection as M } from '../../messages';
 import { saveState as S } from '../../messages.editor';
+import { labelEdit as L } from '../../messages.labeledit';
+import { useAccount } from '../TeamSession';
 
 /** 마지막 변경 뒤 이만큼 조용하면 저장한다 */
 export const SAVE_DELAY_MS = 400;
+
+/** 박스의 종류가 없어져 저장하지 않은 상태 (서버의 코드가 아니다) */
+export const KIND_GONE = 'kind_gone';
 
 /** 사진 한 장의 박스와 확인 상태. 되돌리기 이력도 이 둘을 함께 남긴다. */
 export type PhotoState = { boxes: Box[]; reviewed: boolean };
@@ -50,14 +64,19 @@ export function useBoxEdits({
   projectId,
   dataset,
   stripDirection,
+  say,
 }: {
   projectId: string;
   dataset: DetectionDataset;
   /** 방향 있음이 꺼진 프로젝트: 서버가 머리 방향을 받지 않으므로 빼고 보낸다(422 direction_disabled) */
   stripDirection: boolean;
+  /** 화면 아래 한 줄 알림 */
+  say: (message: string) => void;
 }) {
   const qc = useQueryClient();
+  const owner = useAccount()?.id;
   const save = useSaveAnnotation(projectId);
+  const reread = useReloadEditedPhoto(projectId);
   const [edits, setEdits] = useState<Record<string, BoxEdit>>({});
   const editsRef = useRef(edits);
   const histories = useRef(new Map<string, History<PhotoState>>());
@@ -82,6 +101,15 @@ export function useBoxEdits({
   stripRef.current = stripDirection;
   const mutateRef = useRef(save.mutateAsync);
   mutateRef.current = save.mutateAsync;
+  const rereadRef = useRef(reread.mutateAsync);
+  rereadRef.current = reread.mutateAsync;
+  const sayRef = useRef(say);
+  sayRef.current = say;
+  /** 이름이 바뀐 것을 아는 종류와, 이름이 바뀐 것으로 보이는 종류 (옛 이름 → 새 이름) */
+  const renames = useRef(new Map<string, string>());
+  const guesses = useRef(new Map<string, string>());
+  /** 종류가 없어 저장하지 못했고 이 브라우저에 남긴 사진 */
+  const kept = useRef(new Set<string>());
 
   /** 서버에서 받은 이 사진의 박스와 확인 상태. 저장 응답은 다음 그리기 전에도 여기에 있다. */
   const stored = useCallback(
@@ -99,14 +127,91 @@ export function useBoxEdits({
       if (edit) {
         if (!bases.current.has(photoId)) bases.current.set(photoId, stored(photoId));
         next[photoId] = edit;
+        // 남긴 박스는 이 변경 전의 것이다. 다시 남길 때까지 떠나기 전에 묻는다.
+        kept.current.delete(photoId);
       } else {
         bases.current.delete(photoId);
         delete next[photoId];
+        dropKept(projectId, photoId, owner);
+        kept.current.delete(photoId);
       }
       editsRef.current = next;
       setEdits(next);
     },
-    [stored],
+    [stored, projectId, owner],
+  );
+
+  /** 화면의 박스와 되돌리기 이력에서 종류의 이름을 바꾼다. 바꾼 박스 수를 돌려준다. */
+  const mapKinds = useCallback(
+    (photoId: string, to: (cls: string) => string, change?: Partial<BoxEdit>): number => {
+      const edit = editsRef.current[photoId];
+      const map = (boxes: Box[]) =>
+        boxes.some((b) => to(b.cls) !== b.cls)
+          ? boxes.map((b) => (to(b.cls) === b.cls ? b : { ...b, cls: to(b.cls) }))
+          : boxes;
+      const past = (states: PhotoState[]) => states.map((s) => ({ ...s, boxes: map(s.boxes) }));
+      const h = histories.current.get(photoId);
+      if (h) histories.current.set(photoId, { ...h, past: past(h.past), future: past(h.future) });
+      if (!edit) return 0;
+      const boxes = map(edit.boxes);
+      if (boxes !== edit.boxes) setLocal(photoId, { ...edit, ...change, boxes });
+      return edit.boxes.filter((b) => to(b.cls) !== b.cls).length;
+    },
+    [setLocal],
+  );
+
+  /** 종류를 다시 읽었다. 이름이 바뀐 것을 알면 저장하지 않은 박스도 새 이름으로 옮기고 한 줄로 알린다. */
+  const learnKinds = useCallback(
+    (before: DetectionDataset, after: DetectionDataset) => {
+      if (before.classes.join('\u0001') === after.classes.join('\u0001')) return;
+      const known = renamedKinds(before, after);
+      for (const cls of before.classes) {
+        const next = known.get(cls) ?? likelyRename(before.classes, after.classes, cls);
+        if (next) (known.has(cls) ? renames : guesses).current.set(cls, next);
+      }
+      const to = (cls: string) =>
+        after.classes.includes(cls) ? cls : followRename(renames.current, cls);
+      for (const [cls, next] of known) {
+        const moved = Object.keys(editsRef.current).reduce(
+          (n, id) => n + mapKinds(id, (c) => (c === cls ? to(c) : c)),
+          0,
+        );
+        if (moved) sayRef.current(L.kindRenamed(cls, next, moved));
+      }
+    },
+    [mapKinds],
+  );
+
+  /** 다시 읽은 사진이 종류 이름만 바뀌었으면 저장하지 않은 박스를 그 위에 그대로 둔다. */
+  const rebase = useCallback((photoId: string, fresh: Annotation | undefined): boolean => {
+    const base = bases.current.get(photoId);
+    if (
+      !base ||
+      !fresh ||
+      !editsRef.current[photoId] ||
+      base.reviewed !== fresh.reviewed ||
+      base.boxes.every((b, i) => b.cls === fresh.boxes[i]?.cls) ||
+      !sameExceptRenames(base.boxes, fresh.boxes, renames.current)
+    )
+      return false;
+    bases.current.set(photoId, fresh);
+    return true;
+  }, []);
+
+  /** 다른 사람이 사진을 바꿨어도 종류가 없는 박스는 남긴다: 서버의 박스 위에 서버에 없는 박스를 더한다. */
+  const carryOver = useCallback(
+    (photoId: string, fresh: Annotation | undefined, classes: readonly string[]): boolean => {
+      const edit = editsRef.current[photoId];
+      if (!edit || !fresh || !goneKinds(edit.boxes, classes).length) return false;
+      bases.current.set(photoId, fresh);
+      setLocal(photoId, {
+        boxes: restoreKept({ boxes: edit.boxes, reviewed: false, revision: -1 }, fresh),
+        reviewed: false,
+      });
+      histories.current.delete(photoId);
+      return true;
+    },
+    [setLocal],
   );
 
   const forget = useCallback(
@@ -119,7 +224,11 @@ export function useBoxEdits({
   );
 
   // 다른 사진의 충돌로 목록까지 새로 읽었다면 실패한 초안으로 새 박스를 가리지 않는다.
+  const lastRead = useRef(dataset);
+  const flushRef = useRef<(photoId: string) => Promise<boolean>>(async () => false);
   useEffect(() => {
+    learnKinds(lastRead.current, dataset);
+    lastRead.current = dataset;
     for (const [photoId, base] of bases.current) {
       const revision = dataset.annotations[photoId]?.revision;
       if (
@@ -131,6 +240,11 @@ export function useBoxEdits({
         continue;
       const photo = dataset.photos.find((p) => p.id === photoId);
       if (!photo) continue;
+      const fresh = dataset.annotations[photoId];
+      if (rebase(photoId, fresh) || carryOver(photoId, fresh, dataset.classes)) {
+        void flushRef.current(photoId);
+        continue;
+      }
       forget(photoId);
       setStatus(photoId, {
         kind: 'error',
@@ -140,7 +254,7 @@ export function useBoxEdits({
         code: 'revision_conflict',
       });
     }
-  }, [dataset.annotations, dataset.photos, forget, setStatus]);
+  }, [dataset, forget, setStatus, learnKinds, rebase, carryOver]);
 
   const historyFor = (photoId: string) =>
     bases.current.has(photoId) ||
@@ -162,6 +276,27 @@ export function useBoxEdits({
         setStatus(photoId, { kind: 'idle' });
         return true;
       }
+      /** 종류가 없는 박스가 있으면 보내지 않고 이 브라우저에 남긴다. 화면이 종류를 묻는다. */
+      const askKind = (now: BoxEdit, classes: readonly string[]): boolean => {
+        const gone = goneKinds(now.boxes, classes);
+        if (!gone.length) return false;
+        const value = {
+          boxes: now.boxes,
+          reviewed: now.confirming ?? now.reviewed,
+          revision: bases.current.get(photoId)?.revision ?? null,
+        };
+        if (keepBoxes(projectId, photoId, value, owner)) kept.current.add(photoId);
+        else kept.current.delete(photoId);
+        setStatus(photoId, {
+          kind: 'error',
+          photoId,
+          file: photo.file,
+          message: L.kindGone(gone),
+          code: KIND_GONE,
+        });
+        return true;
+      };
+      if (askKind(edit, data.classes)) return false;
       setStatus(photoId, { kind: 'saving' });
       try {
         const { annotation: saved } = await mutateRef.current({
@@ -185,6 +320,24 @@ export function useBoxEdits({
         return true;
       } catch (e) {
         const code = e instanceof ApiError ? e.code : null;
+        // 서버가 종류를 거절했거나 사진이 바뀌었다: 종류를 다시 읽어, 이름만 바뀌었으면 박스를 두고 새 이름으로 다시 보낸다.
+        if (code === 'invalid_box' || code === 'revision_conflict') {
+          if (code === 'invalid_box') await rereadRef.current(photoId).catch(() => false);
+          const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
+          if (after?.kind === 'detection') {
+            learnKinds(data, after);
+            const fresh = after.annotations[photoId];
+            if (
+              (code === 'invalid_box' && fresh?.revision === annotation?.revision) ||
+              rebase(photoId, fresh)
+            ) {
+              const now = editsRef.current[photoId];
+              if (now && askKind(now, after.classes)) return false;
+              // 이름만 바뀌었다: 남은 변경으로 보고 flush가 이어서 보낸다.
+              if (now && (now !== edit || code === 'revision_conflict')) return true;
+            } else if (carryOver(photoId, fresh, after.classes)) return true;
+          }
+        }
         // 충돌한 변경은 다시 보내지 않는다. 최신 박스까지 읽지 못했으면 다시 불러올 때까지 편집을 막는다.
         if (code === 'revision_conflict' || code === 'annotation_reload_failed') {
           forget(photoId);
@@ -199,7 +352,7 @@ export function useBoxEdits({
         return false;
       }
     },
-    [setStatus, setLocal, projectId, qc, forget],
+    [setStatus, setLocal, projectId, qc, forget, learnKinds, rebase, carryOver, owner],
   );
 
   /** 이 사진의 변경을 지금 보낸다. 남은 변경이 없으면(또는 모두 저장되면) true. */
@@ -227,6 +380,8 @@ export function useBoxEdits({
     [sendOnce],
   );
 
+  flushRef.current = flush;
+
   const schedule = useCallback(
     (photoId: string) => {
       const t = timers.current.get(photoId);
@@ -239,6 +394,27 @@ export function useBoxEdits({
     },
     [flush, setStatus],
   );
+
+  // 지난번에 종류가 없어 저장하지 못한 박스를 그 사진에 다시 놓는다 (사진 목록은 나누어 올 수 있다).
+  const waiting = useRef<ReturnType<typeof keptBoxes>>();
+  useEffect(() => {
+    waiting.current ??= keptBoxes(projectId, owner);
+    for (const [photoId, value] of [...waiting.current]) {
+      if (!dataset.photos.some((p) => p.id === photoId)) continue;
+      waiting.current.delete(photoId);
+      if (editsRef.current[photoId]) continue;
+      const boxes = restoreKept(value, stored(photoId));
+      if (sameBoxes(boxes, stored(photoId).boxes)) {
+        dropKept(projectId, photoId, owner);
+        continue;
+      }
+      setLocal(photoId, {
+        boxes,
+        reviewed: value.reviewed && stored(photoId).reviewed,
+      });
+      schedule(photoId);
+    }
+  }, [dataset.photos, projectId, owner, setLocal, stored, schedule]);
 
   /** 지금 화면의 박스와, 다음 편집이 이어받을 확인 상태 */
   const current = (photoId: string): PhotoState => {
@@ -298,13 +474,16 @@ export function useBoxEdits({
   const pending = Object.keys(edits).length > 0 || inflight.current.size > 0;
   useEffect(() => {
     if (!pending) return;
+    // 이 브라우저에 남긴 박스는 창을 닫아도 남는다.
+    if (Object.keys(edits).every((id) => kept.current.has(id)) && inflight.current.size === 0)
+      return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = S.leaveWarning;
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [pending]);
+  });
   useEffect(
     () => () => {
       for (const id of Object.keys(editsRef.current)) void flush(id);
@@ -331,6 +510,23 @@ export function useBoxEdits({
         ? (edit.confirming ?? edit.reviewed)
         : Boolean(dataset.annotations[photoId]?.reviewed);
     },
+    /** 지금 화면의 확인 상태 (방금 부른 change·undo까지 반영한다) */
+    reviewedNow: (photoId: string) => current(photoId).reviewed,
+    /** 사람이 없어진 종류의 박스에 종류를 정했다. 되돌려도 없어진 이름으로 돌아가지 않는다. */
+    replaceKind: (photoId: string, from: string, to: string) => {
+      const edit = editsRef.current[photoId];
+      if (!edit) return;
+      mapKinds(photoId, (c) => (c === from ? to : c), {
+        // 확인을 누른 뒤 종류를 새로 정했으면 그 박스를 보고 다시 확인해야 한다.
+        reviewed: edit.confirming ?? edit.reviewed,
+        confirming: undefined,
+      });
+      schedule(photoId);
+    },
+    /** 이름이 바뀐 것으로 보이는 종류의 새 이름 */
+    likelyKind: (cls: string) => guesses.current.get(cls) ?? null,
+    /** 저장하지 못한 변경이 모두 이 브라우저에 남아 있다 (떠나도 잃지 않는다) */
+    allKept: () => Object.keys(editsRef.current).every((id) => kept.current.has(id)),
     change,
     confirm,
     undo: (photoId: string) => step(photoId, 'undo'),
@@ -345,6 +541,7 @@ export function useBoxEdits({
     discardUnsaved: () => {
       for (const timer of timers.current.values()) clearTimeout(timer);
       timers.current.clear();
+      // 이 브라우저에 남긴 박스는 버리지 않는다. 사진을 다시 열면 이어서 종류를 정한다.
       bases.current.clear();
       editsRef.current = {};
       setEdits({});

@@ -369,7 +369,7 @@ async function segHand(page: Page) {
   t.keys++;
   for (const [i, f] of files.entries()) {
     if (i) await open(page, t, f.name);
-    // 사진을 넘기면 도구가 브러시로 돌아간다 (기준 커밋과 같다): 다각형을 다시 고른다
+    // 도구는 사진을 넘겨도 남지만, 기준 커밋과 같은 수로 재려고 사진마다 다각형을 누른다
     await stage.focus();
     await page.keyboard.press('p');
     t.keys++;

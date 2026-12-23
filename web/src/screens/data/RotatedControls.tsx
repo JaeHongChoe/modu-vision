@@ -1,5 +1,5 @@
 import { useProject } from '../../api';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError, useSetDirectionEnabled, type Annotation, type Box } from '../../api';
 import { Button } from '../../components/Button';
 import { Segmented } from '../../components/Segmented';
@@ -14,6 +14,8 @@ import {
   type Size,
 } from '../../domain/boxEdit';
 import { canHaveDirection, LARGE_STEP, SMALL_STEP } from '../../domain/rotated';
+import { countShapes } from '../../domain/boxShape';
+import { labelEdit as L } from '../../messages.labeledit';
 import { rotated as M } from '../../messages.rotated';
 
 interface Props {
@@ -33,23 +35,34 @@ interface Props {
 export function ShapePicker({
   shape,
   onShape,
+  annotations,
 }: {
   shape: 'axis' | 'rotated';
   onShape: (s: 'axis' | 'rotated') => void;
+  annotations: Record<string, Annotation>;
 }) {
+  // 두 모양이 섞여 있으면 접지 않고 여기에 적는다. 회전 박스 모델은 섞인 채로 학습할 수 없다.
+  const { axis, rotated } = useMemo(() => countShapes(annotations), [annotations]);
   return (
-    <div className="row seg-fit">
-      <span className="flabel">{M.shapeLabel}</span>
-      <Segmented
-        label={M.shapeLabel}
-        value={shape}
-        onChange={onShape}
-        options={[
-          { value: 'axis', label: M.shapeAxis },
-          { value: 'rotated', label: M.shapeRotated },
-        ]}
-      />
-    </div>
+    <>
+      <div className="row seg-fit">
+        <span className="flabel">{M.shapeLabel}</span>
+        <Segmented
+          label={M.shapeLabel}
+          value={shape}
+          onChange={onShape}
+          options={[
+            { value: 'axis', label: M.shapeAxis },
+            { value: 'rotated', label: M.shapeRotated },
+          ]}
+        />
+      </div>
+      {axis > 0 && rotated > 0 && (
+        <p className="small shape-mix" role="status">
+          {L.mixedShapes(axis, rotated)}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -68,9 +81,7 @@ export function RotatedControls({
   onChange,
   summary,
 }: Omit<Props, 'onShape'> & { summary: string }) {
-  const all = Object.values(annotations).flatMap((a) => (a.reviewed ? a.boxes : []));
-  const anyRotated = all.some((b) => b.rotated);
-  const axisLeft = anyRotated ? all.filter((b) => !b.rotated).length : 0;
+  const anyRotated = countShapes(annotations, true).rotated > 0;
   const r = box?.rotated;
   const [open, setOpen] = useState(Boolean(r));
   // 회전 박스를 고르면 각도 칸이 보이게 펼친다.
@@ -100,11 +111,6 @@ export function RotatedControls({
           />
         )}
 
-        {anyRotated && axisLeft > 0 && (
-          <p className="small" role="status">
-            {M.axisBoxesLeft(axisLeft)} {M.trainNeedsAll}
-          </p>
-        )}
         <DirectionSetting
           projectId={projectId}
           enabled={directionEnabled}
