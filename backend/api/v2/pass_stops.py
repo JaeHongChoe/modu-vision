@@ -153,7 +153,11 @@ class Stops:
     connection that has the decision ledger attached (``mes``). What depends on the project alone is read once."""
 
     def __init__(self, project, state, ledger):
-        self.project, self.state, self.ledger = project, state, ledger
+        # The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and
+        # a condition that could not find them would hold every pass of the model.
+        self.project = project if not project or project.get("models_dir") else dict(
+            project, models_dir=str(Path(project["project_dir"]) / "models"))
+        self.state, self.ledger = state, ledger
         self._known = {}
 
     @property
@@ -347,7 +351,7 @@ def _model_files(stops, given):
     A record that does not say which files judged it is stopped."""
     judged_by = given.record if given.source == LINE else dict(
         modelId=given.model, modelFingerprint=given.judged.get("modelFingerprint"),
-        designationRevision=given.judged["designationRevision"])
+        designationRevision=given.judged.get("designationRevision"))
     active = stops.state.get("activeModelId")
     return model_binding.pass_stop(stops.state, judged_by, active and stops.once(
         MODEL_FILES, lambda: model_binding.fingerprint(stops.project, active)))

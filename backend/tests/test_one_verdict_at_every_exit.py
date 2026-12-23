@@ -1199,6 +1199,17 @@ def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(ch
     assert sorted_folder(case) == REVIEW
 
 
+def test_the_servers_own_round_finds_the_model_files_by_the_folder_of_the_project(reviewers, monkeypatch):
+    """The follow-up loop (``carried.follow_up``) knows a project by its number, its task and its folder. The files of a
+    pass that stands stay in the pass folder then, and those of a pass that other model files stop leave it."""
+    case = Case(reviewers, monkeypatch).automatic()
+    seen = SimpleNamespace(id=case.id, root=case.root,
+                           project={key: case.project[key] for key in ("id", "task", "project_dir")})
+    assert followed_copy(seen) == PASS
+    other_model_files(case)
+    assert followed_copy(seen) == REVIEW
+
+
 @pytest.mark.parametrize("word,shown", [("OK", REVIEW), ("NG", "불합격")])
 def test_a_line_photo_not_proven_to_show_its_part_is_a_pass_nowhere(word, shown, reviewers, line, monkeypatch):
     """The device could not prove the capture. A person cannot tell from the photo either: their pass stays their

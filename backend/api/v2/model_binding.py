@@ -159,7 +159,7 @@ def pass_stop(state, record, current):
     from . import designation
     from .field_evidence import REENTRY_REASON
 
-    model_id, judged = record["modelId"], record.get("modelFingerprint")
+    model_id, judged = record.get("modelId"), record.get("modelFingerprint")
     if state.get("activeModelId") != model_id:
         return "model_not_designated"
     if changed_at(state):
