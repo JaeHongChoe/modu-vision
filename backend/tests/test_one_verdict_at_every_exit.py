@@ -1198,6 +1198,33 @@ def test_a_region_confirmed_as_a_defect_takes_the_copy_back_and_is_one_found_def
     assert not state()[0].defect_counts
 
 
+@pytest.mark.parametrize("answer", ("confirm", "dismiss"))
+@pytest.mark.parametrize("state", ("model pass", "own pass", "pass held", "reject", "re-check"))
+def test_the_card_of_a_region_says_whether_the_answer_ends_the_pass(state, answer, reviewers, monkeypatch):
+    """Rule 13. A region confirmed as a defect ends a pass; any other region answer leaves the verdict as it is."""
+    made = Case(reviewers, monkeypatch)
+    case = made.automatic_with_region() if state in ("model pass", "pass held") else made.by_person_with_region()
+    if state == "pass held":
+        hold(case.project)
+    elif state == "reject":
+        stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    elif state == "re-check":
+        _undo(case.api, case, 1)
+
+    def shown():
+        row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+        return row, "REVIEW" if row["needsReview"] else row["decision"] or row["verdict"]
+
+    row, before = shown()
+    assert before == {"model pass": "OK", "own pass": "OK", "reject": "NG"}.get(state, "REVIEW"), row
+    card = approval_card(case, "review_region", None, index=0, decision=answer,
+                         evidenceHash=row["regionDecisions"][0]["evidenceHash"])
+    answer_region(case, case.api, answer)
+    after = shown()[1]
+    assert card["region"]["endsPass"] == (before == "OK" and after != "OK") == (answer == "confirm" and before == "OK")
+    assert card["region"]["endsPass"] or after == before
+
+
 def test_a_region_taken_back_does_not_bring_a_pass_over_a_reject_of_the_same_picture(reviewers, monkeypatch):
     """Rule 6 for a region answer: it brings no pass back, whatever was said since."""
     case = Case(reviewers, monkeypatch).by_person_with_region()

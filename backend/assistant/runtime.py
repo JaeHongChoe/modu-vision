@@ -1270,6 +1270,8 @@ class Runtime:
                     "review", {}).get("recordedAs") == "disagreement":
                 # What the person approved: someone else's decision was not taken back but disputed.
                 result["recordedAs"] = "disagreement"
+            if name == "review_region" and reviewed_decision and reviewed_decision["review"]["region"]["endsPass"]:
+                result["passEnded"] = True
             if name in {"import_photos", "get_job"} and raw.get("kind") == "import":
                 result.update(import_counts(raw))
             if name == "model_results":

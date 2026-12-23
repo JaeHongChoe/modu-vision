@@ -638,6 +638,17 @@ it.each([
   if (expected.startsWith('다른 의견')) expect(text).not.toContain('확정을 되돌렸습니다');
 });
 
+it.each([
+  [{ needsReview: true, passEnded: true }, '합격이 끝나 재검 대기가 되었습니다', '바뀌지 않았습니다'],
+  [{ needsReview: true }, '사진 전체의 판정은 바뀌지 않았습니다', '합격이 끝나'],
+  [{ verdict: 'NG' }, '사진 전체의 판정은 바뀌지 않았습니다', '합격이 끝나'],
+] as const)('영역을 기록한 뒤 사진의 합격이 끝났는지 구분합니다 (%j)', (result, said, not) => {
+  const step = stepOf([call('review_region'), ok('review_region', result)]);
+  const text = describeStep(step, labels).lines.join(' ');
+  expect(text).toContain(said);
+  expect(text).not.toContain(not);
+});
+
 it('다른 사람의 라인 판정에 남긴 다른 의견은 되돌렸다고 알리지 않습니다', () => {
   const step = stepOf([
     call('confirm_line'),

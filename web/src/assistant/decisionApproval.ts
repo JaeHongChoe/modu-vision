@@ -58,7 +58,7 @@ function outcomeOf(review: Record<string, unknown>, verdictLabel: (v: unknown) =
 function regionChange(target: ApprovalItem['target'], review: Record<string, unknown>) {
   const value = review.region;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { imageSize, points, count, inherited, previous, evidenceHash } = value as Record<
+  const { imageSize, points, count, inherited, previous, evidenceHash, endsPass } = value as Record<
     string,
     unknown
   >;
@@ -73,6 +73,8 @@ function regionChange(target: ApprovalItem['target'], review: Record<string, unk
     !after ||
     before === after ||
     typeof inherited !== 'boolean' ||
+    typeof endsPass !== 'boolean' ||
+    (endsPass && target.decision !== 'confirm') ||
     !hash(evidenceHash) ||
     evidenceHash !== target.evidenceHash ||
     !Array.isArray(imageSize) ||
@@ -107,7 +109,7 @@ function regionChange(target: ApprovalItem['target'], review: Record<string, unk
     lines: [
       title + ' · ' + before + ' → ' + after,
       ...(inherited ? [D.inherited] : []),
-      D.regionOnly,
+      endsPass ? D.regionEndsPass : D.regionOnly,
     ],
     mark: {
       width,

@@ -216,7 +216,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
         step.tool === 'cancel_inspection',
       );
     case 'review_region':
-      lines.push(L.decision.regionSaved);
+      lines.push(r.passEnded === true ? L.decision.regionPassEnded : L.decision.regionSaved);
       break;
     case 'confirm_line':
       lines.push(

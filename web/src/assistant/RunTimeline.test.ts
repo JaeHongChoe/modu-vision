@@ -1617,7 +1617,13 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
     // 기다린다는 값과 기록한 뒤의 판정이 어긋나면 어느 쪽도 믿지 않는다.
     { review: { ...storedPhoto, waitsForSecond: true } },
     { review: { ...storedPhoto, ...waitingOutcome, waitsForSecond: undefined } },
-    { review: { ...storedPhoto, ...waitingOutcome, outcome: { verdict: 'OK', secondCheck: 'pending' } } },
+    {
+      review: {
+        ...storedPhoto,
+        waitsForSecond: true,
+        outcome: { verdict: 'OK', secondCheck: 'pending' },
+      },
+    },
     { review: { ...storedPhoto, recordedAs: 'undo' } },
   ])
     expect(roleChange('review_inspection', { ...proposal, ...bad })).toContain(
@@ -1681,6 +1687,7 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
     count: 9,
     previous: 'confirm',
     inherited: false,
+    endsPass: false,
     evidenceHash: 'c'.repeat(64),
     imageSize: [90, 60],
     points: [
@@ -1703,7 +1710,18 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
   const html = roleChange('review_region', target);
   expect(html).toContain('영역 2 / 9 · 불량으로 확인함 → 해제함');
   expect(html).toContain('사진 전체의 판정은 바뀌지 않습니다.');
-  expect(html).toContain('사진과 표시된 영역');
+  // 합격인 사진의 영역을 불량으로 확인하면 합격이 끝난다. 불합격이나 재검인 사진의 판정은 그대로다.
+  const confirmed = (endsPass: unknown) =>
+    roleChange('review_region', {
+      ...target,
+      decision: 'confirm',
+      review: { ...storedPhoto, region: { ...region, previous: 'dismiss', endsPass } },
+    });
+  expect(confirmed(true)).toContain('이 사진의 합격이 끝나고 재검 대기가 됩니다.');
+  expect(confirmed(true)).not.toContain('사진 전체의 판정은 바뀌지 않습니다.');
+  expect(confirmed(false)).toContain('사진 전체의 판정은 바뀌지 않습니다.');
+  expect(confirmed(false)).not.toContain('합격이 끝나고');
+  expect(confirmed(undefined)).toContain('사진과 판정 내용을 대조할 수 없습니다');
   const timeline = foldEvents(emptyTimeline(), [
     { type: 'approval', requestId: 'check', text: '영역', tool: 'review_region', target },
   ]);
@@ -1733,6 +1751,7 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
       ],
     },
     { previous: 'dismiss' },
+    { endsPass: true },
   ]) {
     expect(
       roleChange('review_region', {

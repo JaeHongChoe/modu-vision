@@ -158,9 +158,9 @@ def blind_reader(project, state, actor):
 
 
 def second_checks(state):
-    """Whether a decision of this project may be drawn for a second person: now, or since a time when the percentage
-    was above 0, because a decision drawn once stays drawn. A record of changes that may be incomplete counts as
-    yes. The present setting is read as everywhere (``review_claims.checking``)."""
+    """Whether a decision of this project may wait for a second person: the check is on now
+    (``review_claims.checking``), or it was on once, because a line record that waited then keeps waiting. A record of
+    changes that may be incomplete counts as yes."""
     from . import review_claims
 
     history = state.get("accessHistory") or []
@@ -169,7 +169,7 @@ def second_checks(state):
 
 
 def second_person_reader(project, state, actor):
-    """``blind_reader`` where decisions are drawn for a second person. Elsewhere there is nothing to hide, and the
+    """``blind_reader`` where a decision may wait for a second person. Elsewhere there is nothing to hide, and the
     number of a line record stays the plain count that the documents give to integrations."""
     return blind_reader(project, state, actor) if second_checks(state) else None
 
@@ -205,7 +205,7 @@ def holds_second_check(project, state, username):
     if not (store.v2_dir(project) / decision_records.FILE).is_file():
         return False
     # Only a pass waits for a second person here. Hiding things from the holder of a waiting record alone would
-    # tell them so: where second checks are drawn, a record in re-check nobody decided counts the same.
+    # tell them so: where a decision may wait for a second person, a record in re-check nobody decided counts the same.
     drawn = second_checks(state)
     with decision_records.connection(store.v2_dir(project)) as db:
         return any(first != username and (waits == "pending" or (drawn and verdict == "재검" and human is None))

@@ -332,8 +332,16 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
             "policyRevision": policy, "previous": previous, "initial": initial, "initialClass": class_prediction,
             "needsReview": bool(evidence.get("needsReview")), "inherited": bool(evidence.get("sourceRun")),
             "reviewAfterUndo": bool(evidence.get("blockOnUndo"))}
+    # Said to be a pass, but none now: it waits for its second person or is stopped, as every other exit says.
+    said_pass = not sorting and not failed and not view["needsReview"] and (previous or initial) == "OK"
+    held = said_pass and project is not None and bool(
+        review_claims.unconfirmed_passes(db, state or {}, jid, [pid])
+        or inspection.stopped_passes(db, project, jid, spec, [pid], db))
     if name == "review_region":
-        view["region"] = _region(row, evidence, target)
+        # A region confirmed as a defect is a defect opinion on the photo and ends its pass (``verdicts`` rule 13).
+        # Any other region answer leaves the photo's verdict as it is.
+        view["region"] = dict(_region(row, evidence, target),
+                              endsPass=target["decision"] == "confirm" and said_pass and not held)
         return view
     if target["revision"] is not None:
         _require(revision == target["revision"] and target["policyRevision"] == policy, CHANGED)
@@ -357,9 +365,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
                 view["reviewAfterUndo"] = False
         return view
 
-    if (project is not None and not sorting and not failed and not view["needsReview"] and (previous or initial) == "OK"
-            and (review_claims.unconfirmed_passes(db, state or {}, jid, [pid])
-                 or inspection.stopped_passes(db, project, jid, spec, [pid], db))):
+    if held:
         # The card shows the verdict of now, as every other exit does, and what was said at the time beside it.
         now = pass_stops.put(dict(previous=previous, initial=initial), True, ("previous", "initial"))
         view.update(now)
