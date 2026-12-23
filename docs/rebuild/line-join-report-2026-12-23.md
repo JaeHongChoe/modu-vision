@@ -453,3 +453,19 @@ and the line manual (6.4) says so. Either the author's word on a line record cou
 - When a deleted inspection's reject stops the model's own pass, the line's answer names a general reason (`changed_evidence` or `conflicting_decisions`), not this one. The verdict is a re-check either way.
 - The exits of the line do not ask `pass_stops.starting`. No pass leaves the line today (`PASS_RELEASED` is false); it is a condition of the commit that opens the line.
 - By reading: a damaged fingerprint or line key of a kept reject (row R29) no longer ends in 500; the marked text is compared and the answer is a 409.
+
+**Runs**
+
+| Lane | Tree | What | Result |
+|---|---|---|---|
+| development server, `/tmp/fx-linehard-1/final-all/` | `f7a5c75d9` | 39 files: 34 of the line set of 133, and 5 more of this merge | 2879 passed, 44 expected failures, 4 failed (the set-up named above) |
+| development server, `/tmp/fx-linehard-1/final-rest/` | `0e58884b9` | the other 99 files of the line set | 1873 passed, 4 expected failures, 13 skipped |
+| development server, `/tmp/fx-linehard-1/final-fix/` | the content of `0e58884b9`, before its commit | the three changed test files, whole | 17, 15 and 57 passed; the four failed cases are among them |
+| development server, `/tmp/fx-linehard-1/final-guards/`, `final-fix/guard-*.log` | the same product code | each guard taken out | the named tests fail |
+| hosted, line (51376897548) | `f7a5c75d9` | `integrations/tests` | 558 passed, 45 skipped |
+| hosted, web (51412319746) | `ea8b2f49b` | types, lint, unit tests, build | passed |
+
+The set ran in two parts at two commits; between them only tests and one manual page changed. The part of 99 files was first given to the hosted lane
+(51387378561): that machine was shut down after about 50 minutes and gave no result, so the part ran on the server.
+
+**Not run:** the rest of the backend suite, the team, http and browser specs after this merge, the Windows line-PC job, training journeys. No page was opened.

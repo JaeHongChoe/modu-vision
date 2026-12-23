@@ -377,10 +377,25 @@ def _when(at):
     return found if found.tzinfo else None
 
 
+def _said_on_the_line(db, pixels, state):
+    """What people say on the line records of a picture, as ``deleted_reject`` compares it. A good on a photo that nothing
+    proves to be this part's is no word on the picture (``line_word``)."""
+    words = []
+    for body, in db.execute("select d.body from mes.line_words w join mes.decisions d on d.id=w.id where w.pixels=?", (pixels,)):
+        if (record := record_recovery.readable(body)) is None or record.get("trial"):
+            continue
+        try:
+            words += [(person, opinion, _when(at), False) for person, opinion, at in _people(record, state)
+                      if opinion == "NG" or not verdicts.capture_unproven(record)]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return words
+
+
 def deleted_reject(db, pixels, deleted, state):
     """Does a person's reject of this very picture, given in an inspection that was deleted, still stand? It does until
-    that person says something else of the picture in a later inspection; nobody else's word ends it. Where they reject
-    it again, that reject is asked instead."""
+    that person says something else of the picture later, in an inspection or on a line record; nobody else's word ends
+    it. Where they reject it again, that reject is asked instead."""
     kept = [row for row in db.execute("select run,person,opinion,at from mes.deleted_words where pixels=?", (pixels,))
             if row[0] in deleted] if pixels and deleted else []
     if not any(row[2] == "NG" for row in kept):
@@ -394,6 +409,7 @@ def deleted_reject(db, pixels, deleted, state):
             words += [(person, opinion, _when(at), False) for person, opinion, at in _people(record, state or {})]
         except (KeyError, TypeError, ValueError, AttributeError):
             continue   # a record nobody can interpret, or a word without its time, ends nothing
+    words += _said_on_the_line(db, pixels, state or {})
     return any(opinion == "NG" and gone and not any(
         person is not None and person == other and at and later and later > at for other, _, later, _ in words)
         for person, opinion, at, gone in words)

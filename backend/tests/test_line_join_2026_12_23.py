@@ -5,6 +5,7 @@ correction notices of a line record are rows of the table in ``test_notice_follo
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -15,22 +16,27 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import (carried, decision_records, inspection, line_answers, line_inference, line_keys, pass_stops, review_queue,
-                            store, verdicts)
+from backend.api.v2 import (carried, decision_records, inspection, line_answers, line_inference, line_keys, notice_follow, pass_stops,
+                            review_queue, store, verdicts)
+from backend.api.v2.inspection_evidence import pixel_identity
 from backend.tests.test_api_v2 import png
+from backend.tests.test_copy_folders_follow_2026_12_23 import a_round_of_the_loop, floor, shade  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
 from backend.tests.test_line_answers_2026_12_22 import notices, outputs, receiver, sender, vote  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
     announced, evidence_project, eventually, own_pass, recorded, summary_of)
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
-from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import later, vote as second_answer
-from backend.tests.test_deleted_reject_2026_12_23 import deleted
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, later, vote as second_answer
+from backend.tests.test_deleted_reject_2026_12_23 import deleted, rejected_and_deleted
 from backend.tests.test_line_pass_stop_2026_12_22 import listed
-from backend.tests.test_record_recovery_2026_12_23 import answer as decide_photo, key as photo_record, lose, stored
+from backend.tests.test_notice_follow_2026_12_23 import drain, told
+from backend.tests.test_record_recovery_2026_12_23 import (
+    answer as decide_photo, is_pass, is_recheck, key as photo_record, lose, spoil, stored)
 from backend.tests.test_second_opinion_in_review_2026_12_23 import REVIEW, Waiting
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_enumeration import STATED
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 
 def test_the_more_specific_reason_is_named_first():
@@ -256,6 +262,144 @@ def test_a_reject_of_a_deleted_inspection_ends_for_a_line_record_when_its_author
     assert outputs(api, base, first["decisionId"]) == ("합격", "합격"), listed(api, base, first)["handoutStop"]
     again = infer("part").raise_for_status().json()
     assert again["verdict"] == "합격", summary_of(again)
+
+
+def test_a_reject_of_a_deleted_inspection_ends_when_its_author_passes_the_line_record(sender, reviewers):  # noqa: F811
+    api, base, project, infer, _ = sender
+    rejected_then_deleted(api, reviewers[1], base)
+    first = infer("part").raise_for_status().json()
+    assert first["verdict"] == "재검", summary_of(first)
+    vote(reviewers[1], base, first, "OK").raise_for_status()
+    assert outputs(api, base, first["decisionId"]) == ("합격", "합격"), listed(api, base, first)["handoutStop"]
+    again = infer("part").raise_for_status().json()
+    assert (again["verdict"], again["reasons"]) == ("합격", ["operator_decision"]), summary_of(again)
+
+
+def test_its_authors_pass_of_a_line_record_is_the_first_word_while_two_people_are_asked(sender, reviewers):  # noqa: F811
+    api, base, project, infer, _ = sender
+    rejected_then_deleted(api, reviewers[1], base)
+    percent(api, base, 100)
+    first = infer("part").raise_for_status().json()
+    vote(reviewers[1], base, first, "OK").raise_for_status()
+    assert outputs(api, base, first["decisionId"]) == ("재검", "재검")
+    waits = infer("part").raise_for_status().json()
+    assert (waits["verdict"], waits["reasons"]) == ("재검", ["second_check_pending"]), summary_of(waits)
+    vote(api, base, first, "OK", 1).raise_for_status()
+    assert outputs(api, base, first["decisionId"]) == ("합격", "합격"), listed(api, base, first)["handoutStop"]
+    assert infer("part").raise_for_status().json()["verdict"] == "합격"
+
+
+def test_its_authors_reject_of_a_line_record_is_asked_instead(sender, reviewers):  # noqa: F811
+    api, base, project, infer, _ = sender
+    rejected_then_deleted(api, reviewers[1], base)
+    first = infer("part").raise_for_status().json()
+    vote(reviewers[1], base, first, "NG").raise_for_status()
+    assert outputs(api, base, first["decisionId"]) == ("불합격", "불합격")
+    run = later(api, base, "again.png")
+    decide_photo(api, run, "OK").raise_for_status()
+    held = listed(api, base, dict(decisionId=photo_record(run)))
+    assert (held["verdict"], held["handoutStop"]["code"]) == ("재검", verdicts.CONFLICT), held["handoutStop"]
+    vote(reviewers[1], base, first, "OK", 1).raise_for_status()
+    is_pass(api, base, run)   # the reject that was kept does not come back
+
+
+def test_its_authors_older_pass_of_a_line_record_ends_nothing(sender, reviewers):  # noqa: F811
+    api, base, project, infer, _ = sender
+    first = infer("part").raise_for_status().json()
+    vote(reviewers[1], base, first, "OK").raise_for_status()
+    assert outputs(api, base, first["decisionId"]) == ("합격", "합격")
+    rejected_then_deleted(api, reviewers[1], base)
+    assert listed(api, base, first)["handoutStop"]["code"] == verdicts.DELETED_REJECT
+    assert outputs(api, base, first["decisionId"]) == ("재검", "재검")
+    assert infer("part").raise_for_status().json()["verdict"] == "재검"
+
+
+@pytest.mark.parametrize("change, ends", [
+    (None, True), ("'$.overrideHistory[0].at',null", False), ("'$.trial',json('true')", False),
+    ("'$.capture','unproven'", False), ("no text", False)], ids=("as it was", "no time", "a trial", "unproven", "cannot be read"))
+def test_what_its_author_said_on_a_line_record_has_to_be_a_word_on_the_picture(change, ends, sender, reviewers):  # noqa: F811
+    """Another person's pass of another record of the picture shows whether the kept reject still stands."""
+    api, base, project, infer, _ = sender
+    rejected_then_deleted(api, reviewers[1], base)
+    said, asked = (infer(name).raise_for_status().json() for name in ("said", "asked"))
+    vote(reviewers[1], base, said, "OK").raise_for_status()
+    vote(api, base, asked, "OK").raise_for_status()
+    if change == "no text":
+        spoil(project, said["decisionId"])
+    elif change:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute(f"update mes.decisions set body=json_set(body,{change}) where id=?", (said["decisionId"],))
+    for _ in range(2):   # the first question can find the damage and have the project compared again
+        row = listed(api, base, asked)
+        assert row["verdict"] == ("합격" if ends else "재검"), row
+        assert (row.get("handoutStop") or {}).get("code") == (None if ends else verdicts.DELETED_REJECT)
+
+
+def line_triggers(db):
+    return {name for name, in db.execute(
+        "select name from mes.sqlite_master where type='trigger' and name like 'notice_line_record_%'")}
+
+
+@pytest.mark.parametrize("earlier", (False, True), ids=("this version's ledger", "a ledger of before"))
+def test_the_receiver_hears_what_a_word_on_a_line_record_changes_for_the_same_picture(earlier, sender, reviewers, monkeypatch):  # noqa: F811
+    """In both directions, from what is noted with the change: the slow round over all records does not run."""
+    api, base, project, infer, _ = sender
+    monkeypatch.setattr(notice_follow, "ROLL", 0)
+    if earlier:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            names = line_triggers(db)
+            for name in names:
+                db.execute(f"drop trigger mes.{name}")
+        _restart(project)
+        decision_records.forget(store.v2_dir(project))
+        with decision_records.connection(store.v2_dir(project)) as db:
+            assert len(names) == 2 and line_triggers(db) == names
+    case = SimpleNamespace(receiver=Receiver(monkeypatch, project))
+    run = later(api, base, "photo.png")
+    case.record_id = photo_record(run)
+    decide_photo(api, run, "OK").raise_for_status()
+    drain(case)
+    assert told(case)[-1] == "합격"
+    rejected_then_deleted(api, reviewers[1], base)
+    decide_photo(api, run, "OK").raise_for_status()
+    drain(case)
+    is_recheck(api, base, run, verdicts.DELETED_REJECT)
+    assert told(case)[-1] == "재검"
+    first = infer("part").raise_for_status().json()
+    drain(case)   # the new record has the picture looked at as well: only the word is asked about here
+    vote(reviewers[1], base, first, "OK").raise_for_status()
+    drain(case)
+    is_pass(api, base, run)
+    assert told(case)[-1] == "합격"
+    infer("part", capture="unproven").raise_for_status()   # nothing proves any more that the photo is this part's
+    drain(case)
+    is_recheck(api, base, run, verdicts.DELETED_REJECT)
+    assert told(case)[-1] == "재검"
+    with decision_records.connection(store.v2_dir(project)) as db:   # a mark on a record that is no pass is written in place
+        db.execute("update mes.decisions set body=body where id=?", (first["decisionId"],))
+        assert db.execute("select count(*) from mes.notice_look").fetchone() == (1,)
+
+
+def test_a_copy_follows_what_a_word_on_a_line_record_changes_for_the_same_picture(floor):  # noqa: F811
+    """No action on the photo itself announces it: the round of the loop compares every file of a pass."""
+    rejected_and_deleted(floor)
+    part = floor.copied("watch", "second.png")
+    floor.say(part, "OK")
+    floor.check(part, "재검")
+    data = shade(200)
+    line_inference.record_line(floor.project, dict(
+        decisionId="line-1", source="api", project=floor.project["id"], time="2026-12-23T00:00:00+00:00", modelId="model",
+        modelVersion=None, policyVersion=None, name="line.png", photoHash=hashlib.sha256(data).hexdigest(),
+        linePixels=pixel_identity(data), overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict="재검",
+        fieldScoreValid=True, modelVerdict="REVIEW"), data=data, region_revision=None, wait_limit=None, deadline=None, answering=False)
+    vote(floor.other, floor.base, dict(decisionId="line-1"), "OK").raise_for_status()
+    a_round_of_the_loop(floor.project)
+    assert floor.files(part.run) == [(part.pid, "합격")]
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        line_answers._request_table(db)   # as the request of a line leaves it
+    line_answers.mark_unproven(floor.project, "none", "line-1")
+    a_round_of_the_loop(floor.project)
+    assert floor.files(part.run) == [(part.pid, "재검")]
 
 
 def test_a_line_that_was_refused_for_a_deleted_reject_leaves_a_record_that_is_no_pass(sender):  # noqa: F811
