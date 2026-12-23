@@ -214,6 +214,13 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
     /** 동의를 누른다. 한 번 더 물으면 다시 누른다. */
     const agreed = async () => {
       const before = answers.length;
+      // 두 사진의 번호가 모두 1이라 앞 사진의 줄과 구별되지 않는다. 서버가 이 답을 기록했다고 할 때까지 기다린다.
+      const recorded = two.page.waitForResponse(
+        (r) =>
+          /\/review\/actions$/.test(r.url()) &&
+          (r.request().postDataJSON() as { action: string }).action === 'agree',
+        { timeout: 40_000 },
+      );
       await expect(agree).toBeEnabled();
       await confirmKey(two.page, 'a');
       const armed = two.page.locator('.decide-armed');
@@ -225,7 +232,9 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         await expect(agree).toBeEnabled();
         await confirmKey(two.page, 'a');
       }
-      await expect(line).toBeVisible();
+      expect((await recorded).status()).toBe(200);
+      await expect(two.page.getByText('기록하는 중…')).toHaveCount(0);
+      await expect(line.getByRole('button', { name: /되돌리기/ })).toBeEnabled();
       expect(answers.length).toBe(before + 1);
       return asked;
     };
@@ -238,8 +247,6 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         .getByRole('button', { name: /맡고 확인 시작/ })
         .click();
       await expect(agree).toBeEnabled();
-      const [opened] = (await send(two.page, project + '/review?kind=second')).value.items;
-      console.log(JSON.stringify(opened), JSON.stringify(await stored(first.run, two.page)));
       // 어느 사진이 먼저 열리든 앞선 불합격이 있는 사진까지 간다.
       if ((await two.page.getByText(BEFORE).count()) === 0) {
         await agreed();

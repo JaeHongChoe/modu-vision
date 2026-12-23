@@ -350,7 +350,11 @@ export function SecondInspectionCheck({
   const line = last && lastPhoto && (
     <div className="review-last check-last small" role="status">
       <span>{undo.isPending ? M.undoing : M.recorded(I.rowNo(lastPhoto.id), last.choice)}</span>
-      <Button size="sm" disabled={undo.isPending || advance.isPending} onClick={undoLast}>
+      <Button
+        size="sm"
+        disabled={undo.isPending || advance.isPending || save.isPending || release.isPending}
+        onClick={undoLast}
+      >
         {M.undo} <kbd aria-hidden="true">Z</kbd>
       </Button>
       {undo.error && <FormError>{undo.error.message}</FormError>}
