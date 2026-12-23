@@ -194,8 +194,8 @@ export function useDecisions(
           (recorded) => {
             settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
             if (recorded.needsReview && recorded.disputedOpinion === choice.decision)
-              // 다른 사람의 불합격이 남아 있어 합격은 확정이 아니라 다른 의견으로 기록되었다.
-              notify(M.decidedAsDisagreement);
+              // 다른 사람의 판정이 남아 있어 확정이 아니라 다른 의견으로 기록되었다.
+              notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
             if (rowNotice.current?.id === row.id) {
               rowNotice.current.dismiss();
               rowNotice.current = null;

@@ -186,8 +186,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const later = `${project}/inspections/${again.value.id}`;
       await expect
         .poll(async () => (await send(page, later)).value?.state, { timeout: 120_000 })
-        .toBe('needs_review'); // 사람의 합격은 이어받지 않는다
+        .toMatch(/^(completed|needs_review)$/);
       const [asked] = (await send(page, later + '/photos')).value.items;
+      expect([asked.verdict, asked.decision]).toEqual(['REVIEW', null]); // 사람의 합격은 이어받지 않는다
       const rejected = await send(page, later + '/photos/1/decision', 'POST', {
         decision: 'NG',
         revision: asked.decisionRevision,
@@ -204,6 +205,57 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await expect(row.locator('.vbadge')).toHaveText('재검');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
       await expect(row).toContainText('당시 판정 합격');
+    });
+    await test.step('두 번째 사람이 평소의 한 장씩 확인에서 내린 판정은 두 번째 의견으로 기록된다', async () => {
+      const blind = { secondCheckPercent: 100, secondCheckBlind: true };
+      expect((await send(page, project + '/review/settings', 'PUT', blind)).status).toBe(200);
+      const runs: string[] = [];
+      for (const seed of [3200, 3300]) {
+        const data = partImage(seed, false).toString('base64');
+        const path = `${project}/models/${modelId}/inspections/upload`;
+        const added = await upload(page, path, `part-${seed}.png`, data);
+        expect(added.status).toBe(202);
+        const next = `${project}/inspections/${added.value.id}`;
+        await expect
+          .poll(async () => (await send(page, next)).value?.state, { timeout: 120_000 })
+          .toMatch(/^(completed|needs_review)$/);
+        const first = await send(page, next + '/photos/1/decision', 'POST', {
+          decision: 'OK',
+          revision: 0,
+          policyRevision: (await send(page, next)).value.policyRevision,
+        });
+        expect(first.status).toBe(200);
+        runs.push(next);
+      }
+      const answer = async (path: string, button: string) => {
+        await second.goto(`/p/${id}/operate/inspect/${path.split('/').at(-1)}`);
+        await second.locator('[data-inspection-row="1"]').getByRole('button').first().click();
+        const review = second.locator('.review');
+        // 이 사람에게는 평소의 재검이다: 앞선 판정이 있다는 말이 없다.
+        await expect(review).not.toContainText('두 사람 확인');
+        await expect(review).not.toContainText('작업자가 확인한 판정');
+        const recorded = second.waitForResponse(
+          (r) => r.request().method() === 'POST' && r.url().endsWith('/photos/1/decision'),
+        );
+        const choice = review.getByRole('button', { name: button, exact: true });
+        await expect(choice).toBeEnabled();
+        await choice.click();
+        // 모델의 의견과 다르면 한 번 더 누르게 한다.
+        const armed = review.locator('.decide-armed');
+        await expect(armed.or(review.locator('.decide-saved')).first()).toBeVisible();
+        if (await armed.isVisible()) await choice.click();
+        expect((await recorded).status()).toBe(200);
+        return (await send(page, path + '/photos')).value.items[0];
+      };
+      const agreed = await answer(runs[0]!, '합격으로 확정');
+      expect([agreed.verdict, agreed.decision, agreed.secondCheck]).toEqual(['OK', 'OK', 'agreed']);
+      const disputed = await answer(runs[1]!, '불합격으로 확정');
+      expect([disputed.verdict, disputed.needsReview, disputed.disputedOpinion]).toEqual([
+        'REVIEW',
+        true,
+        'NG',
+      ]);
+      await expect(second.getByText('다른 의견으로 기록했습니다')).toBeVisible();
     });
   } finally {
     await ctx.close();

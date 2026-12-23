@@ -1958,7 +1958,9 @@ def current_verdicts(db, project, jid, items, *, reader=None, ledger=None, asked
         if not item.pop("opinionHidden", False):
             continue
         if item["decision"] == "OK":
-            item.update(decision=None, verdict="REVIEW")
+            code = item.get("reason") or item.get("processingError")   # the model's, as ``inspection_reason`` gives it
+            item.update(decision=None, verdict="REVIEW", undoRecords=None, reasonCode=code,
+                        reasonMessage=reason_message(code, item.get("fieldAssignment")) if code else None)
         if not asked_for:
             item.pop("secondCheck")
     ended = {item["id"] for item in items if item.pop("saidPass", False) and not reader}
@@ -2503,6 +2505,17 @@ def photo_action(db, project, jid, pid, spec, trial, user, *, decision=None, clo
     return history, event, meta, out
 
 
+def shown_photo(db, project, request, root, project_id, pid):
+    """One photo as the answer to a decision on it. ``db``: the run with the ledger attached."""
+    result = photo_view(db, root, project_id, photo(db, pid))
+    attach_settlements(db, request, root.name, [result])
+    attach_region_answers(db, request, [result])
+    attach_second_checks(db, request, root.name, [result])
+    attach_undo_records(db, request, [result])
+    current_verdicts(db, project, root.name, [result], reader=getattr(request.state, "blind_reader", None), ledger=db)
+    return result
+
+
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
                     closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None):
     root = context(request, jid)
@@ -2592,13 +2605,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         # A watch may have copied this photo as a pass. If it is no pass any more, that copy leaves the pass folder.
         live_copies.take_back(project, db, root, pid,
                               "second_check_disagreement" if disagreement else "decision_changed", user)
-        result = photo_view(db, root, project_id, photo(db, pid))
-        attach_settlements(db, request, jid, [result])
-        attach_region_answers(db, request, [result])
-        attach_second_checks(db, request, jid, [result])
-        attach_undo_records(db, request, [result])
-        current_verdicts(db, project, jid, [result], reader=getattr(request.state, "blind_reader", None), ledger=db)
-        return result
+        return shown_photo(db, project, request, root, project_id, pid)
 
     # Undo and overrides (including a second-person disagreement) take their own turn.
     if decision is None or override:
@@ -2676,6 +2683,15 @@ def review_inspection(project_id: str, jid: str, pid: int, request: Request, bod
         raise ApiV2Error(422, "invalid_request", "행과 검사 기준의 리비전을 함께 보내십시오.")
     if body.override and body.revision is None:
         raise ApiV2Error(422, "invalid_request", "번복 시 현재 리비전이 필요합니다.")
+    if body.revision and not body.override and not body.closureReason:
+        from . import review_queue
+
+        carried.ensure(routes._project(request))
+        if review_queue.second_in_review(request, project_id, jid, pid, body):
+            project, root = routes._project(request), context(request, jid)
+            with connection(root) as db:
+                decision_records.attach(db, store.v2_dir(project))
+                return shown_photo(db, project, request, root, project_id, pid)
     return change_decision(request, project_id, jid, pid, body.decision, body.revision, body.policyRevision,
                            body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs)
 

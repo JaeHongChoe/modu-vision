@@ -723,6 +723,59 @@ def second_opinion(row, body, blind):
 
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
+    return _act(project_id, request, body)
+
+
+def waiting_for(db, state, jid, pid, user):
+    """Does this photo of a run wait for a second person who may be ``user``?"""
+    return "pending" in (outcome for _, outcome in review_claims.inspection_check_outcomes(
+        db, state, jid, [pid], exclude_actor=user))
+
+
+def second_in_review(request, project_id, jid, pid, body):
+    """The second person's decision, given in the ordinary one-by-one review of an inspection instead of from the list
+    of second checks: a photo that waits for them is an ordinary re-check there. Recorded as their opinion exactly as
+    from the list (the same word agrees, another one is a difference of opinion). True when it was; False: the photo
+    waits for nobody's second word, and the decision is one like any other.
+    ``body``: ``inspection.Review``, with the revision and the policy the person saw."""
+    project = routes._project(request)
+    root = inspection.context(request, jid)
+
+    def waits(state):
+        if not review_claims.checking(state):
+            return False
+        with inspection.connection(root) as db:
+            return bool(waiting_for(db, state, jid, pid, identity(request)))
+
+    # Asked without the lock first: decisions that need nothing of this share one commit (``_commit_review``).
+    if not waits(store.metadata(project)[0]):
+        return False
+    with store.project_lock(project):
+        state = store.metadata(project)[0]
+        if not waits(state):
+            return False
+        row = next((r for r in entries(project, state, request) if r["kind"] == "second" and r["source"] == "inspection"
+                    and (r["run"], r["photoId"]) == (jid, str(pid))), None)
+        if row is None or row.get("sorting"):
+            return False
+        with inspection.connection(root) as db:
+            decision_records.attach(db, store.v2_dir(project))
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            if body.policyRevision != inspection.policy_revision(jid, spec, db):
+                raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
+            if body.revision != inspection.decision_revision(db, dict(id=pid)):
+                raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
+            if check := decision_records.check_before_save.get():
+                # An agreement writes no record of the photo: what a caller binds its decision to is asked here.
+                check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))
+        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs),
+             take=True)
+        request.state.inspection_check_state = store.metadata(project)[0]
+    return True
+
+
+def _act(project_id, request, body, *, take=False):
+    """``take``: the person did not take the item before; it is theirs for this one step unless somebody else has it."""
     project=routes._project(request)
     user=identity(request)
     with store.project_lock(project), moves.journaled(project), field_reviews.transaction(project, body) as state:
@@ -743,6 +796,9 @@ def review_action(project_id:str,request:Request,body:Action) -> dict:
                          previousClaimedAt=claim["at"], note=body.note)
         if not (takeover or release) and owner and owner!=user:
             raise ApiV2Error(409,"claimed","다른 사람이 검토 중입니다.")
+        if take and not owner:
+            claim, owner = {"owner": user, "at": at.isoformat()}, user
+            claims[body.item] = claim
         if release and owner:
             del claims[body.item]
         else:

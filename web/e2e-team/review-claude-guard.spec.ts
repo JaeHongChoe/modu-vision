@@ -66,43 +66,38 @@ test('다른 사람의 불합격을 검사자가 화면에서 합격으로 덮�
     });
     await request(base, 'PATCH', { reviewThreshold: 0.5 });
 
-    // 작은 학습이라 모델의 답이 학습마다 다르다. 흠집 사진 여러 장 중 모델이 불합격으로 본 한 장을 쓰고,
-    // 한 장도 불합격으로 보지 못한 모델이면 다시 학습한다.
+    // 작은 학습이라 모델의 답이 학습마다 다르다. 모델이 불합격으로 본 사진이 있으면 그 사진을, 없으면 첫 사진을 쓴다.
+    // 여기서 보는 것은 사람의 불합격이므로 어느 쪽이든 같다.
     type Row = { id: number; verdict: string; reasonCode: string; decisionRevision: number };
-    let run = '';
-    let rows: Row[] = [];
-    for (let attempt = 0; attempt < 3 && !rows.some((row) => row.verdict === 'NG'); attempt++) {
-      const job = await request(base + '/training', 'POST', { speed: 'fast' });
-      await expect
-        .poll(async () => (await request(`${base}/jobs/${job.id}`)).state, {
-          timeout: 250_000,
-          intervals: [2_000],
-        })
-        .toBe('done');
-      const form = new FormData();
-      for (let i = 0; i < 12; i++)
-        form.append(
-          'files',
-          new File([new Uint8Array(partImage(5000 + i, true))], `flaw-${i}.png`, {
-            type: 'image/png',
-          }),
-        );
-      const sent = await page.request.post(`/api/v2${base}/models/${job.id}/inspections/upload`, {
-        headers: { 'X-CSRF-Token': cookie.value, Origin: new URL(page.url()).origin },
-        multipart: form,
-      });
-      expect(sent.status()).toBe(202);
-      run = `${base}/inspections/${(await sent.json()).id}`;
-      await expect
-        .poll(async () => (await request(run)).state, { timeout: 200_000 })
-        .toMatch(/^(completed|needs_review)$/);
-      rows = (await request(run + '/photos')).items;
-    }
-    const photo = rows.find((row) => row.verdict === 'NG')!;
-    expect(photo, JSON.stringify(rows.map((r) => [r.verdict, r.reasonCode]))).toBeTruthy();
+    const job = await request(base + '/training', 'POST', { speed: 'fast' });
+    await expect
+      .poll(async () => (await request(`${base}/jobs/${job.id}`)).state, {
+        timeout: 250_000,
+        intervals: [2_000],
+      })
+      .toBe('done');
+    const form = new FormData();
+    for (let i = 0; i < 12; i++)
+      form.append(
+        'files',
+        new File([new Uint8Array(partImage(5000 + i, true))], `flaw-${i}.png`, {
+          type: 'image/png',
+        }),
+      );
+    const sent = await page.request.post(`/api/v2${base}/models/${job.id}/inspections/upload`, {
+      headers: { 'X-CSRF-Token': cookie.value, Origin: new URL(page.url()).origin },
+      multipart: form,
+    });
+    expect(sent.status()).toBe(202);
+    const run = `${base}/inspections/${(await sent.json()).id}`;
+    await expect
+      .poll(async () => (await request(run)).state, { timeout: 200_000 })
+      .toMatch(/^(completed|needs_review)$/);
+    const rows: Row[] = (await request(run + '/photos')).items;
+    const photo = rows.find((row) => row.verdict === 'NG') ?? rows[0]!;
     await request(`${run}/photos/${photo.id}/decision`, 'POST', {
       decision: 'NG',
-      override: true,
+      override: photo.verdict !== 'REVIEW',
       revision: photo.decisionRevision,
       policyRevision: (await request(run)).policyRevision,
       visibleMs: 900,

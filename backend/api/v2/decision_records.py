@@ -438,6 +438,8 @@ def derive(db, root, project_id, spec, pid, data=None):
         record["pixels"] = details["pixels"]
     if details.get("saidPass"):
         record["saidPass"] = True
+    if item.get("decision") is not None and (code := inspection_reason(dict(item, decision=None), {})):
+        record["modelReason"] = code   # why the photo was a re-check before a person decided (``hidden_review``)
     if withdrawn:
         record.update(fieldAssignment=_withdrawn_assignment(previous, details), modelWouldPass=None)
     if spec.get("mode") == "sorting":
@@ -951,7 +953,7 @@ def require_unmasked_document(project, state, reader):
                 raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다.")
 
 
-OWN_FACTS = ("passBasis", "pixels", "saidPass")   # what the record keeps for the server's own later questions
+OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason")   # what the record keeps for the server's own later questions
 
 
 def _stops(project, rows, modes):
@@ -1001,6 +1003,7 @@ def decision_response(request, project, rows, limit, format):
         show_verdict(row, review_state)
         if ended and row.get("verdict") == "재검" and not blind:
             row[pass_stops.RECORDED] = "합격"
+        before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
         for key in ("partCheck", *OWN_FACTS):
             row.pop(key, None)
         last = (row.get("overrideHistory") or [None])[-1] if row.get("source") == "api" else None
@@ -1012,8 +1015,11 @@ def decision_response(request, project, rows, limit, format):
                     event.pop("visibleMs", None)
         if blind and hidden_review(row, review_state, blind):
             # The verdict is the one every reader gets. What the first person said is left out, and so is the sign that
-            # they said something (only a pass waits); the revision count stays for line confirmations.
-            row.update(humanVerdict=None, reasons=[], overrideHistory=[
+            # they said something (only a pass waits): the reason is the one from before. The revision count stays for
+            # line confirmations.
+            if row.get("verdict") == "재검":
+                row["reasons"] = list(before)
+            row.update(humanVerdict=None, overrideHistory=[
                 {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
             for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
                 row.pop(key, None)
