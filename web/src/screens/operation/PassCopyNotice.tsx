@@ -127,7 +127,7 @@ export function PassCopyNotice({
   const unread = issues.settingsUnreadSince;
   const title =
     forPerson > 0
-      ? forPerson === unclear
+      ? shown === unclear
         ? M.titleUnclear
         : M.title
       : issues.waiting > 0 || !unread

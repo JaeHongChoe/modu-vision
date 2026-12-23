@@ -27,8 +27,20 @@ type Registry = {
 async function cleanUp(paths: string[]) {
   const registry = await api<Registry>(REGISTRY);
   for (const item of registry.items)
-    if (item.input && paths.some((p) => item.input!.startsWith(p + '/')))
-      await api(`${REGISTRY}/${item.id}`, undefined, 'DELETE');
+    if (item.input && paths.some((p) => item.input!.startsWith(p + '/'))) {
+      const reply = await call<{ code?: string; details?: { copies: string } }>(
+        `${REGISTRY}/${item.id}`,
+        { method: 'DELETE' },
+      );
+      // 시험이 도중에 멈춰 사본이 남은 등록도 해제한다. 남겨 두면 뒤의 시험이 이 폴더를 고른다
+      if (reply.body?.code === 'withdrawn_copies_remain')
+        await api(`${REGISTRY}/${item.id}/release`, {
+          password: process.env.MV_E2E_FOLDER_PASSWORD!,
+          statement: '시험이 만든 사본입니다.',
+          copies: reply.body.details!.copies,
+        });
+      else expect(reply.status).toBeLessThan(400);
+    }
   for (const row of registry.allowedFolders)
     if (row.id && paths.includes(row.path))
       await api(`${REGISTRY}/roots/${row.id}`, undefined, 'DELETE');
@@ -301,7 +313,7 @@ test('운영 현황: 사본을 넣었던 폴더가 아닌 폴더가 연결되어
     ) as { file: string };
 
     await page.goto(`/p/${project.id}/operate`);
-    const notice = page.getByRole('group', { name: N.title });
+    const notice = page.getByRole('group', { name: N.titleWaiting });
     await expect(notice).toContainText(N.waiting(1));
     await expect(notice).toContainText(N.folderChanged(1));
     const item = notice.getByRole('listitem');
@@ -331,8 +343,9 @@ test('운영 현황: 사본을 넣었던 폴더가 아닌 폴더가 연결되어
       copies: kept.body.details.copies,
     });
     await page.reload();
-    await expect(notice).toContainText(N.released(1));
-    await expect(notice).toContainText(file);
+    const left = page.getByRole('group', { name: N.title });
+    await expect(left).toContainText(N.released(1));
+    await expect(left).toContainText(file);
   } finally {
     await cleanUp([share]);
     rmSync(share, { recursive: true, force: true });
