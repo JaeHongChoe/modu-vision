@@ -1,8 +1,18 @@
-"""Which photo the server sent to which account, and since when.
+"""Which photo the server sent to which account, and since when; and what a person's pass may rest on.
 
-A pass that says a person saw the photo rests on this record and on nothing the client sends: the whole photo was
-sent to that account by this server start and at least ``MIN_SHOWN`` seconds went by before the pass (``require``).
-``visibleMs`` is information for the review pace and never decides.
+A pass by a person has one of two bases (``require``), and which one counts depends on what is judged:
+
+``photo``  The whole photo was sent to that account by this server start and at least ``MIN_SHOWN`` seconds went by
+           before the pass. It rests on this record and on nothing the client sends. It is the only basis for an
+           inspected photo (first decision, second one and settlement) and for the second decision on a line record.
+           It counts for the first decision on a line record too.
+``part``   The person states that the part itself was checked and writes down what was checked. It counts for the
+           first decision on a line record, while the project takes it (``partCheckAllowed``), and nowhere else. A
+           request that carries the statement for an inspected photo is refused whatever that setting says
+           (``refuse_part``): the review page of inspected photos has no field for it. So nobody can pass an
+           inspected photo that can no longer be shown.
+
+A reject needs neither: it lets no defect out. ``visibleMs`` is information for the review pace and never decides.
 
 What counts as sent (``Sent``): the server handed the last byte of a full answer to the connection and the connection
 was still open then. A 304, a thumbnail, a tile or a transfer that ended early never counts. What the server cannot
@@ -41,6 +51,8 @@ START = uuid4().hex
 MIN_SIDE = 1024
 NOT_SHOWN = ("이 계정으로 사진을 연 기록이 없거나 연 지 0.4초가 지나지 않아 합격을 기록하지 않았습니다. 사진을 열어 확인한 뒤 "
              "다시 확정하십시오. 두 번째 확인에서는 사진이 없는 기록을 합격으로 확정할 수 없습니다.")
+NO_PART = ("검사 사진의 판정에는 부품을 직접 확인했다는 표시나 내용을 함께 보낼 수 없어 기록하지 않았습니다. 사진을 열어 확인한 뒤 "
+           "표시와 내용 없이 다시 확정하십시오.")
 PART_OFF = "이 프로젝트는 사진을 보지 않고 부품을 직접 확인한 합격을 받지 않습니다. 사진을 열어 확인하거나 불합격으로 판정하십시오."
 # The scope key of a request the assistant makes in this process. Its photos go to the model, not to a person.
 # An HTTP client cannot set a scope key.
@@ -142,9 +154,19 @@ def part_check_allowed(state):
     return state.get("partCheckAllowed", True) is not False
 
 
+def refuse_part(*said):
+    """An inspected photo has one basis, the photo. A request that says that the part itself was checked (``said``: the
+    statement and its note) is refused, whatever the project allows for line records and also when the photo was sent:
+    it is not read as a pass on the photo. No screen sends this for an inspected photo. Asked before anything of the
+    photo is read, so the answer tells nothing about it."""
+    if any(said):
+        raise ApiV2Error(422, "part_check_not_for_photos", NO_PART)
+
+
 def require(project, state, account, item, *, stated=False):
-    """The basis of a person's pass: ``part`` when the request states that the part itself was checked (first
-    decisions only; ``stated`` is never set for a second one), else ``photo`` by the server's own record."""
+    """The basis of a person's pass: ``photo`` by the server's own record, or for the first decision on a line record
+    ``part`` when the request states that the part itself was checked. ``stated`` is never set for a second decision
+    nor for an inspected photo (``refuse_part``)."""
     if stated and part_check_allowed(state):
         return "part"
     if seen(project, account, item):

@@ -3835,8 +3835,6 @@ export type Review = {
   revision?: number | null;
   policyRevision?: string | null;
   closureReason?: string | null;
-  partChecked?: boolean;
-  note?: string;
   visibleMs?: number | null;
 };
 

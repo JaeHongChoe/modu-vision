@@ -1,7 +1,7 @@
 """A pass says that a person saw the photo, so it rests on the server's own record (``backend.api.v2.shown``).
 
-The photo was sent to that account and at least 0.4 s went by. A first pass has one other basis, the statement that
-the part itself was checked, with a note; it is recorded and shown as that. A second person has only the photo.
+The photo was sent to that account and at least 0.4 s went by. For an inspected photo there is no other basis. The
+first pass of a line record has one: the statement that the part itself was checked, with a note.
 """
 import csv
 import io
@@ -9,7 +9,7 @@ import io
 import httpx
 import pytest
 
-from backend.api.v2 import shown, store
+from backend.api.v2 import inspection, shown, store
 from backend.tests.photo_shown import look, look_line, records, store_of, waited
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_paths import line_pass
@@ -19,6 +19,8 @@ from backend.tests.test_review_pace_2026_12_20 import act, actions, held_run, li
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 NOTE = "부품 표면을 직접 확인했습니다."
+STATED = dict(partChecked=True, note=NOTE)
+NOT_HERE = "part_check_not_for_photos"
 
 
 def refused(reply, code="photo_not_shown"):
@@ -195,34 +197,110 @@ def test_a_record_ahead_of_the_clock_is_replaced(run):
     decide(api, path, summary, 1, "OK", 0, seen=False).raise_for_status()
 
 
-def test_a_first_pass_on_the_part_itself_is_recorded_and_shown_as_that(run):
+def undecided(app, api, pid, path, photo=1):
+    row = next(r for r in api.get(path + "/photos").json()["items"] if r["id"] == photo)
+    assert row["decision"] is None and row["decisionRevision"] == 0 and row.get("partCheck") is None, row
+    assert [a for a in actions(project_of(app.state.core, pid), path, photo) if a[0]] == []
+
+
+@pytest.mark.parametrize("allowed", [True, False], ids=["allowed-for-lines", "off"])
+@pytest.mark.parametrize("sent", [False, True], ids=["never-sent", "sent"])
+def test_the_statement_never_stands_in_place_of_an_inspected_photo(run, sent, allowed):
+    """No screen offers it there. It is refused by a name of its own and never read as a pass on the photo."""
     app, api, pid, base, path, summary = run
-    for body in (dict(partChecked=True), dict(partChecked=True, note="   "), dict(note=NOTE)):
-        refused(decide(api, path, summary, 1, "OK", 0, **body, seen=False))
-    saved = decide(api, path, summary, 1, "OK", 0, partChecked=True, note=NOTE, seen=False)
-    saved.raise_for_status()
-    row = api.get(path + "/photos").json()["items"][0]
-    for answer in (saved.json(), row):
-        assert (answer["partCheck"]["by"], answer["partCheck"]["note"]) == ("admin", NOTE)
-    record = next(r for r in api.get(base + "/decisions").json()["items"] if r["decisionId"].endswith("-1"))
-    assert record["partCheck"]["note"] == NOTE and record["overrideHistory"][-1]["partChecked"] is True
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=0, partCheckAllowed=allowed)).raise_for_status()
+    if sent:
+        look(api, path, 1)
+    for body in (STATED, dict(partChecked=True), dict(partChecked=True, note="."), dict(note=NOTE)):
+        for verdict in ("OK", "NG"):
+            assert "사진을 열어" in refused(decide(api, path, summary, 1, verdict, 0, **body, seen=False), NOT_HERE)
+    undecided(app, api, pid, path)
+    if not sent:
+        refused(decide(api, path, summary, 1, "OK", 0, seen=False))
+        look(api, path, 1)
+    # The same pass without the statement is taken as before, also with the fields as a client may leave them.
+    row = decide(api, path, summary, 1, "OK", 0, partChecked=False, note="", seen=False).raise_for_status().json()
+    assert (row["decision"], row["decisionRevision"], row.get("partCheck")) == ("OK", 1, None)
+
+
+@pytest.mark.parametrize("sent", [False, True], ids=["never-sent", "sent"])
+@pytest.mark.parametrize("hidden", [True, False], ids=["blind", "open"])
+def test_the_second_check_takes_no_statement(run, sent, hidden):
+    """The list of second checks and the ordinary review, for a first pass (open) and a first reject (blind)."""
+    app, api, _, base, path, summary = run
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=hidden)).raise_for_status()
+    decide(api, path, summary, 1, "NG" if hidden else "OK", 0).raise_for_status()
+    api.headers.update(login(api, "member"))
+    item = second_item(api, base)
+    act(api, base, item, "claim").raise_for_status()
+    if sent:
+        look(api, path, 1)
+    answer = dict(action="decide", verdict="OK") if hidden else dict(action="agree")
+    refused(act(api, base, item, **answer, partChecked=True, note=NOTE), NOT_HERE)
+    for override in (False, True):
+        refused(decide(api, path, summary, 1, "OK", 1, override=override, **STATED, seen=False), NOT_HERE)
+    assert checks(api, path) == (1, 0)
+    api.headers.update(login(api, "member"))
+    if not sent:
+        refused(act(api, base, item, **answer))
+        look(api, path, 1)
+    act(api, base, item, **answer).raise_for_status()   # the note of an opinion is no statement: ``Action.note`` stays
+    state = store.read_state(project_of(app.state.core, run[2]))
+    assert all("partChecked" not in result for result in state["reviewResults"].values())
+
+
+@pytest.mark.parametrize("sent", [False, True], ids=["never-sent", "sent"])
+def test_a_settlement_takes_no_statement(run, sent):
+    app, api, _, base, path, summary = run
+    api.headers.update(login(api, "member"))
+    decide(api, path, summary, 1, "NG", 0).raise_for_status()
+    look(api, path, 1)
+    decide(api, path, summary, 1, "OK", 1, override=True, seen=False).raise_for_status()
+    decide(api, path, summary, 1, "NG", 2, override=True).raise_for_status()
+    api.headers.update(login(api, "admin"))
+    api.delete(path + "/photos/1/decision",
+               params=dict(revision=3, policyRevision=summary["policyRevision"])).raise_for_status()   # disputes the reject
+    if sent:
+        look(api, path, 1)
+    settle = lambda **more: api.post(path + "/photos/1/settlement", json=dict(  # noqa: E731
+        decision="OK", reason="부품을 확인했습니다.", revision=4, policyRevision=summary["policyRevision"], **more))
+    refused(settle(partChecked=True), NOT_HERE)
+    assert api.get(path + "/photos").json()["items"][0]["decisionRevision"] == 4
+    if not sent:
+        refused(settle())
+        look(api, path, 1)
+    settle().raise_for_status()
+
+
+def stored_before(app, pid, path, photo):
+    """The pass on a photo as a build before this rule stored one that came with the statement."""
+    project, jid = project_of(app.state.core, pid), path.rsplit("/", 1)[1]
+    with inspection.connection(inspection.home(project) / jid) as db:
+        changed = db.execute("""update decision_actions set body=json_set(body,'$.partChecked',json('true'),'$.note',?)
+                                where pid=? and revision>0""", (NOTE, photo)).rowcount
+        db.commit()
+    assert changed == 1
+
+
+def test_a_statement_stored_before_is_still_shown_as_that(run):
+    app, api, pid, _, path, summary = run
+    for photo in (1, 2):
+        decide(api, path, summary, photo, "OK", 0).raise_for_status()
+    stored_before(app, pid, path, 1)
+    first, second = api.get(path + "/photos").json()["items"]
+    assert (first["partCheck"]["by"], first["partCheck"]["note"]) == ("admin", NOTE) and second.get("partCheck") is None
     table = list(csv.DictReader(io.StringIO(api.get(path + "/results.csv").content.decode("utf-8-sig"))))
     assert [r["부품 직접 확인"] for r in table] == [NOTE, ""]
-    ledger = api.get(base + "/decisions?format=csv").content.decode("utf-8-sig")
-    assert NOTE in ledger
-    # A pass on the photo says nothing of the kind. No undo brings a pass back (C2), so its basis does not return either.
-    look(api, path, 2)
-    decide(api, path, summary, 2, "OK", 0, seen=False).raise_for_status()
-    assert api.get(path + "/photos").json()["items"][1].get("partCheck") is None
     decide(api, path, summary, 1, "NG", 1, override=True).raise_for_status()
     assert api.get(path + "/photos").json()["items"][0].get("partCheck") is None
     api.delete(path + "/photos/1/decision",
                params=dict(revision=2, policyRevision=summary["policyRevision"])).raise_for_status()
     row = api.get(path + "/photos").json()["items"][0]
-    assert row["decision"] is None and row.get("partCheck") is None
+    assert row["decision"] is None and row.get("partCheck") is None   # no undo brings a pass back (C2)
 
 
 def test_a_project_can_switch_that_basis_off(run):
+    """For line records (``test_a_line_record_without_a_photo``). The setting changes nothing for an inspected photo."""
     app, api, pid, base, path, summary = run
     settings = base + "/review/settings"
     assert api.get(settings).json()["partCheckAllowed"] is True
@@ -231,9 +309,8 @@ def test_a_project_can_switch_that_basis_off(run):
     entry, = [e for e in store.read_state(project_of(app.state.core, pid))["accessHistory"]
               if e.get("event") == "part_check_allowed"]
     assert (entry["previous"], entry["current"]) == (True, False)
-    refused(decide(api, path, summary, 1, "OK", 0, partChecked=True, note=NOTE, seen=False), "part_check_off")
     look(api, path, 1)
-    row = decide(api, path, summary, 1, "OK", 0, partChecked=True, note=NOTE, seen=False)
+    row = decide(api, path, summary, 1, "OK", 0, seen=False)
     row.raise_for_status()
     assert row.json().get("partCheck") is None  # the pass stands on the photo
     api.headers.update(login(api, "member"))
@@ -242,9 +319,10 @@ def test_a_project_can_switch_that_basis_off(run):
 
 @pytest.mark.parametrize("hidden", [True, False], ids=["blind", "open"])
 def test_the_second_person_has_only_the_photo(run, hidden):
-    app, api, _, base, path, summary = run
+    app, api, pid, base, path, summary = run
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=hidden)).raise_for_status()
-    decide(api, path, summary, 1, "OK", 0, partChecked=True, note=NOTE, seen=False).raise_for_status()
+    decide(api, path, summary, 1, "OK", 0).raise_for_status()
+    stored_before(app, pid, path, 1)
     api.headers.update(login(api, "member"))
     row = api.get(path + "/photos").json()["items"][0]
     header = api.get(path + "/results.csv").content.decode("utf-8-sig").splitlines()[0]
@@ -257,7 +335,7 @@ def test_the_second_person_has_only_the_photo(run, hidden):
         act(api, base, item, "claim").raise_for_status()
         confirm = lambda **more: act(api, base, item, "agree", **more)  # noqa: E731
         # The ordinary route is no way around it either.
-        refused(decide(api, path, summary, 1, "OK", 1, override=True, partChecked=True, note=NOTE, seen=False))
+        refused(decide(api, path, summary, 1, "OK", 1, override=True, seen=False))
     refused(confirm(visibleMs=9000))
     assert checks(api, path) == (1, 0)
     api.headers.update(login(api, "member"))
@@ -273,18 +351,40 @@ def checks(api, path):
     return found["pending"], found["agreed"]
 
 
-def test_a_statement_beside_a_waiting_pass_confirms_nothing(run):
-    """Accepted, because it is accepted for a photo nobody decided, and this person must not notice a difference."""
+def test_a_statement_beside_a_waiting_pass_is_refused_as_on_a_photo_nobody_decided(run):
+    """This person must not notice a difference between the two."""
     app, api, _, base, path, summary = run
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     look(api, path, 1)
     decide(api, path, summary, 1, "OK", 0, seen=False).raise_for_status()
     api.headers.update(login(api, "member"))
-    row = decide(api, path, summary, 1, "OK", 1, partChecked=True, note=NOTE, seen=False)
-    row.raise_for_status()
-    assert (row.json()["decision"], row.json()["recordedVerdict"]) == ("REVIEW", "OK")  # it waits, whoever reads it
-    assert row.json()["decisionRevision"] == 2 and row.json()["partCheck"]["note"] == NOTE
-    assert row.json()["secondCheck"] == "pending" and checks(api, path) == (1, 0)
+    answers = [decide(api, path, summary, photo, "OK", revision, **STATED, seen=False) for photo, revision in ((1, 1), (2, 0))]
+    assert refused(answers[0], NOT_HERE) == refused(answers[1], NOT_HERE)
+    assert api.get(path + "/photos").json()["items"][0]["decisionRevision"] == 1 and checks(api, path) == (1, 0)
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["blind", "open"])
+def test_no_statement_takes_the_place_of_the_waiting_pass(run, hidden):
+    """A passes and waits; B, who never opened the photo, states that the part was checked; A passes again. The
+    statement once took the place of the waiting pass, and A's second pass then stood as the decision of two people."""
+    app, api, _, base, path, summary = run
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=hidden)).raise_for_status()
+    first, other = login(api, "admin"), login(api, "member")
+    waiting = lambda: {k: api.get(path + "/photos").json()["items"][0].get(k) for k in (  # noqa: E731
+        "decision", "reviewer", "decisionRevision", "secondCheck", "partCheck", "recordedVerdict")}
+    api.headers.update(first)
+    decide(api, path, summary, 1, "OK", 0).raise_for_status()
+    stood = waiting()
+    assert (stood["reviewer"], stood["decisionRevision"], stood["partCheck"]) == ("admin", 1, None)
+    api.headers.update(other)
+    for override in (False, True):
+        refused(decide(api, path, summary, 1, "OK", 1, override=override, partChecked=True, note=".", seen=False), NOT_HERE)
+    api.headers.update(first)
+    assert waiting() == stood and checks(api, path) == (1, 0)
+    for override in (False, True):   # the same person is never the second one, with the photo open too
+        again = decide(api, path, summary, 1, "OK", 1, override=override)
+        assert again.status_code == 409, again.text
+    assert waiting() == stood and checks(api, path) == (1, 0)
 
 
 def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811

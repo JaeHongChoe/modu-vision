@@ -33,6 +33,7 @@ from starlette.formparsers import MultiPartException
 from starlette.requests import ClientDisconnect
 from PIL import Image, ImageDraw, ImageOps
 from pydantic import BaseModel, Field, StringConstraints
+from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
 from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, shown, verdicts
@@ -2409,10 +2410,10 @@ class Review(BaseModel):
     revision: int | None = Field(default=None, ge=0)
     policyRevision: str | None = None
     closureReason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
-    # A pass without the photo on screen: the person states that the part itself was checked, and how. Both are
-    # required and kept with the decision. Without them a pass needs the server's record of the photo (``shown``).
-    partChecked: bool = False
-    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    # A pass needs the server's record of the photo (``shown``). The statement of the line review that the part itself
+    # was checked is no basis here: read only to refuse it (``shown.refuse_part``), and in no description of the API.
+    partChecked: SkipJsonSchema[bool] = False
+    note: SkipJsonSchema[Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]] = ""
     # How long the photo had been fully drawn on the reviewer's screen when the decision was made (ms).
     # Recorded with the action for the review pace. It decides nothing. Absent means unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
@@ -2618,8 +2619,7 @@ def unmatched_pass(db, project, jid, spec, pid):
 
 
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
-                    closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None,
-                    part_note=None):
+                    closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None):
     root = context(request, jid)
     project = routes._project(request)
     user = actor(request)
@@ -2651,7 +2651,6 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             stale = standing["kind"] != "decided" or standing["decision"]["rev"] != revision
         if stale:
             raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
-        checked_part = False
         if details and details.get("modelInputIssue") and expected_policy is None:
             raise ApiV2Error(409, "revision_required", "모델 사용이 중지되었습니다. 사진을 다시 확인하십시오.")
         # A repeat whose original changed is taken back first; a decision on what it showed is stale.
@@ -2681,13 +2680,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                 raise ApiV2Error(422, "processing_failed", "처리하지 못한 사진은 합격으로 확정할 수 없습니다.")
             # A sorting class lets the part go on like a pass (verdicts.passes); a closure is a reject.
             if not disagreement and (decision == "OK" or (spec["mode"] == "sorting" and not closure_reason)):
-                state = store.metadata(project)[0] if part_note else {}
-                # While someone else's decision waits for its second person, that statement is no way around it. Who is
-                # not told of that decision gets no other answer because of it; their statement confirms nothing.
-                waits = part_note and not plain and any(outcome == "pending" for _, outcome in
-                    review_claims.inspection_check_outcomes(db, state, jid, [pid], exclude_actor=user))
-                checked_part = shown.require(project, state, user, shown.inspected(jid, pid),
-                                             stated=bool(part_note) and not waits) == "part"
+                shown.require(project, {}, user, shown.inspected(jid, pid))
         elif unseen:
             raise ApiV2Error(409, "no_decision", NOTHING_TO_UNDO)   # as on a photo nobody decided
         at = datetime.now(timezone.utc).isoformat()
@@ -2708,8 +2701,6 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                 else "decision" if decision is not None or disagreement else "undo")
         if visible_ms is not None and (decision is not None or disagreement):
             meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
-        if checked_part:
-            meta.update(partChecked=True, note=part_note)
         history.append(current + 1, name, stood, out["decision"], user, at, meta)
         deleted = lambda: deleted_run_ids(store.metadata(project)[0])  # noqa: E731 (read only when needed)
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, current + 2, at)
@@ -2806,6 +2797,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
     "/inspections/{jid}/photos/{pid}/decision", responses={200: {"model": InspectionPhoto}}, openapi_extra=policy("write", Review)
 )
 def review_inspection(project_id: str, jid: str, pid: int, request: Request, body: Review):
+    shown.refuse_part(body.partChecked, body.note)
     if (body.revision is None) != (body.policyRevision is None):
         raise ApiV2Error(422, "invalid_request", "행과 검사 기준의 리비전을 함께 보내십시오.")
     if body.override and body.revision is None:
@@ -2824,8 +2816,7 @@ def review_inspection(project_id: str, jid: str, pid: int, request: Request, bod
                 return shown_photo(db, project, request, root, project_id, pid)
     return _claim_ends(request, jid, pid, change_decision(
         request, project_id, jid, pid, body.decision, body.revision, body.policyRevision,
-        body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs,
-        part_note=body.note if body.partChecked else None))
+        body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs))
 
 
 def _claim_ends(request, jid, pid, stored):
@@ -2853,6 +2844,7 @@ class Settlement(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     revision: int = Field(ge=1)
     policyRevision: str = Field(min_length=64, max_length=64)
+    partChecked: SkipJsonSchema[bool] = False   # read only to refuse it (``shown.refuse_part``)
 
 
 @router.post("/inspections/{jid}/photos/{pid}/settlement", responses={200: {"model": InspectionPhoto}},
@@ -2860,6 +2852,7 @@ class Settlement(BaseModel):
 def settle_inspection(project_id: str, jid: str, pid: int, request: Request, body: Settlement):
     """A manager settles a disagreement (이견 정리): a reject that someone else's pass disputes, or a pass
     that someone disputes. Only a manager may; the written reason is kept with the decision."""
+    shown.refuse_part(body.partChecked)
     return _claim_ends(request, jid, pid, change_decision(
         request, project_id, jid, pid, body.decision, body.revision, body.policyRevision, True, settlement=body.reason))
 

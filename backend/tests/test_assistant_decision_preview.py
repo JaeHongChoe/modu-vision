@@ -196,6 +196,24 @@ def test_invalid_decisions_never_reach_approval(tool, params):
         approval_target(tool, {**args, **params})
 
 
+@pytest.mark.parametrize("said", [dict(partChecked=True, note="부품을 직접 확인했습니다."), dict(partChecked=True),
+                                  dict(note="부품을 직접 확인했습니다.")], ids=["statement", "box", "note"])
+def test_no_card_says_that_the_part_of_an_inspected_photo_was_checked(session, inspection_project, said):
+    _, client = session
+    args, path, _ = inspection_project
+    look(client, path, 1)
+    target = dict(args, body=dict(decision="OK", **said))
+    with pytest.raises(HTTPException) as refused:
+        approval_target("review_inspection", {**target, "jid": args["jid"]})
+    assert (refused.value.status_code, refused.value.detail) == (422, decision_preview.PART_STATEMENT)
+    rid, _ = start_journey(session, "판정을 확인하십시오.", [("review_inspection", target), ("final", {"text": "확인했습니다."})],
+                           project=args["project_id"])
+    view = wait(client, rid, "approval", "done", "failed")
+    assert view["state"] != "approval" and all(event["type"] != "approval" for event in view["events"]), view
+    row, = client.get(path + "/photos").json()["items"]
+    assert row["decision"] is None and row["decisionRevision"] == 0
+
+
 def test_line_approval_includes_undo_effect_but_not_operator_identity():
     target = approval_target("confirm_line", {"project_id": "p", "decision_id": "c" * 32,
                                               "body": {"revision": 1, "verdict": None}})

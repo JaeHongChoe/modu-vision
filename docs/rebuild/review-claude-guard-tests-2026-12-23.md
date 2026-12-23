@@ -977,3 +977,17 @@
 | `test_crosscheck_join_2026_12_23.py` | `test_line_waiting_pass_after_undo` | 두 번째 사람이 라인 사진을 연 뒤 합격을 보냄. `settle`을 쓰는 시험은 도우미가 사진을 엶 | 10절 2 |
 | `test_record_recovery_2026_12_23.py` | `test_j11_a_reject_nobody_can_link_holds_every_pass_until_its_author_decides_again` | 원본이 없어 열 수 없는 사진의 합격은 부품을 직접 확인했다는 내용과 함께 보냄. 내용이 없으면 거절되는지도 확인 | 10절 2 |
 | `test_field_evidence.py` | `test_reviewer_revision_race` | 요청을 흉내 낸 계정에 실제 계정의 칸을 채움. 단언은 그대로 | 준비 |
+
+## 6. 검사 사진에서 부품 직접 확인을 받지 않게 하면서 바꾼 시험
+
+| 파일 | 시험 | 바뀐 점 |
+|---|---|---|
+| `test_shown_photo_2026_12_22.py` | `test_the_statement_never_stands_in_place_of_an_inspected_photo`, `test_the_second_check_takes_no_statement`, `test_a_settlement_takes_no_statement` | 새로 추가 |
+| 같음 | `test_no_statement_takes_the_place_of_the_waiting_pass` | 새로 추가. 두 번째 사람의 표시는 거절되고 기다리는 합격은 첫 사람의 것으로 남으며, 첫 사람의 두 번째 합격은 409 |
+| 같음 | `test_a_statement_stored_before_is_still_shown_as_that` | `test_a_first_pass_on_the_part_itself_is_recorded_and_shown_as_that`를 대신함. 표시는 저장된 기록으로 준비 |
+| 같음 | `test_a_statement_beside_a_waiting_pass_is_refused_as_on_a_photo_nobody_decided` | `…_confirms_nothing`을 대신함. 저장하던 요청을 거절 |
+| 같음 | `test_a_project_can_switch_that_basis_off`, `test_the_second_person_has_only_the_photo` | 첫 합격은 사진을 열고 보냄. 표시는 저장된 기록으로 준비 |
+| `test_crosscheck_guard_2026_12_22.py` | `test_withdrawn_memo` | 예상된 실패 표시를 뺌. 검사 사진의 판정은 메모를 받지 않음 |
+| 같음 | `test_no_release_on_lower_share` | 준비하는 합격에서 표시를 뺌. 단언은 그대로 |
+| `test_record_recovery_2026_12_23.py` | `test_j11_a_reject_nobody_can_link_holds_every_pass_until_its_author_decides_again` | 원본이 없는 동안은 표시가 있어도 거절. 원본이 돌아온 뒤 사진을 열고 다시 판정 |
+| `test_assistant_decision_preview.py` | `test_no_card_says_that_the_part_of_an_inspected_photo_was_checked` | 새로 추가 |

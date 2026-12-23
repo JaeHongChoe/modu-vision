@@ -12,6 +12,7 @@ from uuid import uuid4
 from .paging import Limit, Offset, visible_projects
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
@@ -130,8 +131,9 @@ class Settings(BaseModel):
     # The first person's name and opinion are not displayed to who can still give the second one, until it is stored.
     # On unless a manager turns it off. Absent in a request: left as it is.
     secondCheckBlind: bool | None = None
-    # A first pass may rest on the statement that the part itself was checked, with a note, instead of on the
-    # photo (``shown.require``). On unless a manager turns it off. Absent in a request: left as it is.
+    # The first pass of a line record may rest on the statement that the part itself was checked, with a note, instead
+    # of on the photo (``shown.require``); that of an inspected photo never does. On unless a manager turns it off.
+    # Absent in a request: left as it is.
     partCheckAllowed: bool | None = None
 
 
@@ -179,6 +181,8 @@ class Action(BaseModel):
     verdict: str | None = Field(default=None, min_length=1, max_length=256)
     # How long the photo was on the second person's screen before the decision (ms); absent: unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    # For an inspected photo read only to refuse it (``shown.refuse_part``). Never stored.
+    partChecked: SkipJsonSchema[bool] = Field(default=False, exclude=True)
 
 
 class Flag(BaseModel):
@@ -820,14 +824,12 @@ def open_differences(project, state, deleted, listed):
     return found, answered
 
 
-def second_opinion(project, state, user, row, body, blind, stated=False):
+def second_opinion(project, state, user, row, body, blind):
     """The second person's action as it is recorded: ``agree`` or ``disagree`` with the first decision.
 
     In a blind check of an inspected photo the person sends their own ``verdict`` (``decide``) and the server
     compares it with the first decision; ``agree`` and ``disagree`` would tell that they saw it. A pass needs the
-    server's record that this person was sent the photo, whichever way it is sent; a reject is the safe side.
-    ``stated``: the person states that the part itself was checked. That only ever disputes a reject; it confirms no pass
-    (``second_in_review``). Returns the action, and whether it rests on that statement."""
+    server's record that this person was sent the photo, whichever way it is sent; a reject is the safe side."""
     first = row.get("decision")
     inspection_check = row.get("source") == "inspection"
     passing = lambda verdict: verdict is not None and (verdict != "NG" or bool(row.get("sorting")))  # noqa: E731
@@ -843,9 +845,9 @@ def second_opinion(project, state, user, row, body, blind, stated=False):
             raise ApiV2Error(409, "blind_second_check", "첫 확인자의 이름과 의견을 표시하지 않는 설정입니다. 화면을 다시 열어 판정을 고르십시오.")
         # Agreeing with a pass lets it stand; a disagreement always leaves the photo for review.
         chose_pass = body.action == "agree" and passing(first)
-    basis = inspection_check and chose_pass and shown.require(
-        project, state, user, shown.inspected(row["run"], int(row["photoId"])), stated=stated)
-    return body, basis == "part"
+    if inspection_check and chose_pass:
+        shown.require(project, state, user, shown.inspected(row["run"], int(row["photoId"])))
+    return body
 
 
 def blind_role(state, role):
@@ -886,6 +888,8 @@ def second_item(project, state, request, item):
 
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
+    if body.item.startswith(("inspection/", "second/inspection/")):
+        shown.refuse_part(body.partChecked)
     return _act(project_id, request, body)
 
 
@@ -921,11 +925,6 @@ def second_in_review(request, project_id, jid, pid, body):
                     and r["source"] == "inspection" and (r["run"], r["photoId"]) == (jid, str(pid))), None)
         if row is None or row.get("sorting"):
             return False
-        # Whoever is not told of the first opinion may state that the part itself was checked, as on any photo. That
-        # confirms nobody's pass: beside one it is a decision of their own, which waits as the first one does.
-        note = body.note if body.partChecked and getattr(request.state, "plain_reader", None) else ""
-        if note and row["decision"] == body.decision == "OK" and shown.part_check_allowed(state):
-            return False
         with inspection.connection(root) as db:
             decision_records.attach(db, store.v2_dir(project))
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
@@ -936,15 +935,14 @@ def second_in_review(request, project_id, jid, pid, body):
             if check := decision_records.check_before_save.get():
                 # An agreement writes no record of the photo: what a caller binds its decision to is asked here.
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))
-        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs,
-                                          note=note), take=True, stated=bool(note) and body.decision == "OK")
+        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs),
+             take=True)
         request.state.inspection_check_state = store.metadata(project)[0]
     return True
 
 
-def _act(project_id, request, body, *, take=False, stated=False):
-    """``take``: the person did not take the item before; it is theirs for this one step unless somebody else has it.
-    ``stated``: ``second_opinion``."""
+def _act(project_id, request, body, *, take=False):
+    """``take``: the person did not take the item before; it is theirs for this one step unless somebody else has it."""
     project=routes._project(request)
     user=identity(request)
     asked = body.item
@@ -979,7 +977,7 @@ def _act(project_id, request, body, *, take=False, stated=False):
             if not row:
                 raise ApiV2Error(404,"not_found","검토 항목을 찾을 수 없습니다.")
             if owner == user and row["kind"] == "second" and body.action in ("agree", "disagree", "decide"):
-                body, part = second_opinion(project, state, user, row, body, blind_second_check(state), stated)
+                body = second_opinion(project, state, user, row, body, blind_second_check(state))
                 # Whether the first opinion was displayed to this person before theirs is stored with it. Everyone in a
                 # sorting inspection could read it, and a manager or an administrator before they took the check.
                 unaware = row.get("source") == "inspection" and not row.get("sorting") and access.unaware(
@@ -1011,8 +1009,6 @@ def _act(project_id, request, body, *, take=False, stated=False):
                 state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
                 if row["kind"] == "second" and row.get("source") == "inspection":
                     state["reviewResults"][body.item]["firstOpinionHidden"] = unaware
-                    if part:
-                        state["reviewResults"][body.item]["partChecked"] = True
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
                         and body.verdict is None):
                     # J2: an agreement given after seeing the first decision is that decision in the second person's

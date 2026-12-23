@@ -516,7 +516,7 @@ def test_no_release_on_lower_share(copy):
     admin = copy.people["admin"]
     # Use several actual decisions. No knowledge of the sampling algorithm.
     for pid in (2, 3):
-        decide(copy.author, copy.run, copy.summary, pid, "OK", 0, partChecked=True, note="직접 확인").raise_for_status()
+        decide(copy.author, copy.run, copy.summary, pid, "OK", 0).raise_for_status()
     assert admin.get(copy.run).json()["secondChecks"]["pending"] == 3
     refused = admin.put(copy.base + "/review/settings", json={"secondCheckPercent": 1})
     assert (refused.status_code, refused.json()["code"]) == (422, "second_check_value"), refused.text
@@ -755,11 +755,13 @@ def test_unrelated_row_numbers(copy):
 
 
 
-@known("Part B (C4): nothing waits for a second person after an undo, so the memo in the history is read by everybody")
 def test_withdrawn_memo(copy):
+    """Closed: a decision on an inspected photo takes no memo any more, so none is left in its history."""
     copy.reset("empty")
     memo = "뒷면의 긁힘을 부품에서 직접 확인했습니다."
-    decide(copy.author, copy.run, copy.summary, 2, "OK", 0, partChecked=True, note=memo, seen=False).raise_for_status()
+    refused = decide(copy.author, copy.run, copy.summary, 2, "OK", 0, partChecked=True, note=memo)
+    assert (refused.status_code, refused.json()["code"]) == (422, "part_check_not_for_photos"), refused.text
+    decide(copy.author, copy.run, copy.summary, 2, "OK", 0).raise_for_status()
     user = copy.people["inspector"]
     search = copy.base + "/decision-search?q=b.png"
     assert memo not in user.get(search).raise_for_status().text
