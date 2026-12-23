@@ -93,6 +93,7 @@ Not visible as a conflict, but to be read together:
   - **What it may not rely on yet:** the claim of the folder after a half-stored import. `attach_after_import` calls `receiving.finish(project, jid, True)`, which ends the claim before `from_folder` returns; an administrator could rename or remove the folder in between. Move that call into `execute`: `receiving.finish(project, jid, getattr(exc, "code", None) == "label_import_incomplete")` in its `except`, and delete the line in `attach_after_import`. The test `test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it` watches the job after it.
   - A test to add there: a folder import whose second half fails marks the folder, and the repeated import, which adds nothing, takes nothing back.
 - **The sentence "가져온 사람이 표시하거나 확인한 작업으로는 세지 않습니다."** (drawer, guide, section 6) is true only when `label_quality.py` 499 and `routes.py` 2184 skip an imported confirmation. Both go to the second half of `fx-secondlabel-1` (S193). **Ship the three together.**
+- **`backend/tests/test_crosscheck_labelask_2026_12_22.py`** is changed here in one test (`test_exchange_cannot_attach_over_confirmed_defect`, section 12). `ft-labelask-1` and `fx-classboard-1` hold the file as it was, `fx-secondlabel-1` changes three other lines of it (a note with `agree`). Keep the new expectation of this branch: the old one is red as soon as the import of this branch is there.
 - **An export without account names** is a row of its own (S315, second half).
 - **A refused import card still draws its approve button, greyed out.** `RunTimeline.tsx` does this for every request that cannot be approved, and three waiting branches change that file. To remove the button there: draw it only when `!warning`.
 - **When an import started by the assistant stops half way,** its page says only "요청을 수행할 수 없어 멈췄습니다". A line in `RunTimeline.tsx` alone does not help, because the code of the answer does not reach the page. Needed together (`RunTimeline.tsx` is changed by `rc-astra-1`, `rc-guard-1` and `fx-secondcheck-1`):
@@ -257,7 +258,12 @@ Decided here:
 
 Tests, through the route, in `test_v2_label_io_round_trip.py`: `test_no_import_passes_by_the_second_person` (three tasks, each with a recorded miss and with an open request; the tick and both replace choices on; label, miss and request unchanged, the photo in `protectedPhotos`, another photo of the same file changed) and `test_a_miss_stays_when_its_marks_are_gone_or_the_file_has_them_elsewhere`. With the rule taken out in a scratch copy all seven fail. A classification import with confirmed labels onto existing photos is `test_classification_labels_move_the_photos_that_are_there`.
 
-One expectation changed: in `test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it` the job's `import` has one key more, `recordedDefects: 0`. It comes with the merge.
+Changed expectations of this round:
+
+| Test | Old | New | Reason |
+| --- | --- | --- | --- |
+| `test_crosscheck_labelask_2026_12_22.py::test_exchange_cannot_attach_over_confirmed_defect` (from `ft-labelask-1`; changed with the coordinator's word) | `assert refused(reply, "preview_changed")` at the preview | the preview answers 200 with `attachedPhotos` 0, `newPhotos` 0 and `keptConfirmed` `["part.png"]`; applied with its `previewToken`: `assert refused(applied, "duplicates_only")`. The last line, the photo is unchanged, stays | S264, S265: a file whose photos are all labelled already gets a preview that says so |
+| `test_v2_label_io_round_trip.py::test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it` | the job's `import` has `added` and `skipped` | and `recordedDefects: 0` | the key comes with the merge |
 
 ### Point 2: the drawer after a half-stored import
 

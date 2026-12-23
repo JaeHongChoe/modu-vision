@@ -502,8 +502,13 @@ def test_exchange_cannot_attach_over_confirmed_defect(team):
     photo = store.photo_path(project, before).read_bytes()
     entries = [("part.png", photo), ("labels.json", box_file(["part.png"], size=(200, 100)))]
     reply = upload(client, project_id, entries, format="coco", reviewed=True, duplicatePolicy="attach")
-    # The preview already refuses: the matched photo has a finished label, so there is nothing to attach to.
-    assert refused(reply, "preview_changed")
+    # The matched photo has a finished label: the preview keeps it, and there is nothing to import.
+    assert reply.status_code == 200, reply.text
+    preview = reply.json()["preview"]
+    assert (preview["attachedPhotos"], preview["newPhotos"], preview["keptConfirmed"]) == (0, 0, ["part.png"])
+    applied = upload(client, project_id, entries, format="coco", reviewed=True, duplicatePolicy="attach",
+                     previewToken=preview["previewToken"])
+    assert refused(applied, "duplicates_only")
     assert store.read_state(project)["photos"][pid] == before
 
 
