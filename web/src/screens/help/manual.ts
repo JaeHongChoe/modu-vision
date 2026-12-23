@@ -73,6 +73,7 @@ const referenceSections = new Map([
   ['../deploy.md', '서버 설치와 운영'],
   ['../deploy.md#로그인-유지-시간', '로그인 유지 시간 설정'],
   ['../deploy.md#사내-계정-로그인-openid-connect', '사내 계정 로그인 설정'],
+  ['../deploy.md#기존-tls-역방향-프록시', '역방향 프록시와 접속 주소'],
   ['../deploy.md#5-서버-폴더-검사-및-도우미', '서버 폴더와 출력 사본 및 도우미'],
   ['../deploy.md#검사-판정-장치gpu', '검사 판정 장치 선택'],
   ['../deploy.md#4-공유-gpu-관리', '공유 GPU 관리'],
@@ -146,6 +147,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/p\/[^/]+\/operate\/inspect/, 'administrator', '3-폴더-검사와-실시간-검사'],
   [/^\/p\/[^/]+\/operate\/model\/acceleration/, 'administrator', '검사-실행-가속'],
   [/^\/p\/[^/]+\/operate\/model\/calibration/, 'auto-pass', '6-첫날-기준-맞춤과-자동-불합격-중지'],
+  [/^\/p\/[^/]+\/operate\/model\/evaluation/, 'evaluation-sheet', ''],
   [/^\/p\/[^/]+\/operate\/model\/field/, 'administrator', '현장에서-배운-것'],
   [/^\/p\/[^/]+\/operate\/model\/package/, 'administrator', '모델-패키지'],
   [/^\/p\/[^/]+\/operate\/model/, 'administrator', '운영-모델-지정'],
@@ -300,7 +302,7 @@ export const screenTable = SCREENS;
  * 카드에 data-help로 붙이면 그 카드에 초점이 있거나 포인터가 올라가 있을 때 F1이 그 절을 연다.
  */
 export const CARDS = {
-  criterion: ['auto-pass', '저장-평가-기준과-예외-변경', '저장 평가 기준과 예외 변경'],
+  criterion: ['auto-pass', '저장-평가-기준-변경', '저장 평가 기준 변경'],
   backup: ['administrator', '백업과-다른-경로서버로-복구', '백업과 복구'],
   originals: ['administrator', '사진-원본과-재색인', '사진 원본과 재색인'],
   retention: ['administrator', '모델-자동-정리', '모델 자동 정리'],

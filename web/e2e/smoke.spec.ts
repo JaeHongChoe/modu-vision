@@ -34,8 +34,8 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   // 2. 사진과 이름표
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
-  // 서버의 샘플처럼 양품 12 · 불량 12장, 모두 이름표가 있고 정상 이름표가 정해져 있어 경고가 없다
-  await expect(page.getByLabel('정상 이름표')).toHaveValue('양품');
+  // 서버의 샘플처럼 양품 12 · 불량 12장, 모두 이름표가 있고 양품 이름표가 정해져 있어 경고가 없다
+  await expect(page.getByLabel('양품 이름표')).toHaveValue('양품');
   await expect(page.getByText('모든 사진에 이름표가 있습니다.')).toBeVisible();
   const checks = page.getByRole('complementary', { name: '자동 점검' });
   await expect(checks).toContainText('학습을 막는 문제를 찾지 못했습니다');
@@ -55,7 +55,7 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   // 4. 결과 확인 (끝나면 저절로 넘어온다)
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
   await expect(page.getByText('오판정 사진', { exact: false }).first()).toBeVisible();
   await page.getByRole('button', { name: '예시 사진 2로 판정' }).click();

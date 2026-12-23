@@ -1,5 +1,9 @@
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { assistant as M } from '../messages';
+import { classReview } from '../messages.routing';
+import { comparisonIds, modelNumber } from '../domain/modelNames';
+import { classificationCounts } from '../domain/comparePhotos';
+import { accuracyText } from '../domain/resultOutcome';
 import { labelName, type Timeline } from './timeline';
 
 type Fields = Record<string, unknown>;
@@ -13,20 +17,27 @@ const cohort = (split: unknown) => (split === 'test' ? '시험' : split === 'val
 function missLines(facts: Fields | null, unit: string, warnings: number[]) {
   const defects = count(facts?.defects),
     missed = count(facts?.missed),
+    errors = count(facts?.misclassifiedDefects),
     total = count(facts?.total);
   if (
     !facts ||
     !defects ||
     missed === null ||
     missed > defects ||
+    (facts.misclassifiedDefects != null &&
+      (errors === null || errors < missed || errors > defects)) ||
     (facts.total != null && (total === null || total < defects))
   ) {
     warnings.push(0);
     return ['평가한 불량 수와 놓친 불량 수를 확인하지 못했습니다.'];
   }
-  if (missed) warnings.push(0);
+  if (missed || errors) warnings.push(0);
+  const basis = `${unit} 불량 사진 ${formatCount(defects)}장 중`;
   const lines = [
-    `${unit} 불량 사진 ${formatCount(defects)}장 중 놓친 불량 ${formatCount(missed)}장`,
+    errors == null
+      ? `${basis} 놓친 불량 ${formatCount(missed)}장`
+      : `${basis} ${classReview.count(errors)} · ${classReview.criterion} ${formatCount(missed)}장` +
+        (errors && !missed ? `. ${classReview.reviewed}` : ''),
   ];
   const locations = count(facts.missedLocations);
   if (locations !== null && locations <= defects) {
@@ -43,6 +54,50 @@ function missLines(facts: Fields | null, unit: string, warnings: number[]) {
   return lines;
 }
 
+/** 비교가 실제로 끝난 모델과 사용한 사진을 표시합니다. 답이 다르면 순위를 제시하지 않습니다. */
+export function comparisonSummary(title: string, result: Fields) {
+  const models = Array.isArray(result.models) ? result.models.map(fields) : [];
+  const ids = comparisonIds(models.map((m) => m?.modelId));
+  if (!ids) return { title, lines: ['비교한 모델 번호를 확인할 수 없습니다.'], warningLines: [0] };
+  const lines: string[] = [];
+  const warningLines: number[] = [];
+  const total = count(result.total);
+  if (total && (result.split === 'test' || result.split === 'val')) {
+    lines.push(`${cohort(result.split)} 사진 ${formatCount(total)}장으로 비교했습니다.`);
+  } else if (result.split !== 'test') {
+    warningLines.push(lines.length);
+    lines.push('비교에 쓴 사진 묶음을 확인할 수 없습니다.');
+  }
+  if (result.rankingAllowed === false || count(result.differentLabelPhotos)) {
+    warningLines.push(lines.length);
+    lines.push('정답이 다르거나 평가하지 못한 사진이 있어 순위를 매기지 않습니다.');
+  }
+  ids.forEach((id, index) => {
+    const m = models[index];
+    const detail = [`모델 번호 ${modelNumber(id)}`];
+    if (m && total && m.total === total && !m.failed) {
+      const wrong = count(m.wrong);
+      const review = count(m.review);
+      const classification = 'misclassifiedDefects' in m || (wrong !== null && m.missed != null);
+      const data = classification && classificationCounts(m, total);
+      if ((wrong && wrong <= total) || (classification && !data)) warningLines.push(lines.length);
+      if (classification)
+        detail.push(data ? missLines(m, cohort(result.split), [])[0]! : classReview.count(null));
+      if (wrong !== null && wrong <= total)
+        detail.push(`${classification ? '전체 ' : ''}오분류 ${formatCount(wrong)}장`);
+      if (review !== null && review <= total) detail.push(`재검 ${formatCount(review)}장`);
+    }
+    lines.push(detail.join(' · '));
+  });
+  if (result.split === 'test') {
+    warningLines.push(lines.length);
+    lines.push(
+      '이 결과로 모델을 고르면 같은 시험 사진을 독립적인 최종 성능 근거로 다시 쓸 수 없습니다.',
+    );
+  } else if (result.split === 'val') lines.push(M.results.selectionUsed);
+  return { title, lines, warningLines };
+}
+
 /** 저장된 평가 사진 수와 운영 기준은 다르다. 100장으로 잘릴 수 있는 예시 목록은 총계로 쓰지 않는다. */
 export function modelSummary(result: Fields, labels: Pick<Timeline, 'aliases' | 'aliasOrder'>) {
   const r = M.results;
@@ -57,13 +112,13 @@ export function modelSummary(result: Fields, labels: Pick<Timeline, 'aliases' | 
   const total = count(result.total) ?? count(result.totalPhotos);
   const correct = count(result.correct);
   if (total !== null && total > 0 && correct !== null && correct <= total) {
-    const rounded = Math.round((correct / total) * 100);
-    const pct =
-      rounded === 100 && correct < total
-        ? '99% 초과'
-        : rounded === 0 && correct > 0
-          ? '1% 미만'
-          : `${rounded}%`;
+    // 선택에 썼는지 서버가 말하지 않은 묶음은, 시험 사진이 아니면 비율을 적지 않는다.
+    const apart = result.usedForSelection === false || result.usedForSelection === 0;
+    const pct = accuracyText({
+      correct,
+      total,
+      usedForSelection: selected || (!apart && unit !== '시험'),
+    });
     lines.push(r.accuracy(correct, total, pct, unit));
   } else if (total !== null) lines.push(`${unit} 사진 ${formatCount(total)}장`);
   for (const [label, entry] of Object.entries(fields(result.perClass) ?? {})) {

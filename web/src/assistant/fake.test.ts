@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createFakeApi } from '../api/fake';
 import { ApiError } from '../api/types';
 import { testConnection } from './connectionTest';
 import { createFakeAssistant, parseFakeAssistantOptions } from './fake';
@@ -20,6 +21,78 @@ async function until(api: AssistantApi, id: string, ok: (state: string) => boole
 }
 
 describe('가짜 도우미 (화면 시험용)', () => {
+  it.each([false, true])(
+    '결과·검증·모델 기록·재검 예상과 도우미 요약은 같은 사진을 센다 (자동 합격 %s)',
+    async (open) => {
+      const data = createFakeApi({ speedUp: 100, record: open ? ['auto-pass-open'] : [] });
+      const project = await data.getProject('recent-screw');
+      const result = await data.getResults(project.id);
+      const charts = await data.evaluationCharts!(project.id);
+      const forecast = await data.routingForecast!(project.id, project.latestModelId!);
+      const model = (await data.listModels(project.id)).items[0]!;
+      const preview = await data.getDesignationPreview(project.id, model.id);
+      const cells = result.confusion!.cells;
+      const total = cells.flat().reduce((n, value) => n + value, 0);
+      const correct = cells[0]![0]! + cells[1]![1]!;
+      const missed = cells[1]![0]!;
+      const evaluation = forecast.evaluation!;
+      const threshold = charts.preview!.currentThreshold;
+      const point = charts.preview!.sweep.find((p) => p.threshold === threshold)!;
+      const counts = forecast.held ? point.held : point.opened;
+      expect(total).toBe(open ? 160 : 40);
+      expect(charts.confusion!.cells.map((row) => row.map((c) => c.count))).toEqual(cells);
+      expect(charts.preview!.photos).toHaveLength(total);
+      expect(result.wrong).toHaveLength(total - correct);
+      expect(result.tally).toEqual({ correct, total });
+      const defects = cells[1]![0]! + cells[1]![1]!;
+      expect(result.headline.before).toBe(
+        `시험 불량 ${defects}장 중 ${missed}장 놓침 · 양품 ${total - defects}장 중 ${cells[0]![1]}장 과검출`,
+      );
+      expect(evaluation).toMatchObject({
+        photos: total,
+        review: counts.review,
+        reviewDefects: counts.reviewDefect,
+        reviewGood: counts.reviewGood,
+      });
+      expect(evaluation.passed + evaluation.rejected + evaluation.review).toBe(total);
+      expect(result.passEvidence!.reviewRanking[0]).toMatchObject({
+        total: evaluation.review,
+        totalDefects: evaluation.reviewDefects,
+      });
+      expect(model.splitCounts).toMatchObject({ val: total, test: total });
+      expect(model.metrics.val).toMatchObject({ total, missed, review: point.opened.review });
+      expect(model.metrics.test).toMatchObject({ total, missed });
+      expect(preview.candidateTest).toMatchObject({ total, missed, overcalls: cells[0]![1] });
+      expect(preview.candidate).toMatchObject({ total, missed });
+      const api = createFakeAssistant({ fast: true }, data);
+      const { id } = await api.startRun({
+        message: '이 프로젝트를 요약해 주십시오.',
+        project: project.id,
+        handles: [],
+      });
+      const { timeline } = await until(api, id, (state) => state !== 'running');
+      const final = timeline.items.at(-1);
+      expect(final).toMatchObject({ kind: 'final' });
+      if (final?.kind !== 'final') return;
+      expect(final.text).toContain(project.name);
+      expect(final.text).toContain(result.headline.before);
+      expect(final.text).toContain(`시험 사진 ${total}장 중 재검 ${evaluation.review}장`);
+    },
+  );
+
+  it('아직 학습하지 않은 프로젝트의 현재 이름과 사진 수를 요약한다', async () => {
+    const data = createFakeApi();
+    const p = await data.createSampleProject();
+    await data.renameProject(p.id, '첫 검사');
+    const api = createFakeAssistant({ fast: true }, data);
+    const { id } = await api.startRun({ message: '요약해 주세요', project: p.id, handles: [] });
+    const { timeline } = await until(api, id, (state) => state !== 'running');
+    expect(timeline.items.at(-1)).toMatchObject({
+      kind: 'final',
+      text: expect.stringContaining('‘첫 검사’에 등록한 사진은 24장'),
+    });
+  });
+
   it('주소의 장면 이름을 읽는다', () => {
     expect(parseFakeAssistantOptions('?assistant=budget&fake=fast')).toMatchObject({
       scenario: 'budget',

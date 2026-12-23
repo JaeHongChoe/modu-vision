@@ -87,11 +87,22 @@ def read_legacy(project: dict) -> dict:
     return data
 
 
+def preview_state(project: dict) -> dict:
+    """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
+    from .photo_pages import preview_connection, metadata, records
+
+    with project_lock(project), preview_connection(project) as db:
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+
+
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        finish_partitions(db,project,state)
+        from .approval_revision import previewing
+        if not previewing.get():
+            finish_partitions(db,project,state)
         return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
@@ -208,10 +219,25 @@ def normal_names(state: dict) -> Optional[List[str]]:
     return None if explicit_roles(state) else []
 
 
+CRITERION_EVENTS = "criterionEvents"
+
+
+def criterion_event(state: dict, kind: str, actor: str) -> None:
+    """Record when a part of the criterion in use was changed (evaluation_sheets.py counts only later evidence).
+
+    A change back is one more event. Without an operating model nothing is judged by the setting yet, and its
+    designation is an event of its own."""
+    from datetime import datetime, timezone
+    if state.get("activeModelId"):
+        state[CRITERION_EVENTS] = [*state.get(CRITERION_EVENTS, []), dict(
+            kind=kind, at=datetime.now(timezone.utc).isoformat(), actor=actor)][-200:]
+
+
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
+    criterion_event(state, "normal_label", actor)
     state["normalRevision"] = state.get("normalRevision", 0) + 1
-    invalidate_pass_exceptions(state, actor, "정상 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+    invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
 
 
@@ -241,6 +267,27 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
     state["normal_aliases"] = []
 
 
+DEFAULT_MISS_RATE_TARGET = .05
+
+
+def miss_rate_target(state: dict) -> float:
+    """The miss-rate target in force: the project's own, but never looser than the shipped default.
+
+    A manager may tighten it freely. A looser value (stored by an earlier version) is not honored: it would open
+    automatic pass on less evidence than the default asks for."""
+    value = state.get("missRateTarget")
+    return DEFAULT_MISS_RATE_TARGET if value is None else min(float(value), DEFAULT_MISS_RATE_TARGET)
+
+
+def require_target_within_default(value) -> None:
+    """Refuse a miss-rate target looser than the shipped default, for everyone."""
+    if value is not None and value > DEFAULT_MISS_RATE_TARGET + 1e-12:
+        raise ApiV2Error(422, "miss_rate_target_too_loose",
+                         f"불량을 놓칠 수 있는 비율의 목표는 기본값({DEFAULT_MISS_RATE_TARGET:.0%})보다 느슨하게 정할 수 없습니다. "
+                         f"{DEFAULT_MISS_RATE_TARGET:.0%} 이하의 값을 입력하십시오.",
+                         details={"maximum": DEFAULT_MISS_RATE_TARGET})
+
+
 def review_threshold(state: dict) -> float:
     from backend.api.v2.verdict import DEFAULT_REVIEW_THRESHOLD
     value = state.get("review_threshold")
@@ -263,6 +310,7 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     label_taken(state, new)
     if was_normal:
+        criterion_event(state, "normal_label", "server")
         aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
     apply(project, state, selected, new, keep_old_labels=False)

@@ -6,7 +6,7 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
-import { canOverride, isCarried, isPending } from '../../domain/inspection';
+import { canOverride, isCarried, isPending, rowVerdict } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -17,16 +17,21 @@ export interface LastDecision {
   row: InspectionRow;
 }
 
-/** 이 화면에서 기록한 확정·되돌리기가 남은 재검 수를 바꾼 값(-1, +1)과 서버가 기록을 돌려준 시각 */
+/**
+ * 이 화면에서 기록을 마친 확정(-1)과 되돌리기(+1).
+ * at: 확정은 보낸 시각, 되돌리기는 서버가 기록을 돌려준 시각. 요약에 이미 들어갔는지 알 수 없을 때
+ * 남은 수가 적은 쪽이 아니라 많은 쪽으로 어긋나게 한다.
+ */
 export interface DecisionEvent {
   at: number;
   delta: number;
 }
 
 /**
- * 한 장씩 확인의 남은 재검 수. 읽은 쪽이 전부면 읽은 행에서 센다.
- * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 쓰되, 요약을 받은 뒤에 기록한 확정과 아직 기록 중인 확정을 빼서
- * 빠르게 확정하는 동안 요약을 다시 읽기를 기다리지 않고 수가 줄어든다. 읽은 행에서 센 수보다 작게 보이지 않는다.
+ * 한 장씩 확인의 확인 대기 수. 읽은 쪽이 전부면 읽은 행에서 센다.
+ * 아직 읽지 않은 쪽이 있으면 서버가 센 수(검사 요약)를 쓰되, 요약을 받은 뒤에 보낸 확정을 뺀다. 그런 확정은 요약에
+ * 들어 있을 수 없으므로 같은 한 장을 두 번 빼지 않는다. 요약보다 먼저 보낸 확정은 응답이 요약보다 늦게 와도 빼지 않고
+ * 다음 요약을 기다린다(이미 들어갔는지 알 수 없다). 읽은 행에서 센 수보다 작게 보이지 않는다.
  */
 export function remainingReview(input: {
   loaded: number;
@@ -34,13 +39,14 @@ export function remainingReview(input: {
   serverCount: number;
   /** 검사 요약을 받은 시각 (react-query dataUpdatedAt) */
   summaryAt: number;
-  /** 보낸 뒤 아직 서버 응답이 없는 확정 수 (재검 대기였던 사진만) */
-  inFlight: number;
+  /** 아직 서버 응답이 없는 확정을 보낸 시각 (재검 대기였던 사진만) */
+  sending: readonly number[];
   events: readonly DecisionEvent[];
 }): number {
   if (!input.hasMore) return input.loaded;
+  const sending = input.sending.filter((at) => at > input.summaryAt).length;
   const unseen = input.events.reduce((n, e) => (e.at > input.summaryAt ? n + e.delta : n), 0);
-  return Math.max(input.loaded, input.serverCount - input.inFlight + unseen, 0);
+  return Math.max(input.loaded, input.serverCount - sending + unseen);
 }
 
 /**
@@ -67,8 +73,21 @@ export function currentLast(last: LastDecision | null, rows: readonly Inspection
     : null;
 }
 
+/**
+ * 누른 단추가 아니라 서버가 저장한 것. 저장한 뒤의 문장과 되돌리기 단추는 이 값만 따른다.
+ * disagreement: 다른 사람의 판정과 달라 다른 의견으로 남았다. review: 기록했지만 사진은 재검으로 돌아갔다.
+ * waiting: 이 사람의 합격이 남았으나 지금 판정은 재검이다(두 번째 확인, 내보낼 수 없는 합격).
+ */
+export function storedAs(
+  recorded: InspectionRow,
+  choice: string,
+): 'decided' | 'waiting' | 'disagreement' | 'review' {
+  if (recorded.needsReview) return recorded.disputedOpinion === choice ? 'disagreement' : 'review';
+  return recorded.decision === 'REVIEW' ? 'waiting' : 'decided';
+}
+
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
-export function decisionError(e: unknown): string {
+export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;
   switch (e.code) {
     case 'already_decided':
@@ -76,7 +95,7 @@ export function decisionError(e: unknown): string {
     case 'policy_changed':
       return M.policyChanged;
     case 'revision_conflict':
-      return M.revisionConflict;
+      return row && isCarried(row) ? M.carriedRevisionConflict : M.revisionConflict;
     case 'claimed':
       return M.claimedByOther;
     case 'no_decision':
@@ -139,18 +158,18 @@ export function useDecisions(
       return next;
     });
   }, [rows, saved]);
-  /** 보낸 뒤 응답을 기다리는 확정 중 재검 대기였던 사진 번호 */
-  const [inFlight, setInFlight] = useState<ReadonlySet<number>>(new Set());
+  /** 보낸 뒤 응답을 기다리는 확정 중 재검 대기였던 사진 번호와 보낸 시각 */
+  const [inFlight, setInFlight] = useState<ReadonlyMap<number, number>>(new Map());
   /** 기록을 마친 확정·되돌리기가 남은 재검 수를 바꾼 값 (요약을 다시 읽기 전의 수를 맞춘다) */
   const [events, setEvents] = useState<readonly DecisionEvent[]>([]);
-  const settle = useCallback((rowId: number, delta: number) => {
+  const settle = useCallback((rowId: number, delta: number, at: number) => {
     setInFlight((s) => {
       if (!s.has(rowId)) return s;
-      const next = new Set(s);
+      const next = new Map(s);
       next.delete(rowId);
       return next;
     });
-    if (delta !== 0) setEvents((list) => [...list, { at: Date.now(), delta }]);
+    if (delta !== 0) setEvents((list) => [...list, { at, delta }]);
   }, []);
   const policy = useRef(run.policyRevision);
   policy.current = run.policyRevision;
@@ -163,14 +182,20 @@ export function useDecisions(
   }, []);
 
   const record = useCallback(
-    (row: InspectionRow, choice: { decision: string; label: string; closureReason?: string }) => {
+    (
+      row: InspectionRow,
+      choice: { decision: string; label: string; closureReason?: string },
+      /** 확정을 누른 순간까지 사진이 화면에 보인 시간 (ms) */
+      visibleMs?: number,
+    ) => {
       if (claimed.has(row.id)) return;
       // 응답이 뒤바뀌어도 마지막에 누른 사진만 '방금 확정'에 남긴다.
       const request = ++order.current;
       setLast(null);
       setClaimed((c) => new Set(c).add(row.id));
       const wasPending = isPending(row);
-      if (wasPending) setInFlight((s) => new Set(s).add(row.id));
+      const sentAt = Date.now();
+      if (wasPending) setInFlight((s) => new Map(s).set(row.id, sentAt));
       // mutate()에 넘긴 콜백은 연달아 누르면 마지막 요청에서만 불린다(react-query v5). 빠르게 확정하는 동안
       // 앞선 확정의 기록·남은 수 정리가 빠지지 않도록 요청마다 끝나는 약속(promise)으로 받는다.
       decide
@@ -182,25 +207,31 @@ export function useDecisions(
             policyRevision: policy.current,
             closureReason: choice.closureReason,
             override: canOverride(row) && !isPending(row) && !isCarried(row) ? true : undefined,
+            visibleMs,
           },
         })
         .then(
           (recorded) => {
-            settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
+            settle(row.id, wasPending && !isPending(recorded) ? -1 : 0, sentAt);
+            // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
+            const stored = storedAs(recorded, choice.decision);
+            if (stored === 'disagreement')
+              notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
+            if (stored === 'review') notify(`${M.rowNo(row.id)} · ${M.decidedStaysReview}`);
             if (rowNotice.current?.id === row.id) {
               rowNotice.current.dismiss();
               rowNotice.current = null;
             }
-            if (request === order.current)
+            if (request === order.current && (stored === 'decided' || stored === 'waiting'))
               setLast({ rowId: row.id, label: choice.label, row: recorded });
             setSaved((m) => new Map(m).set(row.id, recorded));
           },
           (e: unknown) => {
-            settle(row.id, 0);
+            settle(row.id, 0, sentAt);
             release(row.id);
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e)}`),
+              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
             };
           },
         );
@@ -219,7 +250,7 @@ export function useDecisions(
         },
         {
           onSuccess: (restored) => {
-            settle(row.id, isPending(restored) && !isPending(row) ? 1 : 0);
+            settle(row.id, isPending(restored) && !isPending(row) ? 1 : 0, Date.now());
             release(row.id);
             setSaved((m) => {
               const next = new Map(m);
@@ -227,11 +258,21 @@ export function useDecisions(
               return next;
             });
             setLast((l) => (l?.rowId === row.id ? null : l));
+            // 되돌리면 바로 앞의 상태가 된다: 앞선 사람의 판정, 재검 대기, 또는 자동 판정
+            // 다른 사람의 확정에는 되돌리기가 아니라 다른 의견이 기록되었다 (서버가 같은 차수에서 알려 준 대로).
+            const outcome =
+              row.undoRecords === 'disagreement'
+                ? M.undoDisagreed
+                : restored.decision !== null && !restored.needsReview
+                  ? rowVerdict(restored, run.mode === 'sorting').waiting
+                    ? M.undoRestoredWaiting
+                    : M.undoRestored
+                  : restored.verdict === 'REVIEW' || restored.needsReview
+                    ? M.undone
+                    : M.undoAutomatic;
             rowNotice.current = {
               id: row.id,
-              dismiss: notify(
-                `${M.rowNo(row.id)} · ${restored.verdict === 'REVIEW' || restored.needsReview ? M.undone : M.undoAutomatic}`,
-              ),
+              dismiss: notify(`${M.rowNo(row.id)} · ${outcome}`),
             };
           },
           onError: (e) => {
@@ -242,7 +283,7 @@ export function useDecisions(
       );
       return true;
     },
-    [undoMutation, release, notify, settle],
+    [undoMutation, release, notify, settle, run.mode],
   );
 
   return {
@@ -251,6 +292,7 @@ export function useDecisions(
     claimed,
     saved,
     inFlight: inFlight.size,
+    sending: [...inFlight.values()],
     events,
     record,
     undo,

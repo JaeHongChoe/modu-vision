@@ -34,6 +34,13 @@ describe('학습 곡선과 실제 회차 기록', () => {
     expect(labels).not.toContain('놓친 불량 수');
     expect(draw({})).not.toContain('검증 점수 읽는 법');
   });
+  it('검증 점수 그림의 설명은 모델을 고르는 데 쓴 사진이라고 밝힌다', () => {
+    const score = draw({ points: [{ epoch: 1, accuracy: 0.5 }] });
+    const caption = score.match(/<figcaption.*?<\/figcaption>/g)!.join(' ');
+    expect(caption).toContain('검증 점수');
+    expect(caption).toContain('모델을 고르는 데 쓴 검증 사진');
+    expect(draw({})).not.toContain('모델을 고르는 데 쓴');
+  });
   it('아주 작은 손실이나 끝값에 가까운 검증 점수를 0과 100%로 바꾸지 않는다', () => {
     const near = draw({ points: [{ epoch: 1, trainLoss: 1e-6, accuracy: 0.99996, f1: 0.00004 }] });
     expect(near).toContain('학습 손실 0.000001');

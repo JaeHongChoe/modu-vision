@@ -1,12 +1,26 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import { api, call, switchableRoute, trainFast, until, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 운영 추이: 운영 모델로 검사하고 사람이 재검을 마친 뒤, 화면의 숫자(검사·수율·재검률·불합격·확인 대기,
  * 보류 기간 대조, 불량 종류)가 서버의 운영 추이 응답과 같고, 결정 기록을 사진 이름으로 찾을 수 있는지 본다.
  * 사진은 모두 시험이 만든 합성 PNG다.
  */
+test.use({ timezoneId: 'Pacific/Honolulu' });
+
+type Clock = { day: string; timeZone: string; start: string; end: string };
+// 경계 자체와 바로 직전의 날짜를 따로 대조한다.
+function expectStart(instant: string | null, day: string, zone: string) {
+  const clock = new Intl.DateTimeFormat('sv-SE', { timeZone: zone });
+  expect(instant).toBeTruthy();
+  const time = Date.parse(instant!);
+  expect(clock.format(time)).toBe(day);
+  expect(clock.format(time - 1)).toBe(
+    new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10),
+  );
+}
+
 type Row = { id: string; name: string; verdict: string; decisionRevision: number };
 type Trends = {
   preparing: unknown;
@@ -77,7 +91,7 @@ test('운영 추이에서 기간을 바꾸다 조회가 끊겨도 검색어가 �
   await expect(submit).toBeDisabled();
   await input.press('Enter');
   await expect(page).toHaveURL(/trends\?days=7/);
-  await page.unroute(seven);
+  await page.unrouteAll({ behavior: 'wait' });
   const response = page.waitForResponse(seven);
   await warning.getByRole('button', { name: '다시 시도' }).click();
   const { start, end }: Trends = await (await response).json();
@@ -151,14 +165,17 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
       policyRevision: info.policyRevision,
     });
 
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const reader = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const clock = await api<Clock>(base + '/operation-day');
+  const zone = clock.timeZone;
   const server = await call<Trends>(`${base}/operation-trends?days=30`, {
-    headers: { 'X-Modu-Timezone': zone },
+    headers: { 'X-Modu-Timezone': reader },
   });
   expect(server.status).toBe(200);
   const trends = server.body;
   expect(trends.preparing).toBeNull();
   expect(trends.timeZone).toBe(zone);
+  expect(trends.end).toBe(clock.day);
   expect(trends.totals.total).toBe(11);
   expect(trends.totals.routed).toBe(review.length);
   expect(trends.totals.passed + trends.totals.failed + trends.totals.pending).toBe(11);
@@ -269,16 +286,8 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   expect(params.get('modelId')).toBe(model);
   expect(params.get('held')).toBe('true');
   expect(params.get('verdict')).toBe(hold.confirmedFail ? '불합격' : null);
-  expect([params.get('start'), params.get('end')]).toEqual(
-    await page.evaluate(
-      ([first, last]) => {
-        const until = new Date(last + 'T00:00:00');
-        until.setDate(until.getDate() + 1);
-        return [new Date(first + 'T00:00:00').toISOString(), until.toISOString()];
-      },
-      [trends.start, trends.end],
-    ),
-  );
+  expectStart(params.get('start'), trends.start, zone);
+  expect(params.get('end')).toBe(new Date(clock.end).toISOString());
   const items = (await res.json()).items;
   const rowsShown = holdCard
     .getByRole('table', { name: '현재 운영 모델 기록만 보기' })
@@ -399,9 +408,12 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   }
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
   await expect(page.locator('table.decision-table tbody tr')).toContainText('추이9.png');
-  await page.unroute(nextSearch);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.goto(`/p/${id}/operate/records`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
+  await expect(
+    page.getByText(`서버 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
+  ).toBeVisible();
   const search = page.getByRole('search');
   await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
   await search.getByLabel('찾을 곳').selectOption('name');
@@ -436,7 +448,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(today.getByRole('alert')).toContainText('오늘 판정을 불러오지 못했습니다.');
   await expect(inputs).toContainText('판정 기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
   await expect(fortnight.getByRole('alert')).toContainText('14일');
-  await page.unroute(delayed);
+  await page.unrouteAll({ behavior: 'wait' });
   await today.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(today.locator('.op-stats b')).toHaveText(
     [11, trends.totals.passed, trends.totals.failed, trends.totals.pending, decided.length].map(
@@ -475,11 +487,11 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(fortnight).toContainText('전체 기간의 결정 기록 1건');
   await expect(fortnight).toContainText('현장 기록과 대조');
   await expect(fortnight.locator('.op-trend-stats')).toBeHidden();
-  await page.unroute(fortnightPath);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.reload();
   await expect(today.locator('.op-stats b').first()).toHaveText('11장');
   await expect(fortnight.locator('.op-trend-stats')).toBeVisible();
-  // 저장 평가의 사진과 누적 현장 확인의 묶음은 다른 근거다.
+  // 저장 평가의 사진과 누적 현장 확인의 부품은 다른 근거다.
   const detail = await api<{
     activeModelId: string;
     validationPolicy: {
@@ -494,7 +506,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   const evidence = page.getByRole('region', { name: '상태', exact: true });
   await expect
     .soft(evidence)
-    .toContainText('현장 확인 누적 · 모델이 합격으로 본 불량 ' + fieldEvidence.missed + '묶음');
+    .toContainText('현장 확인 누적 · 모델이 합격으로 본 불량 부품 ' + fieldEvidence.missed + '개');
   await expect.soft(evidence).toContainText('실제 부품 수와 다를 수 있습니다.');
   const grouping = evidence.getByRole('link', { name: '현장 확인을 묶는 기준', exact: true });
   await expect
@@ -515,7 +527,8 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   // 누적 확인 값이 불완전하거나 다른 모델의 근거일 때 수를 추정하지 않는다.
   const projection = '**/api/v2' + base;
   // 하위 폴더 이름이나 별도 번호로 묶은 사진도 실제 부품 수와 다를 수 있다.
-  await page.route(projection, async (route) => {
+  const setProject = await switchableRoute(page, projection);
+  setProject(async (route) => {
     const response = await route.fetch();
     const data = await response.json();
     data.validationPolicy.fieldEvidence.approximateUnits = false;
@@ -528,14 +541,13 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
       '하위 폴더 이름이나 부품 번호를 여러 부품에 쓰면 실제 부품 수와 다를 수 있습니다.',
     );
   await expect.soft(grouping).toHaveCount(1);
-  await page.unroute(projection);
   for (const change of [
     { missed: null },
     { missed: 1.5 },
     { missed: -1 },
     { modelId: 'another' },
   ]) {
-    await page.route(projection, async (route) => {
+    setProject(async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       const policy = data.validationPolicy;
@@ -546,7 +558,6 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     await page.goto('/p/' + id + '/operate');
     await expect(evidence).toContainText('자동 합격');
     await expect(evidence).not.toContainText('현장 확인 누적');
-    await page.unroute(projection);
   }
   // 서버가 허용을 표시해도 근거가 서로 맞지 않으면 검증된 허용처럼 안내하지 않는다.
   const statusUrl = projection + '/operations-status';
@@ -592,7 +603,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
       passCriterion: { rule: 'manager_exception', reason: '시험' },
     },
   ]) {
-    await page.route(projection, async (route) => {
+    setProject(async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       data.validationPolicy = {
@@ -632,9 +643,8 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
       await expect(evidence).not.toContainText('담당자 허용');
       await expect(evidence).toContainText('합격 후보도 사람이 확인하십시오.');
     } else await expect(evidence).toContainText(proof);
-    await page.unroute(projection);
   }
-  await page.unroute(statusUrl);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   // 한도를 넘는 날에는 끝 쪽을 모르므로 마지막 시각과 일부 수를 전체처럼 말하지 않는다.
   const status = await api<{ passCriterion: { rule: string } }>(base + '/operations-status');
   expect(status.passCriterion.rule).toBe('held');
@@ -673,18 +683,14 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     '1,000장 이상',
   ]);
   expect(pages).toBe(10);
-  const todayBounds = await page.evaluate(() => {
-    const now = new Date();
-    const midnight = (day: number) =>
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() + day).toISOString();
-    return [midnight(0), midnight(1)];
-  });
+  const todayBounds = [clock.start, clock.end];
+  await expect(today).toContainText(`${clock.day} 00:00부터 · 서버 시간대 ${zone}`);
   expect(bounds).toEqual(Array(10).fill(todayBounds));
   await expect(page.getByRole('region', { name: '상태', exact: true })).toContainText(
     '기준 미충족 · 합격 후보 재검',
   );
   await expect(today).toContainText('처음 10,000장');
-  await expect(today).toContainText('시험 검사 10장');
+  await expect(today).toContainText('비운영 검사 10장');
   await expect(inputs).toContainText('일부 기록만 읽어 마지막 시각을 알 수 없습니다.');
   await expect(inputs).not.toContainText('오늘 마지막 요청');
   confirmed = false;
@@ -1151,12 +1157,9 @@ test('조회 기간 전의 놓쳤을 불량은 해당 날짜와 모델로만 조
     expect(params.get('modelId')).toBe('held-active');
     expect(params.get('verdict')).toBe('불합격');
     expect(params.get('held')).toBe('true');
-    expect([params.get('start'), params.get('end')]).toEqual(
-      await page.evaluate(() => [
-        new Date(2020, 1, 29).toISOString(),
-        new Date(2020, 2, 1).toISOString(),
-      ]),
-    );
+    const clock = await api<Clock>(`/projects/${id}/operation-day`);
+    expectStart(params.get('start'), day, clock.timeZone);
+    expectStart(params.get('end'), '2020-03-01', clock.timeZone);
   } finally {
     release();
   }
