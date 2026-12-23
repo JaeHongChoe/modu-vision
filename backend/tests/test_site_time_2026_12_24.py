@@ -70,7 +70,8 @@ def test_only_the_hour_that_exists_twice_carries_its_offset(monkeypatch):
 @pytest.mark.parametrize("zone,day,first,hours", [
     ("Asia/Seoul", date(2026, 12, 24), datetime(2026, 12, 23, 15, tzinfo=UTC), 24),
     ("America/Santiago", date(2026, 9, 6), datetime(2026, 9, 6, 4, tzinfo=UTC), 23),  # begins at 01:00
-    ("America/Havana", date(2026, 11, 1), datetime(2026, 11, 1, 4, tzinfo=UTC), 25),  # has two midnights
+    # Has two midnights. A past year: editions of the zone data differ about the later ones.
+    ("America/Havana", date(2024, 11, 3), datetime(2024, 11, 3, 4, tzinfo=UTC), 25),
     ("Asia/Kolkata", date(2026, 12, 24), datetime(2026, 12, 23, 18, 30, tzinfo=UTC), 24),
 ])
 def test_a_day_begins_with_its_first_instant_and_ends_with_the_next_day(monkeypatch, zone, day, first, hours):
