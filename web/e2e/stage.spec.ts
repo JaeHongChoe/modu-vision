@@ -411,9 +411,7 @@ test.describe('사진 칸이 내주는 함수와 값', () => {
     await openBench(page, undefined, { tiles: 'fail' });
     expect((await values(page)).originalNotSeen).toBeNull();
     await page.keyboard.press('Shift+0');
-    await expect(
-      page.getByText('원본 해상도를 불러오지 못해 줄인 사진으로 보입니다.'),
-    ).toBeVisible();
+    await expect(page.getByText('원본을 받지 못해 줄인 사진으로 보입니다.')).toBeVisible();
     expect((await values(page)).originalNotSeen).toBe('not-loaded');
     // 맞춤으로 돌아와도 이 사진의 원본은 보지 못한 채다. 다음 사진은 새로 센다.
     await page.keyboard.press('0');
@@ -489,7 +487,7 @@ async function walk(page: Page) {
 
 test.describe('받지 못한 원본은 본 것이 아니다', () => {
   test.use({ viewport: { width: 1366, height: 768 } });
-  const FAILED = '원본 해상도를 불러오지 못해 줄인 사진으로 보입니다.';
+  const FAILED = '원본을 받지 못해 줄인 사진으로 보입니다.';
   const LOADING = '원본 해상도를 불러오는 중…';
   const at100 = async (page: Page) => {
     const v = await values(page, 1);
@@ -537,8 +535,15 @@ test.describe('받지 못한 원본은 본 것이 아니다', () => {
       await open(page, 3);
       const retry = () => page.evaluate(() => window.bench.stage.retryOriginal());
       expect(await retry()).toBe(false);
+      const top = (await rect(page, '.zs-viewport')).top;
       await page.evaluate(() => window.bench.stage.goTo(1));
       await expect(page.getByText(FAILED)).toBeVisible();
+      // 안내와 단추가 나와도 막대가 높아지지 않아 사진이 내려앉지 않고, 문장이 잘리지 않는다
+      await expect(again(page)).toBeVisible();
+      expect((await rect(page, '.zs-viewport')).top).toBeCloseTo(top, 0);
+      expect(
+        await page.locator('.zs-original').evaluate((e) => e.scrollWidth - e.clientWidth),
+      ).toBeLessThanOrEqual(1);
       // 또 받지 못하면 그대로다
       expect(await retry()).toBe(true);
       await page.waitForTimeout(900);

@@ -36,7 +36,7 @@ export const viewer = {
   sizeLine: (w: number, h: number) =>
     `원본 ${w.toLocaleString('ko-KR')} × ${h.toLocaleString('ko-KR')} px`,
   detailLoading: '원본 해상도를 불러오는 중…',
-  detailFailed: '원본 해상도를 불러오지 못해 줄인 사진으로 보입니다.',
+  detailFailed: '원본을 받지 못해 줄인 사진으로 보입니다.',
   keys: '휠 확대·축소 · + − 배율 · 0 맞춤 · Shift+0 100% · 끌기 이동',
   keyRows: {
     zoom: ['휠, + −', '확대·축소'],

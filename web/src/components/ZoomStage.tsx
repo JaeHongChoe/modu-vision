@@ -901,6 +901,7 @@ export function ZoomStage({
     setDetail({ key: detailKey, state: 'loading', side: 0 });
     return true;
   };
+  const lostText = needsDetail && sharp ? S.partMissing : M.detailFailed;
   const retryOriginal = useCallback(() => retry.current(), []);
 
   useLayoutEffect(() => {
@@ -1333,13 +1334,13 @@ export function ZoomStage({
           )
         )}
         {wanting ? (
-          <span className="zs-status" role="status">
+          <span className="zs-status zs-original" role="status" title={M.detailLoading}>
             {M.detailLoading}
           </span>
         ) : (
           missing && (
-            <span className="zs-status warn" role="status">
-              {needsDetail && sharp ? S.partMissing : M.detailFailed}
+            <span className="zs-status warn zs-original" role="status" title={lostText}>
+              {lostText}
             </span>
           )
         )}
