@@ -35,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from . import designation, drift_watch, field_evidence, inspection_region, store, verdicts
+from . import designation, drift_watch, field_evidence, inspection_region, record_recovery, store, verdicts
 from .decision_reasons import MESSAGES, reason_message
 from .errors import ApiV2Error
 
@@ -133,7 +133,8 @@ def ended(record):
     returned = (record.get("sourceDecisionChanged") or {}).get("carriedDecision") or {}
     standing = verdicts.line(record)["standing"]
     return bool(returned.get("decision") == "OK" and not record.get("humanVerdict")
-                or standing["kind"] == "decided" and standing["restored"] and verdicts.passes(standing["decision"]))
+                or standing["kind"] == "decided" and standing["restored"] and verdicts.passes(standing["decision"])
+                or standing["kind"] is None and standing["lapsed"])
 
 
 def shown(code, assignment=None):
@@ -243,6 +244,43 @@ def _second_person(stops, given):
 def _repeated(stops, given):
     """No pass is given on another record's word: one that an earlier version repeated waits for a person."""
     return NOT_CARRIED
+
+
+def _inspection_there(stops, given):
+    """The inspection the photo was judged in is there and can be read. (One a person deleted was read and archived
+    before: its records stay as they were.)"""
+    run = given.photo[0]
+
+    def missing():
+        from . import inspection
+
+        if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
+            return False
+        path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
+        return path.is_symlink() or not path.is_file() or bool(
+            stops.ledger.execute("select 1 from mes.unread_runs where run=?", (run,)).fetchone())
+
+    return record_recovery.UNAVAILABLE if stops.once(("inspection", run), missing) else None
+
+
+def _ledger_agrees(stops, given):
+    """The ledger says pass of the photo as well. Both are written in one step: where they differ, one of them is an
+    older copy or was damaged, and the pass is not the latest word that can be shown."""
+    row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
+    record = record_recovery.readable(row[0]) if row else None
+    return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
+
+
+def _unlinked_reject(stops, given):
+    """A reject that nobody can say the photo of could be about this very part."""
+    def found():
+        from . import inspection
+
+        deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
+        return [(run, pid) for run, pid in stops.ledger.execute("select run,pid from mes.unlinked_words") if run not in deleted]
+
+    others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
+    return record_recovery.UNLINKED if others else None
 
 
 def _basis(stops, given):
@@ -384,10 +422,13 @@ CONDITIONS = (
     Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
     Condition("capture", _of(LINE, by=(OWN, PERSON)), _capture),
     Condition("refused", _of(LINE, by=(OWN, PERSON)), _refused),
-    Condition("line_basis", _of(LINE, by=(OWN,)), _line_basis, to_line=True),
+    Condition("inspection_there", _of(PHOTO, by=(OWN, PERSON)), _inspection_there),
+    Condition("ledger_agrees", _of(PHOTO, by=(OWN, PERSON)), _ledger_agrees),
+    Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject),
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
     Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
+    Condition("line_basis", _of(LINE, by=(OWN,)), _line_basis, to_line=True),   # after the hidden region: that says more
     # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
     # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
     # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).

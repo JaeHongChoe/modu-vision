@@ -667,6 +667,13 @@ export type ChangedAfterFirstReply = {
   changedAt?: string | null;
 };
 
+export type ChangedRecord = {
+  decisionId: string;
+  verdict: "합격" | "재검";
+  name?: string | null;
+  partId?: string | null;
+};
+
 export type CheckCounts = {
   compared?: number;
   same?: number;
@@ -1642,14 +1649,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -2956,6 +2963,8 @@ export type OperationsStatus = {
   upgradedLinePasses?: UpgradedLinePasses | null;
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
+  unlinkedRejects?: UnlinkedRejects | null;
+  passesChanged?: Array<PassesChanged>;
 };
 
 export type OptimizeFlowRequest = {
@@ -3062,6 +3071,8 @@ export type PassCopyIssue = {
   folder: string;
   state: "missing" | "waiting";
   at: string;
+  place?: string | null;
+  target?: string | null;
 };
 
 export type PassCopyIssues = {
@@ -3103,6 +3114,17 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassesChanged = {
+  change: string;
+  kind: "upgrade" | "setting";
+  at: string;
+  ended: number;
+  standing: number;
+  lines: number;
+  notices?: number | null;
+  items: Array<ChangedRecord>;
 };
 
 export type PendingUpload = {
@@ -3520,9 +3542,13 @@ export type RaisePreview = {
   secondCheckPercent: number;
   current: number;
   waiting: number;
+  fallen: number;
+  ended: number;
+  standing: number;
   passFolder: number;
   copies: number;
   lineAnswers: number;
+  notices: number;
 };
 
 export type Reader = {
@@ -3837,7 +3863,7 @@ export type RetentionTrashRequest = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -3897,6 +3923,7 @@ export type ReviewItem = {
   firstReviewer?: string | null;
   decision?: string | null;
   blind?: boolean;
+  confirmsReject?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -4220,7 +4247,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4509,6 +4536,21 @@ export type UndoRequest = {
   lease_token?: string | null;
 };
 
+export type UnlinkedReject = {
+  decisionId: string;
+  run: string | null;
+  photoId: number | null;
+  name: string | null;
+  why: "picture" | "record" | "line";
+  at: string;
+  openable: boolean;
+};
+
+export type UnlinkedRejects = {
+  count: number;
+  items: Array<UnlinkedReject>;
+};
+
 export type UpdateRow = {
   image_path: string;
   state: "pending" | "running" | "OK" | "NG" | "REVIEW" | "error" | "skipped";
@@ -4690,7 +4732,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | null;
   at?: string | null;
   reviewable?: boolean;
 };

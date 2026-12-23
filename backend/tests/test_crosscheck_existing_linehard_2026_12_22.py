@@ -52,7 +52,7 @@ def test_first_reply_after_commit(automatic, monkeypatch, change):
             other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
             patch.setattr(sqlite3, "connect", read)
         elif change == "criterion":
-            monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+            monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1, "split": "test"})
         else:
             monkeypatch.setattr(inspection_region, "held", lambda *_: True)
         committed.append(dict(item))
@@ -183,7 +183,7 @@ def test_listing_and_export_after_criterion_hold(automatic, monkeypatch):
 
     api, _, base, _, send = automatic
     ident = send("baseline").raise_for_status().json()["decisionId"]
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1, "split": "test"})
     assert send("new").raise_for_status().json()["verdict"] == "재검"
     assert send("baseline").raise_for_status().json()["verdict"] == "재검"
     endpoint = base + "/decisions?limit=1000"

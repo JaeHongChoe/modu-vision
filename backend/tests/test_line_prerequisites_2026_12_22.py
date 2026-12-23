@@ -278,7 +278,7 @@ def test_a_resend_repeats_the_models_pass_only_while_a_fresh_request_could_pass(
     _, _, _, _, send = own_pass
     must(send("control").raise_for_status().json()["verdict"] == "합격", "the control resend does not pass")
     if stop == "criterion":
-        monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+        monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1, "split": "test"})
     else:
         monkeypatch.setattr(inspection_region, "held", lambda *_: True)
     must(send("fresh").raise_for_status().json()["verdict"] == "재검", "a fresh request still passes")
@@ -628,7 +628,7 @@ def evidence_project(app, api, monkeypatch, name, readable):
                  reason="miss_bound_exceeded", reviewThreshold=.8, modelCreatedAt="2026-12-01T00:00:00.000Z")
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: field_evidence.apply(
         project, model, state, dict(facts, automaticPassSuspended=False)))
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0, "split": "test"})
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
 
     def model_state(*args):

@@ -100,6 +100,8 @@ def test_an_inspection_undo_does_not_bring_back_a_pass_the_pass_invariant_does_n
 def test_a_long_check_at_start_answers_not_ready_with_progress_and_resumes_when_done(server, monkeypatch):  # noqa: F811
     app, api = server
     pid, base, project = goodbad(app, api, "시작 확인 중에는 준비되지 않음")
+    # Made before the wait is shortened below: its own first request waits for its (empty) check as in service.
+    _, other_base, _ = goodbad(app, api, "확인 중이 아닌 프로젝트")
     stand_in(monkeypatch, held_pass)
     first, summary, copies = three_runs(api, base)
     forget_index(project)  # what an upgrade or a restore leaves: an index that does not follow the inspections
@@ -132,7 +134,6 @@ def test_a_long_check_at_start_answers_not_ready_with_progress_and_resumes_when_
         # The one request of the project that answers: how far the check is.
         assert api.get(base + "/start-check").json() == dict(running=True, done=0, total=3)
         # Today names the project instead of showing its queue as empty.
-        _, other_base, _ = goodbad(app, api, "확인 중이 아닌 프로젝트")
         today = api.get(other_base + "/review", params=dict(summary=True, includeOtherProjects=True))
         assert today.status_code == 200 and today.json()["unavailable"].get(pid) == "upgrade_check_running", today.text
     finally:

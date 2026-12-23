@@ -36,7 +36,7 @@ def stopped(project, monkeypatch, kind):
     with monkeypatch.context() as patch:
         before = store.metadata(project)[0]
         if kind == "criterion":
-            patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+            patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1, "split": "test"})
         elif kind == "region not evaluated":
             patch.setattr(inspection_region, "held", lambda *_: True)
         elif kind == "designated again":

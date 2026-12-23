@@ -307,7 +307,9 @@ def test_an_upgraded_and_a_restored_installation_keep_what_was_measured(tmp_path
         assert pace == dict(reviewer="검사자", decisions=4, underOneSecond=1, unmeasured=1)
 
 
-def test_blind_reader_and_manager_get_different_views(team, monkeypatch):
+def test_blind_reader_and_manager_get_the_same_verdicts_and_the_manager_who_said_them(team, monkeypatch):
+    """Adjusted by the worker (ruling of 2026-12-23: the role changes no verdict and no count, only what is told of the
+    first person)."""
     from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -320,11 +322,11 @@ def test_blind_reader_and_manager_get_different_views(team, monkeypatch):
         manager = username == "admin"
         for suffix in ("/photos", "/rows?awaitingSecond=true", "/photos?changedAfter=0"):
             row, = api.get(run + suffix).json()["items"]
-            assert row["decision"] == ("NG" if manager else None)
+            assert row["decision"] == "NG" and bool(row["reviewer"]) == bool(row["reviewedAt"]) == manager
         lookup = api.get(base + "/decision-search", params={"verdict": "불합격"})
-        assert len(lookup.json()["items"]) == int(manager)
+        assert len(lookup.json()["items"]) == 1
         row, = api.get(base + "/decisions").json()["items"]
         assert row.get("humanVerdict") == ("NG" if manager else None)
         assert row["overrideHistory"][0].get("visibleMs") == (678 if manager else None)
-        assert api.get(run + "/photos?current=true&verdict=NG").json()["total"] == int(manager)
-        assert api.get(base + "/operation-trends?days=7").status_code == (200 if manager else 403)
+        assert api.get(run + "/photos?current=true&verdict=NG").json()["total"] == 1
+        assert api.get(base + "/operation-trends?days=7").status_code == 200

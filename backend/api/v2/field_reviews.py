@@ -132,6 +132,29 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
     return False
 
 
+def supposed(directory, state):
+    """``{rule: evidence}`` (``field_evidence.supposed``) of the rules whose evidence would be another one with these
+    settings: a catch that one person confirmed is none while its second person is awaited. The settings themselves would
+    count it so; here everything that was written for the count is taken back."""
+    from . import decision_records, field_evidence
+
+    with decision_records.connection(directory) as db:
+        db.execute("begin immediate")
+        try:
+            keys = [key for key, in db.execute("select key from mes.field_summary")]
+            before = {key: json.dumps(field_evidence.read(db, key), sort_keys=True) for key in keys}
+            if not sync(db, state):
+                return {}
+            after = {key: json.dumps(field_evidence.read(db, key), sort_keys=True) for key in keys}
+            return {key: after[key] for key in keys if after[key] != before[key]}
+        finally:
+            db.rollback()
+
+
+def is_current(db, state):
+    return _cached(db) == _version(state)
+
+
 def ensure_current(db, project, state):
     # A read may have started before an agreement. Never roll a newer cache
     # back to an earlier generation supplied by that request.

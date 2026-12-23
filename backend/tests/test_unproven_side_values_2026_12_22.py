@@ -16,6 +16,7 @@ from backend.api.v2 import calibration, carried, decision_records, field_evidenc
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import stand_in
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
+from backend.tests.test_drift_hold_paths import hold
 from backend.tests.test_line_answers_2026_12_22 import receiver, sender  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import check, must, own_pass, recorded  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -241,8 +242,19 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     word(api, base, recorded(project, plain), "OK")
     counted = numbers(api, base, project, record)
     seen = {key for key in held if counted[key] > held[key]}
-    if plain["verdict"] == "불합격":   # the line was told to reject it: the word is an opinion, and counts nowhere either
+    if model == "NG":   # the line was told to reject it: the word is an opinion, and counts nowhere either
+        must(plain["verdict"] == "불합격", plain["reasons"])
         check(not seen, (seen, held, counted))
-        return
+        # The control for these counts is a reject of the model that was drawn for a person before the line was answered
+        # (they are drawn while automatic pass is held): the line heard a re-check, and the good word on a proven photo
+        # that nobody judged before makes it a pass.
+        hold(project)
+        monkeypatch.setattr(field_evidence, "reject_sampled", lambda *_: True)
+        shown = infer("drawn", data=png(dot=9), file="another-part.png").raise_for_status().json()
+        must((shown["verdict"], recorded(project, shown)["modelVerdict"]) == ("재검", "NG"), shown["reasons"])
+        held = numbers(api, base, project, record)
+        word(api, base, recorded(project, shown), "OK")
+        counted = numbers(api, base, project, record)
+        seen = {key for key in held if counted[key] > held[key]}
     check(seen >= ({"trendPassed", "confirmedPass", "good", "calibrationGood"} if model == "OK"
                    else {"trendPassed", "failToPass", "overturned"}), (seen, held, counted))

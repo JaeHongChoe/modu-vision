@@ -34,7 +34,7 @@ def line_site(team, monkeypatch):
     keys = [api.post(base + "/inference-keys", json={"name": title}).raise_for_status().json()
             for title in ("첫 번째", "두 번째")]
     api.cookies.clear()
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0, "split": "test"})
 
     def send(request, *, part="P", image=0, key=0, **params):
         return api.post(base + "/models/operating/infer",

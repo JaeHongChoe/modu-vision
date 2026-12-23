@@ -941,7 +941,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
 
 @pytest.mark.parametrize("kind", [
-    "reject_suspended", "drift_alert", "frozen_camera", "pass_copy_missing", "line_pass_withdrawn",
+    "reject_suspended", "drift_alert", "frozen_camera", "pass_copy_missing", "line_pass_withdrawn", "passes_changed",
 ])
 def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server, monkeypatch, kind):
     import json

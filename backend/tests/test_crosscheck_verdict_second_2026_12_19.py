@@ -342,8 +342,10 @@ def test_preview_undo_above_previous_decision(server, monkeypatch):  # noqa: F81
         assert exc.status_code == 422 and isinstance(exc.__context__, TypeError)
         preview = {}
     actual = undo(api, run, summary, 2).raise_for_status().json()
-    assert actual["decision"] == "NG"
-    check(preview.get("initial") == actual["decision"], preview)
+    # Ruling of 2026-12-23: the undo leaves its author no earlier statement, their reject included (before: it stood
+    # again). Nothing is decided then, and the card says so before.
+    assert actual["decision"] is None and actual["verdict"] == "REVIEW", actual
+    check(preview.get("initial") == "REVIEW" and preview.get("previous") == "OK" and preview.get("recordedAs") == "undo", preview)
 
 
 def test_two_reviewers_same_revision_and_resend_during_commit(reviewers, line, monkeypatch):

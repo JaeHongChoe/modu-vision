@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { dialogHelp } from './dialog-help';
 
 // 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
@@ -26,6 +26,11 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeDisabled();
   await page.getByLabel('안정화 대기 시간(초)').fill('2');
   await page.getByLabel('판정한 사진을 복사할 폴더').selectOption('검사 보관');
+  await expect(
+    page.getByText(
+      /확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다/,
+    ),
+  ).toBeVisible();
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
 
   await expect(
@@ -146,14 +151,21 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   ).toBeVisible();
   await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
   await expect(page.locator('.decision-position')).toContainText('오래된 기록부터');
-  // 답한 판정은 그대로 두고, 지금 내보내면 재검이 되는 까닭을 옆에 적는다 (표와 상세)
+  // 합격으로 답한 뒤 검사 영역이 바뀐 기록: 지금의 판정은 재검이고, 당시 판정과 이유를 한 번씩 적는다 (표와 상세)
   const stopped = table.locator('tbody tr').filter({ hasText: 'CAM_00003.jpg' });
-  await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toBeVisible();
-  const why = /지금은 합격으로 내보내지 않습니다\. 검사 영역이 바뀐 뒤/;
+  await expect(stopped.getByRole('cell', { name: '재검', exact: true })).toBeVisible();
+  await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
+  const why = '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.';
+  const once = async (place: Locator) => {
+    for (const said of ['당시 판정 합격', why])
+      expect((await place.innerText()).split(said)).toHaveLength(2);
+  };
   await expect(stopped).toContainText(why);
-  await expect(table.getByText('지금은 합격으로 내보내지 않습니다.')).toHaveCount(1);
+  await once(stopped);
   await stopped.getByRole('button', { name: /상세 보기|수정 이력 보기/ }).click();
   await expect(page.getByRole('dialog')).toContainText(why);
+  await expect(page.getByRole('dialog')).toContainText('현재 결과 · 재검');
+  await once(page.getByRole('dialog'));
   await page.keyboard.press('Escape');
   const details = table.getByRole('button', {
     name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',

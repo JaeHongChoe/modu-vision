@@ -127,7 +127,9 @@ def test_a_photo_people_passed_in_an_inspection_is_no_pass_on_the_line(reviewers
     switch_off(monkeypatch)
     for request in ("earlier", "new", "new"):
         answer = send(request)  # no pass is taken over from another record (C1), whatever is released
-        check(answer["verdict"] == "재검" and not answer["decisionSourceRun"], (request, said(answer)))
+        # The earlier answer repeated that person's pass, and says that it no longer does; the new one is the model's own.
+        reason = "source_decision_changed" if request == "earlier" else HELD[1][0]
+        check(said(answer) == ("재검", [reason]) and not answer["decisionSourceRun"], (request, said(answer)))
 
 
 def test_a_reject_goes_out_as_before(shipped, monkeypatch):

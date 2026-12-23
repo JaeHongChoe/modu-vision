@@ -35,9 +35,9 @@ def sender(own_pass, reviewers):  # noqa: F811
     key = line_key(api, base, "라인")
     auth = {"Authorization": "Bearer " + key["key"]}
 
-    def infer(request, *, data=None, model="operating", **params):
+    def infer(request, *, data=None, model="operating", file="part.png", **params):
         return api.post(base + f"/models/{model}/infer", params=params, headers={**auth, "Idempotency-Key": request},
-                        files={"file": ("part.png", data or png(dot=0), "image/png")})
+                        files={"file": (file, data or png(dot=0), "image/png")})
 
     def undelivered(request, decision, reason="plc_not_accepted", headers=auth):
         return api.post(base + "/line-answers/not-delivered", headers=headers,

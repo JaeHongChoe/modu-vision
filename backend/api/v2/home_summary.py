@@ -140,7 +140,9 @@ def should_retrain(project, model_id, *, approval_missing=False):
 def review_queue(runs):
     """Prefer real inspection work while preserving newest-first order within each group."""
     pending = [run for run in runs if run["reviewCount"]]
-    first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
+    # An inspection with a first decision left goes before one that only waits for second persons.
+    first = next(iter(sorted(pending, key=lambda run: (not run.get("firstDecisions", run["reviewCount"]),
+                                                       bool(run.get("trial"))))), None)
     return first, sum(run["reviewCount"] for run in pending if run.get("trial"))
 
 
@@ -175,11 +177,10 @@ def summarize(project, actor=None):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
-                                    check_state=state, reader=(actor["username"] if actor and
-                                    access.role(state, actor) not in ("admin", "manager") else None))
-            # This is the work of the first decision. A pass that waits for its second person is offered as a
-            # second check (review_queue.py) and is not counted here once more.
-            run["reviewCount"] -= run.pop("unconfirmedPassCount", 0)
+                                    check_state=state)
+            # ``reviewCount`` is the photos that are a re-check now, for every reader and like every other page. The part
+            # of it that only waits for a second person decides here which inspection is opened first and is not told.
+            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:

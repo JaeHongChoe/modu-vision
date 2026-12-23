@@ -101,14 +101,16 @@ def enforce(request: Request):
         params = request.path_params
         if assigned not in ("manager", "admin"):
             request.state.review_reader = actor["username"]
-            if state.get("secondCheckBlind", True):
+            # Every count of re-checks is the same for every reader. How many of them only wait for a second person is told
+            # to managers, administrators and viewers, never to somebody who decides photos (``inspection.status``).
+            request.state.tell_waiting = "inspect" not in allowed_actions(assigned)
+            if state.get("secondCheckBlind", True) and "inspect" in allowed_actions(assigned):
+                # What the first person SAID (name, opinion, time, history) is kept from whoever can still decide
+                # second on the record. The current verdict and every count are the same for every reader.
                 request.state.blind_reader = actor["username"]
-                if route_name in {"operation_trends", "drift_report", "copy_inspection",
-                                  "create_inspection_report", "create_model_report", "download_report",
-                                  "field_summary", "compare_field", "decision_summary", "freeze_holdout",
-                                  "calibration_preview", "reject_safety", "apply_calibration"}:
-                    from .decision_records import require_unmasked_summary
-                    require_unmasked_summary(project, state, actor["username"])
+                if route_name in {"create_inspection_report", "create_model_report", "download_report"}:
+                    from .decision_records import require_unmasked_document
+                    require_unmasked_document(project, state, actor["username"])
         if "jid" in params:
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
@@ -117,7 +119,8 @@ def enforce(request: Request):
                           "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
-                request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
+                request.state.inspection_claims = review_claims.inspection_claims(
+                    state, params["jid"], actor["username"], second=hasattr(request.state, "blind_reader"))
         if route_name in ("inspection_results", "inspection_rows") and "inspect" in allowed_actions(assigned):
             # Older runs record the reason for a return only in the project history.
             request.state.inspection_review_results = state.get("reviewResults", {})

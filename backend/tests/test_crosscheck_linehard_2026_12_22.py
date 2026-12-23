@@ -329,7 +329,7 @@ def cut_process():
     app = make_app(Path(root), Path(root) / "dist", ORIGIN)
     project = project_of(app.state.core, base.split("/")[-1])
     patch = pytest.MonkeyPatch()
-    patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0, "split": "test"})
     patch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     patch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
     enable_scoring(patch, project)
