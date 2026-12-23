@@ -19,15 +19,18 @@ import { Fragment, useId } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
+import { DriftWatchCard } from './DriftWatch';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { inputAlerts, lineKeyNames } from './inputAlerts';
+import { useOperationDay } from '../../api/operationDay';
+import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
 import { inspectionWork, unprocessedCount } from './inspectionWork';
 import { UnprocessedRuns } from './UnprocessedRuns';
+import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -47,17 +50,12 @@ import {
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { operationStamp } from '../../domain/operationTime';
 import { PageHeading } from '../../components/PageHeading';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
-import {
-  formatDateTime,
-  formatDay,
-  formatRunName,
-  formatTimeOfDay,
-  formatUnix,
-} from '../../domain/format';
+import { formatDateTime, formatRunName, formatUnix } from '../../domain/format';
 import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
@@ -73,6 +71,8 @@ import { TONE, evidencePath, evidenceSummary } from '../result/PassEvidence';
 import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
+import { PassCopyNotice } from './PassCopyNotice';
+import { UpgradeNotices } from './UpgradeNotices';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -91,6 +91,8 @@ import { TrendsLink, TrendsSummary } from './TrendsSummary';
  */
 export function OperationOverview({ project }: { project: Project }) {
   usePageTitle(M.title, project.name);
+  const calendar = useOperationDay(project.id);
+  const clock = calendar.error ? undefined : calendar.data;
   const team = useAccount() !== null;
   const { hash } = useLocation();
   const models = useModels(project.id);
@@ -206,7 +208,7 @@ export function OperationOverview({ project }: { project: Project }) {
           key={'inputs-' + project.id}
           project={project}
           inputs={status}
-          alerts={inputAlerts(status.data, undefined, team)}
+          alerts={inputAlerts(status.data, undefined, team, clock)}
           blocked={!models.isSuccess}
           active={false}
         />
@@ -292,6 +294,7 @@ export function OperationOverview({ project }: { project: Project }) {
       />
       <Status
         project={project}
+        clock={clock}
         activeId={activeId}
         inputs={status}
         refreshModel={changed ? refreshModel : undefined}
@@ -307,7 +310,7 @@ export function OperationOverview({ project }: { project: Project }) {
           )}
           <Today project={project} uncertain={uncertain} />
           <TrendsSummary project={project} query={trends} />
-          <DriftEntry project={project} />
+          <DriftWatchCard project={project} />
         </>
       )}
     </section>
@@ -685,6 +688,203 @@ function OperationalNotices({
           />
         )
       )}
+      {current?.unlinkedRejects && (
+        <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
+      )}
+      <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
+      {current?.lineCommissioning && (
+        <WarningBox
+          tone="info"
+          title={M.lineCommissioning.title}
+          body={M.lineCommissioning.body(
+            current.lineCommissioning.keyName ?? null,
+            formatUnix(current.lineCommissioning.expiresAt),
+          )}
+        />
+      )}
+      {current?.fieldEvidenceRecount && (
+        <WarningBox
+          tone="warn"
+          title={M.fieldRecount.title}
+          body={[
+            current.fieldEvidenceRecount.message,
+            M.fieldRecount.units(current.fieldEvidenceRecount.units),
+          ].join(' ')}
+        />
+      )}
+      {current?.returnedInheritedDecisions && (
+        <WarningBox
+          tone="warn"
+          title={M.returnedInherited.title}
+          body={M.returnedInherited.body(
+            current.returnedInheritedDecisions.count,
+            formatDateTime(current.returnedInheritedDecisions.at) || null,
+          )}
+        >
+          <Link className="link" to={`/p/${project.id}/operate/inspect`}>
+            {M.returnedInherited.link}
+          </Link>
+        </WarningBox>
+      )}
+      {current?.pendingInheritedReturns ? (
+        <WarningBox
+          tone="warn"
+          title={M.pendingReturns.title}
+          body={M.pendingReturns.body(current.pendingInheritedReturns)}
+        />
+      ) : null}
+      {current?.upgradedLinePasses && (
+        <WarningBox
+          tone="warn"
+          title={M.upgradedLine.title}
+          body={M.upgradedLine.body(
+            current.upgradedLinePasses.withdrawn,
+            current.upgradedLinePasses.unverified,
+            current.upgradedLinePasses.tracked,
+            formatDateTime(current.upgradedLinePasses.at ?? null) || null,
+          )}
+        />
+      )}
+      {current?.legacyHistoryHeld && (
+        <WarningBox
+          tone="warn"
+          title={M.legacyHistory.title}
+          body={M.legacyHistory.body(
+            current.legacyHistoryHeld.photos,
+            current.legacyHistoryHeld.lines,
+            formatDateTime(current.legacyHistoryHeld.at ?? null) || null,
+          )}
+        >
+          <Link className="link" to={`/p/${project.id}/operate/inspect`}>
+            {M.legacyHistory.link}
+          </Link>
+        </WarningBox>
+      )}
+      {current?.passesChanged?.map((c) => (
+        <div
+          className="warn"
+          role="group"
+          key={c.change}
+          aria-label={M.passesChanged.title(c.kind === 'upgrade')}
+        >
+          <b>{M.passesChanged.title(c.kind === 'upgrade')}</b>
+          <p>
+            {M.passesChanged.body(
+              c.ended,
+              c.standing,
+              c.lines,
+              formatDateTime(c.at) || null,
+              c.kind === 'upgrade' ? undefined : (c.notices ?? null),
+            )}{' '}
+            {c.kind === 'upgrade' ? M.passesChanged.upgradeNote : M.passesChanged.settingNote}
+          </p>
+          <details className="adv">
+            <summary>{M.passesChanged.listLabel}</summary>
+            <ul aria-label={M.passesChanged.listLabel}>
+              {c.items.map((item) => (
+                <li key={item.decisionId}>
+                  {M.passesChanged.item(item.name ?? null, item.partId ?? null, item.verdict)}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <Link
+            className="link"
+            to={`/p/${project.id}/operate/records?change=${encodeURIComponent(c.change)}`}
+          >
+            {M.passesChanged.all(c.ended + c.standing)}
+          </Link>
+        </div>
+      ))}
+      {current?.singlePersonLinePasses && (
+        <div className="warn" role="group" aria-label={M.singleLine.title}>
+          <b>{M.singleLine.title}</b>
+          <p>
+            {M.singleLine.body(
+              current.singlePersonLinePasses.count,
+              formatDateTime(current.singlePersonLinePasses.at ?? null) || null,
+            )}
+          </p>
+          <ul aria-label={M.singleLine.listLabel}>
+            {current.singlePersonLinePasses.items.map((item) => (
+              <li key={item.decisionId}>
+                {M.singleLine.item(
+                  item.name ?? null,
+                  item.partId ?? null,
+                  item.reviewer ?? null,
+                  formatDateTime(item.at ?? null) || null,
+                )}
+              </li>
+            ))}
+          </ul>
+          {current.singlePersonLinePasses.count > current.singlePersonLinePasses.items.length && (
+            <p className="small">
+              {M.singleLine.more(
+                current.singlePersonLinePasses.count - current.singlePersonLinePasses.items.length,
+              )}
+            </p>
+          )}
+        </div>
+      )}
+      {current?.withdrawnLinePasses && (
+        <div className="warn" role="group" aria-label={M.withdrawnLine.title}>
+          <b>{M.withdrawnLine.title}</b>
+          <p>{M.withdrawnLine.body(current.withdrawnLinePasses.count)}</p>
+          <ul aria-label={M.withdrawnLine.listLabel}>
+            {current.withdrawnLinePasses.items.map((item) => (
+              <li key={item.decisionId}>
+                {item.reason && <b>{M.withdrawnLine.reasons[item.reason] ?? item.reason}</b>}
+                {item.reason && ' · '}
+                {M.withdrawnLine.item(
+                  item.name ?? null,
+                  item.partId ?? null,
+                  formatDateTime(item.at ?? null) || null,
+                )}{' '}
+                {item.reviewable === false && (
+                  <span className="small">{M.withdrawnLine.noPhoto} </span>
+                )}
+                <Link
+                  className="link"
+                  to={operatePath(
+                    project.id,
+                    `inspect/line/${encodeURIComponent(item.decisionId)}`,
+                  )}
+                >
+                  {M.withdrawnLine.link}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {current.withdrawnLinePasses.count > current.withdrawnLinePasses.items.length && (
+            <p className="small">
+              {M.withdrawnLine.more(
+                current.withdrawnLinePasses.count - current.withdrawnLinePasses.items.length,
+              )}
+            </p>
+          )}
+        </div>
+      )}
+      {current?.upgradedPassCopies && (
+        <WarningBox
+          tone={
+            current.upgradedPassCopies.missing + current.upgradedPassCopies.waiting > 0
+              ? 'warn'
+              : 'info'
+          }
+          title={M.upgradedCopies.title}
+          body={M.upgradedCopies.body(
+            current.upgradedPassCopies,
+            formatDateTime(current.upgradedPassCopies.at) || null,
+          )}
+        />
+      )}
+      {current?.passCopyIssues && (
+        <PassCopyNotice
+          project={project}
+          issues={current.passCopyIssues}
+          onChanged={() => status.refetch()}
+        />
+      )}
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"
@@ -697,6 +897,13 @@ function OperationalNotices({
             </Link>
           )}
         </WarningBox>
+      )}
+      {status.data?.heldNotices && (
+        <WarningBox
+          tone="warn"
+          title={M.deliveryFailures.heldNotices(status.data.heldNotices.count)}
+          body={status.data.heldNotices.message}
+        />
       )}
       <DeliveryFailures
         projectId={project.id}
@@ -744,7 +951,7 @@ function Todo({
     runs.isSuccess ? runs.data : [],
     removed.isSuccess ? removed.data : [],
   );
-  const { total, trialCount, first, runs: openCount } = reviewQueue(open);
+  const { total, waiting, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
   const linePending = line.enabled && line.query.isPending;
@@ -754,7 +961,9 @@ function Todo({
   const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
-  const otherChecks = field?.secondChecksPending ?? 0;
+  // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
     !linePending &&
     !lineError &&
@@ -814,6 +1023,7 @@ function Todo({
               {M.todo.reviewRuns(openCount)}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
+            {waiting > 0 && <p className="small">{M.todo.parts(total - waiting, waiting)}</p>}
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
             {!inspect && <p className="small muted">{M.todo.readOnly}</p>}
             {trialCount > 0 && (
@@ -822,11 +1032,20 @@ function Todo({
               </p>
             )}
           </div>
-          {inspect ? (
+          {inspect && waiting === total ? null : inspect ? (
             <Button
               variant="primary"
               size="big"
-              aria-label={trialOnly ? M.todo.startTrialAria(total) : M.todo.startAria(total)}
+              aria-label={
+                waiting > 0
+                  ? M.todo.startFirstAria(
+                      trialOnly ? M.todo.startTrial : M.todo.start,
+                      total - waiting,
+                    )
+                  : trialOnly
+                    ? M.todo.startTrialAria(total)
+                    : M.todo.startAria(total)
+              }
               onClick={() =>
                 navigate(operatePath(project.id, `inspect/${first.id}`), {
                   state: reviewEntryState,
@@ -874,13 +1093,19 @@ function Todo({
         line.first && (
           <div className="op-todo-row">
             <div>
-              <p className="op-big">{M.todo.linePhotos(line.total)}</p>
-              <p className="small muted">{M.todo.linePhotoScope}</p>
+              <p className="op-big">
+                {(line.withoutPhoto ? M.todo.lineRecords : M.todo.linePhotos)(line.total)}
+              </p>
+              <p className="small muted">
+                {line.withoutPhoto ? M.todo.lineNoPhoto(line.withoutPhoto) : M.todo.linePhotoScope}
+              </p>
             </div>
             <Button
-              variant={total ? 'default' : 'primary'}
+              variant={total > waiting ? 'default' : 'primary'}
               size="big"
-              aria-label={M.todo.lineStartAria(line.total)}
+              aria-label={(line.withoutPhoto ? M.todo.lineRecordsStartAria : M.todo.lineStartAria)(
+                line.total,
+              )}
               disabled={line.open.isPending}
               onClick={() => line.first && line.open.mutate(line.first)}
             >
@@ -905,11 +1130,14 @@ function Todo({
         <div className="op-todo-row">
           <div>
             <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">{M.todo.secondScope}</p>
+            <p className="small muted">
+              {M.todo.secondScope}
+              {total > 0 && <> {M.todo.secondIncluded}</>}
+            </p>
             {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
           </div>
           <Button
-            variant={total || line.total ? 'default' : 'primary'}
+            variant={total > waiting || line.total ? 'default' : 'primary'}
             size="big"
             aria-label={M.todo.secondStartAria(second.total)}
             disabled={second.open.isPending}
@@ -1044,6 +1272,7 @@ function Todo({
  */
 function Status({
   project,
+  clock,
   activeId,
   inputs,
   refreshModel,
@@ -1052,6 +1281,7 @@ function Status({
   refreshEvidence,
 }: {
   project: Project;
+  clock?: InputClock;
   activeId: string | null;
   inputs: UseQueryResult<OperationsStatus>;
   refreshModel: (() => void) | undefined;
@@ -1081,11 +1311,6 @@ function Status({
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
   const state = reentry ? 'held' : own ? evidenceState(e) : null;
-  // 서면 예외는 저장 설정이다. 근거를 확인할 수 없어 보류 중이면 현재 허용처럼 덧붙이지 않는다.
-  const heldWithException =
-    state === 'held' &&
-    (e?.passCriterion?.rule === 'manager_exception' ||
-      e?.passCriterion?.rule === 'legacy_allowance');
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
@@ -1099,7 +1324,7 @@ function Status({
     !reentry && own && !sample && ((field?.missed ?? 0) > 0 || (e.misses ?? 0) > 0);
   const hasGroups = !!(field && (sample?.defects || field.approximateUnits));
   const team = useAccount() !== null;
-  const alerts = inputs.data ? inputAlerts(inputs.data, modelName, team) : [];
+  const alerts = inputs.data ? inputAlerts(inputs.data, modelName, team, clock) : [];
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
@@ -1132,11 +1357,16 @@ function Status({
             .filter((key) => key.state !== 'stopped')
             .map((key) => (
               <Fragment key={key.id}>
-                <dt>{M.inputs.lineKey(keyName(key))}</dt>
+                <dt>
+                  {M.inputs.lineKey(keyName(key))}
+                  {key.lastPhotoAt && <div className="small muted">{inputZone(clock)}</div>}
+                </dt>
                 <dd>
                   {key.lastPhotoAt === null
                     ? M.inputs.lineKeyNone
-                    : M.inputs.lineKeyPhoto(formatDateTime(key.lastPhotoAt))}
+                    : M.inputs.lineKeyPhoto(
+                        operationStamp(key.lastPhotoAt, clock?.timeZone ?? 'UTC'),
+                      )}
                 </dd>
               </Fragment>
             ))}
@@ -1232,11 +1462,6 @@ function Status({
                           <p className="muted small">{M.state.reentryCounts(e.reentry)}</p>
                         )}
                       </>
-                    ) : heldWithException ? (
-                      <>
-                        {evidenceSummary({ ...e, passCriterion: undefined }, person)}{' '}
-                        {M.passCriterion.heldWithException}
-                      </>
                     ) : (
                       evidenceSummary(e, person)
                     )}{' '}
@@ -1314,7 +1539,7 @@ function Inputs({
     if (today.data.capped || today.data.excluded || partial) return M.inputs.partial;
     const at = today.data.counts.lastByRun.get(runId);
     if (!at) return M.inputs.noneToday;
-    const time = formatTimeOfDay(at);
+    const time = operationStamp(at, today.data.timeZone)?.slice(11);
     return time ? M.inputs.watchLast(time) : M.inputs.unknown;
   };
   return (
@@ -1322,6 +1547,9 @@ function Inputs({
       <h2 id="op-inputs" className="h3">
         {M.inputs.title}
       </h2>
+      {today.data && !today.isError && (
+        <p className="small muted">{M.today.zone(today.data.timeZone, today.data.legacy)}</p>
+      )}
       {runs.isError ? (
         <ReadFailure
           error={runs.error}
@@ -1401,7 +1629,9 @@ function Inputs({
                   ? M.inputs.partial
                   : today.data.counts.lineLast
                     ? M.inputs.lineLast(
-                        formatTimeOfDay(today.data.counts.lineLast) ?? today.data.counts.lineLast,
+                        operationStamp(today.data.counts.lineLast, today.data.timeZone)?.slice(
+                          11,
+                        ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
           </span>
@@ -1422,7 +1652,9 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
           {M.today.title}
         </h2>
         <span className="small muted">
-          {M.today.since(formatDay(today.data ? new Date(today.data.start) : new Date()))}
+          {today.data &&
+            !today.isError &&
+            M.today.since(today.data.day, today.data.timeZone, today.data.legacy)}
         </span>
       </div>
       {!site ? (
@@ -1471,7 +1703,7 @@ function TodayFigures({
   if (!lowerBound && c.inspected === 0 && c.trial === 0)
     return <p className="muted">{M.today.empty}</p>;
   const n = lowerBound ? M.today.atLeast : M.today.count;
-  const day = formatDay(new Date(state.start));
+  const day = state.day;
   return (
     <>
       {incomplete && (
@@ -1529,22 +1761,5 @@ function TodayFigures({
         </Link>
       </p>
     </>
-  );
-}
-
-/** 변화 감지(날마다의 판정 변화)는 현황에서 연다 */
-function DriftEntry({ project }: { project: Project }) {
-  const field = useApi().field;
-  if (!field) return null;
-  return (
-    <div className="adv-entry">
-      <div>
-        <h2>{M.drift.title}</h2>
-        <p className="small muted">{M.drift.lead}</p>
-      </div>
-      <Link className="btn" to={operatePath(project.id, 'drift')}>
-        {M.drift.open}
-      </Link>
-    </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { InspectionRun } from '../../api';
 import { Pill } from '../../components/Tag';
-import { attentionCount, secondCheckAttention } from '../../domain/inspection';
+import { attentionCount, openReviewCount, secondCheckAttention } from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { line } from '../../messages.line';
 import { operation } from '../../messages.operation';
@@ -29,7 +29,7 @@ export function RunStatus({ run }: { run: InspectionRun }) {
                 : 'warn'
           }
         >
-          {run.state === 'completed' && run.reviewCount > 0
+          {run.state === 'completed' && openReviewCount(run) > 0
             ? inspection.processingDone
             : run.state === 'completed' && check
               ? checkState

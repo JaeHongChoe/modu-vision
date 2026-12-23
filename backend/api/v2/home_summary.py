@@ -140,7 +140,9 @@ def should_retrain(project, model_id, *, approval_missing=False):
 def review_queue(runs):
     """Prefer real inspection work while preserving newest-first order within each group."""
     pending = [run for run in runs if run["reviewCount"]]
-    first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
+    # An inspection with a first decision left goes before one that only waits for second persons.
+    first = next(iter(sorted(pending, key=lambda run: (not run.get("firstDecisions", run["reviewCount"]),
+                                                       bool(run.get("trial"))))), None)
     return first, sum(run["reviewCount"] for run in pending if run.get("trial"))
 
 
@@ -174,7 +176,11 @@ def summarize(project, actor=None):
                 or root.is_symlink() or not (root / "run.sqlite").is_file()):
             continue
         try:
-            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names)
+            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
+                                    check_state=state)
+            # ``reviewCount`` is the photos that are a re-check now, for every reader and like every other page. The part
+            # of it that only waits for a second person decides here which inspection is opened first and is not told.
+            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -256,7 +262,12 @@ def summarize(project, actor=None):
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items = []
+    from . import carried
     for project in project_page(request, offset, limit):
+        # Counts, passes and the next review are not answered from a project whose inspections are still
+        # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+        if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
+            carried.require_ready(project, named=True)
         item = summarize(project, actor)
         if item is not None:
             items.append(item)

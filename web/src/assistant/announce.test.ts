@@ -128,7 +128,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
       const status = announcements(before.next, received);
       expect(status.messages.join(' ')).toContain('시작 요청을 접수했습니다.');
       expect(status.messages.join(' ')).not.toMatch(/마쳤습니다|완료|검사를 시작했습니다/);
-      if (tool !== 'start_watch') expect(status.messages.join(' ')).toContain('시험 검사');
+      if (tool !== 'start_watch') expect(status.messages.join(' ')).toContain('비운영 검사');
       const final = foldEvents(received, [
         { type: 'final', text: '추가 확인은 필요하지 않습니다.', replyKind: 'requested' },
       ]);
@@ -225,10 +225,10 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
     ]);
     expect(announcements(b.next, t2).messages).toEqual([]);
     const t3 = foldEvents(t2, [
-      { type: 'question', text: '정상 이름표는 무엇입니까?', requestId: 'q' },
+      { type: 'question', text: '양품 이름표는 무엇입니까?', requestId: 'q' },
     ]);
     expect(announcements(b.next, t3).messages).toEqual([
-      '도우미가 묻습니다. 정상 이름표는 무엇입니까?',
+      '도우미가 묻습니다. 양품 이름표는 무엇입니까?',
     ]);
     const t4 = foldEvents(t3, [
       {

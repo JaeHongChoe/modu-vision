@@ -243,7 +243,7 @@ def test_search_and_inspection(tmp_path):
         )
         assert json.loads(out) == {
             k: v for k, v in expected.items() if k not in ("modelId", "name", "processingMs", "heatmapUrl")
-        } | {"trial": True, "trialNotice": "시험 검사 · 현장 판정 아님"}
+        } | {"trial": True, "trialNotice": "비운영 검사 · 현장 판정 아님"}
 
 
 def test_dense_cell_stitching_and_invalid_outputs(tmp_path):
