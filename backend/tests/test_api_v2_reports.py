@@ -316,7 +316,7 @@ def test_sorting_inspection_reports_count_categories_without_inventing_defect_ve
     book.transition(run_id, ref.revision, "complete")
     html, _, sheets = files(api, api.post(prefix + f"/inspections/{run_id}/reports"))
     for document in (html, sheets):
-        for word in ("확인 대기", "자동 분류 1장 · 사람 확정 1장", "자동 판정 재검 3장 / 처리 4장",
+        for word in ("확인 대기", "자동 분류 1장 · 사람 확정 1장", "처음 재검 3장 / 판정한 사진 4장",
                      "75.0%", "분류 · REVIEW", "분류 · NG", "불합격 마감", "확신도 60% 미만이면 재검"):
             assert word in document
         for word in ("양품/불량 분류", "합격 후보 재검", "놓친 불량 정정", "과검출 정정", "자동 합격 상태"):
@@ -521,7 +521,7 @@ def test_anomaly_receipt_recovers_recorded_edge_and_keeps_blind_scores_hidden(se
         assert "합격 후보 0.42 미만" in doc and "불합격 후보 0.96 이상" in doc
         assert "이상 점수" in doc and "0.63" in doc and "good" not in doc
         assert "표본 확인" in doc and "0.32159" not in doc
-        assert "확인 대기" in doc
+        assert "확정 대기" in doc
     rows = list(csv.DictReader(io.StringIO(b"".join(inspection.csv_chunks(root)).decode("utf-8-sig"))))
     assert rows[0]["점수"] == "0.63" and rows[1]["점수"] == ""
     assert "0.32159" not in str(rows[1])

@@ -1,24 +1,43 @@
 """What each person says about the part of one decision record: the one reading of a record's history into opinions.
 
-``verdicts`` says what stands on a record. This says who holds which opinion, for whoever counts defects a person
-found (the field evidence) or shows people's answers (the evaluation sheet). Nobody else reads opinions out of a
-history. The rules:
+``verdicts`` says what stands on a record. This says who holds which opinion and which disputes are open, for whoever
+counts defects a person found (the field evidence), shows people's answers (the evaluation sheet) or lets a manager
+settle a disagreement. Nobody else reads opinions out of a history: ``reading`` is the one derivation. The rules:
 
 - A defect opinion stops counting only when the person who gave it takes it back (an undo of their own action, or a
-  later decision of theirs), or when two people with different, identifiable accounts have each said good in so many
-  words (``defect_opinion_stands``).
+  later decision of theirs), or when two other people with different, identifiable accounts have each said good in so
+  many words after it (``defect_opinion_stands``). A good given before the defect opinion did not look at what it
+  names; whoever says good again after it counts from there. After is the place in the order of the actions, not the
+  revision and not the time on a clock (``with_agreements``, ``with_regions``). Each defect opinion is asked on its own, and a person who
+  rejects again holds a new one at that place.
 - Good is never inferred. Disputing a reject, or undoing someone else's, says nothing about the part being good; an
   entry without an actor, of the server, or that cannot be read says it neither.
 - A word against a pass is a defect opinion even when the person did not say defect in so many words (``stated``
   False): the safe side.
+- A region of an inspected photo that a person confirms as a defect is that person's stated defect opinion on the
+  photo. They take it back by answering the same region as no defect, when they hold no other confirmed region; what
+  they say about the photo as a whole does not take it back, and neither does somebody else's answer to the region.
+  A region decision repeated from an earlier inspection is nobody's word here. It is never favourable evidence.
+- An open dispute is kept apart from the opinions. Whoever disputes a decision without saying what the part is (an
+  undo pressed on someone else's decision, an entry of an earlier version) leaves the dispute open. It ends when that
+  person takes it back, or states an opinion of their own after it (a decision, an agreement, a settlement, or a
+  dispute with a verdict). It does not end because the disputed decision was taken back or because somebody else
+  settles or agrees. One that names nobody never ends.
+- Three questions, three functions. Everything unfavourable (a miss, a found defect) asks ``defect_opinion_stands``.
+  Everything favourable asks ``undisputed_defect_stands`` (a caught defect as evidence for automatic passes) or
+  ``undisputed_good_stands`` (a reject that was not needed). While a dispute is open both answer no.
+- An installation without login has one user: entries that carry the stand-in name ("process-token") are one person,
+  who can replace and take back their own word, but they are never counted as an identified person. An entry without
+  any name is a word of its own that nobody can take back, and it takes nothing back.
+  What a site must know: people who share an installation without login cannot be told apart, so one of them can take
+  back another's reject. A line that uses automatic passes needs accounts.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 
 from . import review_claims, verdicts
-from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
+from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, REGION, RETURN, SETTLE, UNDO
 
 GOOD, DEFECT = "OK", "NG"
 # Written where an account name goes when nobody was logged in, and by the server itself.
@@ -32,42 +51,137 @@ class Opinion:
     identified: bool        # an account of a person: neither missing nor a stand-in for no login
     opinion: str | None     # ``OK``, ``NG``, or None: they acted and said neither (disputed a reject, chose a class)
     stated: bool            # said in so many words; False: read from what they did
-    act: str                # the kind of action it comes from (``verdicts``: decide, agree, disagree, settle, carried, legacy)
-    revision: int | None    # that action's revision in the record's history (an agreement: of the decision agreed with)
+    act: str                # the kind of action it comes from (``verdicts``: decide, agree, disagree, settle, carried,
+                            # legacy, region)
+    revision: int | str | None   # that action's revision in the history (an agreement: of the decision agreed with)
     at: str | None
 
 
-def standing_opinions(record, state):
-    """Each person's opinion that stands on ``record``, in the order they gave it (a tuple of ``Opinion``, at most one
-    per person; every entry that names nobody is one of its own).
+@dataclass(frozen=True)
+class Dispute:
+    """A disagreement whose author did not say what the part is, and that is still open."""
+    person: str | None
+    against: str | None     # the decision disputed, as far as the entry says
+    revision: int | None
+    at: str | None
 
-    ``record``: a whole record of the decision ledger. ``state``: the project's catalogue state, which keeps the second
-    person's agreement with a decision on an inspected photo. Neither has a default: without the state an
-    agreement would be missing and nobody would notice."""
-    source, identifier = record["source"], record["decisionId"]
-    results = state.get("reviewResults")
-    if source == "api":
-        events = verdicts.line_events(record)
-        raw = record.get("overrideHistory") or []
-        # An entry that ends in a stored state is an undo of an earlier version: whose action, its fields tell.
-        entries = {event["rev"]: entry for event, entry in zip((e for e in events if e["kind"] != RETURN), raw)
-                   if isinstance(entry, dict)}
-        for event in events:
-            if event["kind"] == LEGACY:
-                event["previous"] = entries.get(event["rev"], {}).get("previous")
-        events = _repeated(record.get("initialCarriedDecision") or record.get("carriedDecision")) + events
-    else:
-        run = record.get("runId") or identifier.rpartition("-")[0]
-        events = _photo_events(record)
-        events = _with_agreements(events, record, run, results if isinstance(results, dict) else {})
-    return _standing(events)
+
+@dataclass(frozen=True)
+class Settlement:
+    """The last settlement of a manager that nobody took back, and whether somebody said otherwise after it."""
+    person: str | None
+    decision: str | None
+    reason: str | None
+    revision: int | None
+    at: str | None
+    disputed_since: bool    # another opinion than the settled one, or a dispute, came after it
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What people say about one record. ``opinions``: in the order they were given, at most one per person; every
+    entry that names nobody is one of its own."""
+    opinions: tuple
+    disputes: tuple
+    settlement: Settlement | None
+
+    @property
+    def counting(self):
+        """The defect opinions that still count. What comes after one in ``opinions`` was said after it."""
+        def answered(place, defect):
+            return len({_name(o.person) for o in self.opinions[place + 1:] if o.opinion == GOOD and o.stated
+                        and o.identified and _name(o.person) != _name(defect.person)}) >= 2
+        return [o for place, o in enumerate(self.opinions) if o.opinion == DEFECT and not answered(place, o)]
+
+    @property
+    def defect_counts(self):
+        return bool(self.counting)
+
+    @property
+    def undisputed_defect(self):
+        return (not self.disputes and not any(o.opinion == GOOD for o in self.opinions)
+                and any(o.opinion == DEFECT and o.act != REGION for o in self.opinions))
+
+    @property
+    def undisputed_good(self):
+        return (not self.disputes and not self.counting and any(o.opinion == GOOD and o.stated for o in self.opinions))
+
+    @property
+    def can_be_settled(self):
+        """People disagree: a good and a defect opinion stand together, in whatever order they came, or a dispute is
+        open. True also after a settlement, which takes nobody's opinion away (``settlement`` says what it was)."""
+        return bool(self.disputes) or {GOOD, DEFECT} <= {o.opinion for o in self.opinions}
+
+    @property
+    def to_settle(self):
+        """Is a manager to be asked? Not for what the last settlement answered already."""
+        return self.can_be_settled and (self.settlement is None or self.settlement.disputed_since)
+
+
+def reading(record, state):
+    """What people say about ``record``, a whole record of the decision ledger. ``state``: the project's catalogue
+    state, which keeps the second person's agreement with a decision on an inspected photo. Neither has a default:
+    without the state an agreement would be missing and nobody would notice."""
+    return read(_events(record, state))
+
+
+def settlement_state(said):
+    """What a screen shows a manager about a disagreement (``inspection_contract.SettlementState``), or None when there
+    is neither a disagreement nor a settlement."""
+    last = said.settlement
+    if last is None and not said.can_be_settled:
+        return None
+    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle, last=last and dict(
+        decision=last.decision, reason=last.reason, by=last.person, at=last.at, disputedSince=last.disputed_since))
+
+
+def standing_opinions(record, state):
+    """Each person's opinion that stands on ``record``, in the order they gave it (a tuple of ``Opinion``)."""
+    return reading(record, state).opinions
 
 
 def defect_opinion_stands(record, state):
-    """Does a defect opinion about this record's part still count? See the rules above."""
-    held = standing_opinions(record, state)
-    good = {_name(o.person) for o in held if o.opinion == GOOD and o.stated and o.identified}
-    return any(o.opinion == DEFECT for o in held) and len(good) < 2
+    """Does a defect opinion about this record's part still count? The question of everything unfavourable (a miss, a
+    found defect). See the rules above."""
+    return reading(record, state).defect_counts
+
+
+def undisputed_defect_stands(record, state):
+    """Does a defect opinion stand that nobody speaks against, in whatever order they spoke? The question of
+    everything favourable (a caught defect as evidence). False while anybody's good opinion stands, identified or
+    not, while a dispute is open, and when the only defect opinions are confirmed regions."""
+    return reading(record, state).undisputed_defect
+
+
+def undisputed_good_stands(record, state):
+    """Did people find the part good, with no defect opinion that counts and no dispute open? The question of whoever
+    counts a reject that was not needed."""
+    return reading(record, state).undisputed_good
+
+
+def defects_that_count(events):
+    """The defect opinions that count, for ``verdicts.fold`` about its own events: their revisions."""
+    return [o.revision for o in read(from_fold(events)).counting]
+
+
+def from_fold(events):
+    """The events of ``verdicts.fold`` for ``read``. Which row of an earlier version may have been a repeat is read as
+    in a record's history: the first only."""
+    return [dict(event, unverified=event["rev"] == 1) if event.get("unverified") else event for event in events]
+
+
+def _events(record, state):
+    """The history of a record as actions, with what its first answer repeated and the second person's agreements."""
+    source, identifier = record["source"], record["decisionId"]
+    state.get("reviewResults")   # a caller without the state fails here also for a record that does not need it
+    if source == "api":
+        events = verdicts.line_events(record)
+        events = _repeated(record.get("initialCarriedDecision") or record.get("carriedDecision")) + events
+    else:
+        run = record.get("runId") or identifier.rpartition("-")[0]
+        events = with_regions(_photo_events(record), _region_answers(record))
+        events = with_agreements(events, run, record.get("rowId") or identifier.rpartition("-")[2], state)
+    return events
 
 
 def _name(actor):
@@ -80,6 +194,18 @@ def _repeated(carried):
     if not isinstance(carried, dict) or carried.get("decision") != DEFECT:
         return []
     return [dict(rev=0, kind=CARRIED, actor=carried.get("reviewer"), at=carried.get("reviewedAt"), verdict=DEFECT)]
+
+
+def _region_answers(record):
+    """What people answered about the photo's regions. A record stored before the ledger kept that history says only
+    what each region's last answer was: a confirmation stands there, after everything else that was said."""
+    if isinstance(record.get("regionHistory"), list):
+        return record["regionHistory"]
+    return [dict(id=index + 1, evidenceHash=region.get("evidenceHash"), decision="confirm", actor=region.get("reviewer"),
+                 at=region.get("reviewedAt"), after=None)
+            for index, region in enumerate(record.get("regionDecisions") or [])
+            if isinstance(region, dict) and region.get("decision") == "confirm" and region.get("reviewedAt")
+            and not region.get("sourceRun")]
 
 
 def _photo_events(record):
@@ -95,7 +221,8 @@ def _photo_events(record):
                      decision=decision, event=name, previous=previous)
         if isinstance(act, dict) and act.get("kind"):
             event.update(kind=act["kind"], verdict=act.get("verdict"), target=act.get("target"), via=act.get("via"),
-                         opinion=act.get("opinion"), sorting=bool(act.get("sorting")), unverified=bool(act.get("unverified")))
+                         opinion=act.get("opinion"), sorting=bool(act.get("sorting")), unverified=bool(act.get("unverified")),
+                         repeatEnded=act.get("repeatEnded"), reason=act.get("reason"))
             if act["kind"] == CARRIED:
                 event["verdict"] = decision
         elif name == "settlement":
@@ -114,32 +241,87 @@ def _photo_events(record):
     return events
 
 
-def _with_agreements(events, record, run, results):
-    """The second person's agreements, which the catalogue keeps, at the place in the history where they were given."""
+def with_agreements(events, run, pid, state):
+    """The actions of an inspected photo with the second person's agreements, which the catalogue keeps, each at the
+    place in the order where it was given: the catalogue says after which revision and which region answer
+    (``afterRevision``, ``afterRegion``). An agreement of an earlier version says neither, and its time is no order. It
+    is read against passing: an agreement with a pass came at once after that pass, one with a reject as late as it
+    can have come."""
+    results = state.get("reviewResults")
+    if not isinstance(results, dict):
+        return events
     found = []
-    for event in events:
-        if event.get("event") != "decision" or not event.get("decision") or not event.get("at"):
+    for index, event in enumerate(events):
+        if event["kind"] not in (DECIDE, CARRIED) or not event.get("verdict") or not event.get("at"):
             continue
-        key = f"second/inspection/{run}-{event['pid']}/{event['rev']}"
+        key = f"second/inspection/{run}-{pid}/{event['rev']}"
         check = results.get(key)
-        row = dict(event="decision", decision=event["decision"], actor=event["actor"], at=event["at"], pid=event["pid"])
+        row = dict(event="decision", decision=event["verdict"], actor=event["actor"], at=event["at"], pid=pid)
         if review_claims.second_check_matches(check, key, run, row) and check["action"] == "agree":
-            found.append(dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"], verdict=event["decision"],
-                              sorting=event.get("sorting")))
-    merged = list(events)
-    for agreement in found:
-        given = _instant(agreement["at"])
-        place = next((i for i, event in enumerate(merged) if (_instant(event.get("at")) or given) > given), len(merged))
-        merged.insert(place, agreement)
+            found.append((index, check, dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"],
+                                             verdict=event["verdict"], sorting=event.get("sorting"), apart=True)))
+    if not found:
+        return events
+    places = []
+    for index, check, agreement in found:
+        after = check.get("afterRevision")
+        if type(after) is int and after >= agreement["rev"]:
+            region = check.get("afterRegion")
+            place = _place(events, after, region if type(region) is int else 0)
+        elif agreement["verdict"] == GOOD and not agreement["sorting"]:
+            place = index
+        else:
+            place = _last_stood(events, index)
+        places.append((place, agreement))
+    return _inserted(events, places)
+
+
+def with_regions(events, answers):
+    """The actions of an inspected photo with people's answers to its regions, each at the place in the order where it
+    was given. ``answers``: the rows of the region history, oldest first (``inspection_evidence.region_answers``). One
+    without its place (``after``) was given after everything else, as far as anybody can tell."""
+    places = []
+    for answer in answers:
+        after = answer.get("after")
+        place = _place(events, after, None) if type(after) is int else len(events) - 1
+        places.append((place, dict(rev=f"region@{answer['id']}", kind=REGION, region=answer["id"], actor=answer.get("actor"),
+                                   at=answer.get("at"), evidenceHash=answer["evidenceHash"], held=answer.get("held"),
+                                   seq=answer.get("seq"), verdict=DEFECT if answer["decision"] == "confirm" else None)))
+    return _inserted(events, places)
+
+
+def _place(events, after, region):
+    """The index of the last action up to revision ``after`` (and, among the region answers given at that revision, up
+    to the answer ``region``; None: before them all). -1: before everything."""
+    place = -1
+    for index, event in enumerate(events):
+        if event["kind"] == REGION:
+            if region is not None and place == index - 1 and event["region"] <= region:
+                place = index
+        elif type(event["rev"]) is int and event["rev"] <= after:
+            place = index
+    return place
+
+
+def _last_stood(events, index):
+    """The last place at which the decision at ``index`` still stood."""
+    place = index
+    for end in range(index + 1, len(events)):
+        standing = verdicts.fold(events[:end + 1])
+        if (standing["kind"] == "decided" and standing["decision"]["rev"] == events[index]["rev"]
+                or standing["kind"] is None and standing["returned"] is None and events[index]["kind"] == CARRIED):
+            place = end
+    return place
+
+
+def _inserted(events, places):
+    after = {}
+    for place, event in places:
+        after.setdefault(place, []).append(event)
+    merged = list(after.get(-1, ()))
+    for index, event in enumerate(events):
+        merged += [event, *after.get(index, ())]
     return merged
-
-
-def _instant(text):
-    try:
-        moment = datetime.fromisoformat(text)
-    except (TypeError, ValueError):
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def _says(event):
@@ -161,43 +343,84 @@ def _says(event):
     return (DEFECT, False) if against_pass else (None, False)
 
 
-def _standing(events):
-    live = []   # (key, revision, Opinion), oldest first
-    for event in events:
+def read(events):
+    """The one derivation, from the actions in their order. A pure function."""
+    live = []       # (key, place, event, Opinion), oldest first
+    regions = {}    # person -> the regions they confirmed as a defect and did not take back: {region: (place, event)}
+    disputes = []   # (key, place, event)
+    for place, event in enumerate(events):
         kind, name = event["kind"], _name(event.get("actor"))
+        if verdicts.repeat_ended(event):   # the person took the repeated reject back on the original
+            live = [entry for entry in live if entry[3].act != CARRIED]
         if kind == RETURN:
             continue   # the server's own act: nobody changed their mind
+        if kind == REGION:
+            confirmed = regions.setdefault(name or object(), {})
+            confirmed.pop(event["evidenceHash"], None)
+            if event.get("verdict") == DEFECT:
+                confirmed[event["evidenceHash"]] = (place, event)
+            continue
         if kind == UNDO:
-            live = [entry for entry in live if not (entry[1] == event.get("target") and name and entry[0] == name
-                                                    and entry[2].act not in (AGREE if _photo(event) else None, CARRIED))]
+            taken = lambda key, entry: (name and key == name and entry["rev"] == event.get("target")  # noqa: E731
+                                        and not entry.get("apart"))   # an agreement has the number of its decision
+            live = [entry for entry in live if not taken(entry[0], entry[2])]
+            disputes = [entry for entry in disputes if not taken(entry[0], entry[2])]
             continue
         if kind == LEGACY:
-            if name and live and live[-1][0] == name:
-                live.pop()   # an earlier version's undo takes back the latest action, which was this person's own
+            if name and live and live[-1][0] == name and (not disputes or disputes[-1][1] <= live[-1][1]):
+                gone = live.pop()   # an earlier version's undo takes back the latest action, which was this person's own
+                disputes = [entry for entry in disputes if entry[1] != gone[1]]
                 continue
             state = event.get("state") or {}
             if (state.get("humanVerdict") or state.get("decision")) == DEFECT and not any(
-                    entry[2].opinion == DEFECT for entry in live):
+                    entry[3].opinion == DEFECT for entry in live):
                 # What that version left standing, whoever said it.
                 holder = state.get("reviewer")
-                live.append((_name(holder) or object(), event["rev"], _opinion(
-                    dict(event, actor=holder), (DEFECT, False))))
-        if name is None and _says(event)[0] is None:
+                live.append((_name(holder) or object(), place, event, _opinion(dict(event, actor=holder), (DEFECT, False))))
+        says = _says(event)
+        key = name or object()
+        if kind in (DISAGREE, LEGACY) and not says[1]:
+            disputes.append((key, place, event))
+        if name is None and says[0] is None:
             continue
-        live.append((name or object(), event["rev"], _opinion(event, _says(event))))
+        live.append((key, place, event, _opinion(event, says)))
     held = {}
-    for key, _, given in live:
+    for key, place, event, given in live:
+        before = held.get(key, (None, None))[1]
+        if before is not None and given.act in (DISAGREE, LEGACY):
+            if given.opinion is None:
+                continue   # disputing someone else's decision does not take back what the person said themselves
+            if given.opinion == before.opinion and before.stated:
+                given = replace(given, stated=True)   # they say it again: it holds from here on
+        held[key] = (place, given)
+    for key, confirmed in regions.items():
+        if not confirmed:
+            continue
+        place, event = max(confirmed.values(), key=lambda entry: entry[0])
         before = held.get(key)
-        if before is not None and given.act in (DISAGREE, LEGACY) and (
-                given.opinion is None or given.opinion == before.opinion and before.stated):
-            continue   # disputing someone else's decision does not take back what the person said themselves
-        held.pop(key, None)
-        held[key] = given
-    return tuple(held.values())
+        if before is not None and before[1].opinion == DEFECT:   # their reject of the photo itself, said again here
+            held[key] = (max(place, before[0]), replace(before[1], stated=True))
+        else:
+            held[key] = (place, _opinion(event, (DEFECT, True)))
+    spoke = [(key, place) for key, place, event, given in live if given.stated or event["kind"] in (DECIDE, AGREE, SETTLE)]
+    disputes = [(place, event) for key, place, event in disputes
+                if not any(who == key and at > place for who, at in spoke)]
+    return Reading(tuple(given for _, given in sorted(held.values(), key=lambda entry: entry[0])),
+                   tuple(Dispute(_name(event.get("actor")), event.get("verdict") or event.get("previous"), event["rev"],
+                                 event.get("at")) for _, event in disputes),
+                   _settlement(live, regions, disputes))
 
 
-def _photo(event):
-    return "event" in event
+def _settlement(live, regions, disputes):
+    last = next(((place, event) for _, place, event, _ in reversed(live) if event["kind"] == SETTLE), None)
+    if last is None:
+        return None
+    place, event = last
+    since = ([given.opinion for _, at, _, given in live if at > place]
+             + [DEFECT for confirmed in regions.values() for at, _ in confirmed.values() if at > place])
+    return Settlement(_name(event.get("actor")), event.get("verdict"), event.get("reason"), event["rev"], event.get("at"),
+                      any(said is not None and said != event.get("verdict") for said in since)
+                      or any(at > place for at, _ in disputes))
 
 
 def _opinion(event, says):

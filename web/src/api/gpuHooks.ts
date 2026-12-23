@@ -108,15 +108,6 @@ export const useAddAllowedFolder = () =>
   );
 export const useRemoveAllowedFolder = () =>
   useFolderMutation((site, id: string) => site.removeAllowedFolder(id));
-export const useReleaseServerFolder = () =>
-  useFolderMutation(
-    (site, v: FolderTarget & { password: string; statement: string; copies: string }) =>
-      site.releaseServerFolder(
-        v.id,
-        { password: v.password, statement: v.statement, copies: v.copies },
-        v.revision,
-      ),
-  );
 export const useRemoveServerFolder = () =>
   useFolderMutation((site, { id, revision }: FolderTarget) =>
     site.removeServerFolder(id, revision),

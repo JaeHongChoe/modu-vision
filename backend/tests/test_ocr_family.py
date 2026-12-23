@@ -1,7 +1,6 @@
 import json
 import pytest
 from backend.engine import ocr_runtime as engine
-from backend.tests.photo_shown import look
 from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import server, create, png
 
@@ -433,5 +432,4 @@ def test_installed_reader_inspects_new_serials(server, tmp_path, monkeypatch):
     print(f"Serial exact match: {exact}/{len(rows)}")
     assert exact >= 10
     first = run + f"/photos/{rows[0]['id']}/decision"
-    look(api, run, rows[0]["id"])
     assert api.post(first, json={"decision": "OK"}).json()["decision"] == "OK"

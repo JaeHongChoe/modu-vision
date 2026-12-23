@@ -14,7 +14,7 @@ import base64
 import binascii
 import hashlib
 import os
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
@@ -55,10 +55,9 @@ logger = logging.getLogger("vision_ai_studio.routes_annotation")
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
 
 ANNOTATIONS_DIR = Path("./annotations")
+ANNOTATIONS_DIR.mkdir(parents=True, exist_ok=True)
 MASKS_DIR = Path("./annotations/masks")
-# The team service sees its install folder read-only and keeps labels in the data folder. Saving creates what it needs.
-with suppress(OSError):
-    MASKS_DIR.mkdir(parents=True, exist_ok=True)
+MASKS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _validate_image_id(image_id: str) -> None:

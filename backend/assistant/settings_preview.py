@@ -1,11 +1,10 @@
 """Review the setting values an assistant request will actually apply."""
 
-import asyncio
 import json
 import math
 from contextlib import contextmanager
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 SETTINGS = {
@@ -15,9 +14,6 @@ SETTINGS = {
     "set_retention": "/retention",
 }
 UNAVAILABLE = "적용할 설정을 확인할 수 없습니다. 화면에서 항목과 값을 확인한 뒤 다시 요청하십시오."
-
-
-WAITING = "두 사람 확인을 기다리는 판정"
 
 
 def changed(name, before=None, after=None):
@@ -62,7 +58,7 @@ def request_settings(name, body):
         expected = values.pop("expected", None)
         if expected is not None:
             target["expectedSettings"] = _checked(schema, expected, complete=True)
-    if name == "review_settings" and None in (values.get("secondCheckBlind", True), values.get("partCheckAllowed", True)):
+    if name == "review_settings" and values.get("secondCheckBlind", True) is None:
         raise HTTPException(422, UNAVAILABLE)
     target["requestedSettings"] = _checked(schema, values)
     if name == "drift_thresholds":
@@ -84,29 +80,6 @@ async def current(run, base, name):
     if not isinstance(payload, dict):
         raise HTTPException(422, UNAVAILABLE)
     return _checked(schema, {key: payload[key] for key in schema.model_fields if key in payload}, complete=True)
-
-
-def waiting_checks(core, user, project_id, state=None):
-    """Decisions that wait for their second person now, whoever made them, counted by the review queue itself.
-    ``inspections`` keep waiting whatever the percentage becomes; ``labels`` are drawn again with the new one."""
-    from contextlib import closing
-
-    from backend.api.v2 import photo_pages, review_queue
-
-    app = {"type": "http", "app": core}
-    project = core.state.context_registry.local_project(project_id, Request({**app, "state": {"team_actor": user}}))
-    # The queue leaves out what the reader decided. The setting concerns everybody's decisions, so read it as nobody.
-    everyone = Request({**app, "state": {"team_actor": {"id": "", "username": "", "administrator": True}}})
-    with photo_pages.arranged_connection(project) as db:
-        if state is None:
-            state = photo_pages.metadata(db)[0]
-            state = dict(state, photos=photo_pages.records(db, "photos"))
-        counts = dict(inspections=0, labels=0)
-        with closing(review_queue.entries(project, state, everyone, catalog=db)) as queue:
-            for item in queue:
-                if item["kind"] == "second":
-                    counts["inspections" if item.get("source") == "inspection" else "labels"] += 1
-    return counts
 
 
 def _sample_scope(task, variant):
@@ -138,7 +111,6 @@ async def preview_settings(run, base, name, target, project):
         preview["otherSamplePercent"] = (await current(run, base, "review_settings"))["secondCheckPercent"]
     elif name == "review_settings":
         preview["otherSamplePercent"] = (await current(run, base, "field_settings"))["fieldAuditPercent"]
-        preview["waitingChecks"] = await asyncio.to_thread(run["check_waiting"], run["project"])
     return preview
 
 
@@ -153,32 +125,23 @@ def write_options(name, target):
     return {"json": body, "headers": headers}
 
 
-# These routes replace a stored value without comparing it with what the approver saw.
-STATE_WRITES = {"activate_model", "describe_model", "patch_photo", "review_action", "set_recipe"}
-
-
 @contextmanager
-def guard_update(name, project_id, revision, waiting=None, count=None):
-    """Carry the reviewed revision into the local ASGI transaction, so a change after the last check is kept.
-
-    ``waiting``: the decisions that the card of ``review_settings`` said were waiting; ``count`` counts them again.
-    Decisions are saved under the same project lock, so none can start to wait between this check and the write."""
-    if name not in SETTINGS and name not in STATE_WRITES:
+def guard_update(name, project_id, revision):
+    """Carry the reviewed revision into the local ASGI transaction to protect linked settings."""
+    if name not in SETTINGS:
         yield
         return
     from backend.api.v2 import approval_revision, store
     from backend.api.v2.errors import ApiV2Error
 
     if not revision:
-        raise HTTPException(412, changed(name) if name in SETTINGS else approval_revision.message([]))
+        raise HTTPException(412, changed(name))
 
     def check(project, state):
         current_revision = approval_revision.revision(state)
         if project.get("id") != project_id or current_revision != revision:
             names = approval_revision.changed(revision, current_revision)
             raise ApiV2Error(412, "revision_changed", approval_revision.message(names or ["프로젝트 번호"]))
-        if waiting is not None and count(project_id, state) != waiting:
-            raise ApiV2Error(412, "revision_changed", approval_revision.message([WAITING]))
 
     token = store.check_before_update.set(check)
     try:

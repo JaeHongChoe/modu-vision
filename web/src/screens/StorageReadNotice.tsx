@@ -28,7 +28,6 @@ export function useStorageReadNotice(projectId?: string) {
             'inferenceKeys',
             'models',
             'serverBackups',
-            'copyReports',
             'pretrainedFiles',
           ].includes(String(queryKey[0])) && !!storageWarning(state.error)
         );

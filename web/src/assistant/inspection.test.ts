@@ -345,8 +345,9 @@ describe('사진 처리와 판정 확정', () => {
     const done = foldEvents(one, [status(0)]);
     const last = announcements(changed.next, done).messages.join(' ');
     expect(last).toContain('5장 중 5장 처리');
-    expect(last).toContain('재검으로 남은 사진이 없습니다.');
-    expect(last).not.toContain('확인 대기');
+    expect(last).toContain('확인 대기인 사진이 없습니다.');
+    // 없다는 문장 말고는 확인 대기를 말하지 않는다
+    expect(last.replace('확인 대기인 사진이 없습니다.', '')).not.toContain('확인 대기');
     expect(announcements(announcements(changed.next, done).next, done).messages).toEqual([]);
   });
 
@@ -463,7 +464,7 @@ describe('사진 처리와 판정 확정', () => {
       const t = foldEvents(emptyTimeline(), [status(0, { state, queueLength: 3 })]);
       const msg = announcements({}, t).messages.join(' ');
       expect(msg).toContain('파일 3개');
-      expect(msg).not.toMatch(/재검으로 남은 사진이 없습니다|처리 완료/);
+      expect(msg).not.toMatch(/확인 대기인 사진이 없습니다|처리 완료/);
       expect((t.items[0] as StepItem).progress?.value).toBeNull();
     }
   });
@@ -509,7 +510,7 @@ describe('사진 처리와 판정 확정', () => {
       const text = describeStep(t.items[0] as StepItem, t);
       const shown = text.lines.join(' ');
       expect(shown, JSON.stringify(change)).not.toMatch(
-        /완료|재검으로 남은 사진이 없습니다|constructor|-[0-9]장|[0-9]\.[0-9]장/,
+        /완료|확인 대기인 사진이 없습니다|constructor|-[0-9]장|[0-9]\.[0-9]장/,
       );
       expect(text.warningLines?.length, JSON.stringify(change)).toBeGreaterThan(0);
       expect((t.items[0] as StepItem).progress?.value, JSON.stringify(change)).not.toBe(1);
@@ -607,7 +608,8 @@ it.each(['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'
 
 it.each([
   [{ verdict: 'NG', needsReview: false }, '자동 판정(불합격)'],
-  [{ verdict: 'OK', needsReview: false }, '자동 판정(합격)'],
+  // 되돌리기는 합격을 되살리지 않는다 (판정 규칙 C2). 합격이라고 답해도 돌아갔다고 말하지 않는다.
+  [{ verdict: 'OK', needsReview: false }, '검사 기록에서 현재 판정을 확인하십시오.'],
   [{ verdict: 'REVIEW', needsReview: false }, '확인 대기'],
   [{ verdict: 'OK', needsReview: true }, '재검토가 필요합니다'],
   [{ verdict: 'NG', needsReview: true }, '재검토가 필요합니다'],

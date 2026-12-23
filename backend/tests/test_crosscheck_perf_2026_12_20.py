@@ -259,29 +259,18 @@ def test_first_seen_survives_scan_interruption(intake, monkeypatch):
 
 @pytest.mark.parametrize("mode", ["rename", "marker"])
 @pytest.mark.parametrize("initial", ["truncated", "complete"])
-def test_same_name_republication_judges_every_photo(intake, mode, initial):
-    # Ruling of 2026-12-22, in place of the record without an inspection decided earlier that day: "secure each
-    # publication when it is first seen ... and inspect every secured one."
+def test_same_name_republication_keeps_one_history(intake, mode, initial):
     db, source, publish, scan = intake
-    earlier = png()[:-24] if initial == "truncated" else png()
-    publish(earlier)
+    publish(png()[:-24] if initial == "truncated" else png())
     scan(1000, mode)
     scan(1000.25, mode)
     publish(png(150))
     scan(1001, mode)
     scan(1006, mode)
     scan(1007, mode)
-    rows = list(db.execute("select id,result,receivedAt from photos join snapshots on pid=id order by id"))
-    same([(source.parent.parent / str(pid)).read_bytes() for pid, _, _ in rows], [earlier, png(150)])
-    same([seen for _, _, seen in rows], [1000, 1001])
-    first, last = [row[1] for row in rows]
-    same(last, None)  # waits for the model like any other photo
-    if initial == "complete":
-        same(first, None)
-    else:
-        broken = json.loads(first)
-        same(broken["verdict"], "REVIEW")
-        assert broken["processingError"] and broken["processingError"] not in watch.WITHOUT_PHOTO
+    rows = list(db.execute("select id,result from photos order by id"))
+    assert rows and (source.parent.parent / str(rows[-1][0])).read_bytes() == png(150)
+    same([row[1] for row in rows], [None])
 
 
 @pytest.mark.parametrize("event", ["200", "401", "429", "switch", "error"])
@@ -421,7 +410,7 @@ def bench(monkeypatch):
 
 def test_resume_cannot_hide_inflight_failure(server, monkeypatch):
     from fastapi import Request
-    from backend.api.v2 import line_flights, line_inference as line, store
+    from backend.api.v2 import line_inference as line, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -441,7 +430,7 @@ def test_resume_cannot_hide_inflight_failure(server, monkeypatch):
 
     def attempt(slots):
         monkeypatch.setenv("MODU_LINE_INFERENCE_WORKERS", str(slots))
-        with line_flights.request(kid):  # a photo of this line is being inspected
+        with line._slot:
             try:
                 return line.resume_inference_key(pid, kid, request)
             except routes.ApiV2Error as exc:

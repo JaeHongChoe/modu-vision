@@ -25,16 +25,16 @@ export const home = {
 
   review: {
     title: '재검 확인',
-    count: (n: number) => `재검 ${n.toLocaleString('ko-KR')}장`,
+    count: (n: number) => `확인 대기 ${n.toLocaleString('ko-KR')}장`,
     runAt: (when: string) => `${when} 검사`,
     runUnknown: '시각 기록이 없는 검사',
     latestRun: (shortId: string, count: number, trial: boolean) =>
-      `재검이 남은 최근 ${trial ? '비운영 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
+      `확인 대기가 있는 최근 ${trial ? '비운영 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
     openingRun: (shortId: string, count: number) =>
       `이 중 ${num(count)}장이 있는 검사부터 확인 (번호 ${shortId})`,
-    otherRuns: (n: number) => `다른 검사 ${num(n)}건에도 재검이 남아 있습니다.`,
+    otherRuns: (n: number) => `다른 검사 ${num(n)}건에도 확인 대기가 남아 있습니다.`,
     open: '확인 시작',
-    openAria: (name: string, n: number) => `'${name}' 재검 ${num(n)}장 확인 시작`,
+    openAria: (name: string, n: number) => `'${name}' 확인 대기 ${num(n)}장 확인 시작`,
     failed: '일부 프로젝트의 재검 현황을 불러오지 못했습니다.',
   },
 

@@ -60,7 +60,7 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
 
 /**
  * 한 장씩 확인 화면의 이어받은 판정과 재검토 필요 설명, 영역별 확인·해제.
- * 영역 기록은 사진 판정을 바꾸지 않고, 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
+ * 불량으로 확인한 영역은 그 사진에 대한 불합격 의견이라 합격이던 사진이 재검 대기가 된다. 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
  */
 export function CarryPanel({
   projectId,
@@ -203,6 +203,9 @@ export function CarryPanel({
                     <b>{C.regionLine(i + 1)}</b>
                   )}{' '}
                   · {stateWord(r.decision)}
+                  {r.defectStands && r.decision !== 'confirm' && (
+                    <> · {r.ownDefect ? C.stateOwnDefect : C.stateDefectStands}</>
+                  )}
                   {r.decision && (
                     <span className="small muted">
                       {' '}
@@ -214,7 +217,12 @@ export function CarryPanel({
                   <Button
                     size="sm"
                     aria-label={C.confirmAria(i + 1)}
-                    disabled={locked || !visible || review.isPending || r.decision === 'confirm'}
+                    disabled={
+                      locked ||
+                      !visible ||
+                      review.isPending ||
+                      (r.decision === 'confirm' && !(r.defectStands && !r.ownDefect))
+                    }
                     onClick={() => record(i, 'confirm', r.evidenceHash)}
                   >
                     {C.confirm}
@@ -222,7 +230,12 @@ export function CarryPanel({
                   <Button
                     size="sm"
                     aria-label={C.dismissAria(i + 1)}
-                    disabled={locked || !visible || review.isPending || r.decision === 'dismiss'}
+                    disabled={
+                      locked ||
+                      !visible ||
+                      review.isPending ||
+                      (r.decision === 'dismiss' && !r.ownDefect)
+                    }
                     onClick={() => record(i, 'dismiss', r.evidenceHash)}
                   >
                     {C.dismiss}

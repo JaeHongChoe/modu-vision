@@ -1,8 +1,8 @@
 import type { Explanation } from '../types';
 
 /** 가짜 어댑터의 "모델이 본 곳" 주소. 끝이 -nomap인 사진은 지도가 없고 그 이유를 준다. */
-export const fakeExplanationUrl = (key: string, target: string, map = true) =>
-  `fake-explanation:${encodeURIComponent(target)}:${key}${map ? '' : '-nomap'}`;
+export const fakeExplanationUrl = (key: string, map = true) =>
+  `fake-explanation:${key}${map ? '' : '-nomap'}`;
 
 function seedOf(key: string): number {
   let h = 2166136261;
@@ -12,7 +12,7 @@ function seedOf(key: string): number {
 
 /** 사진 비율에 맞춰 늘어나는 투명 그림: 한 곳을 진하게, 그 둘레를 옅게 칠한다 (서버의 투명 PNG처럼). */
 export function fakeExplanation(url: string): Explanation {
-  const [, target = '', key = ''] = url.split(':');
+  const key = url.replace(/^fake-explanation:/, '');
   if (key.endsWith('-nomap')) return { available: false, mapUrl: null, reasonCode: 'no_evidence' };
   const seed = seedOf(key);
   const cx = 20 + (seed % 60);
@@ -25,8 +25,6 @@ export function fakeExplanation(url: string): Explanation {
   return {
     available: true,
     mapUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-    method: 'class_activation',
-    target: decodeURIComponent(target),
     reasonCode: null,
   };
 }

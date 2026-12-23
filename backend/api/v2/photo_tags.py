@@ -688,7 +688,6 @@ def apply_photo_info(project_id: str, request: Request, body: PhotoInfoChange):
     who = actor_name(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
-        photo_pages.arrange(db, project)
         n = select(db, body.selection, project.get("task"))
         from . import photo_approval
         photo_approval.verify_selected(db, body)
@@ -942,7 +941,6 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
             raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
-        photo_pages.arrange(db, project)
         from . import photo_approval
         photo_approval.verify(photo_approval.snapshot, db)
         db.execute(f"""INSERT INTO snapshot_photos SELECT ?, {SNAPSHOT_COLUMNS}

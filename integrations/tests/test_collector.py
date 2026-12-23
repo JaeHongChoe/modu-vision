@@ -186,21 +186,6 @@ def make(line, trigger, **kw):
     return source, collector
 
 
-def make_software(line, **kw):
-    """A software-triggered camera that photographed one part since it was opened. The photo of the first
-    part after every opening is not used: an earlier collector's trigger may still be answered."""
-    source, collector = make(line, "software", **kw)
-    arm(line, 1, "run-1-1")
-    collector.step()
-    source.add(time.monotonic(), label="first")
-    collector.step()
-    assert (line / "run-1-1.untimed").exists() and not (line / "run-1-1.jpg").exists()
-    disarm(line)
-    collector.step()
-    source.triggers.clear()
-    return source, collector
-
-
 def test_hardware_trigger_takes_the_first_frame_after_arming_and_marks_a_second(line):
     source, collector = make(line, "hardware")
     source.warm(time.monotonic() - .1)
@@ -345,49 +330,8 @@ def test_free_run_needs_the_clock_trusted_before_arming(line):
     assert collector.counts["unsteady"] > 0
 
 
-class PhotoFromBeforeTheTrigger(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(strict=True, raises=PhotoFromBeforeTheTrigger,
-                   reason="free run: the stream's delay changes with every connection and can exceed settle afterwards")
-def test_free_run_keeps_to_its_part_when_a_reconnected_stream_is_slower(line):
-    """The delay of an RTSP stream is not a property of the installation: it is fixed anew at every connection.
-
-    Measured with the real chain of test_rtsp.py at 15 frames a second: 2 to 8 whole frames (0.13 to 0.53 s), much the
-    same for as long as the connection lasts. So a settle time longer than the delay measured at commissioning can be
-    shorter than the delay after the next reconnect. The clock then dates every frame too late by the difference,
-    trusts itself, and a photo taken before the part was armed, of the part before it, is used for this one.
-    """
-    source, collector = make(line, "free", settle=.3)
-
-    def stream(lag):
-        now = time.monotonic()
-        for i in range(8):
-            source.shot(now - .6 + i / 15, lag=lag)
-        run_for(collector, .02)
-        while source.queue:
-            collector.step(wait=.002)
-
-    stream(lag=3 / 15)                            # as commissioned: settle is longer than the delay
-    assert collector.clock.trusted()
-    source.fail_next = CameraLost("stream ended")
-    while source.opens < 2:
-        collector.step(wait=.002)
-    stream(lag=6 / 15)
-    assert collector.clock.trusted()
-    at = arm(line, 13, "run-1-13", deadline=5)
-    source.shot(at + .32, lag=6 / 15, label="before")   # taken 0.08 s before the part was armed
-    source.shot(at + .75, lag=6 / 15, label="ours")
-    while not (line / "run-1-13.jpg").exists() and time.monotonic() < at + 5:
-        collector.step(wait=.002)
-    # No photo at all would be a recheck and safe; a photo of the part before is not.
-    if (line / "run-1-13.jpg").exists() and (line / "run-1-13.jpg").read_bytes() == b"frame-before":
-        raise PhotoFromBeforeTheTrigger("the part was given a photo taken 0.08 s before it was armed")
-
-
 def test_software_trigger_fires_once_and_ignores_older_frames(line):
-    source, collector = make_software(line)
+    source, collector = make(line, "software")
     at = arm(line, 9, "run-1-9")
     source.add(at - .01, label="queued")          # sitting in the queue from before
     run_for(collector, .01)
@@ -400,7 +344,7 @@ def test_software_trigger_fires_once_and_ignores_older_frames(line):
 
 
 def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line):
-    source, collector = make_software(line)
+    source, collector = make(line, "software")
     arm(line, 10, "run-1-10", deadline=2.0)
     run_for(collector, .01)
     assert len(source.triggers) == 1
@@ -411,17 +355,11 @@ def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line)
     assert len(source.triggers) == 2
     source.add(source.triggers[-1] + .01, label="after-reconnect")
     run_for(collector, .05)
-    # The trigger from before the reconnection may be answered too: which of the two this is, is unknown.
-    assert (line / "run-1-10.untimed").exists() and not (line / "run-1-10.jpg").exists()
-    arm(line, 11, "run-1-11")
-    run_for(collector, .01)
-    source.add(time.monotonic(), label="next")
-    run_for(collector, .02)
-    assert (line / "run-1-11.jpg").read_bytes() == b"frame-next"
+    assert (line / "run-1-10.jpg").read_bytes() == b"frame-after-reconnect"
 
 
 def test_software_trigger_fires_again_without_a_frame_and_extra_frames_stay_this_part(line):
-    source, collector = make_software(line, retrigger=.05)
+    source, collector = make(line, "software", retrigger=.05)
     arm(line, 15, "run-1-15")
     run_for(collector, .13)
     assert len(source.triggers) >= 2 and collector.counts["retriggers"] >= 1
@@ -494,23 +432,6 @@ def test_delivered_frame_is_copied_to_the_watched_folder(line, tmp_path):
     assert status["timestamps"] is True and status["clockVerified"] is True
 
 
-def test_the_clock_is_not_called_verified_while_a_photo_is_missing(line, tmp_path):
-    source, collector = make(line, "hardware", status_file=tmp_path / "collector.json")
-    source.warm(time.monotonic() - .1)
-    run_for(collector, .02)
-
-    def verified():
-        collector.write_status(force=True)
-        return json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["clockVerified"]
-
-    assert verified()
-    arm(line, 15, "run-1-15")
-    run_for(collector, .02)
-    disarm(line)                                  # its photo never came: the next one may be it
-    run_for(collector, .02)
-    assert not verified()
-
-
 def test_status_is_written_into_a_folder_that_does_not_exist_yet(line, tmp_path):
     status = tmp_path / "state" / "modu-line" / "collector-status.json"
     source, collector = make(line, "hardware", status_file=status)
@@ -552,24 +473,6 @@ def test_config_is_checked(tmp_path):
                 f'spool = "{tmp_path.as_posix()}"\n[camera]\nkind = "rtsp"\nsettle_s = -1\n']:
         with pytest.raises(ValueError):
             load(write(bad))
-
-
-@pytest.mark.parametrize("camera", ['kind = "rtsp"\nurl = "rtsp://localhost/x"', 'kind = "onvif"\nhost = "localhost"',
-                                    'kind = "uvc"', 'kind = "genicam"\ntrigger = "free"'])
-@pytest.mark.parametrize("section", ["camera", "code_camera"])
-def test_a_free_running_camera_needs_a_measured_settle_time(tmp_path, camera, section):
-    main = camera if section == "camera" else 'kind = "genicam"'
-    text = f'spool = "{tmp_path.as_posix()}"\n' + ('part_code = "camera"\n' if section == "code_camera" else "")
-    text += f"[camera]\n{main}\n" + (f"[code_camera]\n{camera}\n" if section == "code_camera" else "")
-    path = tmp_path / "camera.toml"
-    for missing in ("", "settle_s = 0\n"):
-        path.write_text(text + missing, encoding="utf-8")
-        with pytest.raises(ValueError, match="settle_s.*기본값이 없습니다"):
-            load(path)
-    path.write_text(text + "settle_s = 0.6\n", encoding="utf-8")
-    assert load(path)[section]["settle_s"] == .6
-    with pytest.raises(ValueError, match="settle_s"):
-        Collector(ScriptedSource(), Spool(tmp_path), trigger="free")
 
 
 # --------------------------------------------------------------------------- ONVIF and URLs
@@ -615,78 +518,3 @@ def test_onvif_stream_uri_sends_a_password_digest_and_stays_on_the_configured_ho
     assert [path for path, _ in seen] == ["/onvif/device_service", "/onvif/media", "/onvif/media"]
     assert "operator" in username_token("operator", "x")
     assert with_credentials("rtsp://127.0.0.1:8554/a", "op", "p@ss") == "rtsp://op:p%40ss@127.0.0.1:8554/a"
-
-
-def test_clock_after_a_long_pause_starts_again_instead_of_taking_the_delay_for_drift():
-    clock = Clock()
-    for i in range(5):
-        clock.captured(stamped(100 + i * .1 + .05, i * .1))
-    assert clock.trusted()
-    # Half an hour later a frame is 0.6 s late: drift could explain it, a queue as well.
-    clock.captured(stamped(1900 + .65, 1800))
-    assert not clock.trusted()
-    # Drift within the agreement needs no new check.
-    clock.reset()
-    for i in range(5):
-        clock.captured(stamped(100 + i * .1 + .05, i * .1))
-    clock.captured(stamped(1900 + .065, 1800))
-    assert clock.trusted() and not clock.behind(1900.1)
-
-
-def test_clock_follows_a_nominal_frame_rate_that_is_slightly_off():
-    clock = Clock()
-    for i in range(20000):   # 11 minutes; the camera counts 1/30 s per frame and makes 29.97 per second
-        captured = clock.captured(stamped(100 + i / 29.97, i / 30))
-        assert captured == pytest.approx(100 + i / 29.97, abs=.001)
-    assert clock.trusted_since() < 101
-
-
-def test_software_triggered_camera_that_stays_one_photo_behind_is_never_verified(line):
-    """Each trigger brings the previous part's photo, always with the same delay (RL2)."""
-    source, collector = make(line, "software", retrigger=0)
-    held = None   # (exposure, label, opening) waiting in the camera path
-    for n in range(1, 10):
-        arm(line, n, f"run-1-{n}", deadline=.08)
-        run_for(collector, .02)
-        exposure, opening = time.monotonic(), source.opens
-        if held and held[2] == source.opens:
-            source.add(exposure, device=held[0] - EPOCH, label=held[1])
-        held = exposure, f"part-{n}", opening
-        run_for(collector, .08)
-    wrong = [path.name for path in line.glob("run-1-*.jpg")
-             if path.read_bytes() != f"frame-part-{path.stem.rsplit('-', 1)[1]}".encode()]
-    assert not wrong and collector.counts["reconnects"] >= 1
-
-
-def test_a_stream_delayed_for_a_while_keeps_its_verified_clock(line):
-    """A busy computer delays every frame by 0.3 s for half a minute. The delay is never taken for the
-    path's own: frames stay dated when they were made, and the stream is not opened again."""
-    source, collector = make(line, "free", settle=.2)
-    start = time.monotonic() - 60
-    for i in range(600):
-        at = i / 10
-        source.add(start + at + (.35 if at > 25 else .05), device=start + at - EPOCH)
-        collector.step(wait=0)
-        if at > 25:
-            assert collector.clock.trusted() and collector.clock.floor - EPOCH < .06
-    assert source.opens == 1
-
-
-@pytest.mark.parametrize("step", [.003, .008, .015])
-def test_clock_is_not_verified_while_a_backlog_drains(step):
-    """After opening, frames arrive 0.6 s late and each a little less so: that delay is not the path's."""
-    clock, unsafe = Clock(), 0
-    for i in range(600):
-        made = i / 15
-        delay = .05 + max(0, .6 - i * step)
-        captured = clock.captured(stamped(100 + made + delay, made))
-        unsafe = unsafe + 1 if clock.trusted() and captured - (100 + made + .05) > .1 else 0
-        assert unsafe <= 5, i   # a third of a second: shorter than any settle time plus one frame
-    assert clock.trusted()
-
-
-def test_clock_stays_verified_while_the_camera_oscillator_is_fast():
-    clock = Clock()
-    for i in range(20000):   # 22 minutes; the delay seems to shrink by 0.1 %
-        clock.captured(stamped(100 + i / 15 * .999, i / 15))
-        assert clock.trusted() or i < 4

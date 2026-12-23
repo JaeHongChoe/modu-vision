@@ -19,7 +19,6 @@ const M = overview.passCopy;
  * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못했거나 아직 옮기지 못한 것.
  * 합격 폴더에 없던 사본은 부품이 이미 넘어갔을 수 있으므로, 담당자나 관리자가 확인한 내용을
  * 적어야만 알림에서 빠진다. 아직 옮기지 못한 사본은 합격 폴더에 그대로 있으므로 기록할 수 없다.
- * 등록을 해제한 폴더의 사본은 사람만 꺼낼 수 있다. 꺼냈다고 따로 표시하고 기록해야 빠진다.
  */
 export function PassCopyNotice({
   project,
@@ -44,15 +43,11 @@ export function PassCopyNotice({
   const [target, setTarget] = useState<PassCopyIssue[] | null>(null);
   const [note, setNote] = useState('');
   const [blank, setBlank] = useState(false);
-  const [removed, setRemoved] = useState(false);
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  const removal = !!target?.some((item) => item.state === 'released');
   const acknowledge = useMutation({
     mutationFn: (items: PassCopyIssue[]) =>
       api.acknowledgePassCopies(project.id, {
         items: items.map((item) => ({ run: item.run, photoId: item.photoId })),
         note: note.trim(),
-        ...(items.some((item) => item.state === 'released') && { removed }),
       }),
     onSuccess: (_, items) => {
       toast(M.acknowledged(items.length));
@@ -64,29 +59,25 @@ export function PassCopyNotice({
   const open = (items: PassCopyIssue[]) => {
     acknowledge.reset();
     setBlank(false);
-    setRemoved(false);
-    setUnconfirmed(false);
     setTarget(items);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!target) return;
-    setBlank(!note.trim());
-    setUnconfirmed(removal && !removed);
-    if (!note.trim() || (removal && !removed)) return;
+    if (!note.trim()) {
+      setBlank(true);
+      return;
+    }
     acknowledge.mutate(target);
   };
   const changed =
     acknowledge.error instanceof ApiError && acknowledge.error.code === 'pass_copy_changed';
-  const released = issues.released ?? 0;
-  const shown = issues.missing + issues.waiting + released;
+  const shown = issues.missing + issues.waiting;
   return (
     <div className="warn" role="group" aria-label={M.title}>
       <b>{M.title}</b>
-      {released > 0 && <p>{M.released(released)}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
       {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
-      {(issues.folderChanged ?? 0) > 0 && <p>{M.folderChanged(issues.folderChanged ?? 0)}</p>}
       {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
       {(issues.acknowledged ?? 0) > 0 && (
         <p className="small">{M.acknowledged(issues.acknowledged ?? 0)}</p>
@@ -95,15 +86,7 @@ export function PassCopyNotice({
       <ul aria-label={M.listLabel}>
         {issues.items.map((item) => (
           <li key={`${item.run}-${item.photoId}`}>
-            <strong>
-              {item.state === 'missing'
-                ? M.stateMissing
-                : item.state === 'released'
-                  ? M.stateReleased
-                  : item.folderChanged
-                    ? M.stateFolderChanged
-                    : M.stateWaiting}
-            </strong>
+            <strong>{item.state === 'missing' ? M.stateMissing : M.stateWaiting}</strong>
             {' · '}
             {M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
             {' · '}
@@ -114,18 +97,13 @@ export function PassCopyNotice({
             >
               {M.link}
             </Link>
-            {canAcknowledge && item.state !== 'waiting' && !target && (
+            {canAcknowledge && item.state === 'missing' && !target && (
               <>
                 {' '}
                 <Button size="sm" onClick={() => open([item])}>
-                  {item.state === 'released' ? M.acknowledgeRemoval : M.acknowledge}
+                  {M.acknowledge}
                 </Button>
               </>
-            )}
-            {item.state === 'released' && item.file && (
-              <div className="small folder-path">
-                {M.file(item.path ?? folder(item), item.file)}
-              </div>
             )}
           </li>
         ))}
@@ -133,7 +111,7 @@ export function PassCopyNotice({
       {shown > issues.items.length && (
         <p className="small">{M.more(shown - issues.items.length)}</p>
       )}
-      {missing.length + released > 0 && !canAcknowledge && <p className="small">{M.askManager}</p>}
+      {missing.length > 0 && !canAcknowledge && <p className="small">{M.askManager}</p>}
       {canAcknowledge && missing.length > 1 && !target && (
         <Button size="sm" onClick={() => open(missing)}>
           {M.acknowledgeShown(missing.length)}
@@ -174,28 +152,6 @@ export function PassCopyNotice({
               {blank ? M.noteRequired : M.noteHint}
             </span>
           </div>
-          {removal && (
-            <div className="field">
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={removed}
-                  aria-invalid={unconfirmed}
-                  aria-describedby={unconfirmed ? `${noteId}-removal` : undefined}
-                  onChange={(event) => {
-                    setRemoved(event.target.checked);
-                    setUnconfirmed(false);
-                  }}
-                />
-                {M.removalLabel}
-              </label>
-              {unconfirmed && (
-                <span id={`${noteId}-removal`} className="form-error">
-                  {M.removalRequired}
-                </span>
-              )}
-            </div>
-          )}
           {acknowledge.isError && (
             <p role="alert" className="form-error">
               {changed ? M.changed : M.failed}

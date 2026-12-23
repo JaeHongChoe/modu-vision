@@ -27,11 +27,7 @@ export const webhookRefusal = {
 
 export const lineErrors: Record<string, Err> = {
   not_watching: '실시간 검사가 아닙니다.',
-  // 이미 등록한 다른 폴더와 겹치면 서버가 그 이름을 알려 준다
-  overlapping_folders: (server: string) =>
-    server.includes('이미 등록한')
-      ? server
-      : '입력 폴더와 결과를 복사할 폴더가 겹칩니다. 서로 다른 폴더를 고르십시오.',
+  overlapping_folders: '입력 폴더와 결과를 복사할 폴더가 겹칩니다. 서로 다른 폴더를 고르십시오.',
   // 서버는 저장할 때 수신 주소의 실제 접속 대역을 확인한다 (security-review.md "웹훅의 내부망 접근")
   invalid_url: (server: string) =>
     server.includes('허용 목록')
@@ -305,27 +301,31 @@ export const carry = {
     `재검토가 필요한 사진 ${num(n)}장을 다시 판정하기 전에는 결과를 복사할 수 없습니다.`,
   regionsTitle: '찾은 영역별 확인',
   regionsLead:
-    '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
+    '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 불량으로 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
   regionLine: (n: number) => `영역 ${n}`,
   regionLocate: (n: number) => `영역 ${n} 위치 보기`,
   regionFocus: '영역을 가리키거나 선택하면 사진에 파란 실선으로 표시합니다.',
   regionHidden: '영역을 확인하거나 해제하려면 ‘찾은 영역 표시’를 켜십시오.',
   regionUnmapped:
-    '이 사진에서 영역 번호와 위치를 대조할 수 없어 영역을 확인하거나 해제할 수 없습니다.',
-  stateConfirm: '확인함',
+    '이 사진에서 영역 번호와 위치를 대조할 수 없어 영역을 불량으로 확인하거나 해제할 수 없습니다.',
+  stateConfirm: '불량으로 확인함',
   stateDismiss: '해제함',
+  /** 마지막 답은 해제지만 앞서 불량으로 확인한 다른 사람이 아직 해제하지 않은 영역 */
+  stateDefectStands: '다른 사람의 불량 확인이 남아 있음',
+  /** 마지막 답은 다른 사람의 해제이고 이 사용자의 불량 확인이 남아 있는 영역 */
+  stateOwnDefect: '내가 남긴 불량 확인이 유지됨',
   stateNone: '아직 정하지 않음',
   fromRun: (source: string) => `검사 ${source}에서 이어받음`,
   direct: '이 검사에서 직접 정함',
-  confirm: '확인',
+  confirm: '불량 확인',
   dismiss: '해제',
-  confirmAria: (n: number) => `영역 ${n} 확인`,
+  confirmAria: (n: number) => `영역 ${n} 불량 확인`,
   dismissAria: (n: number) => `영역 ${n} 해제`,
   regionNote:
-    '영역을 확인하거나 해제해도 사진 판정은 바뀌지 않습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
+    '영역을 불량으로 확인하면 그 사진에 대한 불합격 의견으로 기록되어, 합격이던 사진은 확인 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
   regionFailed: '영역을 기록하지 못했습니다.',
   regionRecorded: (n: number, decision: 'confirm' | 'dismiss') =>
-    `영역 ${n} ${decision === 'confirm' ? '확인을' : '해제를'} 기록했습니다.`,
+    `영역 ${n} ${decision === 'confirm' ? '불량 확인을' : '해제를'} 기록했습니다.`,
   regionMessage: (photo: string, message: string) => `${photo} · ${message}`,
   regionCheckAgain: (n: number) =>
     `영역 ${n}의 위치를 확인한 뒤 같은 단추를 다시 누르십시오. 아직 기록하지 않았습니다.`,
@@ -335,7 +335,7 @@ export const line = {
   // 시작 화면
   entry: {
     title: '실시간 검사',
-    lead: '카메라나 장비가 폴더에 사진을 계속 저장하는 현장에서 쓰십시오. 서버가 폴더를 감시하며 새 사진이 들어오면 바로 판정합니다.',
+    lead: '카메라나 장비가 폴더에 사진을 계속 저장하는 현장에서 쓰십시오. 서버가 입력 폴더를 감시합니다. 설정한 파일 저장 완료 조건을 충족한 새 사진부터 판정합니다.',
     open: '실시간 검사 시작하기',
   },
   watch: {
@@ -424,26 +424,6 @@ export const line = {
     skippedNames: (n: number) => `최근 건너뛴 파일 ${num(n)}개`,
     skippedVerdict: '건너뜀',
     skipRecords: '이 프로젝트에서 건너뛴 기록 보기',
-    replacedLabel: '검사하지 못함 (사진 없음)',
-    replaced: (n: number) => `검사하기 전에 바뀌거나 없어진 사진 ${num(n)}장`,
-    replacedNote:
-      '사본을 만들지 못한 사진이 같은 이름의 새 사진으로 바뀌거나 폴더에서 없어져 해당 부품을 검사하지 못했습니다. 합격이나 불합격으로 세지 않고 재검 수에 포함했습니다. 해당 부품을 다시 촬영해 검사하고, 부품마다 다른 이름으로 저장하도록 카메라를 설정하십시오.',
-    replacedNames: (n: number) => `최근 검사하지 못한 사진 ${num(n)}장`,
-    replacedLine: (
-      name: string,
-      received: string | null,
-      replaced: string | null,
-      removed = false,
-      cause: string | null = null,
-    ) =>
-      `${name} · 처음 확인 ${received ?? '시각 미확인'} · ${removed ? '없어짐' : '바뀜'} ${replaced ?? '시각 미확인'}${cause ? ` · ${cause}` : ''}`,
-    /** 서버가 사진의 사본을 만들지 못한 이유 (서버 코드) */
-    replacedCause: {
-      too_large: '사진이 너무 커서 사본을 만들지 못함',
-      no_space: '저장 공간이 부족해 사본을 만들지 못함',
-      read_failed: '사진을 읽지 못해 사본을 만들지 못함',
-      rewritten: '사본을 만드는 동안 사진이 바뀜',
-    } as Record<string, string>,
     queue: '검사 대기 중인 파일',
     queueNote: '검사 대기 수에는 안정화·재시도·판정을 기다리는 파일만 포함됩니다.',
     marker: '완료 표시 대기 (미접수)',
@@ -668,6 +648,8 @@ export const line = {
     /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
     settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
+    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 합격 의견 */
+    goodOpinion: '합격 의견 (판정에 반영하지 않음)',
     model: '모델',
     noActor: '작업자 기록 없음',
     partCheck: (who: string, when: string) => `사진 없이 부품을 직접 확인함 · ${who} · ${when}`,

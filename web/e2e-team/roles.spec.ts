@@ -197,7 +197,7 @@ for (const role of [
         for (const trial of [false, true]) {
           if (trial) items = [sample];
           await person.goto(path);
-          await expect(todo).toContainText(trial ? '재검 2장' : '재검 6장');
+          await expect(todo).toContainText(trial ? '확인 대기 2장' : '확인 대기 6장');
           await expect(todo).toContainText('현재 역할로는 판정을 확정할 수 없습니다.');
           await expect(todo.getByRole('button', { name: /확인 시작/ })).toHaveCount(0);
           const link = todo.getByRole('link', {

@@ -1,6 +1,5 @@
 """Inspect old catalogue records without modifying the source installation."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,20 +7,6 @@ import re
 import sqlite3
 import sys
 import unicodedata
-
-
-# Operating-system trees: an allowed folder may be neither inside one nor contain one (that refuses "/" and "/var").
-SYSTEM_TREES = tuple(Path(item) for item in (
-    "/proc", "/sys", "/dev", "/etc", "/boot", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/usr",
-    "/run", "/var/run", "/var/lib", "/var/log", "/var/cache", "/var/spool", "/var/mail", "/root", "/snap",
-    "/lost+found"))
-# Shared top-level folders hold unrelated data: allow a folder inside them, not the folder itself.
-TOO_BROAD = frozenset(Path(item) for item in ("/home", "/tmp", "/var", "/var/tmp", "/mnt", "/media", "/opt", "/srv"))
-
-
-def one_line(path):
-    """A folder path without control characters or line breaks. Shared with the server's own check."""
-    return not any(ord(ch) < 32 or 127 <= ord(ch) < 160 or ch in "\u2028\u2029" for ch in path)
 
 
 def readable_review(text):
@@ -102,10 +87,12 @@ def unsupported_copies(rows):
     ``rows`` are the decided photos of every inspection in one project:
     ``run, pid, decision, pixels, source_run, source_pid, held, trial, sorting, disputed``. A row with
     ``source_run`` repeats a person's decision from that inspection; any other row is the person's own
-    decision. A repeat stands only while its original still says the same and no other person's decision
-    on the same pixels differs (a reject by anyone counts, and so does a decision a second person disagreed
-    with: ``disputed``, with the disputed decision as ``decision``). A row without a decision only says
-    that its inspection exists. The server applies the same rule to its ledger (carried.py).
+    decision. No pass is carried (this release): a repeat of a pass is returned in any case
+    (``carried_pass_ended``, the server: carried.end_carried_passes). A repeat of a reject stands only while its
+    original still says the same and no other person's decision on the same pixels differs (a reject by anyone
+    counts, and so does a decision a second person disagreed with: ``disputed``, with the disputed decision as
+    ``decision``). A row without a decision only says that its inspection exists. The server applies the same
+    rule to its ledger (carried.py).
     """
     own, by_pixels, runs = {}, {}, set()
     rows = list(rows)
@@ -119,6 +106,9 @@ def unsupported_copies(rows):
     stale = []
     for row in rows:
         if row.get("held") or row.get("disputed") or not row.get("source_run") or row.get("decision") is None:
+            continue
+        if not (row["decision"] == "NG" and not row.get("sorting")):
+            stale.append((row["run"], row["pid"], "carried_pass_ended"))
             continue
         source = row["source_run"]
         same = by_pixels.get(row.get("pixels"), [])
@@ -209,43 +199,27 @@ LINE_REPEAT = ("json_extract(body,'$.source')='api' and json_extract(body,'$.ver
                "and json_extract(body,'$.humanVerdict') is null")
 
 
-def line_original(project_dir, carried, deleted):
-    """The photo a stored line pass repeated: ``(pid, pixels)``, or None when its record does not identify
-    exactly one photo of an inspection that is still there (the server: carried._original)."""
-    run, decision = carried.get("sourceRun"), carried.get("decision")
-    reviewer, at = carried.get("reviewer"), carried.get("reviewedAt")
-    if not isinstance(run, str) or not re.fullmatch("[a-f0-9]{32}", run) or run in deleted or not reviewer or not at:
-        return None
-    path = project_dir / "v2" / "inspections" / run / "run.sqlite"
-    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
-        return None
-    try:
-        with sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True) as db:
-            tables = {name for name, in db.execute("select name from sqlite_master where type='table'")}
-            if "id" not in {row[1] for row in db.execute("pragma table_info(photos)")}:
-                return None
-            found = {row[0] for row in db.execute(
-                "select id from photos where decision=? and reviewer=? and reviewedAt=?", (decision, reviewer, at))}
-            if "decisions" in tables:
-                found |= {row[0] for row in db.execute(
-                    "select pid from decisions where event='decision' and decision=? and actor=? and at=?",
-                    (decision, reviewer, at))}
-            if len(found) != 1:
-                return None
-            pid, = found
-            row = db.execute("select details from evidence where pid=?", (pid,)).fetchone() if "evidence" in tables else None
-            return pid, (json.loads(row[0]).get("pixels") if row else None)
-    except (sqlite3.Error, ValueError, TypeError, AttributeError, OSError):
-        return None
+LINE_UNLINKED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')='합격' "
+                 "and json_extract(body,'$.humanVerdict') is not null "
+                 "and json_extract(body,'$.carriedDecision') is null "
+                 "and json_extract(body,'$.initialCarriedDecision') is null "
+                 "and json_extract(body,'$.sourceDecisionChanged') is null "
+                 "and json_extract(body,'$.initialReasons[0]')='operator_decision'")
+
+
+def _unlinked(item):
+    """The server: carried.unlinked_line."""
+    return (isinstance(item, dict) and item.get("humanVerdict") is not None
+            and not any(isinstance(entry, dict) and entry.get("act") for entry in item.get("overrideHistory") or []))
 
 
 def line_passes(project_dir):
-    """What the upgrade does with stored line passes that repeated a person's decision and that the old
-    version did not follow: ``(tracked, withdrawn, unverified)``.
+    """How many stored line passes the upgrade takes back, as ``(kept, withdrawn, unverified)``.
 
-    ``tracked`` still stand and are followed from then on. ``withdrawn`` repeated a decision that has changed
-    or is contradicted. ``unverified`` cannot be matched to their original with certainty. The last two stop
-    counting as passes and wait for a person. The server applies the same rule (carried.adopt_lines)."""
+    No pass is carried (this release): every line record that is a pass only because it repeated a person's
+    decision becomes a re-check, followed or not, and so does an earlier version's such pass that one person then
+    confirmed (the server: carried.end_carried_passes). ``kept`` and ``unverified`` are therefore 0; the three
+    numbers stay for the report's line."""
     ledger = project_dir / "v2" / "line-decisions.sqlite"
     if ledger.is_symlink() or not ledger.is_file():
         return 0, 0, 0
@@ -254,32 +228,21 @@ def line_passes(project_dir):
             tables = {name for name, in db.execute("select name from sqlite_master where type='table'")}
             if "decisions" not in tables:
                 return 0, 0, 0
-            followed = ({name for name, in db.execute("select id from line_copies")} if "line_copies" in tables else set())
-            records = [json.loads(body) for identifier, body in db.execute(f"select id,body from decisions where {LINE_REPEAT}")
-                       if identifier not in followed]
+            found = set()
+            if "line_copies" in tables:
+                found |= {identifier for identifier, decision in db.execute(
+                    "select id,decision from line_copies where state in ('carried','decided')") if decision != "NG"}
+            found |= {identifier for identifier, in db.execute(f"select id from decisions where {LINE_REPEAT}")}
+            found |= {identifier for identifier, body in db.execute(f"select id,body from decisions where {LINE_UNLINKED}")
+                      if _unlinked(json.loads(body))}
+            withdrawn = 0
+            for identifier in found:
+                row = db.execute("select body from decisions where id=?", (identifier,)).fetchone()
+                item = json.loads(row[0]) if row else {}
+                withdrawn += bool(item.get("verdict") == "합격" and not item.get("sourceDecisionChanged"))
     except (sqlite3.Error, ValueError, TypeError):
         return 0, 0, 0  # An unreadable ledger is reported by the upgrade itself, never guessed at here.
-    if not records:
-        return 0, 0, 0
-    rows = list(inspection_rows(project_dir))
-    deleted = set()
-    catalogue = project_dir / "v2" / "catalog.sqlite"
-    if catalogue.is_file() and not catalogue.is_symlink():
-        with sqlite3.connect(f"{catalogue.resolve().as_uri()}?mode=ro", uri=True) as db:
-            row = db.execute("select body from meta where id=1").fetchone()
-            archives = (json.loads(row[0]) if row else {}).get("archivedInspections") or {}
-            deleted = {run for run, entry in archives.items() if isinstance(entry, dict) and entry.get("deletedAt")}
-    unverified, repeats = 0, []
-    for number, record in enumerate(records):
-        carried = record["carriedDecision"]
-        found = line_original(project_dir, carried, deleted)
-        if found is None:
-            unverified += 1
-            continue
-        repeats.append(dict(run="line", pid=number, decision=carried["decision"], pixels=found[1],
-                            source_run=carried["sourceRun"], source_pid=found[0]))
-    withdrawn = sum(run == "line" for run, _, _ in unsupported_copies(rows + repeats))
-    return len(repeats) - withdrawn, withdrawn, unverified
+    return 0, withdrawn, 0
 
 
 def line_passes_to_review(data):
@@ -303,8 +266,9 @@ def single_person_line_passes(project_dir):
     try:
         with sqlite3.connect(f"{catalogue.resolve().as_uri()}?mode=ro", uri=True) as db:
             row = db.execute("select body from meta where id=1").fetchone()
-            percent = (json.loads(row[0]) if row else {}).get("secondCheckPercent", 0)
-        if not percent:
+            value = (json.loads(row[0]) if row else {}).get("secondCheckPercent", 0)
+        # The check is off (0) or on for every pass; a stored value between is read as on (review_claims.percent).
+        if type(value) is int and value == 0:
             return 0
         with sqlite3.connect(f"{ledger.resolve().as_uri()}?mode=ro", uri=True) as db:
             tables = {name for name, in db.execute("select name from sqlite_master where type='table'")}
@@ -319,77 +283,14 @@ def single_person_line_passes(project_dir):
                 last = history[-1] if history and isinstance(history[-1], dict) else None
                 if last is None or last.get("decision") != "OK":
                     continue
-                key = f"line/{identifier}/{last.get('revision') or len(history)}"
-                count += percent == 100 or int(hashlib.sha256(key.encode()).hexdigest(), 16) % 100 < percent
+                count += 1
             return count
     except (sqlite3.Error, ValueError, TypeError):
         return 0  # An unreadable ledger is reported by the upgrade itself, never guessed at here.
 
 
-def service_setting(data, name):
-    """The upgrade runs in a terminal. The service that starts afterwards reads its own environment file."""
-    file = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "modu-team/env"
-    try:
-        lines = file.read_text(encoding="utf-8").splitlines()
-    except (OSError, ValueError):
-        lines = []
-    values = dict(line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
-    values = {key.strip(): value.strip("\"'") for key, value in values.items()}
-    if values.get("MV_DATA") and Path(values["MV_DATA"]).resolve() == data.resolve():
-        return values.get(name, "")
-    return os.environ.get(name, "")
-
-
-def refused_roots(data):
-    """Fixed inspection folders the new version refuses to start with (inspection_folders.validate_startup)."""
-    own = [path.resolve() for path in (data, Path.cwd(), *(Path.home() / name for name in (".ssh", ".config", ".gnupg")))]
-
-    def overlaps(first, second):
-        return first.is_relative_to(second) or second.is_relative_to(first)
-
-    for value in filter(None, service_setting(data, "MODU_INSPECTION_ROOTS").split(os.pathsep)):
-        path = Path(value)
-        plain = value == value.strip() and path.is_absolute() and path.anchor == "/" and ".." not in path.parts
-        if not plain or not one_line(value) or any(place in TOO_BROAD or any(overlaps(place, tree) for tree in (*SYSTEM_TREES, *own))
-                            for place in (path, path.resolve())):
-            yield value
-
-
-def closed_registrations(data):
-    """Registered folders outside every allowed folder. The new version keeps them and opens none of them."""
-    file = data / "inspection-folders.sqlite"
-    if file.is_symlink() or not file.is_file():
-        return
-    fixed = [Path(value) for value in service_setting(data, "MODU_INSPECTION_ROOTS").split(os.pathsep) if value]
-    try:
-        with sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True) as db:
-            tables = {name for name, in db.execute("select name from sqlite_master where type='table'")}
-            rows = db.execute("select name,input,output from folders order by name").fetchall() if "folders" in tables else []
-            added = []
-            if "roots" in tables:
-                waiting = "pending" in {column[1] for column in db.execute("pragma table_info(roots)")}
-                added = [Path(path) for path, in db.execute(
-                    "select path from roots" + (" where pending=0" if waiting else ""))]
-    except sqlite3.Error:
-        return  # An unreadable registry is reported by the server itself, never guessed at here.
-    allowed = fixed + [path for path in added if not any(other.is_relative_to(path) for other in fixed)]
-    for name, *paths in rows:
-        if any(path and not any(Path(path).is_relative_to(root) for root in allowed) for path in paths):
-            yield name
-
-
 if __name__ == "__main__":
     data = Path(sys.argv[1])
-    for name in closed_registrations(data):
-        print(f"업그레이드 후 열 수 없는 서버 폴더 | {name} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
-              "관리 → 서버 폴더에서 입력과 복사 경로를 각각 추가하십시오. 그 전에는 이 폴더로 검사할 수 없습니다.", file=sys.stderr)
-    if refused := list(refused_roots(data)):
-        for value in refused:
-            print(f"업그레이드 후 서비스를 시작할 수 없는 설정 | MODU_INSPECTION_ROOTS | {value if one_line(value) else ascii(value)} | "
-                  "운영체제 폴더, 여러 용도의 최상위 폴더, 제품의 데이터 폴더나 설치 폴더와 겹치는 경로와 제어 문자가 있는 "
-                  "경로는 쓸 수 없습니다. 그 안의 검사용 폴더로 바꾸십시오.",
-                  file=sys.stderr)
-        sys.exit(3)
     cache = Path(os.environ.get("PRETRAINED_WEIGHTS_CACHE_DIR") or data / "state/getitune-weights")
     normal_checks = []
     rows = list(affected(data, cache, normal_checks=normal_checks))
@@ -399,12 +300,13 @@ if __name__ == "__main__":
               file=sys.stderr)
     for directory, count in inherited_to_review(data):
         print(f"업그레이드 시 이어받은 판정 재검 예정 | {directory.name} | {count}장 | "
-              "원래 검사에서 판정이 바뀌었거나 같은 사진의 판정이 서로 달라 재검으로 되돌립니다.", file=sys.stderr)
+              "이 버전부터 합격은 이어받지 않습니다. 이어받은 합격과, 원래 검사에서 판정이 바뀌었거나 같은 사진의 판정이 "
+              "서로 다른 이어받은 판정을 재검으로 되돌립니다.", file=sys.stderr)
     for directory, (tracked, withdrawn, unverified) in line_passes_to_review(data):
         print(f"업그레이드 시 라인 합격 확인 예정 | {directory.name} | 사람의 판정을 이어받아 라인에 합격으로 답한 기록 "
-              f"{tracked + withdrawn + unverified}건 | 그대로 유지 {tracked}건 | 원래 판정이 바뀌어 재검 {withdrawn}건 | "
+              f"{tracked + withdrawn + unverified}건 | 그대로 유지 {tracked}건 | 이어받은 합격 종료로 재검 {withdrawn}건 | "
               f"원래 판정을 확인할 수 없어 재검 {unverified}건 | 재검으로 바뀐 기록은 합격으로 세지 않으며 "
-              "운영 현황에 알립니다.", file=sys.stderr)
+              "운영 현황에 알립니다. 이미 보낸 답은 바꾸지 않습니다.", file=sys.stderr)
     for directory in sorted((data / "projects").glob("*")):
         if directory.is_symlink() or (directory / "v2").is_symlink() or not (directory / "v2").is_dir():
             continue

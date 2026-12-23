@@ -52,9 +52,7 @@ export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
       http.post<ReportJob>(
         target.kind === 'model'
           ? `${base(p)}/models/${enc(target.modelId)}/reports`
-          : target.kind === 'evaluation'
-            ? `${base(p)}/evaluation-sheets/${enc(target.sheetId)}/reports`
-            : `${base(p)}/inspections/${enc(target.runId)}/reports`,
+          : `${base(p)}/inspections/${enc(target.runId)}/reports`,
       ),
     getReport: (p, j) => http.get<ReportJob>(`${base(p)}/report-jobs/${enc(j)}`),
     async downloadReport(p, j, format) {

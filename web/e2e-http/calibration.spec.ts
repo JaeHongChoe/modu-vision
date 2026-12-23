@@ -491,6 +491,7 @@ test('정확히 100%는 별도 합격 칸을 열고 확대 중에도 기준을 �
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${project}/result`);
   const preview = page.getByTestId('threshold-preview');
+  await page.getByTestId('threshold-fold').locator('summary').click();
   const slider = preview.getByRole('slider', { name: '판정 기준' });
   await expect(preview.getByTestId('tp-value')).toHaveText('100%');
   expect

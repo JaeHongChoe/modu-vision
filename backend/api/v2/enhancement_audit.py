@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.engine.enhancement_runtime import Processor, LEARNED
-from . import missed_evidence, model_manifests, model_timing, routes, store, training_options
+from . import model_timing, routes, store, training_options
 from .enhancement import BASE, router, resolve, INSPECTION_TASKS
 from .enhancement_options import EnhancementRecipe, ResolvedEnhancementRecipe, Strict
 from .errors import ApiV2Error
@@ -76,9 +76,7 @@ def cohort(project, model_id, state):
 
     entry = state["jobs"][model_id]
     task = project["task"]
-    # A recorded miss stays a defect here too, whatever its label or the role of its label says today.
-    counted = missed_evidence.overlay(project, state)
-    digest = training_options.split_digest(missed_evidence.trainable(project, counted))
+    digest = training_options.split_digest(state)
     if entry.get("splitDigest") != digest:
         raise ApiV2Error(409, "enhancement_split_changed", "모델의 동결 분할과 현재 사진·이름표가 다릅니다.")
     base, alternative = runtime_pair(project, model_id)
@@ -91,14 +89,14 @@ def cohort(project, model_id, state):
             raise ApiV2Error(422, "normal_label_required",
                              "놓친 불량과 과검출을 비교하려면 양품과 불량을 판정하는 모델이 필요합니다.")
     photos = {k: [] for k in ("val", "test")}
-    for photo_id, photo in counted["photos"].items():
+    for photo_id, photo in state["photos"].items():
         split = photo.get("split")
         if split not in photos:
             continue
         if task == "classification":
-            if photo["label"] not in meta["classes"] and not photo.get(missed_evidence.FLAG):
+            if photo["label"] not in meta["classes"]:
                 continue
-            defective = photo["label"] not in normals or bool(photo.get(missed_evidence.FLAG))
+            defective = photo["label"] not in normals
         else:
             if not photo.get("reviewed"):
                 continue
@@ -200,10 +198,7 @@ def audit_enhancement(project_id: str, model_id: str, request: Request, body: En
 
             def run(photo, enabled):
                 # Verify the bytes used in both runs match the labelled original.
-                # A recorded miss can have another folder than its photo: read its kept original.
-                path = (model_manifests.object_path(project, photo["sha256"]) if photo.get(missed_evidence.FLAG)
-                        and photo.get("sha256") else store.photo_path(project, photo))
-                data = path.read_bytes()
+                data = store.photo_path(project, photo).read_bytes()
                 if hashlib.sha256(data).hexdigest() != photo["sha256"]:
                     raise ValueError("동결 분할의 사진 파일이 바뀌었습니다.")
                 return routes._predict(request, project, model_id, data, photo["file"],

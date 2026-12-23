@@ -89,7 +89,6 @@ export interface ServerEvent {
     expectedSettings?: Record<string, unknown>;
     defaultedThresholds?: string[];
     otherSamplePercent?: number;
-    waitingChecks?: unknown;
     sampleScope?: 'anomaly' | 'sorting' | 'inspection' | 'stored';
     name?: string;
     variant?: string | null;

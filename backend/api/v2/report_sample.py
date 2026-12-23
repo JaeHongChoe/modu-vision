@@ -68,7 +68,7 @@ def inspection_tables():
     cover = rc.Cover(
         title="현장 검사 보고서", document="RPT-5F6A7B8C9D", generated=GENERATED,
         kpis=[rc.Kpi("놓친 불량 정정", "1장", "자동 합격을 사람이 불합격으로 고친 사진", "fail"),
-              rc.Kpi("재검률", rc.percent(35, 190), "자동 판정 재검 35장 / 처리 190장 · 확인 대기 4장", "review"),
+              rc.Kpi("재검률", rc.percent(35, 190), "처음 재검 35장 / 판정한 사진 190장 · 확인 대기 4장", "review"),
               rc.Kpi("과검출 정정", "2장", "자동 불합격을 사람이 합격으로 고친 사진", "muted"),
               rc.Kpi("확인 없이 자동 합격", "140장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted")],
         facts=[["대상", f"{PROJECT} · 양품/불량 분류 · 폴더 검사 · 2026-12-11 08:00 · 사진 190장"],

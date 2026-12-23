@@ -5,6 +5,7 @@
 import type { Dataset, TrainingPlan } from '../api/types';
 import type {
   AdvancedOptions,
+  CandidateEstimate,
   CandidateValidation,
   CatalogueModel,
   DefaultValue,
@@ -614,6 +615,25 @@ export function totalSeconds(estimates: readonly (number | null | undefined)[]):
   if (estimates.length === 0 || estimates.some((e) => e == null || !Number.isFinite(e) || e <= 0))
     return null;
   return estimates.reduce<number>((sum, e) => sum + (e ?? 0), 0);
+}
+
+/**
+ * 지난 자동 학습의 모든 후보에 걸린 시간의 합(초). 지금 시작할 학습의 근거가 될 때만 값이 있다.
+ * 서버가 준 같은 조건의 기록(sameCondition)에 그 학습의 첫 후보가 있어야 하고, 후보가 모두 끝까지 학습했어야 한다.
+ * 첫 후보의 시간만으로는 말하지 않는다. 기본 후보는 빨리 끝나고 다음 후보는 몇 배 더 걸릴 수 있다.
+ */
+export function repeatedSearchSeconds(
+  search: Pick<SearchJob, 'automatic' | 'state' | 'maxRuns' | 'candidates'> | undefined,
+  sameCondition: CandidateEstimate | undefined,
+  maxRuns: number,
+): number | null {
+  const first = search?.candidates[0]?.jobId;
+  if (!search?.automatic || search.state !== 'done' || search.maxRuns !== maxRuns || !first)
+    return null;
+  if (!sameCondition?.basis?.samples.some((sample) => sample.jobId === first)) return null;
+  return totalSeconds(
+    search.candidates.map((c) => (c.state === 'done' ? c.progress?.elapsedSeconds : null)),
+  );
 }
 
 /** 작은 결함용 타일 학습의 입력 (검출·분할). 켜지 않으면 null이고 사진 전체로 학습한다(기본). */

@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
-import { answerNormal } from '../e2e-http/site-helpers';
 
 test('팀 계정으로 사진 가져오기부터 새 사진 판정과 로그아웃까지', async ({ page }) => {
   const work = mkdtempSync(join(tmpdir(), 'team-test-'));
@@ -24,7 +23,6 @@ test('팀 계정으로 사진 가져오기부터 새 사진 판정과 로그아�
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 8));
     await expect(page.getByText(/사진 16장을 가져왔습니다/)).toBeVisible({ timeout: 60000 });
-    await answerNormal(page, '정상');
     await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
     const imageUrl = await page.locator('.thumb img').first().getAttribute('src');
     expect((await page.request.get(imageUrl!)).ok()).toBeTruthy();

@@ -39,15 +39,17 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { SecondCheckNotice } from './SecondCheckNotice';
-import { HeldNote, isHeld } from '../result/PassEvidence';
+import { HeldNote } from '../result/PassEvidence';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
+  openReviewCount,
   sortingCounts,
   policyLines,
   policyThreshold,
@@ -73,13 +75,7 @@ import {
   isAuditSample,
   type CarriedView,
 } from '../../domain/inspection';
-import {
-  formatDateTime,
-  formatRunName,
-  formatShortId,
-  formatStampSeconds,
-  formatUnix,
-} from '../../domain/format';
+import { formatDateTime, formatRunName, formatShortId, formatUnix } from '../../domain/format';
 import { readingLine } from '../../domain/reading';
 import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
@@ -95,7 +91,12 @@ import { useFolderChoice } from './useFolderChoice';
 import { ReviewMode } from './ReviewMode';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
-import { copyResult as CR, runPages as RP, stoppedRun as SR } from '../../messages.inspect';
+import {
+  copyResult as CR,
+  runPages as RP,
+  serverFolders,
+  stoppedRun as SR,
+} from '../../messages.inspect';
 
 /** 검사 하나: 진행 → 요약·판정 기준 → 결과 목록(불합격·재검 먼저) → 한 장씩 확인 → 결과 저장 */
 export function RunView({ project, runId }: { project: Project; runId: string }) {
@@ -142,7 +143,6 @@ function Run({
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
   const frames = run.duplicateFrames;
-  const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
   const previousDefault = useRef(preferred);
@@ -174,7 +174,8 @@ function Run({
     ? list.rows.filter((row) => period(row).number === lastPeriod)
     : list.rows;
   const policy = policyThreshold(lastRows, project.task);
-  const pendingStart = run.reviewCount > 0;
+  const open = openReviewCount(run);
+  const pendingStart = open > 0;
   const first = list.firstPending;
   useReviewEntry(list.rows, first, setReview);
   const openRow = useReviewReturn(review, setReview);
@@ -198,16 +199,16 @@ function Run({
       : 0;
   const lead =
     queued > 0
-      ? SR.queued(queued, run.reviewCount)
+      ? SR.queued(queued, open)
       : headline === 'attention'
         ? run.secondChecks
-          ? M.runLead.attentionWithSecond(run.reviewCount)
-          : M.runLead.attention(run.reviewCount)
+          ? M.runLead.attentionWithSecond(open)
+          : M.runLead.attention(open)
         : headline === 'abortedAttention'
           ? // 처리하지 못한 사진이 없으면(실시간 검사를 멈춘 경우 등) 그 말을 하지 않는다
             unprocessed > 0
-            ? M.runLead.abortedAttention(run.reviewCount)
-            : SR.attentionAllProcessed(run.reviewCount)
+            ? M.runLead.abortedAttention(open)
+            : SR.attentionAllProcessed(open)
           : headline === 'aborted' && unprocessed === 0
             ? run.processed === 0
               ? SR.noneProcessed
@@ -302,31 +303,6 @@ function Run({
         )}
       </div>
 
-      {replaced && replaced.count > 0 && (
-        <section className="stack-sm replaced-photos" aria-label={L.live.replacedLabel}>
-          <WarningBox
-            tone="warn"
-            title={L.live.replaced(replaced.count)}
-            body={L.live.replacedNote}
-          />
-          <div className="small">
-            <b>{L.live.replacedNames(replaced.recent.length)}</b>
-            <ul className="keylist">
-              {replaced.recent.map((photo, i) => (
-                <li key={i} dir="auto">
-                  {L.live.replacedLine(
-                    photo.name,
-                    formatStampSeconds(photo.receivedAt),
-                    formatStampSeconds(photo.replacedAt),
-                    photo.removed,
-                    photo.cause ? (L.live.replacedCause[photo.cause] ?? null) : null,
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
       {run.watch && frames && frames.skipped > 0 && (
         <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
           <WarningBox
@@ -433,7 +409,7 @@ function Run({
             !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
               <HeldNote
                 project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
+                held={run.automaticPassHeld ?? undefined}
                 count={run.heldGoodReviewCount ?? null}
               />
             )}
@@ -444,7 +420,7 @@ function Run({
           {pendingStart && (
             <StartBlock
               sorting={run.mode === 'sorting'}
-              count={run.reviewCount}
+              count={open}
               allClaimed={list.allClaimed}
               hasProcessingFailure={list.hasProcessingFailure}
               disabled={!first || !!list.pendingError}
@@ -744,6 +720,8 @@ function Results({
   onOpen: (id: number) => void;
 }) {
   const labelCount = (word: string, n: number) => (machine ? word : M.filterCount(word, n));
+  // 모델 판정을 고르는 목록에서는 판정 이름, 현재 상태의 목록에서는 아직 확정하지 않은 장수다.
+  const reviewLabel = machine ? M.verdict.REVIEW : M.filterCount(M.filterPending, run.reviewCount);
   const options: { value: RowFilter; label: string }[] =
     run.mode === 'inspection'
       ? [
@@ -752,12 +730,12 @@ function Results({
             label: labelCount(M.filterAttention, (run.counts.NG ?? 0) + run.reviewCount),
           },
           { value: 'NG', label: labelCount(M.verdict.NG, run.counts.NG ?? 0) },
-          { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
+          { value: 'REVIEW', label: reviewLabel },
           { value: 'OK', label: labelCount(M.verdict.OK, run.counts.OK ?? 0) },
           { value: 'all', label: M.filterAll },
         ]
       : [
-          { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
+          { value: 'REVIEW', label: reviewLabel },
           { value: 'all', label: M.filterAll },
         ];
   const current = options.some((o) => o.value === filter) ? filter : (options[0]?.value ?? 'all');
@@ -1081,19 +1059,11 @@ function Row({
             ''
           )}
         </span>
+        <RecordedVerdict row={row} />
         {decided === 'NG' && row.closureReason && (
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>
             <p>{row.closureReason}</p>
-          </details>
-        )}
-        {row.handled && (
-          <details className="note-line">
-            <summary>{RF.handled.reason}</summary>
-            <p>{row.handled.note}</p>
-            <p className="muted">
-              {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
-            </p>
           </details>
         )}
         {pendingRow && claim && (
@@ -1228,6 +1198,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           )}
         </p>
       )}
+      {outputs.length > 0 && <p className="small">{serverFolders.notSignal}</p>}
       {outputs.length > 0 && (
         <div className="row">
           <label className="sr" htmlFor="insp-out">
@@ -1277,7 +1248,6 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           </strong>
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
-          {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

@@ -66,14 +66,14 @@ function Guide({ user }: { user: User }) {
   const seenAs = role === 'adminFirst' ? firstModelGuide(user.id) : user.id;
   if (guideSeen(seenAs)) return null;
   const guide = M.roles[role];
-  // 새 서버의 관리자에게는 `첫 검사 시작`이 먼저 할 일이다
-  const usersClass = role === 'adminFirst' ? 'btn' : 'btn primary';
   const name =
     role === 'sample'
       ? M.roles.sample.name
       : role === 'none'
         ? M.start
         : roles[role === 'adminFirst' ? 'admin' : role].name;
+  /** 첫 모델이 없는 관리자: 첫 프로젝트 만들기가 주 단추이고 사용자 관리는 보조다 */
+  const startsFirst = role === 'adminFirst';
   const close = () => {
     markGuideSeen(seenAs);
     setClosed(true);
@@ -90,7 +90,7 @@ function Guide({ user }: { user: User }) {
         <p className="first-guide-note">{M.note}</p>
       </div>
       <div className="first-guide-actions">
-        {role === 'adminFirst' && (
+        {startsFirst && (
           <Button
             variant="primary"
             onClick={() => {
@@ -103,7 +103,7 @@ function Guide({ user }: { user: User }) {
           </Button>
         )}
         {!!user.administrator && (
-          <Link className={usersClass} to="/admin/users">
+          <Link className={startsFirst ? 'btn' : 'btn primary'} to="/admin/users">
             {M.manageUsers}
           </Link>
         )}

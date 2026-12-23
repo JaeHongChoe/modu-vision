@@ -72,10 +72,6 @@ test('양품 이름표를 저장하면서 검색해도 첫 지정은 한 번만 
   });
   try {
     await page.goto(`/p/${id}/data`);
-    const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
-    await expect(question).toBeVisible();
-    expect(saved).toEqual([]);
-    await question.getByRole('button', { name: '양품 · 6장' }).click();
     await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
     await page.getByLabel('사진 이름 검색').fill('part-2');
     await expect(page.getByText('검색 결과 1장')).toBeVisible();
@@ -113,7 +109,6 @@ test('검색한 뒷장의 이름표를 같은 칸에 다시 저장해도 새 판
     root + '?label=' + encodeURIComponent('양품') + '&limit=100',
   );
   const last = items[70]!;
-  await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
   await page.goto(`/p/${id}/data`);
   await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('양품');
   await expect(page.getByRole('alert')).toHaveCount(0);

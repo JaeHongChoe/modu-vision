@@ -294,7 +294,6 @@ export function datasetFromServer(
     unlabeled,
     unlabeledCount: Math.max(counts.unlabeled, unlabeled.length),
     ...(duplicateCount === undefined ? {} : { duplicateCount }),
-    settingsRevision: null,
   };
 }
 
@@ -497,8 +496,6 @@ export function wrongFromMistake(
     confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
     // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
     reason: m.summary,
-    ...(m.kind ? { kind: m.kind } : {}),
-    ...(current && !current.predictionAvailable ? { predictionGone: true } : {}),
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],
   };
   if (current === null) {
@@ -533,7 +530,7 @@ export function resultsFromServer(
   canExport = false,
 ): Results {
   const word = splitWord(e.split);
-  const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p]));
+  const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p.explanationUrl]));
   const wrong = e.mistakes.map((m) => {
     const w = wrongFromMistake(
       m,
@@ -541,9 +538,8 @@ export function resultsFromServer(
       resolved[wrongId(m)],
       e.currentLabels && m.photo ? (e.currentLabels[m.photo.id] ?? null) : undefined,
     );
-    const map = m.photo ? explained.get(m.photo.id) : undefined;
-    if (map) w.explanationUrl = map.explanationUrl;
-    if (typeof map?.answeredGood === 'boolean') w.answeredGood = map.answeredGood;
+    const url = m.photo ? explained.get(m.photo.id) : undefined;
+    if (url) w.explanationUrl = url;
     return w;
   });
   const empty = e.total === 0;

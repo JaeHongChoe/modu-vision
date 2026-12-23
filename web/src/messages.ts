@@ -23,10 +23,14 @@
  *   재검           ← 확인 목록, 확인 필요, 확인할 사진 (사람에게 보낸 사진). 그 목록은 `재검 목록`
  *   재검 장수       ← `재검 N장`만 단독으로 적기. `재검`은 판정 이름이며, 장수에는 아래 이름 중 하나와 분모를 함께 쓴다
  *     처음 재검      검사할 때 재검으로 보낸 사진. 나중에 확정해도 줄지 않는다. ÷ 판정한 사진 = 재검률
- *     확인 대기      ← 재검 대기, 남은 재검, 미확정 재검. 현재 사람이 확정해야 하는 사진 (확정하면 준다). 두 번째 사람의
- *                    동의를 기다리는 합격과 되돌린 사진도 넣는다. 목록은 `재검 목록`, 할 일은 `재검 확인`이다
+ *     확인 대기      ← 처음 재검 중 사람이 아직 확정하지 않은 사진 (확정하면 준다). 검사하지 못한 채 처리를 마친
+ *                    기록은 판정이 재검으로 남아도 넣지 않는다. `재검 대기`,
+ *                    `남은 재검`, `미확정 재검`으로 쓰지 않는다. 목록은 `재검 목록`, 할 일은 `재검 확인`이다
  *     평가 사진의 재검  저장한 평가 사진에 판정 기준을 적용한 수. 검증·시험 중 어느 사진인지, 전체 장수,
  *                    `보류 적용`인지 `자동 합격 허용 가정`인지 적는다. 비율은 `평가 재검률` (운영 기록의 재검률과 다르다)
+ *   두 번째 확인 대기 ← 두 사람 확인 대기 (첫 판정 뒤 다른 사람의 확인을 기다리는 상태. 기능과 설정의 이름은 `두 사람 확인`)
+ *   재검토 필요      ← 다시 확인 (이전 판정의 근거가 바뀌었거나 되돌려 다시 판정할 사진의 표시. 할 일을 말하는 동사로는 `다시 확인` 허용)
+ *   합격 의견 / 불합격 의견 ← 양품 의견 / 불량 의견 (이견 정리. `이견 정리(합격)`. 사진의 영역은 `불량 확인`으로 따로 부른다)
  *   사람이 확인할 양  ← 재검 예상량. 재검 + 표본 확인. 예상값이므로 `약`과 근거가 된 사진을 함께 쓴다
  *   자동 판정 / 현재 판정 ← 합격·불합격 장수의 두 기준. 사람이 확정하기 전의 모델 판정 / 확정을 반영한 지금의 판정
  *   미처리          ← 판정 결과가 없는 사진. 확인 대기에 넣지 않는다
@@ -208,6 +212,10 @@ export const errors = {
     revision_conflict:
       '다른 곳에서 먼저 바뀌었습니다. 최신 내용을 다시 불러온 뒤 확인하고 다시 시도하십시오.',
     revision_required: '화면을 새로 고쳐 사진을 다시 연 뒤 저장하십시오.',
+    project_changed:
+      '다른 곳에서 프로젝트가 먼저 바뀌어 저장하지 않았습니다. 최신 내용을 다시 불러온 뒤 다시 시도하십시오.',
+    second_check_value:
+      '두 사람 확인은 사용하지 않거나 모든 합격에 사용하는 것만 설정할 수 있습니다. 설정 화면에서 둘 중 하나를 고르십시오.',
     invalid_mask_class: '마스크의 불량 종류를 확인하십시오. 불량 종류는 254개까지입니다.',
     invalid_mask: '마스크의 좌표나 도형이 올바르지 않습니다. 사진 안에서 다시 그리십시오.',
     not_enough_groups:
@@ -608,12 +616,6 @@ export const board = {
   normalAsk: '어느 이름표가 양품입니까?',
   normalAskRest:
     '나머지 이름표는 모두 불량으로 봅니다. 종류만 분류하면 합격과 불합격을 판정하지 않습니다.',
-  /** 이름이 양품처럼 보이는 이름표가 하나일 때의 제안. 확인하기 전에는 저장하지 않는다 */
-  normalSuggest: (name: string) =>
-    `이름으로 보아 ‘${name}’${particle(name, '을/를')} 제안합니다. 사진이 양품인지 확인한 뒤 누르십시오.`,
-  normalChoice: (name: string, photos: number) => `${name} · ${num(photos)}장`,
-  normalAskChanged:
-    '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다. 지금의 이름표와 사진 수를 보고 다시 고르십시오.',
   normalAskPick: '이름표 선택',
   normalAskSave: '양품으로 지정',
   normalAskKinds: '종류만 분류',
@@ -866,12 +868,12 @@ export const train = {
   recapEstimateValue: (seconds: number) => `약 ${durationText(seconds)}`,
   estimateBasis: (runs: number) =>
     runs === 1
-      ? '이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
-      : `이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
-  /** 자동 학습: 이번에 학습할 모든 후보에 같은 조건의 기록이 있을 때만, 합한 시간을 말한다 */
+      ? '이 서버에서 같은 조건(사진 수·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
+      : `이 서버에서 같은 조건(사진 수·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
+  /** 자동 학습: 같은 조건으로 끝난 지난 자동 학습이 있을 때만, 모든 후보를 합한 시간을 말한다 */
   recapEstimateAll: (candidates: number) => `예상 시간 · 후보 ${num(candidates)}개 전체`,
   estimateAllBasis:
-    '이 서버에서 후보마다 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습의 기록을 더했습니다. 대기 시간은 넣지 않았고 실제 시간은 달라질 수 있습니다.',
+    '이 프로젝트에서 같은 조건(사진 수·속도·장치)으로 끝난 지난 자동 학습의 기록입니다. 대기 시간은 넣지 않았고 실제 시간은 달라질 수 있습니다.',
   titleDone: '학습 완료',
   titleStopping: '학습을 중지하는 중',
   titleRunning: '모델 학습 중',
@@ -1741,10 +1743,6 @@ export const assistant = {
     decisionClaimed: {
       title: '다른 사람이 검토 중입니다',
       body: '해당 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오.',
-    },
-    decisionSecondCheck: {
-      title: '두 사람 확인을 기다리는 사진입니다',
-      body: '해당 판정을 바꾸지 않았습니다. 검토 목록에서 이 항목을 맡아 두 번째 판정을 기록하십시오. 먼저 한 판정과 다르면 먼저 한 판정이 취소되고 다시 검토합니다.',
     },
     decisionImage: {
       title: '사진과 검사 기록을 대조할 수 없습니다',
@@ -2626,6 +2624,8 @@ export const inspection = {
       '검증에서 불량 위치를 충분히 찾지 못한 모델이라 검사를 시작할 수 없습니다. 결과 화면의 다음 할 일대로 다시 학습하십시오.',
     pretrainedFile: inspectionNeedsPretrained,
     held: '자동 합격 보류 중이므로 모델이 합격으로 본 사진도 사람이 확인합니다.',
+    unconfirmed:
+      '자동 합격 허용 여부를 확인할 수 없습니다. 모델이 합격으로 본 사진도 모두 사람이 확인하십시오.',
     storedHeld:
       '저장 평가 기준은 충족했습니다. 자동 합격은 보류 중이므로 합격 후보도 사람이 확인합니다.',
   },
@@ -2713,7 +2713,6 @@ export const inspection = {
   /** 삭제한 검사: 더 확정할 수 없으므로 지금 할 일로 읽히지 않게 삭제 당시의 수라고 적는다 */
   unconfirmedReviews: (n: number) => `삭제 당시 확인 대기 ${num(n)}장`,
   atDeletion: (state: string) => `삭제 당시 ${state}`,
-  deletedCountsHidden: '판정별 장수는 두 사람 확인 여부를 확인할 수 없어 표시하지 않습니다',
   /* 상태 */
   state: {
     accepted: '접수됨',
@@ -2725,8 +2724,10 @@ export const inspection = {
     failed: '실패',
     needs_review: '재검토 필요',
   },
-  processingDone: '처리 완료 · 확인 대기',
-  secondCheckPending: '두 사람 확인 대기',
+  processingDone: '자동 검사 완료 · 확인 대기',
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
+  recordedVerdict: (word: string) => `당시 판정 ${word}`,
+  secondCheckPending: '두 번째 확인 대기',
   secondCheckAgreed: '두 사람 확인 동의',
   secondCheckDifference: '두 사람 확인 · 다른 의견',
   secondCheckUnmatched: '두 사람 확인 · 기록 대조 필요',
@@ -2740,10 +2741,10 @@ export const inspection = {
       .filter(Boolean)
       .join(' · '),
   secondCheckNext: '다른 사람이 ‘오늘’에서 두 번째 확인을 맡습니다.',
-  secondCheckList: '두 사람 확인 대기 사진',
+  secondCheckList: '두 번째 확인 대기 사진',
   secondCheckListHint:
     '첫 판정에 관계없이 대기 중인 사진을 번호순으로 표시합니다. 다른 사람이 맡은 사진과 본인이 먼저 판정한 사진도 포함합니다.',
-  secondCheckPages: '두 사람 확인 대기 사진의 쪽',
+  secondCheckPages: '두 번째 확인 대기 사진의 쪽',
   secondCheckRefresh: '첫 쪽 다시 보기',
   secondCheckPageEmpty: '이 쪽에 남은 대기 사진이 없습니다.',
   firstReviewer: '첫 확인자',
@@ -2768,12 +2769,13 @@ export const inspection = {
     running:
       '화면을 닫아도 서버에서 검사는 계속됩니다. 처리한 사진부터 아래에서 확인할 수 있습니다.',
     stopping: '진행 중인 사진 한 장까지 기록한 뒤 멈춥니다.',
-    done: '모든 사진을 처리했고 재검으로 남은 사진이 없습니다.',
-    secondCheck: '두 사람 확인 대상은 프로젝트에서 정한 비율로 뽑습니다.',
+    done: '모든 사진을 처리했고 확인 대기인 사진이 없습니다.',
+    secondCheck:
+      '두 사람 확인을 켜 둔 프로젝트이므로 확정한 사진을 다른 사람이 한 번 더 확인합니다.',
     attentionWithSecond: (n: number) =>
-      `아래 ‘확인 시작’을 눌러 재검 ${num(n)}장을 먼저 판정하십시오. 확정한 사진은 설정한 비율에 따라 두 사람 확인 대상이 됩니다.`,
+      `아래 ‘확인 시작’을 눌러 확인 대기 ${num(n)}장을 먼저 판정하십시오. 확정한 사진은 다른 사람이 한 번 더 확인합니다.`,
     attention: (n: number) =>
-      `자동 검사는 끝났습니다. 재검 ${num(n)}장을 사람이 모두 확인해야 최종 판정이 끝납니다. 아래 ‘확인 시작’을 눌러 한 장씩 판정을 기록하십시오.`,
+      `자동 검사는 끝났습니다. 확인 대기 ${num(n)}장을 사람이 모두 확인해야 최종 판정이 끝납니다. 아래 ‘확인 시작’을 눌러 한 장씩 판정을 기록하십시오.`,
     watching:
       '화면을 닫아도 서버가 폴더를 계속 감시합니다. 불합격과 재검은 아래에서 바로 확인하십시오.',
     paused: '일시 정지를 풀기 전에는 새 사진을 판정하지 않습니다.',
@@ -2782,7 +2784,7 @@ export const inspection = {
     aborted:
       '처리한 사진의 결과는 그대로 볼 수 있습니다. 처리하지 못한 사진은 판정되지 않았습니다.',
     abortedAttention: (n: number) =>
-      `처리하지 못한 사진은 판정되지 않았고, 재검 ${num(n)}장은 아직 확인되지 않았습니다.`,
+      `처리하지 못한 사진은 판정되지 않았고, 확인 대기 ${num(n)}장이 남아 있습니다.`,
     failed:
       '처리한 사진의 결과만 남아 있습니다. 아래 합격 수를 전체 검사 결과로 사용하지 마십시오.',
   },
@@ -2863,6 +2865,7 @@ export const inspection = {
   withdrawnReviewed: '모델 판정은 사용하지 않습니다. 작업자가 확정한 판정을 적용했습니다.',
   currentFilterHelp: '사람이 확정한 결과를 반영합니다. 사진 번호는 바뀌지 않습니다.',
   filterAttention: '재검·불합격',
+  filterPending: '확인 대기',
   filterAll: '전체',
   filterCount: (label: string, n: number) => `${label} ${n}`,
   listTitle: '검사한 사진',
@@ -2881,10 +2884,7 @@ export const inspection = {
     `${decision}으로 확정${who ? ` · ${who}` : ''}`,
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
-  /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
-  handledStatus: '처리 완료 · 검사하지 못함',
-  decisionPart: '부품 직접 확인',
-  decisionPending: '확인 대기',
+  decisionPending: '확정 대기',
   decisionReturned: '두 사람 확인에서 의견이 갈려 확인 대기',
   decisionRecheck: '재검토 필요',
   decisionAutomatic: { OK: '자동 합격', NG: '자동 불합격' },
@@ -2902,14 +2902,6 @@ export const inspection = {
     too_large: '사진이 너무 커서 판정하지 못했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다.',
     unreadable: '사진을 열 수 없습니다.',
-    replaced_before_inspection:
-      '검사하기 전에 같은 이름의 새 사진으로 바뀌어 이 사진을 검사하지 못했습니다.',
-    removed_before_inspection:
-      '검사하기 전에 폴더에서 사진이 없어져 이 사진을 검사하지 못했습니다.',
-    model_files_changed:
-      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
-    model_files_unconfirmed:
-      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 이 사진을 재검으로 보냈습니다.',
     unverified_empty_detection: '불량이 없다고 확인할 근거가 부족해 재검으로 보냈습니다.',
@@ -3040,18 +3032,24 @@ export const inspection = {
     done: (decision: string) =>
       `이견을 정리했습니다. ${decision} 판정과 사유를 판정 이력에 기록했습니다.`,
     nothing: '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
+    lastTitle: '마지막 이견 정리',
+    last: (decision: string, who: string | null, at: string | null) =>
+      [decision, who, at].filter(Boolean).join(' · '),
+    lastReason: (reason: string) => `정리 사유: ${reason}`,
+    changedSince: '이 정리 뒤에 다른 의견이 기록되었습니다. 남길 판정을 다시 정하십시오.',
+    unchanged: '정리한 판정과 다른 의견이 새로 기록되면 다시 정리할 수 있습니다.',
   },
   undoAutomaticHint:
-    '되돌리면 이 확정 전에 사람이 확정한 판정이 다시 적용되고, 없으면 확인 대기가 됩니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 확인 대기가 됩니다. 되돌린 기록은 남습니다.',
+    '되돌리면 이 확정 전에 사람이 확정한 불합격이 있을 때만 그 불합격이 다시 적용되고, 없으면 확인 대기가 됩니다. 되돌리기로 합격이 다시 적용되지는 않습니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 확인 대기가 됩니다. 되돌린 기록은 남습니다.',
   undoing: '되돌리는 중…',
   dismiss: '닫기',
   undone: '확정을 되돌렸습니다. 이 사진은 다시 확인 대기이며, 되돌린 기록이 남았습니다.',
   undoAutomatic: '확정을 되돌렸습니다. 자동 판정으로 돌아갔으며 되돌린 기록이 남았습니다.',
-  /** 되살아난 합격이 두 사람 확인을 다시 기다린다. 적용되었다고 하지 않는다. */
+  /** 되돌리기는 합격을 되살리지 않는다 (판정 규칙 C2). 이전 서버가 기다리는 합격을 돌려줘도 재검이라고 말한다. */
   undoRestoredWaiting:
-    '확정을 되돌렸습니다. 앞선 합격 판정이 두 사람 확인을 기다리므로 이 사진은 재검입니다. 되돌린 기록이 남았습니다.',
+    '확정을 되돌렸습니다. 되돌리기로 합격이 다시 적용되지는 않으므로 이 사진은 재검입니다. 되돌린 기록이 남았습니다.',
   undoRestored:
-    '확정을 되돌렸습니다. 이 확정 전에 사람이 확정한 판정이 다시 적용되었으며 되돌린 기록이 남았습니다.',
+    '확정을 되돌렸습니다. 이 확정 전에 사람이 확정한 불합격이 다시 적용되었으며 되돌린 기록이 남았습니다.',
   auditTitle: '확정 기록',
   auditLine: (who: string | null, at: string | null) =>
     `${who ?? '알 수 없는 사용자'}${at ? ` · ${at}` : ''}`,
@@ -3108,7 +3106,7 @@ export const inspection = {
   copying: '복사하는 중…',
   copyActive: '검사가 끝난 뒤에 복사할 수 있습니다.',
   copyFailed: '복사하지 못했습니다.',
-  copyPendingWarn: (n: number) => `재검 ${num(n)}장은 확정 전이어서 재검 폴더로 복사됩니다.`,
+  copyPendingWarn: (n: number) => `확인 대기 ${num(n)}장은 확정 전이어서 재검 폴더로 복사됩니다.`,
   /* 소리 */
   statusLive: (state: string, done: number, total: number) =>
     `${state}: ${num(total)}장 중 ${num(done)}장`,
@@ -3133,10 +3131,6 @@ export const patch = {
   scoreHint:
     '사진 점수는 불량이 의심되는 정도입니다. 점수가 높을수록 불량에 가깝습니다. 판정에는 반올림 전 점수를 사용합니다.',
   reasons: {
-    model_files_changed:
-      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
-    model_files_unconfirmed:
-      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 재검으로 판정했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다. 원본을 직접 확인하십시오.',

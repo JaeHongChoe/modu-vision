@@ -127,16 +127,14 @@ function Pace({ pace }: { pace: Progress['pace'] }) {
       ) : (
         <p>
           {pace.status === 'not_enough'
-            ? pace.hasRecords === false
+            ? pace.parts === 0 && pace.windowDays === 0
               ? T.noRecords(pace.minimumDays ?? 0, pace.minimumParts ?? 0)
-              : pace.windowDays === 0
-                ? T.firstDay(pace.parts, pace.minimumDays ?? 0, pace.minimumParts ?? 0)
-                : T.notEnough(
-                    pace.windowDays,
-                    pace.parts,
-                    pace.minimumDays ?? 0,
-                    pace.minimumParts ?? 0,
-                  )
+              : T.notEnough(
+                  pace.windowDays,
+                  pace.parts,
+                  pace.minimumDays ?? 0,
+                  pace.minimumParts ?? 0,
+                )
             : pace.status === 'waiting'
               ? T.waiting
               : T.otherConditions}

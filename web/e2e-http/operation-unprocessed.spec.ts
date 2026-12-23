@@ -117,8 +117,8 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
       await route.fulfill({ response, json: { ...data, items: [...data.items, ...older] } });
     });
     await page.goto(home);
-    await expect(todo).toContainText('일부 검사의 재검 장수를 확인할 수 없습니다.');
-    await expect(todo).toContainText('재검 1장');
+    await expect(todo).toContainText('일부 검사의 확인 대기 장수를 확인할 수 없습니다.');
+    await expect(todo).toContainText('확인 대기 1장');
     await expect(todo).toContainText('장수를 확인한 검사만 합산했습니다.');
     await expect(todo.getByRole('link', { name: '검사 목록 보기' })).toHaveAttribute(
       'href',

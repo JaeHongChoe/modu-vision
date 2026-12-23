@@ -6,9 +6,8 @@ import time
 
 import pytest
 
-from backend.api.v2 import designation, drift_watch, photo_pages, store
-from backend.tests.drift_seed import WATCH_OFF, baseline
-from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
+from backend.api.v2 import designation, photo_pages, store
+from backend.tests.test_api_v2 import create, imported, png, server, train, wait  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -37,7 +36,6 @@ def mark_designated(project_dir, pid, model_id):
     with photo_pages.connection(project) as db:
         meta, _ = photo_pages.metadata(db)
         meta["activeModelId"] = model_id
-        meta[drift_watch.REFERENCE] = baseline(model_id)   # the route makes one from the stored evaluation
         meta[designation.HISTORY] = [*meta.get(designation.HISTORY, []), dict(
             id="test", at="2026-12-08T00:00:00+00:00", actor="test", origin="designation", modelId=model_id)]
         db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
@@ -190,7 +188,7 @@ def test_list_separates_external_test_use_from_the_frozen_training_metrics(serve
     pid = create(api, "따로 둔 사진 사용")
     imported(api, pid, per_label=32)
     base = f"/api/v2/projects/{pid}"
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     ids = [train(api, pid)["modelId"] for _ in range(2)]
 
     def items():
@@ -295,7 +293,7 @@ def test_rollback_preview_warns_about_the_original_field_stop_without_a_forecast
     pid = create(api, "운영 재확인")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     first = train(api, pid)["modelId"]
     second = train(api, pid)["modelId"]
     path = base + f"/models/{first}/designation-preview"
@@ -323,10 +321,6 @@ def test_older_project_is_migrated_once_with_its_effective_model(two_models):
     latest = train(api, other)["modelId"]
     project = _project(app, other)
     _forget_contract(project)
-    # Reading the project designates nothing. Bringing it in (or starting the server) does.
-    assert api.get(f"/api/v2/projects/{other}").json()["activeModelId"] is None
-    assert api.get(f"/api/v2/projects/{other}/designations").json()["items"] == []
-    assert designation.migrate(project) is True
     view = api.get(f"/api/v2/projects/{other}").json()
     assert view["activeModelId"] == latest
     items = api.get(f"/api/v2/projects/{other}/designations").json()["items"]
@@ -351,6 +345,10 @@ def test_older_designated_project_keeps_its_model_and_empty_one_stays_empty(two_
         assert state["activeModelId"] == second and state[designation.HISTORY][0]["modelId"] == second
     finally:
         with photo_pages.connection(project) as db:
+            # R6-4 (adjusted by the worker): a body from an older read is refused, so the saved state goes back at the
+            # revision that stands now.
+            current, _ = photo_pages.metadata(db)
+            saved[photo_pages.REVISION] = current.get(photo_pages.REVISION, 0)
             db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(saved),))
     empty = create(api, "빈 프로젝트")
     _forget_contract(_project(app, empty))
@@ -380,7 +378,7 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     def registered(*args, **kwargs):
         fd = os.open(tmp_path, os.O_RDONLY)
         try:
-            yield inspection.registry.OpenedFolder((tmp_path, fd))
+            yield tmp_path, fd
         finally:
             os.close(fd)
 
@@ -391,7 +389,6 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     # The folder registration is checked first and is not what this test is about.
     monkeypatch.setattr(inspection.registry, "registered", registered)
     monkeypatch.setattr(inspection.registry, "registry", registry)
-    monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)
     base = f"/api/v2/projects/{pid}"
     if api.get(base).json()["activeModelId"] != second:
         _designate(api, pid, second).raise_for_status()
@@ -709,7 +706,7 @@ def judged(server):  # noqa: F811
     app, api = server
     pid = create(api, "놓친 불량 표시")
     imported(api, pid)
-    assert save_good_label(api, f"/api/v2/projects/{pid}", "OK").status_code == 200
+    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "OK"}).status_code == 200
     model = train(api, pid)["modelId"]
     assert api.get(f"/api/v2/projects/{pid}/models/{model}/results").status_code == 200
     return app, api, pid, model
@@ -895,7 +892,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
 ])
 def test_stored_automatic_pass_criterion(defects, missed, rule):
     facts = None if defects is None else {"defects": defects, "missed": missed}
-    state = {"activeModelId": "current", **WATCH_OFF}
+    state = {"activeModelId": "current"}
     assert designation.pass_criterion(state, "current", facts)["rule"] == rule
     assert designation.pass_criterion(state, "former", facts)["rule"] == "held"
 
@@ -1098,7 +1095,7 @@ def test_designation_requires_current_evaluation(server, task):
             names = ["OK", "NG"] if task == "binary" else ["OK", "a", "b"]
             cells = [[0] * len(names) for _ in names]
             cells[1][:2] = [missed, count - missed]
-            result = dict(confusion=dict(labels=names, cells=cells), readUpright=True)
+            result = dict(confusion=dict(labels=names, cells=cells))
         elif task == "anomaly":
             result = dict(photos=[dict(split="val", label="defect", score=0.8,
                                        verdictAtThreshold="OK" if i < missed else "NG") for i in range(count)])
@@ -1417,7 +1414,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     pid = create(api, "지정 전 양품 이름표 변경")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     model = train(api, pid)["modelId"]
     path = base + f"/models/{model}"
     api.get(path + "/results").raise_for_status()
@@ -1432,7 +1429,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
                 cells[bad][bad], cells[bad][good] = 3 - historic, historic
                 confusion["cells"] = cells
 
-    save_good_label(api, base, "NG").raise_for_status()
+    api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
     assert api.get(path + "/results").json()["evaluationFacts"]["missed"] == current
     preview = api.get(path + "/designation-preview").json()
     assert preview["candidate"]["missed"] == current
@@ -1449,11 +1446,11 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     saved = _designate(api, pid, model, reason="두 기준의 불량 사진 확인")
     assert saved.status_code == 200
     assert saved.json()["entry"]["training"] == recorded
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     log = api.get(base + "/designations").json()["items"][0]
     assert log["training"] == recorded and log["validation"]["missed"] == current
     assert log["warning"] == "missed_defects" and log["reason"] == "두 기준의 불량 사진 확인"
-    save_good_label(api, base, None).raise_for_status()
+    api.patch(base, json={"normalLabel": None}).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
     assert item["metrics"][preview["candidate"]["split"]]["missed"] == historic

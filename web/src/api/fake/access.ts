@@ -43,8 +43,6 @@ export function fakeProjectAccess(
   const percentages = new Map<string, number>();
   /** 앞선 판정을 가린 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
   const blindChecks = new Map<string, boolean>();
-  /** 부품 직접 확인만으로 하는 합격. 서버와 같이 처음에는 켜져 있다. */
-  const partChecks = new Map<string, boolean>();
   const projects = new Map<string, Snapshot>();
   const flags = new Map<string, Map<string, QueueItem>>();
   let nextFlag = 0;
@@ -163,27 +161,27 @@ export function fakeProjectAccess(
       percentages.set(id, settings.secondCheckPercent);
       if (typeof settings.secondCheckBlind === 'boolean')
         blindChecks.set(id, settings.secondCheckBlind);
-      if (typeof settings.partCheckAllowed === 'boolean')
-        partChecks.set(id, settings.partCheckAllowed);
-      return {
-        ...settings,
-        secondCheckBlind: blindChecks.get(id) ?? true,
-        partCheckAllowed: partChecks.get(id) ?? true,
-      };
+      return { ...settings, secondCheckBlind: blindChecks.get(id) ?? true };
     },
     async checkSettings(id) {
       manage();
       return {
         secondCheckPercent: percentages.get(id) ?? 0,
         secondCheckBlind: blindChecks.get(id) ?? scene !== 'second-inspection-shown',
-        partCheckAllowed: partChecks.get(id) ?? true,
       };
     },
     async raisePreview(id, percent) {
       manage();
       const current = percentages.get(id) ?? 0;
       // 데모 프로젝트에는 한 사람이 합격으로 확정한 이전 판정이 없다.
-      return { secondCheckPercent: percent, current, waiting: 0, passFolder: 0, copies: 0, lineAnswers: 0 };
+      return {
+        secondCheckPercent: percent,
+        current,
+        waiting: 0,
+        passFolder: 0,
+        copies: 0,
+        lineAnswers: 0,
+      };
     },
     async reviewPace(_id, start, end) {
       manage();

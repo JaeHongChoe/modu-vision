@@ -77,12 +77,10 @@ const calm = (): ThresholdPreview => {
     predicted: photo.defective ? '불량' : normal,
     score: 0.99,
   }));
-  const counts = countOutcomes({ ...base, photos: rows }, base.currentThreshold, false);
   return {
     ...base,
     photos: rows,
-    automaticPassHeld: false,
-    sweep: [{ threshold: base.currentThreshold, opened: counts, held: counts, test: counts }],
+    sweep: [],
     source: 'training',
     selectedThreshold: base.currentThreshold,
     fixedReason: null,
@@ -92,7 +90,7 @@ const calm = (): ThresholdPreview => {
 
 describe('판정 기준 카드 접기', () => {
   const none = { missed: 0, misclassifiedDefects: 0 };
-  it('검증과 시험에서 놓친 불량이 0장이고 기준이 그대로일 때만 접는다', () => {
+  it('놓친 불량이 0장이고 기준이 그대로일 때만 접는다', () => {
     expect(canFoldPreview(calm(), none)).toBe(true);
     expect(canFoldPreview({ ...calm(), source: 'server' }, none)).toBe(true);
   });
@@ -102,7 +100,6 @@ describe('판정 기준 카드 접기', () => {
     const i = p.photos.findIndex((photo) => photo.defective);
     const as = (score: number) => ({
       ...p,
-      sweep: [],
       photos: p.photos.map((photo, k) =>
         k === i ? { ...photo, predicted: p.normalLabels[0]!, score } : photo,
       ),
@@ -119,33 +116,25 @@ describe('판정 기준 카드 접기', () => {
     expect(canFoldPreview(calm(), { missed: 0, missedLocations: 1 })).toBe(false);
   });
 
-  it('시험 사진에서 놓친 불량이 있거나 시험을 재지 못했으면 펼친다', () => {
+  it('시험 사진에서 놓친 불량이 있으면 펼친다', () => {
     const p = calm();
     const counts = countOutcomes(p, p.currentThreshold, false);
     const point = { threshold: p.currentThreshold, opened: counts, held: counts };
     const missed = { ...counts, missed: 1 };
     expect(canFoldPreview({ ...p, sweep: [{ ...point, test: counts }] }, none)).toBe(true);
-    const undetermined = { ...counts, defects: 0, missed: 0 };
-    for (const test of [missed, undetermined, null])
-      expect(canFoldPreview({ ...p, sweep: [{ ...point, test }] }, none)).toBe(false);
-    expect(canFoldPreview({ ...p, sweep: [] }, none)).toBe(false);
+    expect(canFoldPreview({ ...p, sweep: [{ ...point, test: missed }] }, none)).toBe(false);
   });
 
-  it('불량 사진이나 점수가 없거나 박스 한도를 넘어 재지 못했으면 펼친다', () => {
+  it('불량 사진이 없거나 박스 한도를 넘어 재지 못했으면 펼친다', () => {
     const p = calm();
     const good = p.photos.filter((photo) => !photo.defective);
     expect(canFoldPreview({ ...p, photos: good }, none)).toBe(false);
-    for (const i of [0, p.photos.length - 1]) {
-      const unscored = p.photos.map((photo, k) => (k === i ? { ...photo, score: null } : photo));
-      expect(canFoldPreview({ ...p, photos: unscored }, none)).toBe(false);
-    }
     const row = fixture.detection.photos[0]!;
     const found = { ...row, defective: true, score: 0.99, overflow: null };
     const detection = {
       ...fixture.detection,
       photos: [found],
-      sweep: [{ ...p.sweep[0]!, threshold: fixture.detection.currentThreshold }],
-      automaticPassHeld: false,
+      sweep: [],
       source: 'server' as const,
       selectedThreshold: fixture.detection.currentThreshold,
       fixedReason: null,
@@ -163,7 +152,6 @@ describe('판정 기준 카드 접기', () => {
       { selectedThreshold: p.currentThreshold - 0.1 },
       { fixedReason: 'training_cutoff' as const },
       { automaticRejectHeld: true },
-      { automaticPassHeld: true },
     ])
       expect(canFoldPreview({ ...p, ...changed }, none)).toBe(false);
   });

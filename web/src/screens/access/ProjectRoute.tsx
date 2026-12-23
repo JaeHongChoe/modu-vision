@@ -7,7 +7,7 @@ import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
-import { ExpertSlot, type EditorPhoto, type ExpertHost } from './ExpertSlot';
+import { ExpertSlot, type ExpertHost } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
 import { secondCheck as SC } from '../../messages.inspect';
@@ -30,6 +30,7 @@ import {
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrainingStatusUnknown } from '../../components/TrainingNotices';
@@ -84,22 +85,13 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
   const item = (state as { assignment?: QueueItem } | null)?.assignment;
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const [host, attach] = useState<ExpertHost | null>(null);
-  const [editorPhoto, report] = useState<EditorPhoto | null>(null);
   const slot =
-    (item?.kind === 'expert' ||
-      item?.kind === 'correction' ||
-      (item?.kind === 'photo' && item.rejection)) &&
-    item.photoId
-      ? { kind: item.kind, photoId: item.photoId, attach, report }
+    (item?.kind === 'expert' || (item?.kind === 'photo' && item.rejection)) && item.photoId
+      ? { kind: item.kind, photoId: item.photoId, attach }
       : null;
   return (
     <ExpertSlot.Provider value={slot}>
-      <ReviewAssignment
-        key={key}
-        labelReady={readyFor === key}
-        expertHost={slot ? host : null}
-        editorPhoto={slot ? editorPhoto : null}
-      />
+      <ReviewAssignment key={key} labelReady={readyFor === key} expertHost={slot ? host : null} />
       <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
     </ExpertSlot.Provider>
   );
@@ -645,6 +637,7 @@ function ReadOnlyInspectionPhoto({
             {!row.needsReview && (
               <p>{decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}</p>
             )}
+            <RecordedVerdict row={row} />
             <CarryMarker row={row} sorting={run.mode === 'sorting'} />
             {row.reason === 'legacy_model_inputs' && <p className="small">{reviewReason(row)}</p>}
             {opinion && (
@@ -879,6 +872,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
                       <td>
                         {!row.needsReview &&
                           decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}
+                        <RecordedVerdict row={row} />
                         <CarryMarker row={row} sorting={run.mode === 'sorting'} />
                         {isPending(row) && run.reviewClaims?.[row.id] && (
                           <>

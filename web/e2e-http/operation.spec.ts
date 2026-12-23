@@ -371,7 +371,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   // 지금 할 일은 서버의 확인 대기 장수와 같다 (양품 이름표가 없는 이 프로젝트는 종류 분류라 재검이 없을 수 있다)
   const done = await api<{ reviewCount: number }>(`/projects/${id}/inspections/${started.body.id}`);
   const tally = today.locator('.op-stats > div');
-  await expect(tally.filter({ hasText: '재검 판정' })).toContainText(`${done.reviewCount}장`);
+  await expect(tally.filter({ hasText: '확인 대기' })).toContainText(`${done.reviewCount}장`);
   if (done.reviewCount < 3)
     await expect(tally.filter({ hasText: '종류 분류' })).toContainText(`${3 - done.reviewCount}장`);
 
@@ -413,7 +413,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await sections.getByRole('link', { name: '현황' }).click();
   const todo = page.getByRole('region', { name: '지금 할 일' });
   if (done.reviewCount > 0) {
-    await expect(todo).toContainText(`재검 ${done.reviewCount}장`);
+    await expect(todo).toContainText(`확인 대기 ${done.reviewCount}장`);
     await todo.getByRole('button', { name: /확인 시작/ }).click();
     await expect(page).toHaveURL(new RegExp(`/operate/inspect/${started.body.id}$`));
   } else await expect(todo).toContainText('확인할 사진이 없습니다.');
@@ -473,7 +473,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect(failed.status).toBe(202);
   await page.goto(`/p/${id}/operate/inspect/${failed.body.id}`);
   await expect(
-    page.getByText(/재검 1장을 사람이 모두 확인해야 최종 판정이 끝납니다/),
+    page.getByText(/확인 대기 1장을 사람이 모두 확인해야 최종 판정이 끝납니다/),
   ).toBeVisible();
   await expect(page.locator('.review-start')).toContainText('사유를 적어 불합격으로만 마감');
   await page.getByRole('button', { name: '확인 시작', exact: true }).click();

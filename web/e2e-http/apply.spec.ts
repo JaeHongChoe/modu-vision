@@ -12,15 +12,7 @@ import { listZip, readEntry } from '../src/domain/zip';
 import { writeFolder, writeInspectionPhotos, writeSegmentationSet } from './images';
 import { pretrainedPath } from '../src/messages.adminSetup';
 import { chooseTask } from '../e2e/home';
-import {
-  answerNormal,
-  api,
-  backend,
-  call,
-  confirmScratchStart,
-  resultWhileMoving,
-  token,
-} from './site-helpers';
+import { api, backend, call, confirmScratchStart, resultWhileMoving, token } from './site-helpers';
 import { confirmKey } from '../e2e/confirm';
 
 /** 판정 기준과 보관·보고서는 확인할 사진이 남아 있으면 접혀 있다. 펼쳐서 본다. */
@@ -728,11 +720,10 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  // 모델: 양품/불량 분류 (양품 이름표는 제안한 이름을 확인해 저장한다)
+  // 모델: 양품/불량 분류 (양품 이름표를 서버가 이름으로 알아본다)
   const projectId = await startProject(page, 'e2e 검사', '양품/불량 분류');
   await pickFolder(page, writeFolder(work, 10, ['양품', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
-  await answerNormal(page, '양품');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
@@ -1083,7 +1074,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(decisions.every((r) => r.decision !== null && r.reviewer)).toBe(true);
   await shot(page, 'inspect-4-done');
 
-  // 결과 파일(CSV): 기계 판정과 사람의 확정을 따로 담는다
+  // 결과 파일(CSV): 자동 판정과 사람의 확정을 따로 담는다
   await openFolds(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),

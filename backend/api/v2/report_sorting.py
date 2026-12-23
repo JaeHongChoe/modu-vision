@@ -87,7 +87,7 @@ def inspection_cover(*, spec, photos, facts, title, document, generated):
     kpis = [
         Kpi("종류 분류 완료", f"{sum(classes.values()):,}장",
             f"자동 분류 {counts['자동 분류']:,}장 · 사람 확정 {counts['사람 확정']:,}장", "muted"),
-        Kpi("재검률", percent(sent, processed), f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장", "review"),
+        Kpi("재검률", percent(sent, processed), f"처음 재검 {sent:,}장 / 판정한 사진 {processed:,}장", "review"),
         Kpi("확인 대기", f"{counts['확인 대기']:,}장", "사람이 아직 확정하지 않은 사진", "review" if counts["확인 대기"] else "muted"),
         Kpi("미처리", f"{counts['미처리']:,}장", f"접수 {total:,}장 중 결과가 없는 사진", "muted"),
     ]

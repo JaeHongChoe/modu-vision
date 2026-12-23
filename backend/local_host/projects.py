@@ -254,7 +254,7 @@ def local_projects_router(app, registry):
     from fastapi.responses import JSONResponse
     from pydantic import BaseModel, ConfigDict, Field
     from backend.contracts.context import declared_context
-    from backend.api.routes_project import (_load_project, _reconcile_pass_policy, ProjectCreateRequest, ProjectOpenRequest,
+    from backend.api.routes_project import (_load_project, ProjectCreateRequest, ProjectOpenRequest,
                                             ProjectBackupRequest, ProjectRestoreRequest, ProjectConfigResponse, create_project)
     from backend.engine.project_archive import ArchiveError, restore_archive, _digest_file, _publish_fresh_directory
     from backend.engine.data_backup_job import DataBackupJobs
@@ -342,9 +342,7 @@ def local_projects_router(app, registry):
         if project['id'] != row['project_id']: raise HTTPException(409, 'Registered manifest identity changed')
         registry.recovery.selected(row, account['id'])
         app.state.accounts.select_project(account['id'], row['permission_key'])
-        registration = registry.register(app, account, project)
-        _reconcile_pass_policy(project)
-        return response(project, registration)
+        return response(project, registry.register(app, account, project))
 
     @router.get('/template')
     def template(request: Request):
@@ -360,9 +358,7 @@ def local_projects_router(app, registry):
         registry.authorize_location(app, account, body.project_dir)
         project = _load_project(Path(body.project_dir).expanduser().resolve())
         account = _fresh_authority(app, request)
-        registration = registry.register(app, account, project)
-        _reconcile_pass_policy(project)
-        return response(project, registration)
+        return response(project, registry.register(app, account, project))
 
     @router.post('/create')
     def creating(body: ProjectCreateRequest, request: Request):
@@ -491,7 +487,6 @@ def local_projects_router(app, registry):
             registration = registry.register(app, _fresh_authority(app, request), project)
             payload['registration'] = registration
             _journal(registry, operation, account, 'restore', 'completed', payload)
-            _reconcile_pass_policy(project)
             return project, registration, payload
         except ArchiveError as exc:
             raise HTTPException(exc.status_code, str(exc)) from exc
@@ -712,7 +707,6 @@ def local_projects_router(app, registry):
         payload = adopted_payload(request, operation['payload'])
         payload.update(registration=registration, manifest_sha256=_digest_file(target / 'project.json'))
         _journal(registry, body.operation_id, account, operation['kind'], 'completed', payload)
-        _reconcile_pass_policy(project)
         return response(project, registration, body.operation_id)
 
     @router.get('/operations')
@@ -754,7 +748,6 @@ def local_projects_router(app, registry):
             verify_published(request, operation)
         registration = registry.register(app, account, project)
         _journal(registry, operation_id, account, operation['kind'], 'completed', {**payload, 'registration': registration})
-        _reconcile_pass_policy(project)
         return response(project, registration, operation_id)
 
     return router

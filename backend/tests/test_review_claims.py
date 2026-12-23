@@ -36,9 +36,13 @@ def test_pending_second_checks_sample_current_confirmations_without_loading_phot
         for pid in range(1, 101):
             db.execute("insert into status_items values(?,1,json_quote('NG'),0,?)", (pid, int(pid == 3)))
             db.execute("insert into decisions values(?,1,'decision','NG','첫 확인자','2026-12-02T01:00:00Z')", (pid,))
-        selected = {review_claims.second_key("inspection", f"run-{pid}", 3 if pid == 1 else 1, 25)
-                    for pid in range(1, 101) if pid not in (2, 3)} - {None}
         state = {"secondCheckPercent": 25}
+        # C3 (adjusted by the worker): the check is off or every pass, and an earlier version's 25 reads as 100. The
+        # sample of a quarter no longer exists; every current confirmation but the settled and the blocked one waits.
+        selected = {review_claims.second_key("inspection", f"run-{pid}", 3 if pid == 1 else 1,
+                                             review_claims.percent(state))
+                    for pid in range(1, 101) if pid not in (2, 3)} - {None}
+        assert len(selected) == 98
         assert review_claims.inspection_check_progress(db, state, "run") == dict(
             pending=len(selected), agreed=0, disagreed=0, unmatched=0)
         subset = range(1, 12)
@@ -99,9 +103,11 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     assert client.put(path + "/access/assignment", headers=admin, json={
         "userId": member_id, "role": "labeller",
     }).is_success
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 0, "secondCheckBlind": True,
-                                                                "partCheckAllowed": True}
-    assert client.put(path + "/review/settings", headers=admin, json={"secondCheckPercent": 23}).is_success
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 0, "secondCheckBlind": True}
+    # C3 (adjusted by the worker): a percentage between off and every pass is refused; the check is turned on.
+    refused = client.put(path + "/review/settings", headers=admin, json={"secondCheckPercent": 23})
+    assert refused.status_code == 422 and refused.json()["code"] == "second_check_value", refused.text
+    assert client.put(path + "/review/settings", headers=admin, json={"secondCheckPercent": 100}).is_success
     assert client.post(path + "/imports", headers=admin, files={"files": ("part.png", png())}).is_success
     member = login(client, "member")
     item, = client.get(path + "/review").json()["items"]
@@ -117,8 +123,7 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
         datetime.fromisoformat(claim["claimedAt"]) + review_claims.CLAIM_TTL
     )
     admin = login(client, "admin")
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 23, "secondCheckBlind": True,
-                                                                "partCheckAllowed": True}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 100, "secondCheckBlind": True}
     assert client.get(path + "/review").json()["items"] == []
     visible, = client.get(path + "/review", params={"includeClaimed": True}).json()["items"]
     assert visible["claimedBy"] == "member" and visible["claimedAt"] == claim["claimedAt"]
@@ -146,8 +151,7 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     photo = next(item for item in client.get(path + "/review").json()["items"] if item["kind"] == "photo")
     assert client.post(actions, headers=admin, json={"item": photo["id"], "action": "claim"}).is_success
     member = login(client, "member")
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 23, "secondCheckBlind": True,
-                                                                "partCheckAllowed": True}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 100, "secondCheckBlind": True}
     takeover = client.post(actions, headers=member, json={"item": photo["id"], "action": "takeover"})
     assert takeover.json()["claimedBy"] == "member"
 

@@ -12,7 +12,7 @@ from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.engine.enhancement_portable import tiled
 from backend.engine.enhancement_runtime import Processor
 from backend.engine.enhancement_training_input import materialize
-from backend.tests.test_api_v2 import save_good_label, create, imported, photos, server, wait
+from backend.tests.test_api_v2 import create, imported, photos, server, wait
 
 
 @pytest.mark.parametrize("width,height", [(32, 24), (224, 224), (960, 540)])
@@ -166,7 +166,7 @@ def test_real_audit_refuses_a_new_miss_hidden_by_the_same_review(server, monkeyp
     pid = create(api, "보정 후 새로 놓친 불량")
     imported(api, pid, per_label=16)
     base = f"/api/v2/projects/{pid}"
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     model = train(api, pid)["modelId"]
     wait_for_model_timings()
     runtimes = [SimpleNamespace(metadata={"classes": ["OK", "NG"]}) for _ in range(2)]

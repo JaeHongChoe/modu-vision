@@ -8,7 +8,7 @@ CURSORS = {
     "list_photos": "cursor", "excluded_photos": "cursor",
 }
 OFFSETS = {
-    "list_inspections", "project_models", "review_queue", "disagreements", "list_label_requests",
+    "list_inspections", "project_models", "review_queue", "disagreements",
     "server_queue", "list_inference_keys", "list_registered_folders",
 }
 PROJECTS = {"list_projects", "home_summary"}

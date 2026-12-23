@@ -78,7 +78,7 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(M.settingText(0.98, 0.88, false)).toBe('판정 기준 98% · 자동 불합격 중지');
   });
 
-  it('두 사람 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
+  it('두 번째 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
     const now = {
       samples: 0,
       overturned: 0,
@@ -444,7 +444,7 @@ describe('결과 화면 예측의 단서', () => {
     expect(html).not.toContain('1,000장');
     expect(html).toContain('표본 확인에 적용하는 비율이 100%');
     expect(html.match(/표본 확인에 적용하는 비율/g)).toHaveLength(1);
-    expect(html).toContain('한 번 확인 대상이 된 사진은 다시 검사해도 사람이 확인합니다.');
+    expect(html).toContain('같은 부품으로 묶인 사진은 처음 정한 표본 구분을 따를 수 있습니다.');
     expect(html).not.toContain('표본 설정');
     expect(html).toContain('‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다.');
     expect(html).toContain('모두 사람이 확인합니다');

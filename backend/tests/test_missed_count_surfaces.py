@@ -9,7 +9,6 @@ automatic pass closed and asks for a written reason when designating.
 import pytest
 
 from backend.api.v2 import designation, report_cover, training_options
-from backend.tests.drift_seed import WATCH_OFF
 
 
 def detection_result():
@@ -62,7 +61,7 @@ def test_location_misses_alone_still_warn_and_keep_automatic_pass_closed():
     assert designation.has_misses(facts)
     # The minimum is the floor of 30 at the least, so the evaluation needs that many defect photos.
     enough = dict(facts, defects=max(facts["defects"], designation.MINIMUM_FLOOR))
-    state = dict(activeModelId="m", **WATCH_OFF)
+    state = dict(activeModelId="m")
     assert designation.pass_criterion(state, "m", enough)["rule"] == "held"
     located = dict(enough, missedLocations=0)
     assert designation.pass_criterion(state, "m", located)["rule"] == "stored_evaluation"
@@ -72,7 +71,7 @@ def test_location_misses_alone_still_warn_and_keep_automatic_pass_closed():
 
 def test_a_defect_labelled_as_a_normal_class_keeps_the_automatic_pass_closed_even_with_enough_defects():
     facts = dict(defects=40, missed=0, missedLocations=None, misclassifiedDefects=2)
-    state = dict(activeModelId="m", **WATCH_OFF)
+    state = dict(activeModelId="m")
     assert designation.has_misses(facts)
     assert designation.pass_criterion(state, "m", facts)["rule"] == "held"
     assert designation.pass_criterion(state, "m", dict(facts, misclassifiedDefects=0))["rule"] == "stored_evaluation"
@@ -148,7 +147,7 @@ def test_renamed_good_class_preserves_correctness_and_pre_threshold_misses(tmp_p
     project = dict(task="classification", models_dir=tmp_path)
     inputs = [("a", "흠", "원형", .99), ("b", "원판", "원형", .99),
               ("c", "흠", "흠", .98), ("d", "흠", "원형", .47)]
-    evaluation = dict(split="test", readUpright=True, confusion=dict(labels=["원형", "흠"]),
+    evaluation = dict(split="test", confusion=dict(labels=["원형", "흠"]),
                       predictionRows=[dict(photoId=pid, prediction=pred, confidence=conf)
                                       for pid, _, pred, conf in inputs])
     state = dict(normal_label="원판", normal_aliases=["원형"], labels=["원판", "흠"],

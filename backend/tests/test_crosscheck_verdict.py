@@ -16,8 +16,7 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import inspection, store
-from backend.tests.photo_shown import look
-from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train  # noqa: F401  (fixture)
+from backend.tests.test_api_v2 import create, imported, png, server, train  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -45,7 +44,7 @@ def goodbad(app, api, name, *, designated=True):
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, "model", "training", last_state="done")
@@ -84,10 +83,7 @@ def upload(api, base, names, model="model"):
     return base + "/inspections/" + sent.json()["id"]
 
 
-def decide(api, run, summary, pid, decision, revision, *, seen=True, **extra):
-    """The person opens the photo before a pass, as the screen does (``seen=False``: sends the request only)."""
-    if seen and decision != "NG":
-        look(api, run, pid)
+def decide(api, run, summary, pid, decision, revision, **extra):
     return api.post(f"{run}/photos/{pid}/decision", json={
         "decision": decision, "revision": revision, "policyRevision": summary["policyRevision"], **extra})
 
@@ -152,10 +148,9 @@ def disagree(api, base, *, vote=None):
         action = dict(action="decide", verdict=vote, visibleMs=500)
     else:
         action = dict(action="disagree")
-    look(api, f"{base}/inspections/{item['run']}", item["photoId"])  # the second person opens the photo
     for step in (dict(action="claim"), action):
-        sent = api.post(base + "/review/actions", json={"item": item["id"], "note": "긁힘이 보입니다.", **step})
-        assert sent.is_success, sent.text
+        api.post(base + "/review/actions", json={"item": item["id"], "note": "긁힘이 보입니다.",
+                                                  **step}).raise_for_status()
 
 
 @pytest.fixture(scope="module")
@@ -186,7 +181,9 @@ def test_reversed_pass_is_not_carried_into_later_inspections(server, monkeypatch
     assert decide(api, first, summary, 1, "OK", 0).status_code == 200
     second = upload(api, base, ["part.png"])
     terminal(api, second)
-    assert passed(api, second) == 1  # the same photo: the person's pass is carried
+    # C1 (adjusted by the worker): no pass is carried, so the carried pass this finding started from no longer
+    # exists. The same photo waits for a person in the later inspection; what follows must keep it that way.
+    assert passed(api, second) == 0 and rows(api, second)["part.png"][2] is None
     # The inspector finds the scratch and takes the pass back in the inspection where it was given.
     if correction == "reject":
         changed = decide(api, first, summary, 1, "NG", 1, override=True)
@@ -241,9 +238,10 @@ def test_latest_human_reject_is_not_replaced_by_an_earlier_pass(server, monkeypa
             clock.setattr(inspection, "datetime", Earlier)
             second = upload(api, base, ["part.png"])
             two = terminal(api, second)
-        # The earlier creation time does not hide the pass: what people decided is not ordered by the clock.
-        assert rows(api, second)["part.png"][2] == "OK"
-        assert decide(api, second, two, 1, "NG", 1).status_code == 200
+        # C1 (adjusted by the worker): no pass is carried, so the later inspection does not repeat the earlier pass
+        # whatever the clock says; the photo waits for a person, who rejects it there (its first decision).
+        assert rows(api, second)["part.png"][2] is None
+        assert decide(api, second, two, 1, "NG", 0).status_code == 200
     third = upload(api, base, ["part.png"])
     terminal(api, third)
     assert passed(api, third) == 0
@@ -332,7 +330,7 @@ def test_change_during_a_running_inspection_stops_later_passes(server, monkeypat
         elif change == "target":
             api.patch(base, json={"missRateTarget": .01}).raise_for_status()
         elif change == "normal":
-            save_good_label(api, base, "NG").raise_for_status()
+            api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
         elif change == "revoke":
             allow_exception(api, base, False).raise_for_status()
         else:
@@ -344,7 +342,10 @@ def test_change_during_a_running_inspection_stops_later_passes(server, monkeypat
         gate.set()
     terminal(api, run)
     result = rows(api, run)
-    assert result["a.png"] == ("OK", None, None)  # decided before the change
+    # Decided before the change: a re-check since, and what was said then stands beside it.
+    first = next(row for row in api.get(run + "/photos").json()["items"] if row["name"] == "a.png")
+    assert result["a.png"] == ("REVIEW", None, None)
+    assert (first["recordedVerdict"], first["reasonCode"]) == ("OK", first["handoutStop"]["code"])
     assert result["b.png"] == result["c.png"] == ("REVIEW", reason, None)
     # A reject stands, except when the meaning of the labels themselves changed.
     assert result["ng.png"] == (("REVIEW", reason, None) if change == "normal" else ("NG", None, None))
@@ -421,7 +422,7 @@ def test_sorting_project_with_a_class_named_ok_reports_no_pass(server, monkeypat
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    save_good_label(api, base, None).raise_for_status()  # the manager: no label means good here
+    api.patch(base, json={"normalLabel": None}).raise_for_status()  # the manager: no label means good here
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, "model", "training", last_state="done")

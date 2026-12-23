@@ -565,8 +565,8 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
               `확인 대기 ${row.reviewCount}장`,
             );
           } else {
-            await expect(progress).toContainText('재검으로 남은 사진이 없습니다.');
-            await expect(progress).toContainText('조회 당시 재검으로 남은 사진이 없습니다.');
+            await expect(progress).toContainText('확인 대기인 사진이 없습니다.');
+            await expect(progress).toContainText('조회 당시 확인 대기인 사진이 없습니다.');
             await expect(dock.locator('.tl-card.final .tl-reply')).toContainText(
               '검사 기록에서 최신',
             );

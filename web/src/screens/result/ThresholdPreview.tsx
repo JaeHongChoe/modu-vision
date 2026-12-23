@@ -170,8 +170,7 @@ export function ThresholdPreviewCard({
 
 /**
  * 확인할 것이 없는 판정 기준은 제목 한 줄로 접는다. 처음부터 펼쳐야 하는 카드는 접힘 자체를 두지 않는다.
- * 접힌 채 시작한 뒤 기준을 저장하거나 알릴 한계가 생기면 접힘을 없애고 다시 접지 않는다.
- * 그때도 저장하던 화면을 다시 만들지 않도록 감싼 요소는 남기고 제목만 뺀다.
+ * 접힌 채 시작한 뒤 기준을 저장하거나 놓친 불량이 생기면 펼친다 (저장하던 화면을 다시 만들지 않도록 접힘은 남긴다).
  */
 function PreviewFold({
   preview: p,
@@ -183,21 +182,24 @@ function PreviewFold({
   children: ReactNode;
 }) {
   const calm = canFoldPreview(p, decided);
-  const [started] = useState(calm);
-  const [folds, setFolds] = useState(calm);
+  const [foldable] = useState(calm);
+  const [wasCalm, setWasCalm] = useState(calm);
   const [open, setOpen] = useState(false);
-  if (folds && !calm) setFolds(false);
-  if (!started) return children;
+  if (calm !== wasCalm) {
+    setWasCalm(calm);
+    if (!calm) setOpen(true);
+  }
+  if (!foldable) return children;
   const counts =
     pointAt(p, p.currentThreshold)?.opened ?? countOutcomes(p, p.currentThreshold, false);
   return (
     <details
-      className={folds ? 'adv detail-metrics' : undefined}
-      data-testid={folds ? 'threshold-fold' : undefined}
-      open={open || !folds}
+      className="adv detail-metrics"
+      data-testid="threshold-fold"
+      open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary hidden={!folds}>
+      <summary>
         {M.foldTitle(
           cutoff(p.currentThreshold),
           measuredPreview(p, p.currentThreshold, counts).missed,

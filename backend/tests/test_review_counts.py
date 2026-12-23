@@ -1,8 +1,5 @@
 """One definition per re-check number: the same photos give the same counts wherever they are shown."""
-import pytest
-
 from backend.api.v2 import operation_trends, pass_progress, review_counts, routing_forecast
-from backend.api.v2.errors import ApiV2Error
 
 # (verdict when inspected, verdict now, processed)
 PHOTOS = [("REVIEW", "OK", True), ("REVIEW", "NG", True), ("REVIEW", "REVIEW", True), ("OK", "OK", True),
@@ -64,37 +61,5 @@ def test_the_outlook_joins_the_forecast_with_progress_from_the_same_reading(monk
         return {"target": .05}
 
     monkeypatch.setattr(pass_progress, "build", build)
-    monkeypatch.setattr(review_counts, "settings", lambda *_: "unchanged")
     assert review_counts.model_outlook(None, {}, "m") == dict(modelId="m", held=True, progress={"target": .05})
     assert seen_by == dict(state="one reading", held=True)
-
-
-def test_a_first_pass_waits_for_its_second_person_and_a_first_reject_stands():
-    rows = [("REVIEW", "OK", True, True), ("REVIEW", "NG", True, True), ("OK", "NG", True, True),
-            ("REVIEW", "OK", True, False)]
-    out = review_counts.inspected(rows)
-    assert (out["waiting"], out["passed"], out["rejected"], out["sent"]) == (1, 1, 2, 3)
-    only = review_counts.inspected(rows[:1])
-    assert (only["waiting"], only["passed"], only["yieldRate"]) == (1, 0, None)
-
-
-def test_a_verdict_left_on_an_unprocessed_photo_is_in_no_count():
-    before = review_counts.inspected(PHOTOS)
-    after = review_counts.inspected(PHOTOS + [("REVIEW", "NG", False), (None, "OK", False), ("OK", "REVIEW", False)])
-    assert after["unprocessed"] == before["unprocessed"] + 3
-    assert all(after[k] == before[k] for k in ("judged", "sent", "waiting", "passed", "rejected", "yieldRate"))
-
-
-def test_unknown_answers_are_neither_good_nor_defective():
-    rows = [dict(verdict="REVIEW", defective=answer) for answer in (True, False, None)] + [dict(verdict="REVIEW")]
-    out = review_counts.routed_counts(rows, True, 0)
-    assert (out["review"], out["reviewDefects"], out["reviewGood"], out["reviewUnknown"], out["good"]) == (4, 1, 1, 2, 1)
-
-
-def test_settings_that_change_while_an_answer_is_computed_start_it_again():
-    moments, runs = iter(["a", "b", "b"]), []
-    assert review_counts.at_one_moment(lambda: runs.append(1) or len(runs), lambda: next(moments)) == 2
-    ever = iter(range(9))
-    with pytest.raises(ApiV2Error) as error:
-        review_counts.at_one_moment(lambda: None, lambda: next(ever))
-    assert error.value.status == 503

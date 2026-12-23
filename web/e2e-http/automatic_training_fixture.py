@@ -1,12 +1,9 @@
-"""A project whose automatic training finished, with the durations measured on the development server.
-
-``--first-only`` records only its first candidate, as when a search was stopped after it."""
+"""A project whose automatic training finished, with the durations measured on the development server."""
 import json
 from pathlib import Path
 import sys
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -19,7 +16,7 @@ from .evaluation_fixture import MODEL
 SECONDS = (34.8, 754.4)  # the quick default candidate, then the fine-tuned one
 
 
-def seed(project_dir, first_only=False):
+def seed(project_dir):
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
@@ -37,21 +34,10 @@ def seed(project_dir, first_only=False):
     # Same device setting and training profile as the browser server (web/e2e-http/global-setup.ts).
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         project_dir=Path(project_dir), device_preference="cpu", v2_training_profile="product")))
-    # The conditions are the ones the product asks for: every candidate that an automatic training would run now.
-    asked = []
-
-    def ask(request, project_id, basis, device=None):
-        asked.append(basis)
-        return dict(estimatedSeconds=0, basis=None)
-
-    with patch.object(durations, "estimate", ask):
-        routes._automatic_estimate(request, project, 2)
-    first, second = asked
-    durations.record(request, pid, "job_first_" + pid, first, SECONDS[0])
-    if not first_only:
-        durations.record(request, pid, "job_second_" + pid, second, SECONDS[1])
+    basis = routes._duration_basis(request, project, store.read_state(project), "fast")
+    durations.record(request, pid, MODEL, {**basis, "validationOnly": True}, SECONDS[0])
     return pid
 
 
 if __name__ == "__main__":
-    print(json.dumps({"project": seed(sys.argv[1], "--first-only" in sys.argv[2:])}))
+    print(json.dumps({"project": seed(sys.argv[1])}))

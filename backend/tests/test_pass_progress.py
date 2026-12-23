@@ -12,7 +12,6 @@ from backend.api.v2 import designation, drift_watch
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import pass_progress as progress
 from backend.api.v2.sequential_gate import needed
-from backend.tests.drift_seed import WATCH_OFF
 
 NOW = datetime(2026, 12, 20, 9, tzinfo=timezone.utc)
 PROJECT = {"task": "classification"}
@@ -48,7 +47,7 @@ COMBINATIONS = list(itertools.product(
      dict(caught=97, pendingDeadline=1., pendingSince=0.),
      dict(caught=97, missed=1, observedPassMiss=True, unmeasuredPassMiss=True)),
     ({}, dict(inputsKnown=False), dict(baseReason="no_independent_defect_check")),
-    (None, "inspection_region_missed"), (False, True, "no_reference")))
+    (None, "inspection_region_missed"), (False, True)))
 
 
 def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
@@ -57,12 +56,10 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
     seen = set()
     for active, facts, field, extra, region, drift in COMBINATIONS:
         state = {"activeModelId": "m" if active else "x", "fieldAuditPercent": 100}
-        if drift != "no_reference":  # merged with rc-drift-1: without a reference the watch holds every pass
-            state.update(WATCH_OFF)
-        if drift is True:
+        if drift:
             state[drift_watch.HOLD] = {"modelId": "m"}
         cfg = dict(config(state), storedPassFacts=facts, **extra)
-        cfg = dict(evidence.current_controls(cfg, state, stream=drift_watch.ANY_INPUT), **extra)
+        cfg = dict(evidence.current_controls(cfg, state), **extra)
         gate = gate_of(cfg, at=10., **field)
         held = bool(gate["reviewAllNormal"] or region
                     or designation.pass_criterion(state, "m", facts)["rule"] == "held")
@@ -76,7 +73,7 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
 
 def test_a_hold_the_list_cannot_name_is_still_shown(monkeypatch):
     gate = gate_of(config({"activeModelId": "m"}), caught=97)
-    rows, *_ = listed(monkeypatch, {"activeModelId": "m", **WATCH_OFF}, gate, applied={"fieldReason": "something_new"})
+    rows, *_ = listed(monkeypatch, {"activeModelId": "m"}, gate, applied={"fieldReason": "something_new"})
     assert rows[-1] == dict(key="other", state="unmet", reason="something_new")
 
 
@@ -238,7 +235,7 @@ def test_anomaly_scores_between_the_edges_still_go_to_people():
 
 def test_build_reports_nothing_to_estimate_once_open_and_nothing_for_sorting(monkeypatch):
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: MET)
-    state = {"activeModelId": "m", **WATCH_OFF}
+    state = {"activeModelId": "m"}
     seen = dict(state=state, applied={}, gate=gate_of(config(state), caught=97), rows=rows_of(), known=True,
                 rejectHeld=False, percent=5)
     out = progress.PassProgress(**progress.build(PROJECT, "m", seen, False))

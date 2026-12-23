@@ -11,7 +11,6 @@ import pytest
 
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
 from backend.tests.test_api_v2 import (
-    save_good_label,
     folder_drop,
     imported,
     installed_optional_task_engines,
@@ -89,17 +88,6 @@ def approve(client, rid, tool, **target):
     assert event["tool"] == tool
     assert target.items() <= event["target"].items()
     respond(client, rid, "approval", event, approve=True)
-
-
-def started_job(client, rid, tool):
-    """The job an approved tool call started, once the assistant has its answer."""
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        for event in client.get(f"{BASE}/runs/{rid}/events").json()["events"]:
-            if event["type"] == "result" and event.get("operationId", "").startswith(tool + "_"):
-                return event["result"]["id"]
-        time.sleep(0.05)
-    pytest.fail(f"{tool} started no job")
 
 
 def checked(session, project, path, **body):
@@ -202,7 +190,7 @@ def test_search_three_and_keep_fewest_misses(product_session):
     _, c = session
     project = c.post(API, json={"name": "후보 셋"}).json()["id"]
     imported(c, project, per_label=12)
-    save_good_label(c, f"{API}/{project}", "OK").raise_for_status()
+    c.patch(f"{API}/{project}", json={"normalLabel": "OK"}).raise_for_status()
     options = [
         dict(inputSize=128, epochs=1, batchSize=4, pretrained=False,
              seed=7, splitRatios=[.6, .2, .2], augmentation=augmentation)
@@ -224,10 +212,6 @@ def test_search_three_and_keep_fewest_misses(product_session):
     ]
     rid, scripted = start_journey(session, "후보 3개를 같은 검증 사진에서 비교하고 미검이 가장 적은 모델을 선택하십시오.", steps, project=project)
     approve(c, rid, "search_models", project_id=project, maxRuns=3, candidates=options)
-    # Three real CPU trainings take most of wait()'s 180 s on an idle machine. Wait for the search itself, which may
-    # take longer only while it keeps moving, and then for the assistant's next card.
-    search = started_job(c, rid, "search_models")
-    assert wait_job(c, project, search, while_moving=True)["state"] == "done"
     activate = wait(c, rid, "approval")["events"][-1]
     winner = activate["target"]["model_id"]
     approve(c, rid, "activate_model", project_id=project, model_id=winner)

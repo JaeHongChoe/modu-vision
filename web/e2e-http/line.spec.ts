@@ -170,7 +170,9 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       const inputs = overview.getByRole('region', { name: '입력', exact: true });
       const start = inputs.getByRole('button', { name: '실시간 검사 시작' });
       const open = inputs.getByRole('link', { name: /실시간 검사 .*열기/ });
-      const reviews = todo.getByRole('button', { name: `재검 ${six.reviewCount}장 확인 시작` });
+      const reviews = todo.getByRole('button', {
+        name: `확인 대기 ${six.reviewCount}장 · 재검 확인 시작`,
+      });
       expect(six.reviewCount).toBeGreaterThan(0);
       const missing = async () => {
         await expect(todo.getByRole('alert')).toContainText(

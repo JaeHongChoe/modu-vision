@@ -244,7 +244,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
               ? L.decision.needsReview
               : r.verdict === 'REVIEW'
                 ? M.results.inspection.undone
-                : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+                : r.needsReview === false && r.verdict === 'NG'
                   ? L.decision.automatic(M.results.verdict[r.verdict]!)
                   : L.decision.undone,
       );
@@ -404,12 +404,9 @@ export function describeApproval(
         resolve: '전문가 검토 완료',
         agree: '첫 검토에 동의',
         disagree: '첫 검토에 이의 제기',
-        decide: '두 번째 판정 기록',
       };
       if (target.item) lines.push(`검토 항목 · ${target.item}`);
       if (target.action) lines.push(actions[target.action] ?? target.action);
-      if (target.action === 'decide' && target.verdict)
-        lines.push(`판정 · ${M.results.verdict[target.verdict] ?? target.verdict}`);
       break;
     }
     case 'revoke_inference_key':

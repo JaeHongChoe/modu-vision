@@ -2,7 +2,6 @@ import { classificationReadinessByCount } from '../../domain/checks';
 import { photoWork as W } from '../../messages.photowork';
 import type { EvaluationCharts, OperationsStatus, RoutingForecast } from '../generated';
 import { createHttpCalibration } from '../calibration';
-import { createHttpEvaluationSheets } from '../evaluationSheets';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import type {
   FieldSettings,
@@ -12,19 +11,17 @@ import type {
 } from '../generated';
 import { fieldService } from '../field';
 import { trendsService } from '../trends';
-import { lineOriginalsService } from '../lineOriginals';
-import { lineResponseService } from '../lineResponse';
 import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
 import { projectAccessHttp } from '../projectAccess';
 import { labelQualityHttp } from '../labelQuality';
-import { labelRequestsHttp } from '../labelRequests';
 import {
   ApiError,
   type Api,
   type Dataset,
   type DeletedModelSummary,
+  type Explanation,
   type FailedFile,
   type ImportInput,
   type Photo,
@@ -48,7 +45,6 @@ import type {
   InspectionSource,
 } from '../inspection';
 import type {
-  AutomaticEstimate,
   CandidateEstimate,
   ModelComparison,
   ModelDescription,
@@ -68,7 +64,6 @@ import { readPackage } from '../../domain/zip';
 import { SAMPLE_PROJECT_NAME } from '../../messages.home';
 import { evidence } from '../../messages.evidence';
 import { createHttpEvaluations, inputChangesFromServer, settleEvaluation } from './evaluationHttp';
-import { httpExplanation } from './explanationHttp';
 import {
   maskInfo,
   segmentationDataset,
@@ -249,11 +244,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     const { data, headers } = await http.patchWithHeaders<ServerProject>(
       `/projects/${id}`,
       settings,
-      expectedRevision
-        ? { 'If-Match': expectedRevision }
-        : 'normalLabel' in settings
-          ? {}
-          : ifMatch(id),
+      expectedRevision ? { 'If-Match': expectedRevision } : ifMatch(id),
     );
     const tag = headers.get('etag');
     if (tag) etags.set(id, tag);
@@ -347,13 +338,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     return out;
   };
 
-  /** 이름표와 사진 수, 그리고 서버가 그것을 센 때의 설정 번호 */
-  const fetchCounts = async (projectId: string) => {
-    const { data, headers } = await http.getWithHeaders<ServerCountsOnly>(
-      `/projects/${projectId}/photos/counts`,
-    );
-    return { ...data, settingsRevision: headers.get('x-mv-settings-revision') };
-  };
+  const fetchCounts = (projectId: string) =>
+    http.get<ServerCountsOnly>(`/projects/${projectId}/photos/counts`);
 
   /** 조건에 맞는 사진을 want장까지 쪽을 이어 받는다. */
   async function fetchFiltered(projectId: string, query: string, want: number) {
@@ -390,7 +376,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     all = false,
     target?: string,
   ): Promise<{ dataset: Dataset }> {
-    const { counts, duplicateCount, inputIssues, settingsRevision } = await fetchCounts(projectId);
+    const { counts, duplicateCount, inputIssues } = await fetchCounts(projectId);
     const loaded = (dataset: Dataset) => ({
       dataset: inputIssues ? { ...dataset, inputIssues } : dataset,
     });
@@ -477,10 +463,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           : fetchFiltered(projectId, b.query, Math.min(b.total, depthOf(projectId, b.key))),
       ),
     );
-    return loaded({
-      ...datasetFromServer(await linked(pages.flat()), counts, photoUrl, duplicateCount),
-      settingsRevision,
-    });
+    return loaded(datasetFromServer(await linked(pages.flat()), counts, photoUrl, duplicateCount));
   }
 
   function requireProject(id: string): void {
@@ -572,7 +555,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   const api: Api = {
     projectAccess: projectAccessHttp(http),
     labelQuality: labelQualityHttp(http),
-    labelRequests: labelRequestsHttp(http),
     capabilities: {
       teamSettings: import.meta.env.VITE_TEAM_AUTH === '1',
       readFiles: true,
@@ -697,12 +679,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
 
-    async setNormalLabel(id, label, revision) {
+    async setNormalLabel(id, label) {
       requireProject(id);
-      // 뒤에서 새로 읽은 번호로 대신 보내지 않는다. 사람이 본 이름표의 번호가 없으면 서버가 거절한다.
-      const p = await projectCall(() =>
-        patchSettings(id, { normalLabel: label }, revision ?? undefined),
-      );
+      const p = await projectCall(() => patchSettings(id, { normalLabel: label }));
       return toProject(p);
     },
 
@@ -789,7 +768,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       let done = 0;
       let bytesDone = 0;
       let added = 0;
-      let recordedDefects = 0;
       let lastError: ApiError | null = null;
       let failCode = 'import-failed';
       const receivedPaths: string[] = [];
@@ -903,7 +881,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         }
         if (job && job.state === 'done') {
           added += job.import?.added ?? 0;
-          recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
@@ -974,14 +951,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         skipped: skippedAll.length,
         skippedLines: skippedLines(skippedAll),
         ...(plan.loneFolder ? { loneFolder: plan.loneFolder } : {}),
-        ...(recordedDefects ? { recordedDefects } : {}),
         failed,
         cancelled,
         ...(interrupted ? { interrupted, receivedPaths, retryOriginal } : {}),
       };
     },
 
-    async movePhotos(projectId, photoIds, target, onProgress, revisions) {
+    async movePhotos(projectId, photoIds, target, onProgress, revisions, reason) {
       const label = target === UNLABELED ? null : labelNameOf(target);
       // 서버가 한 번에 옮긴다: 모두 옮기거나, 오류가 나면 한 장도 옮기지 않는다.
       onProgress?.(0, photoIds.length);
@@ -991,6 +967,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             ids: photoIds,
             label,
             revisions,
+            reason,
           }),
         );
       onProgress?.(photoIds.length, photoIds.length);
@@ -1297,12 +1274,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         { advanced },
       );
     },
-    estimateAutomatic(projectId, runs) {
-      return http.post<AutomaticEstimate>(
-        `/projects/${projectId}/training/estimate?automaticRuns=${runs}`,
-        {},
-      );
-    },
     describeModel(projectId, modelId, description) {
       return projectCall(() =>
         http.patch<ModelDescription>(
@@ -1562,17 +1533,17 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...resultsFromServer(raw as ServerEvaluation, photoUrl, {}, canExport),
         selection,
         evaluationFacts,
-        evaluationOrientation: (raw as ServerEvaluation).evaluationOrientation,
       };
     },
 
-    async resolveWrongPhoto(projectId, wrongIdValue, action, correction) {
+    async resolveWrongPhoto(projectId, wrongIdValue, action, correction, reason) {
       if (action !== 'relabel') throw notReady(M.soonNames.thisAction);
       // Saving the newest revision fetched on click would overwrite an edit made after the page was displayed.
       if (!correction)
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       await http.patch(`/projects/${projectId}/photos/${encodeURIComponent(wrongIdValue)}`, {
         ...correction,
+        reason,
         existingLabelOnly: true,
       });
       return api.getResults(projectId);
@@ -1762,7 +1733,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     decideInspection(projectId, runId, rowId, decision, guard): Promise<InspectionRow> {
       // 사진 번호(주소)와 화면이 보인 기록 번호(revision)를 함께 보낸다: 그사이 사진의 판정 기록이 바뀌었으면
       // 서버가 409(revision_conflict)로 거절하고, 다른 사진에 적용되지 않는다.
-      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남기는 참고 값이다. 합격은 서버가 사진을 보낸 기록으로 받는다.
+      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남긴다. 0.4초 미만의 합격은 서버도 거절한다.
       return decisions.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision`,
         {
@@ -1779,12 +1750,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return http.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/settlement`,
         { decision, reason, revision: guard.revision, policyRevision: guard.policyRevision },
-      );
-    },
-    closeInspectionRecord(projectId, runId, rowId, note): Promise<InspectionRow> {
-      return decisions.post<InspectionRow>(
-        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/handled`,
-        { note },
       );
     },
     undoInspection(projectId, runId, rowId, guard): Promise<InspectionRow> {
@@ -1856,7 +1821,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         `/projects/${encodeURIComponent(projectId)}/models/${encodeURIComponent(modelId)}/evaluation-charts`,
       );
     },
-    explanation: httpExplanation(http),
+    explanation: (url) => http.get<Explanation>(url.replace(/^\/api\/v2(?=\/)/, '')),
     routingForecast: (projectId, modelId) =>
       http.get<RoutingForecast>(
         `/projects/${encodeURIComponent(projectId)}/models/${encodeURIComponent(modelId)}/routing-forecast`,
@@ -1869,11 +1834,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     organize: createHttpOrganize(http),
     field: fieldService(http, pollMs),
     trends: trendsService(http),
-    lineOriginals: lineOriginalsService(http),
-    lineResponse: lineResponseService(http),
     acceleration: accelerationService(http),
     calibration: createHttpCalibration(http),
-    evaluationSheets: createHttpEvaluationSheets(http),
     site: createHttpSite(http, async (id, expected) => (await latestModel(id, expected)).modelId),
     trainingInsight: createHttpTrainingInsight(http),
   };

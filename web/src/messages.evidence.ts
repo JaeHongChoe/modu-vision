@@ -19,6 +19,7 @@ export const evidence = {
     open: '허용',
     held: '보류',
     goodOnly: '불량 검증 없음',
+    unconfirmed: '확인 불가',
   },
   /** 블록 첫 줄: 작업자의 말로 한 문장. 숫자는 근거 보기 안에 둔다. */
   changedRole:
@@ -55,12 +56,6 @@ export const evidence = {
         '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.',
       drift_hold:
         '최근 사진이 운영 모델의 평가 사진과 달라져 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 해제하십시오.',
-      drift_no_reference:
-        '운영 모델에 비교 기준이 없어 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 담당자가 비교 기준을 만드십시오.',
-      drift_calculation_failed:
-        '변화 감지가 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 시도하며, 계속되면 서버 관리자에게 알리십시오.',
-      drift_collecting:
-        '변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 확인을 마칠 때까지 합격 후보는 사람이 확인합니다.',
       other: '근거가 부족해, 모델이 양품으로 본 사진도 사람이 확인합니다.',
     } as Record<string, string>,
     open: (defects: number) =>
@@ -72,8 +67,11 @@ export const evidence = {
       '현장 확인 결과 놓칠 수 있는 비율이 목표를 넘어 자동 합격을 다시 보류했습니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
     goodOnly: (share: string | null) =>
       share
-        ? `양품 사진만으로 기준을 정해 불량을 얼마나 놓치는지는 확인하지 않았습니다. 점수가 높은 상위 ${share}의 사진은 사람이 확인합니다.`
-        : '양품 사진만으로 기준을 정해 불량을 얼마나 놓치는지는 확인하지 않았습니다. 점수가 높은 사진은 사람이 확인합니다.',
+        ? `양품 사진만으로 기준을 정해 불량을 얼마나 놓치는지는 확인하지 않았습니다. 점수가 높은 상위 ${share}의 사진뿐 아니라 합격 후보도 모두 사람이 확인하십시오.`
+        : '양품 사진만으로 기준을 정해 불량을 얼마나 놓치는지는 확인하지 않았습니다. 점수가 높은 사진뿐 아니라 합격 후보도 모두 사람이 확인하십시오.',
+    /** 응답이 불완전하거나 이전 형식이라 허용인지 알 수 없다 */
+    unconfirmed:
+      '자동 합격 허용 여부를 확인할 수 없습니다. 합격 후보를 모두 확인하고 현재 기준을 다시 불러오십시오.',
   },
   /** 보류 중 진행 한 줄. 조건(모두 놓치지 않음)은 근거 보기를 열지 않아도 본문에 있다 */
   progress: (more: number, minimum?: number) => {
@@ -86,7 +84,7 @@ export const evidence = {
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
+      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${ko(s.missed)}장`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
     const errors =
       s.defects && s.misclassifiedDefects != null
@@ -141,14 +139,6 @@ export const evidence = {
       '확인 기한을 넘긴 무작위 표본이 남아 있습니다. 대기 중인 표본을 확인하면 보류 조건을 다시 평가합니다.',
     unverifiable_inputs:
       '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없어 자동 합격을 허용할 수 없습니다.',
-    drift_hold:
-      '최근 사진이 평가 사진과 달라졌습니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 보류를 해제하십시오.',
-    drift_no_reference:
-      '운영 현황의 변화 감지에서 비교 기준 만들기를 누르면 저장된 평가 사진으로 기준을 만듭니다. 그 뒤 받은 사진 200장을 확인하면 자동 합격을 허용할 수 있습니다.',
-    drift_calculation_failed:
-      '변화 감지가 최근 사진의 확인을 마치면 자동으로 풀립니다. 계속되면 서버 관리자에게 알리십시오.',
-    drift_collecting:
-      '운영 모델을 지정하거나 변화 감지의 보류를 해제한 뒤에는 입력마다 사진 200장을 먼저 비교합니다. 검사를 계속하면 자동으로 판단합니다.',
     other: '근거가 부족합니다.',
   } as Record<string, string>,
   fact: {
@@ -234,10 +224,16 @@ export const evidence = {
         ...(pending > 0 ? [`확인 전 ${ko(pending)}개`] : []),
       ].join(' · '),
     auditNone: '아직 뽑힌 사진이 없습니다',
+    /** 서버가 표본의 수를 일부 보내지 않았다. 0으로 보이지 않고, 아는 놓침은 그대로 말한다 */
+    auditUnknown: (missed: number) =>
+      missed > 0 ? `표본 수 확인 불가 · 놓친 불량 ${ko(missed)}개` : '표본 수 확인 불가',
+    auditPendingUnknown: '확인 전 표본 수 확인 불가',
     /** 여러 모델·합격선을 시도할수록 잘못 열릴 위험이 커지므로 함께 보인다 */
     units: '이 프로젝트의 모델·합격선',
-    unitsValue: (registered: number, opened: number) =>
-      `${ko(registered)}개 등록 · 그중 현장 검증으로 허용 ${ko(opened)}개`,
+    unitsValue: (registered: number, opened: number | null) =>
+      opened === null
+        ? `${ko(registered)}개 등록 · 현장 검증으로 허용한 수 확인 불가`
+        : `${ko(registered)}개 등록 · 그중 현장 검증으로 허용 ${ko(opened)}개`,
     unsampled: (n: number) =>
       `표본 밖에서 사람이 확인한 ${ko(n)}개는 표시만 하고 근거에는 넣지 않습니다.`,
   },
@@ -275,6 +271,8 @@ export const evidence = {
   /** 일하는 화면(검사 결과·한 장씩 확인·오늘)의 한 줄 */
   held: {
     line: '자동 합격 보류 중 — 모델이 양품으로 본 사진도 확인합니다.',
+    unconfirmed:
+      '자동 합격 허용 여부를 확인할 수 없습니다 — 모델이 양품으로 본 사진도 모두 확인하십시오.',
     count: (n: number) => `이 검사에서 이 때문에 재검이 된 사진 ${ko(n)}장.`,
     link: '근거 보기',
   },
@@ -284,7 +282,11 @@ export const evidence = {
     mismatch: '입력한 문구가 다릅니다.',
     keep: '취소',
   },
-  /** 오늘의 알림 (담당자에게만, 프로젝트 하나에 하나) */
+  /**
+   * 오늘의 알림 (담당자에게만, 프로젝트 하나에 하나).
+   * 저장한 기록에서 나온 알림은 당시의 일로만 쓰고 지금의 허용 여부를 단정하지 않는다.
+   * overdueAudit·defaultHeld는 서버가 지금 상태에서 만들므로 현재형이다.
+   */
   notice: {
     overdueAudit: (project: string) =>
       `${project}에서 확인 기한을 넘긴 표본이 있어 자동 합격을 보류합니다.`,
@@ -299,16 +301,18 @@ export const evidence = {
     closed: (project: string) =>
       `${project}: 현장 확인 결과 놓칠 수 있는 비율이 목표를 넘어 자동 합격을 보류했습니다.`,
     missStillOpen: (project: string) =>
-      `${project}: 놓친 불량 1개가 확인되었습니다. 놓칠 수 있는 비율이 아직 목표 이내여서 자동 합격은 허용 상태입니다. 해당 부품을 확인하십시오.`,
+      `${project}: 놓친 불량 1개가 확인되었습니다. 당시에는 놓칠 수 있는 비율이 목표 이내여서 자동 합격을 유지했습니다. 해당 부품과 현재 자동 합격 상태를 확인하십시오.`,
     missWhileHeld: (project: string) =>
-      `${project}: 표본 확인에서 놓친 불량이 추가로 확인되었습니다. 자동 합격은 계속 보류 중입니다.`,
+      `${project}: 표본 확인에서 놓친 불량이 추가로 확인되었습니다. 당시 자동 합격은 이미 보류 중이었습니다. 해당 부품과 현재 자동 합격 상태를 확인하십시오.`,
     opened: (project: string) =>
-      `${project}: 현장에서 확인한 불량을 근거로 놓칠 수 있는 비율이 목표 이내가 되어 자동 합격을 허용했습니다.`,
+      `${project}: 현장에서 확인한 불량을 근거로 놓칠 수 있는 비율이 목표 이내가 되어 당시 자동 합격을 허용했습니다. 현재 자동 합격 상태를 확인하십시오.`,
     /** 열림의 근거 (서버 gate의 근거로 센 불량과 놓친 수) */
-    openedBasis: (defects: number, misses: number) =>
-      misses > 0
-        ? ` 근거: 현장에서 확인한 불량 부품 ${ko(defects)}개 중 놓친 것 ${ko(misses)}개.`
-        : ` 근거: 현장에서 확인한 불량 부품 ${ko(defects)}개, 놓친 것 없음.`,
+    openedBasis: (defects: number, misses: number | null) =>
+      misses === null
+        ? ` 근거: 현장에서 확인한 불량 부품 ${ko(defects)}개 · 놓친 불량 미측정.`
+        : misses > 0
+          ? ` 근거: 현장에서 확인한 불량 부품 ${ko(defects)}개 중 놓친 것 ${ko(misses)}개.`
+          : ` 근거: 현장에서 확인한 불량 부품 ${ko(defects)}개, 놓친 것 없음.`,
     /** 라인 결정의 사진 (새 창) */
     linePhoto: '라인 사진 보기',
     at: (when: string) => ` (${when})`,
@@ -414,7 +418,7 @@ export const evidence = {
     passesBeforeTightening: (n: number) =>
       `목표를 강화하기 전에 자동 합격으로 기록된 판정이 ${ko(n)}건 있습니다. 이미 내린 판정은 유지됩니다.`,
     passesBeforeTighteningList: '판정 번호 보기',
-    auditSecond: (n: number) => `두 사람 확인 비율(${n}%)이 더 크면 그 비율로 뽑습니다.`,
+    auditSecond: '두 사람 확인을 켜 두어 이 비율과 관계없이 모두 확인합니다.',
     modeLabel: '양품만으로 학습한 모델의 시작',
     /** 성공 문장에 넣는 항목 이름 */
     fieldName: {
@@ -435,7 +439,7 @@ export const evidence = {
         label: '검증될 때까지 보류 (기본)',
         needTarget: '목표 미검률을 올바르게 입력하면 확인해야 할 불량 부품 수를 표시합니다.',
         cost: (n: number, target: string) =>
-          `합격 사진도 사람이 모두 확인해야 하며, 놓친 불량 없이 불량 부품 ${ko(n)}개를 확인해야 자동 합격을 허용합니다(목표 미검률 ${target} 기준).`,
+          `합격 사진도 사람이 모두 확인해야 합니다. 목표 미검률 ${target}에서 하나도 놓치지 않는다면 현장 불량 부품 ${ko(n)}개가 필요하며, 놓친 불량이 있으면 더 많이 필요합니다. 다른 보류 조건이 남아 있으면 계속 사람이 확인합니다.`,
       },
     },
   },

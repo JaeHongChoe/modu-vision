@@ -151,7 +151,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     ]);
     await page.keyboard.press('Escape');
     await page.goto('/p/' + id + '/operate');
-    await page.getByRole('button', { name: /라인 재검 2장 확인 시작/ }).click();
+    await page.getByRole('button', { name: /확인 대기 2장 · 라인 재검 확인 시작/ }).click();
     await expect(fail).toBeEnabled();
     await fail.click();
     await review.getByRole('button', { name: '다음 사진 확인' }).click();

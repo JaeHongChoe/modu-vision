@@ -85,15 +85,13 @@ describe('화면 안의 사용 설명서', () => {
     expect(routing.trial).toContain('운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사');
   });
 
-  it('이름은 제안만 하고 양품 이름표를 사람이 확인하는 방법을 사진 가져오기에서 설명한다', () => {
+  it('양품 이름표를 자동으로 고르는 조건과 직접 바꾸는 방법을 사진 가져오기에서 설명한다', () => {
     const start = read('quick-start')
       .split('## 2. 연습 프로젝트에서 사진 정리')[1]!
       .split('## 3.')[0]!;
     expect(read('glossary')).toContain('| ' + board.normalTitle + ' |');
     expect(start).toContain('`' + board.normalTitle + '`');
-    expect(start).toContain('`' + board.normalAsk + '`');
-    expect(start).toContain('제안만으로는 저장하지 않으므로');
-    expect(start).not.toContain('자동으로 선택');
+    expect(start).toContain('하나뿐이면 자동으로 선택됩니다');
     expect(start).toContain('`' + board.normalNone + '`');
     expect(start).toContain('`' + board.normalSave + '`');
     expect(start).toContain('자동 합격 조건은 따로 충족해야 합니다');
@@ -451,15 +449,9 @@ describe('화면 안의 사용 설명서', () => {
     expect(new Set([CARDS.lineKeys, CARDS.webhook, CARDS.mail].map(([, a]) => a)).size).toBe(3);
     const existing = [CARDS.lineKeys, CARDS.webhook, CARDS.mail, CARDS.backup];
     expect(new Set(existing.map(([, a]) => a)).size).toBe(4);
-    const storageAndAlerts = [
-      ...existing,
-      CARDS.originals,
-      CARDS.retention,
-      CARDS.linePhotos,
-      CARDS.copyRetention,
-    ];
-    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(8);
-    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(9);
+    const storageAndAlerts = [...existing, CARDS.originals, CARDS.retention];
+    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(6);
+    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(7);
     // 시험 환경에는 DOM이 없어 F1이 묻는 두 가지(초점이 있는 카드, 포인터가 올라간 카드)만 흉내 낸다
     const card = (help: string) => ({ dataset: { help } });
     const page = (focused: string | null, hovered: string[]) =>
@@ -1254,7 +1246,7 @@ describe('화면 안의 사용 설명서', () => {
       '불량 부품은 41개',
       '목표 97개',
       '재검 35장',
-      '미처리 4장',
+      '확인 대기 4장',
       '확인 없이 합격한 140장',
       '전체 미검률을 계산하지',
     ])
@@ -1288,7 +1280,7 @@ describe('화면 안의 사용 설명서', () => {
       '자동 합격 141장',
       '자동 불합격 14장',
       '합격 164장',
-      '재검 4장',
+      '확인 대기 4장',
       '불합격 22장',
     ])
       expect(report).toContain(term);
@@ -1982,7 +1974,7 @@ describe('화면 안의 사용 설명서', () => {
   it('삭제한 검사도 기록에 남으며 열 수 있는 재검과 대조 범위가 다름을 안내한다', () => {
     const admin = read('administrator');
     for (const guide of [admin, read('inspector'), read('auto-pass')]) {
-      expect(guide).toContain('`삭제한 검사의 확인 대기`');
+      expect(guide).toContain('`삭제 당시 확인 대기`');
       expect(guide).toContain('백업');
     }
     for (const guide of [admin, read('inspector')]) {
@@ -2184,7 +2176,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain(settings.access.fullList);
     expect(guide).toContain(settings.refused.refresh);
     expect(guide).toContain(settings.second.readCurrent);
-    expect(guide).toContain('지금 비율을 읽을 수 없으면 변경할 수 없습니다.');
+    // 두 사람 확인은 꺼짐 또는 모든 합격이다(비율 입력 없음).
+    expect(guide).toContain('지금 설정을 읽을 수 없으면 바꿀 수 없습니다.');
     expect(guide).toContain('새 소유자와 이전 소유자 두 사람');
     expect(guide).toContain('이전 소유자에게 지정한 개별 역할은 유지');
     expect(guide).not.toContain('소유자는 늘 담당자');

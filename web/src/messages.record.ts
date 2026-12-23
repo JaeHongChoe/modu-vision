@@ -64,27 +64,6 @@ export const record = {
   reviewDetails: '다시 평가한 기록 보기',
   testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
 
-  /* 저장한 평가가 검사와 다른 방향으로 읽은 사진 */
-  orientation: ({
-    status,
-    photos,
-    unread,
-    canReevaluate,
-  }: {
-    status: 'affected' | 'unknown';
-    photos: number;
-    unread: number;
-    canReevaluate: boolean;
-  }) => {
-    if (status === 'affected')
-      return canReevaluate
-        ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
-        : `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
-    return canReevaluate
-      ? `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
-      : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
-  },
-
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',
   reevaluateNote:

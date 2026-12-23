@@ -3,6 +3,7 @@
 the assistant. The cross-check of round five found the outputs that still said pass (R5-3, 4, 5, 9, 13, 16)."""
 from __future__ import annotations
 
+import csv
 import io
 import json
 import time
@@ -50,6 +51,17 @@ def second_person(client, base, run, verdict="OK"):
         assert answer.status_code == 200, answer.text
 
 
+PERSONAL = {"actor", "reviewer", "by", "note", "visibleMs", "firstReviewer", "firstReviewedAt", "reviewers", "user", "who",
+            "restored", "act", "regionHistory", "partCheck", "exceptionReason"}
+
+
+def personal(value):
+    """The fields of a notice, at any depth, that say who did something, what they wrote or how long they looked."""
+    if isinstance(value, dict):
+        return {key for key in value if key in PERSONAL}.union(*map(personal, value.values()))
+    return set().union(*map(personal, value)) if isinstance(value, list) else set()
+
+
 class Receiver:
     """The transport boundary: nothing is sent. ``status`` is what the receiver answers."""
 
@@ -60,7 +72,9 @@ class Receiver:
             db.execute("insert into mes.hook values (1, '', '')")
 
     def post(self, url, payload, headers):
-        self.sent.append(json.loads(payload))
+        notice = json.loads(payload)
+        assert not personal(notice), notice
+        self.sent.append(notice)
         return self.status
 
     def deliver(self, *, due=False):
@@ -161,8 +175,19 @@ def test_a_queued_pass_does_not_arrive_after_the_reject_that_replaced_it(reviewe
     assert "superseded" in [a["error"] for a in shown["attempts"]] and shown["pendingCount"] == 0
 
 
+def around(path):
+    """A project around a ledger of its own: a pass is only sent when its project can be asked."""
+    project = dict(id="p", task="classification", project_dir=str(path))
+    (path / "project.json").write_text(json.dumps(dict(id="p", task="classification")), encoding="utf-8")
+    store.init_project(project)
+    with store.transaction(project) as state:
+        store.add_job(state, "model", "training", last_state="done")
+    return store.v2_dir(project)
+
+
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     """X21 of the line PC cross-check: the pass fails, its correction is sent, then the pass is due again."""
+    tmp_path = around(tmp_path)
     sent = []
 
     def post(url, data, headers):
@@ -170,7 +195,8 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         return 503 if len(sent) == 1 else 200
 
     monkeypatch.setattr(decision_records.webhook_transport, "post", post)
-    item = dict(decisionId="one", time="2026-01-01T00:00:00+00:00", verdict="합격")
+    item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK",
+                pixels="p")
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'','')")
         decision_records.save(db, item)
@@ -295,9 +321,8 @@ def test_a_line_pass_is_not_notified_while_a_resend_of_it_is_refused(reviewers, 
     decision_records.announce(receiver.directory, "line-pass")
     receiver.status = 503
     receiver.deliver()
-    monkeypatch.setattr(line_inference, "automatic_pass_stop", lambda *args: "pass_candidate_held")
-    again = send()
-    assert (again.status_code, again.json()["verdict"], again.json()["reasons"]) == (200, "재검", ["pass_candidate_held"])
+    monkeypatch.setattr(line_inference, "automatic_pass_held", lambda *args: "pass_candidate_held")
+    assert send().status_code == 409
     receiver.status = 204
     receiver.deliver(due=True)
     one, two = receiver.sent
@@ -333,28 +358,35 @@ def test_an_automatic_line_pass_under_a_hold_is_never_notified_as_a_pass(reviewe
 
 
 def test_the_folder_of_a_copy_is_one_decision_that_takes_further_conditions(monkeypatch):
-    """Guarantee for the branches that add a condition: a condition in the tuple decides for both kinds of copy, a
-    pass is the only folder that is changed, and a sorted class is never asked."""
-    from backend.api.v2 import copy_verdict, drift_watch
+    """Guarantee for the branches that add a condition: a named entry of ``pass_stops.CONDITIONS`` decides for both
+    kinds of copy, a pass is the only folder that is changed, and a sorted class is never asked."""
+    from backend.api.v2 import copy_verdict, pass_stops
+
+    class Stops:
+        """The question as a copy asks it, with the conditions of the list that need no project."""
+        def photo(self, recipe, item, details, run, *, waiting):
+            by = "repeated" if details.get("sourceRun") else "person" if item["decision"] else "own"
+            given = pass_stops.Pass("photo", by, waiting=waiting)
+            return "a stop" if by != "person" else next((found for condition in pass_stops.CONDITIONS if (
+                condition.name in ("second_person", "a later one")) and (found := condition.ask(self, given))), None)
 
     def now(mode="inspection", **more):
-        return copy_verdict.Moment(**{**dict(recipe=dict(mode=mode, modelId="model"), state={}, waiting=frozenset(),
-                                             live=False), **more})
+        return copy_verdict.Moment(**{**dict(run="run", recipe=dict(mode=mode, modelId="model"), state={},
+                                             waiting=frozenset(), stops=Stops()), **more})
 
-    photo = dict(id=1, decision="OK", verdict="REVIEW")
+    photo, own = dict(id=1, decision="OK", verdict="REVIEW"), dict(id=1, decision=None, verdict="OK")
     decide_copy = copy_verdict.copy_verdict
     assert decide_copy("합격", photo, {}, now()) == ("합격", None)
     assert decide_copy("합격", photo, {}, now(waiting=frozenset([1]))) == ("재검", "second_check_pending")
-    held = {drift_watch.HOLD: dict(modelId="model")}
-    own = dict(id=1, decision=None, verdict="OK")
-    assert decide_copy("합격", own, {}, now(state=held, live=True)) == ("재검", "drift_hold")
-    assert decide_copy("합격", photo, {}, now(state=held, live=True)) == ("합격", None)
-    assert decide_copy("합격", photo, dict(sourceRun="earlier"), now(state=held, live=True)) == ("재검", "drift_hold")
-    monkeypatch.setattr(copy_verdict, "CONDITIONS", (*copy_verdict.CONDITIONS, lambda item, facts, moment: "region"))
-    for live in (False, True):
-        assert decide_copy("합격", photo, {}, now(live=live)) == ("재검", "region")
-        assert decide_copy("불합격", photo, {}, now(live=live)) == ("불합격", None)
-        assert decide_copy("합격", photo, {}, now("sorting", live=live)) == ("합격", None)
+    assert decide_copy("합격", own, {}, now()) == ("재검", "a stop")
+    assert decide_copy("합격", photo, dict(sourceRun="earlier"), now()) == ("재검", "a stop")
+    monkeypatch.setattr(pass_stops, "CONDITIONS", (*pass_stops.CONDITIONS, pass_stops.Condition(
+        "a later one", frozenset([("photo", "person")]), lambda stops, given: "region")))
+    assert decide_copy("합격", photo, {}, now()) == ("재검", "region")
+    assert decide_copy("불합격", photo, {}, now()) == ("불합격", None)
+    assert decide_copy("합격", photo, {}, now("sorting")) == ("합격", None)
+    # No project to ask is no pass: what cannot be asked is not "nothing in the way".
+    assert decide_copy("합격", photo, {}, now(state=None, stops=None)) == ("재검", pass_stops.UNREADABLE)
 
 
 def test_listings_read_a_line_pass_through_the_derivation_of_a_resend(reviewers, line, monkeypatch):
@@ -375,7 +407,8 @@ def test_listings_read_a_line_pass_through_the_derivation_of_a_resend(reviewers,
     monkeypatch.setattr(verdicts, "line", lambda item, **facts: dict(unconfirmed(item, **facts), reasons=[]))
     assert ledger(api, base)["line-pass"]["verdict"] == "재검"   # also when it gives no reason
     text = api.get(base + "/decisions", params={"format": "csv"}).raise_for_status().text
-    assert "합격" not in [cell for row in text.splitlines() if "line-pass" in row for cell in row.split(",")]
+    row, = [row for row in csv.DictReader(io.StringIO(text.removeprefix("\ufeff"))) if row["판정 번호"] == "line-pass"]
+    assert [heading for heading, cell in row.items() if cell == "합격"] == ["당시 판정"]   # nowhere but in the history
 
 
 def test_a_queued_pass_without_a_record_is_dropped_and_a_reject_is_still_sent(server, monkeypatch):
@@ -544,7 +577,8 @@ def test_the_summary_kept_of_a_deleted_inspection_does_not_say_pass(reviewers):
     api.delete(run).raise_for_status()
     kept, = api.get(base + "/inspections", params={"archive": "deleted"}).raise_for_status().json()["items"]
     assert kept["id"] == run_id(run) and kept["counts"].get("OK", 0) == 0 and kept["counts"]["REVIEW"] == 1, kept
-    assert kept.get("secondChecks") is None and kept["reviewCount"] == 0
+    assert kept.get("secondChecks") is None and kept["reviewCount"] == 1
+    assert kept.get("unconfirmedPassCount") is None
 
 
 def test_pausing_a_live_inspection_does_not_answer_with_the_waiting_pass(watching):
@@ -593,10 +627,9 @@ def test_the_approval_card_says_what_the_server_does(server, monkeypatch):
         decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
         card = preview(app, "undo_inspection", target_of(base, run, summary, 2))
         undo(api, run, summary, 2).raise_for_status()
-        assert (passed(api, run) == 1) is (value == 0)
-        assert bool(card.get("waitsForSecond")) is bool(card["reviewAfterUndo"]) is (value == 100), card
-        if value == 0:
-            assert card["initial"] == "OK"
+        # No undo brings a pass back (C2), whatever the second check: a pass has to be stated again.
+        assert passed(api, run) == 0 and photo(api, run)["needsReview"]
+        assert card["reviewAfterUndo"] and "waitsForSecond" not in card, card
 
 
 def test_the_approval_card_of_a_line_photo_says_what_the_server_does(reviewers, line, team):
@@ -630,7 +663,7 @@ def test_the_approval_card_of_a_line_photo_says_what_the_server_does(reviewers, 
 
 
 def test_the_approval_card_of_a_line_undo_does_not_promise_a_pass_that_is_held(reviewers, line, team):
-    """Rule 8 of ``verdicts``: the pass was given at 0%, the undo of the later reject happens at 100%."""
+    """Rule 6 of ``verdicts``: the undo of a later reject brings no pass back, the second check off or on."""
     api, _, base, _ = reviewers
     url, _ = line
     admin = next(user for user in team[0].state.accounts.users() if user["username"] == "admin")
@@ -642,7 +675,7 @@ def test_the_approval_card_of_a_line_undo_does_not_promise_a_pass_that_is_held(r
         return preview(team[0].state.core, "confirm_line", dict(
             project_id=base.rsplit("/", 1)[1], decision_id="line-pass", revision=3, verdict=None), admin)
 
-    assert card()["initial"] == "OK"
+    assert card()["initial"] == "REVIEW"
     percent(api, base, 100)
     said = card()
     api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()
@@ -657,15 +690,16 @@ def test_the_assistant_reads_out_the_verdict_that_stands():
 
     rows = [
         dict(verdict="OK", decision=None),
-        dict(verdict="OK", decision="OK", secondCheck="pending"),
-        dict(verdict="REVIEW", decision="OK", secondCheck="unmatched"),
+        dict(verdict="REVIEW", decision="REVIEW", recordedVerdict="OK", secondCheck="pending"),   # as every photo is given
+        dict(verdict="NG", decision="REVIEW", recordedVerdict="OK", secondCheck="unmatched"),
         dict(verdict="OK", decision="OK", secondCheck="agreed"),
         dict(verdict="OK", decision="NG"),
         dict(verdict="OK", decision="OK", needsReview=True),
         dict(verdict="REVIEW", decision="NG", closureReason="파손"),
         dict(verdict="REVIEW", decision="OK", prediction="OK"),   # a class named OK in a sorting run
         dict(verdict=None, decision="OK", prediction="OK"),
+        dict(verdict="REVIEW", decision="OK", prediction="OK", appliedNormalLabel="OK"),   # judged as pass or fail
     ]
     shown = [{k: r[k] for k in ("verdict",) if r[k]} for r in rows]
     standing_verdicts(shown, rows)
-    assert [r.get("verdict") for r in shown] == ["OK", "REVIEW", "REVIEW", "OK", "NG", "REVIEW", "NG", "REVIEW", None]
+    assert [r.get("verdict") for r in shown] == ["OK", "REVIEW", "REVIEW", "OK", "NG", "REVIEW", "NG", "REVIEW", None, "OK"]

@@ -1,11 +1,9 @@
 """Snapshot one settled file relative to a trusted, already-open directory."""
 
-import errno
 import hashlib
 import io
 import os
 import stat
-import uuid
 from dataclasses import dataclass
 
 from PIL import Image
@@ -35,42 +33,6 @@ class UndecodablePhoto(OSError):
 
 def signature(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def secure(folder, directory_fd, basename, expected, byte_limit, *, link):
-    """Keep a published photo that is still in a customer's folder: ``(name, digest, linked, cause)``.
-
-    ``link``: publication by rename leaves the file itself alone, so a hard link keeps its bytes when another photo
-    takes the name, without reading it. A file that is published by a marker can be written again in place, and a link
-    would share those bytes: it is copied, as is every file on another file system. ``cause`` says why there is no copy.
-    """
-    kept = uuid.uuid4().hex
-    target = folder / kept
-    try:
-        folder.mkdir(exist_ok=True)
-        if link:
-            try:
-                os.link(basename, target, src_dir_fd=directory_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                return None, None, None, "rewritten"
-            except (OSError, NotImplementedError):
-                pass  # another file system, or one without links or without the permission to make one
-            else:
-                if signature(target.lstat())[:4] == tuple(expected[:4]):
-                    return kept, None, 1, None
-                target.unlink()
-                return None, None, None, "rewritten"  # another photo took the name just now: the next scan notes it
-        if expected[2] > byte_limit:
-            return None, None, None, "too_large"
-        with os.fdopen(os.open(basename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd), "rb") as stream:
-            data = stream.read(byte_limit + 1) if signature(os.fstat(stream.fileno())) == expected else None
-            if data is None or len(data) != expected[2] or signature(os.fstat(stream.fileno())) != expected:
-                return None, None, None, "rewritten"
-        target.write_bytes(data)
-        return kept, hashlib.sha256(data).hexdigest(), 0, None
-    except OSError as exc:
-        target.unlink(missing_ok=True)
-        return None, None, None, "no_space" if exc.errno in (errno.ENOSPC, errno.EDQUOT) else "read_failed"
 
 
 def snapshot(directory_fd, basename, expected, byte_limit):

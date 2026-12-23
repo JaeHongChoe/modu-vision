@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, pass_progress, review_counts, routes, store
+from . import designation, field_evidence, inspection_region, pass_progress, review_claims, review_counts, routes, store
 from .review_counts import routed_counts
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -34,8 +34,6 @@ class RoutedCounts(BaseModel):
     review: int
     reviewDefects: int
     reviewGood: int
-    reviewUnknown: int = 0
-    """Re-checked evaluation photos whose true answer is not on record: neither good nor defective."""
     rejectSample: float
     toPerson: float
     personShare: float
@@ -75,8 +73,7 @@ class DailyLoad(BaseModel):
 class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
-    missed: int | None = None
-    """None: no defective photo was compared, so whether one is missed was not measured. Never shown as zero."""
+    missed: int
     misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
@@ -212,15 +209,14 @@ def forecast(request, project, model_id, seen=None):
     from . import calibration
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
-    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
     result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
     gate = field_gate(project, model_id, state) or {}
-    facts = designation.stored_pass_facts(project, state, model_id)
     if seen is not None:
-        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, facts=facts, rejectHeld=False,
+        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, rejectHeld=False,
                     known=False, rows=[])
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
@@ -267,9 +263,10 @@ def forecast(request, project, model_id, seen=None):
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
+    facts = designation.stored_pass_facts(project, state, model_id)
     minimum = designation.minimum_defects(state)
     defects = facts["defects"] if facts else 0
-    missed = facts["missed"] if defects else None
+    missed = facts["missed"] if facts else 0
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
@@ -315,10 +312,4 @@ def routing_forecast(project_id: str, model_id: str, request: Request):
     """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
     project = routes._project(request)
     routes._model(request, project, model_id)
-    answer = review_counts.model_outlook(request, project, model_id)
-    from . import access
-    if access.hides_field_figures(project, store.metadata(project)[0], getattr(request.state, "team_actor", None)):
-        # What the confirmed photos add up to, and the steps that follow from it.
-        answer.update(field=None, fieldBatch=None, progress=None, fastest=[
-            step for step in answer["fastest"] if step not in ("finish_pass_candidates", "confirm_defects")])
-    return answer
+    return review_counts.model_outlook(request, project, model_id)

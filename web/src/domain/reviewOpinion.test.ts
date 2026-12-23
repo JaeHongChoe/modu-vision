@@ -23,8 +23,13 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     [{ returnedFor: 'source_decision_changed' }, '원래 검사에서 판정이 바뀌었거나 취소되었습니다.'],
     [{ returnedFor: 'conflicting_decisions' }, '같은 사진에 사람이 내린 판정이 서로 다릅니다.'],
     [
+      { returnedFor: 'settlement_open' },
+      '이견 정리(합격)를 저장했습니다. 불합격 의견이 남아 있어 아직 합격이 아닙니다.',
+    ],
+    [{ returnedFor: 'region_defect' }, '사람이 이 사진의 영역을 불량으로 확인했습니다.'],
+    [
       { returnedFor: 'source_decision_waiting' },
-      '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
+      '앞선 검사의 판정이 아직 두 번째 확인을 기다리고 있어 이어받지 않았습니다.',
     ],
     [{}, '판정 근거가 바뀐 사진입니다.'],
     [{ decisionRevision: 4 }, '확정이 취소되어 판정 근거를 다시 확인해야 합니다.'],

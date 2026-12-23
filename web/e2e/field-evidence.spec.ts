@@ -232,16 +232,14 @@ test('프로젝트 설정: 표본 비율의 뜻과 한계, 양품만 시작의 �
   });
   expect(offset).toBeGreaterThan(0);
   await expect(hold).toHaveAccessibleName('검증될 때까지 보류 (기본)');
-  await expect(hold).toHaveAccessibleDescription(/놓친 불량 없이 불량 부품 97개/);
+  await expect(hold).toHaveAccessibleDescription(/하나도 놓치지 않는다면 현장 불량 부품 97개/);
   const target = anomaly.getByRole('spinbutton', { name: '목표 미검률 (%)' });
   await target.fill('0.1');
-  await expect(hold).toHaveAccessibleDescription(/불량 부품 4,990개.*목표 미검률 0\.1% 기준/);
+  await expect(hold).toHaveAccessibleDescription(/목표 미검률 0\.1%에서.*불량 부품 4,990개/);
   await target.fill('0.15');
   await expect(hold).toHaveAccessibleDescription(/목표 미검률을 올바르게 입력하면/);
   await target.fill('5');
-  await expect(anomaly).toContainText(
-    '놓친 불량 없이 불량 부품 97개를 확인해야 자동 합격을 허용합니다',
-  );
+  await expect(anomaly).toContainText('하나도 놓치지 않는다면 현장 불량 부품 97개가 필요하며');
 });
 
 test('담당자가 아니면 프로젝트 설정 자체가 열리지 않는다 (표본 설정도 없다)', async ({ page }) => {

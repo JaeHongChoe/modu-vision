@@ -86,7 +86,6 @@ export function createFakeRegion(deps: FakeRegionDeps): RegionApi {
       evaluatedRevisions: [...new Set(found.values())].sort((a, b) => a - b),
       canReevaluate: true,
       passesHeld: !ok,
-      approvalBlockedBy: r.masked ? 'inspection_region_hidden' : null,
     };
   };
 

@@ -7,7 +7,6 @@ present; it starts to pass, and therefore fails the suite, once the defect is fi
 import pytest
 
 from backend.api.v2 import decision_records, store
-from backend.tests.photo_shown import look_line, number
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, stand_in
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
@@ -36,7 +35,6 @@ def test_a_line_pass_is_not_answered_before_a_second_person_agrees(team, monkeyp
     assert first.status_code == 200, first.text
     answer = first.json()
     assert answer["verdict"] == "재검", answer
-    look_line(api, base, answer["decisionId"])
     confirmed = api.put(base + f"/line-decisions/{answer['decisionId']}/confirmation",
                         json={"revision": 0, "verdict": "OK"})
     assert confirmed.status_code == 200, confirmed.text
@@ -54,8 +52,7 @@ def test_a_line_pass_is_not_answered_before_a_second_person_agrees(team, monkeyp
     assert refused.status_code == 409 and refused.json()["code"] == "second_check_same_person"
     assert send().json()["verdict"] == "재검"
     api.headers.update(login(api, "member"))
-    look_line(api, base, answer["decisionId"])
-    api.put(endpoint, json=dict(revision=number(answer["decisionId"], 1), verdict="OK")).raise_for_status()
+    api.put(endpoint, json=dict(revision=1, verdict="OK")).raise_for_status()
     final = send()
     assert final.status_code == 200
     result = final.json()

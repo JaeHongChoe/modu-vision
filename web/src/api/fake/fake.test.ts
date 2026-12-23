@@ -40,7 +40,7 @@ describe('가짜 어댑터', () => {
     if (ds.kind !== 'classification') return;
     expect(ds.labels.find((l) => l.name === project.normalLabel)?.photoIds).toHaveLength(40);
     expect((await api.getProject('recent-parts')).normalLabel).toBeNull();
-    await api.setNormalLabel(project.id, null, ds.settingsRevision);
+    await api.setNormalLabel(project.id, null);
     expect((await api.getProject(project.id)).normalLabel).toBeNull();
   });
 
@@ -196,48 +196,12 @@ describe('가짜 어댑터', () => {
     expect(after.wrong[0]?.resolution).toBe('양품으로 변경 · 다음 학습에 반영');
   });
 
-  it('양품 이름표는 실제 서버처럼 본 번호가 없거나 그 뒤에 이름표가 바뀌었으면 거절한다', async () => {
-    const api = createFakeApi();
-    const id = 'recent-parts';
-    const read = async () => {
-      const ds = await api.getDataset(id);
-      if (ds.kind !== 'classification') throw new Error(ds.kind);
-      return ds;
-    };
-    const shown = await read();
-    const [a, b] = shown.labels;
-    if (!a || !b) throw new Error('labels');
-    await expect(api.setNormalLabel(id, a.name, null)).rejects.toMatchObject({
-      code: 'revision_required',
-    });
-    // 두 이름을 맞바꾸면 이름은 같지만 본 이름표가 아니다.
-    await api.renameLabel(id, a.id, '임시');
-    await api.renameLabel(id, b.id, a.name);
-    await api.renameLabel(id, a.id, b.name);
-    await expect(api.setNormalLabel(id, a.name, shown.settingsRevision)).rejects.toMatchObject({
-      code: 'policy_changed',
-    });
-    expect((await api.getProject(id)).normalLabel).toBeNull();
-    const saved = await api.setNormalLabel(id, a.name, (await read()).settingsRevision);
-    expect(saved.normalLabel).toBe(a.name);
-    // 저장한 답의 번호는 다시 읽은 번호와 같다. 이름표를 더하면 그 번호로는 저장할 수 없다.
-    const after = (await read()).settingsRevision;
-    expect(after).toBe(saved.settingsRevision);
-    await api.addLabel(id, '새 이름표');
-    await expect(api.setNormalLabel(id, null, after)).rejects.toMatchObject({
-      code: 'policy_changed',
-    });
-  });
-
   it('프로젝트 이름 바꾸기·양품 이름표·삭제', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();
     expect((await api.renameProject(p.id, ' 새 이름 ')).name).toBe('새 이름');
-    const seen = p.settingsRevision ?? null;
-    expect((await api.setNormalLabel(p.id, '양품', seen)).normalLabel).toBe('양품');
-    await expect(api.setNormalLabel(p.id, '없는 이름표', seen)).rejects.toMatchObject({
-      code: 'not-found',
-    });
+    expect((await api.setNormalLabel(p.id, '양품')).normalLabel).toBe('양품');
+    await expect(api.setNormalLabel(p.id, '없는 이름표')).rejects.toBeInstanceOf(ApiError);
     const r = await api.deleteProject(p.id);
     expect(r).toMatchObject({ name: '새 이름' });
     expect(r.photos).toBeGreaterThan(0);

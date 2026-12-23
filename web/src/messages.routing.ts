@@ -32,28 +32,16 @@ export const routingReasons: Record<string, string> = {
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
   drift_hold: '변화 감지로 자동 합격을 보류했습니다. 합격 후보는 사람이 확인합니다.',
-  drift_no_reference:
-    '운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다. 합격 후보는 사람이 확인합니다.',
-  drift_calculation_failed:
-    '변화 감지가 최근 사진을 확인하지 못했습니다. 확인을 마칠 때까지 합격 후보는 사람이 확인합니다.',
-  drift_collecting:
-    '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 그때까지 합격 후보는 사람이 확인합니다.',
-  drift_recheck:
-    '변화 감지로 자동 합격을 보류하기 전에 자동으로 합격한 사진입니다. 변화가 시작된 뒤의 합격일 수 있어 사람이 다시 확인합니다.',
   pass_candidate_held:
     '모델은 합격으로 보았습니다. 자동 합격 근거가 갖추어질 때까지 합격 후보는 사람이 확정합니다.',
   inherited_review:
-    '같은 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.',
+    '같은 부품으로 묶인 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.',
   reject_sample:
     '모델이 불합격으로 본 사진 중 무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
   audit_sample: '무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
   low_confidence: '모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다.',
-  stop_unconfirmed:
-    '자동 합격 보류나 사람의 불합격을 저장하는 중이었거나 보류 여부를 제한 시간 안에 확인하지 못했습니다. 사진을 확인하고 판정을 확정하십시오.',
-  capture_unproven:
-    '촬영한 사진이 해당 부품의 것임을 장비가 증명할 수 없어 합격으로 답하지 않았습니다. 해당 부품을 확인하십시오.',
-  not_delivered:
-    '합격을 장비에 전달했는지 확인되지 않았거나, 답하기 전에 판정 기록을 다시 확인하지 못했습니다. 해당 부품을 확인하십시오.',
+  answer_unconfirmed:
+    '판정을 기록한 뒤 응답 전에 결정 기록과 같은 사진의 다른 판정을 다시 대조하지 못해 사람이 확인합니다.',
   same_photo_other_part:
     '사람이 판정한 사진과 같은 사진이 다른 부품 번호로 들어왔습니다. 카메라가 멈추었거나 같은 사진을 다시 보내고 있는지 확인하십시오.',
   ...calibrationReasons,
@@ -104,7 +92,7 @@ export const routing = {
   basisAll: (days: number) => `최근 14일 중 운영 검사를 한 ${ko(days)}일의 하루 평균 검사량입니다.`,
   samplingAll: '재검 사진과 합격·불합격 후보를 모두 사람이 확인합니다.',
   samplingInherited:
-    '팀에서는 ‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다. 표본은 사진마다 새로 뽑으며, 한 번 확인 대상이 된 사진은 다시 검사해도 사람이 확인합니다.',
+    '팀에서는 ‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다. 같은 부품으로 묶인 사진은 처음 정한 표본 구분을 따를 수 있습니다.',
   passCandidates: (n: number) => `합격 후보 ${ko(n)}장`,
   rejectCandidates: (n: number) => `불합격 후보 ${ko(n)}장`,
   dailyBasisRecent: (days: number) =>
@@ -143,7 +131,8 @@ export const routing = {
     confirmed === 0 && missed === 0
       ? '현장 근거: 사람이 확정한 불량 부품이 아직 없습니다.'
       : `현장 근거: 사람이 확정한 불량 부품 ${ko(confirmed)}개 · 놓친 불량 ${ko(missed)}개`,
-  fieldNeed: (needed: number) => `놓친 불량 없이 불량 부품 ${ko(needed)}개를 더 확정해야 합니다.`,
+  fieldNeed: (needed: number) =>
+    `앞으로 하나도 놓치지 않는다면 불량 부품 ${ko(needed)}개를 더 확정해야 합니다.`,
   fieldMet: '현장 근거는 갖추었습니다.',
   /** 가장 빠른 정당한 방법 */
   fastestTitle: '가장 빠른 방법',

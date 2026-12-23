@@ -19,7 +19,7 @@ export const countScope = {
   testAssumed: '시험 사진의 수치도 자동 합격을 허용한다고 가정했습니다.',
   inspections: '검사 목록의 확인 대기 사진입니다. 라인에서 받은 사진은 따로 셉니다.',
   lineAll:
-    '라인 기록 전체의 확인 대기입니다. 다른 사람이 맡은 건과 처리하지 못한 요청도 포함하므로 위의 라인 재검 수보다 많을 수 있습니다.',
+    '라인 기록 전체의 확인 대기입니다. 다른 사람이 맡은 건과 처리하지 못한 요청도 포함하므로 위의 라인 재검 확인 대기보다 많을 수 있습니다.',
   trendsPending: '이 기간에 검사한 사진 중 확인 대기입니다. 비운영 검사는 세지 않습니다.',
 } as const;
 
@@ -114,8 +114,6 @@ export const progress = {
       `자료 부족. 최근 ${num(window)}일 동안 확정한 불량 부품은 ${num(parts)}개입니다. ${num(minDays)}일 이상의 기록과 ${num(minParts)}개 이상의 불량 부품이 있어야 계산합니다.`,
     noRecords: (minDays: number, minParts: number) =>
       `자료 부족. 현재 기준으로 검사한 기록이 없습니다. ${num(minDays)}일 이상의 기록과 ${num(minParts)}개 이상의 불량 부품이 있어야 계산합니다.`,
-    firstDay: (parts: number, minDays: number, minParts: number) =>
-      `자료 부족. 현재 기준의 검사 기록이 아직 하루치가 되지 않습니다. 확정한 불량 부품은 ${num(parts)}개입니다. ${num(minDays)}일 이상의 기록과 ${num(minParts)}개 이상의 불량 부품이 있어야 계산합니다.`,
     otherConditions: '계산하지 않음. 현장 확인만으로 충족할 수 없는 조건이 남아 있습니다.',
     waiting: '계산하지 않음. 앞선 검사의 확인을 마치면 계산합니다.',
   },

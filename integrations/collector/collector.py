@@ -14,20 +14,9 @@ The collector delivers `<token>.jpg` for that token only, under these rules:
 - software trigger: queued frames are dropped, the collector fires TriggerSoftware (again
   after `retrigger` seconds without a frame), and the first frame captured after the first
   trigger is the part's frame. If a trigger fired for an earlier part may still be answered,
-  only a frame dated by a verified clock is taken; any other is marked untimed. The first frame
-  after the camera was opened is such a frame: a collector that ran before may have fired;
+  only a frame dated by a verified clock is taken; any other is marked untimed;
 - free run: the first frame captured at least `settle` seconds after arming is the part's
-  frame, provided its capture time was trustworthy since before arming (see below). `settle` has no
-  default. A constant delay longer than `settle` still hands over a frame made before the part, the
-  delay can change with every reconnection, and the collector cannot measure it.
-
-These rules drop frames that are certainly or possibly of another part. They prove nothing: a path that
-delays every frame by the same time looks right to all of them. The gateway therefore passes no part on
-their word (`capture_unproven`); it sends the photo to the server so that a reject stands.
-
-Before the frame the collector writes `<token>.source`, which says how its camera is triggered. Every frame of
-a triggered camera that is not delivered goes to `unattributed/`: the gateway inspects it apart, because a
-defect in it must be found even though nobody can say which part it shows.
+  frame, provided its capture time was trustworthy since before arming (see below).
 
 Capture time comes from the frame's own timestamp whenever there is one: the GenICam device
 timestamp, or the stream timestamp FFmpeg reports for RTSP and UVC. It is mapped to this
@@ -73,15 +62,11 @@ from pixels import FORMATS, to_jpeg
 _GATEWAY = str(Path(__file__).resolve().parents[1] / "gateway")
 if _GATEWAY not in sys.path:
     sys.path.append(_GATEWAY)
-from line_platform import replace_file, spool_lock  # noqa: E402
-from sources import (CameraLost, FfmpegSource, GenicamSource, environment_password, onvif_stream_uri,  # noqa: E402
-                     with_credentials)
+from line_platform import spool_lock  # noqa: E402
+from sources import CameraLost, FfmpegSource, GenicamSource, environment_password, onvif_stream_uri, with_credentials
 
 WINDOWS = os.name == "nt"
 LOG = logging.getLogger("modu.collector")
-SETTLE_REQUIRED = ("자유 촬영 카메라에는 settle_s(초)를 반드시 지정하십시오. 기본값이 없습니다. 카메라 앞에 밀리초 시계를 "
-                   "띄워 놓고 부품 등록 시각과 찍힌 시계를 비교해 노출부터 도착까지 걸리는 시간을 잽니다. 카메라를 여러 번 "
-                   "다시 연결해 재고 가장 긴 값에 여유를 더하십시오. 값을 지정해도 자유 촬영 카메라의 부품은 자동 합격하지 않습니다.")
 LOCK_SECONDS = .5   # longest wait for the spool lock; the gateway holds it for milliseconds
 
 
@@ -95,10 +80,9 @@ class Armed:
 
 
 class Spool:
-    def __init__(self, folder, part_code=None, *, code_only=False, trigger=None):
+    def __init__(self, folder, part_code=None, *, code_only=False):
         self.folder = Path(folder)
         self.part_code, self.code_only = part_code, code_only
-        self.trigger = trigger   # how the camera is triggered
 
     def armed(self):
         try:
@@ -123,8 +107,7 @@ class Spool:
         if self.code_only:
             names = (f"{token}.cameracode", f"{token}.codeuntimed")
         else:
-            names = (f"{token}.jpg", f"inspected/{token}.jpg", f"taken/{token}.jpg", f"{token}.photocode",
-                     f"{token}.untimed")
+            names = (f"{token}.jpg", f"inspected/{token}.jpg", f"{token}.photocode", f"{token}.untimed")
         return any((self.folder / name).exists() for name in names)
 
     def _place(self, armed, name, data):
@@ -159,9 +142,6 @@ class Spool:
                 return False
             if self.code_only:
                 return True
-        # Placed before the frame, so the gateway never finds the frame without it.
-        if not self._place(armed, f"{armed.token}.source", json.dumps(dict(token=armed.token, trigger=self.trigger))):
-            return False
         return self._place(armed, f"{armed.token}.jpg", jpeg)
 
     def _deliver_code(self, armed, jpeg):
@@ -179,23 +159,12 @@ class Spool:
                 LOG.warning("part code unreadable (%s)", type(error).__name__)
                 code, reason = None, "code_unreadable"
         return self._place(armed, f"{armed.token}.{suffix}",
-                           json.dumps(dict(token=armed.token, code=code, eci=eci, reason=reason, trigger=self.trigger)))
+                           json.dumps(dict(token=armed.token, code=code, eci=eci, reason=reason)))
 
     def ambiguous(self, armed):
-        """Mark a second frame for the token. Nothing is marked once the token was withdrawn.
-
-        What the gateway needs for a pass is taken away first: that needs no space and no lock, so the
-        part cannot pass while the marker is being written or when it cannot be written."""
-        if not self._still_armed(armed):
-            return False
-        if self.code_only:
-            try:   # the code stays readable: it still names the recheck
-                replace_file(self.folder / f"{armed.token}.cameracode", self.folder / f"{armed.token}.codeambiguous")
-                return True
-            except FileNotFoundError:
-                return self._place(armed, f"{armed.token}.codeambiguous", "second frame for one part\n")
-        (self.folder / f"{armed.token}.source").unlink(missing_ok=True)
-        return self._place(armed, f"{armed.token}.ambiguous", "second frame for one part\n")
+        """Mark a second frame for the token. Nothing is marked once the token was withdrawn."""
+        suffix = "codeambiguous" if self.code_only else "ambiguous"
+        return self._place(armed, f"{armed.token}.{suffix}", "second frame for one part\n")
 
     def untimed(self, armed):
         """The frame may belong to the token but its exposure time cannot be verified: recheck."""
@@ -204,16 +173,6 @@ class Spool:
             return False
         suffix = "codeuntimed" if self.code_only else "untimed"
         return self._place(armed, f"{armed.token}.{suffix}", "capture time not verified\n")
-
-
-    def unattributed(self, armed, jpeg):
-        """Keep a photo that is not, or not certainly, of the armed part. The gateway inspects it apart."""
-        folder = self.folder / "unattributed"
-        folder.mkdir(parents=True, exist_ok=True)
-        name = f"{armed.token if armed else 'none'}-{time.monotonic_ns()}.jpg"
-        temporary = folder / f".{name}.tmp"
-        temporary.write_bytes(jpeg)
-        os.replace(temporary, folder / name)
 
 
 def mirror(folder, armed, jpeg):
@@ -231,19 +190,16 @@ class Clock:
     lag = arrival - camera time. The smallest lag seen is the fixed delay of the path; a frame
     that waited in a queue (a full network buffer, a stalled reader) arrives with a larger lag
     and is dated by its camera time, so it counts as old. The floor may rise only slowly, by
-    `creep` seconds per second, and only with frames that are within `agree` seconds of it:
-    enough for oscillator drift and for a camera that counts frames at a nominal rate slightly
-    off its real one (30 against 29.97 frames per second is 0.1 %). A frame further behind never
-    moves the floor: it is dated by its camera time, however long that lasts. Only after a pause
-    without any frame could drift explain such a delay as well as a queue: then the mapping
-    starts again, untrusted.
+    `creep` seconds per second: enough for oscillator drift and for a camera that counts frames
+    at a nominal rate slightly off its real one (30 against 29.97 frames per second is 0.1 %),
+    far too slow to absorb a queue. A stream that falls behind keeps being dated early: its
+    frames are refused, never handed to a newer part.
 
     The floor is only an upper bound on the delay until frames confirm it: the first frame's
     lag is all the clock knows, and that frame may itself have waited in a queue, which would
     date older frames as newer. The mapping is therefore trusted once `settled` frames had a
     lag within `agree` seconds of the floor, and trust starts again whenever the floor drops by
-    more than `agree` (the earlier floor included queueing), in one step or over a few seconds as a
-    backlog drains frame by frame, or camera time goes backwards (the
+    more than `agree` (the earlier floor included queueing) or camera time goes backwards (the
     camera or the stream restarted).
     """
 
@@ -252,9 +208,8 @@ class Clock:
         self.reset()
 
     def reset(self):
-        self.floor = self.last_device = self.last_arrival = self.fresh_at = None
-        self.steady_from = None   # (floor, arrival) that a draining backlog is measured from
-        self.seen = self.waiting = 0
+        self.floor = self.last_device = self.last_arrival = None
+        self.seen = 0
         self.since = float("inf")
 
     def captured(self, frame):
@@ -262,42 +217,19 @@ class Clock:
             return frame.arrived
         if self.last_device is not None and frame.device_seconds < self.last_device:
             self.reset()
-        pause = 0.0 if self.last_arrival is None else max(0.0, frame.arrived - self.last_arrival)
-        self.last_device, self.last_arrival = frame.device_seconds, frame.arrived
         lag = frame.arrived - frame.device_seconds
-        if self.floor is not None and lag - self.floor > self.agree:
-            if lag - self.floor > self.agree + self.creep * pause:
-                self.waiting += 1
-                return frame.device_seconds + self.floor
-            self.reset()
-            self.last_device, self.last_arrival = frame.device_seconds, frame.arrived
         if self.floor is None:
             self.floor = lag
         else:
             if lag < self.floor - self.agree:
                 self.seen, self.since = 0, float("inf")
-            self.floor = min(self.floor + self.creep * pause, lag)
-        self.fresh_at, self.waiting = frame.arrived, 0
-        if self.steady_from is None:
-            self.steady_from = self.floor, frame.arrived
-        before, at = self.steady_from
-        if before - self.floor > self.agree + self.creep * (frame.arrived - at):
-            self.seen, self.since = 0, float("inf")
-            self.steady_from = self.floor, frame.arrived
-        elif frame.arrived - at > 3.0:
-            self.steady_from = self.floor, frame.arrived
-        self.seen += 1
-        if self.seen == self.settled:
-            self.since = frame.arrived
+            self.floor = min(self.floor + self.creep * max(0.0, frame.arrived - self.last_arrival), lag)
+        self.last_device, self.last_arrival = frame.device_seconds, frame.arrived
+        if lag - self.floor <= self.agree:
+            self.seen += 1
+            if self.seen == self.settled:
+                self.since = frame.arrived
         return frame.device_seconds + self.floor
-
-    def behind(self, now, frames=5, seconds=3.0):
-        """Every recent frame waited in a queue: this source will not catch up by itself.
-
-        Only for triggered cameras. A free-running stream delayed by a busy computer is dated correctly
-        as it is; opened again, it would take the delay of that moment for the path's own.
-        """
-        return self.waiting >= frames and now - self.fresh_at >= seconds
 
     def trusted_since(self):
         return self.since
@@ -345,19 +277,12 @@ class Stream:
         return self.last_gap_at if self.steady >= self.steady_frames else float("inf")
 
 
-def _jpeg(frame):
-    return frame.jpeg if frame.jpeg is not None else to_jpeg(frame.pixel_format, frame.data, frame.width, frame.height)
-
-
 class Collector:
-    def __init__(self, source, spool, *, trigger, settle=None, stall=.5, mirror_folder=None, status_file=None,
+    def __init__(self, source, spool, *, trigger, settle=.2, stall=.5, mirror_folder=None, status_file=None,
                  config_dir=None, reconnect_seconds=1.0, check_seconds=1.0, retrigger=.5, lost_after=2.0, first_frame=8.0):
         if trigger not in ("hardware", "software", "free"):
             raise ValueError("trigger must be hardware, software or free")
-        if trigger == "free" and settle is None:
-            raise ValueError(SETTLE_REQUIRED)
         self.source, self.spool, self.trigger = source, spool, trigger
-        spool.trigger = trigger
         self.settle, self.stall = settle, stall
         self.mirror_folder, self.status_file = mirror_folder, Path(status_file) if status_file else None
         # Log lines name the status file relative to the configuration folder, never by absolute path.
@@ -372,11 +297,7 @@ class Collector:
         self.frames_since_open = 0
         self.timestamps = None  # the last frame carried a camera timestamp
         self.fired = 0          # software triggers since the camera was opened
-        self.first = 0          # how many of them were fired before the current part's
-        self.answered = 0       # frames that can be answers to them
         self.stale = False      # an earlier software trigger may still be answered during this part
-        self.owed = 0           # triggered parts that closed without their frame, which may still arrive
-        self.restart = None     # why the camera has to be opened again after this frame
         self.clock = Clock()
         self.stream = Stream(stall)
         self.current = None
@@ -387,7 +308,7 @@ class Collector:
         self.last_frame = time.monotonic()
         self.last_checked = time.monotonic()
         self.counts = {"frames": 0, "delivered": 0, "ambiguous": 0, "no_part": 0, "too_early": 0,
-                       "unsteady": 0, "reconnects": 0, "late_parts": 0, "retriggers": 0, "extra": 0, "untimed": 0, "unattributed": 0}
+                       "unsteady": 0, "reconnects": 0, "late_parts": 0, "retriggers": 0, "extra": 0, "untimed": 0}
         self.camera = "down"
         self.last_error = None
         self.status_written = 0.0
@@ -402,11 +323,10 @@ class Collector:
             return
         self.status_written = now
         # timestamps: whether the last frame carried the camera's own time (None before the first frame);
-        # clockVerified: whether the camera clock check passed since the camera was opened, and no triggered
-        # part closed without its frame since then: the next frame could be that one (_verified).
+        # clockVerified: whether the camera clock check passed since the camera was opened.
         data = {"camera": self.camera, "kind": getattr(self.source, "kind", "?"), "trigger": self.trigger,
                 "lastError": self.last_error, "updatedAt": time.time(), "timestamps": self.timestamps,
-                "clockVerified": self.clock.trusted() and not self.owed, **self.counts}
+                "clockVerified": self.clock.trusted(), **self.counts}
         temporary = self.status_file.with_suffix(".tmp")
         try:
             self.status_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -449,7 +369,7 @@ class Collector:
             self.next_open = time.monotonic() + self.reconnect_seconds
             return False
         self.camera = "up"
-        self.frames_since_open = self.fired = self.first = self.answered = self.owed = 0
+        self.frames_since_open = self.fired = 0
         self.last_frame = self.last_checked = time.monotonic()
         self.clock.reset()
         self.stream.reset(time.monotonic())
@@ -460,7 +380,6 @@ class Collector:
         if self.current is not None and not self.delivered:
             self.counts["late_parts"] += 1
             LOG.warning("part=%d token=%s closed without a frame", self.current.part, self.current.token)
-            self.owed += self.trigger == "hardware" or self.triggered_at is not None
         self.current, self.delivered, self.triggered_at, self.stale = armed, False, None, False
 
     def _eligible(self, captured, timed):
@@ -480,23 +399,13 @@ class Collector:
 
         Eligibility compares a time that is never earlier than the real exposure: the arrival
         time, or the camera time plus the smallest delay seen. Only a verified clock makes it
-        exact enough to tell this part's frame from a late frame of an earlier trigger, and not even that
-        one while a frame is missing: a constant delay never shows in it.
+        exact enough to tell this part's frame from a late frame of an earlier trigger.
         """
-        if self.trigger == "free":
-            return True
-        return not self.owed and (timed and self.clock.trusted() or self.trigger == "software" and not self.stale)
-
-    def _apart(self, frame, armed):
-        """A triggered camera made this exposure for some part, though it is not known which: a defect in it
-        must still be found. A free-running camera's frames between parts show nothing in particular."""
-        if self.trigger == "free" or self.spool.code_only:
-            return
-        try:
-            self.spool.unattributed(armed, _jpeg(frame))
-            self.counts["unattributed"] += 1
-        except (OSError, ValueError) as error:
-            LOG.warning("photo without a part not kept (%s)", type(error).__name__)
+        if self.trigger == "hardware":
+            return timed and self.clock.trusted()
+        if self.trigger == "software":
+            return not self.stale or (timed and self.clock.trusted())
+        return True
 
     def _handle(self, frame):
         self.counts["frames"] += 1
@@ -510,52 +419,33 @@ class Collector:
             if not self.timestamps and self.trigger == "hardware":
                 LOG.warning("hardware-triggered frames carry no camera timestamp: every part is a recheck")
         armed = self.current
-        timed = frame.device_seconds is not None
-        early = armed is not None and not self._eligible(captured, timed)
-        # A frame from before this part's first trigger can only answer an earlier part's trigger, and a
-        # frame nobody asked for answers none.
-        self.answered = min(self.answered + 1, max(self.first, self.answered) if early else self.fired)
         if armed is None or frame.arrived > armed.deadline_at:
             self.counts["no_part"] += 1
-            self.owed = max(0, self.owed - 1)
-            self._apart(frame, armed)
             return
         if self.delivered:
             if self.trigger == "hardware" and captured >= armed.armed_at:
                 # The PLC fired the camera twice for one part number: which frame is the part is unknown.
+                self.spool.ambiguous(armed)
                 self.counts["ambiguous"] += 1
                 LOG.warning("part=%d token=%s second frame: ambiguous", armed.part, armed.token)
-                try:
-                    self.spool.ambiguous(armed)
-                finally:
-                    self._apart(frame, armed)
             else:
                 # Software trigger: the collector fired every frame after arming, all of this part.
                 # Free run: later frames are expected and not needed.
                 self.counts["extra"] += 1
-                self._apart(frame, armed)
             return
-        if early:
+        timed = frame.device_seconds is not None
+        if not self._eligible(captured, timed):
             key = "unsteady" if self.trigger == "free" and captured >= armed.armed_at + self.settle else "too_early"
             self.counts[key] += 1
-            self.owed = max(0, self.owed - 1)
-            self._apart(frame, None)
             return
         if not self._verified(timed):
-            if self.owed:
-                self.restart = "a frame is missing"
             # Possibly this part's frame, possibly a late one from an earlier trigger: recheck.
             self.delivered = True
             self.counts["untimed"] += 1
             self.spool.untimed(armed)
             LOG.warning("part=%d token=%s camera clock check not passed: recheck", armed.part, armed.token)
-            self._apart(frame, armed)
             return
-        # One exposure per part: this frame is the part's even if it cannot be decoded or stored,
-        # and any further one is a second frame. A software-triggered or free-running camera makes
-        # further frames of the same part, so there the next one may still be used.
-        self.delivered = self.trigger == "hardware"
-        jpeg = _jpeg(frame)
+        jpeg = frame.jpeg if frame.jpeg is not None else to_jpeg(frame.pixel_format, frame.data, frame.width, frame.height)
         if self.spool.deliver(armed, jpeg):
             self.delivered = True
             self.counts["delivered"] += 1
@@ -565,8 +455,6 @@ class Collector:
                     mirror(self.mirror_folder, armed, jpeg)
                 except OSError as error:
                     LOG.warning("watched folder copy failed: %s", error)
-        else:   # the part closed meanwhile, or it already has a photo
-            self._apart(frame, armed)
 
     def step(self, wait=.005):
         armed = self.spool.armed()
@@ -585,8 +473,7 @@ class Collector:
                     self.triggered_at = now
                     # Every trigger yields at most one frame. Fewer frames than triggers so far
                     # means a frame of an earlier part may still arrive after this trigger.
-                    self.stale = self.fired > self.answered or not self.frames_since_open
-                    self.first = self.fired
+                    self.stale = self.fired > self.frames_since_open
                     self.fired += 1
                     self.source.trigger()
                 elif self.retrigger and now - self.last_trigger >= self.retrigger:
@@ -602,15 +489,6 @@ class Collector:
             if frame is not None:
                 self._handle(frame)
                 self.last_checked = frame.arrived
-                if self.trigger != "free" and self.clock.behind(frame.arrived):
-                    raise CameraLost("frames keep arriving late")
-                if self.owed and not self.clock.trusted():
-                    self.restart = "a frame is missing and the camera clock is not verified"
-                if self.restart:
-                    # A path that stays one frame behind delays every frame by the same time: no check of
-                    # times finds it. Opening the camera again drops what is on the way.
-                    reason, self.restart = self.restart, None
-                    raise CameraLost(reason)
             else:
                 now = time.monotonic()
                 silent = now - self.last_frame
@@ -677,8 +555,6 @@ def _validate_camera(camera):
         value = camera.get(name)
         if value is not None and not (isinstance(value, (int, float)) and 0 <= value <= 10):
             raise ValueError(f"{name} must be 0 to 10 seconds")
-    if trigger == "free" and not camera.get("settle_s"):
-        raise ValueError(SETTLE_REQUIRED)
 
 
 def open_source(camera):
@@ -717,7 +593,7 @@ def _collector(path, raw, code_only=False):
         status = str(Path(status).with_suffix(".code.json"))
     return Collector(open_source(camera), spool,
                      trigger=camera.get("trigger", "hardware" if camera["kind"] == "genicam" else "free"),
-                     settle=camera.get("settle_s"), stall=camera.get("stall_s", .5),
+                     settle=camera.get("settle_s", .2), stall=camera.get("stall_s", .5),
                      retrigger=camera.get("retrigger_s", .5), lost_after=camera.get("lost_s", 2.0),
                      first_frame=camera.get("first_frame_s", 8.0),
                      mirror_folder=None if code_only else raw.get("mirror_folder") or None,

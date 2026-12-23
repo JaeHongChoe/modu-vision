@@ -151,7 +151,6 @@ export function fakeAnomalyDataset(f: PhotoFactory, goodOnly: boolean): Classifi
       );
   return {
     kind: 'classification',
-    settingsRevision: null,
     anomaly: {
       total: good.length + bad.length,
       train: 28,

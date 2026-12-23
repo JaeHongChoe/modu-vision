@@ -203,7 +203,6 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")
-            before = dict(photo)
             from .legacy_inputs import require_readable
             require_readable(photo)
             if body.pngBase64 is not None or body.maskClasses is not None:
@@ -217,8 +216,6 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
             photo.update(revision=body.revision + 1, reviewed=reviewed)
             if reviewed:
-                from .label_requests import refuse_missed_to_good
-                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)
@@ -396,16 +393,12 @@ def model_root(project, model_id):
     return root
 
 
-def results(project, model_id, policy_state=None, held=None):
-    """``held`` (``model_files.ModelFiles``): take the evaluation and the recipe from the files that judge the photo."""
+def results(project, model_id, policy_state=None):
     from backend.engine.segmentation_runtime import assessment
     from .detection import signature
 
     root = model_root(project, model_id)
-    def read(name):
-        return held.json(name) if held is not None else json.loads((root / name).read_text(encoding="utf-8"))
-
-    rows = read("segmentation-results.json")
+    rows = json.loads((root / "segmentation-results.json").read_text(encoding="utf-8"))
     from .image_cache import mask_path
 
     state = store.read_state(project) if policy_state is None else policy_state
@@ -417,7 +410,7 @@ def results(project, model_id, policy_state=None, held=None):
         )
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
-    meta = read("model_meta.json")
+    meta = json.loads((root/"model_meta.json").read_text(encoding="utf-8"))
     from .localization_gate import policy, segmentation_counts
     gate = policy(project, model_id, state, segmentation_counts(rows))
     return dict(
@@ -437,8 +430,7 @@ def predict(project, model_id, rgb, name, policy_state=None, runtime=None):
     runtime = runtime or Segmenter(root)
     mask, confidence = runtime.run(Image.fromarray(rgb))
     _, regions = components(mask, runtime.meta["classes"], confidence, fingerprint=True)
-    files = getattr(runtime, "files", None)
-    facts = results(project, model_id, policy_state, *([files] if files is not None else []))
+    facts = results(project, model_id, policy_state)
     raw, verdict = decision(
         max((r["confidence"] for r in regions), default=0.0),
         facts["threshold"],
@@ -475,7 +467,7 @@ def mask_overlay(project_id: str, model_id: str, key: str, request: Request):
     _model(request, project, model_id)
     if not re.fullmatch("[a-f0-9]{64}", key):
         raise not_found("오버레이")
-    from .image_cache import mask_path, read_intact
+    from .image_cache import mask_path
 
     root = model_root(project, model_id)
     path = mask_path(store.v2_dir(project), model_id, key)
@@ -488,7 +480,8 @@ def mask_overlay(project_id: str, model_id: str, key: str, request: Request):
             with Image.open(path) as previous:
                 bounded = save_mask(store.v2_dir(project), model_id, previous)
             path = mask_path(store.v2_dir(project), model_id, bounded)
-    data = read_intact(path, path.stem.rsplit("-", 1)[-1])
-    if not data:
+    if not path.is_file() or path.is_symlink():
         raise not_found("오버레이")
-    return Response(data, media_type="image/png", headers={"Cache-Control": "private"})
+    return Response(
+        path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private"}
+    )

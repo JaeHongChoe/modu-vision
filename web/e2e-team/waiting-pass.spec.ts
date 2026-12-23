@@ -104,6 +104,8 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       ['/access/assignment', 'PUT', { userId: user.value.id, role: 'inspector' }],
       ['/review/settings', 'PUT', { secondCheckPercent: 100, secondCheckBlind: false }],
       ['', 'PATCH', { reviewThreshold: 1 }],
+      // 운영 검사라야 합격을 내보내지 않는 이유가 있다. 비운영 검사의 결과는 어디에도 내보내지 않는다.
+      [`/models/${modelId}/active`, 'PUT', { reason: '대기 합격 표시 확인' }],
     ] as const)
       expect((await send(page, project + path, method, body)).status).toBe(200);
 
@@ -135,11 +137,11 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await expect(row.locator('.vbadge')).toHaveText(badge);
       await expect(row.getByRole('button', { name: spoken })).toBeVisible();
     };
-    const waiting = /part\.png, 재검 · 두 사람 확인 대기$/;
+    const waiting = /part\.png, 재검 · 두 번째 확인 대기$/;
     await test.step('첫 사람의 합격: 배지와 낭독 문구는 재검, 판정은 보조 문구', async () => {
       await shown('재검', waiting);
       await expect(row).toContainText('합격으로 확정');
-      await expect(row).toContainText('두 사람 확인 대기');
+      await expect(row).toContainText('두 번째 확인 대기');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
     });
     await test.step('검사 담당자의 표도 같다', async () => {
@@ -166,6 +168,43 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
           (await send(second, project + '/review/actions', 'POST', { item, action })).status,
         ).toBe(200);
       await shown('합격', /part\.png, 합격$/);
+    });
+    await test.step('이어받은 합격은 검사 영역이 바뀌면 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
+      const again = await upload(
+        page,
+        `${project}/models/${modelId}/inspections/upload`,
+        'part.png',
+        image,
+      );
+      expect(again.status).toBe(202);
+      const later = `${project}/inspections/${again.value.id}`;
+      await expect
+        .poll(async () => (await send(page, later)).value?.state, { timeout: 120_000 })
+        .toBe('completed');
+      const shape = {
+        kind: 'rect',
+        points: [
+          [0, 0],
+          [0.5, 0.5],
+        ],
+      };
+      const region = await send(page, project + '/inspection-region', 'PUT', {
+        expectedRevision: 0,
+        include: [shape],
+      });
+      expect(region.status).toBe(200);
+      await page.goto(`/p/${id}/operate/inspect/${again.value.id}`);
+      await expect(row.locator('.vbadge')).toHaveText('재검');
+      await expect(row.locator('.vbadge.ok')).toHaveCount(0);
+      await expect(row).toContainText('당시 판정 합격');
+      await expect(row).toContainText('검사 영역이 바뀌었');
+      const [photo] = (await send(page, later + '/photos')).value.items;
+      expect(photo).toMatchObject({
+        verdict: 'REVIEW',
+        decision: 'REVIEW',
+        recordedVerdict: 'OK',
+        reasonCode: 'inspection_region_changed',
+      });
     });
   } finally {
     await ctx.close();

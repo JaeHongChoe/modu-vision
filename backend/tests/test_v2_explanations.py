@@ -326,7 +326,7 @@ def test_inspection_map_is_on_request_and_never_changes_the_run(server, monkeypa
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, "job_map", "training", last_state="done")
@@ -420,6 +420,6 @@ def test_frozen_family_maps_find_known_defects(tmp_path, backbone, family):
     assert rate >= 3 * chance
 
 
-from backend.tests.test_api_v2 import save_good_label, server  # noqa: E402,F401
+from backend.tests.test_api_v2 import server  # noqa: E402,F401
 
 from backend.tests.test_team_server import team  # noqa: E402,F401

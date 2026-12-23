@@ -8,14 +8,6 @@ this script; the synthetic photos and projects stay in the work folder.
   setup:    python scripts/rebuild/measure_inspection_throughput.py setup --work DIR
   measure:  python scripts/rebuild/measure_inspection_throughput.py measure --work DIR --label before --out FILE
             [--gateway-python PATH]  (an interpreter with the gateway requirements, for the gateway path)
-  replay:   MODU_LINE_KEY=... python scripts/rebuild/measure_inspection_throughput.py replay --url INFER_URL --photos DIR
-            (--spacing 1.5 --burst 2 --count 60 | --arrivals FILE) [--timeout 5] [--out FILE]
-            sends photos to a running server at the given moments, whether or not earlier ones were answered, and prints
-            the numbers of the operation screen (backend/line_timing.py). The requests are commissioning requests:
-            they enter no production history. They use the server's one inference slot, so stop the line first.
-
-An answer given without judging the photo (busy, deadline exceeded, refused) is never counted as throughput or as a
-response time: the line, arrivals and gateway paths report judged requests and count the others apart.
 
 measure restores the trained data folder from the copy setup made, so runs of two code versions start equal.
 No pretrained weights are downloaded or registered: detection and segmentation train from scratch, and setup lets
@@ -25,14 +17,11 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as futures
-import csv
-from datetime import datetime
 import json
 import locale
 import math
 import os
 from pathlib import Path
-import secrets
 import shutil
 import socket
 import statistics
@@ -49,7 +38,6 @@ sys.path[:0] = [str(ROOT), str(HERE)]
 
 TASKS = ("classification", "anomaly", "detection", "segmentation")
 SIZE = (1280, 960)
-ORIGIN = "https://bench.test"
 FINISHED = ("completed", "needs_review", "aborted", "failed", "interrupted", "stopped", "done")
 
 
@@ -68,134 +56,6 @@ def pct(values, q):
 def stats(values):
     return dict(n=len(values), median=pct(values, .5), p95=pct(values, .95), min=min(values) if values else None,
                 max=max(values) if values else None)
-
-
-def line_row(at, seconds, deadline, status, body):
-    """One answer as a line sees it (backend/line_timing.py). Which limit a 429 stands for is not in the answer."""
-    from backend import line_timing
-    outcome, reason = line_timing.seen_from_outside(status, body)
-    return dict(project="", key="", at=at, ms=1000 * seconds, deadline=deadline, outcome=outcome, reason=reason,
-                commissioning=False, status=status)
-
-
-def judged_latency(rows):
-    """Response times of judged requests in seconds; no 95th percentile from too few of them."""
-    from backend import line_timing
-    times = [row["ms"] / 1000 for row in rows if row["outcome"] == "judged"]
-    return dict(stats(times), p95=pct(times, .95) if len(times) >= line_timing.MIN_P95 else None)
-
-
-def synthetic_arrivals(count, spacing, burst=1, burst_gap=0.0):
-    """``burst`` photos every ``spacing`` seconds, ``burst_gap`` seconds apart (0: at the same moment)."""
-    return [i // burst * spacing + i % burst * burst_gap for i in range(count)]
-
-
-def recorded_arrivals(path, count=None, max_gap=None):
-    """Seconds from the first arrival: a file of one number or ISO time per line, or the operation screen's CSV
-    (its repeated and commissioning requests are left out). ``max_gap`` shortens longer pauses."""
-    with Path(path).open(encoding="utf-8-sig", newline="") as stream:
-        rows = [row for row in csv.reader(stream) if row and row[0].strip()]
-    if rows and rows[0][0].startswith("접수 시각"):
-        result, kind = rows[0].index("결과"), rows[0].index("구분")
-        rows = [row for row in rows[1:] if row[result] != "재전송" and row[kind] == "운영"]  # what is missing has no kind
-    moments = []
-    for row in rows:
-        try:
-            moments.append(float(row[0]))
-        except ValueError:
-            moments.append(datetime.fromisoformat(row[0]).timestamp())
-    moments = sorted(moments)[:count]
-    if not moments:
-        raise ValueError("no arrivals in " + str(path))
-    offsets = [0.0]
-    for earlier, later in zip(moments, moments[1:]):
-        gap = later - earlier
-        offsets.append(offsets[-1] + (gap if max_gap is None else min(gap, max_gap)))
-    return offsets
-
-
-def missing_arrivals(path):
-    """What the operation screen's CSV says may be missing from its arrivals; empty for a plain list."""
-    with Path(path).open(encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.reader(stream))
-    if not rows or not rows[0] or not rows[0][0].startswith("접수 시각"):
-        return []
-    kind, where = rows[0].index("결과"), rows[0].index("빠졌을 수 있는 구간")
-    return [f"{row[kind]}: {row[where]}" for row in rows[1:] if row and not row[0].strip()]
-
-
-def play(send, offsets, deadline):
-    """Call ``send(i)`` -> (HTTP status or None, JSON body) at each offset without waiting for earlier answers.
-    Returns the rows and how late the latest request left (seconds): a late sender did not replay the pattern."""
-    begin = time.perf_counter() + .2
-
-    def one(index, planned):
-        then = time.perf_counter()
-        try:
-            status, body = send(index)
-        except Exception as exc:  # no answer: the line had none either
-            status, body = None, dict(code="no_answer: " + type(exc).__name__)
-        return line_row(then - begin, time.perf_counter() - then, deadline, status, body), then - planned
-
-    with futures.ThreadPoolExecutor(max(1, min(len(offsets), 256))) as pool:
-        waiting = []
-        for index, offset in enumerate(offsets):
-            pause = begin + offset - time.perf_counter()
-            if pause > 0:
-                time.sleep(pause)
-            waiting.append(pool.submit(one, index, begin + offset))
-        done = [item.result() for item in waiting]
-    return [row for row, _ in done], max(late for _, late in done)
-
-
-def response_report(rows, late, missing=()):
-    """``missing``: what the replayed pattern lacks. Then the answers are those of a part of it: no total, no rate."""
-    from backend import line_timing
-    # The tool never repeats a request, so repeats are not measured (None), which is not the same as none. The same
-    # holds for the key's limit: from outside, its refusals and those before the key was checked look alike.
-    out = line_timing.summarize(rows, complete=not missing)
-    refused = sum(row["status"] == 429 for row in rows)
-    return dict(out, incomplete=list(missing), resent=None, limited=None, refused429=refused, failed=out["failed"] - refused,
-                latestSendDelayMs=round(1000 * late, 1), cycleMs=line_timing.cycle(rows))
-
-
-def share(part, whole):
-    """A percentage as the screen writes it: 100.0% only when it is all, 0.0% only when it is none."""
-    percent = 100 * part / whole
-    if percent > 99.9 and part < whole:
-        return "99.9%"
-    return "0.1% 미만" if 0 < percent < .05 else f"{percent:.1f}%"
-
-
-def print_response(result):
-    from backend import line_timing
-    n = result["requests"]
-    part = lambda key: f"{result[key]}건" if n is None else f"{result[key]}/{n} ({share(result[key], n)})" if n else "0/0"
-    ms = lambda key, least: "표본 부족" if result[key] is None and result["timed"] < least else (
-        "측정 안 됨" if result[key] is None else f"{result[key]:.0f} ms")
-    rows = [("제시간에 판정(요청 기한 안)", part("judged")), ("늦게 판정(라인은 쓰지 않아야 함)", part("late")),
-            ("서버가 바빠 재검", part("busy")), ("기한 초과", part("timeout")), ("재전송", "측정 안 함(이 도구는 다시 보내지 않음)"),
-            ("429 거절(키의 1분 한도 또는 키 확인 전 거절, 답만으로 구분할 수 없음)", part("refused429")),
-            ("처리 실패·거절·응답 없음", part("failed")),
-            ("응답 시간 중앙값(판정한 요청만)", ms("medianMs", line_timing.MIN_MEDIAN)),
-            ("응답 시간 95백분위(판정한 요청만)", ms("p95Ms", line_timing.MIN_P95)),
-            ("응답 시간 최대(판정한 요청만)", ms("maxMs", 1)),
-            ("요청 간격 중앙값", "표본 부족" if result["spacingMs"] is None else f"{result['spacingMs']:.0f} ms")]
-    print("| 항목 | 값 |\n|---|---|")
-    for name, value in rows:
-        print(f"| {name} | {value} |")
-    from backend.api.v2.line_keys import PER_MINUTE
-    if result["cycleMs"] is not None and result["cycleMs"] < 60000 / PER_MINUTE:
-        # Printed away from the limit: a pace over it never reads as exactly the limit.
-        print(f"\n주의: 평균 요청 간격 {math.floor(10 * result['cycleMs']) / 10:.1f} ms가 이어지면 1분에 "
-              f"{math.ceil(600000 / result['cycleMs']) / 10:.1f}건입니다. "
-              f"라인 키 하나는 1분에 {PER_MINUTE}건까지 보낼 수 있습니다.")
-    if result["incomplete"]:
-        print("\n주의: 재생한 요청 기록이 완전하지 않아 비율과 전체 수를 내지 않습니다. 빠진 요청은 다시 보내지 않았습니다.")
-        for text in result["incomplete"]:
-            print(f"- {text}")
-    if result["latestSendDelayMs"] > 50:
-        print(f"\n주의: 보내는 쪽이 최대 {result['latestSendDelayMs']:.0f} ms 늦어 정한 간격을 지키지 못했습니다.")
 
 
 def free_port():
@@ -228,7 +88,7 @@ class Server:
         designation.needs_pretrained_file = lambda project, model_id: False
         designation.undesignate_unapproved = lambda project: None
         from backend.team_server import make_app
-        self.app = make_app(data, data / "web", ORIGIN, behind_proxy=True)
+        self.app = make_app(data, data / "web", "https://bench.test", behind_proxy=True)
         self.port = free_port()
         config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", access_log=False,
                                 timeout_graceful_shutdown=5)
@@ -257,42 +117,12 @@ class Server:
         session.headers["X-Vision-Token"] = self.token
         return session
 
-    def administrator(self):
-        """A signed-in session of the first administrator of this scratch installation, for the settings that the
-        process key may not change (server folders). The password exists only in this process."""
-        from backend.team_server import COOKIE
-        accounts, password = self.app.state.accounts, secrets.token_hex(24)
-        accounts.bootstrap("throughput", password)
-        signed_in = accounts.login("throughput", password, transport="cookie")
-        session = self.requests.Session()
-        # The proxy in front of a team server ends HTTPS and says so; requests would not send a secure cookie here.
-        session.headers.update({"Cookie": f"{COOKIE}={signed_in['token']}", "X-CSRF-Token": signed_in["csrf_token"],
-                                "Origin": ORIGIN, "X-Forwarded-Proto": "https"})
-        return session
-
     def call(self, session, method, path, **kwargs):
         kwargs.setdefault("timeout", 300)
         response = session.request(method, self.base + path, **kwargs)
         if response.status_code >= 400:
             raise RuntimeError(f"{method} {path}: {response.status_code} {response.text[:400]}")
         return response.json() if response.content else None
-
-    def register_folder(self, body):
-        """Folder changes need a signed-in administrator. The account exists only in this restored copy."""
-        from fastapi.testclient import TestClient
-        from backend.team_server import COOKIE
-        origin = "https://bench.test"
-        accounts = self.app.state.accounts
-        if not hasattr(self, "admin"):
-            password = uuid.uuid4().hex
-            accounts.bootstrap("bench-admin", password)
-            session = accounts.login("bench-admin", password, transport="cookie")
-            self.admin = TestClient(self.app, base_url=origin,
-                                    headers={"Origin": origin, "X-CSRF-Token": session["csrf_token"]})
-            self.admin.cookies.set(COOKIE, session["token"])
-        response = self.admin.post("/api/v2/server/inspection-folders", json=body)
-        if response.status_code >= 400:
-            raise RuntimeError(f"folder registration: {response.status_code} {response.text[:400]}")
 
     def stop(self):
         self.server.should_exit = True
@@ -543,7 +373,7 @@ class Measure:
         row = self.rows[task]
         per_source = self.args.line
         url = f"{self.server.base}/projects/{row['project']}/models/operating/infer?timeoutSeconds=7"
-        rows, reasons, verdicts = [], {}, {}
+        latencies, reasons, verdicts = [], {}, {}
         guard = threading.Lock()
 
         def source(n):
@@ -555,9 +385,8 @@ class Measure:
                 then = time.perf_counter()
                 response = session.post(url, files={"file": (f"l{n}-{i}.jpg", data, "image/jpeg")},
                                         headers={"Idempotency-Key": f"bench-{uuid.uuid4().hex}"}, timeout=60)
-                seconds = time.perf_counter() - then
+                mine.append(time.perf_counter() - then)
                 item = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
-                mine.append(line_row(then, seconds, 7, response.status_code, item))
                 with guard:
                     key = (item.get("reasons") or ["200"])[0] if response.status_code == 200 else str(response.status_code)
                     reasons[key] = reasons.get(key, 0) + 1
@@ -571,84 +400,12 @@ class Measure:
         start = time.perf_counter()
         with futures.ThreadPoolExecutor(concurrency) as pool:
             for mine in pool.map(source, range(concurrency)):
-                rows += mine
+                latencies += mine
         end = time.perf_counter()
-        return dict(stageStart=start, stageEnd=end, requests=len(rows), latency=judged_latency(rows),
-                    reasons=reasons, verdicts=verdicts, **self.outcomes(rows, end - start))
-
-    def outcomes(self, rows, elapsed):
-        from backend import line_timing
-        counts = line_timing.summarize(rows)
-        return dict(judgedPerMinute=60 * counts["judged"] / elapsed, outcomes=counts)
-
-    def server_notes(self, task, start):
-        """The same numbers from the server's own notes since ``start`` (perf_counter)."""
-        from backend import line_timing
-        project = self.rows[task]["project"]
-        since = time.time() - (time.perf_counter() - start)
-        time.sleep(line_timing.SETTLE + .1)  # until the last request belongs to the settled period
-        kept = line_timing.read(self.args.data / "projects", project, since)
-        return dict(line_timing.summarize(kept["rows"], complete=not kept["incomplete"]), incomplete=kept["incomplete"])
-
-    # --- arrivals: ``concurrency`` photos every --spacing seconds, sent whether or not earlier ones were answered
-    def arrivals(self, task, concurrency):
-        row = self.rows[task]
-        url = f"{self.server.base}/projects/{row['project']}/models/operating/infer?timeoutSeconds=5"
-        headers = {"Authorization": "Bearer " + row["key"]}
-
-        def send(index):
-            response = self.server.requests.post(
-                url, files={"file": (f"a{index}.jpg", self.images[index % len(self.images)], "image/jpeg")},
-                headers=dict(headers, **{"Idempotency-Key": f"bench-{uuid.uuid4().hex}"}), timeout=60)
-            return response.status_code, response.json()
-
-        if send(0)[0] != 200:
-            raise RuntimeError("line warm-up refused")
-        start = time.perf_counter()
-        rows, late = play(send, synthetic_arrivals(self.args.line * concurrency, self.args.spacing, concurrency), 5)
-        end = time.perf_counter()
-        return dict(stageStart=start, stageEnd=end, requests=len(rows), latency=judged_latency(rows),
-                    spacing=self.args.spacing, latestSendDelayMs=round(1000 * late, 1),
-                    serverNotes=self.server_notes(task, start), **self.outcomes(rows, end - start))
-
-    # --- spacing: parts that arrive at a fixed interval, whether or not the previous one was answered
-    def spacing(self, task, concurrency):
-        """Two parts closer than the time the single line worker is held get 재검 (inference_busy) for the second.
-        Each interval uses a key of its own, so the limit of 120 requests a minute for one key does not mix in."""
-        row = self.rows[task]
-        url = f"{self.server.base}/projects/{row['project']}/models/operating/infer?timeoutSeconds=7"
-        api = self.server.client()
-        steps = []
-        for interval in (float(v) for v in self.args.spacings.split(",")):
-            key = self.server.call(api, "POST", f"/projects/{row['project']}/inference-keys",
-                                   json={"name": f"spacing {interval}"})["key"]
-            count = min(self.args.spacing, 110)
-
-            def send(n, at):
-                time.sleep(max(0, at - time.perf_counter()))
-                then = time.perf_counter()
-                response = self.server.requests.post(
-                    url, files={"file": (f"p{n}.jpg", self.images[n % len(self.images)], "image/jpeg")},
-                    headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"bench-{uuid.uuid4().hex}"}, timeout=60)
-                reason = (response.json().get("reasons") or ["200"])[0] if response.status_code == 200 else str(response.status_code)
-                return reason, time.perf_counter() - then
-
-            send(0, 0)  # warm-up, not counted
-            before = load()
-            start = time.perf_counter() + .5
-            with futures.ThreadPoolExecutor(count) as pool:
-                answers = list(pool.map(send, range(count), [start + i * interval for i in range(count)]))
-            end = time.perf_counter()
-            held = [r[2] for r in self.timers.window(start, end) if r[0] == "line_evaluate"]
-            reasons = {}
-            for reason, _ in answers:
-                reasons[reason] = reasons.get(reason, 0) + 1
-            busy = reasons.get("inference_busy", 0)
-            steps.append(dict(interval=interval, parts=count, busy=busy, reasons=reasons, loadBefore=before,
-                              judged=stats([t for reason, t in answers if reason != "inference_busy"]),
-                              evaluateSeconds=stats(held)))
-            time.sleep(1)
-        return dict(steps=steps)
+        elapsed = end - start
+        return dict(stageStart=start, stageEnd=end, requests=len(latencies), latency=stats(latencies),
+                    requestsPerMinute=60 * len(latencies) / elapsed,
+                    reasons=reasons, verdicts=verdicts)
 
     # --- growth: line requests before and after more inspection runs exist in the project
     def growth(self, task, concurrency):
@@ -694,9 +451,7 @@ class Measure:
                                   timeout=1800)
         if finished.returncode != 0:
             return dict(error=(finished.stdout + finished.stderr)[-1500:])
-        result = json.loads(out.read_text(encoding="utf-8"))
-        # The PLC sees a recheck, not why. The server's notes say how many of these parts were judged at all.
-        return dict(result, outcomes=self.server_notes(task, result["stageStart"]))
+        return json.loads(out.read_text(encoding="utf-8"))
 
 
 def measure(args):
@@ -730,12 +485,12 @@ def run_measurement(args, rows):
                    missingTimers=server.missing, cpuCount=os.cpu_count(), runs=[], device=device_facts())
     m = Measure(server, rows, images, args)
     try:
+        api = server.client()
         for task in rows:
-            # Only these scenarios watch folders; the server lets only a signed-in administrator register them.
-            for i in range(4 if {"folder", "watch", "watchrename"} & set(args.scenarios.split(",")) else 0):
+            for i in range(4):
                 for side in ("in", "out"):
                     (work / "folders" / f"{task}-{side}-{i}").mkdir()
-                server.register_folder({
+                server.call(api, "POST", "/server/inspection-folders", json={
                     "name": f"{task} {i}", "input": str(work / "folders" / f"{task}-in-{i}"),
                     "output": str(work / "folders" / f"{task}-out-{i}"), "outputName": f"{task} out {i}"})
         for round_index in range(args.rounds):
@@ -752,16 +507,10 @@ def run_measurement(args, rows):
                             body = lambda: m.watch(task, concurrency, args.quiet, "rename")
                         elif name == "line":
                             body = lambda: m.line(task, concurrency)
-                        elif name == "arrivals":
-                            body = lambda: m.arrivals(task, concurrency)
                         elif name == "growth":
                             if concurrency != 1:
                                 continue
                             body = lambda: m.growth(task, 1)
-                        elif name == "spacing":
-                            if concurrency != 1:
-                                continue
-                            body = lambda: m.spacing(task, 1)
                         elif name == "gateway":
                             body = lambda: m.gateway(task, concurrency)
                         else:
@@ -824,8 +573,7 @@ def report(args):
     # one-minute load before each repetition.
     print("| 경로 | 과제 | 동시 | " + " | ".join(f"{l} 중앙값 s | {l} p95 s | {l} 분당 | {l} busy | {l} 부하" for l in labels) + " |")
     print("|---|---|---|" + "---|" * (5 * len(labels)))
-    keys = list(dict.fromkeys((r["scenario"], r["task"], r["concurrency"]) for r in rows
-                              if r["scenario"] not in ("growth", "spacing")))
+    keys = list(dict.fromkeys((r["scenario"], r["task"], r["concurrency"]) for r in rows if r["scenario"] != "growth"))
     for scenario, task, concurrency in keys:
         cells = []
         for label in labels:
@@ -838,21 +586,17 @@ def report(args):
                 continue
             ok = [r for r in same if "skipped" not in r]
             loads += [r["loadBefore"][0] for r in same]
-            # A gateway time covers every part. It is a judging time only when the server judged every part.
-            pure = [r for r in ok if "partsPerMinute" not in r or r.get("outcomes", {}).get("judged") == r["parts"]]
-            lat = [r.get("latency") or r.get("latencyFromWrite") or r.get("runSeconds") or {} for r in pure]
-            rate = [r["judgedPerMinute"] if "judgedPerMinute" in r else
-                    r.get("photosPerMinute") or r.get("requestsPerMinute") or r.get("partsPerMinute")
-                    or r.get("photosPerMinuteFromWrite") for r in pure]
+            lat = [r.get("latency") or r.get("latencyFromWrite") or r.get("runSeconds") or {} for r in ok]
+            rate = [r.get("photosPerMinute") or r.get("requestsPerMinute") or r.get("partsPerMinute")
+                    or r.get("photosPerMinuteFromWrite") for r in ok]
             med = [x["median"] for x in lat if x.get("median") is not None]
             p95 = [x["p95"] for x in lat if x.get("p95") is not None and x.get("n", 0) > 1]
             rate = [x for x in rate if x]
-            counted = [r for r in ok if "outcomes" in r or "reasons" in r]
-            busy = [r["outcomes"]["busy"] if "outcomes" in r else r["reasons"].get("inference_busy", 0) for r in counted]
-            asked = [r["outcomes"]["requests"] if "outcomes" in r else r.get("requests") or 0 for r in counted]
+            busy = [(r.get("reasons") or {}).get("inference_busy", 0) for r in ok if "reasons" in r]
+            asked = sum(r.get("requests") or 0 for r in ok if "reasons" in r)
             cells += [f"{statistics.median(med):.2f}" if med else "–", f"{statistics.median(p95):.2f}" if p95 else "–",
                       f"{statistics.median(rate):.0f}" if rate else ("오류" if same and not ok else "–"),
-                      f"{sum(busy)}/{'?' if None in asked else sum(asked)}" if busy else "–",
+                      f"{sum(busy)}/{asked}" if busy else "–",
                       f"{min(loads):.0f}–{max(loads):.0f}" if loads else "–"]
         print(f"| {scenario} | {task} | {concurrency} | " + " | ".join(cells) + " |")
     print()
@@ -881,83 +625,14 @@ def report(args):
             print(f"| {scenario} | {task} | " + " | ".join(f"{values[g]:.0f}" for g in names) +
                   f" | {sum(values.values()):.0f} |")
         print()
-    spacing = [r for r in rows if r["scenario"] == "spacing" and "steps" in r]
-    if spacing:
-        print("| 결과 | 과제 | 부품 간격 s | 바쁨 재검 | 판정된 요청 중앙값 s | p95 s | 평가 중앙값 s | p95 s | 부하 |")
-        print("|---|---|---|---|---|---|---|---|---|")
-        for r in spacing:
-            for step in r["steps"]:
-                times = [step["judged"]["median"], step["judged"]["p95"], step["evaluateSeconds"]["median"],
-                         step["evaluateSeconds"]["p95"]]
-                print(f"| {r['label']} | {r['task']} | {step['interval']:.2f} | {step['busy']}/{step['parts']} | "
-                      + " | ".join("–" if t is None else f"{t:.2f}" for t in times) + f" | {step['loadBefore'][0]:.0f} |")
-        print()
     growth = [r for r in rows if r["scenario"] == "growth" and "steps" in r]
     if growth:
         print("| 결과 | 과제 | 기존 검사 수 | 라인 중앙값 s | 라인 p95 s | 이전 기록 읽기 ms |")
         print("|---|---|---|---|---|---|")
         for r in growth:
             for step in r["steps"]:
-                median, p95 = (f"{step[k]:.2f}" if step[k] is not None else "–" for k in ("lineMedian", "lineP95"))
-                print(f"| {r['label']} | {r['task']} | {step['priorRuns']} | {median} | {p95} | "
+                print(f"| {r['label']} | {r['task']} | {step['priorRuns']} | {step['lineMedian']:.2f} | {step['lineP95']:.2f} | "
                       f"{(step['historyReadMs'] or 0):.0f} |")
-    return 0
-
-
-def replay(args):
-    """Send photos to a running server at the moments of a pattern and report as the operation screen does."""
-    import requests
-    sys.path.insert(0, str(ROOT / "integrations" / "python"))
-    from modu_line import Client
-    key = os.environ.get("MODU_LINE_KEY", "")
-    if not key:
-        raise SystemExit("MODU_LINE_KEY 환경 변수에 라인 키를 넣으십시오.")
-    photos_ = [p.read_bytes() for p in sorted(args.photos.iterdir())
-               if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp")]
-    if not photos_:
-        raise SystemExit("보낼 사진이 없습니다: --photos")
-    offsets = (recorded_arrivals(args.arrivals, args.count, args.max_gap) if args.arrivals else
-               synthetic_arrivals(args.count or 60, args.spacing, args.burst, args.burst_gap))
-    run = uuid.uuid4().hex[:16]
-    window = Client(args.url, key, args.certificate, timeout=30)
-    try:
-        window.commissioning_window(run, 300)
-    except OSError as exc:
-        raise SystemExit(f"시운전 기간을 열지 못했습니다. 주소, 라인 키, 진행 중인 시운전을 확인하십시오. ({exc})") from exc
-    params = dict(timeoutSeconds=args.timeout, commissioningRun=run)
-
-    def send(index):
-        response = requests.post(args.url, params=params, verify=args.certificate or True, timeout=args.timeout + 30,
-                                 headers={"Authorization": "Bearer " + key},
-                                 files={"file": (f"replay-{index}.jpg", photos_[index % len(photos_)])})
-        return response.status_code, response.json()
-
-    ended = threading.Event()
-
-    def renew():
-        while not ended.wait(100):
-            try:
-                window.commissioning_window(run, 300)
-            except OSError:
-                pass  # tried again; a closed window shows as failed requests
-
-    try:
-        threading.Thread(target=renew, daemon=True).start()
-        status, first = send(0)  # the first photo after a pause also starts the server's libraries; not counted
-        if status != 200:
-            raise SystemExit(f"준비 요청이 거절되었습니다: HTTP {status} {first.get('message') or first.get('detail') or ''}")
-        rows, late = play(send, offsets, args.timeout)
-    finally:
-        ended.set()
-        try:
-            window.commissioning_window(run, 0)
-        except OSError:
-            print("시운전 기간을 닫지 못했습니다. 최대 5분 뒤 저절로 닫힙니다.", file=sys.stderr)
-    result = response_report(rows, late, missing_arrivals(args.arrivals) if args.arrivals else ())
-    print_response(result)
-    if args.out:
-        args.out.write_text(json.dumps(dict(result, offsets=offsets, answers=rows), ensure_ascii=False, indent=1),
-                            encoding="utf-8")
     return 0
 
 
@@ -982,7 +657,7 @@ def device_facts():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["setup", "measure", "report", "replay"])
+    parser.add_argument("command", choices=["setup", "measure", "report"])
     parser.add_argument("inputs", nargs="*", help="result files (report)")
     parser.add_argument("--work", type=Path)
     parser.add_argument("--tasks", default=",".join(TASKS))
@@ -997,28 +672,10 @@ def main(argv=None):
     parser.add_argument("--watch-timeout", type=float, default=300)
     parser.add_argument("--quiet", type=float, default=5, help="watch quietSeconds (product default 5)")
     parser.add_argument("--line", type=int, default=12, help="requests per source, line API")
-    parser.add_argument("--spacing", type=int, default=24, help="parts per interval, spacing scenario")
-    parser.add_argument("--spacings", default="1,0.6,0.5,0.4,0.3,0.25,0.2,0.15,0.1", help="seconds between parts")
     parser.add_argument("--gateway", type=int, default=12, help="parts per line, gateway path")
     parser.add_argument("--growth", type=int, default=40, help="single-photo runs added per growth step")
     parser.add_argument("--gateway-python")
-    parser.add_argument("--spacing", type=float, default=1.0, help="seconds between arrivals (arrivals path, replay)")
-    parser.add_argument("--url", help="replay: the inference_url of the gateway settings")
-    parser.add_argument("--photos", type=Path, help="replay: folder of photos to send in turn")
-    parser.add_argument("--arrivals", type=Path, help="replay: recorded arrivals (the operation screen's CSV)")
-    parser.add_argument("--max-gap", type=float, help="replay: shorten recorded pauses to this many seconds")
-    parser.add_argument("--burst", type=int, default=1, help="replay: photos arriving together")
-    parser.add_argument("--burst-gap", type=float, default=0.0, help="replay: seconds between photos of a burst")
-    parser.add_argument("--count", type=int, help="replay: number of requests (default 60, or the whole recording)")
-    parser.add_argument("--timeout", type=float, default=5.0, help="replay: the request's own deadline (timeoutSeconds)")
-    parser.add_argument("--certificate", help="replay: PEM file of a private certificate authority")
     args = parser.parse_args(argv)
-    if args.command == "replay":
-        if not args.url or not args.photos:
-            parser.error("--url and --photos are required for replay")
-        if args.spacing <= 0 or args.burst < 1 or args.burst_gap < 0 or (args.count or 1) < 1 or not 0 < args.timeout <= 30:
-            parser.error("--spacing, --burst, --burst-gap, --count or --timeout is out of range")
-        return replay(args)
     if args.command == "report":
         return report(args)
     if args.work is None:

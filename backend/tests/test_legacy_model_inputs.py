@@ -10,7 +10,6 @@ import pytest
 
 from backend.api.v2 import designation, inspection, inspection_counts, inspection_evidence, model_kind, model_manifests, original_input, store
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, folder_drop, png, server, train, wait, wait_for_model_timings
 from backend.tests.test_api_v2_reports import files as report_files
 from backend.tests.test_inspection_runs import terminal
@@ -116,7 +115,6 @@ def test_upgrade_holds_old_model_even_after_the_bad_photo_was_excluded(server, m
     assert "manual.png" in html
     assert api.post(target, json=stale).json()["code"] == "policy_changed"
     assert api.post(target, json={"decision": "OK"}).json()["code"] == "revision_required"
-    look(api, run, row["id"])
     committed = api.post(target, json={**stale, "policyRevision": status["policyRevision"]}).json()
     assert committed["decision"] == "OK" and not committed["needsReview"]
     assert committed["reason"] == "legacy_model_inputs" and committed["reasonCode"] == "legacy_model_reviewed"

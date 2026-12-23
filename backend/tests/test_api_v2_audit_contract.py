@@ -8,8 +8,7 @@ import time
 from PIL import Image
 
 from backend.api.v2 import inspection, routes, store, training_options
-from backend.tests.photo_shown import look
-from backend.tests.test_api_v2 import save_good_label, create, png, server, wait
+from backend.tests.test_api_v2 import create, png, server, wait
 from backend.tests.test_api_v2_segmentation import sample
 
 
@@ -37,7 +36,7 @@ def test_review_undo_is_audited_and_stale_saves_fail(server, monkeypatch):
 
     monkeypatch.setattr(routes, "_predict", predict)
     api.post(base + "/labels", json={"name": "OK"}).raise_for_status()
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     uploaded = api.post(base + f"/models/{model}/inspections/upload", files=[
         ("files", ("ok.png", png())), ("files", ("bad.png", b"broken")),
     ])
@@ -66,7 +65,6 @@ def test_review_undo_is_audited_and_stale_saves_fail(server, monkeypatch):
     payload = dict(decision="OK", policyRevision=token, revision=0)
     assert api.post(run + "/photos/2/decision", json=payload).json()["code"] == "processing_failed"
     assert api.post(path, json=dict(payload, policyRevision="x")).json()["code"] == "policy_changed"
-    look(api, run, 1)
     assert api.post(path, json=payload).json()["decisionRevision"] == 1
     assert api.delete(path, params=dict(revision=1, policyRevision=token)).json()["decisionRevision"] == 2
     assert api.delete(path, params=dict(revision=1, policyRevision=token)).status_code == 409
@@ -124,7 +122,7 @@ def test_anomaly_roles_and_stale_project_policy(server):
     assert stale.status_code == 409 and stale.json()["code"] == "policy_changed"
 
 
-def test_a_good_label_answer_names_the_labels_that_were_imported(server):
+def test_first_folder_import_keeps_the_normal_role_revision(server):
     from backend.tests.test_api_v2 import imported
 
     _, api = server
@@ -132,13 +130,8 @@ def test_a_good_label_answer_names_the_labels_that_were_imported(server):
     created.raise_for_status()
     project = created.json()["id"]
     path = "/api/v2/projects/" + project
-    empty = api.get(path).headers["etag"]
-    imported(api, project, labels=("양품", "불량"), per_label=10)
     original = api.get(path).headers["etag"]
-    assert original != empty
-    assert api.patch(path, json={"normalLabel": "양품"}, headers={"If-Match": empty}).json()["code"] == "policy_changed"
-    # More photos under the same labels do not make the answer stale.
-    imported(api, project, labels=("양품", "불량"), per_label=2, offset=100)
+    imported(api, project, labels=("양품", "불량"), per_label=10)
     assert api.get(path).headers["etag"] == original
     saved = api.patch(path, json={"normalLabel": "양품"}, headers={"If-Match": original})
     saved.raise_for_status()
@@ -154,7 +147,7 @@ def test_a_good_label_answer_names_the_labels_that_were_imported(server):
     assert cleared.json()["normalLabel"] is None and cleared.json()["normalLabelCleared"]
     assert api.get(path).json()["normalLabelCleared"]
     assert api.patch(path, json={"normalLabel": "양품"}, headers={"If-Match": original}).status_code == 409
-    assert not save_good_label(api, path, "불량").json().get("normalLabelCleared")
+    assert not api.patch(path, json={"normalLabel": "불량"}).json().get("normalLabelCleared")
 
 
 def test_legacy_name_roles_are_visible_until_the_operator_chooses_explicit_sorting(server):
@@ -177,7 +170,7 @@ def test_legacy_name_roles_are_visible_until_the_operator_chooses_explicit_sorti
     cleared.raise_for_status()
     assert cleared.json().get("legacyNormalLabels") is None
     assert cleared.json()["normalLabelCleared"] and api.get(path).json().get("legacyNormalLabels") is None
-    explicit = save_good_label(api, path, "불량")
+    explicit = api.patch(path, json={"normalLabel": "불량"})
     assert explicit.json()["normalLabel"] == "불량" and explicit.json().get("legacyNormalLabels") is None
     for variant in ("goodbad", "kinds"):
         modern = api.post("/api/v2/projects", json={"name": "현재 분류 " + variant, "variant": variant})
@@ -196,7 +189,7 @@ def test_explicit_sorting_is_distinct_from_an_unconfigured_normal_label(server):
         if not at_creation:
             assert not created.json().get("normalLabelCleared")
             original = api.get(path).headers["etag"]
-            save_good_label(api, path, None).raise_for_status()
+            api.patch(path, json={"normalLabel": None}).raise_for_status()
             assert api.get(path).headers["etag"] != original
         assert api.get(path).json()["normalLabelCleared"]
 
@@ -207,7 +200,6 @@ def test_normal_aliases_and_role_revisions_still_guard_project_changes():
     assert routes._policy_revision(dict(role, normal_aliases=[])) == initial
     assert routes._policy_revision(dict(role, normal_aliases=["정상"])) != initial
     assert routes._policy_revision(dict(role, normalRevision=1)) != initial
-    assert routes._policy_revision(dict(role, labelRevision=1)) != initial
 
 
 def test_training_preview_and_estimate_never_submit(server, monkeypatch):

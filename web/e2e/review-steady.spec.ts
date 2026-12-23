@@ -163,7 +163,7 @@ test.describe('한 장씩 확인', () => {
     const decided = page.locator('table.run-table tbody tr', { hasText: '불합격으로 확정 ·' });
     await expect(decided).toHaveCount(1);
     await expect(decided).toContainText(no);
-    // 판정 칸은 사람의 확정이고, 기계 판정은 상태 칸에 따로 있다
+    // 판정 칸은 사람의 확정이고, 자동 판정은 상태 칸에 따로 있다
     await expect(decided.locator('td').nth(2)).toHaveText('불합격');
     await expect(decided).toContainText('모델 판정 재검');
     // 확정한 사진을 다시 열면 저장 표시가 분명하다
@@ -231,7 +231,7 @@ test.describe('검사 실행 화면', () => {
     });
     expect(order.every((y) => y >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    await expect(page.locator('.review-start')).toContainText('재검 8장');
+    await expect(page.locator('.review-start')).toContainText('확인 대기 8장');
     // 판정 기준과 보관·보고서는 접혀 있다
     const folds = page.locator('details.run-fold');
     await expect(folds).toHaveCount(2);
@@ -292,11 +292,13 @@ test.describe('결과 화면', () => {
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).toHaveClass(/primary/);
   });
 
-  test('놓친 불량의 조치는 확인 요청 하나이고, 이유와 함께 보인다', async ({ page }) => {
+  test('오판정 사진의 조치는 이름표 바꾸기 하나이고, 이유와 함께 보인다', async ({ page }) => {
     await sampleResult(page);
     const first = page.locator('article.wrong').first();
     await expect(first.locator('.why').first()).not.toBeEmpty();
-    await expect(first.locator('.acts').getByRole('button')).toHaveText(['확인 요청']);
+    const relabel = first.getByRole('button', { name: '이름표 바꾸기', exact: true });
+    await expect(relabel).toHaveCount(1);
+    await expect(relabel).toBeVisible();
     await expect(first.getByRole('button', { name: /크게 보기/ })).toBeVisible();
   });
 

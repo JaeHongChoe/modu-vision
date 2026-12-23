@@ -21,7 +21,7 @@ import {
   useStartTraining,
   useStartSearch,
   useTrainingJob,
-  useAutomaticEstimate,
+  useFirstCandidateEstimate,
   useTrainingPlan,
   type Speed,
   type TrainingRun,
@@ -38,7 +38,7 @@ import { useToast } from '../components/Toast';
 import { WarningBox } from '../components/Warning';
 import { PendingLabelChecks } from './train/PendingLabelChecks';
 import { DesignationBlockerNote, DuplicateConflictNote, LargePhotoNote } from './train/StartChecks';
-import { trainingEstimateSeconds } from '../domain/training';
+import { repeatedSearchSeconds, trainingEstimateSeconds } from '../domain/training';
 import { classificationWarnings } from '../domain/checks';
 import { formatClock } from '../domain/format';
 import {
@@ -129,11 +129,9 @@ function GenericTrainScreen() {
     if (searchJob?.automatic && searchActive) setOwnSearch(searchJob.id);
   }, [searchJob, searchActive]);
   const plan = useTrainingPlan(projectId, speed);
-  const maxRuns = speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
-  const automatic = useAutomaticEstimate(
+  const sameCondition = useFirstCandidateEstimate(
     projectId,
-    maxRuns,
-    maxRuns > 1 &&
+    speed === '보통' &&
       caps.trainingEstimate &&
       plan.data !== undefined &&
       !plan.data.blockedReason &&
@@ -236,6 +234,7 @@ function GenericTrainScreen() {
     );
 
   // 다시 학습 안내와 실제 요청이 같은 후보 수를 사용한다.
+  const maxRuns = speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   // 운영에 지정할 수 없는 모델이 되는 시작은 확인한 뒤에만 보낸다 (서버도 확인이 없으면 거절한다).
   const blocker = plan.data?.designationBlocker;
   const confirmations = blocker && confirmed ? { confirmations: [blocker.code] } : {};
@@ -430,6 +429,7 @@ function GenericTrainScreen() {
   const roles = split?.roleCounts;
   const testGood = roles && split ? roles.good - split.train - split.calibrationGood : null;
   const estimatedSeconds = trainingEstimateSeconds(plan.data);
+  const automaticSeconds = repeatedSearchSeconds(searchJob, sameCondition, maxRuns);
   const recap = plan.isError ? (
     <ErrorBlock
       message={storageWarning(plan.error) ?? M.planFailed}
@@ -471,10 +471,10 @@ function GenericTrainScreen() {
             ) : null}
           </div>
         )}
-        {automatic?.estimatedSeconds != null && automatic.basis && (
+        {automaticSeconds !== null && searchJob && (
           <div>
-            <b>{M.recapEstimateValue(automatic.estimatedSeconds)}</b>
-            <span>{M.recapEstimateAll(automatic.basis.automaticRuns)}</span>
+            <b>{M.recapEstimateValue(automaticSeconds)}</b>
+            <span>{M.recapEstimateAll(searchJob.candidates.length)}</span>
             <span className="small muted">{M.estimateAllBasis}</span>
           </div>
         )}

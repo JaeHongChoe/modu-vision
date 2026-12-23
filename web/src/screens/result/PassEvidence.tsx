@@ -29,6 +29,7 @@ export const TONE: Record<EvidenceState, 'ok' | 'warn'> = {
   open: 'ok',
   held: 'warn',
   goodOnly: 'warn',
+  unconfirmed: 'warn',
 };
 
 /** 자동 합격 블록의 주 단추: 여는 곳, 이름, 누른 뒤의 일 */
@@ -52,9 +53,15 @@ export function isHeld(project: Pick<Project, 'passEvidence'> | undefined | null
   return folderPassHeld(project?.passEvidence);
 }
 
+/** 화면에 쓸 상태. 허용이라는 응답의 상한이 목표를 넘으면 숫자가 서로 맞지 않으므로 허용으로 표시하지 않는다. */
+function shownState(e: PassEvidence): EvidenceState {
+  const state = evidenceState(e);
+  return state === 'open' && evidenceFigures(e).bound?.within === false ? 'unconfirmed' : state;
+}
+
 /** 자동 합격 블록의 첫 문장 (작업자의 말). 운영 현황의 상태 줄도 같은 문장을 쓴다. */
 export function evidenceSummary(e: PassEvidence): string {
-  const state = evidenceState(e);
+  const state = shownState(e);
   const f = evidenceFigures(e);
   if (e.field?.deletedReview && e.reason === 'overdue_audit') return M.field.deletedOverdue;
   if (e.reason && isModelStop(e.reason)) return M.summary.held[e.reason] ?? M.summary.held.other!;
@@ -69,7 +76,9 @@ export function evidenceSummary(e: PassEvidence): string {
         : M.summary.openNoCount
       : state === 'goodOnly'
         ? M.summary.goodOnly(e.targetReviewShare !== null ? percentText(e.targetReviewShare) : null)
-        : (M.summary.held[e.reason ?? ''] ?? M.summary.held.other!);
+        : state === 'unconfirmed'
+          ? M.summary.unconfirmed
+          : (M.summary.held[e.reason ?? ''] ?? M.summary.held.other!);
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
@@ -107,7 +116,7 @@ export function PassEvidencePanel({
 }) {
   const titleId = useId();
   const location = useLocation();
-  const state = evidenceState(e);
+  const state = shownState(e);
   const f = evidenceFigures(e);
   const manager = !!project.access?.actions.includes('manage');
   const forecast = useRoutingForecast(project.id, e.modelId);
@@ -353,19 +362,28 @@ function EvidenceDetails({
                 <dd>{M.field.unitsValue(e.units.registered, e.units.opened)}</dd>
               </div>
             )}
-            {(ff.audit || state === 'open' || (state === 'goodOnly' && !e.reason) || again) && (
+            {(ff.audit ||
+              (e.field?.auditUnknown && e.field.auditMissed > 0) ||
+              state === 'open' ||
+              (state === 'goodOnly' && !e.reason) ||
+              again) && (
               <div>
                 <dt>{M.field.audit}</dt>
                 <dd>
-                  {ff.audit
-                    ? M.field.auditValue(
-                        ff.audit.bundles,
-                        ff.audit.caught,
-                        ff.audit.missed,
-                        ff.audit.good,
-                        ff.audit.pending,
-                      )
-                    : M.field.auditNone}
+                  {e.field?.auditUnknown
+                    ? M.field.auditUnknown(e.field.auditMissed)
+                    : ff.audit
+                      ? M.field.auditValue(
+                          ff.audit.bundles,
+                          ff.audit.caught,
+                          ff.audit.missed,
+                          ff.audit.good,
+                          ff.audit.pending,
+                        ) +
+                        (e.field?.auditPendingKnown === false
+                          ? ` · ${M.field.auditPendingUnknown}`
+                          : '')
+                      : M.field.auditNone}
                 </dd>
               </div>
             )}
@@ -562,7 +580,7 @@ function ReviewRanking({ evidence: e }: { evidence: PassEvidence }) {
  */
 export function HeldNote({
   project,
-  held = isHeld(project),
+  held,
   count = null,
   className,
 }: {
@@ -573,11 +591,16 @@ export function HeldNote({
   count?: number | null;
   className?: string;
 }) {
-  if (!held) return null;
+  if (!(held ?? isHeld(project))) return null;
+  // 검사 당시의 값이 있으면 보류였음을 안다. 없을 때만 지금 근거의 상태를 말한다.
+  const unknown =
+    held === undefined &&
+    !!project.passEvidence &&
+    evidenceState(project.passEvidence) === 'unconfirmed';
   return (
     <p className={['held-note', className].filter(Boolean).join(' ')}>
-      <Pill tone="warn">{M.state.held}</Pill>
-      <span>{M.held.line}</span>
+      <Pill tone="warn">{unknown ? M.state.unconfirmed : M.state.held}</Pill>
+      <span>{unknown ? M.held.unconfirmed : M.held.line}</span>
       {count !== null && count > 0 && <span>{M.held.count(count)}</span>}
       <Link className="link" to={evidencePath(project.id)}>
         {M.held.link}

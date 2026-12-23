@@ -158,6 +158,11 @@ test('서버 폴더: 관리에서 서버 폴더를 등록·이름 변경·해제
   page,
 }) => {
   await page.goto('/admin/folders?fake=fast');
+  await expect(
+    page.getByText(
+      '판정별 복사 폴더를 배출기나 제어기에 연결하지 마십시오. 사진이 어느 부품의 것인지는 증명되지 않습니다.',
+    ),
+  ).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: '서버 폴더' })).toBeVisible();
   const table = page.locator('table.folder-table');
   await expect(table).toContainText('2라인 입고');

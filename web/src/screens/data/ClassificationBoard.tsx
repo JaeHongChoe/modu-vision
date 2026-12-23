@@ -1,4 +1,4 @@
-import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
+import { RelabelGoodDialog } from '../result/RelabelGoodDialog';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
@@ -222,7 +222,7 @@ export function ClassificationBoard({
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
-  const { setNormal, saveNormal, revision, declined } = normal;
+  const { setNormal, saveNormal, declined } = normal;
   /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
   const [answeredNormal, setAnsweredNormal] = useState(false);
   const group = useAnomalyGroup(projectId);
@@ -317,7 +317,7 @@ export function ClassificationBoard({
     if (requested && request?.linked && zoom?.id === requested)
       void navigate(location, { replace: true, state: null });
   }, [requested, request?.linked, zoom?.id, navigate, location]);
-  const [pendingRole, setPendingRole] = useState<{ value: string; seen: string | undefined }>();
+  const [pendingRole, setPendingRole] = useState<string | undefined>();
   const trained = Boolean(project.activeModelId || project.latestModelId);
   const dragIds = useRef<string[] | null>(null);
   const labelInput = useRef<HTMLInputElement>(null);
@@ -434,9 +434,18 @@ export function ClassificationBoard({
     },
   };
 
-  /** 놓친 불량을 양품으로 옮기려다 거절된 사진: 확인을 요청하고, 나머지는 그다음에 옮긴다 */
-  const [asking, setAsking] = useState<(AskBatch & { moveRest: () => void }) | null>(null);
-  const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
+  const [correction, setCorrection] = useState<{
+    count: number;
+    label: string;
+    submit: (reason: string) => void;
+  } | null>(null);
+  const moveTo = (
+    ids: string[],
+    target: string,
+    label?: Label,
+    advance?: Advance,
+    reason?: string,
+  ) => {
     if (moving || binLoading || work?.busy) return;
     const real = ids.filter((id) => binOf.get(id) !== target);
     setRetryMove(null);
@@ -452,6 +461,7 @@ export function ClassificationBoard({
     move.mutate(
       {
         ids: real,
+        reason,
         target,
         revisions: revisions && Object.keys(revisions).length ? revisions : undefined,
         onProgress: (done, total) => setMoving({ done, total, advance }),
@@ -465,17 +475,11 @@ export function ClassificationBoard({
           if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
         },
         onError: (err) => {
-          const missed =
-            err instanceof ApiError && err.code === 'label_confirmation_required'
-              ? real.filter((id) => err.details?.includes(id) && revisions[id] !== undefined)
-              : [];
-          if (missed.length && label) {
-            const rest = real.filter((id) => !missed.includes(id));
-            setAsking({
-              photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
-              label: label.name,
-              rest: rest.length,
-              moveRest: () => rest.length > 0 && moveTo(rest, target, label),
+          if (err instanceof ApiError && err.code === 'correction_reason_required') {
+            setCorrection({
+              count: real.length,
+              label: label?.name ?? project.normalLabel ?? '양품',
+              submit: (text) => moveTo(real, target, label, advance, text),
             });
           } else if (isRevisionConflict(err)) {
             setZoom(null);
@@ -704,17 +708,8 @@ export function ClassificationBoard({
     !fixedRoles &&
     !training.active &&
     readiness.ready &&
-    asksNormalLabel(project, labelNames, { declined });
+    asksNormalLabel(project, labelNames, { declined, failed: setNormal.isError });
   const askHere = asksNormal && manage;
-  const refused = setNormal.isError
-    ? !(setNormal.error instanceof ApiError)
-      ? M.normalFailed
-      : setNormal.error.code !== 'policy_changed'
-        ? setNormal.error.message
-        : askHere
-          ? M.normalAskChanged
-          : M.normalConflict
-    : null;
   const readinessNote = (
     <span className="why">
       {work?.progress ? (
@@ -753,14 +748,16 @@ export function ClassificationBoard({
 
   return (
     <>
-      {asking && (
-        <AskLabelDialog
-          projectId={project.id}
-          batch={asking}
-          onClose={() => setAsking(null)}
-          onSent={asking.moveRest}
-        />
-      )}
+      <RelabelGoodDialog
+        photo={correction}
+        normalLabel={correction?.label ?? ''}
+        busy={Boolean(moving)}
+        onCancel={() => setCorrection(null)}
+        onConfirm={(text) => {
+          setCorrection(null);
+          correction?.submit(text);
+        }}
+      />
       {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">
@@ -1052,8 +1049,7 @@ export function ClassificationBoard({
                 disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
                 onChange={(e) => {
                   const value = e.currentTarget.value;
-                  if (legacy || trained || project.task === 'kinds')
-                    setPendingRole({ value, seen: revision as never });
+                  if (legacy || trained || project.task === 'kinds') setPendingRole(value);
                   else saveNormal(value);
                 }}
               >
@@ -1076,17 +1072,17 @@ export function ClassificationBoard({
                       : M.normalUnset}
               </p>
               {legacy && operate && manage && (
-                <Button
-                  size="sm"
-                  disabled={setNormal.isPending}
-                  onClick={() => setPendingRole({ value: '', seen: revision as never })}
-                >
+                <Button size="sm" disabled={setNormal.isPending} onClick={() => setPendingRole('')}>
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {refused && !askHere && (
+              {setNormal.isError && (
                 <p className="small" role="alert">
-                  {refused}
+                  {setNormal.error instanceof ApiError
+                    ? setNormal.error.code === 'policy_changed'
+                      ? M.normalConflict
+                      : setNormal.error.message
+                    : M.normalFailed}
                 </p>
               )}
             </div>
@@ -1244,10 +1240,8 @@ export function ClassificationBoard({
         <div className="footbar sticky">
           {askHere && selected.size === 0 && !setNormal.isPending ? (
             <NormalQuestion
-              key={revision}
-              labels={full.labels}
+              labels={labelNames}
               disabled={busy}
-              error={refused}
               onAnswer={(name) => {
                 setAnsweredNormal(true);
                 saveNormal(name);
@@ -1285,11 +1279,11 @@ export function ClassificationBoard({
           if (!open) setPendingRole(undefined);
         }}
         title={M.normalConfirm}
-        body={M.normalChange(project.normalLabel, pendingRole?.value || null, legacy != null)}
+        body={M.normalChange(project.normalLabel, pendingRole || null, legacy != null)}
         keepLabel={common.cancel}
         confirmLabel={M.normalSave}
         onConfirm={() => {
-          if (pendingRole) saveNormal(pendingRole.value, pendingRole.seen);
+          if (pendingRole !== undefined) saveNormal(pendingRole);
         }}
       />
       <ConfirmDialog

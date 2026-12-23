@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { evidence } from '../messages.evidence';
 import { fieldNotice, photoOfDecision } from './fieldNotice';
 
 const open = { reviewAllNormal: false, reason: null, verified: true };
@@ -89,5 +90,9 @@ describe('홈 요약의 현장 알림', () => {
     });
     expect(n?.kind).toBe('opened');
     expect(n?.basis).toEqual({ defects: 61, misses: 0 });
+    // 놓친 수를 모르면 0이 아니라 미측정이다
+    const unknown = fieldNotice({ type: 'field_gate_opened', gate: { independentDefects: 61 } });
+    expect(unknown?.basis).toEqual({ defects: 61, misses: null });
+    expect(evidence.notice.openedBasis(61, null)).toContain('놓친 불량 미측정');
   });
 });

@@ -3,9 +3,7 @@ import type { DriftWatch, WatchMeasure } from '../api/generated';
 import {
   changeSentence,
   chartBars,
-  earningSentences,
   headlineMeasure,
-  inputLabel,
   measureDetail,
   nextAction,
 } from './driftWatch';
@@ -96,42 +94,6 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     ).toBe('collect');
   });
 
-  it('해상도만 바뀌면 되돌리거나 다시 학습하도록 말한다', () => {
-    const w = watch({ state: 'held', measures: [m('pixels', 2)] });
-    expect(nextAction(w)).toBe('size');
-  });
-
-  it('보류가 없어도 합격 후보를 사람이 확인하는 이유를 입력마다 말한다', () => {
-    const line = (over: object) => ({
-      key: 'line:1',
-      name: '서쪽',
-      state: 'normal' as const,
-      level: 0,
-      photos: 150,
-      unscored: 0,
-      windowFrom: null,
-      windowTo: null,
-      changedAt: null,
-      cleared: false,
-      ...over,
-    });
-    const folder = line({ key: 'run', name: null, photos: 200, cleared: true });
-    expect(earningSentences(watch({ inputs: [line({}), folder] }))).toEqual([
-      '라인 서쪽: 사진 200장 중 150장을 비교했습니다. 200장이 평가 사진과 같은 범위에 있을 때까지 합격 후보는 사람이 확인합니다.',
-    ]);
-    expect(earningSentences(watch({ inputs: [line({ photos: 200 })] }))[0]).toContain(
-      '모두 평가 사진과',
-    );
-    expect(earningSentences(watch({ passHold: 'drift_collecting' }))).toHaveLength(1);
-    expect(
-      earningSentences(watch({ passHold: 'drift_no_reference', reference: null }))[0],
-    ).toContain('비교 기준이 없는 동안');
-    expect(
-      earningSentences(watch({ inputs: [line({})], settings: { holdAt: 'off', revision: 1 } })),
-    ).toEqual([]);
-    expect(earningSentences(watch({ state: 'held', inputs: [line({})] }))).toEqual([]);
-  });
-
   it('가장 높은 단계의 항목을 말하고, 같으면 보류를 일으킨 항목과 모델 점수를 먼저 말한다', () => {
     const w = watch({ measures: [m('pixels', 1), m('score', 1), m('sharpness', 2)] });
     expect(headlineMeasure(w)?.key).toBe('sharpness');
@@ -155,7 +117,13 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     ).toBe(
       '최근 사진 200장 중 62장(31%)의 밝기가 학습 사진의 범위를 벗어났습니다. 대부분 낮아졌습니다.',
     );
-    expect(changeSentence(m('score', 2, { value: 0.4, direction: 'up' }))).toContain('불량 쪽으로');
+    const score = (extra: Partial<WatchMeasure>) =>
+      changeSentence(m('score', 2, { value: 0.4, direction: 'up', ...extra }));
+    expect(score({ recent: 0.31, reference: 0.17 })).toContain('불량 쪽으로');
+    expect(score({ recent: 0.1, reference: 0.17, direction: 'down' })).toContain('양품 쪽으로');
+    // 중앙값이 같거나 모르면 방향을 말하지 않는다
+    expect(score({ recent: 0.17, reference: 0.17 })).toContain('중앙값은 같습니다.');
+    expect(score({})).toBe('최근 사진 200장의 모델 점수 분포가 평가 때와 달라졌습니다.');
     expect(changeSentence(m('reviewRate', 1, { value: 0.12, reference: 0.03 }))).toBe(
       '최근 사진 200장의 재검 비율이 12%로, 평가 때의 3%보다 높습니다.',
     );
@@ -186,15 +154,5 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     });
     expect(bars.map((b) => b.recentHeight)).toEqual([0.25, 1]);
     expect(bars.map((b) => b.referenceHeight)).toEqual([0.625, 0.625]);
-  });
-});
-
-describe('비교한 입력의 이름', () => {
-  it('폴더는 지금 이름으로 부르고 등록 번호는 보이지 않는다', () => {
-    const id = 'folder:0123456789abcdef0123456789abcdef';
-    expect(inputLabel(id, '2라인 입고')).toBe('폴더 2라인 입고');
-    expect(inputLabel(id, null)).toBe('등록을 해제한 폴더');
-    expect(inputLabel('unknown', null)).toBe('출처를 확인할 수 없는 사진');
-    expect(inputLabel('line:3', '검사대 1')).toBe('라인 검사대 1');
   });
 });

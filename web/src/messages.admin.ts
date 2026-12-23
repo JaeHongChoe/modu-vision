@@ -27,8 +27,6 @@ export const admin = {
   folders: {
     nav: '서버 폴더',
     lead: '폴더 검사와 실시간 검사가 읽는 서버 폴더입니다. 등록한 폴더는 모든 프로젝트의 검사 화면에서 이름으로 고릅니다. 등록을 해제해도 실제 폴더와 파일은 그대로 남습니다.',
-    readOnly:
-      '서버 폴더와 허용 경로는 관리자 계정으로 로그인해야 바꿀 수 있습니다. 지금은 목록만 확인할 수 있습니다. 계정이 없는 서버에서는 설치 설정(MODU_INSPECTION_ROOTS, MODU_INSPECTION_FOLDERS)으로 정한 폴더만 사용합니다.',
     roots: '등록할 수 있는 경로',
     listTitle: '등록한 폴더',
     jumpToForm: '폴더 등록으로 이동',
@@ -44,7 +42,6 @@ export const admin = {
     hiddenProblems: (count: number) => `검색 결과 밖에 확인 필요 ${count}개`,
     removeTarget: (name: string) => `'${name}' 등록 해제`,
     empty: '등록한 폴더가 없습니다. 폴더를 추가하려면 아래에 이름과 경로를 입력하십시오.',
-    emptyReadOnly: '등록한 폴더가 없습니다.',
     unconfigured: '등록한 폴더가 없습니다. 먼저 서버에서 등록할 수 있는 경로를 지정하십시오.',
     loading: '등록 폴더를 읽는 중입니다.',
     failed: '서버 폴더 목록을 읽지 못했습니다.',
@@ -106,27 +103,6 @@ export const admin = {
     removeYes: '등록 해제',
     removed: (name: string | null) =>
       name ? `'${name}' 등록을 해제했습니다.` : '선택한 폴더의 등록을 해제했습니다.',
-    /** 합격을 거둔 사진의 사본이 합격 폴더에 남아 있을 수 있어 해제를 거절했을 때 */
-    withdrawn: {
-      title: (name: string | null, count: number) =>
-        `${name ? `'${name}' 등록을` : '등록을'} 해제하지 않았습니다. 합격을 거둔 사진 ${count.toLocaleString('ko-KR')}장의 사본이 합격 폴더에 남아 있을 수 있습니다.`,
-      changed: '합격 폴더에 남은 사본의 목록이 바뀌었습니다. 아래 목록을 다시 확인하십시오.',
-      cleared: '합격 폴더에 남은 사본이 더는 없습니다. 비밀번호 없이 등록을 해제할 수 있습니다.',
-      why: '다음 공정은 합격 폴더의 파일을 양품으로 읽습니다. 등록을 해제하면 서버가 이 사본을 재검 폴더로 옮길 수 없습니다. 폴더 연결을 복구하면 서버가 1분마다 다시 옮기므로 먼저 연결을 확인하십시오.',
-      list: '합격 폴더에 남은 사본',
-      project: '프로젝트',
-      inspection: '검사와 사진',
-      file: '합격 폴더의 파일',
-      at: '합격을 거둔 시각',
-      override:
-        '연결을 복구할 수 없으면 위 파일을 모두 직접 꺼내거나 확인한 뒤 처리 내용을 적고 해제하십시오. 처리 내용과 위 목록은 감사 기록에 남습니다. 해제한 뒤에도 각 프로젝트의 운영 현황에는 담당자가 사본을 꺼냈다고 기록할 때까지 알림이 남습니다.',
-      statement: '남은 사본을 처리한 내용',
-      statementHint: '누가 어떤 방법으로 사본을 꺼내거나 확인했는지 입력하십시오.',
-      password: '본인 확인 비밀번호',
-      submit: '처리 내용을 기록하고 등록 해제',
-      submitting: '등록을 해제하는 중…',
-      close: '닫기',
-    },
     copyRenamed: (name: string) => folderRename(name, true),
     copyReset: (name: string) =>
       `판정별 복사 폴더의 기본 표시 이름 '${name}'${particle(name, '을/를')} 다시 사용합니다.`,
@@ -159,24 +135,6 @@ export const admin = {
   allowed: {
     title: '등록할 수 있는 경로',
     lead: '폴더 등록, 폴더 검사, 서버 폴더에서 가져오기가 읽을 수 있는 서버 경로입니다. 추가하거나 해제하면 서버를 다시 시작하지 않고 다음 요청부터 적용되며, 실행 중인 검사는 멈추지 않습니다.',
-    /** 업그레이드·복원·복사 뒤에 허용 경로를 그대로 두었는지 서버가 마지막으로 확인한 결과 */
-    review: (
-      result: 'kept' | 'moved' | 'copied' | 'unrecorded',
-      when: string,
-      kept: number,
-      waiting: number,
-    ) =>
-      `${when} 확인 · 허용 유지 ${kept.toLocaleString('ko-KR')}개, 승인 대기 ${waiting.toLocaleString('ko-KR')}개. ${
-        {
-          kept: '이 데이터 폴더에서 허용한 경로이므로 업그레이드한 뒤에도 그대로 사용합니다.',
-          moved: '백업에서 복원했거나 위치가 바뀐 데이터여서 허용 경로를 승인 대기로 바꿨습니다.',
-          copied: '허용 경로를 승인한 데이터 폴더가 아니어서 승인 대기로 바꿨습니다.',
-          unrecorded:
-            '이전 버전이 허용 경로를 승인한 데이터 폴더를 기록하지 않아 승인 대기로 바꿨습니다.',
-        }[result]
-      }`,
-    reviewWaiting:
-      '승인 대기 경로는 등록과 검사에 쓸 수 없습니다. 경로를 확인하고 다시 승인하십시오.',
     colPath: '경로',
     colSource: '구분',
     colState: '상태',
@@ -196,7 +154,6 @@ export const admin = {
       '입력 폴더로만 쓸 수 있습니다. 판정별 복사 폴더로 쓰려면 서비스 계정에 쓰기 권한을 주고, 상시 서비스이면 쓰기 허용 경로(ReadWritePaths)에 추가한 뒤 서비스를 다시 시작하십시오.',
     unverified: '상태 미확인',
     empty: '등록할 수 있는 경로가 없습니다. 아래에 서버 폴더의 절대 경로를 추가하십시오.',
-    emptyReadOnly: '등록할 수 있는 경로가 없습니다.',
     addTitle: '경로 추가',
     addLead:
       '서버에 이미 있는 폴더의 절대 경로를 입력합니다. 심볼릭 링크는 실제 경로로 바꿔 저장하고, 사용할 때마다 다시 확인합니다. 운영체제 폴더, 제품의 데이터 폴더와 설치 폴더, 이미 허용한 경로와 겹치는 경로는 허용하지 않습니다.',
@@ -222,14 +179,8 @@ export const admin = {
     inUseTitle: '이 경로를 쓰는 곳이 있어 허용을 해제하지 않았습니다.',
     inUseFolders: '등록 폴더',
     inUseRuns: '대기 중이거나 실행 중인 작업',
-    inUseRun: (run: {
-      project: string;
-      watch: boolean;
-      importing?: boolean;
-      copying?: boolean;
-      folders: string[];
-    }) =>
-      `${run.project && `프로젝트 '${run.project}' · `}${run.importing ? '이름표 가져오기' : run.copying ? '검사 사본 처리' : run.watch ? '실시간 검사' : '폴더 검사'} (${run.folders.join(', ')})`,
+    inUseRun: (project: string, watch: boolean, folders: string, importing?: boolean) =>
+      `프로젝트 '${project}' · ${importing ? '이름표 가져오기' : watch ? '실시간 검사' : '폴더 검사'} (${folders})`,
     inUseNext: '검사와 가져오기가 끝나면 위 목록의 등록 폴더를 해제한 뒤 다시 시도하십시오.',
   },
   users: '사용자 관리',

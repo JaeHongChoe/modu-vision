@@ -7,7 +7,6 @@ import {
   api,
   call,
   detectionImage,
-  openPhotos,
   seedDetection,
   shot,
   trainFast,
@@ -294,8 +293,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
     'href',
     `/p/${id}/operate/inspect/${first}`,
   );
-  // 비교 창이 사진을 가려 확정을 받지 않는 동안이므로, 받을 때까지 기다리지 않고 바로 누른다.
-  await page.keyboard.press('f');
+  await confirmKey(page, 'f');
   await page.keyboard.press('ArrowRight');
   await verify(second, blocked.id, '이번');
   await dialog.getByRole('button', { name: '이전 검사 사진', exact: true }).click();
@@ -346,7 +344,9 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   );
   if (remaining.reviewCount > 0)
     await expect(
-      page.getByText(`재검 ${remaining.reviewCount}장은 확정 전이어서 재검 폴더로 복사됩니다.`),
+      page.getByText(
+        `확인 대기 ${remaining.reviewCount}장은 확정 전이어서 재검 폴더로 복사됩니다.`,
+      ),
     ).toBeVisible();
   // 이어받은 판정도 새로 판정해 바꿀 수 있다 (감사 기록이 남는다)
   expect(readdirSync(inputDir())).toHaveLength(6);
@@ -616,12 +616,7 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
     );
   };
   const original = await inspect(701, 703);
-  const shown = await rows(original.id);
-  await openPhotos(
-    runPath(original.id),
-    shown.map((row) => row.id),
-  );
-  for (const row of shown) {
+  for (const row of await rows(original.id)) {
     await api(`${runPath(original.id)}/photos/${row.id}/decision`, {
       decision: 'OK',
       revision: row.decisionRevision,
@@ -718,7 +713,7 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
   await page.goto('/');
   const queue = page.getByRole('region', { name: '재검 확인' });
   await expect(queue).toHaveAttribute('aria-busy', 'false');
-  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '다시 확인' });
+  const row = queue.locator('.queue-row', { hasText: name }).filter({ hasText: '재검토 필요' });
   if (!(await row.isVisible()))
     await queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ }).click();
   await expect(row).toContainText('4장');
@@ -766,7 +761,6 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
   };
   const decide = async (run: string, row: Row, decision: string, override = false) => {
     const { policyRevision } = await api<Run>(`/projects/${id}/inspections/${run}`);
-    if (decision !== 'NG') await openPhotos(`/projects/${id}/inspections/${run}`, [row.id]);
     await api(`/projects/${id}/inspections/${run}/photos/${row.id}/decision`, {
       decision,
       revision: row.decisionRevision,

@@ -40,28 +40,17 @@ const NOT_SCREEN: Record<string, string> = {
  * 파일 안의 문자열(f-문자열의 {…}는 자리)과 대조한다.
  */
 const FROM_SERVER: Record<string, string> = {
-  '받은 사진의 판정이 끝나지 않습니다': 'backend/api/v2/operations_status.py',
-  '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
-  '라인 응답 기록을 읽을 수 없습니다.': 'backend/api/v2/line_response.py',
-  '요청 기한(초)': 'backend/api/v2/line_response.py',
-  '가정한 기한(초)': 'backend/api/v2/line_response.py',
-  '응답 시간(ms)': 'backend/api/v2/line_response.py',
-  '빠졌을 수 있는 구간': 'backend/api/v2/line_response.py',
   '부품 직접 확인': 'backend/api/v2/decision_records.py',
-  '판정 당시 검사 영역': 'backend/api/v2/inspection.py',
-  '등록 해제한 폴더의 합격 사본': 'backend/api/v2/alert_mail.py',
   '카메라 시각 확인': 'integrations/gateway/commission_report.py',
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
+  '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
-  '이 데이터 폴더를 쓰는 서버가 이미 실행 중입니다': 'backend/server_lock.py',
-  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다':
-    'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
   '<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개':
     'backend/team_restore.py',
@@ -84,9 +73,11 @@ const FROM_SERVER: Record<string, string> = {
   'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',
   '바뀐 판정을 이 검사에 반영하는 중입니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/carried.py',
+  '이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다.': 'backend/api/v2/carried.py',
   '판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/inspection.py',
   '업그레이드 시 라인 합격 확인 예정': 'backend/team_upgrade_precheck.py',
+  '업그레이드 시 이어받은 판정 재검 예정': 'backend/team_upgrade_precheck.py',
   '업그레이드 시 라인 합격 두 사람 확인 안내 예정': 'backend/team_upgrade_precheck.py',
   '한 사람이 합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 둡니다.':
     'backend/api/v2/decision_reasons.py',

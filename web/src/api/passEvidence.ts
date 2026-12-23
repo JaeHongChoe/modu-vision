@@ -73,8 +73,8 @@ export interface PassEvidence {
   verified?: boolean | null;
   /** 다시 닫힌 이유 (confirmed_pass_miss, field_pass_miss, field_gate_closed). 닫히지 않았으면 null */
   closedAgainReason?: string | null;
-  /** 이 프로젝트에 등록된 모델·합격선 단위 수와 그중 현장 검증으로 열린 수 (registeredUnits·verifiedOpenedUnits). 이전 서버는 없음 */
-  units?: { registered: number; opened: number } | null;
+  /** 이 프로젝트에 등록된 모델·합격선 단위 수와 그중 현장 검증으로 열린 수 (registeredUnits·verifiedOpenedUnits). 이전 서버는 없음. 열린 수를 모르면 null */
+  units?: { registered: number; opened: number | null } | null;
 }
 
 /**
@@ -108,6 +108,8 @@ export interface FieldCounts {
   auditMissed: number;
   auditGood: number;
   auditPending: number;
+  /** 표본의 수를 하나라도 읽지 못했다. 뽑은 사진이 없다고 단정하지 않는다. */
+  auditUnknown?: true;
   /** 표본 대기는 사진 수가 아닌 묶음 수다. 값이 손상되거나 없으면 비어 있다고 단정하지 않는다. */
   auditPendingKnown?: boolean;
   /** 프로젝트 상세의 대기 표본 중 가장 이른 기한(Unix 초). 추첨 뒤 설정을 바꿔도 유지된다. */
@@ -174,6 +176,11 @@ export function fieldCounts(v: unknown): FieldCounts | null {
     missed: int(f.missed),
     confirmedGood: int(f.confirmedGood),
     approximateUnits: f.approximateUnits === true,
+    ...([f.auditBundles, f.auditCaught, f.auditMissed, f.auditGood].every(
+      (v) => Number.isSafeInteger(v) && (v as number) >= 0,
+    )
+      ? {}
+      : { auditUnknown: true as const }),
     auditBundles: int(f.auditBundles),
     auditCaught: int(f.auditCaught),
     auditEligibleCaught: int(f.auditEligibleCaught),
@@ -254,7 +261,7 @@ function fieldParts(p: Record<string, unknown>): Partial<PassEvidence> {
   if ('closedAgainReason' in p)
     out.closedAgainReason = typeof p.closedAgainReason === 'string' ? p.closedAgainReason : null;
   const registered = num(p.registeredUnits);
-  if (registered !== null) out.units = { registered, opened: num(p.verifiedOpenedUnits) ?? 0 };
+  if (registered !== null) out.units = { registered, opened: num(p.verifiedOpenedUnits) };
   return out;
 }
 

@@ -26,6 +26,11 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeDisabled();
   await page.getByLabel('안정화 대기 시간(초)').fill('2');
   await page.getByLabel('판정한 사진을 복사할 폴더').selectOption('검사 보관');
+  await expect(
+    page.getByText(
+      '판정별 복사 폴더를 배출기나 제어기에 연결하지 마십시오. 사진이 어느 부품의 것인지는 증명되지 않습니다.',
+    ),
+  ).toBeVisible();
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
 
   await expect(
@@ -146,6 +151,15 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   ).toBeVisible();
   await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
   await expect(page.locator('.decision-position')).toContainText('오래된 기록부터');
+  // 답한 판정은 그대로 두고, 지금 내보내면 재검이 되는 까닭을 옆에 적는다 (표와 상세)
+  const stopped = table.locator('tbody tr').filter({ hasText: 'CAM_00003.jpg' });
+  await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toBeVisible();
+  const why = /지금은 합격으로 내보내지 않습니다\. 검사 영역이 바뀐 뒤/;
+  await expect(stopped).toContainText(why);
+  await expect(table.getByText('지금은 합격으로 내보내지 않습니다.')).toHaveCount(1);
+  await stopped.getByRole('button', { name: /상세 보기|수정 이력 보기/ }).click();
+  await expect(page.getByRole('dialog')).toContainText(why);
+  await page.keyboard.press('Escape');
   const details = table.getByRole('button', {
     name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',
   });

@@ -120,16 +120,11 @@ export const assistantLocal = {
     `제외한 파일 중 ${num(count)}개는 ${reason}.`,
   removal: {
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
-    photos: (photos: number, excluded: number) =>
-      `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 이름표도 함께 삭제합니다.`,
-    models: (models: number, snapshots: number) =>
-      `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
     alerts: (pending: number, failed: number) =>
       `통보·메일 전송 대기 ${num(pending)}건 · 실패 ${num(failed)}건`,
-    effect:
-      '검사 사진과 결과, 결정 기록, 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',
+    effect: '이 기록과 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',
     backup: '필요한 자료는 먼저 백업하십시오.',
     done: '프로젝트를 삭제했습니다.',
     leftover:
@@ -217,13 +212,6 @@ export const assistantLocal = {
     reviewFirst: '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
     again: (n: number) => '재검토 필요 ' + num(n) + '장',
     overlap: '재검토할 사진은 확인 대기에 포함됩니다.',
-    /** 첫 사람의 판정은 두 번째 사람이 동의하기 전에는 확정한 판정이 아니다 */
-    secondPending: (n: number) =>
-      '두 사람 확인 대기 ' + num(n) + '장. 두 번째 사람이 동의하기 전에는 확정한 판정이 아닙니다.',
-    secondAtCheck: (n: number) =>
-      '조회할 때 두 사람 확인 대기 ' +
-      num(n) +
-      '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
     checkOverlap:
       '재검토할 사진이 확인 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
     unknown:
@@ -236,7 +224,7 @@ export const assistantLocal = {
       '이 있었습니다. 검사 기록을 대조한 뒤 판정하지 않은 사진은 다시 검사하십시오.',
     noStatus: '상태 확인 필요',
     atCheck: '조회 당시',
-    noneAtCheck: '조회 당시 재검으로 남은 사진이 없습니다.',
+    noneAtCheck: '조회 당시 확인 대기인 사진이 없습니다.',
     checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 확인 대기를 확인하십시오.',
     checkInput: '검사 대상이 빠지지 않았는지 입력 폴더나 첨부 목록과 대조하십시오.',
     received: '조회됨',
@@ -322,17 +310,17 @@ export const assistantLocal = {
     sameUndo: (verdict: string) =>
       '사람의 판정 되돌리기 · 최초 판정인 ' + verdict + ' 상태가 유지됩니다.',
     undoPass:
-      '되돌리면 이 사진은 합격으로 돌아갑니다. 불량을 놓치지 않도록 원본을 먼저 확인하십시오.',
+      '되돌리기로 합격이 다시 적용되지는 않습니다. 사람이 다시 판정할 때까지 이 사진은 재검입니다.',
     /** 한 사람만 합격으로 판정해 두 번째 사람을 기다리는 사진의 상태 */
-    waiting: '재검(두 사람 확인 대기)',
+    waiting: '재검(두 번째 확인 대기)',
     undoWaits:
-      '되돌리면 앞선 합격 판정이 두 사람 확인을 다시 기다립니다. 다른 사람이 동의할 때까지 이 사진은 재검입니다.',
-    passWaiting: (from: string) => '합격 판정 기록 · ' + from + ' → 재검(두 사람 확인 대기)',
+      '되돌리면 앞선 합격 판정이 두 번째 확인을 다시 기다립니다. 다른 사람이 동의할 때까지 이 사진은 재검입니다.',
+    passWaiting: (from: string) => '합격 판정 기록 · ' + from + ' → 재검(두 번째 확인 대기)',
     passWaits: '두 사람 확인 대상입니다. 승인해도 두 사람 확인이 끝날 때까지 이 사진은 재검입니다.',
     disagreementPass:
       '합격으로 확정되지 않습니다. 다른 사람의 판정이 합격에 반대하므로 그 판정에 대한 다른 의견으로 기록합니다. 의견이 정리될 때까지 이 사진은 재검입니다.',
     undoneWaiting:
-      '확정을 되돌렸습니다. 앞선 합격 판정이 두 사람 확인을 기다립니다. 다른 사람이 동의할 때까지 이 사진은 재검입니다.',
+      '확정을 되돌렸습니다. 앞선 합격 판정이 두 번째 확인을 기다립니다. 다른 사람이 동의할 때까지 이 사진은 재검입니다.',
     savedWaiting: '합격 판정을 기록했습니다. 두 사람 확인이 끝날 때까지 이 사진은 재검입니다.',
     /** 다른 사람이 확정한 판정에 되돌리기를 요청한 경우: 되돌리지 않고 다른 의견으로 기록한다 */
     disagreement: (from: string, to: string) => '다른 의견으로 기록 · ' + from + ' → ' + to,
@@ -351,7 +339,7 @@ export const assistantLocal = {
     needsReview:
       '확정을 되돌렸습니다. 재검토가 필요합니다. 검사 화면에서 사진을 다시 확인하십시오.',
     automatic: (verdict: string) =>
-      `확정을 되돌렸습니다. 자동 판정(${verdict})으로 돌아갔으며 되돌린 기록이 남았습니다. 이 확정 전에 사람이 확정한 판정이 있었다면 그 판정이 다시 적용됩니다.`,
+      `확정을 되돌렸습니다. 자동 판정(${verdict})으로 돌아갔으며 되돌린 기록이 남았습니다. 이 확정 전에 사람이 확정한 불합격이 있었다면 그 불합격이 다시 적용됩니다.`,
     lineSaved: '라인 검사 판정을 기록했습니다.',
     lineUndone: '라인 검사에서 사람이 확정한 판정을 되돌렸습니다.',
   },
@@ -363,16 +351,9 @@ export const assistantLocal = {
     fieldRisk: '표본 확인 비율을 낮추면 사람이 확인하는 사진이 줄어들 수 있습니다.',
     deadline: '이미 뽑은 표본의 기한은 늘어나지 않습니다.',
     hold: '검증이 끝날 때까지는 합격 후보도 사람이 확인합니다.',
+    /** 두 사람 확인은 꺼짐(0) 또는 켜짐(100)이다. 저장된 그 사이 값은 켜짐으로 읽는다 (review_claims.percent) */
     secondChange: (before: number, after: number) =>
-      `${before}% → ${after}%. ${after === 0 ? '두 번째 확인을 중지합니다.' : after < before ? '두 번째 확인을 줄입니다.' : '두 번째 확인을 늘립니다.'}`,
-    waiting: (n: number) =>
-      n === 0
-        ? '지금 두 사람 확인을 기다리는 검사 판정은 없습니다.'
-        : `이미 두 사람 확인을 기다리는 검사 판정 ${num(n)}건은 비율을 바꿔도 계속 기다립니다.`,
-    waitingLabels: (n: number) =>
-      `두 사람 확인을 기다리는 사진 이름표 ${num(n)}건은 새 비율에 따라 다시 정합니다.`,
-    waitingMissing:
-      '두 사람 확인을 기다리는 기존 판정의 건수를 확인할 수 없습니다. 거절한 뒤 다시 요청하십시오.',
+      `${before ? '켜짐' : '꺼짐'} → ${after ? '켜짐' : '꺼짐'}. ${after === 0 ? '두 번째 확인을 중지합니다. 기다리던 합격도 한 사람의 판정으로 확정됩니다.' : '사람이 내린 합격은 모두 두 번째 확인을 기다립니다.'}`,
     driftSaved: '저장한 허용 범위',
     readFresh: '열어 둔 입력란에는 이전 값이 남을 수 있습니다. 새 탭에서 허용 범위를 확인하십시오.',
     newTab: '새 탭',
@@ -665,7 +646,7 @@ export const assistantLocal = {
     '인터넷을 통해 외부 공급자에게 요청 내용과 작업 결과의 요약을 보냅니다. 회사 API 키가 필요합니다.',
   providerLocal: '사내 설치 모델 (OpenAI 호환 주소)',
   providerLocalHelp:
-    '허용 네트워크 안의 모델 서버(vLLM, Ollama, llama.cpp 서버 등)에만 요청을 보냅니다. 허용 네트워크의 기본값은 사설 주소와 이 서버 자신이며 설치 관리자가 바꿀 수 있습니다. 인터넷 연결이 없어도 쓸 수 있습니다.',
+    '허용 네트워크 안의 모델 서버(vLLM, Ollama, llama.cpp 서버 등)에만 요청을 보냅니다. 기본 허용 범위에는 사설 주소, 공유 주소와 이 서버가 포함되며 설치 관리자가 바꿀 수 있습니다. 인터넷 연결이 없어도 쓸 수 있습니다.',
 
   /* ----- 설정: 사내 설치 모델 ----- */
   localTitle: '사내 설치 모델',
@@ -682,7 +663,7 @@ export const assistantLocal = {
   urlPort: '주소의 포트 번호는 1~65,535입니다. 숫자만 입력하십시오.',
   urlPath: '주소의 경로에서 . 또는 ..로만 된 부분을 지우십시오.',
   plainHttp:
-    '암호화하지 않은 연결입니다. 요청 내용과 키가 사내망에서 그대로 전달됩니다. 가능하면 https 주소를 쓰십시오.',
+    '암호화하지 않은 연결입니다. 요청 내용과 키가 네트워크에서 그대로 전달됩니다. 가능하면 https 주소를 쓰십시오.',
   modelLabel: '모델 이름',
   modelHelp:
     '모델 서버에 등록된 이름을 그대로 입력합니다. 연결 시험에서 서버가 제공하는 이름을 확인할 수 있습니다.',
@@ -800,9 +781,12 @@ export const assistantLocal = {
 
   /* ----- 도우미 패널 ----- */
   panelLocal: (model: string) => `사내 설치 모델 · ${model}`,
-  /** 사내망 안에 머문다는 말은 허용 네트워크가 기본값일 때만 맞다 (backend/assistant/local_provider.py의 DEFAULT_NETWORKS) */
+  /**
+   * 요청이 가는 곳과 기본 허용 범위만 말한다. 주소 범위로는 모델 서버의 운영 주체를 알 수 없으므로 사내망 안에 머문다고 쓰지 않는다.
+   * 기본 범위는 backend/assistant/local_provider.py의 DEFAULT_NETWORKS이며 공유 주소(100.64.0.0/10)도 들어 있다.
+   */
   panelLocalNote:
-    '요청과 작업 결과는 관리자가 지정한 모델 서버로만 전달됩니다. 허용 네트워크가 기본 설정(사설 주소와 이 서버 자신)이면 사내망 밖으로 나가지 않습니다. 설치 관리자가 허용 네트워크를 바꾸면 전달 범위가 달라질 수 있습니다.',
+    '요청과 작업 결과는 관리자가 지정한 모델 서버로 보냅니다. 기본 허용 범위에는 사설 주소, 공유 주소와 이 서버가 포함됩니다. 보내기 전에 설치 관리자가 허용한 범위와 모델 서버의 운영 주체를 확인하십시오.',
   panelExternal: (model: string) => `외부 공급자 · ${model}`,
   panelExternalNote:
     '요청과 작업 결과의 요약이 외부 공급자에게 전달됩니다. 사진 파일은 보내지 않습니다.',

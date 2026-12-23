@@ -11,6 +11,7 @@ import {
   boxCountsByClass,
   duplicatePairCount,
   labelSize,
+  recognisedNormalLabel,
   reviewedCount,
   unlabeledSize,
 } from './dataset';
@@ -195,7 +196,7 @@ export function synthesisEntry(
 
 /**
  * 학습 전에 양품 이름표를 물어야 하는가: 양품/불량 분류를 골랐는데 양품이 정해지지 않았고 아직 학습하지 않았을 때.
- * 이름이 양품처럼 보여도 묻는다. 그 이름은 질문에서 제안할 뿐이다 (NormalQuestion).
+ * 이름으로 양품을 알아볼 수 있으면 자동으로 지정되므로 묻지 않는다. 자동 지정에 실패했으면 묻는다.
  */
 export function asksNormalLabel(
   project: Pick<
@@ -208,7 +209,7 @@ export function asksNormalLabel(
     | 'latestModelId'
   >,
   labels: readonly string[],
-  answered: { declined: boolean },
+  answered: { declined: boolean; failed: boolean },
 ): boolean {
   return (
     project.task === 'goodbad' &&
@@ -218,7 +219,8 @@ export function asksNormalLabel(
     project.legacyNormalLabels == null &&
     !project.activeModelId &&
     !project.latestModelId &&
-    !answered.declined
+    !answered.declined &&
+    (answered.failed || recognisedNormalLabel(labels) === null)
   );
 }
 

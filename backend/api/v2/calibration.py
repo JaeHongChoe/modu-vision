@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, store
+from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -149,10 +149,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     """Line photos of ``model_id`` a person confirmed, newest decision per photo.
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
-    was trained or evaluated on (``fieldAssignment.excluded``). Of the line photos that may show another part
-    (``field_evidence.capture_unproven``) only a defect the model saw as good counts: it can raise the pass cut-off,
-    never lower one. A good part found on such a photo changes nothing that was decided about the same photo before."""
-    from . import decision_records, field_evidence, inspection_region
+    was trained or evaluated on (``fieldAssignment.excluded``)."""
+    from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
     candidates, excluded = {}, set()
@@ -170,9 +168,6 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         if not 0 <= score <= 1:
             continue
-        unproven = field_evidence.capture_unproven(item)
-        if unproven and item["humanVerdict"] == "OK":
-            continue
         key = item.get("photoHash") or item["decisionId"]
         if not _same_region(item, assignment, digest, bool(region)):
             excluded.add(key)
@@ -186,7 +181,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
                 samples.setdefault(key, [item["decisionId"]])
             continue
         row = dict(truth=item["humanVerdict"], normal=prediction in normal, score=float(score),
-                   modelVerdict=item.get("modelVerdict"), time=item.get("time"), unproven=unproven)
+                   modelVerdict=item.get("modelVerdict"), time=item.get("time"))
         identity = (item["decisionId"], event.get("revision", len(history)), event.get("at"), prediction)
         candidates.setdefault(key, []).append((_confirmation_time(event), row, identity, pending))
 
@@ -216,8 +211,6 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         if key in conflicts:
             continue
         row, identity, _ = possible[-1]
-        if row.pop("unproven") and not row["normal"]:
-            continue  # a defect the model saw as well: favourable, so not from a photo of an unknown part
         rows.append(row)
         if revision is not None:
             # A replacement confirmation can leave every total and proposed cut-off unchanged.
@@ -331,8 +324,7 @@ def safety_row(db, model_id):
 
 
 def _reject_counts(db, model_id, since):
-    """Completed and provisional random draws, each as (count, overturned to good). A line photo that may show another
-    part is neither: what a person found on it says nothing certain about the reject (``capture_unproven``)."""
+    """Completed and provisional random draws, each as (count, overturned to good)."""
     n = k = pending = provisional = 0
     for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
             c.check_id is not null and c.agreed_at is null
@@ -340,7 +332,7 @@ def _reject_counts(db, model_id, since):
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
             and (json_extract(body,'$.fieldAssignment.sampled')=1 or json_extract(body,'$.fieldAssignment.stream')='audit')
-            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT} and json_extract(body,'$.capture') is null
+            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT}
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):
@@ -668,7 +660,7 @@ def _setting(facts, saved):
 def proposal(project, model_id, state, *, actor=None):
     from . import decision_records, designation, inspection_region
     visible, targets = _history_and_targets(state, model_id)
-    out = dict(regionRevision=inspection_region.revision(state), excludedByRegion=0,
+    out = dict(regionRevision=inspection_region.current(state)["revision"], excludedByRegion=0,
                modelId=model_id, available=False, history=visible, held=True,
                auditPercent=0, minimumPhotos=MIN_CONFIRMED, minimumRejectCandidates=MIN_REJECT_CANDIDATES,
                overturnLimit=OVERTURN_LIMIT, reviewShareLimit=REVIEW_SHARE_LIMIT, confirmed=0, confirmedGood=0,
@@ -681,12 +673,10 @@ def proposal(project, model_id, state, *, actor=None):
     if not facts or "effectiveThreshold" not in facts or facts.get("reason") in NO_VALID_CUTOFF:
         return dict(out, unavailableReason="no_pass_gate")
     normal = project_normal_classes(model.metadata["classes"], state)
-    percent = max(state.get("fieldAuditPercent", 5), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
-    # Nothing passes under a hidden area, whatever the cut-off: no preview may promise a pass there.
-    region_hidden = inspection_region.hidden(state)
-    held = region_hidden or bool(facts.get("reviewAllNormal", True))
+    held = bool(facts.get("reviewAllNormal", True))
     rows, conflicts, samples, unverified = [], set(), {}, set()
     revision = hashlib.sha256()
     directory = store.v2_dir(project)
@@ -721,7 +711,7 @@ def proposal(project, model_id, state, *, actor=None):
     def outcome(setting, *, suspended=False):
         args = dict(pass_cutoff=setting["passCutoff"], reject_cutoff=setting["rejectCutoff"],
                     reject_held=suspended or not setting["automaticReject"], percent=percent)
-        return dict(held=route(rows, held=True, **args), opened=route(rows, held=region_hidden, **args))
+        return dict(held=route(rows, held=True, **args), opened=route(rows, held=False, **args))
 
     # A suspension overrides the saved setting in production. Only a fresh fit can lift it.
     suspended = out["rejectSafety"]["suspended"]
@@ -739,7 +729,7 @@ def proposal(project, model_id, state, *, actor=None):
     share = after["opened"]["review"] / after["opened"]["photos"]
     if passing["blocked"]:
         out.update(suggestRetrain=True, retrainReason="defect_pass_blocked")
-    elif share > REVIEW_SHARE_LIMIT and not region_hidden:
+    elif share > REVIEW_SHARE_LIMIT:
         out.update(suggestRetrain=True, retrainReason="review_share")
     # Equal cut-offs do not imply equal evidence or the same suspension.
     revision.update(json.dumps([
@@ -754,7 +744,7 @@ def proposal(project, model_id, state, *, actor=None):
 
 def _check_region(state, expected):
     from . import inspection_region
-    if inspection_region.revision(state) != expected:
+    if inspection_region.current(state)["revision"] != expected:
         raise ApiV2Error(409, "region_changed",
                          "검사 영역이 바뀌었습니다. 현재 영역에서 확인한 사진과 기준을 다시 확인하십시오.")
 

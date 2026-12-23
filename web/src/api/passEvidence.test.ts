@@ -212,6 +212,14 @@ describe('현장 근거 (operatingEvidence의 fieldEvidence·validation·verifie
     observedPassMiss: true,
     lastChange: '2026-12-03T05:00:00+00:00',
   };
+  it('표본의 수를 읽지 못하면 뽑은 사진이 없다고 하지 않는다', () => {
+    const read = (part: object) =>
+      passEvidenceFromPolicy({ ...classification, fieldEvidence: { ...field, ...part } }, 'm')
+        ?.field;
+    expect(read({})?.auditUnknown).toBeUndefined();
+    expect(read({ auditBundles: undefined })?.auditUnknown).toBe(true);
+    expect(read({ auditGood: null })).toMatchObject({ auditUnknown: true, auditMissed: 1 });
+  });
   it('프로젝트 상세에 남은 표본 묶음과 추첨 당시의 기한을 구분하고 잘못된 값은 미확인으로 둔다', () => {
     const read = (auditPending: unknown, pendingDeadline: unknown) =>
       passEvidenceFromPolicy(

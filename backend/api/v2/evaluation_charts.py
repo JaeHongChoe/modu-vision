@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 
-from . import evaluation_orientation, inspection, inspection_region, model_manifests, response_models as output, routes, store, verdict
+from . import inspection, inspection_region, model_manifests, response_models as output, routes, store, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -167,8 +167,6 @@ def _classification(project, model_id, entry, state, photos):
     facts = routes._validation_policy(model, state, scores=rows)
     if not rows or not facts:
         return None, "no_validation_scores"
-    if facts.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry):
-        facts = dict(facts, **routes.MISSING_EVALUATION)
     rows = [tuple(row) for row in rows]
     gate = "passGate" in model.metadata
     current = float(facts["effectiveThreshold"])

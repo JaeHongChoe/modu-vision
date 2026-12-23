@@ -22,7 +22,7 @@ from backend.api.v2 import explanations as api_maps, image_cache, inspection
 from backend.api.v2 import lifecycle, model_manifests, store
 from backend.engine import class_activation as cam, inspection_session, linear_head_map as linear
 from backend.engine.getitune_runtime import Classifier
-from backend.tests.test_api_v2 import save_good_label, create, png, server  # noqa: F401
+from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import DESIGNATED, project_of, stand_in, terminal, upload
 from backend.tests.test_team_server import login, team  # noqa: F401
 
@@ -60,7 +60,7 @@ def seed(app, api):
     base = "/api/v2/projects/" + pid
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    save_good_label(api, base, "OK").raise_for_status()
+    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, JOB, "training", last_state="done")
@@ -304,7 +304,7 @@ def saved_result(app, api, monkeypatch, mode):
     saved = model.evaluate(frozen, rows=rows)["test_predictions"][0]["predicted_class"]
     with store.edit_job(project, JOB) as job:
         job.update(manifestDigest=digest, frozenSource=str(frozen), photos={"OK/quadrants.png": PID},
-                   evaluation=dict(split="test", heldOut=mode == "automatic", readUpright=mode == "rotation",
+                   evaluation=dict(split="test", heldOut=mode == "automatic",
                                    predictionRows=[dict(photoId=PID, prediction=saved)]))
         if mode == "automatic":
             job.update(validationOnly=True, searchId="search")
@@ -320,8 +320,9 @@ def saved_result(app, api, monkeypatch, mode):
 def test_result_explains_saved_pixels_and_class(server, monkeypatch, mode):
     _, model, path, saved, url = saved_result(*server, monkeypatch, mode)
     with Image.open(path) as photo:
-        # The evaluation read the photo upright, so the map explains the upright pixels.
-        reference = cam.overlay(cam.explain(model, photo, saved).grid, photo.size)
+        expected = cam.explain(model, Image.fromarray(np.array(photo)), saved)
+        grid = np.rot90(expected.grid, 2) if mode == "rotation" else expected.grid
+        reference = cam.overlay(grid, photo.size)
     targets = []
 
     def observe(*args, **kwargs):

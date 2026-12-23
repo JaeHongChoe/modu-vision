@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { ArchivedInspection, InspectionPage } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, openPhotos, trainFast, until, upload } from './site-helpers';
+import { api, call, trainFast, until, upload } from './site-helpers';
 
 test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열고 비운영 검사 수를 표시합니다', async ({
   page,
@@ -50,16 +50,18 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
   const path = '/p/' + id + '/operate';
   const todo = page.getByRole('region', { name: '지금 할 일' });
   await page.goto(path);
-  await expect(todo).toContainText('재검 ' + (live.n + trial.n) + '장');
+  await expect(todo).toContainText('확인 대기 ' + (live.n + trial.n) + '장');
   await expect(todo).toContainText(
     '이 중 비운영 검사 ' + trial.n + '장 · 운영 검사부터 확인합니다.',
   );
-  await todo.getByRole('button', { name: '재검 ' + (live.n + trial.n) + '장 확인 시작' }).click();
+  await todo
+    .getByRole('button', { name: '확인 대기 ' + (live.n + trial.n) + '장 · 재검 확인 시작' })
+    .click();
   await expect(page).toHaveURL(path + '/inspect/' + live.id);
   const record = base + '/inspections/' + live.id;
   await api(record + '/archive', {});
   await page.goto(path);
-  await expect(todo).toContainText('재검 ' + (live.n + trial.n) + '장');
+  await expect(todo).toContainText('확인 대기 ' + (live.n + trial.n) + '장');
   await expect(todo).not.toContainText('삭제한 검사');
   // 보관해도 현장 근거에 필요한 원본은 재검을 마칠 때까지 삭제할 수 없다.
   const refused = await call<{ code: string }>(record, { method: 'DELETE' });
@@ -72,7 +74,6 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
   const part = items.find((row) => row.name === '부품.png');
   expect(part).toBeDefined();
   const { policyRevision } = await api<{ policyRevision: string }>(record);
-  await openPhotos(record, [part!.id]);
   await api(`${record}/photos/${part!.id}/decision`, {
     decision: 'OK',
     revision: part!.decisionRevision,
@@ -85,20 +86,24 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
   expect(pending.map((row) => row.name)).toEqual(['미완료.png']);
   expect((await api<ArchivedInspection>(record, undefined, 'DELETE')).deletedAt).toBeTruthy();
   await page.goto(path);
-  await expect(todo).toContainText('재검 ' + trial.n + '장');
+  await expect(todo).toContainText('확인 대기 ' + trial.n + '장');
   await expect(todo).toContainText('모두 비운영 검사입니다. 운영 추이에 포함되지 않습니다.');
-  const warning = '삭제한 검사의 확인 대기 ' + pending.length + '장';
+  const warning = '삭제 당시 확인 대기 ' + pending.length + '장';
   await expect(todo).toContainText(warning);
   await expect(todo).toContainText('출하 전에 결정 기록을 현장 기록 및 백업과 대조하십시오.');
   const summary = page.getByRole('region', { name: '운영 추이' });
-  const note = '확인 대기 중 ' + pending.length + '장은 삭제한 검사의 기록입니다.';
+  const note = '확인 대기에는 삭제한 검사의 사진 ' + pending.length + '장이 들어 있습니다.';
   // 삭제한 검사의 재검은 확정할 수 없다고 알린다.
-  const closed = note + ' 해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다.';
+  const closed =
+    note +
+    ' 삭제 당시 확인 대기였던 사진이며, 해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다.';
   await expect(summary).toContainText(closed);
   await expect(page.getByRole('region', { name: '오늘 검사' })).toContainText(
     '삭제한 검사의 결정 기록도 포함합니다.',
   );
-  await todo.getByRole('button', { name: '비운영 검사 재검 ' + trial.n + '장 확인 시작' }).click();
+  await todo
+    .getByRole('button', { name: '확인 대기 ' + trial.n + '장 · 비운영 검사 재검 확인 시작' })
+    .click();
   await expect(page).toHaveURL(path + '/inspect/' + trial.id);
   const trialPath = base + '/inspections/' + trial.id;
   await api(trialPath + '/archive', {});

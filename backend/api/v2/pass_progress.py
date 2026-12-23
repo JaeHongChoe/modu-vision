@@ -13,6 +13,7 @@ saving is ever shown next to a known miss.
 """
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime
 from typing import Literal
@@ -50,8 +51,6 @@ class PassPace(BaseModel):
     status: Literal["estimate", "not_enough", "other_conditions", "waiting", "met"]
     windowDays: int
     """Days the rate covers: the last fourteen, or since the first photo under the current criteria."""
-    hasRecords: bool = True
-    """False only when no photo was inspected under the current criteria. On the first day ``windowDays`` is 0 too."""
     parts: int
     remaining: int | None = None
     days: int | None = None
@@ -127,11 +126,7 @@ def training_basis(project, model_id, applied, gate):
     return None
 
 
-UNREAD = object()
-
-
-def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
-    """``facts``: the stored evaluation as the same answer already read it (designation.stored_pass_facts)."""
+def conditions(project, model_id, state, applied, gate, held):
     active = state.get("activeModelId") == model_id
     rows = [fact("designated", None if active else "model_not_designated")]
     if project["task"] == "classification":
@@ -139,8 +134,7 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
         rows.append(fact("normal_label", "normal_label_changed" if changed else None))
     rows.append(fact("training_basis", training_basis(project, model_id, applied, gate), blocked=True))
 
-    if facts is UNREAD:
-        facts = designation.stored_pass_facts(project, state, model_id)
+    facts = designation.stored_pass_facts(project, state, model_id)
     compared = (facts or {}).get("defects") or 0
     rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo"))
     # No defect photo was compared: zero misses would be a claim nobody measured.
@@ -170,57 +164,65 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
         if fresh:
             have = fresh["caught"] + fresh["missed"]
             rows.append(count("reentry_defects", have + fresh["additionalZeroMissDefectsNeeded"], have, "part"))
-            rows.append(count("reentry_missed", 0, fresh["missed"] if have else None, "part", limit=True))
+            rows.append(count("reentry_missed", 0, fresh["missed"], "part", limit=True))
             rows.append(count("reentry_good", 1, fresh["confirmedGood"], "part"))
     if not active and designation.would_reenter(state, model_id):
         rows.append(count("reentry_defects", needed(0, 0, target), 0, "part", reason=field_evidence.REENTRY_REASON))
     if active:
-        rows.append(fact("drift", field_evidence.DRIFT_HOLD if drift_watch.held(state, model_id)
-                         else drift_watch.unwatched(state, model_id, drift_watch.ANY_INPUT)))
+        rows.append(fact("drift", field_evidence.DRIFT_HOLD if drift_watch.held(state, model_id) else None))
     if held and all(row["state"] == "met" for row in rows):
         rows.append(fact("other", applied.get("fieldReason") or gate.get("reason") or "unknown"))
     return rows, target, missed
 
 
-def confirmed_parts(db, key, since, received=None):
-    """Defective parts confirmed since ``since`` that the gate counts, and when the first photo of this key arrived.
+def confirmed_parts(db, key, since):
+    """Defective parts a person confirmed under this evidence key since ``since``, and when its first photo arrived.
 
-    The sample is the gate's own (field_evidence.summarize names the parts it counted), so the rate never includes a
-    part that brings automatic pass no closer. ``received``: the gate counts only parts whose every photo arrived from
-    then on (a model designated again); without it, ``since``. A part counts once, at its first confirmation."""
-    rows = list(field_evidence.assignments(db, key))
-    if not rows:
-        return 0, None
-    first = min((row["fieldAssignment"].get("assignedAt") for row in rows
-                 if row["fieldAssignment"].get("assignedAt") is not None), default=None)
-    rows = field_evidence.received_since(rows, since if received is None else received)
-    counted = []
-    field_evidence.summarize(rows, counted=counted)
-    linked, counted, parts = field_evidence.unified_bundles(rows), set(counted), {}
+    The same exclusions as field_evidence.summarize: no carried decision, no training input, no drift hold, no
+    outstanding second check, no unsampled pass and no miss. Photos of one part count once, at the first of them."""
+    first = db.execute("""select min(json_extract(body,'$.fieldAssignment.assignedAt')) from mes.decisions
+                          where json_extract(body,'$.fieldAssignment.key') is not null
+                            and json_extract(body,'$.fieldAssignment.key')=?""", (key,)).fetchone()[0]
+    rows = [json.loads(row[0]) for row in db.execute(
+        """select json_object('fieldAssignment',json_extract(body,'$.fieldAssignment'),
+                  'photoHash',json_extract(body,'$.photoHash'),'at',coalesce(c.agreed_at,
+                  json_extract(body,'$.overrideHistory[#-1].at')))
+           from mes.decisions left join mes.field_checks as c on c.check_id=id
+           where json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
+             and json_extract(body,'$.humanVerdict')='NG'
+             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
+             and json_extract(body,'$.decisionSourceRun') is null and json_extract(body,'$.carriedDecision') is null
+             and coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0)=0
+             and (c.check_id is null or c.agreed_at is not null)
+           order by at,id""", (key,))]
+    parts = {}
+    linked = field_evidence.unified_bundles(rows)
+    missed = {linked[row["fieldAssignment"]["bundle"]] for row in rows if row["fieldAssignment"]["wouldPass"]}
     for row in rows:
-        part = linked[row["fieldAssignment"]["bundle"]]
-        if part not in counted or row.get("humanVerdict") != "NG" or not field_evidence.confirmed(row):
+        a = row["fieldAssignment"]
+        unscored = a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool)
+        if (a["excluded"] or unscored or a["stream"] == "unsampled" or a["config"].get("driftHeld")
+                or linked[a["bundle"]] in missed):
             continue
         try:
-            at = datetime.fromisoformat(row.get("secondCheckedAt") or row["overrideHistory"][-1]["at"]).timestamp()
-        except (KeyError, TypeError, ValueError):
+            at = datetime.fromisoformat(row["at"]).timestamp()
+        except (TypeError, ValueError):
             continue
+        part = linked[a["bundle"]]
         parts[part] = min(at, parts.get(part, at))
     return sum(at >= since for at in parts.values()), first
 
 
 def pace(parts, span, remaining, ready, waiting):
-    """Days until the remaining defective parts are confirmed if the recent rate holds and none is missed.
-
-    ``span``: days on record, None when no photo was inspected under the current criteria."""
-    out = dict(windowDays=max(0, int(span or 0)), hasRecords=span is not None, parts=parts, remaining=remaining)
+    """Days until the remaining defective parts are confirmed if the recent rate holds and none is missed."""
+    out = dict(windowDays=max(0, int(span)), parts=parts, remaining=remaining)
     if not remaining:
         return dict(out, status="met")
     if not ready:
         return dict(out, status="other_conditions")
     if waiting:
         return dict(out, status="waiting")
-    if parts < MIN_PARTS or span is None or span < MIN_DAYS:
+    if parts < MIN_PARTS or span < MIN_DAYS:
         return dict(out, status="not_enough")
     from math import ceil
 
@@ -272,18 +274,16 @@ def build(project, model_id, seen, held, now=None):
     if applied.get("mode") == "sorting" or project["task"] in ("text_reading", "image_enhancement"):
         return None
     now = time.time() if now is None else now
-    items, target, missed = conditions(project, model_id, state, applied, gate, held,
-                                       seen.get("facts", UNREAD))
+    items, target, missed = conditions(project, model_id, state, applied, gate, held)
     out = dict(conditions=items, target=target, fieldBase=needed(0, 0, target), fieldMissed=missed)
     states = {row["key"]: row for row in items}
     config = gate.get("fieldConfig")
     if held and config and project.get("project_dir"):
         from . import decision_records
-        reentry = config.get("reentryAt") or 0
-        since = max(now - WINDOW_DAYS * 86400, reentry)
+        since = max(now - WINDOW_DAYS * 86400, config.get("reentryAt") or 0)
         with decision_records.connection(store.v2_dir(project)) as db:
-            parts, first = confirmed_parts(db, config["key"], since, received=reentry)
-        span = (now - max(since, first)) / 86400 if first is not None else None
+            parts, first = confirmed_parts(db, config["key"], since)
+        span = (now - max(since, first)) / 86400 if first else 0
         left = max(states[key].get("remaining") or 0 for key in ("field_defects", "reentry_defects") if key in states)
         ready = all(row["state"] == "met" or row["key"] in ("field_defects", "reentry_defects", "reentry_good")
                     for row in items) and states["field_defects"]["state"] != "blocked"

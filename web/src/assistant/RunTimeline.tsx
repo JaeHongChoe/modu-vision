@@ -1,6 +1,5 @@
 import { confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { shownFor } from '../api/inspection';
-import { reviewFlow as RF } from '../messages.review';
 import { usePersonName } from '../screens/TeamSession';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FilesRequest } from './FilesRequest';
@@ -791,7 +790,6 @@ function Approval({
             !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
               <p className="tl-note">{M.approval.lead}</p>
             )}
-          {picture && guard.covered && <p className="tl-note">{RF.notInView}</p>}
           <div className="tl-acts">
             <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
               {M.approval.reject}
@@ -909,7 +907,6 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
     else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
     else if (last?.code === 'assistant_decision_claimed') key = 'decisionClaimed';
-    else if (last?.code === 'assistant_decision_second_check') key = 'decisionSecondCheck';
     else if (last?.code === 'assistant_decision_image') key = 'decisionImage';
     else if (
       last?.code === 'assistant_removal_session_expired' &&

@@ -13,11 +13,12 @@ def installed(db):
 
 
 def ready(db):
-    return db.execute("""SELECT count(*) FROM sqlite_master
+    found = {row[0] for row in db.execute("""SELECT name FROM sqlite_master
         WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs','held_copies_checked'))
         OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids',
-                                      'decided_photo_ids'))"""
-    ).fetchone()[0] == 8
+                                      'decided_photo_ids'))""")}
+    # The index of decided photos exists only where the photos table records who decided (``index_decided``).
+    return len(found - {DECIDED_INDEX}) == 7 and (DECIDED_INDEX in found or not decided_columns(db))
 
 
 # Audit choices must not leak through their relative position, including at a page boundary.
@@ -42,11 +43,18 @@ def ensure_review_order(db):
 DECIDED_INDEX = "decided_photo_ids"
 
 
+def decided_columns(db):
+    """Whether the photos table records a decision and who made it (a run of an early version may not)."""
+    return {"id", "decision", "reviewer"} <= {row[1] for row in db.execute("PRAGMA table_info(photos)")}
+
+
 def index_decided(db):
     """The photos a person decided, with the decision and its author, readable without the model results
     (``review_claims``: a decision an earlier version left without history rows). Older runs get it in the
-    upgrade step (``ready``)."""
-    db.execute(f"CREATE INDEX IF NOT EXISTS {DECIDED_INDEX} ON photos(id, decision, reviewer) WHERE decision IS NOT NULL")
+    upgrade step (``ready``); a photos table without those columns gets none."""
+    if decided_columns(db):
+        db.execute(f"CREATE INDEX IF NOT EXISTS {DECIDED_INDEX} ON photos(id, decision, reviewer) "
+                   "WHERE decision IS NOT NULL")
 
 
 def _index_reject_stop(db):
@@ -161,28 +169,6 @@ def _check_old_models(db, root):
                   WHERE json_extract(details,'$.modelInputIssue')=1""")
 
 
-def _create_status_view(db):
-    # A record without a picture that a person closed as handled keeps its place among the re-checks, but nothing waits.
-    db.execute("""CREATE VIEW status_values AS
-        SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
-               (decision IS NULL AND verdict='REVIEW' AND NOT handled) IS 1 AS pending, blocked
-          FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
-                  json_type(result,'$.handled') IS NOT NULL AS handled,
-                  CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
-                  CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
-             FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
-                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
-                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
-                     FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
-
-
-def count_handled(db):
-    """Runs that an earlier version started count every re-check without a decision as waiting."""
-    if "handled" not in db.execute("SELECT sql FROM sqlite_master WHERE name='status_values'").fetchone()[0]:
-        db.execute("DROP VIEW status_values")
-        _create_status_view(db)
-
-
 def initialize(db, *, legacy_root=None):
     db.execute("CREATE TABLE IF NOT EXISTS evidence(pid INTEGER PRIMARY KEY, details TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS completed_photo_ids ON photos(id) WHERE result IS NOT NULL")
@@ -197,7 +183,16 @@ def initialize(db, *, legacy_root=None):
                   WHERE json_extract(details,'$.needsReview')=1""")
     _check_old_inputs(db, legacy_root)
     _check_old_models(db, legacy_root)
-    _create_status_view(db)
+    db.execute("""CREATE VIEW status_values AS
+        SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
+               (decision IS NULL AND verdict='REVIEW') IS 1 AS pending, blocked
+          FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
+                  CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
+                  CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
+             FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
+                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
+                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
+                     FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
     db.execute("""CREATE TABLE status_items(id INTEGER PRIMARY KEY, processed, bucket, pending, blocked)""")
     db.execute("""CREATE TABLE status_counts(processed, bucket, pending, blocked, n INTEGER NOT NULL,
                                               PRIMARY KEY(processed,bucket,pending,blocked)) WITHOUT ROWID""")

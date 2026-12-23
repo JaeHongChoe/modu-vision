@@ -16,7 +16,7 @@ import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useId } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
@@ -75,9 +75,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
-import { LineOriginalsNotice } from './LineOriginalsNotice';
 import { UpgradeNotices } from './UpgradeNotices';
-import { DesignateDialog } from './DesignateDialog';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -85,7 +83,6 @@ import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
 import { useOverviewTrends } from '../../api/trendsHooks';
-import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
@@ -681,7 +678,6 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
-  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -722,27 +718,6 @@ function OperationalNotices({
           />
         )
       )}
-      {current?.modelFilesChangedAt && activeId && (
-        <WarningBox
-          tone="warn"
-          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
-          body={M.alerts.storage.model_files_changed}
-        >
-          {(project.access?.canDesignate ?? true) && (
-            <Button size="sm" onClick={() => setAgain(activeId)}>
-              {O.designateAgain}
-            </Button>
-          )}
-        </WarningBox>
-      )}
-      <DesignateDialog
-        projectId={project.id}
-        modelId={again}
-        onClose={() => {
-          setAgain(null);
-          void status.refetch();
-        }}
-      />
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
         <WarningBox
@@ -901,7 +876,6 @@ function OperationalNotices({
           onChanged={() => status.refetch()}
         />
       )}
-      <LineOriginalsNotice projectId={project.id} admin={admin} />
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"
@@ -914,6 +888,13 @@ function OperationalNotices({
             </Link>
           )}
         </WarningBox>
+      )}
+      {status.data?.heldNotices && (
+        <WarningBox
+          tone="warn"
+          title={M.deliveryFailures.heldNotices(status.data.heldNotices.count)}
+          body={status.data.heldNotices.message}
+        />
       )}
       <DeliveryFailures
         projectId={project.id}
@@ -1312,10 +1293,12 @@ function Status({
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
-  const suggestsPass = state === 'open' || (state === 'goodOnly' && e?.verified === false);
+  const suggestsPass =
+    state === 'open' || state === 'unconfirmed' || (state === 'goodOnly' && e?.verified === false);
   const openUncertain =
     !!checkCriterion ||
     (suggestsPass && (!inputs.isSuccess || inputs.data.passCriterion?.rule === 'held')) ||
+    state === 'unconfirmed' ||
     (state === 'open' && e && !supportsOpenSummary(e, project.missRateTarget));
   const missed = field && sample ? sample.missed : null;
   const unconfirmedMiss =
@@ -1632,8 +1615,7 @@ function Inputs({
                         ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
-          </span>{' '}
-          <LineResponseLink projectId={project.id} />
+          </span>
         </p>
       )}
     </Card>

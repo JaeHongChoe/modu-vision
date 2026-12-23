@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PassEvidence } from '../api/passEvidence';
+import { evidence as M } from '../messages.evidence';
+import { evidenceSummary } from '../screens/result/PassEvidence';
 import {
   captureEmpty,
   closedAgain,
@@ -132,6 +134,19 @@ describe('현장 근거의 상태와 숫자', () => {
     expect(evidenceState({ ...good, verified: false })).toBe('goodOnly');
     expect(evidenceState({ ...good, verified: false, reason: 'miss_bound_exceeded' })).toBe('held');
     expect(evidenceState({ ...good, verified: true })).toBe('open');
+  });
+  it('보류 사유를 다른 설명보다 먼저 말하고, 불완전한 응답은 허용으로도 보류로도 단정하지 않는다', () => {
+    const good = { ...base, onlyGood: true };
+    expect(evidenceState({ ...good, reason: 'drift_hold' })).toBe('held');
+    expect(evidenceState({ ...good, reason: 'drift_hold', verified: null })).toBe('held');
+    const incomplete = { ...base, reason: null, incompleteOpenPolicy: true as const };
+    expect(evidenceState(incomplete)).toBe('unconfirmed');
+    expect(evidenceState({ ...incomplete, onlyGood: true })).toBe('unconfirmed');
+    expect(folderPassHeld(incomplete)).toBe(true);
+    expect(evidenceState({ ...incomplete, reason: 'drift_hold' })).toBe('held');
+    expect(evidenceSummary(incomplete)).toBe(M.summary.unconfirmed);
+    // 허용이라는 응답이어도 상한이 목표를 넘으면 목표 이내라고 쓰지 않는다
+    expect(evidenceSummary({ ...base, reason: null })).toBe(M.summary.unconfirmed);
   });
   it('진행 막대는 현장에서 확인한 불량도 센다 (defects는 검증 + 현장)', () => {
     const f = evidenceFigures({

@@ -8,7 +8,6 @@ project, a run or a decision. A photo without a map gets a plain reason with HTT
 import base64
 from collections import OrderedDict
 from contextlib import closing
-from functools import partial
 import hashlib
 import io
 import json
@@ -17,7 +16,6 @@ import os
 import sqlite3
 from pathlib import Path
 import threading
-import time
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
@@ -28,10 +26,9 @@ from backend.engine.class_activation import Unavailable, bounded, check_deadline
 from backend.engine.getitune_runtime import classifier
 
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, explanation_access, image_cache, response_models as output, routes, store
+from . import image_cache, response_models as output, routes, store
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
-from .verdict import project_normal_classes
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
 inspection_router = APIRouter(prefix="/projects/{project_id}")
@@ -53,18 +50,11 @@ REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts
     "time_limit": "제한 시간 안에 계산하지 못했습니다. 다시 켜면 한 번 더 시도합니다.",
     "busy": "다른 사진을 계산하는 중입니다. 잠시 뒤 다시 켜십시오.",
     "failed": "이 사진은 표시할 수 없습니다.",
-    "second_check": "두 사람 확인이 끝나면 볼 수 있습니다.",
-    "model_changed": "검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.",
-    "photo_changed": "검사한 뒤에 보관된 사진이 바뀌어 표시할 수 없습니다.",
-    "unrecorded": "검사할 때의 모델 파일 기록이 없어 표시할 수 없습니다. 사진을 다시 검사하면 볼 수 있습니다.",
 }
 # A retry can succeed; every other reason is a property of the stored model and photo.
 TRANSIENT = {"time_limit", "busy", "failed"}
-WITHHELD = {"second_check", "model_changed", "photo_changed", "unrecorded"}
 _known = OrderedDict()
 _known_guard = threading.Lock()
-_digests = OrderedDict()
-_digests_guard = threading.Lock()
 
 
 def seconds():
@@ -107,14 +97,12 @@ def result_photos(project, model, model_id, state, *, evaluation=None):
     if not supported(model):
         return None
     rows = []
-    normal = project_normal_classes(model.metadata["classes"], state)
-    for pid, (split, answer) in _members(state["jobs"][model_id], evaluation).items():
+    for pid, (split, _) in _members(state["jobs"][model_id], evaluation).items():
         if photo := state["photos"].get(pid):
             rows.append(dict(
                 photoId=pid, name=photo.get("name", photo["file"]), split=split,
                 originalUrl=f"/api/v2/projects/{project['id']}/photos/{pid}/original",
                 explanationUrl=f"{_base(project, model_id)}/photos/{pid}", heatmapLabel=LABEL,
-                answeredGood=answer in normal if normal else None,
             ))
     return rows
 
@@ -124,54 +112,6 @@ def _remember(key, reason):
         _known[key] = reason
         while len(_known) > 1024:
             _known.popitem(last=False)
-
-
-def _digest(path):
-    """The digest of a model file, read again only when the file may have changed.
-
-    A write cannot leave the change time as it was, even when size and modification time are put back. A file changed
-    within the last seconds is always read, because its next change could carry the same time. Windows keeps no change
-    time, so files are always read there."""
-    def stamp():
-        found = path.stat()
-        return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
-
-    before = stamp()
-    settled = os.name != "nt" and 0 < before[4] < time.time_ns() - 5 * 10 ** 9
-    if settled:
-        with _digests_guard:
-            if (kept := _digests.get(str(path))) and kept[0] == before:
-                return kept[1]
-    digest = store.sha256_file(path)
-    if settled and stamp() == before:
-        with _digests_guard:
-            _digests[str(path)] = before, digest
-            _digests.move_to_end(str(path))
-            while len(_digests) > 64:
-                _digests.popitem(last=False)
-    return digest
-
-
-MODEL_FILES = ("classifier.onnx", "classifier-cam.onnx", "enhancement.onnx", "model_meta.json")
-
-
-def model_record(root):
-    """One digest of the files a map is computed from. An inspection records it, and a map of that inspection is
-    drawn only while it is still the same. None when the model has no readable graph.
-
-    Program files and library versions are left out: an upgrade of the product changes neither the model nor what
-    it answered."""
-    files = {}
-    try:
-        for name in MODEL_FILES:
-            path = Path(root) / name
-            if path.is_symlink():
-                return None
-            if path.is_file():
-                files[name] = _digest(path)
-    except OSError:
-        return None
-    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest() if MODEL_FILES[0] in files else None
 
 
 def _weights(model):
@@ -185,7 +125,7 @@ def _weights(model):
         path = model.root / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 512 * 1024 ** 2:
             raise Unavailable("model_missing")
-        digests[name] = _digest(path)
+        digests[name] = store.sha256_file(path)
     return digests
 
 
@@ -235,7 +175,7 @@ def _render(key, model, data, target, project, region, evaluation):
         with Image.open(io.BytesIO(data)) as source:
             if source.width * source.height > 50_000_000:
                 raise Unavailable("unreadable")
-            # An older unmasked evaluation read stored pixels without applying EXIF. Only rotate its
+            # An unmasked evaluation reads stored pixels without applying EXIF. Only rotate its
             # finished grid for the browser. Training masks and enhancement already work upright.
             raw = evaluation and not (region and region_geometry.has_mask(region)) and not model.enhancement
             orientation = source.getexif().get(274, 1) if raw else 1
@@ -313,11 +253,9 @@ def _result_source(project, model_id, photo_id):
     return model, data, member[1], state.get(inspection_region.APPLIED)
 
 
-def _inspection_source(project, jid, pid, archives, reader):
+def _inspection_source(project, jid, pid, archives):
     from . import inspection, inspection_region
     from .original_input import stored_issue
-    # Before the run's snapshot: a decision or an opinion saved in between leaves the photo waiting, never open.
-    state = store.metadata(project)[0]
     root = inspection.receipt(project, jid, archives=archives, read_only=True)
     inspection.registered_job(project, jid)
     with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
@@ -328,10 +266,7 @@ def _inspection_source(project, jid, pid, archives, reader):
         row = db.execute("SELECT * FROM photos WHERE id=?", (pid,)).fetchone()
         if not row or not row["result"]:
             raise Unavailable("no_prediction")
-        if explanation_access.awaiting_second(db, state, jid, reader, [pid]):
-            raise Unavailable("second_check")
-        details = inspection.carry.read(db, pid) or {}
-        item = inspection.checked_result(inspection.values(row), details)
+        item = inspection.checked_result(inspection.values(row), inspection.carry.read(db, pid) or {})
         spec = inspection.photo_recipe(db, json.loads(db.execute("SELECT spec FROM run").fetchone()[0]), pid)
     if project["task"] != "classification" or {"candidates", "scoreMap", "denseScoreMap"} & item.keys():
         raise Unavailable("unsupported_model")
@@ -351,68 +286,33 @@ def _inspection_source(project, jid, pid, archives, reader):
     region = inspection.scored_region(spec, item)
     if not region and (item.get("inspectionRegion") or (spec.get("policyState") or {}).get(inspection_region.KEY)):
         raise Unavailable("unreadable")
-    folder = Path(project["models_dir"]) / model_id
-    if details.get("mapModel") and (current := model_record(folder)) and current != details["mapModel"]:
-        raise Unavailable("model_changed")  # before anything of the other file is read
-    model, data = _load(project, model_id), _read(path)
-
-    def check():
-        explanation_access.require_recorded(details, model_record(folder), data)
-        # The row itself is asked in its own run: that holds even where the ledger's index is behind.
-        explanation_access.require_free(project, reader, data, row=(jid, pid))
-
-    return model, data, item["prediction"], region, check
-
-
-def _inspected(jid, pid, request):
-    from .inspection import actor
-    return lambda project: _inspection_source(project, jid, pid, request.state.inspection_archives, actor(request))
-
-
-def _evaluated(model_id, photo_id, request):
-    from .inspection import actor
-
-    def source(project):
-        model, data, target, region = _result_source(project, model_id, photo_id)
-        return model, data, target, region, partial(explanation_access.require_free, project, actor(request), data)
-    return source
+    return _load(project, model_id), _read(path), item["prediction"], region
 
 
 def _answer(request, source, url, *, evaluation=False, picture=False):
     def compute():
         project = routes._project(request, read_only=True)
-        model, data, target, region, check = source(project)
-        check()
-        # An evaluation from before photos were read upright everywhere explains the pixels it read.
-        stored = evaluation and not (store.job_entry(project, model.root.name).get("evaluation") or {}).get("readUpright")
+        model, data, target, region = source(project)
         png, reason, outcome = _png([project["id"], model.root.name, method(model)], model, data, target,
-                                    project=project, region=region, evaluation=stored)
-        return png, reason, outcome, method(model), target, check
+                                    project=project, region=region, evaluation=evaluation)
+        return png, reason, outcome, method(model)
 
-    png = outcome = name = target = None
     try:
-        png, reason, outcome, name, target, check = bounded(compute, seconds())
-        if png is not None:
-            # Drawing takes time. A first decision, a change of the viewer's role or a replaced file in the
-            # meantime counts: what the answer rests on is asked once more right before it is sent.
-            access.enforce(request)
-            check()
+        png, reason, outcome, name = bounded(compute, seconds())
     except ApiV2Error as exc:
         if exc.status in (401, 403, 404):
             raise
-        png, reason = None, "failed"
+        png, reason, outcome, name = None, "failed", None, None
     except Unavailable as exc:
-        png, reason = None, str(exc)
+        png, reason, outcome, name = None, str(exc), None, None
     except Exception:
         logging.getLogger(__name__).exception("Classification map unavailable")
-        png, reason = None, "failed"
+        png, reason, outcome, name = None, "failed", None, None
     if picture:
         if png is None:
             raise ApiV2Error(422, "explanation_unavailable", REASONS[reason])
         return Response(png, media_type="image/png", headers={"Cache-Control": "private, no-store"})
-    if reason in WITHHELD:
-        name = target = outcome = None  # the refusal says nothing about the photo or the model's answer
-    return dict(available=png is not None, mapUrl=url if png is not None else None, method=name, target=target,
+    return dict(available=png is not None, mapUrl=url if png is not None else None, method=name,
                 label=LABEL, reasonCode=reason, reason=REASONS.get(reason) if reason else None,
                 milliseconds=outcome.milliseconds if outcome else None)
 
@@ -421,7 +321,7 @@ def _answer(request, source, url, *, evaluation=False, picture=False):
             openapi_extra=policy("read"))
 def result_heatmap(project_id: str, model_id: str, photo_id: str, request: Request):
     """Where the model looked for its call on one validation or test photo."""
-    return _answer(request, _evaluated(model_id, photo_id, request),
+    return _answer(request, lambda p: _result_source(p, model_id, photo_id),
                    f"/api/v2/projects/{project_id}/models/{model_id}/explanations/photos/{photo_id}/map.png",
                    evaluation=True)
 
@@ -429,21 +329,22 @@ def result_heatmap(project_id: str, model_id: str, photo_id: str, request: Reque
 @router.get("/explanations/photos/{photo_id}/map.png", response_class=Response, responses=PNG,
             openapi_extra=policy("read"))
 def result_map(project_id: str, model_id: str, photo_id: str, request: Request):
-    return _answer(request, _evaluated(model_id, photo_id, request), None, evaluation=True, picture=True)
+    return _answer(request, lambda p: _result_source(p, model_id, photo_id), None, evaluation=True, picture=True)
 
 
 @inspection_router.get("/inspections/{jid}/photos/{pid}/explanation", response_model=output.ExplanationResponse,
                        openapi_extra=policy("read"))
 def inspection_explanation(project_id: str, jid: str, pid: int, request: Request):
     """Where the model looked for the call it made on this inspected photo."""
-    return _answer(request, _inspected(jid, pid, request),
+    return _answer(request, lambda p: _inspection_source(p, jid, pid, request.state.inspection_archives),
                    f"/api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/explanation.png")
 
 
 @inspection_router.get("/inspections/{jid}/photos/{pid}/explanation.png", response_class=Response, responses=PNG,
                        openapi_extra=policy("read"))
 def inspection_map(project_id: str, jid: str, pid: int, request: Request):
-    return _answer(request, _inspected(jid, pid, request), None, picture=True)
+    return _answer(request, lambda p: _inspection_source(p, jid, pid, request.state.inspection_archives),
+                   None, picture=True)
 
 
 def _display_scope(project, model_id):
@@ -461,9 +362,6 @@ def single(project, model_id, data, target, *, inline=False):
     except Exception:
         logging.getLogger(__name__).exception("Classification preview unavailable")
         return dict(explanationReason=REASONS["failed"])
-
-
-PREVIEW = "modu-preview"  # what a stored preview shows, kept inside its PNG
 
 
 def _preview(project, model_id, data, target, inline):
@@ -484,20 +382,16 @@ def _preview(project, model_id, data, target, inline):
     scope = _display_scope(project, model_id)
     base = _base(project, model_id) + "/uploads/"
 
-    def url(preview, kind):
+    def url(preview):
         if inline:
             result = io.BytesIO()
             preview.save(result, "PNG")
             return "data:image/png;base64," + base64.b64encode(result.getvalue()).decode("ascii")
-        # A map of this picture must stay hidden while a record with the same picture waits for its second person,
-        # also at this address: the file says which picture it was drawn from.
-        record = json.dumps(dict(kind=kind, picture=explanation_access.picture(data),
-                                 file=hashlib.sha256(data).hexdigest())) if target else None
-        return base + image_cache.save_mask(store.v2_dir(project), scope, preview, record=record and {PREVIEW: record})
+        return base + image_cache.save_mask(store.v2_dir(project), scope, preview)
 
-    output = dict(originalUrl=url(image, "photo"), width=width, height=height)
+    output = dict(originalUrl=url(image), width=width, height=height)
     if grid is not None:
-        output.update(heatmapUrl=url(tint(image, grid), "map"), heatmapLabel=LABEL)
+        output.update(heatmapUrl=url(tint(image, grid)), heatmapLabel=LABEL)
     elif outcome and outcome.reason:
         output["explanationReason"] = REASONS[outcome.reason]
     return output
@@ -521,23 +415,4 @@ def uploaded_preview(project_id: str, model_id: str, key: str, request: Request)
         raise not_found("판정 사진") from None
     if cached.is_symlink() or not cached.is_file():
         raise not_found("판정 사진")
-    if project["task"] != "classification":
-        return FileResponse(cached, media_type="image/png", headers={"Cache-Control": "private"})
-    _require_free_preview(project, request, cached)
-    return FileResponse(cached, media_type="image/png", headers={"Cache-Control": "private, no-store"})
-
-
-def _require_free_preview(project, request, path):
-    from .inspection import actor
-    with Image.open(path) as image:
-        image.load()
-        record = json.loads(image.info.get(PREVIEW) or "null")
-    if record and record["kind"] == "photo":
-        return
-    if record:
-        waiting = explanation_access.waiting_rows(project, store.metadata(project)[0], actor(request),
-                                                  record["picture"], file=record["file"])
-    else:  # saved by an earlier version, which did not write down whether it is a map and of which photo
-        waiting = explanation_access.two_person_check_in_use(project)
-    if waiting:
-        raise ApiV2Error(422, "explanation_unavailable", REASONS["second_check"])
+    return FileResponse(cached, media_type="image/png", headers={"Cache-Control": "private"})

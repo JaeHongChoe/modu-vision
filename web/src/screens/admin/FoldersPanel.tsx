@@ -13,11 +13,9 @@ import {
   ApiError,
   useAddServerFolder,
   useCanAdminister,
-  useReleaseServerFolder,
   useRemoveServerFolder,
   useRenameServerFolder,
   useServerFolders,
-  WithdrawnCopiesRemain,
   type RegisteredFolder,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -28,7 +26,6 @@ import { ActionMessage, ReadFailure } from '../StorageReadNotice';
 import { actionProblem } from '../../api/storageWarning';
 import { folderList, checkReceipt, type Receipt } from './folderList';
 import { AllowedFolders } from './AllowedFolders';
-import { WithdrawnCopies } from './WithdrawnCopies';
 import {
   folderDestination,
   folderNameKey,
@@ -201,13 +198,10 @@ export function FoldersPanel() {
   const list = useServerFolders();
   const add = useAddServerFolder();
   const remove = useRemoveServerFolder();
-  const release = useReleaseServerFolder();
   const rename = useRenameServerFolder();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const targetCell = useRef<HTMLTableCellElement>(null);
   const [removing, setRemoving] = useState<RegisteredFolder | null>(null);
-  // 합격을 거둔 사진의 사본이 남아 해제가 거절된 등록과 그 목록
-  const [held, setHeld] = useState<{ folder: RegisteredFolder; copies: WithdrawnCopiesRemain }>();
   const [edit, setEdit] = useState<Edit | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [query, setQuery] = useState('');
@@ -217,8 +211,6 @@ export function FoldersPanel() {
   const removeWarning = useRef<HTMLDivElement>(null);
   const readWarning = useRef<HTMLDivElement>(null);
   const roots = list.data?.roots ?? [];
-  // 서버가 이 접속의 변경을 받지 않는다. 언제나 거절되는 입력란을 보이지 않는다.
-  const readOnly = list.data?.changeable === false;
   const items = list.data?.items ?? [];
   const previous = edit?.folder;
   const current = previous && items.find((row) => row.id === previous.id);
@@ -231,8 +223,8 @@ export function FoldersPanel() {
     previous && (!current || previous.revision !== current.revision) && !rename.isPending;
   const addReason = refreshReason(add.error);
   const editReason = changed ? M.changed : refreshReason(rename.error);
-  const removeReason = refreshReason(remove.error) ?? refreshReason(release.error);
-  const busy = add.isPending || rename.isPending || remove.isPending || release.isPending;
+  const removeReason = refreshReason(remove.error);
+  const busy = add.isPending || rename.isPending || remove.isPending;
   const needsRefresh = !!(editReason || removeReason || addReason);
   const locked = busy || needsRefresh || !list.isSuccess || list.isFetching;
   const unknown = list.isError || needsRefresh || list.isFetching;
@@ -241,14 +233,13 @@ export function FoldersPanel() {
     list.error instanceof ApiError && list.error.code === 'folder_list_changed'
       ? M.listChanged
       : M.failed;
-  const removeRefused = remove.isError && !(remove.error instanceof WithdrawnCopiesRemain);
   const removeName =
     remove.isError &&
     readableName(items.find((row) => row.id === remove.variables?.id)?.name ?? '');
   // 긴 목록의 끝에서 등록 해제가 거절되면 위에 있는 복구 단추로 이어지게 한다.
   useEffect(() => {
-    if (remove.error || release.error) reveal(removeWarning.current);
-  }, [remove.error, release.error]);
+    if (remove.error) reveal(removeWarning.current);
+  }, [remove.error]);
   useEffect(() => {
     if (list.error && list.isRefetchError) reveal(readWarning.current);
   }, [list.error, list.isRefetchError]);
@@ -274,21 +265,9 @@ export function FoldersPanel() {
     !!body.name &&
     !!body.input;
 
-  function forgetRemoval() {
-    setHeld(undefined);
-    release.reset();
-    remove.reset();
-  }
-
-  function removed(target: RegisteredFolder) {
-    setHeld(undefined);
-    setQuery('');
-    setReceipt({ folder: target, removed: true, text: M.removed(readableName(target.name)) });
-  }
-
   function change(values: Partial<typeof form>) {
     setReceipt(null);
-    forgetRemoval();
+    remove.reset();
     add.reset();
     setForm({ ...form, ...values });
   }
@@ -311,7 +290,7 @@ export function FoldersPanel() {
     }
     if (addReason || editReason || removeReason) setQuery('');
     if (addReason) add.reset();
-    forgetRemoval();
+    remove.reset();
     if (editReason) {
       rename.reset();
       setEdit(null);
@@ -327,17 +306,12 @@ export function FoldersPanel() {
   return (
     <div className="stack">
       <p className="lead">{M.lead}</p>
-      {readOnly && (
-        <div className="row warn" role="note">
-          <span>{M.readOnly}</span>
-        </div>
-      )}
       <Card pad className="stack">
         <div className="row between">
           <h2 className="h3">{M.listTitle}</h2>
           {list.data && !list.isError && !needsRefresh && (
             <div className="row">
-              {searchable && !readOnly && (
+              {searchable && (
                 <Button
                   size="sm"
                   disabled={locked || !!edit}
@@ -362,42 +336,11 @@ export function FoldersPanel() {
             />
           </div>
         )}
-        {(removeRefused || removeReason) && (
+        {remove.isError && (
           <div className="row warn folder-path" role="alert" ref={removeWarning} tabIndex={-1}>
             {removeName && <strong>{M.removeTarget(removeName)}</strong>}
             <span>{removeReason ?? <FolderProblem error={remove.error} />}</span>
             {removeReason && reloadButton}
-          </div>
-        )}
-        {held && !removeReason && (
-          <div className="warn" role="alert" ref={removeWarning} tabIndex={-1}>
-            <WithdrawnCopies
-              key={held.folder.id}
-              name={readableName(held.folder.name)}
-              held={held.copies}
-              problem={
-                release.isError &&
-                !(release.error instanceof WithdrawnCopiesRemain) && (
-                  <FolderProblem error={release.error} />
-                )
-              }
-              busy={release.isPending}
-              locked={locked}
-              onClose={forgetRemoval}
-              onRelease={(body) => {
-                const { folder } = held;
-                release.mutate(
-                  { id: folder.id, revision: folder.revision, ...body },
-                  {
-                    onSuccess: () => removed(folder),
-                    onError: (error) => {
-                      if (error instanceof WithdrawnCopiesRemain)
-                        setHeld({ folder, copies: error });
-                    },
-                  },
-                );
-              }}
-            />
           </div>
         )}
         {searchable && (
@@ -479,9 +422,7 @@ export function FoldersPanel() {
           </div>
         )}
         {list.isSuccess && !needsRefresh && all.length === 0 && (!checked || checked.matches) && (
-          <p className="muted">
-            {readOnly ? M.emptyReadOnly : roots.length ? M.empty : M.unconfigured}
-          </p>
+          <p className="muted">{roots.length ? M.empty : M.unconfigured}</p>
         )}
         {!unknown && all.length > 0 && !rows.length && <p className="muted">{M.noMatches}</p>}
         {rows.length > 0 && (
@@ -503,18 +444,18 @@ export function FoldersPanel() {
                     key={folder.id}
                     folder={folder}
                     targetRef={checked?.target === folder ? targetCell : undefined}
-                    locked={locked || !!edit || readOnly}
+                    locked={locked || !!edit}
                     unknown={unknown}
                     onRemove={() => {
                       setReceipt(null);
                       add.reset();
-                      forgetRemoval();
+                      remove.reset();
                       setRemoving(folder);
                     }}
                     onEdit={() => {
                       setReceipt(null);
                       add.reset();
-                      forgetRemoval();
+                      remove.reset();
                       rename.reset();
                       setEdit({ folder, name: folder.name, outputName: folder.outputName ?? '' });
                     }}
@@ -555,116 +496,114 @@ export function FoldersPanel() {
         )}
       </Card>
 
-      {!readOnly && (
-        <Card pad className="stack">
-          <div className="row between">
-            <h2 className="h3" ref={registration} tabIndex={-1}>
-              {M.addTitle}
-            </h2>
-            {searchable && (
-              <Button size="sm" disabled={!!edit || busy} onClick={() => reveal(search.current)}>
-                {M.jumpToList}
-              </Button>
-            )}
+      <Card pad className="stack">
+        <div className="row between">
+          <h2 className="h3" ref={registration} tabIndex={-1}>
+            {M.addTitle}
+          </h2>
+          {searchable && (
+            <Button size="sm" disabled={!!edit || busy} onClick={() => reveal(search.current)}>
+              {M.jumpToList}
+            </Button>
+          )}
+        </div>
+        <p className="small muted">{M.addLead}</p>
+        {roots.length > 1 ? (
+          <div className="small">
+            <p id="folder-root-label">{M.roots}</p>
+            <ul className="folder-roots mono" aria-labelledby="folder-root-label">
+              {roots.map((root, i) => (
+                <li className="folder-path" key={i}>
+                  {folderPath(root)}
+                </li>
+              ))}
+            </ul>
           </div>
-          <p className="small muted">{M.addLead}</p>
-          {roots.length > 1 ? (
-            <div className="small">
-              <p id="folder-root-label">{M.roots}</p>
-              <ul className="folder-roots mono" aria-labelledby="folder-root-label">
-                {roots.map((root, i) => (
-                  <li className="folder-path" key={i}>
-                    {folderPath(root)}
-                  </li>
-                ))}
-              </ul>
+        ) : roots[0] ? (
+          <p className="small folder-path">
+            {M.roots}: {visiblePath(roots[0])}
+          </p>
+        ) : (
+          list.isSuccess && (
+            // 등록할 수 있는 경로가 없으면 무엇을 어떻게 설정하는지 예를 함께 보인다 (단일 설치도 같은 설정이다).
+            <div className="stack" role="note">
+              <p className="small">{F.noRoots}</p>
+              <p className="small">
+                {F.exampleLabel}: <code className="mono">{F.example}</code>
+              </p>
+              <p className="small muted">{F.exampleNote}</p>
             </div>
-          ) : roots[0] ? (
-            <p className="small folder-path">
-              {M.roots}: {visiblePath(roots[0])}
-            </p>
-          ) : (
-            list.isSuccess && (
-              // 등록할 수 있는 경로가 없으면 무엇을 어떻게 설정하는지 예를 함께 보인다 (단일 설치도 같은 설정이다).
-              <div className="stack" role="note">
-                <p className="small">{F.noRoots}</p>
-                <p className="small">
-                  {F.exampleLabel}: <code className="mono">{F.example}</code>
-                </p>
-                <p className="small muted">{F.exampleNote}</p>
-              </div>
-            )
-          )}
-          <fieldset disabled={!roots.length || locked || !!edit}>
-            <form
-              className="stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!canAdd) return;
-                setReceipt(null);
-                forgetRemoval();
-                add.mutate(body, {
-                  onSuccess: (row: RegisteredFolder) => {
-                    setQuery('');
-                    setReceipt({ folder: row, text: M.added(row.name) });
-                    setForm(emptyForm);
-                  },
-                });
-              }}
-            >
+          )
+        )}
+        <fieldset disabled={!roots.length || locked || !!edit}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!canAdd) return;
+              setReceipt(null);
+              remove.reset();
+              add.mutate(body, {
+                onSuccess: (row: RegisteredFolder) => {
+                  setQuery('');
+                  setReceipt({ folder: row, text: M.added(row.name) });
+                  setForm(emptyForm);
+                },
+              });
+            }}
+          >
+            <NameField
+              id="folder-name"
+              label={M.name}
+              inputRef={nameField}
+              required
+              placeholder={M.namePlaceholder}
+              value={form.name}
+              onChange={(e) => change({ name: e.target.value })}
+              error={nameIssue && M[nameIssue]}
+            />
+            <FolderPathField
+              kind="input"
+              value={form.input}
+              error={inputIssue}
+              onChange={(input) => change({ input })}
+            />
+            <FolderPathField
+              kind="output"
+              value={form.output}
+              error={outputIssue}
+              onChange={(output) => change({ output, ...(!output.trim() && { outputName: '' }) })}
+            />
+            {form.output.trim() && (
               <NameField
-                id="folder-name"
-                label={M.name}
-                inputRef={nameField}
-                required
-                placeholder={M.namePlaceholder}
-                value={form.name}
-                onChange={(e) => change({ name: e.target.value })}
-                error={nameIssue && M[nameIssue]}
+                id="folder-output-name"
+                label={M.outputName}
+                value={form.outputName}
+                onChange={(e) => change({ outputName: e.target.value })}
+                error={displayIssue && M[displayIssue]}
               />
-              <FolderPathField
-                kind="input"
-                value={form.input}
-                error={inputIssue}
-                onChange={(input) => change({ input })}
-              />
-              <FolderPathField
-                kind="output"
-                value={form.output}
-                error={outputIssue}
-                onChange={(output) => change({ output, ...(!output.trim() && { outputName: '' }) })}
-              />
-              {form.output.trim() && (
-                <NameField
-                  id="folder-output-name"
-                  label={M.outputName}
-                  value={form.outputName}
-                  onChange={(e) => change({ outputName: e.target.value })}
-                  error={displayIssue && M[displayIssue]}
-                />
-              )}
-              {add.isError && !addReason && (
-                <p role="alert" className="form-error">
-                  <FolderProblem error={add.error} />
-                </p>
-              )}
-              <div>
-                <Button type="submit" variant="primary" disabled={!canAdd}>
-                  {add.isPending ? M.adding : M.add}
-                </Button>
-              </div>
-            </form>
-          </fieldset>
-          {addReason && (
-            <div className="row warn" role="alert">
-              <span>{addReason}</span>
-              {reloadButton}
+            )}
+            {add.isError && !addReason && (
+              <p role="alert" className="form-error">
+                <FolderProblem error={add.error} />
+              </p>
+            )}
+            <div>
+              <Button type="submit" variant="primary" disabled={!canAdd}>
+                {add.isPending ? M.adding : M.add}
+              </Button>
             </div>
-          )}
-        </Card>
-      )}
+          </form>
+        </fieldset>
+        {addReason && (
+          <div className="row warn" role="alert">
+            <span>{addReason}</span>
+            {reloadButton}
+          </div>
+        )}
+      </Card>
 
-      <AllowedFolders locked={busy || !!edit} readOnly={readOnly} />
+      <AllowedFolders locked={busy || !!edit} />
 
       <ConfirmDialog
         open={removing !== null}
@@ -695,10 +634,13 @@ export function FoldersPanel() {
           remove.mutate(
             { id: target.id, revision: target.revision },
             {
-              onSuccess: () => removed(target),
-              onError: (error) => {
-                if (error instanceof WithdrawnCopiesRemain)
-                  setHeld({ folder: target, copies: error });
+              onSuccess: () => {
+                setQuery('');
+                setReceipt({
+                  folder: target,
+                  removed: true,
+                  text: M.removed(readableName(target.name)),
+                });
               },
             },
           );
@@ -744,7 +686,7 @@ function FolderPathField({
       )}
       {!source && (
         <span className="hint" id="folder-output-hint">
-          {M.outputHint}
+          {M.outputHint} {F.notSignal}
         </span>
       )}
     </div>

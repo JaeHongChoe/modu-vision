@@ -159,7 +159,6 @@ export function createFakeGpu(
         items: folders.map((f) => ({ ...f })),
         roots: allRoots(),
         orderRevision: JSON.stringify([folders, allowed]),
-        changeable: true,
         allowedFolders: [
           ...ROOTS.map((path) => ({ id: null, path, fixed: true, writable: true, issue: null })),
           ...allowed.map((row) => ({ ...row })),
@@ -251,10 +250,6 @@ export function createFakeGpu(
       checkNames(next, row);
       Object.assign(row, next);
       return { ...row };
-    },
-    async releaseServerFolder(id) {
-      await sleep(80 / speedUp);
-      folders = folders.filter((f) => f.id !== id);
     },
     async removeServerFolder(id) {
       await sleep(80 / speedUp);

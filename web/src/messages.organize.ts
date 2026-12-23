@@ -218,7 +218,7 @@ export const organize = {
     removeConfirm: '삭제',
     removed: '스냅샷을 삭제했습니다.',
     removeFailed: '스냅샷을 지우지 못했습니다.',
-    manageOnly: '스냅샷 삭제는 프로젝트 담당자만 할 수 있습니다.',
+    manageOnly: '스냅샷은 프로젝트 담당자나 서버 관리자가 삭제할 수 있습니다.',
     diffTitle: (name: string) => `‘${name}’${particle(name, '와/과')} 지금 비교`,
     diffLoading: '비교하는 중…',
     diffFailed: '지금 사진과 비교하지 못했습니다.',

@@ -14,9 +14,6 @@ Where the region applies:
 * the operating model: a model passes photos automatically only under a region it was evaluated with
   (its training or a later re-evaluation). Changing the region after designation holds automatic
   passes (REVIEW, ``inspection_region_changed``) until the model is re-evaluated with the new region;
-* a hidden area (handling ``mask``): the project gives no automatic pass on any route (REVIEW,
-  ``inspection_region_hidden``). Nothing tells where the part lay under a fixed area, so a defect that slid
-  under it would pass. No setting, evaluation or field evidence lifts this; a person or another handling does;
 * the package: ``metadata.json`` carries the region and ``predict.py`` applies ``region_geometry``.
 """
 from __future__ import annotations
@@ -60,11 +57,6 @@ HISTORY = "inspectionRegionHistory"
 HISTORY_LIMIT = 100
 SUPPORTED = ("classification", "detection", "segmentation", "anomaly")
 CHANGED_REASON = "inspection_region_changed"
-HIDDEN_REASON = "inspection_region_hidden"
-"""Something is hidden from the model: every photo it would pass goes to a person."""
-UNREADABLE_REASON = "inspection_region_unreadable"
-"""The region could not be read: nobody knows what the model may see, or whether a pass still stands."""
-READ_ERRORS = (OSError, ValueError, sqlite3.Error)
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 GRID = 1024
 
@@ -131,7 +123,7 @@ class RegionEvaluation(BaseModel):
     review: int | None = None
 
 
-RegionHold = Literal["inspection_region_hidden", "inspection_region_changed", "inspection_region_incomplete", "inspection_region_missed",
+RegionHold = Literal["inspection_region_changed", "inspection_region_incomplete", "inspection_region_missed",
                      "inspection_region_normal_changed"]
 
 
@@ -174,11 +166,6 @@ def current(state):
     return state.get(KEY) or empty()
 
 
-def revision(state):
-    """The one reading of the region's revision, for every answer and record that states it. No region yet is 0."""
-    return (state.get(KEY) or {}).get("revision", 0)
-
-
 def record(region):
     region = dict(empty(), **(region or {}))
     return dict(region, digest=geometry.digest(region), masked=geometry.has_mask(region),
@@ -187,11 +174,6 @@ def record(region):
 
 def digest_of(region):
     return geometry.digest(region) if region else geometry.WHOLE_PHOTO
-
-
-def hidden(state):
-    """Whether something is hidden from the model under ``state``, so that nothing may pass automatically."""
-    return geometry.has_mask(state.get(KEY) or {})
 
 
 def for_prediction(project, policy_state=None):
@@ -217,97 +199,7 @@ def prepare(project, data, policy_state=None):
 def finish(result, region):
     if region and isinstance(result, dict) and not result.get("processingError"):
         geometry.apply(result, region, revision=region.get("revision"))
-        if geometry.has_mask(region) and (result.get("verdict") == "OK" or result.get("heldModelGood")
-                                          or result.get("reason") == "unverified_empty_detection"):
-            result["inspectionRegion"]["heldVerdict"] = result.get("verdict")
-            _hold(result, HIDDEN_REASON)
     return result
-
-
-def before_hold(result):
-    """The answer without the hold of a hidden area. Two runtimes get the same hold, so comparing the held answers
-    would not show that one of them is more lenient."""
-    verdict = (result.get("inspectionRegion") or {}).get("heldVerdict")
-    return dict(result, verdict=verdict) if verdict else result
-
-
-def _hold(result, reason):
-    """The model's own answer stays in ``verdictAtThreshold``: a missed defect still counts as missed."""
-    result.setdefault("verdictAtThreshold", "OK")
-    result.update(verdict="REVIEW", reason=reason, heldModelGood=True)
-
-
-def unreadable(model_id, name):
-    """The answer when the region cannot be read before a prediction: a person looks at the photo."""
-    return dict(modelId=model_id, name=name, verdict="REVIEW", reason=UNREADABLE_REASON,
-                processingError=UNREADABLE_REASON)
-
-
-def scored_digest(result):
-    """The region one stored result was scored under. A photo scored without one keeps no stamp."""
-    return (result.get("inspectionRegion") or {}).get("digest", geometry.WHOLE_PHOTO)
-
-
-def live(project):
-    """The project's settings now, or None when they cannot be read."""
-    try:
-        return store.metadata(project)[0]
-    except READ_ERRORS:
-        return None
-
-
-def same(first, second):
-    """Whether two readings of the settings (see ``live``) hold the same region."""
-    return (first is None) == (second is None) and (
-        first is None or digest_of(first.get(KEY)) == digest_of(second.get(KEY)))
-
-
-def outlived(result, state):
-    """Why a stored automatic pass is not handed out under the region in ``state`` (see ``live``), or None.
-
-    A region that changed after the answer is a stop: a copy, a resend or a notice made now answers 재검, while a list,
-    its CSV, a report and the counts keep the row and name this reason beside it. Only when the settings cannot be read
-    (``state`` is None) does a row show 재검 too."""
-    if state is None:
-        return UNREADABLE_REASON
-    if hidden(state):
-        return HIDDEN_REASON
-    return CHANGED_REASON if scored_digest(result) != digest_of(state.get(KEY)) else None
-
-
-def outlived_pass(item, details, state, mode):
-    """The same for one stored photo of an inspection. A person's own decision and a sorted class are no
-    automatic pass; a decision repeated from an earlier inspection is."""
-    if mode == "sorting":
-        return None
-    if item.get("verdict") not in ("OK", "NG", "REVIEW", None):
-        # Another form of the verdict (the ledger's 합격) would read as "no pass, nothing to hold".
-        raise ValueError(f"Not a result of an inspection: {item.get('verdict')!r}")
-    if (item.get("decision") or item.get("verdict")) != "OK" or (
-            item.get("decision") and not details.get("sourceRun")):
-        return None
-    return outlived(item, state)
-
-
-def outlived_record(row, state):
-    """The same for one record of the decision ledger, whose verdict is in Korean and whose region is in its policy."""
-    if row.get("verdict") != "합격":
-        return None
-    policy = row.get("policy")
-    if not isinstance(policy, dict) and state and (state.get(KEY) or state.get(HISTORY)) and not hidden(state) and (
-            not row.get("humanVerdict") or row.get("decisionSourceRun")):
-        return UNREADABLE_REASON  # The record does not say under which region it was judged, and there has been one.
-    photo = dict(verdict="OK", decision="OK" if row.get("humanVerdict") else None,
-                 inspectionRegion=(policy or {}).get("inspectionRegion"))
-    return outlived_pass(photo, dict(sourceRun=row.get("decisionSourceRun")), state, "inspection")
-
-
-def recheck(project, result):
-    """Just before a single photo is answered: the region may have changed while the model was running."""
-    if result.get("verdict") != "OK" or project.get("task") not in SUPPORTED:
-        return
-    if reason := outlived(result, live(project)):
-        _hold(result, reason)
 
 
 # ---------------------------------------------------------------- evaluation evidence
@@ -339,9 +231,7 @@ def evaluation_answers(task, state, source=None):
     elif task == "detection":
         defective = {pid for pid, photo in photos.items() if photo.get("boxes")}
     else:
-        defective = {pid for pid, photo in photos.items() if photo.get("defectPixels")}
-    # A recorded miss counts as a defect even if its label has the good role today.
-    defective |= {pid for pid, photo in photos.items() if photo.get("recordedMiss")}
+        defective = {pid for pid, photo in photos.items() if photo.get("defectPixels", 0) > 0}
     return EvaluationAnswers(task, source, frozenset(photos), frozenset(defective),
                              frozenset(name.casefold() for name in good))
 
@@ -522,11 +412,6 @@ def assessment(project, state, entry):
     return None, CHANGED_REASON if changed else None
 
 
-def _blocked(state, reason):
-    """What keeps automatic passes closed. A hidden area does whatever an evaluation says."""
-    return HIDDEN_REASON if hidden(state) else reason
-
-
 def pass_context(project, model_id, state):
     if project.get("task") not in SUPPORTED or not model_id:
         return {}
@@ -537,14 +422,13 @@ def pass_context(project, model_id, state):
         summary, reason = None, INCOMPLETE
     if not state.get(KEY) and not reason:
         return {}
-    reason = _blocked(state, reason)
-    return dict(regionRevision=revision(state),
+    return dict(regionRevision=(state.get(KEY) or {}).get("revision", 0),
                 regionEvaluation=summary, regionHold=reason)
 
 
 def check_approval(project, model_id, state, expected_revision):
     """Do not sign a different revision from the one shown to the approver."""
-    if expected_revision != revision(state):
+    if expected_revision != (state.get(KEY) or {}).get("revision", 0):
         raise ApiV2Error(409, "region_changed", "검사 영역이 바뀌었습니다. 현재 영역과 다시 평가한 결과를 확인하십시오.")
     from . import field_evidence
     field_evidence.check_release(project, model_id, state)
@@ -559,11 +443,7 @@ def check_approval(project, model_id, state, expected_revision):
             if len(normal) != 1 or (gate is not None and gate.get("normalClass") not in normal):
                 raise ApiV2Error(409, "normal_label_changed",
                                  "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
-    reason = pass_context(project, model_id, state).get("regionHold")
-    if reason == HIDDEN_REASON:
-        raise ApiV2Error(409, "limitation_changed",
-                         "가린 곳이 있는 프로젝트에서는 자동 합격을 허용할 수 없습니다. 검사 영역에서 가린 곳을 없애거나 처리를 바꾸십시오.")
-    if reason:
+    if pass_context(project, model_id, state).get("regionHold"):
         raise ApiV2Error(409, "limitation_changed",
                          "현재 검사 영역에서 시험 사진 전체를 다시 평가하고 놓친 불량이 없어야 자동 합격 기준을 낮추거나 예외를 허용할 수 있습니다.")
 
@@ -656,7 +536,7 @@ def package_record(project, model_id):
     digest = geometry.digest(rule)
     return dict(rule, revision=region.get("revision"), digest=digest,
                 evaluated=reason != NORMAL_CHANGED and digest in evaluated(project, model_id, entry),
-                latestEvaluation=summary, approvalBlockedBy=_blocked(state, reason))
+                latestEvaluation=summary, approvalBlockedBy=reason)
 
 
 # ---------------------------------------------------------------- training input
@@ -831,7 +711,7 @@ def _model_status(request, project, state, model_id):
         entry = store.job_entry(project, model_id)
     except (ApiV2Error, OSError, ValueError, sqlite3.DatabaseError):
         return dict(modelId=model_id, evaluated=False, evaluatedRevisions=[], canReevaluate=False,
-                    passesHeld=True, approvalBlockedBy=_blocked(state, INCOMPLETE))
+                    passesHeld=True, approvalBlockedBy=INCOMPLETE)
     found = evaluated(project, model_id, entry)
     summary, reason = assessment(project, state, entry)
     ok = digest_of(state.get(KEY)) in found and reason not in (INCOMPLETE, NORMAL_CHANGED) and (
@@ -840,7 +720,7 @@ def _model_status(request, project, state, model_id):
     return dict(modelId=model_id, modelDisplayName=name, evaluated=ok,
                 evaluatedRevisions=sorted(set(found.values())),
                 canReevaluate=model_manifests.can_reevaluate(project, entry), passesHeld=not ok,
-                latestEvaluation=summary, approvalBlockedBy=_blocked(state, reason))
+                latestEvaluation=summary, approvalBlockedBy=reason)
 
 
 def _view(request, project, state, photos=None):

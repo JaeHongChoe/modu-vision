@@ -18,7 +18,7 @@ def part_groups(photos):
 
     seen = {}
     for pid, photo in sorted(photos.items()):
-        for field in ("sha256", "pixelSha256", "groupKey"):
+        for field in ("sha256", "groupKey"):
             if value := photo.get(field):
                 first = seen.setdefault((field, value), pid)
                 parent[root(pid)] = root(first)

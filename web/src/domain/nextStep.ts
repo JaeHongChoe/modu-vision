@@ -109,9 +109,10 @@ export const serverTrialOnly = (reading: ReadingGate): boolean =>
 /**
  * 검사 시작 화면 첫 카드의 한 줄 종류. 결과 화면과 같다.
  * 검사 금지(recall, pretrainedFile)가 가장 앞서고, 처음부터 학습한 모델의 보류(scratch), 그 밖의 보류(held) 순이다.
+ * 허용인지 알 수 없는 근거(unconfirmed)도 알린다.
  * 검사 금지만 검사 시작을 막는다.
  */
-export type ModelGate = 'recall' | 'pretrainedFile' | 'scratch' | 'held' | null;
+export type ModelGate = 'recall' | 'pretrainedFile' | 'scratch' | 'held' | 'unconfirmed' | null;
 
 export const gateForbids = (gate: ModelGate) => gate === 'recall' || gate === 'pretrainedFile';
 
@@ -124,6 +125,7 @@ export function modelGate(input: {
   const e = input.evidence;
   if (!e) return null;
   const state = evidenceState(e);
+  if (state === 'unconfirmed') return state;
   if (state !== 'held') return null;
   return e.reason === 'scratch_initialization' ? 'scratch' : 'held';
 }

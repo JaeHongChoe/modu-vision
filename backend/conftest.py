@@ -27,10 +27,6 @@ os.environ.pop('MV_TIMEZONE', None)
 if hasattr(time, 'tzset'):
     time.tzset()
 
-# A backup asks the installed service which secret files to leave out. No test may read this account's own service:
-# a test about that names its own environment file.
-os.environ['MODU_SERVICE_ENV'] = os.devnull
-
 # MODU_TEST_DATA_DIR names an explicit folder for this session (a reviewer's or CI run); it is used, never removed.
 # Exporting it makes any second run of this block in the same process reuse the folder.
 _SESSION_DATA = os.environ.get('MODU_TEST_DATA_DIR')
@@ -84,46 +80,6 @@ def pytest_runtest_teardown(item, nextitem):
     carried = sys.modules.get('backend.api.v2.carried')
     if carried is not None:
         carried.idle(60, drop=True)
-
-
-@pytest.fixture(autouse=True)
-def drift_watch_already_satisfied(request, monkeypatch):
-    """No test sends the 200 photos an input needs before it passes by itself, and most have no watch loop running.
-
-    Where the shipped rule answers "not confirmed yet", and only then, the watch's own store is given what the watch
-    writes after a full window in range, and the shipped rule is asked again. A model a test names in the settings
-    directly, without a designation, gets a comparison baseline with that first write. Everything else stays as
-    shipped: a missing baseline, a failed look, a stalled watch and a change that waits to be stored close the input
-    here too. A test about the 200 photos themselves asks for ``real_watch``."""
-    watch = sys.modules.get('backend.api.v2.drift_watch')
-    if watch is None or 'real_watch' in request.fixturenames:
-        return
-    from backend.api.v2 import photo_pages
-    from backend.tests.drift_seed import baseline, confirm_inputs
-    shipped, write, based = watch.unwatched, photo_pages.write_metadata, set()
-
-    def with_baseline(db, project, state):
-        model, key = state.get('activeModelId'), (str(project['project_dir']), state.get('activeModelId'))
-        if model and watch.START not in state and key not in based:
-            based.add(key)
-            if (state.get(watch.REFERENCE) or {}).get('modelId') != model:
-                state[watch.REFERENCE] = baseline(model)
-        return write(db, project, state)
-
-    def unwatched(state, model_id, stream, *, ledger=None, gate=None):
-        reason = shipped(state, model_id, stream, ledger=ledger, gate=gate)
-        if reason != watch.COLLECTING or gate is not None or getattr(state, 'directory', None) is None:
-            return reason
-        confirm_inputs(state, model_id, watch.RUN if stream == watch.ANY_INPUT else stream, ledger=ledger)
-        return shipped(state, model_id, stream, ledger=ledger, gate=gate)
-
-    monkeypatch.setattr(photo_pages, 'write_metadata', with_baseline)
-    monkeypatch.setattr(watch, 'unwatched', unwatched)
-
-
-@pytest.fixture
-def real_watch():
-    """The shipped rule: nothing passes by itself until the drift watch can vouch for the input."""
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

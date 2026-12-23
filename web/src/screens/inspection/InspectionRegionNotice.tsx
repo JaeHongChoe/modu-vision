@@ -4,7 +4,6 @@ import type { InspectionRow, Project } from '../../api';
 import type { AppliedInspectionRegion } from '../../api/generated';
 import { useInspectionRegion } from '../../api/regionHooks';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
-import { inspectionTask } from '../../domain/tasks';
 import { region } from '../../messages.region';
 
 const M = region.inspection;
@@ -46,7 +45,6 @@ export function StartingRegion({ project }: { project: Project }) {
     );
   return (
     <AppliedRegion task={project.task} region={state.data?.region}>
-      {state.data?.region.masked && inspectionTask(project) !== 'kinds' && <>{M.noPass} </>}
       {link}
     </AppliedRegion>
   );

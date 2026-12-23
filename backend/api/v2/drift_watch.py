@@ -1,8 +1,7 @@
 """Drift watch: are the photos the operating model sees now still like the photos it was evaluated on?
 
-Each input is watched by itself: uploaded photos, every registered folder (watched or inspected once) and every line
-key. Over the last ``WINDOW`` operating photos of the operating model on that input, in the order the decision ledger
-recorded them, each measure is compared with the reference stored at designation (drift_reference):
+Over the latest ``WINDOW`` operating photos of the operating model (folder, live and line inspection, from the
+decision ledger) each measure is compared with the reference stored at designation (drift_reference):
 
 - score: PSI over the reference deciles (size of the change) and the two-sample KS test (is it more than chance);
 - brightness, contrast, sharpness, photo size: the share of recent photos outside the reference's central 98%
@@ -10,48 +9,31 @@ recorded them, each measure is compared with the reference stored at designation
 - review and reject rates of the model's own calls: an upper control limit against the good evaluation photos.
 
 No statement is made before ``MIN_WINDOW`` photos (and ``MIN_REFERENCE`` reference photos per measure). Levels:
-0 normal, 1 caution, 2 severe. The score and the image measures reach level 2 (a changed resolution too: the model
-was never evaluated on such photos); the two rates can only raise a caution (more real defects are not by themselves
-a reason to stop automatic pass).
+0 normal, 1 caution, 2 severe. Only the score and the three image measures reach level 2; photo size and the two
+rates can only raise a caution (a different resolution or more real defects is not by itself a reason to stop
+automatic pass).
 
 Safe direction only. A level reached at or above the configured ``holdAt`` places ``driftHold`` for the operating
-model on all its inputs and names the input that caused it. The automatic-pass gate reads it (field_evidence.current_controls and field_evidence.permission) as one more
+model. The automatic-pass gate reads it (field_evidence.current_controls and field_evidence.permission) as one more
 hold reason that can only fill an empty reason; it never clears or loosens anything. A hold is lifted only by a
 manager's acknowledgement with a note (audited) or by a new operating-model designation, never by the measure
 recovering. After an acknowledgement the watch restarts from photos received after it.
-
-Automatic pass is earned per input. From a designation, a released hold, a restore or the loss of the ledger on, an
-input passes nothing by itself until the watch has seen a full window of it in range. That is a stored fact (drift_gate),
-closed by default, and ``unwatched`` asks for it with the same answer on every path. The same gate holds when nobody
-watches: no comparison baseline, a computation that failed (until it succeeds again), a change that was found and is not
-stored as a hold yet, no finished look for ``drift_gate.STALL`` seconds, or none since the service started. ``holdAt``
-"off" is a manager's choice to be told only: then the watch holds nothing at all.
-
-Every input is known by the id of its registration (``folder:<id>``, ``line:<key id>`` with whatever the line adds to
-it), never by a name: a new registration under an old name is a new input.
 """
 import json
 import logging
-import re
-import secrets
-import sqlite3
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Literal
 
-from . import drift_gate, drift_measures as dm
+from . import drift_measures as dm
 from .drift_reference import FEATURES, ledger_call, ledger_score
 
 logger = logging.getLogger(__name__)
 
 WINDOW = 200
 MIN_WINDOW = 100
-GAP_SHARE = .05        # photos of a window without a judgement or measurement: from this share on it is a problem
 MIN_REFERENCE = 30
 ALPHA = 1e-4           # significance for a caution
 ALPHA_SEVERE = 1e-5    # and for a severe level (the reference is one fixed draw compared again at every look)
@@ -60,22 +42,13 @@ SHARE_CAUTION, SHARE_SEVERE = .10, .30
 # A rate must also exceed the reference by a practical margin. The reject rate includes real defects, whose share in
 # production is unknown (the reference counts good evaluation photos only), so it needs the wider one.
 RATE_MARGIN = dict(reviewRate=.05, rejectRate=.10)
-CAUTION_ONLY = ("reviewRate", "rejectRate")
+CAUTION_ONLY = ("pixels", "reviewRate", "rejectRate")
 HOLD_AT = ("severe", "caution", "off")
 HoldAt = Literal["severe", "caution", "off"]
-EDGE = 5               # a change that seems to begin within the first photos of a window may have begun before it
 HISTORY_LIMIT = 200
-IDLE_DAYS = 7
 
-REFERENCE, WATCH, HOLD, SETTINGS, HISTORY, HOLDS, START = (
-    "driftReference", "driftWatch", "driftHold", "driftWatchSettings", "driftHoldHistory", "driftHoldNumber",
-    "driftWatchStart")
-NO_REFERENCE, FAILED, COLLECTING = "drift_no_reference", "drift_calculation_failed", "drift_collecting"
-ANY_INPUT = "any input"      # not an input: the question about the project as a whole (``unwatched``)
-UNWATCHED = (NO_REFERENCE, FAILED, COLLECTING)
-_ENDED = threading.Event()   # the loop that places holds ended although the service still runs: known at once
-WORKERS = 64                 # projects that can be slow at the same time before another one waits for them
-LOCK_WAIT = .5               # a busy project is left after this long and looked at again on the next round
+REFERENCE, WATCH, HOLD, SETTINGS, HISTORY = (
+    "driftReference", "driftWatch", "driftHold", "driftWatchSettings", "driftHoldHistory")
 # The reason a held model's pass criterion shows (designation.pass_criterion), on screens and on each held photo.
 CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다."
 
@@ -162,27 +135,6 @@ def assess(reference, rows, task):
     return dict(photos=len(rows), level=max(levels) if levels else None, measures=measures)
 
 
-def change_start(reference, rows, keys, task):
-    """(first row since which the photos appear to have changed, whether that could be estimated).
-
-    ``rows`` is the window that reached the hold level, newest first; ``keys`` the measures that reached it. The
-    earliest beginning over those measures counts. A change that reaches back to the first photos of the window may
-    be older than it, and a rate alone says nothing about single photos: then it is the whole window."""
-    ordered, first = rows[::-1], None
-    for key in keys:
-        part = (reference.get("score") if key == "score" else (reference.get("inputs") or {}).get(key)) or {}
-        if not part.get("counts") or part.get("edges") is None:
-            continue
-        values = [ledger_score(task, r) if key == "score" else (r.get("inputStats") or {}).get(key) for r in ordered]
-        bins = [dm.bisect_left(part["edges"], float(v)) if dm.clean([v]) else None for v in values]
-        index = dm.change_index(part["counts"], bins)
-        if index is not None:
-            first = index if first is None else min(first, index)
-    if first is None or first < EDGE:
-        return ordered[0], False
-    return ordered[first], True
-
-
 # ---------------------------------------------------------------- stored state
 
 def settings(state):
@@ -201,207 +153,14 @@ def held(state, model_id):
     return bool(model_id and isinstance(hold, dict) and hold.get("modelId") == model_id)
 
 
-def holds(state):
-    """How many holds were ever placed in this project: raised by every hold, lowered by nothing. None: unreadable, which
-    includes a number that is missing although the watch has already written something here."""
-    if HOLDS not in state and not any(key in state for key in (HOLD, HISTORY, START)):
-        return 0
-    number = state.get(HOLDS)
-    return number if type(number) is int and number >= 0 else None
-
-
-def _next_number(state):
-    """A number no photo has read before. After an unreadable one nobody knows how far the count had come: the next one
-    is drawn at random far above any count, so it is not one that was given out earlier."""
-    number = holds(state)
-    return secrets.randbits(51) + (1 << 51) if number is None else number + 1
-
-
-def place(state, model_id, **facts):
-    """Hold the automatic pass of ``model_id``. The one place a hold begins."""
-    state[HOLDS] = _next_number(state)
-    state[HOLD] = dict(dict(modelId=model_id, holdId=uuid.uuid4().hex, placedAt=now_iso()), **facts)
-    return state[HOLD]
-
-
-def _standing(state, model_id):
-    """What a change that was found belongs to until it is stored as a hold: a hold placed since, or another
-    designation, is the only end of it."""
-    from .designation import history as designations
-    return json.dumps([holds(state), sum(entry.get("modelId") == model_id for entry in designations(state))])
-
-
-def _basis(state, model_id):
-    """What an earned automatic pass belongs to. Any of it changing makes the record void."""
-    from .designation import history as designations
-    return json.dumps(dict(modelId=model_id, since=since(state, model_id), holds=holds(state), start=state.get(START),
-                           reference=(state.get(REFERENCE) or {}).get("builtAt"), designations=len(designations(state))),
-                      sort_keys=True)
-
-
-def _facts(state, gate=None):
-    """What the project's watch stored about its inputs (drift_gate). ``state`` knows the project it was read from; a
-    copy that does not says nothing, and nothing is closed."""
-    directory = getattr(state, "directory", None)
-    return None if directory is None else drift_gate.read(directory, gate)
-
-
-def earned(state, model_id, facts=None):
-    """The inputs that saw a full window in range since the model's designation or last released hold: {key: time}.
-    A new designation, a hold or a new reference makes an earlier record void by itself."""
-    if holds(state) is None:
-        return {}
-    basis = _basis(state, model_id)
-    stored = (facts or _facts(state) or {}).get("confirmed") or {}
-    return {key: at for (model, key), (belongs, at) in stored.items() if model == model_id and belongs == basis}
-
-
-def comparable(reference):
-    """Whether anything at all can be compared with this baseline."""
-    reference = reference or {}
-    parts = (reference.get("score"), reference.get("calls"), *(reference.get("inputs") or {}).values())
-    return any(isinstance(part, dict) and part.get("m", 0) >= MIN_REFERENCE for part in parts)
-
-
-def unwatched(state, model_id, stream, *, ledger=None, gate=None):
-    """Why the operating model may not pass by itself on this input although no hold stands, or None.
-    ``ANY_INPUT`` asks for the project's status: one input that has earned it is enough. No photo may pass by that
-    answer. An input nobody can name (None) has earned nothing.
-
-    ``ledger``: a connection that has the project's ledger open (``mes``). ``gate``: the connection of a commit."""
-    if not model_id or state.get("activeModelId") != model_id or hold_level(state) is None:
-        return None
-    reference = state.get(REFERENCE) or {}
-    if reference.get("modelId") != model_id or not comparable(reference):
-        return NO_REFERENCE
-    try:
-        facts = _facts(state, gate)
-        if _ENDED.is_set() or holds(state) is None or _failing(state, model_id, facts):
-            return FAILED
-        inputs = earned(state, model_id, facts) if facts else {}
-        if not (inputs if stream == ANY_INPUT else stream in inputs):
-            return COLLECTING
-        look = facts["look"]
-        if not drift_gate.looking(facts) or look["model"] != model_id:
-            return FAILED
-        return None if _same_ledger(look, ledger_state(state.directory, ledger)) else COLLECTING
-    except sqlite3.Error:
-        logger.warning("Drift watch store unavailable", exc_info=True)
-        return FAILED
-
-
-def _failing(state, model_id, facts):
-    """The last look failed, or one found a change that is not stored as a hold yet."""
-    found = ((facts or {}).get("found") or {}).get(model_id)
-    return bool(found and found["basis"] == _standing(state, model_id)
-                or ((facts or {}).get("look") or {}).get("failed"))
-
-
-def blind(state, model_id):
-    """Whether the watch cannot say anything about this model just now, for the project's status."""
-    try:
-        facts = _facts(state)
-    except sqlite3.Error:
-        return True
-    return bool(_ENDED.is_set() or holds(state) is None or _failing(state, model_id, facts)
-                or facts and facts["look"] and not drift_gate.looking(facts))
-
-
-def intake(model_id, stream, seen):
-    """What a record keeps of its photo's arrival: the model, the input, and what ``arrival`` read then. Whoever hands
-    the pass on later asks with this (``closed_since_intake``) and never reads the arrival again."""
-    return dict(modelId=model_id, input=stream, driftSeen=seen)
-
-
-def closed_since_intake(state, record, *, ledger=None, gate=None):
-    """The reason why the pass of a stored record may not be handed on now, or None. A record that does not say how its
-    photo came in cannot tell what happened since: its pass is not handed on."""
-    from .field_evidence import DRIFT_HOLD
-    kept = record.get("intake")
-    if not isinstance(kept, dict) or not kept.get("input") or kept.get("modelId") != record.get("modelId"):
-        return DRIFT_HOLD
-    if held(state, kept["modelId"]):
-        return DRIFT_HOLD
-    # What keeps the input closed now says more than a hold that has ended.
-    return unwatched(state, kept["modelId"], kept["input"], ledger=ledger, gate=gate) or (
-        DRIFT_HOLD if hold_since_arrival(state, kept["modelId"], kept.get("driftSeen")) else None)
-
-
-def closed(state, model_id, stream, seen, *, ledger=None, gate=None):
-    """The reason a photo that arrived when the holds were ``seen`` may not pass by itself on this input, or None."""
-    from .field_evidence import DRIFT_HOLD
-    if hold_since_arrival(state, model_id, seen):
-        return DRIFT_HOLD
-    return unwatched(state, model_id, stream, ledger=ledger, gate=gate)
-
-
-def repeated(rows, again):
-    """``rows``, and right after each one whatever it left in ``again``."""
-    for row in rows:
-        yield row
-        while again:
-            yield again.pop()
-
-
-def restarted(state, model_id):
-    """Whether the window began again because what was confirmed is lost, and no person has decided since."""
-    events = [event for event in history(state) if event.get("modelId") == model_id
-              and event.get("event") in ("released", "restarted")]
-    from .designation import history as designations
-    latest = max((entry.get("at") or "" for entry in designations(state) if entry.get("modelId") == model_id), default="")
-    return bool(events and events[-1]["event"] == "restarted" and events[-1]["at"] > latest)
-
-
-def unwatched_text(state, model_id):
-    from .decision_reasons import MESSAGES
-    code = unwatched(state, model_id, ANY_INPUT)
-    return MESSAGES[code] if code else None
-
-
-def held_by_watch(criterion):
-    """Whether this pass criterion is held by the watch alone (``designation.pass_criterion``)."""
-    from .decision_reasons import MESSAGES
-    return (criterion or {}).get("reason") in (CRITERION_REASON, *(MESSAGES[code] for code in UNWATCHED))
-
-
-def arrival(state):
-    """What a photo's arrival reads of the holds: the model held now and how many holds there ever were.
-
-    A photo arrives at the moment this is first read for it: a line request when its key and model are accepted, an
-    upload and a one-photo judgement before the photos are received, a folder inspection when it is started, and a file
-    of the live folder at the last complete look at the folder before the one that found it. A hold placed earlier
-    is seen by this reading itself."""
-    hold = state.get(HOLD)
-    return dict(held=hold.get("modelId") if isinstance(hold, dict) else None, holds=holds(state))
-
-
-def hold_since_arrival(state, model_id, seen):
-    """Whether a hold stood at any moment from a photo's arrival (``seen``, what ``arrival`` read then) until now.
-
-    No clock takes part: a hold placed in between raised the number even when it was released since, whatever the
-    time says and however long the history is. Where either reading is missing or unreadable the answer is yes."""
+def overlaps(state, model_id, received_at):
+    """Latch a hold through publication, including an intervening release."""
     if held(state, model_id):
         return True
-    number = holds(state)
-    return (not isinstance(seen, dict) or number is None or seen.get("holds") != number
-            or model_id is not None and seen.get("held") == model_id)
-
-
-def taken_in_hold(state, model_id, modified):
-    """Whether a file's own time lies inside a hold that has ended: a photo taken during it and delivered later.
-    A camera's clock can be wrong, so this only ever adds a photo to those a person checks."""
-    placed = None
-    for event in history(state):
-        if event.get("modelId") != model_id:
-            continue
-        at = datetime.fromisoformat(event["at"]).timestamp()
-        if event.get("event") == "placed":
-            placed = at
-        elif event.get("event") in ("released", "designation_cleared"):
-            if placed is not None and placed <= modified <= at:
-                return True
-            placed = None
-    return False
+    if received_at is None:
+        return False
+    return any(e.get("modelId") == model_id and e.get("event") in ("released", "designation_cleared")
+               and datetime.fromisoformat(e["at"]).timestamp() >= received_at for e in history(state))
 
 
 def hold_id(hold):
@@ -418,38 +177,21 @@ def _record(state, **event):
 
 
 def since(state, model_id):
-    """The window starts at the model's designation, after the last acknowledged hold for it, or where it had to start
-    again (a restore, a lost ledger)."""
+    """The window starts at the model's designation, or after the last acknowledged hold for it."""
     from .designation import history as designations
     start = None
     for entry in designations(state):
         if entry.get("modelId") == model_id:
             start = entry.get("at")
     for event in history(state):
-        if event.get("modelId") == model_id and event.get("event") in ("released", "restarted"):
+        if event.get("modelId") == model_id and event.get("event") == "released":
             if start is None or (event.get("at") or "") > start:
                 start = event["at"]
     return start
 
 
-def beginning(state, model_id):
-    """Where the window starts: after the last record written before the model's designation or last released hold
-    (``seq``, the order of the records, which no clock changes). A project of an earlier version has only the time."""
-    begun = state.get(START) or {}
-    return dict(seq=begun["seq"] if begun.get("modelId") == model_id else None, at=since(state, model_id))
-
-
-def _begin(state, model_id, position):
-    if holds(state) is None:
-        state[HOLDS] = _next_number(state)
-    state.setdefault(HOLDS, 0)
-    state[START] = dict(modelId=model_id, at=now_iso(), seq=position)
-
-
-def designated(state, model_id, reference, position=0):
-    """A new operating-model designation: a fresh reference and watch; an earlier drift hold ends with it.
-    ``position``: the last record written so far (``position``)."""
-    _begin(state, model_id, position)
+def designated(state, model_id, reference):
+    """A new operating-model designation: a fresh reference and watch; an earlier drift hold ends with it."""
     hold = state.pop(HOLD, None)
     if hold:
         _record(state, event="designation_cleared", modelId=hold.get("modelId"), nextModelId=model_id)
@@ -462,295 +204,61 @@ def designated(state, model_id, reference, position=0):
 
 # ---------------------------------------------------------------- ledger window
 
-RUN, LIVE, LINE, FOLDER = "run", "watch", "line:", "folder:"
-UNKNOWN = "unknown"    # an input nobody can name for certain: it confirms nothing and is never confirmed
-_STREAM = ("(case json_extract({0},'$.source') when 'api' then 'line:'||coalesce(json_extract({0},'$.lineKey.id'),'') "
-           "when 'watch' then 'watch' else 'run' end)")
-_MODEL = "json_extract({0},'$.modelId')"
+def window(directory, model_id, start, size=WINDOW):
+    return _window(directory, model_id, start, size)[0]
 
 
-def stream_of(item):
-    """The input a ledger record came from by itself (the same rule as ``_STREAM``). The record of an inspection does
-    not say which registered folder it read: ``input_of`` does, and ``note`` keeps it."""
-    if item.get("source") == "api":
-        key = (item.get("lineKey") or {}).get("id")
-        return LINE + ("" if key is None else str(key))
-    return LIVE if item.get("source") == LIVE else RUN
-
-
-def input_of(recipe):
-    """The input of an inspection. A registered folder is one input whether it is watched or inspected once, and it is
-    known by its registration, not by its name."""
-    if recipe.get("folder"):
-        return FOLDER + str(recipe["folderId"]) if recipe.get("folderId") else UNKNOWN
-    return LIVE if recipe.get("watch") else RUN
-
-
-def ledger_schema(db):
-    """Every ledger has an identity of its own from its first use on, so one put in its place is recognized."""
-    db.execute("create table if not exists mes.ledger_identity(one integer primary key check(one=1), id text not null)")
-    if not db.execute("select 1 from mes.ledger_identity").fetchone():
-        inside = db.in_transaction
-        db.execute("insert or ignore into mes.ledger_identity values(1,?)", (uuid.uuid4().hex,))
-        if not inside:
-            db.commit()  # an existing ledger: whoever opened it begins a transaction of its own next
-    # One row per execution of the bulk recall, written with the records it sent back (recheck).
-    db.execute("""create table if not exists mes.drift_recalls(id text primary key, process text not null,
-        hold text, model text, actor text, at text not null, sent integer not null default 0,
-        unsent integer not null default 0, state text, noted integer not null default 0)""")
-
-
-def ledger_state(directory, db=None):
-    """``(identity, number of the last record)`` of the project's ledger, or None where there is none."""
-    from . import decision_records
-    if db is None:
-        path = directory / decision_records.FILE
-        if not path.is_file():
-            return None
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as own:
-            return _ledger_state(own, "main")
-    return _ledger_state(db, "mes")
-
-
-def _ledger_state(db, schema):
-    tables = {row[0] for row in db.execute(
-        f"select name from {schema}.sqlite_master where name in ('ledger_identity','drift_order')")}
-    if "ledger_identity" not in tables:
-        return None
-    identity = db.execute(f"select id from {schema}.ledger_identity").fetchone()
-    last = db.execute(f"select max(seq) from {schema}.drift_order").fetchone()[0] if "drift_order" in tables else 0
-    return (identity[0], last or 0) if identity else None
-
-
-def _same_ledger(look, now):
-    """Whether the ledger is the one the last look read and has every record it had then."""
-    return look["ledger"] is None and now is None or now is not None and look["ledger"] == now[0] and now[1] >= look["seq"]
-
-
-def ordered(db, directory):
-    """Make sure the ledger numbers its records in the order they are first written (``drift_order.seq``).
-
-    A trigger does it in the transaction of the record itself, so no writer can leave one out, and correcting a
-    record later does not move it. Records of an earlier version are numbered once, in the order of their times; what
-    is numbered already keeps its number, its input and its mark. Each part is looked at by itself: a ledger that
-    lost one of them (a partial restore) gets that one back and the records written meanwhile their number."""
-    def numbered():
-        return db.execute("""select count(*)=4 from mes.sqlite_master where name in
-            ('drift_order','drift_order_input','drift_note','drift_order_record')""").fetchone()[0]
-
-    if numbered():
-        return
-    if not db.in_transaction:
-        db.execute("begin immediate")
-        if numbered():   # another connection did it while this one waited
-            db.execute("commit")
-            return
-    db.execute("create table if not exists mes.drift_order(seq integer primary key autoincrement, id text not null unique, "
-               "model text, stream text, aside integer not null default 0)")
-    db.execute("create index if not exists mes.drift_order_input on drift_order(model,stream,seq)")
-    db.execute("create table if not exists mes.drift_note(id text primary key, stream text, aside integer not null default 0)")
-    numbered_before = db.execute("select coalesce(max(seq),0) from mes.drift_order").fetchone()[0]
-    db.execute(f"""insert or ignore into mes.drift_order(id,model,stream) select id,{_MODEL.format('body')},{_STREAM.format('body')}
-        from mes.decisions where id not in (select id from mes.drift_order) order by at,id""")
-    changes = None
-    for run, in db.execute("select distinct substr(id,1,32) from mes.decisions where id like '%-%' "
-                           "and json_extract(body,'$.source') in ('run','watch')").fetchall():
-        if not re.fullmatch(r"[0-9a-f]{32}", run):
-            continue   # not the record of an inspection
-        folder = _folder(directory, run)
-        if folder == "":
-            continue
-        # An inspection that cannot be read may have been one of a folder: its photos count for no input.
-        stream = None
-        if folder:
-            from . import inspection_folders
-            changes = inspection_folders.registrations(directory) if changes is None else changes
-            found = _registered(changes, folder, (_receipt(directory, run) or {}).get("createdAt"))
-            stream = found and FOLDER + found
-        db.execute("update mes.drift_order set stream=? where id>=? and id<? and seq>?",
-                   (stream, run + "-", run + ".", numbered_before))
-    db.execute(f"""create trigger if not exists mes.drift_order_record after insert on decisions
-        when not exists(select 1 from drift_order where id=new.id) begin
-        insert into drift_order(id,model,stream,aside) values(new.id,{_MODEL.format('new.body')},
-            case when exists(select 1 from drift_note where id=new.id) then (select stream from drift_note where id=new.id)
-                 else {_STREAM.format('new.body')} end,
-            coalesce((select aside from drift_note where id=new.id),0));
-        delete from drift_note where id=new.id; end""")
-
-
-def _receipt(directory, run):
-    """What an inspection was started with, or None when that cannot be read any more."""
-    from . import inspection
-    path = inspection.home(dict(project_dir=str(directory.parent))) / run / "run.sqlite"
-    if path.is_symlink() or not path.is_file():
-        return None
-    try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
-    except (sqlite3.Error, TypeError, ValueError):
-        return None
-    return spec if isinstance(spec, dict) else None
-
-
-def _folder(directory, run):
-    """The name of the folder an inspection read, "" when it read none, None when nobody can tell any more."""
-    spec = _receipt(directory, run)
-    return None if spec is None else str(spec.get("folder") or "")
-
-
-def _registered(changes, name, at):
-    """The registration that had this name at that time, from the registry's own record of its changes."""
-    try:
-        moment = datetime.fromisoformat(at).timestamp()
-    except (TypeError, ValueError):
-        return None
-    names = {}
-    for changed, identifier, now in changes:
-        if changed > moment:
-            break
-        names[identifier] = now
-    return next((identifier for identifier, now in names.items() if now == name), None)
-
-
-def note(db, directory, identifier, *, stream=None, aside=False):
-    """Before a record is written, in its transaction: the input its photo came from when the record itself does not
-    say, and whether the photo is set aside because it arrived under a hold that has ended since (it says nothing
-    about the photos after the release)."""
-    ordered(db, directory)
-    db.execute("insert or replace into mes.drift_note values(?,?,?)",
-               (identifier, None if stream == UNKNOWN else stream, int(aside)))
-
-
-def note_again(db, directory, identifier, recipe):
-    """The record of an inspected photo is written from the inspection. Without one of its own in this ledger, and
-    without the note of a judgement made just now, it is an old photo written again (a ledger built anew): it keeps
-    its input and says nothing about the photos of today."""
-    ordered(db, directory)
-    if not db.execute("select 1 from mes.drift_order where id=:id union all select 1 from mes.drift_note where id=:id",
-                      dict(id=identifier)).fetchone():
-        note(db, directory, identifier, stream=input_of(recipe), aside=True)
-
-
-def position(directory):
-    """The number of the last record written so far."""
+def _window(directory, model_id, start, size=WINDOW):
+    """Select scored inspections before limiting the sample. Count unscored arrivals separately."""
     from . import decision_records
     if not (directory / decision_records.FILE).is_file():
-        return 0
+        return [], 0
+    boundary = datetime.fromisoformat(start) if start else None
+    bound = decision_records._ledger_bound(boundary) if boundary else ""
+    rows, modes, skipped = [], {}, 0
     with decision_records.connection(directory) as db:
-        ordered(db, directory)
-        return db.execute("select coalesce(max(seq),0) from mes.drift_order").fetchone()[0]
-
-
-def streams(directory, model_id):
-    """Every input the model has judged photos on, by one index step per input."""
-    from . import decision_records
-    if not (directory / decision_records.FILE).is_file():
-        return []
-    with decision_records.connection(directory) as db:
-        ordered(db, directory)
-        return [row[0] for row in db.execute(
-            "with recursive s(k) as (select min(stream) from mes.drift_order where model=:m union all "
-            "select (select min(stream) from mes.drift_order where model=:m and stream>s.k) from s "
-            "where s.k is not null) select k from s where k is not null", dict(m=model_id))]
-
-
-def window(directory, model_id, start, size=WINDOW, stream=None):
-    return _window(directory, model_id, start, size, stream)[0]
-
-
-def _window(directory, model_id, start, size=WINDOW, stream=None):
-    """The last ``size`` scored photos in the order they were recorded (newest first), how many photos without a
-    judgement lie among them, and the time of the newest record.
-
-    ``start``: ``beginning``, or a time (a project of an earlier version). ``stream``: only this input."""
-    from . import decision_records
-    if not (directory / decision_records.FILE).is_file():
-        return [], 0, None
-    start = start if isinstance(start, dict) else dict(seq=None, at=start)
-    boundary = datetime.fromisoformat(start["at"]).timestamp() if start["seq"] is None and start["at"] else None
-    rows, modes, skipped, latest = [], {}, 0, None
-    with decision_records.connection(directory) as db:
-        ordered(db, directory)
         cursor = db.execute(
-            "select o.seq,d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
-            f"where o.model=? {'' if stream is None else 'and o.stream=? '}and o.seq>? and o.aside=0 "
-            "and coalesce(json_extract(d.body,'$.trial'),0)=0 and json_extract(d.body,'$.verdict') is not '건너뜀' "
-            "and coalesce(json_extract(d.body,'$.sorting'),0)=0 order by o.seq desc",
-            (model_id, *(() if stream is None else (stream,)), start["seq"] or 0))
-        for seq, body in cursor:
+            "select body from mes.decisions where at>=? and json_extract(body,'$.modelId')=? "
+            "and coalesce(json_extract(body,'$.trial'),0)=0 and json_extract(body,'$.verdict') is not '건너뜀' "
+            "and coalesce(json_extract(body,'$.sorting'),0)=0 order by at desc,id desc",
+            (bound, model_id))
+        for body, in cursor:
             row = json.loads(body)
-            if boundary is not None:
-                received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
-                if (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary:
-                    continue
+            received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
+            if boundary and (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary.timestamp():
+                continue
             decision_records.restore_sorting(row, directory, modes)
             if row.get("sorting"):
                 continue
-            latest = latest or row.get("time")
             if ledger_call(row) is None:
                 skipped += 1
                 continue
-            rows.append(dict(row, seq=seq))
+            rows.append(row)
             if len(rows) >= size:
                 break
-    return rows, skipped, latest
-
-
-def tolerated(photos):
-    """How many photos of a window may lack a judgement or a measurement before it is a problem to look into."""
-    return max(5, GAP_SHARE * photos)
+    return rows, skipped
 
 
 def issues(result):
     if not result:
         return []
-    photos = result["photos"]
-    gaps = ["unscored"] if result.get("unscored", 0) >= tolerated(photos) else []
-    if photos >= MIN_WINDOW and any(
-            m["level"] is None or photos - m.get("n", 0) >= tolerated(photos) for m in result["measures"]):
+    gaps = ["unscored"] if result.get("unscored") else []
+    if result["photos"] >= MIN_WINDOW and any(
+            m["level"] is None or m.get("n", 0) < result["photos"] for m in result["measures"]):
         gaps.append("missing")
     return gaps
 
 
-def evaluate_inputs(project, state):
-    """Current assessment of the operating model on each of its inputs, without writing anything."""
+def evaluate(project, state):
+    """Current assessment of the operating model, without writing anything."""
     from . import routes, store
     model = routes.active_model(project, state)
     reference = state.get(REFERENCE) if (state.get(REFERENCE) or {}).get("modelId") == model else None
     if not model or not reference:
-        return model, reference, {}
-    start, directory, results, names = beginning(state, model), store.v2_dir(project), {}, None
-    for stream in streams(directory, model):
-        rows, skipped, latest = _window(directory, model, start, stream=stream)
-        if rows or skipped:
-            if stream.startswith(FOLDER) and names is None:
-                from . import inspection_folders
-                names = {identifier: name for _, identifier, name in inspection_folders.registrations(directory) if name}
-            results[stream] = dict(assess(reference, rows, project["task"]), unscored=skipped, input=stream, latest=latest,
-                                   name=_name(stream, rows, names), rows=rows)
-    return model, reference, results
-
-
-def _name(stream, rows, names):
-    """What a person calls this input: the folder's name (the last one, if it is not registered any more), or the name
-    the line key had."""
-    if stream.startswith(FOLDER):
-        return names.get(stream[len(FOLDER):])
-    return (rows[0].get("lineKey") or {}).get("name") if rows else None
-
-
-def active(results):
-    """The inputs in use. One without a photo for a week does not speak for the model unless none does."""
-    limit = (datetime.now(timezone.utc) - timedelta(days=IDLE_DAYS)).isoformat()
-    return [r for r in results.values() if (r["latest"] or "") >= limit] or list(results.values())
-
-
-def headline(results, state=None):
-    """The one input the screen speaks about: the one that caused the hold, else the most changed one, else one that
-    can be judged but has a problem, else the one with the most photos."""
-    cause = results.get(((((state or {}).get(HOLD) or {}).get("inputs") or [{}])[0]).get("key"))
-    return cause or max(active(results), default=None, key=lambda r: (
-        r["photos"] >= MIN_WINDOW and r["level"] or 0, r["photos"] >= MIN_WINDOW, bool(issues(r)), r["photos"]))
+        return model, reference, None, []
+    start = since(state, model)
+    rows, skipped = _window(store.v2_dir(project), model, start)
+    return model, reference, dict(assess(reference, rows, project["task"]), unscored=skipped), rows
 
 
 # ---------------------------------------------------------------- background actuator
@@ -761,26 +269,12 @@ THROTTLE = 2.  # seconds between two looks at one project from the background lo
 
 
 def _signature(directory, state):
-    """What a look depends on. The same as last time: nothing was recorded or changed since."""
     from . import decision_records
-    newest = None
-    if (directory / decision_records.FILE).is_file():
-        with decision_records.connection(directory) as db:
-            newest = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
+    with decision_records.connection(directory) as db:
+        newest = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
     keys = (state.get("activeModelId"), (state.get(REFERENCE) or {}).get("builtAt"), json.dumps(state.get(HOLD)),
-            json.dumps(settings(state)), len(history(state)), len(state.get("designationHistory") or []), holds(state),
-            json.dumps(state.get(START)))
+            json.dumps(settings(state)), len(history(state)), len(state.get("designationHistory") or []))
     return newest, keys
-
-
-def input_name(key, name=None):
-    if key == RUN:
-        return "올린 사진"
-    if key == LIVE:
-        return "실시간 검사"
-    if key.startswith(FOLDER):
-        return f"폴더 {name}" if name else "등록한 폴더"
-    return f"라인 {name}" if name else "라인"
 
 
 def _summary(measure, n, source=None):
@@ -791,8 +285,11 @@ def _summary(measure, n, source=None):
     n = measure.get("n", n)
     origin = {"training": "학습", "evaluation": "평가"}.get(source, "기준")
     if measure["key"] == "score":
-        side = "불량 쪽" if measure["direction"] == "up" else "양품 쪽"
-        return f"최근 사진 {n:,}장의 {name}가 평가 때와 달라졌습니다(PSI {measure['value']:.2f}, {side}으로 이동)."
+        # The level comes from the distribution (PSI); the medians may be equal or unknown.
+        recent, reference = measure.get("recent"), measure.get("reference")
+        shift = ("" if recent is None or reference is None else ", 중앙값은 같음" if recent == reference
+                 else ", 중앙값이 불량 쪽으로 이동" if recent > reference else ", 중앙값이 양품 쪽으로 이동")
+        return f"최근 사진 {n:,}장의 {name}가 평가 때와 달라졌습니다(PSI {measure['value']:.2f}{shift})."
     if measure["key"] in FEATURES:
         return (f"최근 사진 {n:,}장 중 {measure['outside']:,}장({measure['value']:.0%})의 {name}가 "
                 f"{origin} 사진의 범위를 벗어났습니다.")
@@ -800,17 +297,15 @@ def _summary(measure, n, source=None):
 
 
 PENDING = "driftNotices"
+ERROR = "driftCalculationFailed"
 
 
 def _alert(directory, notice):
     from . import alert_mail, decision_records
     body = dict(notice)
     measure, source = body.pop("measure"), body.pop("inputSource")
-    where = body.get("inputName")
-    if measure:
-        body["message"] = (f"{where}: " if where else "") + _summary(measure, body["photos"], source)
+    body["message"] = _summary(measure, body["photos"], source) if measure else None
     with decision_records.connection(directory) as db:
-        db.execute(f"pragma busy_timeout={int(LOCK_WAIT * 1000)}")
         db.execute("begin immediate")
         # Retrying a crash between the queue commit and removing the intent must not send twice.
         db.execute("create table if not exists mes.drift_queued(id text primary key)")
@@ -820,20 +315,16 @@ def _alert(directory, notice):
 
 
 def _flush(directory, project, notices):
-    """Queue what a look has to tell. A notice stays stored until it is queued and taken off the list, so a busy ledger or
-    project only makes it wait for the next look: no other project waits for it."""
+    from . import photo_pages, store
     if not notices:
         return
-    try:
-        for body in notices:
-            _alert(directory, body)
-        with _meta(project) as (db, fresh):
-            fresh[PENDING] = [b for b in fresh.get(PENDING, []) if b not in notices]
-            db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
-    except Busy:
-        pass
-    except sqlite3.OperationalError:
-        logger.warning("Drift watch notice waits for the next look", exc_info=True)
+    for body in notices:
+        _alert(directory, body)
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        db.execute("begin immediate")
+        fresh, _ = photo_pages.metadata(db)
+        fresh[PENDING] = [b for b in fresh.get(PENDING, []) if b not in notices]
+        db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
 
 
 def _top(result):
@@ -841,536 +332,88 @@ def _top(result):
     return max(measured, key=lambda m: (m["level"], m["key"] == "score"), default=None)
 
 
-class Busy(Exception):
-    """The project did not answer within ``LOCK_WAIT``."""
-
-
-@contextmanager
-def _meta(project):
-    """The project's settings, writable, without waiting long: another project's hold must not wait for this one."""
+def tick(directory, *, force=False):
+    """Evaluate the operating model's window when new photos arrived; record changes, place holds, alert."""
     from . import photo_pages, store
-    lock = store.project_lock(project)
-    if not lock.acquire(timeout=LOCK_WAIT):
-        raise Busy(project["id"])
-    try:
-        with photo_pages.connection(project) as db:
-            db.execute(f"pragma busy_timeout={int(LOCK_WAIT * 1000)}")
-            try:
-                db.execute("begin immediate")
-            except sqlite3.OperationalError as exc:
-                raise Busy(project["id"]) from exc
-            yield db, photo_pages.metadata(db)[0]
-    finally:
-        lock.release()
-
-
-def _measured(results):
-    return {key: r for key, r in results.items() if r["photos"] >= MIN_WINDOW and r["level"] is not None}
-
-
-def _reached(state, results):
-    """The inputs whose change calls for a hold, the most changed one first."""
-    threshold = hold_level(state)
-    return [] if threshold is None else sorted((r for r in _measured(results).values() if r["level"] >= threshold),
-                                               key=lambda r: (-r["level"], -r["photos"]))
-
-
-def _change(project, model, state, reference, reached):
-    """Everything the hold needs, in a form that can be stored: a later look may see other photos."""
-    threshold, first = hold_level(state), reached[0]
-    causes = [_cause(result, threshold, reference, project["task"]) for result in reached]
-    return dict(hold=dict(level=first["level"], measures=causes[0]["measures"], holdAt=settings(state)["holdAt"],
-                          photos=first["photos"], inputs=causes),
-                notice=_notice(project, model, "held", first, reference))
-
-
-def _notice(project, model, state, result, reference):
-    top = _top(result)
-    return dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state=state,
-                level=result["level"], time=now_iso(), photos=result["photos"], input=result["input"],
-                inputName=input_name(result["input"], result["name"]),
-                measure={k: v for k, v in top.items() if k != "chart"} if top else None,
-                inputSource=reference.get("inputSource"))
-
-
-def _hold(fresh, model, change):
-    """The change the watch found becomes the hold."""
-    hold = change["hold"]
-    place(fresh, model, **hold)
-    cause = (hold["inputs"] or [{}])[0]
-    _record(fresh, event="placed", modelId=model, level=hold["level"], measures=hold["measures"], input=cause.get("key"),
-            inputName=cause.get("name"), **({"cause": hold["cause"]} if hold.get("cause") else {}))
-    fresh.setdefault(PENDING, []).append(change["notice"])
-
-
-def _unreadable(project, model):
-    """The number of holds cannot be read: nobody can tell which photos arrived under a hold. That is a hold."""
-    return dict(hold=dict(level=2, measures=[], photos=None, inputs=[], cause="number"),
-                notice=dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="held",
-                            level=2, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 확인하고 "
-                                    "해제할 때까지 합격 후보는 사람이 확인합니다."))
-
-
-def _start_again(directory, project, model, lost):
-    """Everything confirmed so far is void (a restore, another ledger): the windows begin after the last record there
-    is now, like after a release."""
-    last = position(directory)
-    with _meta(project) as (db, fresh):
-        if model and fresh.get("activeModelId") == model:
-            _begin(fresh, model, last)
-            fresh.pop(WATCH, None)
-            _record(fresh, event="restarted", modelId=model, cause=lost["cause"], backupAt=lost["at"])
-            db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
-    drift_gate.recovered(directory)
-
-
-def _known(directory, model):
-    """What is stored about the inputs. A store or a ledger that is not the one the last look read is reported there
-    first, so nothing passes on what it said."""
-    try:
-        facts = drift_gate.read(directory)
-    except sqlite3.OperationalError:
-        raise
-    except sqlite3.DatabaseError:
-        drift_gate.lose(directory, "store")
-        facts = drift_gate.read(directory)
-    here = ledger_state(directory)
-    if facts and facts["look"] and facts["look"]["ledger"] and not _same_ledger(facts["look"], here):
-        drift_gate.lose(directory, "ledger")
-        facts = drift_gate.read(directory)
-    return facts, here
-
-
-def tick(directory, *, force=False, stop=None):
-    """Evaluate the operating model's window when new photos arrived; record changes, place holds, alert.
-    ``stop``: the service's stop signal; nothing is written once it is set."""
-    from . import line_stops
     from .drift import model_state
     manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
     project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
-    key, begun = str(directory), time.monotonic()
+    key = str(directory)
     with _SEEN_LOCK:
         last = _SEEN.get(key)
-        if not force and last and begun - last[1] < THROTTLE:
+        if not force and last and time.monotonic() - last[1] < THROTTLE:
             return None
-    state, look = {}, None
     try:
         state = model_state(project)
-        model = state.get("activeModelId")
-        note_recalls_left(project)
-        facts, here = _known(directory, model)
-        if facts and facts["lost"] and here is not None:
-            _start_again(directory, project, model, facts["lost"])
-            state = model_state(project)
-            facts, here = _known(directory, model)
         signature = _signature(directory, state)
-        if (not force and last and last[0] == signature and not state.get(PENDING) and facts and not facts["lost"]
-                and model not in facts["found"] and drift_gate.looking(facts)):
-            if begun - facts["look"]["at"] > drift_gate.STALL / 3 and state.get(REFERENCE):
-                drift_gate.refresh(directory, begun)
+        if not force and last and last[0] == signature and not state.get(ERROR) and not state.get(PENDING):
             with _SEEN_LOCK:
-                _SEEN[key] = (signature, begun)
+                _SEEN[key] = (signature, time.monotonic())
             return None
-        look = drift_gate.number(directory)
-        model, reference, results = evaluate_inputs(project, state)
-        before, here = here, ledger_state(directory)
-        if before and (here is None or here[0] != before[0] or here[1] < before[1]):
-            return None   # the ledger was exchanged while it was read: the next round reports it (_known)
-        reached = _reached(state, results)
-        if reached and not held(state, model):
-            # First of all, in a store nobody else keeps busy: from here on nothing passes until the hold is stored.
-            drift_gate.find(directory, look, model, _standing(state, model),
-                            _change(project, model, state, reference, reached))
-    except Busy:
-        _told(directory, project, state.get("activeModelId"))
-        raise
+        model, reference, result, _ = evaluate(project, state)
     except Exception:
         with _SEEN_LOCK:
             _SEEN.pop(key, None)
-        try:
-            drift_gate.fail(directory, look or drift_gate.number(directory), state.get("activeModelId"))
-        except sqlite3.Error:
-            logger.exception("Drift watch failure not stored; its inputs close when the last look is too old")
+        with store.project_lock(project), photo_pages.connection(project) as db:
+            db.execute("begin immediate")
+            fresh, _ = photo_pages.metadata(db)
+            fresh[ERROR] = True
+            fresh.pop(WATCH, None)
+            db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
         raise
-    ended = None
-    try:
-        # A hold that has to wait for a line record stops that record already (line_stops).
-        with line_stops.writing(project, bool(reached) and not held(state, model)), _meta(project) as (db, fresh):
-            if stop is not None and stop.is_set():
-                return None
-            if (fresh.get("activeModelId") != state.get("activeModelId") or fresh.get(REFERENCE) != state.get(REFERENCE)
-                    or beginning(fresh, model) != beginning(state, model) or fresh.get(HOLD) != state.get(HOLD)
-                    or fresh.get(HOLDS) != state.get(HOLDS)):
-                return None
-            found, changed = (drift_gate.read(directory)["found"].get(model) if model else None), False
-            if found:
-                # Whichever look found it, and whatever the photos since then look like. Without the same standing it has
-                # been stored as a hold already, or its designation is over.
-                ended = found["basis"]
-                if ended == _standing(fresh, model) and not held(fresh, model) and hold_level(fresh) is not None:
-                    _hold(fresh, model, found)
-                    changed = True
-            if model and holds(fresh) is None:
-                if held(fresh, model):
-                    fresh[HOLDS] = _next_number(fresh)
-                else:
-                    _hold(fresh, model, _unreadable(project, model))
-                changed = True
-            measured = _measured(results)
-            if model and measured:
-                changed = _apply(fresh, project, model, measured, reference, placed=changed) or changed
-            elif fresh.pop(WATCH, None) is not None:
-                changed = True
-            if changed:
-                db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
-            notices = fresh.get(PENDING, [])
-            basis = _basis(fresh, model)
-            clear = [] if not model or not reference or held(fresh, model) else [
-                stream for stream, result in results.items() if in_range(result)]
-    except Busy:
-        _told(directory, project, model)
-        raise
-    if ended:
-        drift_gate.settle(directory, model, ended)
-    drift_gate.finish(directory, look, model, begun, ledger=here, basis=basis, confirmed=clear, at=now_iso())
-    with _SEEN_LOCK:
-        _TOLD.pop(key, None)
-        _SEEN[key] = (None if any(map(issues, results.values())) else signature, begun)
-    _flush(directory, project, notices)
-    return headline(results, state)
-
-
-_TOLD = {}   # project folder -> since when it does not answer (monotonic), or None once that was told
-
-
-def _told(directory, project, model):
-    """Say once per standstill which project is not being watched. The ledger may be just as busy, so another thread
-    waits for it, not the loop."""
-    key, now = str(directory), time.monotonic()
-    with _SEEN_LOCK:
-        since = _TOLD.setdefault(key, now)
-        if since is None or now - since < drift_gate.STALL:
-            return
-        _TOLD[key] = None
-    logger.warning("Drift watch cannot reach project %s; its automatic passes are held", project["id"])
-    notice = dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="unwatched",
-                  level=None, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 다시 감시할 때까지 합격 후보는 사람이 확인합니다.")
-
-    def send():
-        for _ in range(120):   # the ledger answers within a minute, or the notice is given up
-            try:
-                return _alert(directory, notice)
-            except sqlite3.OperationalError:
-                time.sleep(LOCK_WAIT)
-            except Exception:
-                return logger.exception("Drift watch notice not queued")
-        logger.warning("Drift watch notice not queued: the ledger did not answer")
-    threading.Thread(target=send, name="DriftNotice", daemon=True).start()
-
-
-START_WAIT = 30.   # a start waits this long for the first looks; a project without one stays closed and goes on
-
-
-def dispatch(app):
-    """Place holds from a loop of its own: neither an alert receiver that does not answer nor another project's
-    damaged record may delay or end the watch (the alert loop in decision_records does both).
-
-    Every project is looked at by itself: one that is slow or does not answer keeps its own worker, never another
-    project. Returns an event that is set when every project had its first look, successful or not."""
-    from . import decision_records
-    stop, failing, busy, guard = app.state.inspection_shutdown, set(), set(), threading.Lock()
-    looked, waiting, first = threading.Event(), set(), None   # the projects of the first round without a look yet
-    _ENDED.clear()
-
-    def look(directory):
-        try:
-            tick(directory, stop=stop)
-            failing.discard(directory)
-        except Busy:
-            pass   # looked at again on the next round
-        except Exception:
-            if directory not in failing:
-                logger.exception("Drift watch unavailable")
-            failing.add(directory)
-        finally:
-            with guard:
-                busy.discard(directory)
-                waiting.discard(directory)
-                if first and not waiting:
-                    looked.set()
-
-    def rounds(pool):
-        nonlocal first
-        while True:
-            try:
-                ledgers = [file for file in Path(app.state.project_dir).glob("*/v2/" + decision_records.FILE)
-                           if not (file.is_symlink() or file.parent.is_symlink() or file.parent.parent.is_symlink())]
-            except OSError:
-                logger.exception("Drift watch cannot list the projects")
-                ledgers = []
-            for file in ledgers:
-                if stop.is_set():
-                    return
-                with guard:
-                    if file.parent in busy:
-                        continue
-                    busy.add(file.parent)
-                    if first is None:
-                        waiting.add(file.parent)
-                pool.submit(look, file.parent)
-            with guard:
-                first = True
-                if not waiting:
-                    looked.set()
-            if stop.wait(.5):
-                return
-
-    def loop():
-        # Threads are made only when none is idle, so a service whose projects all answer runs a few of them.
-        pool = ThreadPoolExecutor(WORKERS, initializer=lambda: setattr(threading.current_thread(), "name", "DriftWatch"))
-        try:
-            rounds(pool)
-        except BaseException:
-            _ENDED.set()   # nothing places a hold any more: nothing passes by itself (unwatched)
-            raise
-        finally:
-            looked.set()
-            pool.shutdown()
-
-    thread = threading.Thread(target=loop, name="DriftWatch", daemon=True)
-    thread.start()
-    decision_records.background(app, thread)
-    return looked
-
-
-def _apply(fresh, project, model, results, reference, placed=False):
-    """Record what each input shows now and alert on a change. ``placed``: a hold was stored in this same write and
-    tells it already."""
-    watch = fresh.get(WATCH) or {}
-    watch = watch if watch.get("modelId") == model else {}
-    # An earlier version kept one level for all inputs together: it is what each input was known as.
-    known, before = watch.get("inputs"), dict(level=watch.get("level"))
-    inputs, alerts = {}, []
-    for key, result in results.items():
-        level = result["level"]
-        if issues(result) and level == 0:
-            continue
-        previous = known.get(key) or {} if known is not None else before
-        if previous.get("level") == level:
-            inputs[key] = previous if known is not None else dict(
-                level=level, changedAt=watch.get("changedAt") or now_iso(), photos=result["photos"])
-            continue
-        inputs[key] = dict(level=level, changedAt=now_iso(), photos=result["photos"])
-        if level and (previous.get("level") is None or level > previous["level"]):
-            alerts.append(result)
-    changed = inputs != (known or {})
-    if not inputs:
-        changed = fresh.pop(WATCH, None) is not None
-    elif changed or known is None:
-        lead = max(inputs.values(), key=lambda i: i["level"])
-        fresh[WATCH] = dict(modelId=model, level=lead["level"], changedAt=lead["changedAt"], photos=lead["photos"],
-                            inputs=inputs)
-    if held(fresh, model) and fresh[HOLD].get("inputs"):
-        # Another input changed while the hold stands: the screen names it too.
-        named = {cause["key"] for cause in fresh[HOLD]["inputs"]}
-        more = [_cause(result, hold_level(fresh), reference, project["task"]) for result in _reached(fresh, results)
-                if result["input"] not in named]
-        if more:
-            fresh[HOLD] = dict(fresh[HOLD], inputs=[*fresh[HOLD]["inputs"], *more])
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        db.execute("begin immediate")
+        fresh, _ = photo_pages.metadata(db)
+        if (fresh.get("activeModelId") != state.get("activeModelId") or fresh.get(REFERENCE) != state.get(REFERENCE)
+                or since(fresh, model) != since(state, model) or fresh.get(HOLD) != state.get(HOLD)):
+            return None
+        changed = fresh.pop(ERROR, None)
+        if model and result and result["photos"] >= MIN_WINDOW and result["level"] is not None:
+            changed = _apply(fresh, project, model, result, reference) or changed
+        elif fresh.pop(WATCH, None) is not None:
             changed = True
-    if alerts and not placed:
-        fresh.setdefault(PENDING, []).extend(_notice(project, model, "caution", result, reference) for result in alerts)
+        if changed:
+            db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
+        notices = fresh.get(PENDING, [])
+    _flush(directory, project, notices)
+    with _SEEN_LOCK:
+        _SEEN[key] = (None if issues(result) else signature, time.monotonic())
+    return result
+
+
+def _apply(fresh, project, model, result, reference):
+    level = result["level"]
+    alerts = []
+    watch = fresh.get(WATCH) or {}
+    previous = watch.get("level") if watch.get("modelId") == model else None
+    if issues(result) and level == 0:
+        return fresh.pop(WATCH, None) is not None
+    changed = previous != level
+    if changed:
+        fresh[WATCH] = dict(modelId=model, level=level, changedAt=now_iso(), photos=result["photos"])
+        if level and (previous is None or level > previous):
+            alerts.append(("caution", level))
+    threshold = hold_level(fresh)
+    if threshold is not None and level >= threshold and not held(fresh, model):
+        measures = [m["key"] for m in result["measures"] if m["level"] and m["level"] >= threshold]
+        fresh[HOLD] = dict(modelId=model, holdId=uuid.uuid4().hex, placedAt=now_iso(), level=level, measures=measures,
+                           holdAt=settings(fresh)["holdAt"], photos=result["photos"])
+        _record(fresh, event="placed", modelId=model, level=level, measures=measures)
+        alerts = [("held", level)]
+        changed = True
+    for kind, value in alerts:
+        top = _top(result)
+        fresh.setdefault(PENDING, []).append(dict(
+            eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state=kind,
+            level=value, time=now_iso(), photos=result["photos"],
+            measure={k: v for k, v in top.items() if k != "chart"} if top else None,
+            inputSource=reference.get("inputSource")))
     return changed
-
-
-def in_range(result):
-    """A full window in which everything that can be compared was compared and lies within the evaluation photos."""
-    measures = [m for m in result["measures"] if m.get("reason") != "reference_small"]
-    photos = result["photos"]
-    return (photos >= WINDOW and bool(measures) and result.get("unscored", 0) < tolerated(photos)
-            and all(m["level"] == 0 and photos - m["n"] < tolerated(photos) for m in measures))
-
-
-def _cause(result, threshold, reference, task):
-    measures = [m["key"] for m in result["measures"] if m["level"] and m["level"] >= threshold]
-    first, estimated = change_start(reference, result["rows"], measures, task) if result.get("rows") else (None, False)
-    return dict(key=result["input"], name=result["name"], measures=measures,
-                startedAt=first and first.get("time"), startedSeq=first and first["seq"], estimated=estimated)
-
-
-# ---------------------------------------------------------------- passes that left before the hold
-
-def earlier_passes(project, state):
-    """The operating model's own passes since the change appears to have begun, on the inputs that caused the standing
-    hold (newest first): ``(ledger record, whether it can still be sent to a person)``. The photo of a deleted
-    inspection cannot. A pass a person gave or that repeats a person's decision is not the model's own."""
-    from . import decision_records, inspection, store
-    hold, directory = state.get(HOLD) or {}, store.v2_dir(project)
-    if not (directory / decision_records.FILE).is_file():
-        return []
-    gone, found, modes = inspection.deleted_run_ids(state), [], {}
-    with decision_records.connection(directory) as db:
-        for cause in hold.get("inputs") or ():
-            if not cause.get("startedSeq"):
-                continue
-            for body, in db.execute(
-                    "select d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
-                    "where o.model=? and o.stream=? and o.seq>=? and json_extract(body,'$.verdict')='합격' and json_extract(body,'$.humanVerdict') is null "
-                    "and json_extract(body,'$.carriedDecision') is null "
-                    "and json_extract(body,'$.decisionSourceRun') is null "
-                    "and coalesce(json_extract(body,'$.trial'),0)=0 and coalesce(json_extract(body,'$.sorting'),0)=0 "
-                    "order by o.seq desc", (hold["modelId"], cause["key"], cause["startedSeq"])):
-                row = json.loads(body)
-                decision_records.restore_sorting(row, directory, modes)
-                if row.get("sorting"):
-                    continue
-                run, _, pid = row["decisionId"].rpartition("-")
-                row.update(input=cause["key"], inputName=cause.get("name"))
-                found.append((row, row.get("source") == "api" or bool(
-                    pid.isdigit() and run not in gone and (inspection.home(project) / run / "run.sqlite").is_file())))
-    return found
 
 
 # ---------------------------------------------------------------- manager actions (called from drift.py routes)
 
-RECALL_LINES = 100     # line records sent back in one transaction
-
-
-def recheck(project, request, expected):
-    """Send the listed passes to a person, a group of records at a time, while ``expected`` still stands.
-
-    Each photo goes through its own decision history (pass_recall, carried.withdraw), so stopping half way leaves
-    every photo in one state or the other, and asking again goes on with the rest. Each execution has a row of its own
-    (``drift_recalls``: who, when, which hold, how many), counted up in the transaction that sends the photos: one that
-    was cut off has its row and its count too. Returns how many were sent."""
-    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, store
-    actor = (getattr(request.state, "team_actor", None) or {}).get("username", "process-token")
-    directory, now = store.v2_dir(project), store.metadata(project)[0]
-    runs, lines, unsent = {}, [], 0
-    for row, sendable in earlier_passes(project, now):
-        if not sendable:
-            unsent += 1
-        elif row.get("source") == "api":
-            lines.append(row["decisionId"])
-        else:
-            run, _, pid = row["decisionId"].rpartition("-")
-            runs.setdefault(run, []).append(int(pid))
-    entry = (uuid.uuid4().hex, drift_gate.RUN, expected, now.get("activeModelId"), actor, now_iso())
-
-    def stands(state):
-        return held(state, state.get("activeModelId")) and hold_id(state[HOLD]) == expected
-
-    def count(db, sent=0, unsent=0, state=None):
-        if sent or unsent:
-            db.execute("insert or ignore into mes.drift_recalls(id,process,hold,model,actor,at) values(?,?,?,?,?,?)", entry)
-        db.execute("update mes.drift_recalls set sent=sent+?,unsent=unsent+?,state=? where id=?",
-                   (sent, unsent, state, entry[0]))
-
-    sent, outcome = 0, "interrupted"
-    try:
-        for run, photos in runs.items():
-            root = inspection.home(project) / run
-            inspection_counts.ensure(root)
-            with store.project_lock(project), inspection.connection(root) as db:
-                state = store.metadata(project)[0]
-                if not stands(state):
-                    return sent
-                decision_records.begin_run_write(db, root)
-                done = sum(pass_recall.send_back(project, db, root, pid, pass_recall.RECHECK, actor, state=state)
-                           for pid in photos)
-                count(db, done)
-                db.commit()
-            sent += done
-        for start in range(0, len(lines), RECALL_LINES):
-            with store.project_lock(project), decision_records.connection(directory) as db:
-                db.execute("begin immediate")
-                if not stands(store.metadata(project)[0]):
-                    return sent
-                done = 0
-                for identifier in lines[start:start + RECALL_LINES]:
-                    row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
-                    item = json.loads(row[0]) if row else {}
-                    if item.get("verdict") != "합격" or item.get("humanVerdict") or item.get("carriedDecision"):
-                        continue  # a person or the line changed it since the list was read
-                    # The record itself reaches the webhook and the CSV; one more notice per part would only repeat it.
-                    carried.withdraw(db, project, item, pass_recall.RECHECK, alert=False)
-                    done += 1
-                count(db, done)
-            sent += done
-        outcome = "done"
-    finally:
-        with store.project_lock(project), decision_records.connection(directory) as db:
-            count(db, unsent=unsent, state=outcome)
-        try:
-            note_recalls(project)
-        except Busy:
-            logger.warning("Recall row of project %s enters its history at the next round", project["id"])
-        live_copies.settle(project)
-    return sent
-
-
-def note_recalls(project):
-    """Bring the executions of the bulk recall into the project's history and access record, each exactly once.
-
-    Called at the end of an execution and at every round of the watch: an execution whose process ended before it
-    could say how it went is entered as interrupted, with what it had sent."""
-    from types import SimpleNamespace
-    from . import decision_records, store
-    directory = store.v2_dir(project)
-    with store.project_lock(project):
-        with decision_records.connection(directory) as db:
-            rows = db.execute("""select id,hold,actor,at,sent,unsent,state from mes.drift_recalls
-                where noted=0 and (state is not null or process!=?) order by at,id""", (drift_gate.RUN,)).fetchall()
-        if not rows:
-            return
-        with _meta(project) as (db, state):
-            known = {entry.get("recallId") for entry in state.get("accessHistory") or ()}
-            for ident, hold, actor, at, sent, unsent, outcome in rows:
-                if ident not in known:
-                    rechecked(state, SimpleNamespace(state=SimpleNamespace(team_actor=dict(username=actor))), sent, hold,
-                              unsent=unsent, at=at, interrupted=outcome != "done", recall=ident)
-            db.execute("update meta set body=? where id=1", (json.dumps(state),))
-        with decision_records.connection(directory) as db:
-            db.executemany("update mes.drift_recalls set noted=1,state=coalesce(state,'interrupted') where id=?",
-                           ((row[0],) for row in rows))
-
-
-def note_recalls_left(project):
-    """The same at every round, without a write or a lock when there is nothing to enter (the usual case)."""
-    from . import decision_records, store
-    path = store.v2_dir(project) / decision_records.FILE
-    if not path.is_file():
-        return
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-        if (not db.execute("select 1 from sqlite_master where name='drift_recalls'").fetchone()
-                or not db.execute("select 1 from drift_recalls where noted=0 and (state is not null or process!=?) "
-                                  "limit 1", (drift_gate.RUN,)).fetchone()):
-            return
-    note_recalls(project)
-
-
-def rechecked(state, request, sent, expected, *, unsent=0, at=None, interrupted=False, recall=None):
-    """Record one execution of the bulk recall: who sent how many earlier passes to a person, for which hold, and how
-    many could not be sent. It never touches the record of an earlier one, and one that did nothing leaves none."""
-    from . import access
-    if not sent and not unsent:
-        return
-    actor = (getattr(request.state, "team_actor", None) or {}).get("username", "process-token")
-    hold, at = state.get(HOLD) or {}, at or now_iso()
-    if sent and hold and hold_id(hold) == expected:
-        # The total of the hold and its last execution; the history has every one of them by itself.
-        before = (hold.get("recheck") or {}).get("photos", 0)
-        state[HOLD] = dict(hold, recheck=dict(at=at, actor=actor, photos=before + sent))
-    details = dict(holdId=expected, photos=sent, unsent=unsent, interrupted=interrupted)
-    _record(state, event="rechecked", modelId=hold.get("modelId") or state.get("activeModelId"), actor=actor, **details)
-    state[HISTORY][-1]["at"] = at
-    access.audit(state, request, "drift_recheck", **details, **(dict(recallId=recall) if recall else {}))
-    state["accessHistory"][-1]["at"] = at
-
-
-def release(state, request, note, expected, unsent=None, position=0):
+def release(state, request, note, expected):
     """A manager acknowledges the hold of the operating model. Only ``driftHold`` changes; no other hold."""
     from . import access
     hold = state.get(HOLD)
@@ -1378,11 +421,10 @@ def release(state, request, note, expected, unsent=None, position=0):
         return None
     actor = getattr(request.state, "team_actor", {}) or {}
     state.pop(HOLD)
-    _begin(state, hold.get("modelId"), position)
     _record(state, event="released", holdId=expected, modelId=hold.get("modelId"), actor=actor.get("username", "process-token"),
-            note=note, level=hold.get("level"), photos=unsent)
+            note=note, level=hold.get("level"))
     state.pop(WATCH, None)
-    access.audit(state, request, "drift_hold_release", previous=hold, note=note, unsentPasses=unsent)
+    access.audit(state, request, "drift_hold_release", previous=hold, note=note)
     return hold
 
 

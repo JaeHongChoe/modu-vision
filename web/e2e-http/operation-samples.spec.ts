@@ -93,7 +93,7 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
       pad(date.getMinutes())
     );
   }, audit.pendingDeadline);
-  await expect(todo).toContainText('재검 8장');
+  await expect(todo).toContainText('확인 대기 8장');
   await expect.soft(todo).toContainText('표본 확인 대기 부품 ' + audit.auditPending + '개');
   await expect.soft(todo).toContainText('가장 이른 기한 ' + due);
   await expect.soft(todo).not.toContainText('168시간');
@@ -126,7 +126,7 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
     .filter({ hasText: '자동 합격 근거를 다시 읽지' })
     .getByRole('button', { name: '다시 시도' })
     .click();
-  await expect(todo).toContainText('재검 8장');
+  await expect(todo).toContainText('확인 대기 8장');
   await expect(todo).toContainText('가장 이른 기한 ' + due);
   await expect(todo).not.toContainText('표본 확인 대기 여부를 알 수 없습니다');
 
@@ -140,7 +140,7 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
   expect(left.auditPending).toBe(audit.auditPending);
   expect(left.pendingDeadline).toBe(audit.pendingDeadline);
   await page.goto(home);
-  await expect(todo).toContainText('재검 8장');
+  await expect(todo).toContainText('확인 대기 8장');
   await expect(todo).toContainText('보관한 검사의 현장 확인이 남아 있습니다.');
   await expect(todo).toContainText('표본 확인 대기 부품 ' + audit.auditPending + '개');
   // 재검 목록 밖에 표본이 남는 경우: 삭제는 거절되고 보관한 검사도 목록에 남으므로 이 시험의 경로로는 만들 수 없다.
@@ -153,7 +153,7 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
   });
   await page.goto(home);
   await expect(todo).toContainText('표본 확인 대기');
-  await expect(todo).not.toContainText('재검 8장');
+  await expect(todo).not.toContainText('확인 대기 8장');
   await expect(todo).toContainText('검사 목록의 확인 대기는 0장입니다.');
   await expect.soft(todo).not.toContainText('확인할 사진이 없습니다');
   await expect

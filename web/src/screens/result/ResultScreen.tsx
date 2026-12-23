@@ -18,7 +18,6 @@ import { canTrain } from '../../domain/resumeStep';
 import { modelInputBlocked, trainingInProgress } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
-import { EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { usePageTitle } from '../../usePageTitle';
 import type { Project } from '../../api';
 import { AnomalyReview } from './AnomalyReview';
@@ -215,18 +214,6 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
-      {data.evaluationOrientation && (
-        <EvaluationOrientationNotice
-          projectId={projectId}
-          modelId={
-            data.selection?.modelId ??
-            project.data.activeModelId ??
-            project.data.latestModelId ??
-            null
-          }
-          facts={data.evaluationOrientation}
-        />
-      )}
       {view}
       <div className="result-improve">
         <ImproveEntry project={project.data} />

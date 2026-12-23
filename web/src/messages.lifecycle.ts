@@ -238,16 +238,14 @@ export const lifecycle = {
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
     trial: '비운영 검사 보고서 · 현장 판정 아님',
-    evaluation: '품목 평가표 보고서',
-    evaluationScope:
-      '저장한 평가표의 수치와 사진별 구분을 그대로 담습니다. 뒤에 바뀐 판정은 반영하지 않습니다.',
-    evaluationXlsx: 'XLSX에는 평가한 사진의 전체 목록이 들어 있습니다.',
     trialScope:
       '시험에 사용한 기준과 사진별 결과, 변경 이력을 담습니다. 출하 근거로 사용하지 마십시오.',
     creating:
       '보고서를 만드는 중입니다. 사진이 많은 검사는 몇 분 걸릴 수 있습니다. 이 화면을 떠나도 서버에서 계속 만듭니다.',
     ready: '보고서를 만들었습니다.',
     requestedAt: (time: string) => `보고서 요청 시각 ${time}`,
+    issuedAt: (time: string) =>
+      `발행 시각 ${time} · 현재 판정은 발행할 때의 판정입니다. 그 뒤에 바뀐 판정은 ‘다시 만들기’로 만든 보고서에 적용합니다.`,
     number: (number: string) => `문서 번호 ${number}`,
     changedModel:
       '보고서를 요청한 뒤 운영 모델이나 판정 근거가 바뀌었습니다. 현재 상태로 인쇄하거나 내려받으려면 ‘다시 만들기’를 누르십시오.',

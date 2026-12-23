@@ -9,9 +9,8 @@ from threading import Event
 import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, store
-from backend.tests.photo_shown import number
 from backend.tests.test_api_v2 import png, server  # noqa: F401
-from backend.tests.test_carried_decisions import forget_index, ledger, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import earlier_runs, forget_index, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, model_pass, passed, stand_in, terminal, upload,
@@ -137,7 +136,7 @@ def line(reviewers, monkeypatch):
 def test_line_reject_not_undone_by_a_different_reviewers_pass(reviewers, line):
     api, other, base, project = reviewers
     url, send = line
-    other.put(url, json=dict(revision=number("line-pass", 0), verdict="NG")).raise_for_status()
+    other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
     result = api.put(url, json=dict(revision=1, verdict="OK", **STATED))
     assert result.status_code in (200, 409)
     _restart(project)
@@ -194,10 +193,8 @@ def test_failed_source_read_is_not_evidence_of_a_standing_pass(server, monkeypat
     check(all(records[run_id(copy) + "-1"]["verdict"] != "합격" for copy in copies), "합격 사본")
 
 
-# X7 두 사람 확인 대기 중인 합격을 라인으로 보냅니다. 비율이 100이면 라인 기록도 스스로 표본에 뽑혀 사람이 확인합니다
-# (표본은 기록마다 뽑습니다). 원래 판정이 아직 대기 중이라는 이유로 막는 것은 아니므로, 비율을 낮춘 경우는 남습니다.
-@pytest.mark.parametrize("later", [100, 0])
-def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch, later):
+@finding("X7 두 사람 확인 대기 중인 합격을 라인으로 보냅니다")
+def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch):
     from backend.tests.test_review_verdict_fixes_2026_12_18 import carried_line_pass
 
     api, _, base, project = reviewers
@@ -205,7 +202,6 @@ def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch, 
     run = upload(api, base, ["part.png"])
     decide(api, run, terminal(api, run), 1, "OK", 0).raise_for_status()
     assert photo(api, run)["secondCheck"] == "pending"
-    api.put(base + "/review/settings", json={"secondCheckPercent": later}).raise_for_status()
     result = carried_line_pass(project, monkeypatch, run, png(dot=0), "pending-source")
     check(result["verdict"] != "합격", (result["verdict"], result["reasons"]))
 
@@ -359,7 +355,7 @@ def test_two_reviewers_same_revision_and_resend_during_commit(reviewers, line, m
 
     monkeypatch.setattr(carried, "store_line", pause)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        reject = pool.submit(other.put, url, json=dict(revision=number("line-pass", 0), verdict="NG"))
+        reject = pool.submit(other.put, url, json=dict(revision=0, verdict="NG"))
         try:
             assert ready.wait(15)
             accept = pool.submit(api.put, url, json=dict(revision=0, verdict="OK"))
@@ -375,9 +371,13 @@ def test_two_reviewers_same_revision_and_resend_during_commit(reviewers, line, m
 
 def test_interrupted_decision_rolls_back_and_upgrade_resumes(server, monkeypatch):  # noqa: F811
     app, api = server
+    # C1 (round 6): no pass is carried. The copies are made as an earlier release made them (``earlier_runs``),
+    # and the upgrade that is stopped and then resumed ends their passes (``carried_pass_ended``) whatever the
+    # interrupted decision did. Before C1 the copies kept their pass after the rollback and were returned only
+    # by the reversal (``source_decision_changed``).
     _, base, project = goodbad(app, api, "판정 저장 중단")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     real = decision_records.run_record
 
     def interrupt(*args, **kwargs):
@@ -389,22 +389,25 @@ def test_interrupted_decision_rolls_back_and_upgrade_resumes(server, monkeypatch
         result = decide(api, first, summary, 1, "NG", 1, override=True)
         assert result.status_code == 503 and result.json()["code"] == "decision_store_busy"
     assert carried.idle(30)
-    _restart(project)
-    assert photo(api, first)["decisionRevision"] == 1
-    assert all(passed(api, copy) == 1 for copy in copies)
-    decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
-    assert carried.idle(30)
     forget_index(project)
     stops = iter([False, True])
     with pytest.raises(carried.Stopped):
         carried.ensure(project, announce=True, stop=lambda: next(stops))
     _restart(project)
+    assert photo(api, first)["decisionRevision"] == 1 and photo(api, first)["decision"] == "OK"  # rolled back
     for copy in copies:
         assert surfaces(api, base, copy) == (None, True, 0, 1, "재검", True)
-        assert "원래 검사" in api.get(copy + "/results.csv").content.decode("utf-8-sig")
+        assert photo(api, copy)["returnedFor"] == "carried_pass_ended"
+        assert "합격은 이어받지 않으므로" in api.get(copy + "/results.csv").content.decode("utf-8-sig")
+    decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
+    assert carried.idle(30)
+    _restart(project)
+    assert api.get(base + "/operations-status").json()["returnedInheritedDecisions"]["count"] == 2
+    for copy in copies:
+        assert surfaces(api, base, copy) == (None, True, 0, 1, "재검", True)
 
 
-# X14 라인 자동 합격의 미검출을 현장 집계에서 놓칩니다: 놓침은 되돌린 뒤에도 셉니다(field_evidence.passed_automatically).
+@finding("X14 라인 자동 합격의 미검출을 현장 집계에서 놓칩니다")
 def test_automatic_line_pass_later_rejected_is_a_miss(reviewers, line):
     from backend.api.v2 import field_evidence
 
@@ -496,7 +499,7 @@ def test_unsettled_pass_is_not_exported_or_counted(reviewers, team):  # noqa: F8
     check("합격" not in (exported, reported) and not any(totals), (exported, reported, totals))
 
 
-# X18: 불합격으로 남은 자동 합격은 놓침으로 세어 그 기준의 자동 합격을 멈춥니다. 되돌린 판정은 아직 다음 요청을 막지 않습니다.
+@finding("X18 같은 사진을 새 요청 키로 보내면 라인 불합격 후에도 자동 합격합니다")
 @pytest.mark.parametrize("taken_back", [False, True], ids=["reject", "undo"])
 def test_new_key_does_not_reset_line_review(reviewers, line, monkeypatch, taken_back):
     api, _, _, project = reviewers

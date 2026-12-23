@@ -360,7 +360,7 @@ test.describe('폴더 검사', () => {
     await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
       '확인 대기 0장',
     );
-    await page.getByRole('radio', { name: '재검 0', exact: true }).check();
+    await page.getByRole('radio', { name: '확인 대기 0', exact: true }).check();
     const rows = page.locator('table.run-table tbody tr');
     await expect(page.getByText('이 판정의 사진이 없습니다.')).toBeVisible();
     await expect(rows).toHaveCount(0);

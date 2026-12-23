@@ -103,10 +103,6 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       'unverifiable_inputs',
       'scratch_initialization',
       'insufficient_localization',
-      'drift_hold',
-      'drift_no_reference',
-      'drift_calculation_failed',
-      'drift_collecting',
     ]) {
       expect(E.reason[r]).toBeTruthy();
       expect(E.summary.held[r]).toBeTruthy();
@@ -194,10 +190,11 @@ describe('단위는 제목과 같다', () => {
     );
   });
 
-  it('현장 적용의 놓친 수는 검출 곳, 그 밖 개이고 조사가 맞는다', () => {
+  it('현장 적용의 놓친 수는 검출 곳, 단위를 지정하지 않으면 개이고 조사가 맞는다', () => {
     expect(applyBar.missedShort(2, weak.unit.detection)).toBe(
       '평가 사진에서 놓친 불량이 2곳 있습니다.',
     );
+    expect(applyBar.missedShort(3)).toBe('평가 사진에서 놓친 불량이 3개 있습니다.');
   });
 
   it('닫힘 이유는 건이 아니라 개로 센다', () => {

@@ -192,9 +192,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       );
       await expect(second.getByRole('button', { name: '검사 시작', exact: true })).toHaveCount(0);
       await expect(second.getByRole('columnheader', { name: '상태 · 확정한 사람' })).toBeVisible();
-      await expect(
-        second.getByRole('cell', { name: '확인 대기', exact: true }).first(),
-      ).toBeVisible();
+      await expect(second.getByRole('cell', { name: '확정 대기' }).first()).toBeVisible();
       const source = new RegExp(`/photos/${Number(first.replace(/[^0-9]/g, ''))}/view/base[.]jpg`);
       const pass = second.getByRole('button', { name: '합격으로 확정', exact: true });
       const fail = second.getByRole('button', { name: '불합격으로 확정', exact: true });
@@ -587,7 +585,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     });
     const today = second.getByRole('region', { name: '재검 확인' });
     const groups = today.locator('.queue-row', { hasText: name });
-    const blocked = groups.filter({ has: second.getByText('다시 확인', { exact: true }) });
+    const blocked = groups.filter({ has: second.getByText('재검토 필요', { exact: true }) });
     await expect(blocked).toContainText('1장');
     await expect(groups.filter({ has: second.getByText('재검', { exact: true }) })).toContainText(
       `${beforeDisagreement}장`,
@@ -627,12 +625,12 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(finish).not.toContainText('내려받');
     await expect(finish).not.toContainText('복사');
     await finish.getByRole('button', { name: '검사 결과로 돌아가기' }).click();
-    await expect(second.getByRole('cell', { name: '확인 대기', exact: true })).toHaveCount(0);
+    await expect(second.getByRole('cell', { name: '확정 대기' })).toHaveCount(0);
     expect((await send(page, run)).value.reviewCount).toBe(0);
     // 새로고침하지 않은 관리자 창에도 검사자가 끝낸 작업을 반영한다.
     await expect(pending).toContainText('확인 대기 0장', { timeout: 25_000 });
     await expect(
-      page.locator('table.run-table tbody tr').filter({ hasText: '확인 대기' }),
+      page.locator('table.run-table tbody tr').filter({ hasText: '확정 대기' }),
     ).toHaveCount(0);
     await test.step('두 번째 확인만 추가해도 이전 보고서임을 알리고 새 문서에 차수별 이력을 남긴다', async () => {
       const card = page.locator('.report-box');
@@ -661,8 +659,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         ).toBeVisible();
       }
       for (const view of [page, second]) {
-        const fold = view.locator('summary').filter({ hasText: '두 사람 확인 대기 사진' });
-        const waiting = view.getByRole('table', { name: '두 사람 확인 대기 사진' });
+        const fold = view.locator('summary').filter({ hasText: '두 번째 확인 대기 사진' });
+        const waiting = view.getByRole('table', { name: '두 번째 확인 대기 사진' });
         await expect(waiting).toHaveCount(0);
         await fold.click();
         await expect(waiting.locator('tbody tr')).toHaveCount(pendingAfterDisagreement);
@@ -673,7 +671,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         second.locator('table.inspector-results tbody tr'),
       ];
       for (const table of rows) {
-        await expect(table.filter({ hasText: '두 사람 확인 대기' })).toHaveCount(
+        await expect(table.filter({ hasText: '두 번째 확인 대기' })).toHaveCount(
           pendingAfterDisagreement,
         );
         await expect(table.filter({ hasText: '두 사람 확인 동의' })).toHaveCount(2);
@@ -706,7 +704,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
           .getByRole('button')
           .click();
         const saved = first.locator('.decide-status');
-        await expect(saved).toContainText('두 사람 확인 대기');
+        await expect(saved).toContainText('두 번째 확인 대기');
         await expect(saved).toContainText('의견이 갈리면');
         for (const action of ['claim', 'agree']) {
           expect(
@@ -759,15 +757,15 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         await popup.close();
       }
       for (const view of [page, second]) {
-        const waiting = view.getByRole('table', { name: '두 사람 확인 대기 사진' });
+        const waiting = view.getByRole('table', { name: '두 번째 확인 대기 사진' });
         await expect(waiting.locator('tbody tr')).toHaveCount(pendingAfterDisagreement - 1, {
           timeout: 25_000,
         });
-        await view.locator('summary').filter({ hasText: '두 사람 확인 대기 사진' }).click();
+        await view.locator('summary').filter({ hasText: '두 번째 확인 대기 사진' }).click();
         await expect(waiting).toHaveCount(0);
       }
       for (const table of rows) {
-        await expect(table.filter({ hasText: '두 사람 확인 대기' })).toHaveCount(
+        await expect(table.filter({ hasText: '두 번째 확인 대기' })).toHaveCount(
           pendingAfterDisagreement - 1,
           {
             timeout: 25_000,
@@ -779,7 +777,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await test.step('결정 기록도 현재 판정의 두 번째 확인만 표시한다', async () => {
       await second.getByRole('link', { name: '기록', exact: true }).click();
       const rows = second.locator('table.decision-table tbody tr');
-      await expect(rows.filter({ hasText: '두 사람 확인 대기' })).toHaveCount(
+      await expect(rows.filter({ hasText: '두 번째 확인 대기' })).toHaveCount(
         pendingAfterDisagreement - 1,
       );
       await expect(rows.filter({ hasText: '두 사람 확인 동의' })).toHaveCount(3);
@@ -1058,48 +1056,55 @@ async function samplingSettings(page: Page) {
   const claims = page
     .locator('details.adv')
     .filter({ has: page.locator('summary').filter({ hasText: '맡은 확인' }) });
-  const field = card.getByLabel('다시 확인할 비율');
-  const apply = card.getByRole('button', { name: '비율 적용' });
+  // 이 판의 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다 (round 6 C3)
+  const off = card.getByRole('radio', { name: '사용 안 함' });
+  const on = card.getByRole('radio', { name: '모든 합격을 두 사람이 확인' });
+  const apply = card.getByRole('button', { name: '설정 적용' });
   const open = async () => {
     await page.goto('/p/' + id + '/settings');
     await card.locator('summary').click();
   };
-  return { open, set, get, base, card, claims, field, apply };
+  return { open, set, get, base, card, claims, off, on, apply };
 }
 
-test('두 사람 확인 비율을 덮기 전에 현재 값을 대조하고 변경된 비율을 다시 불러온다', async ({
+test('두 사람 확인 설정을 덮기 전에 현재 값을 대조하고 변경된 설정을 다시 불러온다', async ({
   page,
 }) => {
-  const { open, set, get, card, field, apply } = await samplingSettings(page);
-  await set(20);
+  const { open, set, get, base, card, off, on, apply } = await samplingSettings(page);
+  await set(0);
   await open();
-  await expect(field).toHaveValue('20');
-  await field.fill('5');
-  await set(80);
+  await expect(off).toBeChecked();
+  await on.check();
+  await set(100);
   await apply.click();
-  await expect(card).toContainText('비율이 바뀌었습니다');
+  await expect(card).toContainText('설정이 다른 곳에서 바뀌었습니다');
   await expect(apply).toBeDisabled();
-  expect(await get()).toBe(80);
-  await card.getByRole('button', { name: '현재 비율 불러오기' }).click();
-  await expect(field).toHaveValue('80');
+  expect(await get()).toBe(100);
+  await card.getByRole('button', { name: '현재 설정 불러오기' }).click();
+  await expect(on).toBeChecked();
   await expect(apply).toBeDisabled();
-  await field.fill('35');
+  await off.check();
+  await expect(card).toContainText('두 사람 확인을 끕니다');
   await apply.click();
-  await expect(card).toContainText('35%로 적용했습니다');
-  expect(await get()).toBe(35);
-  await field.fill('0');
-  await expect(card).not.toContainText('35%로 적용했습니다');
-  await expect(card).toContainText('35% → 0%');
-  await apply.click();
-  await expect(card).toContainText('0%로 적용했습니다');
+  await expect(card).toContainText('두 사람 확인을 껐습니다');
   expect(await get()).toBe(0);
+  await on.check();
+  await expect(card).not.toContainText('두 사람 확인을 껐습니다');
+  await apply.click();
+  await expect(card).toContainText('두 사람 확인을 켰습니다');
+  expect(await get()).toBe(100);
+  // 그 사이 값은 서버가 받지 않는다
+  expect((await send(page, base + '/settings', 'PUT', { secondCheckPercent: 35 })).status).toBe(
+    422,
+  );
+  expect(await get()).toBe(100);
 });
 
-test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 안내하고 잘못된 비율 적용을 막는다', async ({
+test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 안내하고 잘못된 설정 적용을 막는다', async ({
   page,
 }) => {
-  const { open, set, get, base, card, claims, field, apply } = await samplingSettings(page);
-  await set(30);
+  const { open, set, get, base, card, claims, off, on, apply } = await samplingSettings(page);
+  await set(100);
   let fail = true;
   let saves = 0;
   await page.route('**' + base + '**', async (route) => {
@@ -1120,7 +1125,8 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   await expect(alerts).toHaveCount(3);
   await expect(pace.getByRole('alert')).toContainText('검토 속도 기록을 읽지 못했습니다.');
   for (const alert of await alerts.all()) await expect(alert).toContainText('저장 공간');
-  await expect(field).toBeDisabled();
+  await expect(on).toBeDisabled();
+  await expect(off).toBeDisabled();
   await expect(apply).toBeDisabled();
   expect(saves).toBe(0);
   fail = false;
@@ -1129,12 +1135,12 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   await expect(alerts).toHaveCount(2);
   const retry = card.getByRole('button', { name: '다시 시도' }).first();
   await retry.click();
-  await expect(field).toHaveValue('30');
+  await expect(on).toBeChecked();
   await retry.click();
   await expect(card).toContainText('판정이 갈린 사진이 없습니다');
   await claims.getByRole('button', { name: '다시 시도' }).click();
   await expect(claims.locator('summary')).toContainText('0건 맡음');
-  await field.fill('0');
+  await off.check();
   fail = true;
   await apply.click();
   await expect(card.getByRole('alert')).toContainText('저장 공간');
@@ -1142,9 +1148,9 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   expect(saves).toBe(0);
   fail = false;
   await retry.click();
-  await expect(field).toHaveValue('0');
+  await expect(off).toBeChecked();
   await apply.click();
-  await expect(card).toContainText('0%로 적용했습니다');
+  await expect(card).toContainText('두 사람 확인을 껐습니다');
   expect(saves).toBe(1);
   expect(await get()).toBe(0);
 });

@@ -35,14 +35,9 @@ export interface ValidationFacts {
  * missed_defects: 평가에서 놓친 불량이 있음. missed_locations: 놓친 불량은 없지만 위치를 찾지 못한 불량 사진이 있음(검출·분할).
  * no_defect_comparison: 비교할 검증 불량이 없거나 알 수 없음.
  * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
- * model_files_changed: 지정한 뒤에 모델 파일이 바뀜. 표시하는 평가는 바뀌기 전 파일의 결과
  */
 export type DesignationWarning =
-  | 'missed_defects'
-  | 'missed_locations'
-  | 'no_defect_comparison'
-  | 'held_out_not_recomputed'
-  | 'model_files_changed';
+  'missed_defects' | 'missed_locations' | 'no_defect_comparison' | 'held_out_not_recomputed';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
@@ -115,17 +110,6 @@ export function designationWarning(facts: ValidationFacts | null): DesignationWa
   if (facts.missed || facts.misclassifiedDefects) return 'missed_defects';
   if (facts.missedLocations) return 'missed_locations';
   return null;
-}
-
-/** 경고가 다른 사실을 먼저 알릴 때도 파일이 바뀐 운영 모델인지 말한다. 서버는 이때만 운영 모델을 다시 지정하게 둔다. */
-export function changedFilesBesideWarning(
-  preview: Pick<DesignationPreview, 'modelId' | 'currentModelId' | 'alreadyDesignated' | 'warning'>,
-): boolean {
-  return (
-    preview.modelId === preview.currentModelId &&
-    !preview.alreadyDesignated &&
-    preview.warning !== 'model_files_changed'
-  );
 }
 
 /** 학습 당시와 지정 때 같은 모델의 어떤 종류가 정상인지 견준다. 이름만 바꾼 경우는 제외한다. */

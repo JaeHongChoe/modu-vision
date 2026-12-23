@@ -11,40 +11,16 @@ from PIL import Image, ImageDraw
 from backend.engine.patchcore_tiles import score_map
 
 
-def _options():
+def session(root):
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
-    return options
-
-
-def session(root):
     from .inspection_session import session as create_session
-    return create_session(root / "patchcore.onnx", _options())
+    return create_session(root / "patchcore.onnx", options)
 
 
-class Model:
-    """An anomaly model held in memory. Every photo gets its own session, opened from the held bytes."""
-
-    def __init__(self, root):
-        self.root = root
-        self.files = self.session = None
-
-    def load_files(self, files):
-        self.files = files
-        self.session = files.session("patchcore.onnx", _options())  # serves the first photo
-
-    def open(self):
-        ready, self.session = self.session, None
-        return ready or self.files.session("patchcore.onnx", _options())
-
-
-def evaluate(root, source, shapes=(), model=None):
-    if model is None:
-        cfg = json.loads((root / "patchcore-input.json").read_text(encoding="utf-8"))
-        engine = session(root)
-    else:
-        cfg = model.files.json("patchcore-input.json")
-        engine = model.open()
+def evaluate(root, source, shapes=()):
+    cfg = json.loads((root / "patchcore-input.json").read_text(encoding="utf-8"))
+    engine = session(root)
     a = score_map(
         source, cfg, lambda b: engine.run(None, {engine.get_inputs()[0].name: b})[0]
     )
@@ -103,7 +79,7 @@ def save_overlay(root, png):
     folder = root / "heatmaps"
     folder.mkdir(exist_ok=True)
     dest = folder / (key + ".png")
-    if not dest.exists() or dest.read_bytes() != png:
+    if not dest.exists():
         tmp = folder / uuid.uuid4().hex
         tmp.write_bytes(png)
         os.replace(tmp, dest)

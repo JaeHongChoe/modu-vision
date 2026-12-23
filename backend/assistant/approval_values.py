@@ -89,8 +89,6 @@ _PRECONDITIONS = {
     "import_photos": {"handle"},
 }
 _ABSENT = object()
-# Decisions that record how long the photo was on screen. The screen measures it, never the tool.
-SCREEN_MEASURED = frozenset({"review_inspection", "confirm_line", "review_action"})
 
 
 def _encoded(value):
@@ -106,9 +104,7 @@ def _concrete(schema):
     return {**schema, **variants[0]} if len(variants) == 1 else schema
 
 
-def _default(name, path, schema, task, known):
-    if path in known:
-        return known[path]
+def _default(name, path, schema, task):
     if path in ("body.missRateTarget", "body.targetReviewShare", "body.reviewThreshold"):
         from backend.api.v2.verdict import DEFAULT_REVIEW_THRESHOLD
         return {"body.missRateTarget": .05, "body.targetReviewShare": .10,
@@ -128,10 +124,8 @@ def _default(name, path, schema, task, known):
     return schema.get("default", _ABSENT)
 
 
-def _rows(name, schema, args, task, known=None):
-    """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval.
-
-    ``known``: defaults that depend on the project, by path, as the route itself works them out."""
+def _rows(name, schema, args, task):
+    """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval."""
     protected = _PRECONDITIONS.get(name, ())
     rows = []
 
@@ -210,13 +204,13 @@ def _rows(name, schema, args, task, known=None):
             or (kind in {"array", "object"} and data != [])
         ):
             raise HTTPException(422, UNAVAILABLE)
-        default = _default(name, path, spec, task, known or {})
+        default = _default(name, path, spec, task)
         def shown(value):
             # An empty list or object reads the same whether it was sent or is the default.
             return "없음" if value in ([], {}) else display(key, value, spec)
 
-        if name in {"create_project", "patch_project"} and data is None and default is not _ABSENT:
-            data = default  # an explicit null returns a project setting to its default
+        if name == "patch_project" and data is None and path in ("body.missRateTarget", "body.targetReviewShare"):
+            data = default
         row = {"path": path, "label": title, "value": shown(data)}
         if default is not _ABSENT:
             row["defaultValue"] = shown(default)
@@ -239,10 +233,6 @@ def _wire_args(name, args, target):
         review = target["review"]
         return {**args, "body": {**args["body"], "revision": review["revision"],
                                  "policyRevision": review["policyRevision"]}}
-    if name == "confirm_line":
-        # Without the number the card fixed, the one that was asked for goes out, and the route refuses an old one.
-        revision = target.get("review", {}).get("sentRevision", args["body"]["revision"])
-        return {**args, "body": {**args["body"], "revision": revision}}
     return args
 
 
@@ -252,7 +242,7 @@ def canonical_body(name, args):
     if not isinstance(body, dict):
         return args
     values = dict(body)
-    if name in SCREEN_MEASURED:
+    if name in {"review_inspection", "confirm_line"}:
         # Only the person approving the decision supplies the elapsed time.
         values.pop("visibleMs", None)
     elif name == "review_prelabel":
@@ -264,8 +254,6 @@ def canonical_body(name, args):
                 # The editor's temporary ID is replaced by the proposal ID when saved.
                 review.box.id = review.proposalId
             values = review.model_dump(mode="json", exclude_none=True)
-            # Labelling time is measured by the labelling screen. The tool has nothing to report.
-            values.pop("activeMs", None)
         except ValidationError:
             raise HTTPException(422, UNAVAILABLE) from None
     elif name in {"put_region_draft", "create_reader"}:
@@ -332,13 +320,13 @@ def canonical_body(name, args):
     return {**args, "body": values}
 
 
-def _card(name, schema, args, target, task, known=None):
+def _card(name, schema, args, target, task):
     if name == "create_project":
         task = args["body"].get("task", "classification")
     if name in settings_preview.SETTINGS:
         # Partial edits retain the previous values of omitted fields, not their schema defaults.
         args = {**args, "body": target["nextSettings"]}
-    rows = _rows(name, schema, args, task, known)
+    rows = _rows(name, schema, args, task)
     return {"tool": name, "count": len(rows), "rows": rows}
 
 
@@ -349,9 +337,9 @@ class ReviewedWrite:
     digest: bytes
 
     @classmethod
-    def prepare(cls, name, schema, args, target, task=None, known=None):
+    def prepare(cls, name, schema, args, target, task=None):
         payload = _wire_args(name, args, target)
-        fields = _card(name, schema, payload, target, task, known)
+        fields = _card(name, schema, payload, target, task)
         return cls(name, fields, hashlib.sha256(_encoded([name, payload, fields])).digest())
 
     def check(self, name, payload, event):

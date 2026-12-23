@@ -117,7 +117,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
         def registered(*args, **kwargs):
             fd = os.open(inbox, os.O_RDONLY)
             try:
-                yield inspection.registry.OpenedFolder((inbox, fd))
+                yield inbox, fd
             finally:
                 os.close(fd)
 
@@ -134,7 +134,6 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
 
         monkeypatch.setattr(inspection.registry, "registered", registered)
         monkeypatch.setattr(inspection.registry, "registry", registry)
-        monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)
         monkeypatch.setattr(decision_records, "run_record", record)
         endpoint = "folder" if source == "folder" else "watch"
         body = {"folder": "input"}
@@ -943,7 +942,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server, monkeypatch, kind):
     import json
 
-    from backend.api.v2 import decision_records, store
+    from backend.api.v2 import decision_records, notice_body, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -951,7 +950,9 @@ def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server,
     pid = create(api)
     directory = store.v2_dir(_project(app, pid))
     base = f"/api/v2/projects/{pid}/operations-status"
-    body = json.dumps(dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오."))
+    # The fields this kind of notice is made with (``notice_body.ALERTS``).
+    fields = dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오.")
+    body = json.dumps({key: value for key, value in fields.items() if key in notice_body.ALERTS[kind]})
     if kind == "frozen_camera":
         body = json.dumps(dict(type=kind, project=pid, modelId="active", message=decision_records.FROZEN_CAMERA,
                                inputType="watch", consecutive=3), ensure_ascii=False)

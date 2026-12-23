@@ -129,15 +129,3 @@ test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름
   await expect(dups.getByRole('listitem')).toHaveCount(2);
   await expect(dups.getByRole('listitem').first()).toContainText('양품');
 });
-
-test('양품 이름표는 화면에 보인 이름표의 번호와 함께 저장한다', async ({ page }) => {
-  // 가짜 어댑터도 실제 서버처럼 번호가 없거나 달라진 저장을 거절한다. 번호를 빠뜨리면 첫 저장부터 실패한다.
-  await sample(page);
-  const normal = page.getByLabel('양품 이름표', { exact: true });
-  await expect(normal).toHaveValue('양품');
-  for (const label of ['', '불량', '양품']) {
-    await normal.selectOption(label);
-    await expect(normal).toHaveValue(label);
-    await expect(normal).toBeEnabled();
-  }
-});

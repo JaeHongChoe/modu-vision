@@ -122,7 +122,10 @@ def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(se
         assert phrase not in html + sheets + workbook
 
 
-def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
+def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  # noqa: F811
+    # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
+    # records written here by hand name a model the project does not have.
+    monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id
@@ -151,8 +154,8 @@ def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
     page = cover_part(html)
     kpi = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', page))
     assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "과검출 정정": "0장", "확인 없이 자동 합격": "1장"}
-    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in page
-    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in sheets
+    assert "처음 재검 2장 / 판정한 사진 4장 · 확인 대기 1장" in page
+    assert "처음 재검 2장 / 판정한 사진 4장 · 확인 대기 1장" in sheets
     # The photo a person settled still counts as sent to review, and no longer as waiting.
     text = re.sub(r"(<[^>]+>\s*)+", "|", html)
     assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
@@ -162,7 +165,7 @@ def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page
     assert "각 사진을 판정할 당시의 설정" in page and "끝까지 적용" not in page
-    assert "확인 대기" in html and "확인 대기" in sheets
+    assert "확정 대기" in html and "확정 대기" in sheets
     assert "해당 기록이 없습니다." in html
     assert "2026-12-02" in page and "~" in page
     assert "허용 — 모델이 양품으로 본 사진을" in page and "저장 평가 기준 충족" in page
@@ -199,7 +202,7 @@ def test_stopped_inspection_reports_review_among_processed_photos(server, proces
     page = cover_part(html)
     assert f'k-label">재검률</p><p class="k-value">{rate}</p>' in page
     assert "재검률" in sheets and rate in sheets
-    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"확인 대기 {processed}장",
+    for words in (f"처음 재검 {processed}장 / 판정한 사진 {processed}장", f"확인 대기 {processed}장",
                   f"미처리 {3 - processed}장", "다시 검사하십시오"):
         assert words in page and words in sheets, words
     assert f"<td>미처리</td><td>미처리</td><td>{3 - processed}</td>" in html

@@ -167,16 +167,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
         target: {
           project_id: 'demo',
           projectName: '정기 점검',
-          removal: {
-            photos: 4,
-            excluded: 1,
-            models: 1,
-            snapshots: 0,
-            inspections: 1,
-            decisions: 2,
-            failed: 0,
-            pending: 0,
-          },
+          removal: { inspections: 1, decisions: 2, failed: 0, pending: 0 },
         },
       },
     ]);
@@ -250,16 +241,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
         target: {
           project_id: 'p',
           projectName: '정기 점검',
-          removal: {
-            photos: 51,
-            excluded: 0,
-            models: 1,
-            snapshots: 0,
-            inspections: 1,
-            decisions: 4,
-            pending: 1,
-            failed: 0,
-          },
+          removal: { inspections: 1, decisions: 4, pending: 1, failed: 0 },
         },
       },
     ]);

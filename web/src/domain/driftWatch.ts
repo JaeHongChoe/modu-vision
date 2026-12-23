@@ -2,7 +2,7 @@ import type { DriftWatch, WatchMeasure } from '../api/generated';
 import { driftWatch as M } from '../messages.drift';
 
 /** 변화 감지 칸의 다음 할 일 하나 */
-export type NextAction = 'camera' | 'size' | 'collect' | 'retrain' | 'reference' | 'wait' | 'none';
+export type NextAction = 'camera' | 'collect' | 'retrain' | 'reference' | 'wait' | 'none';
 
 const INPUTS = new Set(['brightness', 'contrast', 'sharpness', 'pixels']);
 
@@ -24,35 +24,15 @@ export function nextAction(w: DriftWatch): NextAction {
   if (w.state === 'normal') return 'none';
   const top = headlineMeasure(w);
   if (!top) return w.state === 'held' ? 'collect' : 'none';
-  if (top.key === 'pixels') return 'size';
   if (INPUTS.has(top.key)) return 'camera';
   if (top.key === 'score' && w.state === 'held') return 'retrain';
   return 'collect';
 }
 
-/** 비교한 입력의 이름: 올린 사진, 등록한 폴더의 지금 이름, 라인 키의 장비 이름. 키의 번호는 화면에 쓰지 않는다 */
-export function inputLabel(key: string, name: string | null | undefined): string {
-  if (key === 'run') return M.inputs.run;
-  if (key === 'watch') return M.inputs.watch;
-  if (key === 'unknown') return M.inputs.unknown;
-  if (key.startsWith('folder:')) return M.inputs.folder(name ?? null);
-  return M.inputs.line(name ?? null);
-}
-
-/** 보류가 없는데도 합격 후보를 사람이 확인하는 입력마다 한 문장 (지정하거나 해제한 뒤 200장을 확인하는 동안) */
-export function earningSentences(w: DriftWatch): string[] {
-  if (w.passHold === 'drift_no_reference' || w.passHold === 'drift_calculation_failed')
-    return [M.earning[w.passHold]];
-  const measured = ['normal', 'caution', 'collecting', 'incomplete'].includes(w.state);
-  if (!measured || w.settings.holdAt === 'off' || !w.modelId) return [];
-  if (!w.inputs?.length) return w.passHold ? [M.earning.none(w.window)] : [];
-  return w.inputs
-    .filter((i) => !i.cleared)
-    .map((i) =>
-      i.photos < w.window
-        ? M.earning.count(inputLabel(i.key, i.name), i.photos, w.window)
-        : M.earning.range(inputLabel(i.key, i.name), w.window),
-    );
+/** 모델 점수의 중앙값이 움직인 쪽. 한쪽이라도 모르면 null (서버의 direction은 중앙값이 같아도 값이 있다) */
+function medianShift(m: WatchMeasure): 'up' | 'down' | 'same' | null {
+  if (m.recent == null || m.reference == null) return null;
+  return m.recent === m.reference ? 'same' : m.recent > m.reference ? 'up' : 'down';
 }
 
 /** 화면의 한 문장: 무엇이 바뀌었는지 (사진 수 포함). 바뀐 것이 없으면 null */
@@ -62,7 +42,7 @@ export function changeSentence(
 ): string | null {
   if (!m?.level || m.n == null || m.value == null) return null;
   const name = M.measure.names[m.key];
-  if (m.key === 'score') return M.measure.score(m.n, m.direction === 'up');
+  if (m.key === 'score') return M.measure.score(m.n, medianShift(m));
   if (INPUTS.has(m.key))
     return M.measure.input(name, m.n, m.outside ?? 0, m.value, m.direction === 'up', source);
   return M.measure.rate(name, m.n, m.value, m.reference ?? 0);
