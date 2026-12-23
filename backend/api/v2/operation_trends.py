@@ -427,6 +427,7 @@ class OperationTrends(BaseModel):
     # Subsets of readable production decisions. These photos can no longer be opened.
     openDeletedReviews: int | None = None  # all dates, all models
     deletedPending: int | None = None  # selected dates, all models
+    deletedPhotos: int | None = None  # the part of ``totals.total`` that lies in deleted inspections
     # A missing timestamp cannot be assigned to a date. This count covers the entire project.
     uncertainRecords: int | None = None
 
@@ -493,6 +494,16 @@ def _deleted_reviews(db, deleted, lower, upper, model, checks):
         found[1] += shown
         found[2] += shown and held_as(fact) == "held_ok" and fact["model"] == model
     return tuple(found)
+
+
+def _deleted_photos(db, deleted, lower, upper):
+    """How many photos of the total lie in deleted inspections (the photos ``_apply`` counts)."""
+    if not deleted:
+        return 0
+    return db.execute(
+        """select count(*) from json_each(?) as d0 cross join mes.trend_facts f
+           where f.id>d0.value||'-' and f.id<d0.value||'.' and f.trial=0 and f.final not in ('Q','S','X')
+           and f.q>=? and f.q<?""", (json.dumps(sorted(deleted)), lower, upper)).fetchone()[0]
 
 
 def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_open, waiting=0):
@@ -578,6 +589,7 @@ def operation_trends(project_id: str, request: Request,
             if count > 0:
                 types[name or None] = count
         all_deleted, deleted_pending, deleted_open = _deleted_reviews(db, deleted, lower, upper, model, checks)
+        deleted_photos = _deleted_photos(db, deleted, lower, upper)
         hold = hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_open,
                                held_waiting) if model else None
         pending, unreadable = db.execute("select count(*),coalesce(sum(unreadable),0) from mes.trend_line_reviews").fetchone()
@@ -586,7 +598,7 @@ def operation_trends(project_id: str, request: Request,
                 days=[dict(day=day, **counts(values)) for day, values in buckets.items()],
                 totals=counts(totals), pareto=[dict(type=name, count=count) for name, count in ranked],
                 failedPhotos=totals["fail"], hold=hold, uncertainRecords=unreadable,
-                openDeletedReviews=all_deleted, deletedPending=deleted_pending,
+                openDeletedReviews=all_deleted, deletedPending=deleted_pending, deletedPhotos=deleted_photos,
                 openLineReviews=None if unreadable else pending)
 
 

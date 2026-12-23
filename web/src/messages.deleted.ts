@@ -6,6 +6,8 @@ export const deletedInspection = {
   beforeSwitch: (ended: number, deleted: number) =>
     deleted > 0 &&
     `이 중 ${num(deleted)}건${deleted < ended ? '은' : ' 모두'} 삭제한 검사의 기록이므로 해당 검사에서 확인할 수 없고, 재검으로 남습니다.`,
+  /** 운영 추이의 수에 들어 있는 삭제한 검사의 사진 */
+  included: (n: number) => `삭제한 검사 ${num(n)}장 포함`,
   /** 운영 현황: 현장 근거를 모두 반영할 수 없는 까닭이 두 번째 확인을 기다리는 합격일 때 */
   secondChecks: (n: number) =>
     `두 사람 확인을 켠 상태에서는 한 사람이 합격으로 확정한 사진도 두 번째 확인을 마쳐야 합격입니다. 삭제한 검사에 두 번째 확인을 받을 수 없는 합격이 ${num(n)}장 있어 현장 근거를 모두 반영할 수 없습니다. 관리자와 삭제 전 백업을 확인하십시오. 복구할 수 없으면 프로젝트 담당자가 다른 모델을 검증한 뒤 지정하십시오.`,

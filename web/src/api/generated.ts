@@ -2913,6 +2913,7 @@ export type OperationTrends = {
   openLineReviews?: number | null;
   openDeletedReviews?: number | null;
   deletedPending?: number | null;
+  deletedPhotos?: number | null;
   uncertainRecords?: number | null;
 };
 

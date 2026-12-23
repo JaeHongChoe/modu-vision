@@ -457,7 +457,7 @@ def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_
     with trends.store.transaction(project) as state:
         state["archivedInspections"] = {jid: {"at": at()} for jid in (run, watch, saved)}
     before = report()
-    assert before["openDeletedReviews"] == before["deletedPending"] == before["hold"]["deletedOpen"] == 0
+    assert before["openDeletedReviews"] == before["deletedPending"] == before["deletedPhotos"] == before["hold"]["deletedOpen"] == 0
     assert before["totals"]["pending"] == 5 and before["hold"]["open"] == 3
     assert all(miss["imageUrl"] and not miss["inspectionDeleted"] for miss in before["hold"]["misses"])
     with trends.store.transaction(project) as state:
@@ -468,6 +468,7 @@ def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_
         assert after["totals"] == before["totals"] and after["days"] == before["days"]
         assert after["openLineReviews"] == 1
         assert after["deletedPending"] == 3 and after["openDeletedReviews"] == 4
+        assert after["deletedPhotos"] == 4  # of the seven; not the trial photo, nor the one before these dates
         assert after["hold"]["open"] == 3 and after["hold"]["deletedOpen"] == 1
         assert after["hold"]["confirmedFail"] == 2
         misses = {miss["decisionId"]: miss for miss in after["hold"]["misses"]}

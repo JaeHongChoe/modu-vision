@@ -6,6 +6,7 @@ import type { useOverviewTrends } from '../../api/trendsHooks';
 import { Card } from '../../components/Card';
 import { ReadFailure } from '../StorageReadNotice';
 import { countText, holdState, pendingShare, rateText } from '../../domain/trends';
+import { deletedInspection } from '../../messages.deleted';
 import { designatedModel } from '../../messages.designated';
 import { trends as T } from '../../messages.trends';
 import { operatePath } from './paths';
@@ -66,6 +67,7 @@ export function TrendsSummary({
             <>
               <p className="small muted">
                 {data.start} ~ {data.end} · {T.zone(data.timeZone)}
+                {!!data.deletedPhotos && ` · ${deletedInspection.included(data.deletedPhotos)}`}
               </p>
               <div className="stat-row op-stats op-trend-stats">
                 <div>
