@@ -622,13 +622,14 @@ def test_an_interrupted_delete_is_undone_when_the_period_no_longer_covers_the_co
     assert report.left == {"not_expired" if then != "a new period" else "before_period": 2} and not report.removedTotal
 
 
-def test_a_period_changed_during_a_check_ends_that_check(live, monkeypatch):
+@pytest.mark.parametrize("batch", [1, 200])
+def test_a_period_changed_during_a_check_ends_that_check(live, monkeypatch, batch):
     """The rest of a long clean-up does not go on under the period that was taken back."""
     installation, output, _ = live
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
     installation.in_force()
     monkeypatch.setattr(inspection_retention.time, "time", lambda: 2**33)
-    monkeypatch.setattr(inspection_retention, "BATCH", 1)
+    monkeypatch.setattr(inspection_retention, "BATCH", batch)
     remove = inspection_retention._remove
 
     def then_switched_off(*args):
@@ -638,6 +639,8 @@ def test_a_period_changed_during_a_check_ends_that_check(live, monkeypatch):
     monkeypatch.setattr(inspection_retention, "_remove", then_switched_off)
     run_loop(installation, monkeypatch)
     assert len(files(output)) == 1
+    with copy_records.connection(installation.data) as db:
+        assert [row["aside"] for row in db.execute("select aside from copies")] == [None]
 
 
 def test_a_copy_in_the_making_when_the_period_is_set_is_not_covered(live, tmp_path):

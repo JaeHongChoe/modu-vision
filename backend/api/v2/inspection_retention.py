@@ -295,7 +295,10 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
             db.executemany("update copies set aside=? where registration=? and path=?",
                            ((names[row["path"]], registration, row["path"]) for row in todo))
         settled, kept = [], []
-        for row in todo:
+        for n, row in enumerate(todo):
+            if stop():  # the period may have been changed after the last copy
+                kept.extend(rest["path"] for rest in todo[n:] if not _still_aside(fd, names[rest["path"]]))
+                break
             try:
                 aside = row["aside"] is not None and _still_aside(fd, row["aside"])
                 if not row["written_at"] > since:
