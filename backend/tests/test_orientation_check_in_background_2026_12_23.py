@@ -114,9 +114,13 @@ def test_a_start_and_an_opening_answer_while_the_photos_are_still_read(tmp_path,
         assert orientation.idle(60)
         assert rule(project) == "stored_evaluation"
         assert "evaluationOrientation" not in fetch(api, url + "/results")
-        run = upload(api, base, ["part.png", "another.png"], model=MODEL)   # the first is the picture of before
+        # Another part: one that was held once is confirmed by a person whenever it comes again.
+        sent = api.post(f"{url}/inspections/upload", files=[
+            ("files", ("7731.png", earlier.photo_bytes(200, None, "PNG"), "image/png"))])
+        sent.raise_for_status()
+        run = f"{base}/inspections/{sent.json()['id']}"
         terminal(api, run)
-        assert rows(api, run)["another.png"][0] == "OK", rows(api, run)
+        assert rows(api, run)["7731.png"][0] == "OK", rows(api, run)
 
 
 def test_a_missing_photo_costs_one_look_and_not_a_second_reading(prepared, reads):  # noqa: F811
