@@ -66,3 +66,64 @@ Head of the product code: `3fcfa6a17`. `225d06599` only formats one browser test
 
 **Not run after the merge.** The other single-user browser tests (`web/e2e-http`), the browser tests with fake data (`web/e2e`), and the lane for tests that train with the CPU engine (`mvg engine`). Before the merge the chosen files of these lanes passed on this branch (section 7 of the design note).
 
+
+# Second merge: the joined branch at `3b8020416`
+
+Merge commit `b71a6aa4c` joins `dccec56d2` (this branch) with `3b8020416`. It holds only the merge. This branch's own changes follow in separate commits, so that the difference can be read apart. The joined branch is still being repaired after `3b8020416`; that difference is not part of this report.
+
+## 6. Conflicts
+
+| File | Hunks | This branch | The joined branch | Kept | Rule |
+| --- | --- | --- | --- | --- | --- |
+| `backend/api/v2/review_queue.py` | 1, the import lines | `label_requests` in the long import | `live_copies` beside `second_check_raise` | both names | both are used; no behaviour is decided here |
+| `docs/rebuild/api-v2.md` | 1 | the bullets of the label requests, after the old text of `PUT /review/settings` | a longer text of `PUT /review/settings` | the joined text, then this branch's bullets | the joined text describes the present setting |
+| `web/src/api/generated.ts` | generated | - | - | the joined side, then made again from the merged code | generated files are never merged by hand |
+
+The rest of `review_queue.py` merged without a conflict and was read against the joined side: the kind `correction`, its model, the call in `entries.pending`, the branch in `_act`, and `review_claims.may_confirm` in `entries.second` are the only differences. They stand inside the joined blocks, which are unchanged.
+
+## 7. What changed after the merge
+
+**One record that cannot be interpreted is held and named (`735d52c30`).** Before, one odd row stopped more than itself. The missed-defect record is read inside every commit that writes a job, at the start, and by evaluations, training, exports and label saves; label requests are read by every commit and by the review queue.
+
+| What cannot be read | What happens to it | What goes on |
+| --- | --- | --- |
+| a row, or a whole part, of a stored result | the model is named in the log and counted in `recordedMisses.unreadModels`; the result page says that more misses may exist | every other row counts; the commit is stored |
+| the marks of a recorded miss | the miss stays. If the photo's own label no longer shows a defect, it counts as a miss without being scored, and no training learns from it | the other records |
+| the facts beside a recorded miss (which class was good) | only the recorded class itself still counts as the defect | the other records |
+| the agreement of two people | it ends nothing: the miss stays open | the other records |
+| an open label request | listed under `unreadable`, nobody can confirm it, it changes no label. If it may have been a correction of marks, the photo counts as not labelled yet, unless the copy made with the request says what the marks were | every other request and photo. A new request on the same photo, confirmed by a second person, ends the hold |
+| a finished label request | listed under `unreadable` in its place. `total` counts it, so no page is cut short | the rest of the page |
+| the previous evaluation of a model | the new one says `labelChanges: null` (shown as not recorded) | the new evaluation |
+
+**The step at a start.** `designation.migrate_all` runs one step of this branch for every project (`missed_evidence.refresh_at_start`). It now stands after the pass policy steps and has its own guard. If it raises, the log names the project folder, the pass policy of that project and every other project are handled as ever, and the next reading of the record reads the results. A test starts the application for real with two projects and lets the step raise in one of them.
+
+**The result of a model that only sorted (`51e8af135`).** The result page of a model trained without a good class answered 500 once a good label was chosen, if the model had wrong photos. The fault was in this branch before both merges (`mistake_kinds` got the project settings without the class names). The single-user browser test `journey.spec.ts`, which had no run after the first merge, found it. It is corrected, with a backend test that fails without the correction.
+
+**In `review_queue.py`** the open requests are now read once for all photos (`label_requests.by_photo`) instead of once for every photo. The answer is the same.
+
+**A request that stays stuck.** If the original label of an open correction of marks is unreadable, that one request can be neither withdrawn, kept nor confirmed (409 `label_request_damaged`), and its photo counts as not labelled. It needs the backup. This was so before; new is that nothing else stops.
+
+## 8. Lines addressed to this branch, and the rules for every branch
+
+| Line or rule | State |
+| --- | --- |
+| 46: the revision in `label-confirmation.spec.ts`, `labelRenames` | done in the first round (section 3) |
+| 310: the shared helper `save_good_label` | left for the merge turn: it arrives with ds-simple-1 |
+| 311: the anomaly engine fixture in two test files | left for the merge turn: the author of ds-simple-1 applies it |
+| 312, 339, 810, 814, 840, 843, 947, 1026, 1057 | information; nothing to do here |
+| 816: `web/e2e` label-confirmation and review-steady, `web/e2e-http` journey and result-correction, the hosted engine lane | done (section 10) |
+| 854: `missed_evidence.scan` inside the creation transaction; 1027: `_start_training` with fx-evalsplit-1 | the builder's |
+| each step at a start is guarded for each project and names it | done (section 7) |
+| one record that raises is held and named | done (section 7) |
+| a page never drops an entry after it was cut | followed: unreadable requests are placed before the cut and count in `total` |
+| a test of a decision sends what the screen sends | not applicable: no test file of this branch sends `override` |
+| keys of `evidence.details` | not applicable: this branch reads no stored evidence of an inspected photo |
+| a reader that shows a photo's verdict asks `pass_stops` | not applicable: this branch shows labels, never the verdict of an inspected photo |
+| 다시 평가 as a remedy after an upgrade | no text of this branch advises it. The sentences that name it: in `labelling-guide.md`, "이때 모델 기록에 장수가 나오므로 `현재 이름표로 다시 평가`나 모델 비교로 함께 채점하십시오" and "확정한 뒤 `현재 이름표로 다시 평가`를 누르면 새 결과가 `다시 평가한 기록`에 추가됩니다"; on the model record, "모델 비교와 다시 평가에는 불량으로 들어갑니다". All three speak of labels, not of stored figures after an upgrade |
+
+## 9. Tests
+
+- **Expectation changed:** one. `LabelRequest.test.tsx` expects `원본이나 기록을 읽을 수 없어 놓친 불량으로 계산` instead of `원본이 없어 놓친 불량으로 계산`, because the count now also holds photos whose recorded marks cannot be read.
+- **Test data completed, assertions unchanged:** the stand-in answers in `LabelRequest.test.tsx` and `crosscheckLabelAsk.test.tsx` send the new list `unreadable`.
+- **Strict marks:** the test files of this branch have none, so none was removed, relabelled or left.
+- **New:** in `test_missed_evidence.py`, unreadable result rows, marks, facts and agreements, the start with two projects, and the result of a model that only sorted; in `test_label_requests.py`, unreadable open and finished requests, corrections of marks, and an unreadable previous evaluation; two cases in `LabelRequest.test.tsx`.
