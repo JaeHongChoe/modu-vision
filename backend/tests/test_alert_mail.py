@@ -47,6 +47,62 @@ def directory_of(project):
     return store.v2_dir(project)
 
 
+def test_frozen_watch_records_a_skip_per_duplicate_and_alerts_once_per_streak(project, relay, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from backend.api.v2 import inspection, watch
+    from backend.tests.test_api_v2 import png
+
+    _, api, pid, data = project
+    base = f"/api/v2/projects/{pid}"
+    api.put(base + "/alert-mail", json={"recipients": [address("quality")]}).raise_for_status()
+    directory = directory_of(data)
+    root, folder = tmp_path / "receipt", tmp_path / "frames"
+    root.mkdir()
+    folder.mkdir()
+    spec = dict(projectId=pid, modelId="model", folder="입력", watch=dict(publication="settled"))
+    options = dict(watch.Watch(folder="입력").model_dump(), quietSeconds=0)
+    start = datetime.now(timezone.utc) - timedelta(minutes=1)
+    # Reopen each time as on restart. Neither replaying the directory nor the fourth identical
+    # frame may repeat the third-frame alert. A different intervening frame resets the streak.
+    for i, shade in enumerate((10, 10, 10, 10, 60, 10, 10, 10)):
+        (folder / f"arrived-{i}.png").write_bytes(png(shade))
+        with inspection.connection(root) as db:
+            if not i:
+                watch.initialize(db)
+                db.execute("create table photos(id integer primary key,name text,result text)")
+            decision_records.attach(db, directory)
+            for _ in range(3):
+                watch.scan(root, db, folder, options, {".png"}, 65536,
+                           record_skip=lambda *args: decision_records.skipped_frame(db, root, spec, *args))
+            duplicates = watch.duplicate_frames(db)
+            assert duplicates["skipped"] == i - int(i >= 4)
+            assert duplicates["consecutive"] == [1, 2, 3, 4, 1, 1, 2, 3][i]
+            assert db.execute("select count(*) from photos").fetchone()[0] == 1 + int(i >= 4)
+        alert_mail.deliver(directory)
+        assert len(relay.messages) == int(i >= 2) + int(i >= 7)
+    assert duplicates["recentNames"] == [f"arrived-{i}.png" for i in (7, 6, 5, 3, 2)]
+    message = message_from_bytes(relay.messages[0]["data"], policy=email_policy.default)
+    assert "카메라 멈춤 의심" in message["Subject"]
+    assert "3장 연속" in message.get_content() and "다시 촬영" in message.get_content()
+    rows = api.get(base + "/decisions").json()["items"]
+    assert len(rows) == 6 and len({row["decisionId"] for row in rows}) == 6
+    for row in rows:
+        assert row["source"] == "watch" and row["verdict"] == "건너뜀"
+        assert row["reasons"] == ["duplicate_content"] and "판정하지 않았습니다" in row["reasonDetails"][0]["message"]
+        assert not row.get("fieldAssignment") and not row["overrideHistory"]
+    assert api.get(base + "/decisions?reviewedOnly=true").json()["items"] == []
+    assert api.get(base + "/decision-search", params={"verdict": "합격"}).json()["items"] == []
+    assert len(api.get(base + "/decision-search", params={"verdict": "건너뜀"}).json()["items"]) == 6
+    match, = api.get(base + "/decision-search", params={"q": "arrived-3"}).json()["items"]
+    assert match["verdict"] == "건너뜀"
+    summary = api.get(base + "/decision-summary", params=dict(
+        start=start.isoformat(), end=(start + timedelta(hours=1)).isoformat())).json()
+    assert summary["inspected"] == summary["passed"] == summary["waiting"] == 0
+    with decision_records.connection(directory) as db:
+        assert db.execute("select count(*) from mes.trend_totals").fetchone() == (0,)
+        assert db.execute("select count(*) from mes.trend_run_reviews").fetchone() == (0,)
+
+
 @pytest.mark.parametrize("value, expected", [
     ("Quality.Team+line1(at)Plant.Test", "Quality.Team+line1(at)plant.test"),
     ("a(at)b.c", "a(at)b.c"),
@@ -203,14 +259,14 @@ def test_partly_refused_recipients_are_reported(project, relay):
     assert api.get(base).json()["pendingCount"] == 0
 
 
-def _alert_delivery(project, names):
+def _alert_delivery(project, names, kind="reject_suspended"):
     _, api, pid, data = project
     base = f"/api/v2/projects/{pid}/alert-mail"
     recipients = [address(name) for name in names]
     api.put(base, json={"recipients": recipients}).raise_for_status()
     directory = directory_of(data)
     with decision_records.connection(directory) as db:
-        alert_mail.enqueue(db, dict(type="reject_suspended", project=pid))
+        alert_mail.enqueue(db, dict(type=kind, project=pid))
     return api, base, directory, recipients
 
 
@@ -218,6 +274,42 @@ def _deliver_due(directory):
     with decision_records.connection(directory) as db:
         db.execute("update mes.mail_outbox set due=0")
     alert_mail.deliver(directory)
+
+
+@pytest.mark.parametrize(("kind", "title"), [
+    ("frozen_camera", "카메라 멈춤 의심"),
+    ("pass_copy_missing", "거둔 합격의 사본 없음"),
+    ("line_pass_withdrawn", "라인 합격의 근거 판정 변경"),
+    ("passes_changed", "여러 기록의 합격 변경"),
+])
+def test_camera_and_withdrawal_mail_stays_listed_until_redelivery(project, relay, monkeypatch, kind, title):
+    api, base, directory, recipients = _alert_delivery(project, ["quality"], kind)
+
+    def offline(recipients, message):
+        raise mail_transport.MailError("connect_failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mail_transport, "send", offline)
+        alert_mail.deliver(directory)
+        waiting, = api.get(base + "/failures").json()["retrying"]
+        oid = waiting["deliveryId"]
+        assert waiting == dict(deliveryId=oid, type=kind, attempts=1, partial=False)
+        with decision_records.connection(directory) as db:
+            db.execute("update mes.mail_outbox set attempts=? where id=?", (decision_records.ALERT_ATTEMPT_LIMIT - 1, oid))
+        _deliver_due(directory)
+    status = api.get(base + "/failures").json()
+    assert status["retrying"] == []
+    failure, = status["failed"]
+    assert (failure["type"], failure["deliveryId"], failure["attempts"]) == (kind, oid, decision_records.ALERT_ATTEMPT_LIMIT)
+    assert api.post(f"{base}/failures/{oid}/retry").json() == {"deliveryId": oid}
+    alert_mail.deliver(directory)
+    delivered, = relay.messages
+    assert delivered["recipients"] == recipients
+    message = message_from_bytes(delivered["data"], policy=email_policy.default)
+    assert title in str(message["Subject"])
+    assert message["X-Modu-Delivery-Id"] == str(oid)
+    status = api.get(base + "/failures").json()
+    assert status["retrying"] == status["failed"] == []
 
 
 def test_partial_stop_notice_retries_only_outstanding_addresses(project, relay):
