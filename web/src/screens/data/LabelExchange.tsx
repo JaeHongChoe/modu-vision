@@ -29,6 +29,7 @@ import {
   mappingOf,
   mergedGroups,
   rowsFromPreview,
+  visibleSpelling,
   sameOptions,
   reservedMaskName,
   type MappingRow,
@@ -40,8 +41,18 @@ import { formatBytes } from '../../domain/format';
 import { exchange as M } from '../../messages.site';
 import { photoWork } from '../../messages.photowork';
 import { matchLevel } from '../../domain/labelMatch';
+import { labelIo as O } from '../../messages.labelio';
+import { folderOptions } from '../../domain/exchange';
+import { useLabelFolders } from '../../api/siteHooks';
 
 import { FileRows } from './FileRows';
+import {
+  ExistingPhotos,
+  FaultyLines,
+  KindChoice,
+  PairingNote,
+  PhotosWithoutMarks,
+} from './LabelImportReport';
 
 const L = photoWork.labelMatch;
 
@@ -80,7 +91,10 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   const [reviewed, setReviewed] = useState(false);
   const [reviewEmpty, setReviewEmpty] = useState(false);
   const [duplicatePolicy, setDuplicatePolicy] =
-    useState<NonNullable<LabelImportOptions['duplicatePolicy']>>('skip');
+    useState<NonNullable<LabelImportOptions['duplicatePolicy']>>('attach');
+  const [replace, setReplace] = useState(false);
+  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
+  const [leaveOutFaulty, setLeaveOutFaulty] = useState(false);
   const [sourceChanged, setSourceChanged] = useState(false);
   const [headCorner, setHeadCorner] = useState(false);
   const project = useProject(projectId).data;
@@ -121,6 +135,11 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
     reviewed,
     duplicatePolicy,
     ...(reviewed && reviewEmpty ? { reviewEmpty: true } : {}),
+    ...(duplicatePolicy === 'attach' && replace ? { replaceExisting: true } : {}),
+    ...(duplicatePolicy === 'attach' && replace && replaceConfirmed
+      ? { replaceConfirmed: true }
+      : {}),
+    ...(leaveOutFaulty ? { leaveOutFaulty: true } : {}),
     mapping: mappingOf(rows),
     ...(headOption ? { firstCornerAtHead: true } : {}),
   };
@@ -137,6 +156,18 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
     sameOptions(report.options, options);
   const busy = preview.isPending || importer.isPending;
   const inputFolders = folders.data?.input ?? [];
+  // 분류는 하위 폴더의 이름이 종류다: 고르기 전에 하위 폴더가 있는지 알린다.
+  const byFolder = task === 'goodbad' || task === 'kinds';
+  const folderInfo = useLabelFolders(
+    projectId,
+    mode === 'import' && byFolder && inputFolders.length > 0,
+  ).data;
+  const resetExisting = () => {
+    setDuplicatePolicy('attach');
+    setReplace(false);
+    setReplaceConfirmed(false);
+    setLeaveOutFaulty(false);
+  };
 
   // 새 출처에 이전 자료의 확인·방향·중복 처리나 미리보기 결과가 남지 않도록 함께 지운다.
   const clearPreview = () => {
@@ -144,7 +175,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
     setRows({});
     baseline.current = null;
     setReviewEmpty(false);
-    setDuplicatePolicy('skip');
+    resetExisting();
     setSourceChanged(false);
     setResult(null);
     setCancelRequested(false);
@@ -165,24 +196,25 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
     setEmptyFolder(empty);
   };
 
-  const runPreview = () => {
+  const runPreview = (change: Partial<LabelImportOptions> = {}) => {
     if (!source || invalid || limits.blocked) return;
+    const asked = { ...options, ...change };
     importer.reset();
     setResult(null);
     setCancelRequested(false);
     cancel.reset();
     preview.mutate(
-      { source, options },
+      { source, options: asked },
       {
         onSuccess: (p) => {
-          setReport({ preview: p, options });
+          setReport({ preview: p, options: asked });
           const different = Boolean(
             report && report.preview.sourceFingerprint !== p.sourceFingerprint,
           );
           setSourceChanged(different);
           if (different) {
             setReviewed(false);
-            setDuplicatePolicy('skip');
+            resetExisting();
             setHeadCorner(false);
           }
           if (
@@ -243,6 +275,12 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   }, [clippedApplied]);
   // 적용한 뒤에는 미리보기를 닫는다 (같은 자료를 두 번 가져오는 단추가 남지 않게).
   const p = applied ? undefined : report?.preview;
+  // 같게 보이는 철자 중 미리보기 때 매핑하지 않은 것. 사람이 정하기 전에는 가져오지 않는다 (서버도 거절한다).
+  const lookalikes = Object.entries(p?.classCollisions ?? {}).filter(
+    ([s, e]) => s !== e && !(s in (report?.options.mapping ?? {})),
+  );
+  const unknownNames = p?.newLabels ?? [];
+  const faulty = (p?.faultyTotal ?? 0) > 0 && !report?.options.leaveOutFaulty;
   const match = p ? matchLevel(p) : 'ok';
   const changed = report !== null && !fresh;
   const mappingChanged =
@@ -252,7 +290,9 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   const explained = new Set([...emptyRecords, ...omitted, ...(p?.boxesOutsideImage ?? [])]);
   const missing = (p?.emptyLabels ?? []).filter((name) => !explained.has(name));
   const eligible = p?.eligiblePhotos ?? p?.photos ?? 0;
-  const attached = report?.options.duplicatePolicy === 'attach';
+  const attachedCount =
+    report?.options.duplicatePolicy === 'attach' ? (report.preview.attachedPhotos ?? 0) : 0;
+  const attached = attachedCount > 0;
   const appliedCount = attached
     ? (report?.preview.eligiblePhotos ?? 0)
     : (applied?.value.added ?? 0);
@@ -352,15 +392,18 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                       onChange={(e) => chooseSource([], e.target.value)}
                     >
                       <option value="">{M.chooseServerFolder}</option>
-                      {inputFolders.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
+                      {folderOptions(inputFolders, folderInfo).map((f) => (
+                        <option key={f.name} value={f.name}>
+                          {f.text}
                         </option>
                       ))}
                     </FolderSelect>
                   </label>
                 )}
               </div>
+              {byFolder && format === 'folders' && inputFolders.length > 0 && (
+                <p className="small muted">{O.folderHint}</p>
+              )}
               {emptyFolder && <p role="alert">{upload.emptyFolder}</p>}
               {files.length > 0 && (
                 <div className="small row">
@@ -433,7 +476,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   <Button
                     variant="primary"
                     disabled={!source || busy || limits.blocked}
-                    onClick={runPreview}
+                    onClick={() => runPreview()}
                   >
                     {M.preview}
                   </Button>
@@ -451,7 +494,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
             </>
           )}
           {preview.isPending && (
-            <p role="status" className="muted">
+            <p role="status" className="muted exchange-progress">
               {M.previewing}
             </p>
           )}
@@ -470,56 +513,34 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 )}
               </p>
               {sourceChanged && <p role="alert">{M.sourceChanged}</p>}
-              {p.duplicatePhotos.length > 0 && (
-                <fieldset className="exchange-empty">
-                  <legend className="flabel">{M.duplicateTitle}</legend>
-                  <FileWarning
-                    text={M.duplicates(p.duplicatePhotos.length)}
-                    files={p.duplicatePhotos}
-                  />
-                  {(['skip', 'attach', 'add'] as const).map((choice) =>
-                    choice === 'attach' && !p.canAttach ? null : (
-                      <label className="radio-line" key={choice}>
-                        <input
-                          type="radio"
-                          name="label-duplicates"
-                          checked={duplicatePolicy === choice}
-                          disabled={busy}
-                          onChange={() => {
-                            setDuplicatePolicy(choice);
-                            setReviewEmpty(false);
-                          }}
-                        />{' '}
-                        {choice === 'skip'
-                          ? M.duplicateSkip
-                          : choice === 'attach'
-                            ? M.duplicateAttach
-                            : M.duplicateCopy}
-                      </label>
-                    ),
-                  )}
-                  <p className="small">
-                    {duplicatePolicy === 'add'
-                      ? M.duplicateRisk
-                      : duplicatePolicy === 'attach'
-                        ? M.duplicateMatch
-                        : M.duplicateHelp}
-                  </p>
-                  {duplicatePolicy === 'skip' &&
-                    !p.canAttach &&
-                    !eligible &&
-                    (task === 'location' || task === 'segmentation') && (
-                      <p className="small muted">{M.duplicateUnavailable}</p>
-                    )}
-                  {!changed && duplicatePolicy === 'skip' && (
-                    <p>
-                      <strong>
-                        {eligible ? M.duplicatePlan(eligible, skippedDuplicates) : M.duplicateNone}
-                      </strong>
-                    </p>
-                  )}
-                </fieldset>
-              )}
+              <FaultyLines
+                preview={p}
+                leftOut={!faulty}
+                busy={busy}
+                onLeaveOut={() => {
+                  setLeaveOutFaulty(true);
+                  runPreview({ leaveOutFaulty: true });
+                }}
+                onStop={startOver}
+              />
+              <PairingNote preview={p} />
+              <ExistingPhotos
+                preview={p}
+                policy={duplicatePolicy}
+                replace={replace}
+                replaceConfirmed={replaceConfirmed}
+                changed={changed}
+                busy={busy}
+                onPolicy={(choice) => {
+                  setDuplicatePolicy(choice);
+                  setReviewEmpty(false);
+                }}
+                onReplace={(on) => {
+                  setReplace(on);
+                  if (!on) setReplaceConfirmed(false);
+                }}
+                onReplaceConfirmed={setReplaceConfirmed}
+              />
               {match === 'none' && (
                 <div role="alert" className="exchange-nomatch">
                   <p>
@@ -539,6 +560,12 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   {M.mapReserved}
                 </p>
               )}
+              {unknownNames.length > 0 && (
+                <div role="alert" className="exchange-fewmatch">
+                  <p>{O.unknownNames(unknownNames.length)}</p>
+                  <p className="small">{O.projectKinds(p.projectLabels ?? [])}</p>
+                </div>
+              )}
               {eligible > 0 && baseline.current && Object.keys(rows).length > 0 && (
                 <table className="exchange-map">
                   <caption className="flabel">{skippedDuplicates ? M.mapAll : M.mapTitle}</caption>
@@ -553,7 +580,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   <tbody>
                     {Object.entries(rows).map(([name, row]) => (
                       <tr key={name}>
-                        <th scope="row">{name}</th>
+                        <th scope="row">{visibleSpelling(name)}</th>
                         <td>
                           {M.mapCount(
                             baseline.current?.sourceLabelsPerClass?.[name] ??
@@ -562,8 +589,18 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                           )}
                         </td>
                         <td>
+                          {row.unknown && (
+                            <KindChoice
+                              name={visibleSpelling(name)}
+                              row={row}
+                              kinds={baseline.current?.projectLabels ?? []}
+                              busy={busy}
+                              onChange={(next) => setRows({ ...rows, [name]: next })}
+                            />
+                          )}
                           <input
                             type="text"
+                            hidden={row.unknown && !row.fresh}
                             className="input"
                             value={row.target}
                             disabled={row.skip || busy}
@@ -575,7 +612,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                                   ? 'exchange-name-error'
                                   : undefined
                             }
-                            aria-label={M.mapTarget(name)}
+                            aria-label={M.mapTarget(visibleSpelling(name))}
                             onChange={(e) =>
                               setRows({ ...rows, [name]: { ...row, target: e.target.value } })
                             }
@@ -586,7 +623,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                             type="checkbox"
                             checked={row.skip}
                             disabled={busy}
-                            aria-label={M.mapSkipAria(name)}
+                            aria-label={M.mapSkipAria(visibleSpelling(name))}
                             onChange={(e) =>
                               setRows({ ...rows, [name]: { ...row, skip: e.target.checked } })
                             }
@@ -598,12 +635,12 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </table>
               )}
               {eligible > 0 && Object.keys(rows).length > 0 && !invalid && (
-                <p className="small muted">{M.mapHelp}</p>
+                <p className="small muted">{unknownNames.length ? O.mapHelp : M.mapHelp}</p>
               )}
               {eligible > 0 && !invalid && Object.keys(mergedNote).length > 0 && (
                 <p className="small">
                   {Object.entries(mergedNote)
-                    .map(([target, from]) => `${from.join(', ')} → ${target}`)
+                    .map(([target, from]) => `${from.map(visibleSpelling).join(', ')} → ${target}`)
                     .join(' · ')}
                 </p>
               )}
@@ -621,12 +658,30 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </div>
               )}
 
-              {!mappingChanged &&
-                Object.entries(p.classCollisions).map(([s, e]) => (
-                  <p key={s} className="small">
-                    {M.collision(s, e)}
+              {lookalikes.length > 0 && (
+                <div role="alert">
+                  <p className="small">
+                    <b>{M.spellingBlocked}</b>
                   </p>
-                ))}
+                  {lookalikes.map(([s, e]) => (
+                    <p key={s} className="small">
+                      {M.spelling(
+                        visibleSpelling(s),
+                        p.sourceLabelsPerClass?.[s] ?? 0,
+                        visibleSpelling(e),
+                      )}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {!mappingChanged &&
+                Object.entries(p.classCollisions)
+                  .filter(([s, e]) => s === e || s in (report?.options.mapping ?? {}))
+                  .map(([s, e]) => (
+                    <p key={s} className="small">
+                      {M.collision(visibleSpelling(s), e)}
+                    </p>
+                  ))}
               <FileWarning text={M.unmatched(p.unmatchedFiles.length)} files={p.unmatchedFiles} />
               {(p.boxesClipped > 0 || p.boxesDropped > 0) && (
                 <div className="exchange-geometry" role="note">
@@ -647,6 +702,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               )}
               <FileWarning text={M.empty(missing.length)} files={missing} />
               <FileWarning text={M.omitted(omitted.length)} files={omitted} />
+              <PhotosWithoutMarks preview={p} reviewed={Boolean(report?.options.reviewed)} />
               {emptyRecords.length > 0 && (
                 <div className="exchange-empty">
                   <FileWarning text={M.emptyRecord(emptyRecords.length)} files={emptyRecords} />
@@ -687,12 +743,18 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   </p>
                 )
               )}
+              {eligible > 0 && match !== 'none' && (
+                <p className="small muted">
+                  {O.origin}
+                  {(p.authorsKept ?? 0) > 0 && ` ${O.authorsKept(p.authorsKept ?? 0)}`}
+                </p>
+              )}
               {!canCancel && eligible > 0 && <p className="small muted">{M.cannotCancel}</p>}
               <div className="row">
                 <Button
                   variant={changed ? 'primary' : 'default'}
                   disabled={!source || busy || invalid}
-                  onClick={runPreview}
+                  onClick={() => runPreview()}
                 >
                   {rejected
                     ? M.previewRefresh
@@ -704,10 +766,16 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </Button>
                 <Button
                   variant={match === 'none' || changed || !eligible ? 'default' : 'primary'}
-                  disabled={!fresh || busy || !eligible}
+                  disabled={
+                    !fresh ||
+                    busy ||
+                    !eligible ||
+                    faulty ||
+                    lookalikes.length + unknownNames.length > 0
+                  }
                   onClick={runImport}
                 >
-                  {duplicatePolicy === 'attach'
+                  {attached && !p.newPhotos
                     ? M.attachButton
                     : match === 'none'
                       ? L.importWithout
@@ -718,7 +786,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
           )}
 
           {importer.isPending && (
-            <div role="status" className="stack">
+            <div role="status" className="exchange-progress">
               <p>{cancelRequested ? M.cancelling : M.importing}</p>
               {canCancel && (
                 <div className="row">
@@ -746,7 +814,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               <p>
                 <b>
                   {attached
-                    ? M.attached(appliedCount)
+                    ? O.applied(attachedCount, appliedCount - attachedCount)
                     : appliedMatched === undefined
                       ? M.imported(appliedCount, options.reviewed)
                       : report?.options.reviewed &&
@@ -796,7 +864,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   />
                 </details>
               )}
-              <p className="small muted">{M.appliedAgain}</p>
+              <p className="small muted">{O.appliedAgain}</p>
               <div className="row">
                 <Button onClick={startOver}>{M.another}</Button>
               </div>
@@ -822,6 +890,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
             }
           </p>
           {task === 'location' && <p className="small muted">{M.rotatedExportNote}</p>}
+          <p className="small muted">{O.exportPeople}</p>
           <div className="row">
             {exportFormatsFor(task).map((f) => (
               <Button

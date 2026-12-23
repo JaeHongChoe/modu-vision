@@ -28,6 +28,19 @@ export interface LabelImportOptions {
    * 점 순서만으로 머리를 정하지 않는다. 없으면 방향을 모름으로 가져온다.
    */
   firstCornerAtHead?: boolean;
+  /** 기존 사진에 이미 있는 이름표를 파일의 것으로 바꾼다. 사람이 확인한 이름표는 replaceConfirmed까지 있어야 바꾼다. */
+  replaceExisting?: boolean;
+  replaceConfirmed?: boolean;
+  /** 읽을 수 없는 줄이 있는 이름표 파일과 그 사진을 뺀다. */
+  leaveOutFaulty?: boolean;
+}
+
+/** 등록 폴더 한 곳의 바로 아래: 종류로 쓸 하위 폴더가 몇 개인지. null이면 지금 읽을 수 없다. */
+export interface LabelFolderInfo {
+  name: string;
+  subfolders: number | null;
+  photos?: boolean;
+  more?: boolean;
 }
 
 export type LabelSource =
@@ -56,6 +69,8 @@ export interface ExchangeApi {
     options: LabelImportOptions,
     signal?: AbortSignal,
   ): Promise<LabelPreview>;
+  /** 분류에서 등록 폴더를 고르기 전에 하위 폴더가 있는지 알린다. */
+  labelFolders(projectId: string): Promise<LabelFolderInfo[]>;
   /** 미리보기와 같은 자료·옵션으로 저장한다. onJob으로 받은 번호로 cancelLabelImport를 부를 수 있다. */
   importLabels(
     projectId: string,

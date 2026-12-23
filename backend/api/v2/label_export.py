@@ -14,7 +14,7 @@ from PIL import Image
 import yaml
 
 from backend.assistant.catalogue import policy
-from . import routes, store
+from . import label_pairing, routes, store
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -26,6 +26,16 @@ def encode_rle(mask):
     if pixels[0]:
         counts.insert(0, 0)
     return {"counts": counts, "size": list(mask.shape)}
+
+
+def image_label(photo):
+    """The class of a photo that an export states. A field candidate proposes what the inspection decided (it
+    can be one person's pass that still waits for a second person): until a person approves it, the photo is
+    listed as unreviewed and has no class. An imported label a person has not reviewed yet is the label of
+    the files it came from, and leaves again marked as unreviewed."""
+    if photo.get("label"):
+        return photo["label"]
+    return None if photo.get("labelSource") == "field" else photo.get("pendingLabel")
 
 
 def shapes(photo, task):
@@ -41,7 +51,7 @@ def shapes(photo, task):
     elif task == "detection":
         for box in photo.get("boxes", []):
             yield box["cls"], [box[k] for k in ("x","y","w","h")], None
-    elif tag := photo.get("label") or photo.get("pendingLabel"):
+    elif tag := image_label(photo):
         yield tag, None, None
 
 
@@ -69,7 +79,7 @@ def archive(state, task, format):
     labels = store.all_labels(state)
     files = []
     for pid, photo in state["photos"].items():
-        labels.extend(c for c in (photo.get("pendingLabel"),) if c and c not in labels)
+        labels.extend(c for c in (image_label(photo),) if c and c not in labels)
         if photo.get("width") and photo.get("height"):
             files.append((pid, photo))
     ids = {cls: i for i,cls in enumerate(labels)}
@@ -77,13 +87,14 @@ def archive(state, task, format):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for i,(pid,photo) in enumerate(files,1):
-            tag = (photo.get("label") or photo.get("pendingLabel")) if task == "classification" else None
+            tag = image_label(photo) if task == "classification" else None
             stem = f"{pid}-{PurePosixPath(photo['file']).stem}"
             name = stem + PurePosixPath(photo["file"]).suffix
             path = f"images/{name}"
             record = dict(id=i, photoId=pid, file_name=path, originalName=photo["file"],
                           width=photo["width"], height=photo["height"], reviewed=photo.get("reviewed"),
-                          source=photo.get("labelSource"), split=photo.get("split"))
+                          source=photo.get("labelSource"), split=photo.get("split"),
+                          **label_pairing.exported(photo, task))
             if task == "detection" and any(b.get("rotated") for b in photo.get("boxes", [])):
                 record["boxDirections"] = [b.get("rotated",{}).get("direction") if b.get("rotated") else None
                                            for b in photo["boxes"]]
