@@ -95,7 +95,7 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
 test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉은 표시로 있다', async ({ page }) => {
   test.setTimeout(1_500_000);
   const id = await project('비교할 두 모델', false);
-  const learned = { batchSize: 4, learningRate: 0.01, epochs: 20 };
+  const learned = { batchSize: 4, learningRate: 0.01, epochs: 30, patience: 30 };
   const first = await train(id, learned);
   const second = await train(id, { ...learned, seed: 8 });
   expect([first.state, second.state]).toEqual(['done', 'done']);

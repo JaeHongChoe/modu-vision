@@ -10,8 +10,9 @@ from PIL import Image
 from backend.tests.test_api_v2 import wait
 
 COLOURS = {"OK": (110, 130, 60), "NG": (200, 60, 50)}
-# EfficientNet-B0 without a pretrained file needs about a hundred small steps before its answers differ.
-SMALL_RECIPE = dict(model="efficientnet_b0", inputSize=128, batchSize=4, learningRate=.01, epochs=20, patience=20, seed=7)
+# EfficientNet-B0 without a pretrained file needs one to two hundred small steps before its answers differ, depending
+# on the seed and the processor.
+SMALL_RECIPE = dict(model="efficientnet_b0", inputSize=128, batchSize=4, learningRate=.01, epochs=40, patience=40, seed=7)
 
 
 def coloured(label, number):

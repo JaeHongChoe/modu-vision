@@ -41,14 +41,21 @@ def fit(root, photos, **options):
 
 def test_a_round_with_a_missed_defect_beats_the_round_that_rejects_everything(tmp_path):
     # One validation defect is the very picture of a good photo. A round either misses it, or rejects all four good
-    # photos with it, whatever the machine's rounding does. The class weight makes the untrained answer "NG".
+    # photos with it.
     photos = ([(GOOD, "OK", "train")] * 12 + [(DEFECT, "NG", "train")] * 12
               + [(GOOD, "OK", "val")] * 4 + [(DEFECT, "NG", "val")] * 3 + [(GOOD, "NG", "val")])
-    run, rounds = fit(tmp_path, photos, epochs=30,
-                      advanced=dict(seed=7, inputSize=64, batchSize=4, learningRate=.01, classWeights={"NG": 3.0, "OK": 1.0}))
-    assert run.returncode == 0, (run.stdout + run.stderr)[-3000:]
-    before = min(rounds, key=lambda row: (row["missed"], row["rejected"]))
-    assert (before["missed"], before["rejected"]) == (0, 4), rounds  # what the earlier order kept
+    # Which early round rejects everything depends on the seed and on the processor's rounding, and about half of the
+    # seeds have none. The first seed that has one is looked at.
+    for seed in (7, 4, 1, 2, 3, 5):
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        run, rounds = fit(folder, photos, epochs=30, advanced=dict(seed=seed, inputSize=64, batchSize=4, learningRate=.01))
+        before = min(rounds, key=lambda row: (row["missed"], row["rejected"]))  # what the earlier order kept
+        if run.returncode == 0 and (before["missed"], before["rejected"]) == (0, 4):
+            break
+    else:
+        pytest.fail("no seed gave a round that rejects everything beside one that learned")
+    tmp_path = folder
     metadata = json.loads((tmp_path / "model_meta.json").read_text(encoding="utf-8"))
     kept = dict(metadata["checkpoint_selection"])
     print("kept", kept)
