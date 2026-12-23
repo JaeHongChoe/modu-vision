@@ -1146,6 +1146,7 @@ export function DetectionEditor({
                       <Button
                         size="sm"
                         disabled={!loading && Boolean(locked || awaitingProposals)}
+                        aria-disabled={loading || undefined}
                         onClick={confirmBoxes}
                       >
                         {L.confirm} <kbd aria-hidden="true">C</kbd>
@@ -1153,6 +1154,7 @@ export function DetectionEditor({
                     ) : (
                       <Button
                         size="sm"
+                        aria-disabled={loading || undefined}
                         disabled={
                           !loading &&
                           Boolean(

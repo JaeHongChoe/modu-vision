@@ -831,6 +831,7 @@ export function SegmentationEditor({
                       variant="primary"
                       size="sm"
                       disabled={!loading && (editBlocked || !reviewable)}
+                      aria-disabled={loading || undefined}
                       onClick={confirmPhoto}
                     >
                       {L.confirm} <kbd aria-hidden="true">C</kbd>
@@ -845,6 +846,7 @@ export function SegmentationEditor({
                     <Button
                       size="sm"
                       disabled={!loading && (editBlocked || dirty || canvasState.painted)}
+                      aria-disabled={loading || undefined}
                       title={canvasState.painted ? M.noDefect : undefined}
                       onClick={markNoDefect}
                     >

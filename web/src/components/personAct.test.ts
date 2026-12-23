@@ -3,8 +3,8 @@ import { ActTracker, DOUBLE_CLICK_MS } from './personAct';
 import { QUESTION_READ_MS, answers } from './useReducedPhoto';
 
 /** 단추를 한 번 누르고 뗀다. clicks는 브라우저가 세는 이어 누른 횟수 */
-function click(t: ActTracker, at: number, clicks = 1) {
-  t.pointerDown(clicks, at);
+function click(t: ActTracker, at: number, clicks = 1, place?: { x: number; y: number }) {
+  t.pointerDown(clicks, at, place);
   t.up('pointer');
   t.click(clicks, at);
   return t.current;
@@ -39,6 +39,18 @@ describe('사람의 동작 하나', () => {
     const t = new ActTracker();
     const first = click(t, 0);
     expect(click(t, DOUBLE_CLICK_MS - 1)).toBe(first);
+  });
+
+  it('곧바로 눌러도 다른 자리면 다른 동작이다 (작은 사진을 고르고 단추를 누르는 빠른 사람)', () => {
+    const t = new ActTracker();
+    const [strip, button] = [
+      { x: 90, y: 400 },
+      { x: 1200, y: 400 },
+    ];
+    const acts = [strip, button, strip, button].map((p, i) => click(t, i * 200, 1, p));
+    expect(new Set(acts).size).toBe(4);
+    // 손가락이 조금 흔들린 것은 같은 자리다.
+    expect(click(t, 700, 1, { x: 1210, y: 405 })).toBe(acts[3]);
   });
 
   it('클릭과 클릭 사이에 키를 눌렀으면 셋 모두 다른 동작이다', () => {

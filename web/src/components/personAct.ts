@@ -11,6 +11,8 @@ export interface PersonAct {
 
 /** 이 시간 안에 이어서 누른 포인터는 두 번 클릭의 뒷부분으로 본다 (터치와 느린 두 번 클릭 설정까지) */
 export const DOUBLE_CLICK_MS = 500;
+/** 두 번 클릭은 같은 자리를 누른다. 이보다 떨어진 곳은 다른 것을 누른 것이다 (화면 픽셀, 손가락의 흔들림까지) */
+export const SAME_PLACE_PX = 24;
 
 /** 누름과 뗌에서 지금 동작을 정한다. 창의 이벤트와 떼어 시험한다. */
 export class ActTracker {
@@ -19,6 +21,7 @@ export class ActTracker {
   /** 마지막으로 포인터를 누른 동작과 때 */
   private pointer: PersonAct | null = null;
   private pointerAt = -Infinity;
+  private place = { x: 0, y: 0 };
   /** 마지막 click 뒤에 누른 것이 있는가. 없으면 화면 읽기 프로그램 등이 보낸 click이다. */
   private pressed = false;
 
@@ -30,10 +33,12 @@ export class ActTracker {
     this.pressed = true;
     if (!repeat) this.start(at, code);
   }
-  pointerDown(clicks: number, at: number) {
+  pointerDown(clicks: number, at: number, place = this.place) {
     this.pressed = true;
-    const soon = clicks > 1 || at - this.pointerAt < DOUBLE_CLICK_MS;
+    const near = Math.hypot(place.x - this.place.x, place.y - this.place.y) <= SAME_PLACE_PX;
+    const soon = clicks > 1 || (near && at - this.pointerAt < DOUBLE_CLICK_MS);
     this.pointerAt = at;
+    this.place = place;
     // 사이에 키를 눌렀으면 이어 누른 것이 아니다.
     if (soon && this.pointer === this.current) return;
     this.start(at, 'pointer');
@@ -60,7 +65,9 @@ if (typeof window !== 'undefined') {
     window.addEventListener(type, run, { capture: true, passive: true });
   on('keydown', (e) => tracker.keyDown(e.code || e.key, e.repeat, e.timeStamp));
   on('keyup', (e) => tracker.up(e.code || e.key));
-  on('mousedown', (e) => tracker.pointerDown(e.detail, e.timeStamp));
+  on('mousedown', (e) =>
+    tracker.pointerDown(e.detail, e.timeStamp, { x: e.clientX, y: e.clientY }),
+  );
   on('mouseup', () => tracker.up('pointer'));
   on('click', (e) => tracker.click(e.detail, e.timeStamp));
   on('blur', () => tracker.releaseAll());

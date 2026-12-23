@@ -501,7 +501,10 @@ test('사진을 불러오는 동안 C와 불량 없음은 불러오는 중이라
       await expect(toast(page)).toContainText('사진을 불러오는 중입니다.');
       await expect(toast(page)).toHaveCount(0, { timeout: 6000 });
     }
-    await page.getByRole('button', { name: /^불량 없음/ }).click();
+    // 단추는 쓸 수 없는 모습이지만, 누르면 이유를 말한다.
+    const none = page.getByRole('button', { name: /^불량 없음/ });
+    await expect(none).toHaveAttribute('aria-disabled', 'true');
+    await none.click({ force: true });
     await expect(toast(page)).toContainText('사진을 불러오는 중입니다.');
     expect((await photo(id, 1)).reviewed).toBe(false);
     release();

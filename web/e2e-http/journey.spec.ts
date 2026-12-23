@@ -1081,6 +1081,8 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   for (let i = 0; i < 10; i++) {
     await button('불량 없음').click();
     await expect(page.getByText(`확인한 사진 ${i + 1} / 12`)).toBeVisible();
+    // 같은 단추를 0.5초 안에 다시 누르면 두 번 클릭이고, 두 번 클릭은 한 장만 확인한다.
+    await page.waitForTimeout(600);
   }
   await expect(
     page.getByText('학습하려면 확인한 사진 중 불량 박스가 있는 사진이 한 장 이상 필요합니다.'),

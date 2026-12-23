@@ -471,7 +471,7 @@ Line numbers are those of the head of this branch. "Tools spec" is `web/e2e-http
 
 ### The repair after the examination (commit `4b562f4e3`)
 
-A question about a reduced photo is answered only by a separate act: the key or button of the first press is released, and the question has stood for 1 second. One act confirms one photo only, so the second click of a double click (within 500 ms) or a held key does nothing on the next photo. Code: `web/src/components/personAct.ts`, `useReducedPhoto.tsx`. Proof: six tests in `label-confirm.spec.ts`, three for each editor, which fail with the rule switched off.
+A question about a reduced photo is answered only by a separate act: the key or button of the first press is released, and the question has stood for 1 second. One act confirms one photo only, so the second click of a double click (within 500 ms) or a held key does nothing on the next photo. Two quick clicks at different places (more than 24 px apart) are two acts, so a person who picks thumbnails and confirms them quickly loses no confirmation. Code: `web/src/components/personAct.ts`, `useReducedPhoto.tsx`. Proof: six tests in `label-confirm.spec.ts`, three for each editor, which fail with the rule switched off.
 
 ### The points
 
@@ -525,6 +525,7 @@ For the last deleted mark the page said it already: `L.emptiedConfirmed` for box
 
 - **A new box is stored as rotated only** when the person chose 회전 박스 or most confirmed boxes are rotated. It then starts at 0° or −90° and is turned. Before, the page sent no word about the rotation of an upright box, and the server kept an old 0°; it now sends `rotated: null`.
 - **The zoom that stays and 불량 없음.** With S270 a photo can open at 100 % with only its middle in view. That zoom does not count as "seen at 100 %". The first press asks "사진의 일부만 보고 있습니다…" and offers "사진 전체 보기". Without this, S270 would have taken away the second press of S245.
+- **Buttons while the photo loads.** 사진 확인 완료 and 불량 없음 look unavailable and carry `aria-disabled`, but a press still says that the photo is loading.
 - **Zoom and photo size.** A photo of another size opens fitted, because the same zoom would show another part.
 - **Moving the photo** with the middle button or Space no longer drops an open outline.
 - **Shift on the round grip** of a rotated box still turns in steps of 15°, and while a proposal is edited Shift does not draw.
@@ -544,6 +545,7 @@ For the last deleted mark the page said it already: `L.emptiedConfirmed` for box
 | `web/e2e-team/label-claim.spec.ts` | the bar does not contain `'내가 맡은 확인'` | there is no bar, because C opened the next photo | S278 |
 | `web/e2e-http/assist.spec.ts`, "보조 도구를 기다리거나…" | the test server has no engine and the tool can be used until the first box | the test answers `label-drafts/engines` with `sam`; the assertions are unchanged | S273 |
 | `web/src/api/fake/labelDrafts.ts` (test data) | the fake server has no outline engine | it has `sam`, because its help tool always worked | S273 |
+| `web/e2e-http/journey.spec.ts`, detection journey | ten clicks on 불량 없음, each as soon as the count has changed | 0.6 s between them; the counts are unchanged | repair after the examination: two presses on one button within 0.5 s are a double click |
 | `web/e2e-http/label-timing.spec.ts` | a comment | a comment | S270 |
 
 ### What was run in this half
