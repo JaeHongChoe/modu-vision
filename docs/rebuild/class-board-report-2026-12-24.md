@@ -6,8 +6,8 @@ classification project into kinds (사진과 이름표), and the enlarged photo 
 The rule behind every point: a defect must not be missed. A photo of a defect must never be stored as 양품 without
 the person meaning it, and having seen what they replaced.
 
-The work covers the rows S246, S249, S251 with S194, S253, S254 and S255. The rows S267, S268 and S269 were not
-started. The branch is `fx-classboard-1`, built on `ft-labelask-1` at 665c57706. Nothing was merged.
+The work covers the rows S246, S249, S251 with S194, S253, S254 and S255 (sections 1 to 7), and S267, S268 and S269
+(section 8, with what was changed after the examiner's entry). The branch is `fx-classboard-1`, built on `ft-labelask-1` at 665c57706. Nothing was merged.
 
 ## 1. What a person notices now
 
@@ -87,6 +87,11 @@ person reads the numbers: "사진 12장 가운데 11장의 이름표를 되돌�
 **Who may take a move back:** only the person who made it. A recorded miss cannot become good through an undo without
 the second person that rule asks for.
 
+**What an undo does not bring back.** If the move ended somebody's claim on a photo (맡은 사진), the claim stays ended.
+The correction record that the move wrote (`labelCorrections`) stays as well, so the history shows a correction whose
+label no longer stands. The bar with "되돌리기" goes away at the next move, also when that move is a small one; after
+that, this move can no longer be taken back from the page.
+
 **How long the record of a move is kept, and what is in it.** It can be used for 24 hours. Rows older than that are
 deleted at the next move in the same project, so in a project where nobody moves anything they stay on the disk longer.
 The record is the table `label_undo` in the catalogue of the project. For each photo it holds: the photo's id, the
@@ -157,9 +162,9 @@ au-copy-1 gives no conflict in the hand-written files of this list.
 | `backend/api/v2/__init__.py` | 137, directly after `label_requests` | insertions for other routers near the same place |
 | `web/e2e-http/photo-work.spec.ts` | 564, 617, 658-662 | ds-simple-1: 138, 362, 374 |
 | `web/e2e/data-ux.spec.ts` | 75 | ds-simple-1: 131 |
-| `web/e2e-http/label-confirmation.spec.ts` | the helper `moveAll` | nobody |
+| `web/e2e-http/label-confirmation.spec.ts` | the helper `moveAll`: it moves 100 photos, which now asks first (S251), so it answers the question | nobody |
 | `web/src/components/PhotoLightbox.tsx` | 26, 27, 162, 165, 289 | nobody |
-| `web/src/styles/data.css` | 614 | nobody |
+| `web/src/styles/data.css` | 614 | fx-labelio-1: 831. Merges without a conflict |
 | `generated.ts`, `apiTypes.ts` | generated | many. Run both generators again after the merge |
 
 - `photo_counts` in `routes.py` was changed instead of `view_counts` in `photo_pages.py`, so that `photo_pages.py` has one
@@ -225,3 +230,108 @@ pictures, I did not operate the screens by hand. The pictures are not in the rep
 - If a label was stored but reading the board afterwards fails, the page still reports the move as failed. This was so
   before this branch.
 - Records of moves older than a day are deleted only at the next move in the project (see 2.3).
+
+## 8. After the examiner's entry
+
+The examiner sent the branch back at 8b2e6a5c9. Every point below is a commit of its own. The new browser cases are in
+`web/e2e-http/class-board.spec.ts`, run at both sizes and read what was stored from the server. No server file and no
+existing expected value was changed.
+
+| Point | Commit | What it does |
+| --- | --- | --- |
+| The last photo | 2a1dbc2f1 | A digit key no longer overwrites the label just given |
+| The double click | 238f3f05f | The second click never labels the next photo |
+| The rare states | 561b1c75f | Browser assertions for their sentences |
+| This report | dd937aee8 | Undo, `data.css`, `label-confirmation.spec.ts` (2.3 and 4) |
+| S268 | 61145d6e9 | The conflict panel names the photo and its present label |
+| S269 | d89141b81 | Each "선택한 N장 이동" button has its own name |
+| S267 | a56f7f677 | The empty page says that a server folder can be used |
+
+### 8.1 The last photo
+
+When no photo follows, the view stays on the photo that was just labelled. From that moment a line says: "이 목록의 마지막
+사진입니다. 이 사진에는 방금 '긁힘'을 붙였습니다. 바꾸려면 Z로 되돌린 뒤 다시 붙이거나 아래 이름표 단추를 누르십시오." A digit key then stores
+nothing and sends nothing. The same line turns into the refusal, begins with "누른 키는 적용하지 않았습니다." and is announced as
+an alert. The rule is `afterGiving` and `refusedAtStay` in `web/src/domain/labelWalk.ts`.
+
+- A click on a label button works as before. So does Enter or Space on a focused button, because that is a named button.
+- The rule ends with Z and with leaving the photo. **A photo that is opened again with "이전", or the last photo after
+  going away and coming back, takes a new label from a digit key, as every labelled photo does.**
+- The view can also stay on a photo that is not the last one, when all later photos were labelled in this view, or when
+  the next page of photos has not arrived. The rule holds there too. The line then begins "이어서 이름표를 붙일 사진이 없습니다."
+
+Cases: two photos (refusal of 2, 1 and 3 in a row, Z, a new label, a refusal again, a click, "이전", and back), and a list of
+one photo. Both count the requests the page sent.
+
+### 8.2 The double click
+
+A click counts for the photo and the button on which its series of clicks began. The browser counts the series
+(`event.detail`), so there is no time constant of ours (`strayClick` in `labelWalk.ts`). The page says: "앞 사진에서 이어 누른
+것이어서 이 사진에는 이름표를 저장하지 않았습니다. 붙이려면 단추를 다시 누르십시오."
+
+- The price: somebody who clicks the same button photo after photo, faster than the double-click time of the
+  computer, reads this sentence instead of labelling. The digit keys have no such limit.
+- If the second click comes while the first label is still being saved, the button is off. Nothing is stored and nothing
+  is said, because the photo has not changed yet.
+- **Not changed:** a double click on "되돌리기" in the enlarged photo can take back two labels, one after the other. Each is
+  named on the page. This was not part of the point.
+
+### 8.3 The second half
+
+**S267.** The empty page of a classification project shows "이름표가 있는 폴더 가져오기", in the place and the pattern of "박스가 있는
+폴더 가져오기" in detection, with one sentence on folders of the server. It opens the import drawer that was already there. The
+case imports a photo from a registered folder and reads its label from the server.
+
+**S268.** The refusal of the server carries neither the file nor the label. It did not need a new field: the page reads the
+board again after a refusal, and that answer has both. Photos whose revision rose since the move was sent are named:
+"p-40.png · 그사이 '양품'으로 바뀌었습니다. 전에는 이름표가 없었습니다." (`web/src/domain/moveConflict.ts`).
+
+- A photo that is not among the photos the board loads first is read by itself, three at most. In a move of many photos of
+  which more than three are outside that part, the panel can name fewer photos than were changed.
+- The sentence does not say who changed the photo, because no answer says it.
+- Two faults were found on the way and repaired. After a conflict in the enlarged photo the focus went back to the
+  thumbnail, and on a scrolled board the panel stayed out of sight. Then the fixed head of the page covered its first
+  line. The panel is now brought to the middle, and the test checks that nothing covers it.
+
+**S269.** The name for a screen reader is, for example, "선택한 3장을 '긁힘'으로 이동". The visible text is unchanged.
+
+### 8.4 What I looked at
+
+Pictures from the browser tests with synthetic photos, at 1366x768 and 1920x1080.
+
+| State | What I saw |
+| --- | --- |
+| The last photo, staying and refusing | One line at both sizes, larger than the message about the saved label above it. The refusal is red. In the first pictures it was smaller than the line it replaced and the photo moved by three pixels; repaired |
+| The double click | The red sentence names photo 2, above it the message about photo 1. Photo 2 shows "이름표 없음" |
+| The undo refused with a reason | At 1366 the bar has two lines and fits just above the lower edge; at 1920 one line. "되돌리기" is still offered |
+| The undo without an answer | One line, no "되돌리기", only "닫기" |
+| The question for several photos | Three sentences in three lines; the count of the differing labels is in the middle |
+| An imported label without a kind | One line above the kinds, at both sizes |
+| A tenth kind | The sentence is readable. With nine kinds "되돌리기" moves to a second row at 1366; at 1920 all are in one row. The tenth kind has no button in the enlarged photo, so its photos are moved on the board |
+| The kept key that was not stored | Two red lines, one for each photo |
+| The conflict panel | The file and the label are in the second line. The whole panel is visible at both sizes |
+| "선택한 N장 이동" | Unchanged to the eye |
+| The empty page and the drawer | At 1366 everything down to the sentence about the server is visible without scrolling |
+
+### 8.5 At the merge
+
+New since section 4. A trial merge with ds-simple-1, ft-evalsheet-1, ft-resultcounts-1, au-copy-1, fx-labelio-1 and
+fx-secondlabel-1 gives no conflict in a hand-written file that this branch changes.
+
+| File | My new lines (base) | Waiting branches |
+| --- | --- | --- |
+| `ClassificationBoard.tsx` | 34, 46, 257, 288, 757, 1098 and inside the hunks of section 4 | as in section 4 |
+| `DataScreen.tsx` | 371 | as in section 4 (nearest: 452) |
+| `ImportStates.tsx` | 6, 36, 40, 60-61 | nobody |
+| `PhotoLightbox.tsx` | 11, 18, 27, 102, 165, 289 | nobody |
+| `data.css` | 614 | fx-labelio-1: 831 |
+
+### 8.6 What was run
+
+The runs are listed in the last commit of this report.
+
+### 8.7 Seen, not changed
+
+- The server builds some of its refusals from two halves that do not fit in Korean ("이름표를 되돌릴" + "할 수 없습니다"). It
+  concerns `_refuse_while_busy` in `routes.py` and about ten callers, `label_undo.py` of this branch among them. The page
+  replaces these sentences with its own, so people read them only in other clients.
