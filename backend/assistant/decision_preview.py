@@ -18,6 +18,12 @@ CHANGED = "판정이나 검사 기준이 바뀌어 적용하지 않았습니다.
 CLAIMED = "다른 사람이 검토 중이므로 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오."
 IMAGE = "판정할 사진과 검사 기록이 일치하는지 확인할 수 없습니다. 사진 원본과 최신 기록을 확인하십시오."
 BLOCKED = "처리하지 못한 사진은 합격으로 확정할 수 없습니다. 원본을 확인한 뒤 다시 검사하십시오."
+# A pass on a line record without a kept photo is given by a person on the review screen, with the
+# statement that the part itself was checked. It is never offered here.
+PART = "사진이 보관되지 않은 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
+PART_UNREADABLE = "보관한 사진을 읽을 수 없는 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
+# An approval here is the decision of the person who gives it, never a second person's confirmation.
+WAITING = "두 사람 확인을 기다리는 라인 사진입니다. 처음 판정한 사람이 아닌 사람이 라인 재검 화면에서 사진을 확인하고 판정하십시오."
 
 
 def _require(ok, reason=UNAVAILABLE):
@@ -69,6 +75,8 @@ def request_decision(name, args, target, body):
         raise HTTPException(422, UNAVAILABLE) from None
     if name == "confirm_line":
         _number(fields["revision"])
+        # The statement that the part itself was checked is made on the review screen only.
+        _require(not fields["partChecked"] and not fields["note"], PART)
     elif name == "review_inspection":
         _text(fields["decision"])
         if fields["closureReason"]:
@@ -113,9 +121,16 @@ def _check_image(db, target, raw, view):
     _require(digest and stored.get("name") == view["photoName"] and stored.get("modelId") == view["modelId"]
              and stored.get("project") == target["project_id"], IMAGE)
     if view["mode"] == "line":
-        _require(db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone(), IMAGE)
-        row = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchone()
-        _require(row and row[0] and hashlib.sha256(row[0]).hexdigest() == digest, IMAGE)
+        if "verdict" in target and target["verdict"] is None:
+            return  # as the route: taking a decision back does not look at the photo again
+        from backend.api.v2 import line_inference
+        from backend.api.v2.errors import ApiV2Error
+
+        try:
+            # The same comparison the confirmation route makes before a decision.
+            line_inference._review_bytes(db, dict(stored, fieldImageAvailable=True))
+        except ApiV2Error:
+            raise HTTPException(422, IMAGE) from None
         return
     root = next(Path(file).parent for _, name, file in db.execute("pragma database_list") if name == "main")
     try:
@@ -147,23 +162,105 @@ def _digest(raw):
     return hashlib.sha256(raw.encode()).hexdigest() if raw else None
 
 
-def _from_line(raw, target):
+def _line_after(db, item, target, actor, state, project):
+    """What the confirmation route would leave on a line record: ``(event, record)``, by its own rules, over a
+    copy. Nothing is written."""
+    from backend.api.v2 import carried, inspection, line_inference, review_claims
+
+    after = json.loads(json.dumps(item))
+    event = line_inference.line_action(after, actor, target["verdict"], percent=review_claims.percent(state),
+                                       decision_id=target["decision_id"])
+    carried.keep_line_base(after)
+    carried.freeze_line(after)
+    after.setdefault("overrideHistory", []).append(event)
+    deleted = lambda: inspection.deleted_run_ids(state)  # noqa: E731 (read only when needed)
+    carried.derive_line(db, after, deleted=deleted, task=project.get("task"))
+    return event, after
+
+
+def _from_line(raw, target, user=None, db=None, state=None, project=None):
+    from backend.api.v2 import line_inference
+
     item = json.loads(raw) if raw else {}
-    _require(item.get("source") == "api" and item.get("fieldAssignment")
+    # Which line records a person can decide, and on what, is one rule, the confirmation route's. As there, a
+    # kept photo that cannot be read any more is no photo to decide on (taking a decision back never looks).
+    basis, unreadable = line_inference.confirmation_basis(item), False
+    if db is not None and basis == "photo" and target["verdict"] is not None:
+        basis, unreadable = line_inference.decision_basis(db, item)
+    _require(basis is not None
              and item.get("project") == target["project_id"] and item.get("decisionId") == target["decision_id"])
     history = item.get("overrideHistory")
     previous = item.get("humanVerdict")
     _require(isinstance(history, list) and previous in ("OK", "NG", None))
-    _require(len(history) == target["revision"] and previous != target["verdict"], CHANGED)
+    actor = (user or {}).get("username", "process-token")
+    waiting = item.get("lineSecondCheck") if (item.get("lineSecondCheck") or {}).get("state") == "pending" else None
+    if waiting:
+        # One person's pass waits for a different person. Its author may reject it or take it back here.
+        # The second confirmation is made on the review screen, looking at the photo.
+        _require(waiting.get("first") == actor and target["verdict"] != waiting.get("decision"), WAITING)
+        _require(len(history) == target["revision"], CHANGED)
+        previous = waiting.get("decision")
+    else:
+        _require(len(history) == target["revision"] and previous != target["verdict"], CHANGED)
+    _require(not (basis == "part" and target["verdict"] == "OK"), PART_UNREADABLE if unreadable else PART)
     initial = {"합격": "OK", "불합격": "NG", "재검": "REVIEW"}.get(item.get("initialVerdict", item.get("verdict")))
     _require(initial is not None)
-    return {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
-            "recordedAt": _text(item.get("time")), "imageAvailable": item.get("fieldImageAvailable") is True,
+    recorded = None
+    if target["verdict"] is None and previous is not None:
+        # An undo does not always return to the first answer: the card shows what it leaves.
+        initial = line_inference.after_undo(item, actor)
+        # Nor is it always an undo: on someone else's decision it is recorded as a disagreement, and the card
+        # says so before the person approves.
+        recorded = line_inference.undo_records(item, actor)
+    waits = False
+    if db is not None and project is not None:
+        event, after = _line_after(db, item, target, actor, state or {}, project)
+        waits = (after.get("lineSecondCheck") or {}).get("state") == "pending"
+        if target["verdict"] is None and previous is not None:
+            # With the facts the route compares: what the record repeated and what people said of the picture.
+            initial = {"합격": "OK", "불합격": "NG"}.get(after.get("verdict"), "REVIEW")
+        elif target["verdict"] == "OK" and event.get("event") == "disagreement":
+            recorded = "disagreement"
+    view = {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
+            "recordedAt": _text(item.get("time")), "imageAvailable": basis == "photo",
             "revision": len(history), "previous": previous, "initial": initial}
+    if recorded is not None:
+        view["recordedAs"] = recorded
+    if waits:
+        view["waitsForSecond"] = True
+    return view
 
 
-def _from_inspection(db, target, name):
-    from backend.api.v2 import inspection
+def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, previous=None, revision=0):
+    """What a decision or an undo (``decision`` None) would leave on an inspected photo: the recorded action, what
+    stands after it, and whether that is a pass a second person still
+    has to confirm. By the derivation, the
+    comparison with a repeat's original and the draw that the change itself applies; nothing is written."""
+    from datetime import datetime, timezone
+
+    from backend.api.v2 import carried, inspection, review_claims, verdicts
+
+    pid, jid, trial = target["pid"], target["jid"], bool(spec.get("trial"))
+    at = datetime.now(timezone.utc).isoformat()
+    history, event, meta, out = inspection.photo_action(
+        db, project, jid, pid, recipe, trial, actor, decision=decision, previous=previous, revision=revision + 1, at=at)
+    if carried.copy_reason(db, jid, pid, out, inspection.carry.read(db, pid), trial,
+                           lambda: inspection.deleted_run_ids(state), state=state):
+        # The repeat that would stand again has lost its original: the server returns it at once.
+        out = dict(out, decision=None, needsReview=True)
+    waits = False
+    standing = history.standing([event])
+    if out["decision"] == "OK" and not out["needsReview"] and not out["sorting"] and standing["kind"] == "decided":
+        made = standing["decision"]
+        if made["kind"] == verdicts.DECIDE:
+            row = dict(pid=pid, revision=made["rev"], event="decision", decision=made["verdict"],
+                       actor=made.get("actor"), at=made.get("at"))
+            waits = review_claims.inspection_check_outcome(state, jid, row) in review_claims.UNCONFIRMED
+    return meta, out, waits
+
+
+def _from_inspection(db, target, name, project=None, user=None, state=None):
+    from backend.api.v2 import inspection, pass_stops, review_claims
 
     pid, jid = target["pid"], target["jid"]
     row = inspection.photo(db, pid)
@@ -201,8 +298,32 @@ def _from_inspection(db, target, name):
         _require(revision == target["revision"] and target["policyRevision"] == policy, CHANGED)
     if name == "undo_inspection":
         _require(previous is not None, CHANGED)
+        if project is not None:
+            # An undo does not always return to the model's verdict: the card shows what it leaves, by the
+            # rule the undo itself applies.
+            meta, out, waits = _inspection_after(
+                db, project, state or {}, target, recipe, spec, (user or {}).get("username", "process-token"),
+                previous=previous, revision=revision)
+            # On someone else's decision the undo is recorded as a disagreement: the card says so.
+            view["recordedAs"] = "disagreement" if meta["kind"] == inspection.verdicts.DISAGREE else "undo"
+            if out["needsReview"]:
+                view["reviewAfterUndo"] = True
+            elif waits:
+                # The pass comes back and waits for its second person: the photo is a re-check until then.
+                view.update(reviewAfterUndo=True, waitsForSecond=True)
+            elif out["decision"] is not None and not failed:
+                view.update(initial=out["decision"], initialClass=sorting, reviewAfterUndo=False)
+            else:
+                view["reviewAfterUndo"] = False
         return view
 
+    if (project is not None and not sorting and not failed and not view["needsReview"] and (previous or initial) == "OK"
+            and (review_claims.unconfirmed_passes(db, state or {}, jid, [pid])
+                 or inspection.stopped_passes(db, project, jid, spec, [pid], db))):
+        # The card shows the verdict of now, as every other exit does, and what was said at the time beside it.
+        now = pass_stops.put(dict(previous=previous, initial=initial), True, ("previous", "initial"))
+        view.update(now)
+        initial = now["initial"]
     decision = target["decision"]
     closure = target["closureReason"]
     if failed:
@@ -212,12 +333,20 @@ def _from_inspection(db, target, name):
         _require(not closure and decision in (recipe["classes"] if sorting else ("OK", "NG")))
     if not target["override"] and not (view["needsReview"] or view["inherited"]):
         _require(not class_prediction and initial == "REVIEW" and previous is None, CHANGED)
+    if project is not None and decision == "OK" and not sorting and not failed:
+        meta, _, waits = _inspection_after(
+            db, project, state or {}, target, recipe, spec, (user or {}).get("username", "process-token"),
+            decision=decision, previous=previous, revision=revision)
+        if meta["kind"] == inspection.verdicts.DISAGREE:
+            view["recordedAs"] = "disagreement"   # someone else's reject stands: this pass does not replace it
+        elif waits:
+            view["waitsForSecond"] = True
     return view
 
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, review_claims, store
+    from backend.api.v2 import access, decision_records, inspection, pass_stops, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -225,6 +354,8 @@ def decision_preview(core, user, name, target):
     _require(store.is_v2_project(Path(project["project_dir"])))
     directory = store.v2_dir(project)
     try:
+        from backend.api.v2 import carried
+        carried.require_ready(project)  # as every route of the project: not during the check after an upgrade
         with store.project_lock(project):
             state = store.metadata(project)[0]
             access.require_action(access.role(state, user), "inspect")
@@ -238,15 +369,27 @@ def decision_preview(core, user, name, target):
             if line:
                 with decision_records.connection(directory) as db:
                     raw = _snapshot(db, ident)
-                    view = _from_line(raw, target)
+                    view = _from_line(raw, target, user, db, state, project)
                     _check_image(db, target, raw, view)
             else:
                 root = inspection.receipt(project, target["jid"])
                 with inspection.connection(root) as db:
                     decision_records.attach(db, directory)
                     db.execute("begin")
-                    view = _from_inspection(db, target, name)
+                    view = _from_inspection(db, target, name, project, user, state)
                     raw = _snapshot(db, ident)
+                    if (access.role(state, user) not in ("admin", "manager") and view["mode"] != "sorting"
+                            and review_claims.hidden_checks(db, state, target["jid"], owner, [target["pid"]])):
+                        # The card shows the verdict every reader gets, not that the first person said something.
+                        view["blind"] = True
+                        view.pop(pass_stops.RECORDED, None)
+                        if view["previous"] != "NG":
+                            view.update(previous=None, initial="REVIEW", reviewAfterUndo=True)
+                            view.pop("waitsForSecond", None)
+                            if name == "review_inspection":
+                                view.pop("recordedAs", None)
+                                if target["decision"] == "OK":
+                                    view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
                     _check_image(db, target, raw, view)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None

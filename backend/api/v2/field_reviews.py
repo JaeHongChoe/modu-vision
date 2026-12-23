@@ -9,7 +9,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from . import store
+from . import review_claims, store
 
 
 def schema(db):
@@ -21,8 +21,7 @@ def schema(db):
 
 
 def _version(state):
-    percent = state.get("secondCheckPercent", 0)
-    if not percent:
+    if not review_claims.checking(state):
         return "off"
     generation = state.get("inspectionReviewRevision")
     if not generation:
@@ -31,7 +30,7 @@ def _version(state):
         if isinstance(results, dict):
             results = {k: v for k, v in results.items() if k.startswith("second/inspection/")}
         generation = hashlib.sha256(json.dumps(results, sort_keys=True).encode()).hexdigest()
-    return f"{percent}/{generation}"
+    return f"{review_claims.percent(state)}/{generation}"
 
 
 def _check(item, state):
@@ -44,16 +43,25 @@ def _check(item, state):
         return
     agreed = None
     if outcome == "agreed":
-        event = item["overrideHistory"][-1]
+        event = decision_records.checked_entry(item["overrideHistory"])
         key = f"second/inspection/{item['runId']}-{event['pid']}/{event['revision']}"
         agreed = state["reviewResults"][key]["at"]
     return item["fieldAssignment"]["key"], agreed
+
+
+def _mark_held(db, item, state, agreed):
+    if agreed:
+        from . import drift_watch
+        if drift_watch.held(state, item.get("modelId")):
+            db.execute("update mes.decisions set body=json_set(body,'$.driftReviewHeld',1) where id=?",
+                       (item["decisionId"],))
 
 
 def update(db, item, state):
     """In the same transaction as a new, corrected or undone verdict, before counting it."""
     identifier = item["decisionId"]
     if check := _check(item, state):
+        _mark_held(db, item, state, check[1])
         return db.execute("""insert into mes.field_checks values(?,?,?)
             on conflict(check_id) do update set rule=excluded.rule, agreed_at=excluded.agreed_at
             where rule!=excluded.rule or agreed_at is not excluded.agreed_at""", (identifier, *check)).rowcount
@@ -65,12 +73,15 @@ def _rebuild(db, state):
 
     previous = {i: (rule, at) for i, rule, at in db.execute("select check_id,rule,agreed_at from mes.field_checks")}
     checks = {}
-    if state.get("secondCheckPercent"):
+    if review_claims.checking(state):
         # Use the partial index, not a scan of every unreviewed arrival.
         for identifier, body in db.execute(f"""select id,body from mes.decisions where {field_evidence._REQUIRES_REPLAY}
                 and json_extract(body,'$.humanVerdict') in ('OK','NG')
                 and json_extract(body,'$.source') is not 'api'"""):
-            if check := _check(json.loads(body), state):
+            item = json.loads(body)
+            if check := _check(item, state):
+                if previous.get(identifier) != check:
+                    _mark_held(db, item, state, check[1])
                 checks[identifier] = check
     changed = previous.items() ^ checks.items()
     if not changed:
@@ -141,7 +152,7 @@ def transaction(project, check=None):
             previous = _version(state)
             yield state
             opinion = None
-            if check and check.action in ("agree", "disagree") and check.item.startswith("second/inspection/"):
+            if check and check.action in ("agree", "disagree", "decide") and check.item.startswith("second/inspection/"):
                 opinion = state["reviewResults"][check.item]
                 state["inspectionReviewRevision"] = uuid4().hex
         directory = store.v2_dir(project)

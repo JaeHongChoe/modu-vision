@@ -1,0 +1,391 @@
+"""May a pass that was given be handed out, or repeated, now?
+
+Two kinds of condition keep a stored pass from being one:
+
+- Something about the part: a second person is missing, a person rejected the same picture, the repeated decision was
+  taken back. Such a record is no pass anywhere, in lists and counts as well (``decision_records.PASS_CONDITIONS``).
+- A stop: the project, the model or the input changed after the answer (a drift hold, another operating model, a
+  changed criterion, good label or region, a stop of the model after a miss). The ledger and the inspection keep what
+  was answered.
+
+Either way THE CURRENT VERDICT OF THE PASS IS RE-CHECK, with the reason of the condition, at every exit: lists, search,
+photos, files, a new report, the assistant, the answer to a change, notices and copies. ``current`` is the one function
+that says it, for the word a record holds and what holds it; no exit says it for itself. What was said at the time is
+given beside it under one name only, ``recordedVerdict`` (``당시 판정`` in files and tables), never in the place of the
+current verdict. A report that was issued is not issued again: it stays the record of its day.
+
+THIS MODULE IS THE ONE PLACE that answers whether a stored pass may leave now: ``Stops.reason`` for a record of the
+ledger, ``Stops.photo`` for a photo as its inspection holds it. Both ask the one list ``CONDITIONS``; no exit keeps
+conditions of its own. They ask what the inspection itself asks before it lets the model's pass stand, against what was
+read when the photo arrived and was judged (``basis``, kept with the record): nothing of the present is read in the
+place of a value that is missing there.
+
+A further condition is one more named entry of ``CONDITIONS``: which passes it is about, and one function
+``(stops, given) -> reason code or None``. Every exit asks it from then on; neither the exits nor their arguments
+change. What it needs of the photo's judging and ``Pass`` does not have goes into ``basis`` (kept with the record of an
+inspected photo) or into the record of a line answer, never read from the present."""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable
+
+from . import designation, drift_watch, field_evidence, inspection_region, store, verdicts
+from .decision_reasons import MESSAGES, reason_message
+from .errors import ApiV2Error
+
+BASIS_UNKNOWN = "pass_basis_unknown"   # the record does not keep what it was judged by
+UNREADABLE = "pass_unconfirmed"        # something the question needs cannot be read now
+FIELD = "handoutStop"                  # the field of a listed row: why its pass is not handed out now
+HEADING = "지금 합격으로 내보내지 않는 이유"  # the same in a file people open
+RECORDED = "recordedVerdict"           # what the model or a person said at the time, of a pass that is none now
+RECORDED_HEADING = "당시 판정"           # the same in a file people open
+RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the ledger's
+SECOND_PERSON = "second_check_pending"
+NOT_CARRIED = "carried_pass_ended"
+
+LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
+OWN, REPEATED, PERSON = "own", "repeated", "person"       # what it rests on: the model, an earlier decision, a person
+
+
+@dataclass(frozen=True)
+class Pass:
+    """One stored pass, as every condition reads it."""
+    source: str             # ``LINE`` or ``PHOTO``
+    by: str                 # ``OWN``, ``REPEATED`` or ``PERSON``
+    model: str | None = None
+    judged: dict | None = None          # an inspected photo: what it was judged by (``basis``); None: not known
+    config: dict | None = None          # an inspected photo: the rule of its field evidence
+    waiting: bool = False               # an inspected photo: a second person has still to answer
+    photo: tuple | None = None          # an inspected photo: ``(run, pid)``
+    pixels: str | None = None           # ... and the identity of its picture
+    record: dict | None = None          # a line answer: the WHOLE record of the ledger
+
+
+@dataclass(frozen=True)
+class Condition:
+    name: str
+    asked_of: frozenset                 # of ``(source, by)``
+    ask: Callable                       # ``(stops, given) -> reason code or None``
+
+# The heading of a file made while the settings cannot be read, whatever its rows say.
+HEADING_UNREAD = HEADING + " (프로젝트 설정을 읽지 못해 이 파일의 합격을 모두 재검으로 표시했습니다)"
+
+# The same codes hold a photo while it is judged; here the pass had been given before.
+SINCE = {
+    "model_not_designated": "판정한 뒤 운영 모델이 바뀌었습니다.",
+    "normal_label_required": "양품 이름표가 정해지지 않았습니다.",
+    "normal_label_changed": "판정한 뒤 양품 이름표가 바뀌었습니다.",
+    "pass_rule_changed": "판정한 뒤 판정 기준이나 자동 합격 목표가 바뀌었습니다.",
+    "pass_candidate_held": "운영 모델의 저장 평가가 지금 자동 합격 기준에 미치지 못합니다.",
+    inspection_region.CHANGED_REASON: "판정한 뒤 검사 영역이 바뀌었거나, 바뀐 영역으로 운영 모델을 평가하지 않았습니다.",
+    field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
+    verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
+}
+
+
+def basis(recipe, item):
+    """What an inspected photo was judged by and when it arrived, as its record keeps it. None when the inspection
+    does not say (an earlier version), which is never filled in from the present."""
+    frozen = recipe.get("policyState")
+    if not isinstance(frozen, dict) or item.get("receivedAt") is None:
+        return None
+    return dict(receivedAt=item["receivedAt"], task=recipe.get("task"), createdAt=recipe.get("createdAt"),
+                designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
+                passRuleRevision=frozen.get("passRuleRevision", 0),
+                region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
+
+
+def current(word, held):
+    """THE current verdict: the word a record holds, and re-check for a pass that ``held`` (a stop, a missing second
+    person) keeps from being one now. Any other word stays: only a pass can be held."""
+    return RECHECK.get(word, word) if held else word
+
+
+def put(row, held, keys=("verdict",), *, ended=False):
+    """Write the current verdict over the words of a row that is shown (``keys``, the one that counts first), and what
+    that one said at the time into ``recordedVerdict``. ``ended``: the photo waits for a person now, and had been a pass
+    before (``verdicts.photo``, ``saidPass``); its row does not say so any more."""
+    said = next((row[key] for key in keys if row.get(key) is not None), None)
+    row.pop(RECORDED, None)
+    if held and ended and said not in RECHECK:
+        row[RECORDED] = "OK"
+    if held and said in RECHECK:
+        row.update({key: current(row[key], held) for key in keys if row.get(key) is not None})
+        row[RECORDED] = said
+    return row
+
+
+def ended(record):
+    """Had this ledger record, a re-check now, been a pass that was taken back since (the decision it repeated, or a
+    pass that is not carried any more), or that an undo left as an opinion? The record itself says re-check then, with
+    its own reason; ``RECORDED`` says what had been said. Never told to a person who has to decide without knowing it."""
+    if record.get("sorting"):
+        return False
+    if record.get("source") != "api":
+        return bool(record.get("saidPass"))
+    returned = (record.get("sourceDecisionChanged") or {}).get("carriedDecision") or {}
+    standing = verdicts.line(record)["standing"]
+    return bool(returned.get("decision") == "OK" and not record.get("humanVerdict")
+                or standing["kind"] == "decided" and standing["restored"] and verdicts.passes(standing["decision"])
+                or standing["kind"] is None and standing["lapsed"])
+
+
+def shown(code, assignment=None):
+    """The stop as a listed row carries it (``handoutStop``)."""
+    return dict(code=code, message=SINCE.get(code) or reason_message(code, assignment)) if code else None
+
+
+class Stops:
+    """The question asked of many passes at one moment: ``state`` is the project's catalogue state, ``ledger`` a
+    connection that has the decision ledger attached (``mes``). What depends on the project alone is read once."""
+
+    def __init__(self, project, state, ledger):
+        self.project, self.state, self.ledger = project, state, ledger
+        self._known = {}
+
+    @property
+    def unread(self):
+        """The project's settings cannot be read now: nothing can be said about any pass, a person's own included
+        (the share drawn for a second person is one of the settings)."""
+        return not self.once("settings", lambda: settings_read(self.project))
+
+    @property
+    def heading(self):
+        return HEADING_UNREAD if self.unread else HEADING
+
+    def reason(self, record):
+        """Why the pass of this ledger record is not handed out now, or None: it is, or the record is no pass, or a
+        person gave the pass themselves (a stop holds only what rests on the model or repeats an earlier decision)."""
+        if record.get("verdict") != verdicts.LABEL["OK"] or record.get("sorting") or record.get("trial"):
+            return None
+        if self.unread:
+            return UNREADABLE
+        return self._asked(self._of_record, record)
+
+    def _of_record(self, record):
+        """A record that waits for its second person, or that its history does not say pass of any more, is shown as
+        re-check before (``decision_records.show_verdict``) and does not get here."""
+        from . import decision_records
+
+        repeated = bool(record.get("decisionSourceRun") or record.get("carriedDecision"))
+        by = REPEATED if repeated else PERSON if record.get("humanVerdict") else OWN
+        if record["source"] == "api":
+            return self._first(Pass(LINE, by, record["modelId"], record=record))
+        run, _, pid = record["decisionId"].rpartition("-")
+        photo, judged, pixels = (record.get("runId") or run, int(pid)), record.get("passBasis"), record.get("pixels")
+        if judged is None and by != PERSON:
+            # Written before a record kept its basis: what its inspection kept when it judged the photo.
+            judged, pixels = self._kept(*photo)
+        return self._first(Pass(
+            PHOTO, by, record.get("modelId"), judged, (record.get("fieldAssignment") or {}).get("config"),
+            waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels))
+
+    def photo(self, recipe, item, details, run, *, waiting):
+        """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
+        ``waiting``: it is a person's pass that a second person has still to confirm)."""
+        if recipe.get("mode") == "sorting" or recipe.get("trial"):
+            return None
+        if self.unread:
+            return UNREADABLE
+        return self._asked(lambda: self._first(Pass(
+            PHOTO, REPEATED if details.get("sourceRun") else PERSON if item.get("decision") else OWN,
+            recipe.get("modelId"), basis(recipe, item), (item.get("fieldAssignment") or {}).get("config"),
+            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"))))
+
+    def _first(self, given):
+        """The first condition that objects."""
+        return next((found for condition in CONDITIONS if (given.source, given.by) in condition.asked_of
+                     and (found := condition.ask(self, given))), None)
+
+    def _asked(self, question, *facts):
+        try:
+            return question(*facts)
+        except (OSError, SyntaxError, ValueError, KeyError, TypeError, sqlite3.Error, ApiV2Error):
+            logging.exception("Whether a stored pass can be handed out now could not be read")
+            return UNREADABLE   # "cannot tell" is never "nothing in the way"
+
+    def once(self, key, read):
+        if key not in self._known:
+            self._known[key] = read()
+        return self._known[key]
+
+    def _kept(self, run, pid):
+        from . import inspection
+
+        path = store.v2_dir(self.project) / "inspections" / run / "run.sqlite"
+        if path.is_symlink() or not path.is_file():
+            return None, None
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            row = db.execute("select result from photos where id=?", (pid,)).fetchone()
+            if row is None or row[0] is None:
+                return None, None
+            kept = (inspection.carry.read(db, pid) or {}).get("pixels")
+            return basis(inspection.photo_recipe(db, spec, pid), json.loads(row[0])), kept
+
+
+def _second_person(stops, given):
+    return SECOND_PERSON if given.waiting else None
+
+
+def _repeated(stops, given):
+    """No pass is given on another record's word: one that an earlier version repeated waits for a person."""
+    return NOT_CARRIED
+
+
+def _basis(stops, given):
+    return BASIS_UNKNOWN if given.judged is None else None
+
+
+def _settings(stops, given):
+    """What the photo was judged by was changed since. By the numbers: a change that was changed back counts."""
+    judged = given.judged
+    fixed = json.dumps({key: value for key, value in judged.items() if key != "receivedAt"}, sort_keys=True)
+
+    def changed():
+        from . import inspection
+
+        recipe = dict(modelId=given.model, task=judged["task"], mode="inspection", createdAt=judged["createdAt"],
+                      designationRevision=judged["designationRevision"], policyState=dict(
+                          normalRevision=judged["normalRevision"], passRuleRevision=judged["passRuleRevision"]))
+        if stops.state.get("normalLabelRequired"):
+            return "normal_label_required"
+        if inspection.crossed_designation(stops.state, recipe):
+            return "model_not_designated"
+        if inspection.crossed_normal_role(stops.state, recipe):
+            return "normal_label_changed"
+        if inspection.crossed_pass_rule(stops.state, recipe):
+            return "pass_rule_changed"
+        return None
+
+    return stops.once(("settings", given.model, fixed), changed)
+
+
+def _region(stops, given):
+    if given.judged["region"] != inspection_region.digest_of(stops.state.get(inspection_region.KEY)):
+        return inspection_region.CHANGED_REASON
+
+
+def _change_watch(stops, given):
+    held = (drift_watch.held(stops.state, given.model) if given.source == LINE
+            else drift_watch.overlaps(stops.state, given.model, given.judged["receivedAt"]))
+    return field_evidence.DRIFT_HOLD if held else None
+
+
+def _line(stops, given):
+    """The line's own question about the model's pass. ``fx-linehard-1`` puts its conditions here, or beside it."""
+    from . import line_inference
+
+    policy = given.record.get("policy")
+    return stops.once(("line", given.model, json.dumps(policy, sort_keys=True)), lambda: line_inference.automatic_pass_held(
+        stops.project, stops.state, given.model, policy))
+
+
+def _stored_evaluation(stops, given):
+    def held():
+        facts = designation.stored_pass_facts(stops.project, stops.state, given.model)
+        return "pass_candidate_held" if designation.pass_criterion(stops.state, given.model, facts)["rule"] == "held" else None
+
+    return stops.once(("evaluation", given.model), held)
+
+
+def _region_evaluated(stops, given):
+    return stops.once(("region", given.model), lambda: inspection_region.CHANGED_REASON if inspection_region.held(
+        stops.project, given.model, stops.state) else None)
+
+
+def _field(stops, given):
+    """What was found in the field since the model's pass."""
+    if not given.config:
+        return None
+
+    def closed():
+        config = dict(field_evidence.current_controls(given.config, stops.state, enforce_designation=True),
+                      inputsKnown=field_evidence.excluded_inputs(stops.project, given.model)[2])
+        gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))
+        if gate["reviewAllNormal"]:
+            return gate["reason"] if gate["reason"] in MESSAGES else "pass_candidate_held"
+
+    return stops.once(("field", given.model, json.dumps(given.config, sort_keys=True)), closed)
+
+
+def _rejected(stops, given):
+    """A person's word against passing the same picture, in another inspection or on the line. A person's own pass is
+    held for a defect opinion as well, but not for a pass of the same picture that only waits for its second person
+    (that says nothing against the part)."""
+    from . import carried, inspection
+
+    pixels = given.pixels
+    if not pixels:   # a record of an earlier version: the index of the same inspection may know it
+        known = stops.ledger.execute("select pixels from mes.photo_decisions where run=? and pid=?", given.photo).fetchone()
+        pixels = known[0] if known else None
+    pixels = pixels or picture(store.v2_dir(stops.project) / "inspections" / given.photo[0] / str(given.photo[1]))
+    word = carried.standing(stops.ledger, pixels, None, trial=False, sorting=False, exclude=given.photo,
+                            state=None if given.by == PERSON else stops.state,
+                            deleted=stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)))
+    return verdicts.CONFLICT if verdicts.against_pass(word) else None
+
+
+def _of(*sources, by):
+    return frozenset((source, one) for source in sources for one in by)
+
+
+# Asked in this order; the first that objects names the reason. ``basis`` stands before everything that reads ``judged``.
+CONDITIONS = (
+    Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated),
+    Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
+    Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
+    Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
+    Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
+    # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
+    # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
+    # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).
+    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch),
+    Condition("line", _of(LINE, by=(OWN,)), _line),
+    Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation),
+    Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated),
+    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field),
+    Condition("rejected_elsewhere", _of(PHOTO, by=(OWN, PERSON)), _rejected),
+)
+
+
+def picture(path):
+    """The identity of a photo whose inspection kept none (an earlier version), read from the photo itself."""
+    found = path.stat()
+    return _picture(str(path), found.st_mtime_ns, found.st_size)
+
+
+@lru_cache(maxsize=4096)
+def _picture(path, changed, size):
+    from .inspection_evidence import pixel_identity
+
+    return pixel_identity(Path(path).read_bytes())
+
+
+def settings_read(project):
+    """``settings_kept``, where a file that cannot be read is an answer too: no."""
+    try:
+        return settings_kept(project)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, ApiV2Error):
+        logging.exception("The settings of a project could not be read")
+        return False
+
+
+def settings_kept(project):
+    """Are the project's settings there to be read? Any reading of lost settings (a page of the project is enough)
+    leaves an empty catalogue behind, which holds nothing and asks for no second person. A project that gave a pass
+    has a model, so a catalogue without any is not its own."""
+    directory = store.v2_dir(project)
+    catalogue = directory / "catalog.sqlite"
+    if catalogue.is_file():
+        with closing(sqlite3.connect(catalogue.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return db.execute("select 1 from jobs limit 1").fetchone() is not None
+    file = store.state_file(project)
+    return file.is_file() and bool(json.loads(file.read_text(encoding="utf-8")).get("jobs"))

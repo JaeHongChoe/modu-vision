@@ -1,0 +1,457 @@
+"""The last notice a receiver holds says the current verdict (``notice_follow``; ruling of 2026-12-23).
+
+The table: for every condition of ``pass_stops.CONDITIONS``, what can arise after the pass notice of a record was sent.
+One correction follows, in order, also when the sender was stopped in between. A new condition needs a row here."""
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from backend.api.v2 import decision_records, designation, notice_follow, pass_stops, store
+from backend.tests import test_crosscheck_verdict as stand
+from backend.tests.test_carried_decisions import run_id
+from backend.tests.test_crosscheck_verdict import held_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
+from backend.tests.test_one_verdict_at_every_exit import (
+    LATER, PASS, REJECT, REVIEW, Case, another_model, compared_again, hold, inspection_region, not_evaluated, passed_again, percent,
+    region_confirmed, rejected_elsewhere, second_person, undone, waiting, without_basis,
+)
+from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
+
+
+def drain(case):
+    """The sender works until there is nothing left for it to do."""
+    quiet = 0
+    for _ in range(60):
+        quiet = 0 if decision_records.deliver(case.receiver.directory) else quiet + 1
+        if quiet == 3:
+            return
+    pytest.fail("the sender does not come to an end")
+
+
+def told(case, start=0):
+    """The verdicts the receiver got of this record, checked to be in order."""
+    sent = [n for n in case.receiver.sent if n.get("decisionId") == case.record_id]
+    revisions = [n["noticeRevision"] for n in sent]
+    assert revisions == sorted(revisions) and len(set(revisions)) == len(revisions)
+    return [n["verdict"] for n in sent][start:]
+
+
+def announced(case):
+    drain(case)
+    assert told(case)[-1:] == [PASS], case.receiver.sent
+    return len(told(case))
+
+
+def photo(make):
+    def made(reviewers, line, monkeypatch):  # noqa: F811
+        case = make(Case(reviewers, monkeypatch))
+        case.record_id = case.id
+        return case
+    return made
+
+
+def line_pass(reviewers, line, monkeypatch):  # noqa: F811
+    api, other, base, project = reviewers
+    enable_scoring(monkeypatch, project)
+    case = SimpleNamespace(api=api, other=other, base=base, project=project, monkeypatch=monkeypatch,
+                           receiver=Receiver(monkeypatch, project), record_id="line-pass")
+    decision_records.announce(case.receiver.directory, "line-pass")
+    return case
+
+
+def forget(case, sent=PASS):
+    """The ledger as an earlier version left it: it kept no note of what it told, and the receiver has its pass."""
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("delete from mes.outbox")
+        for name, in db.execute("select name from mes.sqlite_master where type='trigger' and name like 'notice_%'").fetchall():
+            db.execute(f"drop trigger mes.{name}")
+        for name, in db.execute("select name from mes.sqlite_master where type='table' and name like 'notice_%'").fetchall():
+            db.execute(f"drop table mes.{name}")
+    notice_follow._seen.clear()
+    case.receiver.sent[:] = [dict(decisionId=case.record_id, verdict=sent, noticeRevision=1)]
+
+
+def many(case, count):
+    """``count`` records like the one of the case, each with a picture of its own, all told as a pass."""
+    ids = [f"{run_id(case.run)}-{index}" for index in range(1, count + 1)]
+    with decision_records.connection(case.receiver.directory) as db:
+        at, body = db.execute("select at,body from mes.decisions where id=?", (case.record_id,)).fetchone()
+        for index, identifier in enumerate(ids[1:], 2):
+            row = dict(json.loads(body), decisionId=identifier, rowId=index, name=f"part-{index}.png", pixels=f"picture-{index}")
+            db.execute("insert or replace into mes.decisions(id,at,body) values(?,?,?)", (identifier, at, json.dumps(row, ensure_ascii=False)))
+            db.execute("insert into mes.notice_told(id,verdict,sure,pixels) values(?,'합격',1,?)", (identifier, row["pixels"]))
+    return ids
+
+
+def numbers(case):
+    return [n for n in case.receiver.sent if n.get("type") == "passes_changed"]
+
+
+def mails(case):
+    with decision_records.connection(case.receiver.directory) as db:
+        return [json.loads(body) for body, in db.execute("select body from mes.mail_outbox order by id")]
+
+
+def with_mail(case):
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("insert into mes.mail_route values(1,'[\"quality@plant.test\"]','admin','2026-01-01T00:00:00+00:00')")
+
+
+def objects(name):
+    """The named entry begins to object: for the conditions whose facts are the subject of tests of their own."""
+    def happen(case):
+        case.monkeypatch.setattr(pass_stops, "CONDITIONS", tuple(
+            replace(one, ask=lambda stops, given: LATER) if one.name == name else one for one in pass_stops.CONDITIONS))
+    return happen
+
+
+def a_defect_was_missed(case):
+    """``line`` lets the stored evaluation allow every pass; now it says that the model missed a defect."""
+    case.monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=30, missed=1))
+    not_evaluated(case)
+
+
+def settings(**changes):
+    return lambda case: case.settings(**changes)
+
+
+OWN, PERSON = photo(Case.automatic), photo(Case.by_person)
+REGION = {inspection_region.KEY: dict(revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}
+# condition -> [(what, the record with a pass, what arises, is it seen at once)]. What no setting and no word on the
+# picture shows (a file, time) is found by the slow round over all records.
+TABLE = {
+    "not_repeated": [],   # only an upgrade meets it: ``test_what_an_upgrade_changes_is_told_with_one_number``
+    "second_person": [("the check is switched on", PERSON, waiting, True)],
+    "basis": [("the record lost what it was judged by", OWN, without_basis, False)],
+    "settings": [
+        ("another operating model", OWN, another_model, True),
+        ("another pass criterion", OWN, settings(passRuleRevision=7), True),
+        ("another good label", OWN, settings(normalRevision=99), True),
+        ("no good label", OWN, settings(normalLabelRequired=True), True)],
+    "inspection_region": [("another region", OWN, settings(**REGION), True)],
+    "change_watch": [("held by the watch", OWN, lambda case: hold(case.project), True)],
+    "line": [("the line no longer passes it", line_pass, objects("line"), False)],
+    "stored_evaluation": [("the evaluation no longer allows it", OWN, a_defect_was_missed, False)],
+    "region_evaluated": [("the region was not evaluated", OWN, objects("region_evaluated"), False)],
+    "field_evidence": [("a stop from the field", OWN, objects("field_evidence"), False)],
+    "rejected_elsewhere": [
+        ("the same picture rejected", OWN, rejected_elsewhere, True),
+        ("the same picture rejected, a person's pass", PERSON, rejected_elsewhere, True)],
+}
+ROWS = [pytest.param(*row[1:], id=f"{name}: {row[0]}") for name, rows in TABLE.items() for row in rows]
+
+
+def test_every_condition_has_a_row():
+    assert set(TABLE) == {condition.name for condition in pass_stops.CONDITIONS}
+
+
+@pytest.mark.parametrize("stopped", ("never", "before it looked", "after it was queued", "during the transport", "after it was sent"))
+@pytest.mark.parametrize("make,happen,at_once", ROWS)
+def test_a_pass_that_was_told_and_is_none_any_more_is_corrected_once(
+        make, happen, at_once, stopped, reviewers, line, monkeypatch):  # noqa: F811
+    case = make(reviewers, line, monkeypatch)
+    before = announced(case)
+    if not at_once:
+        monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    happen(case)
+    if stopped == "before it looked":
+        notice_follow._seen.clear()
+    elif stopped == "after it was queued":
+        notice_follow.follow(case.receiver.directory)
+        notice_follow._seen.clear()
+    elif stopped == "during the transport":
+        with monkeypatch.context() as patch:
+            def cut(url, payload, headers):
+                case.receiver.sent.append(json.loads(payload))   # it may have arrived: nobody knows
+                raise KeyboardInterrupt
+            patch.setattr(decision_records.webhook_transport, "post", cut)
+            with pytest.raises(KeyboardInterrupt):
+                for _ in range(20):
+                    decision_records.deliver(case.receiver.directory)
+        notice_follow._seen.clear()
+        arrived = [n for n in case.receiver.sent if n.get("decisionId") == case.record_id][before:]
+        with decision_records.connection(case.receiver.directory) as db:
+            db.execute("update mes.outbox set due=0")
+        # The same notice again, under the same number: a receiver knows it has it.
+        kept, case.receiver.sent[:] = list(case.receiver.sent), []
+        drain(case)
+        again = [n for n in case.receiver.sent if n.get("decisionId") == case.record_id]
+        if arrived:
+            assert [(n["verdict"], n["noticeRevision"]) for n in again] == [(n["verdict"], n["noticeRevision"]) for n in arrived]
+        case.receiver.sent[:] = kept if arrived else kept + again
+    drain(case)
+    if stopped == "after it was sent":
+        notice_follow._seen.clear()
+        drain(case)
+    assert told(case, before) == [REVIEW]
+    listed, = [row for row in case.api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
+               if row["decisionId"] == case.record_id]
+    assert listed["verdict"] == REVIEW
+
+
+@pytest.mark.parametrize("since,then", (
+    (lambda case: percent(case.api, case.base, 0), [PASS]),
+    (lambda case: second_person(case.other, case.base, case.run), [PASS]),
+    (lambda case: second_person(case.other, case.base, case.run, "NG"), []),
+), ids=("the check is switched off", "the second person says good", "the second person says defect"))
+def test_a_pass_that_begins_to_stand_is_told_once(since, then, reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    waiting(case)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+    since(case)
+    drain(case)
+    notice_follow._seen.clear()
+    drain(case)
+    said = told(case, before + 1)
+    assert [verdict for verdict in said if verdict == PASS] == then and len(said) == 1
+
+
+def test_a_change_that_was_taken_back_before_it_was_told_is_no_notice(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    waiting(case)
+    percent(case.api, case.base, 0)
+    drain(case)
+    assert told(case, before) == []
+    waiting(case)
+    notice_follow.follow(case.receiver.directory)   # queued, and not sent yet
+    percent(case.api, case.base, 0)
+    drain(case)
+    assert told(case, before) == []
+
+
+def test_a_change_of_the_record_itself_is_told_once(reviewers, line, monkeypatch):  # noqa: F811
+    """What a person does queues its own notice: the comparison adds none."""
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    drain(case)
+    assert told(case, before) == [REJECT]
+    notice_follow._seen.clear()
+    drain(case)
+    assert told(case, before) == [REJECT]
+
+
+@pytest.mark.parametrize("happen,after", ((undone, REVIEW), (region_confirmed, REVIEW), (passed_again, REVIEW)),
+                         ids=("an undo", "a region confirmed as a defect", "passed again after a reject elsewhere"))
+def test_the_last_notice_says_what_the_list_says(happen, after, reviewers, line, monkeypatch):  # noqa: F811
+    case = photo(Case.by_person_with_region)(reviewers, line, monkeypatch) if happen is region_confirmed else PERSON(
+        reviewers, line, monkeypatch)
+    before = announced(case)
+    happen(case)
+    drain(case)
+    assert told(case, before)[-1:] == [after]
+
+
+@pytest.mark.parametrize("on", (True, False))
+def test_the_warning_before_the_setting_is_changed_names_the_notices(on, reviewers, line, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch)
+    stand_in(monkeypatch, held_pass)
+    case.run = upload(case.api, case.base, [f"part-{index}.png" for index in range(4)])
+    summary = terminal(case.api, case.run)
+    for pid, verdict in ((1, "OK"), (2, "OK"), (3, "NG")):
+        stand.decide(case.api, case.run, summary, pid, verdict, 0, visibleMs=600).raise_for_status()
+    ask = lambda value: case.api.get(  # noqa: E731
+        case.base + "/review/settings/raise", params=dict(percent=value)).raise_for_status().json()
+    assert ask(100)["notices"] == 0   # nothing was told yet
+    drain(case)
+    if not on:
+        percent(case.api, case.base, 100)
+        drain(case)
+    said, count = ask(100 if on else 0), len(case.receiver.sent)
+    assert said["notices"] == 2 and said["waiting"] == (2 if on else 0)
+    percent(case.api, case.base, 100 if on else 0)
+    drain(case)
+    assert [n["verdict"] for n in case.receiver.sent[count:]] == [REVIEW if on else PASS] * 2
+
+
+def test_another_receiver_was_told_nothing(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        notice_follow.receiver(db, "http://first.test")
+        notice_follow.receiver(db, "http://second.test")
+    waiting(case)
+    drain(case)
+    assert told(case, before) == []
+
+
+def test_a_receiver_that_does_not_answer_gets_what_stands_when_it_does(reviewers, line, monkeypatch):  # noqa: F811
+    """The pass may have arrived although nobody confirmed it: the correction follows all the same."""
+    case = PERSON(reviewers, line, monkeypatch)
+    case.receiver.status = 503
+    drain(case)
+    assert told(case)[-1:] == [PASS]
+    before = len(told(case))
+    waiting(case)
+    case.receiver.status = 204
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("update mes.outbox set due=0")
+    drain(case)
+    assert told(case, before) == [REVIEW]
+
+
+@pytest.mark.parametrize("stopped", (False, True))
+@pytest.mark.parametrize("on", (True, False))
+def test_a_change_of_the_setting_for_more_records_than_one_step(on, stopped, reviewers, line, monkeypatch):  # noqa: F811
+    """The receiver gets one notice for each record, the people one message for all, also when the sender is stopped
+    after every step. The setting itself waits for none of it."""
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    ids = many(case, 8)
+    with_mail(case)
+    monkeypatch.setattr(notice_follow, "STEP", 3)
+    if not on:
+        percent(case.api, case.base, 100)
+        drain(case)
+    start, sent = len(mails(case)), len(case.receiver.sent)
+    percent(case.api, case.base, 100 if on else 0)
+    assert len(case.receiver.sent) == sent   # nothing is sent inside the change
+    for _ in range(60):
+        if stopped:
+            notice_follow._seen.clear()
+        decision_records.deliver(case.receiver.directory)
+    word = REVIEW if on else PASS
+    assert sorted((n["decisionId"], n["verdict"]) for n in case.receiver.sent[sent:]) == [(i, word) for i in sorted(ids)]
+    message, = mails(case)[start:]
+    assert (message["type"], message["cause"], message["ended"], message["standing"]) == (
+        "passes_changed", "setting", 8 * on, 8 * (not on))
+    assert {item["decisionId"] for item in message["items"]} == set(ids)
+    listed = case.api.get(message["list"]).raise_for_status().json()["items"]
+    assert {row["decisionId"]: row["verdict"] for row in listed} == dict.fromkeys(ids, word)
+    newest = case.api.get(case.base + "/operations-status").raise_for_status().json()["passesChanged"][0]
+    assert (newest["kind"], newest["ended"], newest["standing"], len(newest["items"])) == ("setting", 8 * on, 8 * (not on), 8)
+
+
+def test_a_new_verdict_does_not_wait_behind_many_corrections(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    many(case, 30)
+    percent(case.api, case.base, 100)
+    for _ in range(3):
+        decision_records.deliver(case.receiver.directory)
+    start = len(case.receiver.sent)
+    run = upload(case.api, case.base, ["later.png"])
+    terminal(case.api, run)
+    for _ in range(4):
+        decision_records.deliver(case.receiver.directory)
+    sent = [notice["decisionId"] for notice in case.receiver.sent[start:]]
+    assert f"{run_id(run)}-1" in sent and any(one.startswith(run_id(case.run)) for one in sent)
+    drain(case)
+    assert sum(notice["verdict"] == REVIEW and notice["decisionId"].startswith(run_id(case.run))
+               for notice in case.receiver.sent) == 30
+
+
+def test_the_message_to_people_has_the_number_and_the_list(reviewers, line, monkeypatch):  # noqa: F811
+    from email import message_from_bytes, policy
+
+    from backend.api.v2 import alert_mail
+
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    many(case, 25)
+    with_mail(case)
+    waiting(case)
+    drain(case)
+    body, = mails(case)
+    monkeypatch.setattr(alert_mail.mail_transport, "settings", lambda: dict(sender="vision@plant.test"))
+    raw = alert_mail.compose(case.receiver.directory, body, 7, ["quality@plant.test"], "https://vision.plant.test")
+    text = message_from_bytes(raw, policy=policy.default).get_content()
+    assert "합격이던 기록 25건이 재검으로 바뀌었습니다." in text and "목록 (최근 20건 / 전체 25건)" in text
+    assert text.count("지금 재검") == 20 and "part-" in text and "/operate" in text
+
+
+@pytest.mark.parametrize("stopped", (False, True))
+@pytest.mark.parametrize("compared", (False, True), ids=("as it was left", "with every record compared again"))
+def test_what_an_upgrade_changes_is_told_with_one_number(compared, stopped, reviewers, line, monkeypatch):  # noqa: F811
+    """The passes an earlier version took over end with the first start of this one (C1)."""
+    case = photo(Case.repeated)(reviewers, line, monkeypatch)
+    many(case, 8)
+    with_mail(case)
+    forget(case)
+    monkeypatch.setattr(notice_follow, "STEP", 3)
+    if compared:
+        compared_again(case)
+    for _ in range(60):
+        if stopped:
+            notice_follow._seen.clear()
+        decision_records.deliver(case.receiver.directory)
+    number, = numbers(case)
+    message, = [mail for mail in mails(case) if mail["type"] == "passes_changed"]
+    assert number["cause"] == message["cause"] == "upgrade" and number["ended"] == message["ended"] == 8
+    assert number["standing"] == 0 and "items" not in number   # no name of a photo leaves the server
+    assert [n for n in case.receiver.sent[1:] if "decisionId" in n] == []   # no notice for each record
+    listed = case.api.get(number["list"]).raise_for_status().json()["items"]
+    assert len(listed) == 8 and {row["verdict"] for row in listed} == {REVIEW}
+    shown, = case.api.get(case.base + "/operations-status").raise_for_status().json()["passesChanged"]
+    assert (shown["kind"], shown["ended"], len(shown["items"])) == ("upgrade", 8, 8)
+
+
+def test_after_the_number_each_record_is_told_again(reviewers, line, monkeypatch):  # noqa: F811
+    case = photo(Case.repeated)(reviewers, line, monkeypatch)
+    forget(case)
+    compared_again(case)
+    drain(case)
+    assert numbers(case)[0]["ended"] == 1 and told(case) == [PASS]
+    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    stand.decide(case.api, case.run, case.api.get(case.run).json(), 1, "OK", row["decisionRevision"], override=True,
+                 visibleMs=600).raise_for_status()
+    drain(case)
+    assert told(case, 1) == [PASS]
+    waiting(case)
+    drain(case)
+    assert told(case, 1) == [PASS, REVIEW] and len(numbers(case)) == 1
+
+
+def test_a_reject_does_not_wait_for_the_number_of_an_upgrade(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    forget(case)
+    monkeypatch.setattr(notice_follow, "first_start", lambda directory, change: False)   # it is not done yet
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    decision_records.deliver(case.receiver.directory)
+    assert told(case, 1) == [REJECT]
+
+
+@pytest.mark.parametrize("make", (OWN, line_pass), ids=("a photo", "a line answer"))
+def test_a_lock_that_a_new_version_ships_shut_and_a_later_one_opens(make, reviewers, line, monkeypatch):  # noqa: F811
+    """A version with a new condition adds one name to ``CHANGES``. Shut: the passes it stops are one number. Opened by
+    a later version: the passes that stand again are one number."""
+    case = make(reviewers, line, monkeypatch)
+    before, conditions = announced(case), pass_stops.CONDITIONS
+    objects("line" if make is line_pass else "field_evidence")(case)
+    monkeypatch.setattr(notice_follow, "CHANGES", (*notice_follow.CHANGES, "lock-shut"))
+    drain(case)
+    monkeypatch.setattr(pass_stops, "CONDITIONS", conditions)
+    monkeypatch.setattr(notice_follow, "CHANGES", (*notice_follow.CHANGES, "lock-open"))
+    drain(case)
+    assert [(n["change"], n["ended"], n["standing"], n["lines"]) for n in numbers(case)] == [
+        ("lock-shut", 1, 0, int(make is line_pass)), ("lock-open", 0, 1, int(make is line_pass))]
+    assert told(case, before) == []
+
+
+def test_a_project_without_an_earlier_pass_is_told_nothing_of_an_upgrade(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    drain(case)
+    assert not numbers(case) and case.api.get(case.base + "/operations-status").raise_for_status().json()["passesChanged"] == []
+
+
+def test_who_works_on_what_compares_nothing_again(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 3600)
+    drain(case)
+    with store.transaction(case.project) as state:
+        state["reviewClaims"] = {}
+        state["accessHistory"] = [dict(at="2026-01-01T00:00:00+00:00", event="opened")]
+    monkeypatch.setattr(notice_follow, "_differing", lambda directory, db, rows: pytest.fail("compared") if rows else {})
+    notice_follow.follow(case.receiver.directory)
+    assert run_id(case.run) in case.record_id
+
+

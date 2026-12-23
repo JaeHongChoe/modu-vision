@@ -251,6 +251,10 @@ export function DetectionEditor({
     selectedBoxId: selectedBox?.id ?? null,
     upcoming: () => list.slice(listIndex + 1).filter((p) => !p.inputIssue && !reviewed(p.id)),
     hasLabels: boxes.length > 0,
+    savedLabels: (id: string, revision: number) => {
+      const saved = annotations[id];
+      return saved?.revision === revision ? saved.boxes.length : ('unknown' as const);
+    },
     reviewed: photo ? reviewed(photo.id) : false,
     settle: async () => {
       if (!photo || !(await edits.flush(photo.id))) return null;

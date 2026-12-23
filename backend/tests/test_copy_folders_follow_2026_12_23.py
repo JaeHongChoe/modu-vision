@@ -1,0 +1,594 @@
+"""The folder of a copied photo follows the current verdict of its record, in both directions (``live_copies``).
+
+Real folders and real files: a watch that copies while it runs, and the per-verdict copy of a finished inspection. After
+every step of every sequence the invariant is compared with what is on disk (``Floor.check``):
+
+- the pass folder contains only files whose record is a pass now;
+- a file whose record is a reject is in no other folder than the reject folder;
+- every copied photo is in exactly one folder.
+
+What the record says is read from the photo list and the decision list, the way a person sees it, not from the function
+under test. ``Floor.check`` waits for moves that are under way and never asks for a retry: no test here passes because a
+later start or the minute loop repaired something, unless it says so."""
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from backend.api.v2 import carried, decision_records, inspection, live_copies, store
+from backend.tests.test_carried_decisions import ledger, photo, run_id
+from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
+    decide, goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal,
+)
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+from backend.tests.test_verdict_enumeration import _people
+
+PASS, REJECT, REVIEW = "합격", "불합격", "재검"
+WORDS = {"OK": PASS, "NG": REJECT, "REVIEW": REVIEW}
+KINDS = ("watch", "sorted")
+
+
+class Floor:
+    """One project with an input and an output folder, an administrator (``api``) and an inspector (``other``)."""
+
+    def __init__(self, api, other, base, project, inbox, out):
+        self.api, self.other, self.base, self.project, self.inbox, self.out = api, other, base, project, inbox, out
+
+    def copied(self, kind, name="a.png", value=200):
+        """A photo the model could not pass by itself, copied while it waits for a person."""
+        if kind == "watch":
+            started = self.api.post(self.base + "/models/model/inspections/watch",
+                                    json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"})
+            assert started.status_code == 202, started.text
+            run = self.base + "/inspections/" + started.json()["id"]
+            (self.inbox / name).write_bytes(shade(value))
+            until(lambda: self.files(run))
+            self.api.post(run + "/cancel")
+            until(lambda: self.api.get(run).json()["state"] not in ("running", "accepted", "paused"), 30)
+            until(lambda: not inspection._workers, 30)   # the input folder is free again
+            (self.inbox / name).unlink()
+            summary = self.api.get(run).json()
+        else:
+            run, summary = self.inspected(name, value)
+            self.api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
+        return SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=photo(self.api, run)["id"])
+
+    def inspected(self, name="b.png", value=200):
+        sent = self.api.post(self.base + "/models/model/inspections/upload",
+                             files=[("files", (name, shade(value), "image/png"))]).raise_for_status()
+        run = self.base + "/inspections/" + sent.json()["id"]
+        return run, terminal(self.api, run)
+
+    def files(self, run):
+        """Every visible copy of an inspection's photos: ``[(photo, folder)]``."""
+        run = run_id(run)
+        with decision_records.connection(store.v2_dir(self.project)) as db:
+            of = dict(db.execute("select distinct snapshot,run from mes.copy_files where snapshot!=''"))
+        found = []
+        for file in self.out.rglob("*"):
+            if not file.is_file() or any(part.startswith(".") for part in file.relative_to(self.out).parts):
+                continue
+            if file.parent.parent == self.out:
+                mine = file.name.startswith(run + "-")
+                pid = file.name.split("-")[1] if mine else None
+            else:
+                mine, pid = of.get(file.parent.parent.name) == run, file.name.split("-")[0]
+            if mine:
+                found.append((int(pid), file.parent.name))
+        return sorted(found)
+
+    def said(self, part):
+        """The folder the lists of the product stand for now."""
+        row = photo(self.api, part.run, part.pid)
+        shown = WORDS[row["decision"] or row["verdict"]]
+        record = ledger(self.api, self.base)[f"{part.id}-{part.pid}"]
+        assert (record["verdict"] == PASS) == (shown == PASS), (record["verdict"], shown)
+        return record["verdict"]
+
+    def check(self, part, expected=None, copies=1):
+        live_copies.settle(self.project, wait=None, join=True)
+        said, where = self.said(part), self.files(part.run)
+        assert where == [(part.pid, said)] * copies, (said, where)
+        assert expected is None or said == expected, (said, expected)
+        assert self.issues() is None
+
+    def issues(self):
+        found = self.api.get(self.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+        return found and (found["missing"], found["waiting"],
+                          [(item["state"], item.get("place"), item.get("target")) for item in found["items"]])
+
+    def say(self, part, word, who=None, **more):
+        """A person's verdict, or with ``None`` the undo of their own."""
+        who, row = who or self.api, photo(self.api, part.run, part.pid)
+        revision = row["decisionRevision"]
+        if word is None:
+            answer = who.delete(f"{part.run}/photos/{part.pid}/decision",
+                                params=dict(revision=revision, policyRevision=part.summary["policyRevision"]))
+        else:
+            answer = decide(who, part.run, part.summary, part.pid, word, revision, **{"override": revision > 0, "visibleMs": 700, **more})
+        assert answer.status_code == 200, answer.text
+
+    def second(self, part, verdict):
+        """The other person's answer in the second check."""
+        item, = [row["id"] for row in self.other.get(self.base + "/review").raise_for_status().json()["items"]
+                 if row["kind"] == "second" and row["run"] == part.id]
+        for action in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=700)):
+            self.other.post(self.base + "/review/actions", json=dict(item=item, **action)).raise_for_status()
+
+    def settle(self, part, word):
+        revision = photo(self.api, part.run, part.pid)["decisionRevision"]
+        self.api.post(f"{part.run}/photos/{part.pid}/settlement", json=dict(
+            decision=word, reason="부품 확인", revision=revision, policyRevision=part.summary["policyRevision"])).raise_for_status()
+
+    def preview(self):
+        return self.api.get(self.base + "/review/settings/raise?percent=100").raise_for_status().json()["passFolder"]
+
+
+@pytest.fixture
+def floor(team, tmp_path_factory, monkeypatch):  # noqa: F811
+    app, api = team
+    place = tmp_path_factory.mktemp("folders")   # the product refuses a folder inside its own data folder
+    inbox, out = place / "in", place / "out"
+    inbox.mkdir()
+    out.mkdir()
+    config = place / "folders.json"
+    config.write_text(json.dumps({"input": {"cam": str(inbox)}, "output": {"sorted": str(out)}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", f"{inbox}:{out}")
+    stand_in(monkeypatch, held_pass)
+    monkeypatch.setattr(inspection, "load_watch_model", lambda request, project, recipe: object())
+    with api:
+        api.headers.update(login(api, "admin"))
+        _, base, project = goodbad(app.state.core, api, "사본 폴더")
+        other = _people(app, api, base, monkeypatch)["member"]
+        yield Floor(api, other, base, project, inbox, out)
+        for run in api.get(base + "/inspections").json()["items"]:
+            if run["state"] in ("running", "paused", "accepted"):
+                api.post(f"{base}/inspections/{run['id']}/cancel")
+        until(lambda: not inspection._workers, 30)
+        other.close()
+
+
+# ---------------------------------------------------------------- one person
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_file_goes_where_a_person_sends_the_photo_and_back(floor, kind):
+    part = floor.copied(kind)
+    floor.check(part, REVIEW)
+    for word, expected in (("OK", PASS), (None, REVIEW), ("OK", PASS), ("NG", REJECT), (None, REVIEW), ("NG", REJECT),
+                           ("OK", PASS), ("NG", REJECT), ("OK", PASS), (None, REVIEW)):
+        floor.say(part, word)
+        floor.check(part, expected)
+
+
+@pytest.mark.parametrize("word,expected", [("OK", PASS), ("NG", REJECT)])
+def test_the_file_moves_in_the_request_that_changes_the_verdict(floor, word, expected):
+    """Nothing else runs: no start, no minute loop, no second request."""
+    part = floor.copied("watch")
+    floor.say(part, word)
+    until(lambda: floor.files(part.run) == [(part.pid, expected)], 5)
+
+
+def test_both_kinds_of_copy_of_one_photo_follow_together(floor):
+    part = floor.copied("watch")
+    floor.api.post(part.run + "/copy", json={"folder": "sorted"}).raise_for_status()
+    floor.check(part, REVIEW, copies=2)
+    for word, expected in (("OK", PASS), ("NG", REJECT), (None, REVIEW)):
+        floor.say(part, word)
+        floor.check(part, expected, copies=2)
+
+
+def test_the_other_photos_of_the_inspection_stay_where_they_are(floor):
+    sent = floor.api.post(floor.base + "/models/model/inspections/upload", files=[
+        ("files", (f"{value}.png", shade(value), "image/png")) for value in (100, 150, 200)]).raise_for_status()
+    run = floor.base + "/inspections/" + sent.json()["id"]
+    summary = terminal(floor.api, run)
+    floor.api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
+    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=2)
+    floor.say(part, "OK")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(run) == [(1, REVIEW), (2, PASS), (3, REVIEW)]
+    floor.say(SimpleNamespace(**{**vars(part), "pid": 3}), "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(run) == [(1, REVIEW), (2, PASS), (3, REJECT)]
+
+
+# ---------------------------------------------------------------- two people, and the setting
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("end", ["agrees", "disagrees, settled as a reject", "disagrees, settled as good"])
+def test_with_the_second_check_on_a_pass_is_in_the_pass_folder_after_its_second_person(floor, kind, end):
+    percent(floor.api, floor.base, 100)
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, REVIEW)
+    floor.second(part, "OK" if end == "agrees" else "NG")
+    floor.check(part, PASS if end == "agrees" else REVIEW)
+    if end != "agrees":
+        floor.settle(part, "NG" if "reject" in end else "OK")
+        floor.check(part, REJECT if "reject" in end else None)
+    floor.say(part, "NG")
+    floor.check(part)
+    floor.say(part, None)
+    floor.check(part)
+
+
+def test_a_reject_needs_no_second_person(floor):
+    percent(floor.api, floor.base, 100)
+    part = floor.copied("watch")
+    floor.say(part, "NG")
+    floor.check(part, REJECT)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_setting_moves_the_passes_of_one_person_both_ways(floor, kind):
+    part, confirmed = floor.copied(kind), floor.copied(kind, "c.png", 90)
+    rejected = floor.copied(kind, "n.png", 60)
+    floor.say(part, "OK")
+    floor.say(rejected, "NG")
+    percent(floor.api, floor.base, 100)
+    floor.say(confirmed, "OK")
+    floor.second(confirmed, "OK")
+    for value, expected in ((100, REVIEW), (0, PASS), (100, REVIEW), (0, PASS)):
+        percent(floor.api, floor.base, value)
+        floor.check(part, expected)
+        floor.check(confirmed, PASS)
+        floor.check(rejected, REJECT)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_previewed_number_is_the_number_of_files_that_leave_the_pass_folder(floor, kind):
+    first, second = floor.copied(kind), floor.copied(kind, "c.png", 90)
+
+    def in_pass():
+        live_copies.settle(floor.project, wait=None, join=True)
+        return sum(folder == PASS for part in (first, second) for _, folder in floor.files(part.run))
+
+    def raised(expected):
+        """Preview, raise, count what left; then off again, which brings them back."""
+        told, before = floor.preview(), in_pass()
+        percent(floor.api, floor.base, 100)
+        assert told == before - in_pass() == expected
+        percent(floor.api, floor.base, 0)
+        assert in_pass() == before
+
+    raised(0)                      # both files wait in the review folder
+    floor.say(first, "OK")         # a confirmed pass moved a file into the pass folder
+    raised(1)
+    raised(1)                      # the normal order: off moved it back
+    floor.say(second, "OK")
+    raised(2)
+    floor.say(first, "NG")         # one moved out again
+    raised(1)
+    floor.say(second, None)
+    raised(0)
+
+
+# ---------------------------------------------------------------- the same photo in another inspection
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_reject_of_the_same_photo_elsewhere_takes_the_file_out(floor, kind):
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    run, summary = floor.inspected("again.png")
+    again = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(again, "NG", floor.other)
+    assert carried.idle(30)
+    floor.check(part, REVIEW)
+    floor.say(again, None, floor.other)
+    assert carried.idle(30)
+    floor.check(part)
+    floor.say(part, "OK")
+    floor.check(part)
+
+
+def test_the_file_of_a_deleted_inspection_still_leaves_the_pass_folder(floor):
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    floor.api.post(part.run + "/archive", json={}).raise_for_status()
+    floor.api.delete(part.run).raise_for_status()
+    percent(floor.api, floor.base, 100)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(part.run) == [(1, REVIEW)]
+    percent(floor.api, floor.base, 0)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(part.run) == [(1, WORDS["OK"] if ledger(floor.api, floor.base)[f"{part.id}-1"]["verdict"] == PASS else REVIEW)]
+
+
+# ---------------------------------------------------------------- a stop between every two steps
+
+class Stopped(Exception):
+    """The server ends here: nothing after this line of the move runs, and nothing tries it again before the next start."""
+
+
+STEPS = {   # the function of the move at which the server ends, and whether its work was still done
+    "the verdict is saved, the move did not begin": ("_settle_file", False),
+    "before the file is looked for": ("_move", False),
+    "before the rename": ("_into", False),
+    "the file is renamed, nothing is recorded": ("_into", True),
+    "before the result is recorded": ("_record", False),
+}
+CHANGES = {"into the pass folder": ((), "OK", PASS), "pass to reject": (("OK",), "NG", REJECT),
+           "pass taken back": (("OK",), None, REVIEW), "review to reject": ((), "NG", REJECT),
+           "reject to pass": (("NG",), "OK", PASS), "reject taken back": (("NG",), None, REVIEW)}
+
+
+def ends_at(patch, step):
+    name, done = STEPS[step]
+    real = getattr(live_copies, name)
+
+    def stop(*args, **kwargs):
+        if done:
+            real(*args, **kwargs)
+        raise Stopped()
+    patch.setattr(live_copies, name, stop)
+
+
+@pytest.mark.parametrize("step", STEPS)
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_stop_at_any_step_of_a_move_ends_in_the_right_folder(floor, monkeypatch, step, change):
+    before, word, expected = CHANGES[change]
+    part = floor.copied("watch" if len(change) % 2 else "sorted")
+    for earlier in before:
+        floor.say(part, earlier)
+    floor.check(part)
+    with monkeypatch.context() as patch:
+        ends_at(patch, step)
+        floor.say(part, word)
+        live_copies.settle(floor.project, wait=None, join=True)
+    assert len(floor.files(part.run)) == 1
+    _restart(floor.project)
+    floor.check(part, expected)
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_a_verdict_changed_again_after_the_stop_wins(floor, monkeypatch, step):
+    """The queue names a file, not a folder: what was under way when the server ended is not carried out blindly."""
+    part = floor.copied("watch")
+    with monkeypatch.context() as patch:
+        ends_at(patch, step)
+        floor.say(part, "OK")
+        live_copies.settle(floor.project, wait=None, join=True)
+        floor.say(part, "NG")
+        live_copies.settle(floor.project, wait=None, join=True)
+    _restart(floor.project)
+    floor.check(part, REJECT)
+
+
+@pytest.mark.parametrize("value", [100, 0])
+def test_a_stop_after_the_setting_is_saved(floor, monkeypatch, value):
+    from backend.api.v2 import second_check_raise
+
+    part = floor.copied("sorted")
+    percent(floor.api, floor.base, 100 - value)
+    floor.say(part, "OK")
+    floor.check(part, PASS if value else REVIEW)
+    with monkeypatch.context() as patch:
+        patch.setattr(second_check_raise, "follow", lambda *args, **kwargs: 0)
+        percent(floor.api, floor.base, value)
+    _restart(floor.project)
+    floor.check(part, REVIEW if value else PASS)
+
+
+def test_an_agreement_that_was_not_saved_leaves_the_file_in_the_review_folder(floor, monkeypatch):
+    """The file is queued before the answer is committed; the server ends in between."""
+    percent(floor.api, floor.base, 100)
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    real = live_copies.take_back
+
+    def stop(*args, **kwargs):
+        real(*args, **kwargs)
+        raise RuntimeError("stopped before the commit")
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "take_back", stop)
+        with pytest.raises(Exception):
+            floor.second(part, "OK")
+    _restart(floor.project)
+    floor.check(part, REVIEW)
+    item, = [row["id"] for row in floor.other.get(floor.base + "/review").json()["items"] if row["kind"] == "second"]
+    floor.other.post(floor.base + "/review/actions", json=dict(item=item, action="decide", verdict="OK", visibleMs=700)).raise_for_status()
+    floor.check(part, PASS)
+
+
+@pytest.mark.parametrize("word,expected", [("NG", REJECT), ("OK", PASS), (None, REVIEW)])
+@pytest.mark.parametrize("visible", [False, True], ids=["before the rename", "after the rename"])
+def test_a_stop_during_the_publication_of_a_copy(floor, monkeypatch, visible, word, expected):
+    """The per-verdict copy: what the server left is compared with the records of the next start."""
+    run, summary = floor.inspected("a.png")
+    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(part, "OK")
+    rename = inspection.os.rename
+
+    def stopped(*args, **kwargs):
+        if visible:
+            rename(*args, **kwargs)
+        raise OSError("stopped")
+    with monkeypatch.context() as patch:
+        patch.setattr(inspection.os, "rename", stopped)
+        patch.setattr(inspection, "_publication_stopped", lambda *args: None)
+        try:
+            floor.api.post(run + "/copy", json={"folder": "sorted"})
+        except OSError:
+            pass
+    assert floor.files(run) == ([(1, PASS)] if visible else [])
+    if word != "OK":
+        floor.say(part, word)
+    _restart(floor.project)
+    if visible:
+        floor.check(part, expected)
+    else:
+        assert floor.files(run) == [] and floor.issues() is None
+        floor.api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
+        floor.check(part, expected)
+
+
+# ---------------------------------------------------------------- nobody can change the verdict while a file goes in
+
+def test_a_reject_waits_for_a_file_on_its_way_into_the_pass_folder(floor, monkeypatch):
+    """Rule C5: the verdict is read and the file renamed in one step. A reject that arrives in between is saved after it
+    and moves the file on."""
+    part, real, rejected = floor.copied("watch"), live_copies._into, []
+    other = threading.Thread(target=lambda: (floor.say(part, "NG", floor.other), rejected.append(True)))
+
+    def slow(parent, name, places, target):
+        if target == PASS:
+            other.start()
+            time.sleep(.6)
+            assert not rejected, "the reject was saved while the file was on its way into the pass folder"
+        return real(parent, name, places, target)
+    monkeypatch.setattr(live_copies, "_into", slow)
+    floor.say(part, "OK")
+    other.join(30)
+    assert rejected
+    floor.check(part)
+    assert floor.files(part.run) != [(part.pid, PASS)]
+
+
+# ---------------------------------------------------------------- a folder that cannot be written
+
+def blocked(floor, kind, folder):
+    """A file stands where the verdict folder belongs: nothing can be moved there."""
+    where = floor.out if kind == "watch" else next(path for path in floor.out.iterdir() if path.is_dir())
+    path = where / folder
+    if path.is_dir():
+        path.rmdir()
+    path.write_bytes(b"")
+    return path
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("before,word,folder,place", [
+    ((), "OK", PASS, REVIEW), ((), "NG", REJECT, REVIEW), (("OK",), "NG", REJECT, REVIEW), (("OK",), None, REVIEW, PASS)])
+def test_a_folder_that_cannot_be_written_is_told_until_the_file_is_there(floor, kind, before, word, folder, place):
+    """The verdict stands at once. The status says where the file lies and where it belongs, and the minute loop
+    (``live_copies.retry_waiting``) moves it when the folder can be written again."""
+    part = floor.copied(kind)
+    for earlier in before:
+        floor.say(part, earlier)
+    floor.check(part)
+    path = blocked(floor, kind, folder)
+    floor.say(part, word)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.said(part) == folder
+    assert floor.files(part.run) == [(part.pid, place)]
+    assert floor.issues() == (0, 1, [("waiting", place, folder)])
+    live_copies._retry_at.clear()
+    live_copies.retry_waiting(floor.project)
+    assert floor.issues() == (0, 1, [("waiting", place, folder)])   # tried again, not reported twice
+    path.unlink()
+    live_copies._retry_at.clear()
+    live_copies.retry_waiting(floor.project)
+    floor.check(part, folder)
+
+
+def test_an_output_folder_that_is_away_is_told_and_the_file_moves_when_it_is_back(floor):
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    away = floor.out.with_name("away")
+    floor.out.rename(away)
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.issues() == (0, 1, [("waiting", PASS, REJECT)])
+    away.rename(floor.out)
+    _restart(floor.project)
+    floor.check(part, REJECT)
+
+
+# ---------------------------------------------------------------- a file that is no longer there
+
+def test_a_pass_that_was_taken_from_the_pass_folder_and_rejected_later_is_reported(floor):
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    file, = [path for path in floor.out.rglob("*.png")]
+    file.unlink()   # the next process took it, as it may
+    percent(floor.api, floor.base, 0)
+    assert floor.issues() is None
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.issues() == (1, 0, [("missing", None, None)])
+
+
+def test_a_file_that_was_removed_from_another_folder_is_no_missing_part(floor):
+    part = floor.copied("watch")
+    file, = [path for path in floor.out.rglob("*.png")]
+    file.unlink()
+    for word in ("OK", "NG", None):
+        floor.say(part, word)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.issues() is None and floor.files(part.run) == []
+
+
+# ---------------------------------------------------------------- copies of an earlier version
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_upgrade_moves_no_earlier_copy_until_its_verdict_changes(floor, kind):
+    """The earlier version left a reject in the review folder and kept no list."""
+    part = floor.copied(kind)
+    with pytest.MonkeyPatch.context() as earlier:
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        floor.say(part, "NG")
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("delete from mes.copy_files")
+    _restart(floor.project, upgrade=True)
+    live_copies.settle(floor.project, retry=True, wait=None)
+    assert floor.files(part.run) == ([(part.pid, REVIEW)] if kind == "watch" else [])  # ``files`` reads the list for the rest
+    assert len([path for path in floor.out.glob("**/재검/*.png")]) == 1
+    if kind == "watch":
+        floor.say(part, "OK")
+        floor.check(part, PASS)
+
+
+# ---------------------------------------------------------------- the model's own pass
+
+def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch):
+    """No person says anything: what stops the pass at every exit takes its file out in the minute loop."""
+    from backend.tests.test_crosscheck_paths import allow_exception
+    from backend.tests.test_drift_hold_paths import hold
+
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    part = floor.copied("watch")
+    assert floor.files(part.run) == [(part.pid, PASS)]
+    hold(floor.project)
+    live_copies._retry_at.clear()
+    live_copies._compare_at.clear()
+    live_copies.retry_waiting(floor.project)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    assert floor.issues() is None
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+
+
+def test_a_store_with_two_queues_keeps_every_row_in_one(tmp_path):
+    """An earlier version kept one row per photo, and the files of per-verdict copies in a table of their own."""
+    with decision_records.connection(tmp_path) as db:
+        db.execute("drop table mes.live_copy_returns")
+        db.execute("""create table mes.live_copy_returns(run text not null, pid integer not null, name text not null,
+            photo text, folder text not null, state text not null, reason text, actor text, at text not null,
+            settledAt text, detail text, upgrade integer not null default 0, ackBy text, ackAt text, ackNote text,
+            primary key(run, pid))""")
+        db.execute("""create table mes.export_copy_returns(run text not null, pid integer not null, snapshot text not null,
+            name text not null, photo text, folder text not null, state text not null, reason text, actor text,
+            at text not null, settledAt text, detail text, ackBy text, ackAt text, ackNote text,
+            primary key(run, pid, snapshot))""")
+        db.execute("""insert into mes.live_copy_returns(run,pid,name,folder,state,at,upgrade,ackBy)
+                      values('r',1,'a','out','missing','t',1,'someone')""")
+        db.executemany("insert into mes.export_copy_returns(run,pid,snapshot,name,folder,state,at) values('r',1,?,'a','out',?,'t')",
+                       [("first", "moved"), ("second", "failed")])
+    for _ in range(2):   # and once more: nothing is left to do
+        with decision_records.connection(tmp_path) as db:
+            assert db.execute("""select publication,snapshot,state,upgrade,ackBy from mes.live_copy_returns
+                                 order by publication""").fetchall() == [
+                ("", None, "missing", 1, "someone"), ("first", "first", "moved", 0, None), ("second", "second", "failed", 0, None)]
+            assert not db.execute("select 1 from mes.sqlite_master where name like 'export_copy_returns%' "
+                                  "or name like '%_by_photo'").fetchall()
