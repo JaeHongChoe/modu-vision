@@ -166,7 +166,7 @@ def test_batch_with_class_prefix(tmp_path):
 
 def test_period_off_staging_links_and_restart(tmp_path):
     unrecorded = publish(tmp_path, recorded=False)
-    stage = publish(tmp_path, name=".stage")
+    stage = publish(tmp_path, recorded=False, name=".stage")  # a batch is recorded once it has its name
     (tmp_path / "합격").symlink_to(stage.parent, target_is_directory=True)
     (tmp_path / "별칭_복사 2026-12-01_120000").symlink_to(stage.parents[1], target_is_directory=True)
     fresh = publish(tmp_path, name="작업")
