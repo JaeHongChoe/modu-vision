@@ -137,24 +137,12 @@ def list_refused(data):
     for file in sorted((Path(data) / "projects").glob("*/v2/line-decisions.sqlite")):
         if any(path.is_symlink() for path in (file, file.parent, file.parent.parent)):
             continue
-        try:
-            with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                if not db.execute("select 1 from sqlite_master where name='hook'").fetchone():
-                    continue  # no receiver has ever been registered
-                urls = [url for (url,) in db.execute("select url from hook where url is not null")]
-        except sqlite3.Error:
-            # deploy/upgrade runs this between the new installation and the start. One project's ledger is no reason
-            # to leave the server down: the start itself reports a store it cannot use.
-            print(file.parent.parent.name, "판정 통보 주소를 확인하지 못했습니다(could not be checked). "
-                  "시작한 뒤 이 프로젝트의 판정 기록과 통보 설정을 확인하십시오.", sep=" | ")
-            continue
-        for url in urls:
-            try:
-                destination(url)
-            except DestinationError as exc:
-                print(file.parent.parent.name, urlsplit(url).hostname, str(exc), sep=" | ")
-            except ValueError:
-                print(file.parent.parent.name, "판정 통보 주소의 형식이 올바르지 않습니다. 주소를 다시 저장하십시오.", sep=" | ")
+        with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            for (url,) in db.execute("select url from hook"):
+                try:
+                    destination(url)
+                except DestinationError as exc:
+                    print(file.parent.parent.name, urlsplit(url).hostname, str(exc), sep=" | ")
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ def _pending(*, mail: bool) -> str:
 
 
 def webhook_enabled(db) -> bool:
-    return db.execute("select 1 from mes.hook where url is not null").fetchone() is not None
+    return db.execute("select 1 from mes.hook").fetchone() is not None
 
 
 # Turning the webhook off preserves operating alerts, even before the first

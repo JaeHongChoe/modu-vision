@@ -740,12 +740,6 @@ export const overview = {
     title: '현장 확인 결과를 다시 세어 자동 합격을 닫았습니다',
     units: (count: number) => `다시 센 검사 조건은 ${num(count)}개입니다.`,
   },
-  receiverReentry: {
-    title: '판정 통보 수신 주소 재등록 필요',
-    body: (message: string, held: number, admin: boolean) =>
-      `${message} 새 통보는 보내지 않고 보관하며, 등록하면 접수한 순서대로 보냅니다. 보관 중 ${num(held)}건.${admin ? '' : ' 서버 관리자에게 등록을 요청하십시오.'}`,
-    link: '통보 주소 등록',
-  },
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',
     body: (count: number, when: string | null) =>

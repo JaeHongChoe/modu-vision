@@ -39,7 +39,7 @@ def site(tmp_path):
     root = tmp_path / "checkout"
     deploy = root / "deploy"
     deploy.mkdir(parents=True)
-    for name in ("install", "install-lock", "install-service", "self-signed-cert", "check-other-installation", "run",
+    for name in ("install", "install-service", "self-signed-cert", "check-other-installation", "run",
                  "modu-team.service", "modu-team-backup.service", "modu-team-backup.timer"):
         shutil.copy2(ROOT / "deploy" / name, deploy / name)
     for name in ("check-installation", "install-runtime", "install-optional", "teamctl"):
@@ -51,8 +51,7 @@ def site(tmp_path):
     (root / "web").mkdir()
     tools = tmp_path / "bin"
     tools.mkdir()
-    npm = '#!/bin/sh\n[ "$1" = run ] || exit 0\nmkdir -p .build/dist && echo page > .build/dist/index.html\n'
-    for name, text in (("uv", UV), ("npm", npm), ("systemctl", "#!/bin/sh\nexit 1\n"),
+    for name, text in (("uv", UV), ("npm", STUB), ("systemctl", "#!/bin/sh\nexit 1\n"),
                        ("nvidia-smi", "#!/bin/sh\nexit 1\n")):
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)

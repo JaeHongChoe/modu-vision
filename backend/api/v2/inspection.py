@@ -4,7 +4,7 @@ from collections import Counter
 from concurrent.futures import Future
 import contextvars
 import csv
-from contextlib import ExitStack, closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
@@ -1269,56 +1269,30 @@ def inspect_folder(project_id: str, model_id: str, request: Request, body: Folde
                      folder_identity=[st.st_dev, st.st_ino])
 
 
-RESTORED_WATCH = "복원 또는 데이터 폴더 이동 뒤 중지되었습니다. 폴더 승인을 다시 받은 뒤 시작하십시오."
-
-
-@contextmanager
-def _watch_input(request, db, folder, copy_to):
-    """The identity of an approved input folder that no other live watch reads, inside the registry transaction."""
-    with registry.registered(request, "input", folder, db=db) as (source, fd):
-        identity = os.fstat(fd)
-        project_root = Path(request.app.state.project_dir).resolve()
-        for job in ledger().active("inspection"):
-            if Path(job["project_key"]).resolve().parent != project_root:
-                continue
-            spec = json.loads(job["spec_json"])
-            if not spec.get("watch"):
-                continue
-            registered = db.execute("select input from folders where name=?", (spec.get("folder"),)).fetchone()
-            if (spec.get("watchFolderIdentity") == [identity.st_dev, identity.st_ino]
-                    or registered and registered["input"] and registry.absolute(registered["input"]) == source):
-                raise ApiV2Error(409, "watch_input_in_use", "이 입력 폴더를 사용하는 실시간 검사가 이미 있습니다.")
-        if copy_to:
-            with registry.registered(request, "output", copy_to, db=db) as (dest, _):
-                registry.overlap(source, dest)
-        yield [identity.st_dev, identity.st_ino]
-
-
 @router.post("/models/{model_id}/inspections/watch", status_code=202, response_model=InspectionReceipt,
              openapi_extra=policy("destructive", watch.Watch))
 def start_watch(project_id: str, model_id: str, request: Request, body: watch.Watch):
     project = routes._project(request)
     # Hold the registry transaction until the watch is present in the job ledger.
     with registry.registry(request) as db:
-        with _watch_input(request, db, body.folder, body.copyTo) as identity:
-            return start(request, project, model_id, (), body.folder, body.model_dump(), folder_identity=identity)
-
-
-@contextmanager
-def _restored_input(request, root):
-    """A person starts a watch again that a restore or a move of the data folder stopped (team_restore.settle)."""
-    with connection(root) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
-    if not spec.get("watch"):
-        raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
-    with registry.registry(request) as db, ExitStack() as folders:
-        try:
-            identity = folders.enter_context(_watch_input(request, db, spec["folder"], spec["watch"].get("copyTo")))
-        except ApiV2Error as exc:
-            if exc.code == "folder_outside_roots":
-                raise ApiV2Error(409, "watch_folder_unapproved", RESTORED_WATCH) from exc
-            raise
-        yield identity
+        with registry.registered(request, "input", body.folder, db=db) as (source, fd):
+            identity = os.fstat(fd)
+            project_root = Path(request.app.state.project_dir).resolve()
+            for job in ledger().active("inspection"):
+                if Path(job["project_key"]).resolve().parent != project_root:
+                    continue
+                spec = json.loads(job["spec_json"])
+                if not spec.get("watch"):
+                    continue
+                registered = db.execute("select input from folders where name=?", (spec.get("folder"),)).fetchone()
+                if (spec.get("watchFolderIdentity") == [identity.st_dev, identity.st_ino]
+                        or registered and registered["input"] and registry.absolute(registered["input"]) == source):
+                    raise ApiV2Error(409, "watch_input_in_use", "이 입력 폴더를 사용하는 실시간 검사가 이미 있습니다.")
+            if body.copyTo:
+                with registry.registered(request, "output", body.copyTo, db=db) as (dest, _):
+                    registry.overlap(source, dest)
+        return start(request, project, model_id, (), body.folder, body.model_dump(),
+                     folder_identity=[identity.st_dev, identity.st_ino])
 
 
 @router.post("/inspections/{jid}/watch/{action}", responses={200: {"model": InspectionStatus}},
@@ -1326,28 +1300,18 @@ def _restored_input(request, root):
 def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"], request: Request):
     root = context(request, jid)
     project = routes._project(request)
-    with ExitStack() as stack:
-        identity = None
-        if action == "resume" and ledger().get(jid).state == "interrupted":
-            identity = stack.enter_context(_restored_input(request, root))
-        stack.enter_context(_guard)
-        db = stack.enter_context(connection(root))
+    with _guard, connection(root) as db:
         if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
             raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
-        if identity is None and ledger().get(jid).state not in ("accepted", "running"):
+        if ledger().get(jid).state not in ("accepted", "running"):
             raise ApiV2Error(409, "job_finished", "종료되는 실시간 검사는 변경할 수 없습니다.")
         watch.ensure_activity(db)
         if action == "resume":
             watch_schema(db)
             db.execute("delete from watch_error")
             db.execute("update input_activity set resumed=?", (time.time(),))
-        if identity is not None:
-            # The same folder can have another device and file number on this server or after the move.
-            db.execute("update run set spec=json_set(spec,'$.watchFolderIdentity',json(?))", (json.dumps(identity),))
         db.execute("update watch_state set paused=?", (action == "pause",))
         db.commit()
-        if identity is not None:
-            transition(jid, "resume")
         if action == "resume":
             launch(request, project, root)
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
@@ -1584,10 +1548,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
-    restored = state == "interrupted"
-    if restored:
-        # A restore or a move of the data folder stopped it. A watch can be started again (below);
-        # any other inspection stays as a stopped one that operators can open.
+    if state == "interrupted":
+        # Restoring a backup leaves the old watch stopped. Use the existing
+        # stopped inspection state so operators can open it and start a new watch.
         state = "aborted"
     inspection_counts.ensure(root)
     with connection(root) as db:
@@ -1661,8 +1624,6 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         if recipe.get("watch"):
             paused = db.execute("select paused from watch_state").fetchone()[0]
             error = watch_error(db)
-            if restored:
-                state, recipe["stopReason"] = "failed", RESTORED_WATCH
             if state == "running" and error:
                 state = "failed"
                 recipe["stopReason"] = error
@@ -1844,9 +1805,6 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
             transition(jid, "abort")
         elif state == "running":
             transition(jid, "stop")
-        elif state == "interrupted" and json.loads(registered_job(project, jid)["spec_json"]).get("watch"):
-            transition(jid, "resume")  # the ledger ends an interrupted job only from its accepted state
-            transition(jid, "abort")
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
                                      reader=getattr(request.state, "blind_reader", None)), display_names.display_zone(request))
 

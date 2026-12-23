@@ -239,15 +239,6 @@ class LegacyHistoryHeld(BaseModel):
     at: str | None
 
 
-RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."
-
-
-class ReceiverReentry(BaseModel):
-    """A restored project notified a receiver, and nobody has registered it again or ended the notices yet."""
-    message: str
-    heldCount: int
-
-
 class HeldNotices(BaseModel):
     """Decision notices that are held back because the project cannot be read (``decision_records.CannotTell``)."""
     count: int
@@ -271,7 +262,6 @@ class OperationsStatus(BaseModel):
     retryingAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     heldAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     webhookBlocked: bool = False
-    receiverReentry: ReceiverReentry | None = None
     heldNotices: HeldNotices | None = None
     activeRejectStop: RejectStop | None = None
     exceptionWithdrawal: ExceptionWithdrawal | None = None
@@ -353,9 +343,8 @@ def watch_sources(project, active, archives, default, *, now):
         watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
         row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                            options.get("expectedIntervalSeconds") or default, watch_state, now=now)
-        reason = inspection.RESTORED_WATCH if state == "interrupted" else error or "실시간 검사가 중지되었습니다."
-        items.append(dict(row, displayName=spec.get("folder"), stopReason=reason if watch_state == "stopped" else None,
-                              canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates))
+        items.append(dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
+                              canResume=bool(error), duplicateFrames=duplicates))
     return items
 
 
@@ -482,8 +471,6 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                                              message=decision_records.NOTICES_HELD)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
-            elif decision_records.held_after_restore(db):
-                result["receiverReentry"] = dict(message=RECEIVER_REENTRY, heldCount=decision_records.queue_state(db)[0])
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
@@ -620,7 +607,7 @@ def queue_alerts(project, *, now=None):
         db.execute("""create table if not exists mes.input_stopped(
                       kind text, id text, last_photo text, primary key(kind,id))""")
         alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)})
-        if not (alert_retries.webhook_enabled(db) or decision_records.held_after_restore(db)):
+        if not alert_retries.webhook_enabled(db):
             return
         prior = {(kind, identifier): last for kind, identifier, last in
                  db.execute("select kind,id,last_photo from mes.input_stopped")}

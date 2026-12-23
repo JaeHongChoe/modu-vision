@@ -2862,7 +2862,6 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
-  receiverReentry?: ReceiverReentry | null;
   heldNotices?: HeldNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
@@ -3492,11 +3491,6 @@ export type ReadingRegionDraft_Output = {
   recognizer?: "mobile" | "server";
   enhanced?: boolean;
   automatic?: boolean;
-};
-
-export type ReceiverReentry = {
-  message: string;
-  heldCount: number;
 };
 
 export type RecipeRequest = {
@@ -4579,7 +4573,6 @@ export type WebhookState = {
   configuredBy?: string | null;
   enabled: boolean;
   url: string | null;
-  reentryRequired?: boolean;
   pendingCount: number;
   failedCount?: number;
   attempts: Array<DeliveryAttempt>;

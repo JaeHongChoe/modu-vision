@@ -27,10 +27,6 @@ os.environ.pop('MV_TIMEZONE', None)
 if hasattr(time, 'tzset'):
     time.tzset()
 
-# A backup asks the installed service which secret files to leave out. No test may read this account's own service:
-# a test about that names its own environment file.
-os.environ['MODU_SERVICE_ENV'] = os.devnull
-
 # MODU_TEST_DATA_DIR names an explicit folder for this session (a reviewer's or CI run); it is used, never removed.
 # Exporting it makes any second run of this block in the same process reuse the folder.
 _SESSION_DATA = os.environ.get('MODU_TEST_DATA_DIR')

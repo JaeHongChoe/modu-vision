@@ -1936,7 +1936,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
@@ -2853,7 +2853,6 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
-  receiverReentry?: ReceiverReentry | null;
   heldNotices?: HeldNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
@@ -3800,11 +3799,6 @@ export type RecallFirstSorting = {
   defects: number;
   good: number;
   goodSaved: number;
-};
-
-export type ReceiverReentry = {
-  message: string;
-  heldCount: number;
 };
 
 export type ReentryEvidence = {
@@ -4870,7 +4864,6 @@ export type WebhookState = {
   configuredBy?: string | null;
   enabled: boolean;
   url: string | null;
-  reentryRequired?: boolean;
   pendingCount: number;
   failedCount?: number;
   attempts: Array<DeliveryAttempt>;

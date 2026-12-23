@@ -264,43 +264,6 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
 });
 
-test('복원한 프로젝트는 수신 주소를 다시 등록할 때까지 알리고, 통보를 끝낼 수 있다', async ({
-  page,
-}) => {
-  await page.goto('/p/recent-screw/operate?fake=fast&record=receiver-reentry');
-  const notice = page.locator('.warn').filter({ hasText: '판정 통보 수신 주소 재등록 필요' });
-  await expect(notice).toContainText(
-    '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
-  );
-  await expect(notice).toContainText('보관 중 4건');
-  await expect(notice.getByRole('link', { name: '통보 주소 등록' })).toHaveAttribute(
-    'href',
-    '/admin/line-keys?project=recent-screw#webhook-title',
-  );
-  await page.goto('/admin/line-keys?fake=fast&project=recent-screw&record=receiver-reentry');
-  const card = page.locator('[aria-labelledby="webhook-title"]');
-  await expect(card).toContainText('통보 4건을 보관하고 있으며');
-  await expect(
-    card.getByRole('definition').filter({ hasText: '수신 주소 재등록 필요' }),
-  ).toBeVisible();
-  // 주소를 저장하면 보관한 통보가 그 주소로 간다고 먼저 확인한다
-  await card.getByLabel('수신 주소').fill('https://mes.example/quality');
-  await card.getByRole('button', { name: '저장', exact: true }).click();
-  const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('보관한 통보 4건을 접수한 순서대로 보냅니다');
-  await dialog.getByRole('button', { name: '유지', exact: true }).click();
-  // 더 이상 통보하지 않는다고 기록한다
-  await card.getByRole('button', { name: '통보 끝내기' }).click();
-  await expect(dialog).toContainText('더 이상 통보를 보내지 않습니다');
-  await dialog.getByRole('button', { name: '통보 끝내기', exact: true }).click();
-  await expect(card.getByRole('definition').filter({ hasText: /^꺼짐$/ })).toBeVisible();
-  await expect(card).not.toContainText('수신 주소 재등록 필요');
-  // 복원하지 않은 프로젝트는 아무 말도 하지 않는다
-  await page.goto('/p/recent-screw/operate?fake=fast');
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.getByText('판정 통보 수신 주소 재등록 필요')).toHaveCount(0);
-});
-
 test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 있는 카드의 절을 연다', async ({
   page,
   context,

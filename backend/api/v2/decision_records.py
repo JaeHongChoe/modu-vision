@@ -1104,8 +1104,6 @@ class WebhookState(BaseModel):
     configuredBy: str | None = None
     enabled: bool
     url: str | None
-    # A restore could not bring the receiver back: notices are kept, not sent, until it is registered again.
-    reentryRequired: bool = False
     pendingCount: int
     failedCount: int = 0
     attempts: list[DeliveryAttempt]
@@ -1117,11 +1115,6 @@ class DeliveryQueued(BaseModel):
 
 HOOK_REVISION = "X-Modu-Webhook-Revision"
 QUEUE_REVISION = "X-Modu-Queue-Revision"
-
-
-def held_after_restore(db):
-    """A restored project had a receiver whose address and secret stay out of every backup (team_restore)."""
-    return db.execute("select 1 from mes.hook where url is null").fetchone() is not None
 
 
 def queue_state(db, *, mail=False):
@@ -1263,8 +1256,7 @@ def webhook_state(project_id: str, request: Request, response: Response) -> Webh
     with connection(store.v2_dir(routes._project(request))) as db:
         db.execute("begin")
         response.headers[HOOK_REVISION] = _hook_revision(db)
-        hook = db.execute("select url from mes.hook where url is not null").fetchone()
-        reentry = held_after_restore(db)
+        hook = db.execute("select url from mes.hook").fetchone()
         actor = db.execute("select actor from mes.hook_actor").fetchone()
         pending, failed, revision = queue_state(db)
         response.headers[QUEUE_REVISION] = revision
@@ -1272,7 +1264,7 @@ def webhook_state(project_id: str, request: Request, response: Response) -> Webh
         kind_column = "kind" if _attempt_has_kind(db) else "null"
         rows = db.execute(f"""select outbox_id,at,attempt,http_status,error,{kind_column}
                               from mes.delivery_attempts order by id desc limit 20""").fetchall()
-    return dict(enabled=bool(hook), reentryRequired=reentry, configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
+    return dict(enabled=bool(hook), configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
                 pendingCount=pending, failedCount=failed,
                 attempts=[dict(deliveryId=oid, attemptedAt=at, attempt=n, status=status, error=error,
                                type=kind if kind in RETRYABLE_ALERTS or kind in ("test", "decision") else None)
@@ -1285,8 +1277,7 @@ def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
     with connection(store.v2_dir(routes._project(request))) as db:
         db.execute("begin immediate")
         _check_hook_revision(db, request)
-        cursor = db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook where url is not null)",
-                            (payload,))
+        cursor = db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)", (payload,))
         if not cursor.rowcount:
             raise ApiV2Error(409, "webhook_disabled", "통보 주소를 먼저 설정하십시오.")
         return {"deliveryId": cursor.lastrowid}
@@ -1294,21 +1285,13 @@ def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
 
 @router.put("/decision-webhook", response_model_exclude_unset=True, openapi_extra=policy("direct"))
 def configure(project_id: str, request: Request, body: Destination) -> WebhookConfigured:
-    project = routes._project(request)
-    directory = store.v2_dir(project)
+    directory = store.v2_dir(routes._project(request))
     if body.url:
         try:
             webhook_transport.destination(str(body.url))
         except webhook_transport.DestinationError as exc:
             raise ApiV2Error(422, exc.code, str(exc)) from None
-    with ExitStack() as stack:
-        state = None
-        if not body.url and (directory / FILE).is_file():
-            with connection(directory) as db:
-                ending = held_after_restore(db)
-            if ending:  # the project's record of the change, written under the same lock
-                state = stack.enter_context(store.transaction(project))
-        db = stack.enter_context(connection(directory))
+    with connection(directory) as db:
         # An assistant replacement preserves the existing signing key, and
         # binds the change to the destination shown in the approval.
         db.execute("begin immediate")
@@ -1317,7 +1300,7 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         expected_url = request.headers.get("x-mv-webhook-previous")
         prior_key = None
         if expected_url is not None:
-            previous = db.execute("select url,secret from mes.hook where url is not null").fetchone()
+            previous = db.execute("select url,secret from mes.hook").fetchone()
             if hashlib.sha256((previous[0] if previous else "").encode()).hexdigest() != expected_url:
                 raise ApiV2Error(412, "stale_approval", "통보 주소가 바뀌었습니다. 변경할 주소를 다시 확인하십시오.")
             if body.url and previous is None:
@@ -1326,19 +1309,12 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         db.execute("insert or replace into mes.hook_actor values(1,?)",(getattr(request.state,"team_actor",{}).get("username","process-token"),))
         # A separate public revision also changes when only the signing key rotates.
         db.execute("insert or replace into mes.hook_revision values(1,?)", (secrets.token_hex(16),))
-        reentry = held_after_restore(db)
         db.execute("delete from mes.hook")
         # A stop notice may not have reached its first attempt yet. Keep it and any other
         # operational alert, but never forward an old decision or test to another receiver.
-        # After a restore, the address entered first stands for the one the backup left out: it gets what was held.
-        if not (reentry and body.url):
-            discarded = db.execute(f"""delete from mes.outbox where id not in (select id from mes.alert_first_failure)
+        db.execute(f"""delete from mes.outbox where id not in (select id from mes.alert_first_failure)
                        and coalesce(json_extract(body,'$.type'),'') not in
-                       ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS)).rowcount
-            if state is not None and reentry:
-                from . import access
-
-                access.audit(state, request, "notifications_ended_after_restore", discarded=discarded)
+                       ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS))
         db.execute("delete from mes.delivery_attempts")
         if db.execute("select 1 from mes.sqlite_master where name='input_stopped'").fetchone():
             # Re-announce a still active condition to a new receiver, unless its exact alert
@@ -1357,7 +1333,7 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
 
 
 def readmit_alerts(db, now):
-    if not db.execute("select 1 from mes.hook where url is not null").fetchone():
+    if not db.execute("select 1 from mes.hook").fetchone():
         return
     # Old give-ups have no first-attempt timestamp. Their saved failure is the
     # earliest durable time available for the retry window.
@@ -1447,7 +1423,7 @@ def _next_notice(db, now, decisions):
     decision's current revision is dropped, first attempt or retry: the newer one was sent or is queued."""
     only = "" if decisions else f" and {NOTICE_DECISION} is null"
     while row := db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o,
-                         mes.hook h where h.url is not null and (o.due<=? or o.due>?){only} order by o.id limit 1""",
+                         mes.hook h where (o.due<=? or o.due>?){only} order by o.id limit 1""",
                             (now, now + DUE_HORIZON)).fetchone():
         notice = json.loads(row[1])
         if _attempt_kind(notice) != "decision":

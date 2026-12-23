@@ -697,16 +697,6 @@ export const line = {
     saving: '저장하는 중…',
     off: '통보 끄기',
     replace: '통보 설정 교체',
-    reentryTitle: '수신 주소 재등록 필요',
-    reentryBody: (n: number) =>
-      `판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오. 통보 ${num(n)}건을 보관하고 있으며, 수신 주소를 저장하면 접수한 순서대로 그 주소로 보냅니다. 이 프로젝트에서 통보를 더 이상 보내지 않으면 ‘통보 끝내기’를 누르십시오.`,
-    end: '통보 끝내기',
-    confirmEnd: '이 프로젝트의 통보를 끝내시겠습니까?',
-    confirmEndNote: (name: string, n: number) =>
-      `프로젝트 ‘${name}’에 보관한 통보 ${num(n)}건 가운데 결정과 시험 통보를 삭제하고 더 이상 통보를 보내지 않습니다. 처리한 사람과 시각을 접근 기록에 남깁니다.`,
-    confirmReentry: '보관한 통보를 이 주소로 보내시겠습니까?',
-    confirmReentryNote: (name: string, n: number, target: string) =>
-      `프로젝트 ‘${name}’에 보관한 통보 ${num(n)}건을 접수한 순서대로 보냅니다. 새 서명 암호를 발급하므로 저장한 뒤 바로 수신 서버에 등록하십시오. 수신 주소 · ${receiverAddress(target)}`,
     confirmOff: '통보를 끄시겠습니까?',
     confirmChange: '통보 설정을 교체하시겠습니까?',
     confirmSame: '같은 주소의 서명 암호를 교체하시겠습니까?',
@@ -757,7 +747,6 @@ export const line = {
     stateLabel: '통보',
     stateOn: '켜짐',
     stateOff: '꺼짐',
-    stateReentry: '수신 주소 재등록 필요',
     pending: '전송 대기',
     pendingCount: (n: number) => (n === 0 ? '없음' : `${n.toLocaleString('ko-KR')}건`),
     failures: (n: number) =>

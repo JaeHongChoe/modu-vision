@@ -14,10 +14,6 @@
 # product: every runtime is fetched at install time from PyPI with its terms shown first.
 # Restart the service afterwards (deploy/teamctl restart) so the server probes the device again.
 set -euo pipefail
-if [[ $(id -u) == 0 ]]; then
-    echo "root 계정으로는 실행할 수 없습니다. 검사 서버를 운영하는 일반 계정으로 다시 실행하십시오." >&2
-    exit 1
-fi
 umask 077
 cd "$(dirname "$0")/.."
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
@@ -49,28 +45,6 @@ installed() {
     uv pip show --python "$python" "$1" >/dev/null 2>&1
 }
 
-# The build in use goes only when its replacement has been fetched and checked: a server without any build cannot
-# start. The fetch fills the package cache, so the installation after it does not need the network again.
-replace_build() {  # requirements file, distribution to install, distributions it replaces
-    local requirements=$1 name=$2 stage cached=("${wheels[@]}")
-    shift 2
-    rm -rf -- "$PWD"/.team-backend/.fetch.*  # left by a killed run; the lock is held
-    stage=$(mktemp -d "$PWD/.team-backend/.fetch.XXXXXXXX")
-    if ! uv pip install --python "$python" "${wheels[@]}" --target "$stage" --no-deps --require-hashes \
-            -r "$requirements"; then
-        rm -rf -- "$stage"
-        echo "새 판정 실행 환경($name)을 받지 못했습니다. 지금 쓰는 실행 환경은 그대로 두었습니다. 네트워크를 확인한 뒤 다시 실행하십시오." >&2
-        exit 1
-    fi
-    rm -rf -- "$stage"
-    uv pip uninstall --python "$python" "$@" >/dev/null 2>&1 || true
-    ((${#cached[@]})) || cached=(--offline)
-    uv pip install --python "$python" "${cached[@]}" --no-deps --require-hashes --reinstall-package "$name" \
-        -r "$requirements" 2>/dev/null ||
-        uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes --reinstall-package "$name" \
-            -r "$requirements"
-}
-
 lock_entry() {  # one requirement block of the backend lock, with its hashes
     awk -v name="$1==" 'index($0, name) == 1 {p = 1} p && /^[a-z]/ && index($0, name) != 1 {p = 0} p && !/^ *#/' \
         build/ci/requirements-ubuntu-py313-cpu.lock
@@ -82,7 +56,7 @@ terms() {  # name, licence, link, source
 
 record() {  # runtime, action, accepted (0/1)
     "$python" - "$data" "$1" "$2" "$3" <<'PY'
-import getpass, json, os, sys, tempfile
+import getpass, json, os, sys
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -103,9 +77,9 @@ log["events"] = (log.get("events") or [])[-49:] + [dict(
     runtime=runtime, action=action, licenceAccepted=accepted == "1", by=getpass.getuser(),
     at=datetime.now(timezone.utc).isoformat(), versions=versions)]
 log["installed"] = versions
-with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as scratch:  # a new file, never a link
-    scratch.write(json.dumps(log, ensure_ascii=False, indent=1))
-os.replace(scratch.name, path)
+scratch = path.with_suffix(".tmp")
+scratch.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
+os.replace(scratch, path)
 PY
 }
 
@@ -114,8 +88,9 @@ gpu_answers() {
 }
 
 install_cpu() {
-    lock_entry onnxruntime > .team-backend/.onnxruntime.txt
-    replace_build .team-backend/.onnxruntime.txt onnxruntime onnxruntime-gpu onnxruntime-openvino
+    uv pip uninstall --python "$python" onnxruntime-gpu onnxruntime-openvino >/dev/null 2>&1 || true
+    uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes --reinstall-package onnxruntime \
+        -r <(lock_entry onnxruntime)
 }
 
 install_gpu() {
@@ -128,7 +103,9 @@ install_gpu() {
     terms "NVIDIA cuDNN 9" "NVIDIA cuDNN 소프트웨어 사용권 계약" \
         "https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html" "https://pypi.org/project/nvidia-cudnn-cu12/"
     echo
-    replace_build deploy/backend-ort-gpu.lock onnxruntime-gpu onnxruntime onnxruntime-openvino
+    uv pip uninstall --python "$python" onnxruntime onnxruntime-openvino >/dev/null 2>&1 || true
+    uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes --reinstall-package onnxruntime-gpu \
+        -r deploy/backend-ort-gpu.lock
     record gpu install 0
 }
 
@@ -136,33 +113,25 @@ probe() {
     MV_DATA="$data" "$python" -m backend.inspection_device probe --data "$data" || true
 }
 
-choose() {
-    if [[ ${MV_INSPECTION_DEVICE:-auto} != cpu ]] && gpu_answers; then
-        install_gpu
-    elif [[ $target != openvino ]] && installed onnxruntime-openvino; then
-        echo "OpenVINO 실행 환경을 유지합니다."
-        uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes \
-            --reinstall-package onnxruntime-openvino -r deploy/runtime-openvino.lock
-    else
-        if [[ ${MV_INSPECTION_DEVICE:-auto} == cpu ]]; then
-            echo "MV_INSPECTION_DEVICE=cpu: 검사 판정은 CPU에서 실행합니다."
-        else
-            echo "NVIDIA GPU가 응답하지 않아(nvidia-smi) 검사 판정용 CPU 실행 환경을 설치합니다."
-        fi
-        install_cpu
-    fi
-    uv pip check --python "$python"
-    probe
-}
-
-# Showing what is installed changes nothing and needs no lock.
-if [[ $mode != status && $mode != usage ]]; then
-    . deploy/install-lock
-    refuse_links_out "$data" state/runtime-install.json state/inspection-device.json
-fi
-
 case "$mode" in
-    auto) choose;;
+    auto)
+        if [[ ${MV_INSPECTION_DEVICE:-auto} != cpu ]] && gpu_answers; then
+            install_gpu
+        elif installed onnxruntime-openvino; then
+            echo "OpenVINO 실행 환경을 유지합니다."
+            uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes \
+                --reinstall-package onnxruntime-openvino -r deploy/runtime-openvino.lock
+        else
+            if [[ ${MV_INSPECTION_DEVICE:-auto} == cpu ]]; then
+                echo "MV_INSPECTION_DEVICE=cpu: 검사 판정은 CPU에서 실행합니다."
+            else
+                echo "NVIDIA GPU가 응답하지 않아(nvidia-smi) 검사 판정용 CPU 실행 환경을 설치합니다."
+            fi
+            install_cpu
+        fi
+        uv pip check --python "$python"
+        probe
+        ;;
     gpu)
         gpu_answers || echo "경고: nvidia-smi가 GPU를 보이지 않습니다. 설치는 계속하지만 판정은 CPU에서 실행됩니다." >&2
         install_gpu
@@ -208,7 +177,9 @@ case "$mode" in
         terms "ONNX Runtime OpenVINO 1.24.1 (Intel OpenVINO 포함)" "MIT(ONNX Runtime), Apache-2.0(OpenVINO)" \
             "https://github.com/intel/onnxruntime/blob/main/LICENSE" "https://pypi.org/project/onnxruntime-openvino/"
         echo
-        replace_build deploy/runtime-openvino.lock onnxruntime-openvino onnxruntime
+        uv pip uninstall --python "$python" onnxruntime >/dev/null 2>&1 || true
+        uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes \
+            --reinstall-package onnxruntime-openvino -r deploy/runtime-openvino.lock
         uv pip check --python "$python"
         record openvino install 0
         echo "설치했습니다. deploy/teamctl restart로 서비스를 다시 시작한 뒤 모델의 '검사 실행 가속'에서 동등성 확인을 실행하십시오."
@@ -216,7 +187,7 @@ case "$mode" in
     remove)
         case "$target" in
             tensorrt) uv pip uninstall --python "$python" tensorrt-cu12-libs;;
-            openvino) choose;;
+            openvino) uv pip uninstall --python "$python" onnxruntime-openvino; "$0" auto;;
             *) usage;;
         esac
         record "$target" remove 0

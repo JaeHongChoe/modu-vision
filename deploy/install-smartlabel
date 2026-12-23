@@ -11,8 +11,6 @@ case "$device" in
 esac
 mkdir -p "$root/models" "$root/cache"
 uv venv --allow-existing --python "${VISION_AI_PYTHON:-python3.13}" "$root/venv"
-# No hash check: exact versions for a separate engine folder that an operator names. No part of deploy/install runs this
-# script, and the server's own environments never use this folder's packages.
 uv pip install --python "$root/venv/bin/python" "$runtime" "${acceleration[@]}" \
   onnx==1.22.0 ml-dtypes==0.5.4 typing-extensions==4.15.0 \
   pillow==13.0.0 opencv-python-headless==5.1.0.95 numpy==2.5.5 flatbuffers==25.12.19 \

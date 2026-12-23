@@ -14,13 +14,8 @@ TimeoutStopSec=85
 ExecStopPost=%h/modu-vision/deploy/check-workers
 NoNewPrivileges=yes
 UMask=0077
-# Without its own user namespace a user service starts with none of the Protect settings below, and systemd 249
-# (Ubuntu 22.04) reports nothing. install-service asks a real unit whether they hold on this machine.
-PrivateUsers=yes
 ProtectSystem=strict
-# strict leaves /home, /root and /run/user to this setting
-ProtectHome=read-only
-# Every path is read-only now: the data folder is the one place the server writes (install-service renders it)
+# strict makes every path read-only: the data folder is the one place the server writes (install-service renders it)
 ReadWritePaths=%h/.local/share/modu-team
 PrivateTmp=yes
 ProtectKernelTunables=yes

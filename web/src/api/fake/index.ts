@@ -2124,15 +2124,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         activeModelId: training.designations(projectId).activeModelId,
         watches: [],
         lineKeys: [],
-        ...(reentry.held > 0
-          ? {
-              receiverReentry: {
-                message:
-                  '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
-                heldCount: reentry.held,
-              },
-            }
-          : {}),
         ...(scene.has('returned-inherited')
           ? { returnedInheritedDecisions: { count: 3, at: '2026-12-01T05:10:00Z' } }
           : {}),
@@ -2687,7 +2678,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return { split: 'test', total, defects, missed, overcalls };
   }
 
-  const reentry = { held: scene.has('receiver-reentry') ? 4 : 0 };
   const site = createFakeSite(
     opts.speedUp,
     reading,
@@ -2715,7 +2705,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     {
       speedUp: opts.speedUp,
       today: scene.has('today'),
-      reentry,
       reservations,
       ...(api.trends ? { search: api.trends.search } : {}),
       startWatch: (id, watch) => {

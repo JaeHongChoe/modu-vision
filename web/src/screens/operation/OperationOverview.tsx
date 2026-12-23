@@ -687,26 +687,6 @@ function OperationalNotices({
           />
         )
       )}
-      {current?.receiverReentry && (
-        <WarningBox
-          tone="warn"
-          title={M.receiverReentry.title}
-          body={M.receiverReentry.body(
-            current.receiverReentry.message,
-            current.receiverReentry.heldCount,
-            admin,
-          )}
-        >
-          {admin && (
-            <Link
-              className="link"
-              to={`/admin/line-keys?project=${encodeURIComponent(project.id)}#webhook-title`}
-            >
-              {M.receiverReentry.link}
-            </Link>
-          )}
-        </WarningBox>
-      )}
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
         <WarningBox
