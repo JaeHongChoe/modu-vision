@@ -1,3 +1,4 @@
+import { learnSiteZone } from '../domain/siteTime';
 import { accounts as M } from '../messages';
 import { account as A } from '../messages.team';
 
@@ -149,6 +150,7 @@ export async function session<T>(path: string, method = 'GET', body?: unknown): 
     headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  learnSiteZone(res.headers.get('X-Modu-Site-Zone'));
   // 본문은 끝까지 읽되 만료 알림과 계정 정보는 요청을 보낸 로그인에서만 처리한다.
   if (path !== 'login' && revision === loginRevision)
     checkSession(res.status, res.headers.get('X-Session-End'), {
@@ -233,7 +235,8 @@ export function accountError(err: unknown, action?: 'login'): string {
     case 'same_password':
       return M.samePassword;
     case 'rate_limited':
-      return M.tooManyAttempts;
+      // 로그인은 잘못된 입력과 차단을 모두 같은 401로 알린다. 로그인 전 429는 요청량 제한이다.
+      return action === 'login' ? M.loginBusy : M.tooManyAttempts;
     case 'password_change_required':
       return M.temporaryLead;
     case 'password_not_set':

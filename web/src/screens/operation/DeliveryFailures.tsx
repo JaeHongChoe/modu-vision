@@ -14,6 +14,7 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ReadFailure } from '../StorageReadNotice';
 import { formatEventTime } from '../../domain/format';
+import { siteZone } from '../../domain/siteTime';
 import { line } from '../../messages.line';
 import { deliveryHistory, mail } from '../../messages.notify';
 import { overview } from '../../messages.operation';
@@ -293,7 +294,7 @@ export function DeliveryFailures({
             {copy.detail(
               formatEventTime(item.failedAt) ?? item.failedAt,
               item.attempts,
-              Intl.DateTimeFormat().resolvedOptions().timeZone,
+              siteZone(),
             )}
           </p>
           {isMail && 'partial' in item && item.partial === true && (

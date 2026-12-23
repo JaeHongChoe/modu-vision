@@ -15,6 +15,7 @@ import { withoutDirection } from '../../domain/boxEdit';
 import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
 import { detection as M } from '../../messages';
 import { saveState as S } from '../../messages.editor';
+import { siteText } from '../../domain/siteTime';
 
 /** 마지막 변경 뒤 이만큼 조용하면 저장한다 */
 export const SAVE_DELAY_MS = 400;
@@ -32,8 +33,7 @@ export type SaveStatus =
 const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
   a.length === b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
 
-export const clockText = (d: Date) =>
-  d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+export const clockText = (d: Date) => siteText(d).slice(11);
 
 /**
  * 박스 편집기의 입력 모델. 편집은 화면 상태에 바로 반영하고, 저장은 마지막 변경 뒤 SAVE_DELAY_MS 또는 사진을 넘길 때

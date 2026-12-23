@@ -9,6 +9,7 @@ import sqlite3
 import re
 import sys
 import threading
+import warnings
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -22,14 +23,18 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
+from backend import credential_admission
 from backend.credential_admission import FailureWindow
-from backend.engine.shared_accounts import AccountError, AccountStore, SessionUnavailable
+from backend.engine.shared_accounts import (DEVICE_COOKIE_SECONDS, AccountError, AccountStore, SessionUnavailable,
+                                            device_cookie)
 from backend.password_policy import require_strong
 
 COOKIE = '__Host-mv-session'
 CSRF = '__Host-mv-csrf'
 # Reachable while a temporary password is still in place: the person can only replace it or leave.
 TEMPORARY_PASSWORD_PATHS = {'/api/session/me', '/api/session/password', '/api/session/logout'}
+# Every request that makes the server check a password draws on the per-minute admission window.
+PASSWORD_PATHS = {'/api/session/login', '/api/session/renew', '/api/session/password', '/api/session/sso/link'}
 
 
 class SessionPolicy:
@@ -111,10 +116,13 @@ def account_error(status, code, message, **details):
 class TeamAccess:
     def __init__(self, app, core, accounts, origin, policy):
         self.app, self.core, self.accounts, self.origin, self.policy = app, core, accounts, origin, policy
-        self.logins = FailureWindow(per_peer=30, total=240)
+        # When the listener-wide total is used up, each address still gets its first few attempts in the minute,
+        # so a handful of addresses cannot shut everyone else out (a person who knows the password gets in). The
+        # reserve has its own ceiling: at most 480 password checks a minute in all (security review RV-2).
+        self.logins = FailureWindow(per_peer=30, total=240, reserve=3)
         # Every company sign-in attempt holds a pending row for ten minutes; one address cannot fill the table.
-        self.sso_starts = FailureWindow(per_peer=30, total=240)
-        self.line_checks = FailureWindow(per_peer=120, total=960)
+        self.sso_starts = FailureWindow(per_peer=30, total=240, reserve=3)
+        self.line_checks = FailureWindow(per_peer=120, total=960, reserve=10)
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
@@ -124,7 +132,8 @@ class TeamAccess:
         v2 = path == '/api/v2' or path.startswith('/api/v2/')
         private = path.startswith('/api/')
         target = self.app
-        peer = request.client.host if request.client else ""
+        peer = client_address(request) if path in PASSWORD_PATHS or path == "/api/session/sso/start" else (
+            request.client.host if request.client else "")
         login_ticket = None
         spool = None
 
@@ -142,9 +151,17 @@ class TeamAccess:
                     "object-src 'none'; base-uri 'self'"
                 )
                 h['Referrer-Policy'] = 'same-origin'
+                if path.startswith('/api/session/'):
+                    from backend import site_time
+                    h[site_time.HEADER] = site_time.zone_name()
             await send(message)
 
         async def reject(status, ended=None, code=None):
+            if path.startswith("/api/v2/server/inspection-folders") and request.method in {"POST", "PATCH", "DELETE"}:
+                from backend.api.v2.inspection_folders import refusal
+                denied = Request({**scope, "app": self.core})
+                denied.state.folder_actor = getattr(request.state, "folder_actor", "anonymous")
+                await run_in_threadpool(refusal, denied, code or ended or f"http_{status}")
             if ended is not None:
                 # The browser tells the person why they were signed out (idle, absolute, ended, missing).
                 response = account_error(status, "session_expired", "로그인이 끝났습니다. 다시 로그인하십시오.",
@@ -183,7 +200,8 @@ class TeamAccess:
             assistant = path.startswith('/api/v2/assistant/')
             script = v2 and not assistant and secrets.compare_digest(request.headers.get('x-vision-token', '').encode(),
                                                     self.core.state.api_token.encode())
-            line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/models/[^/]+/infer", path)
+            # The line key authorizes only the line request and its commissioning window.
+            line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/(?:models/[^/]+/infer|line-commissioning)", path)
             if line and request.method == "POST":
                 request.state.line_received_at = time.time()
                 from backend.api.v2.line_keys import authorize
@@ -216,6 +234,7 @@ class TeamAccess:
                     return await reject(401, 'missing')
                 try:
                     actor = await run_in_threadpool(self.accounts.cookie_session, token)
+                    request.state.folder_actor = actor["username"]
                 except (OSError, sqlite3.OperationalError) as error:
                     return await account_storage_failure(error)
                 except SessionUnavailable as unavailable:
@@ -305,7 +324,7 @@ class TeamAccess:
                 return {'type': 'http.request', 'body': chunk, 'more_body': more}
 
             receive = bounded
-        if path == "/api/session/login" and request.method == "POST":
+        if path in PASSWORD_PATHS and request.method == "POST":
             login_ticket = self.logins.reserve(peer, time.monotonic())
             if login_ticket is None:
                 return await reject(429)
@@ -320,6 +339,25 @@ class TeamAccess:
         finally:
             if spool is not None:
                 spool.close()
+
+
+def client_address(request):
+    """The address sign-in attempts are counted against (the forwarded client address with --behind-proxy, IPv6 by
+    its /64). Behind a proxy that sends no client address, every request shares one address and a warning is kept."""
+    state = request.app.state if "app" in request.scope else None
+    return credential_admission.client_address(request, getattr(state, "behind_proxy", False),
+                                               getattr(state, "team_data", None))
+
+
+def device_marker(request, username):
+    return request.cookies.get(device_cookie(username))
+
+
+def set_device_marker(response, accounts, user):
+    """The browser that just proved the password keeps a marker for this account (see shared_accounts)."""
+    response.set_cookie(device_cookie(user['username']), accounts.issue_device_marker(user['id']), httponly=True,
+                        secure=True, samesite='strict', max_age=DEVICE_COOKIE_SECONDS, path='/')
+    return response
 
 
 def set_session_cookies(response, session, policy):
@@ -338,7 +376,7 @@ def session_body(session, policy):
                         'idle_seconds': policy.idle_seconds, 'absolute_seconds': policy.absolute_seconds}}
 
 
-def make_app(data, dist, origin, device='cpu', policy=None):
+def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     from backend.team_restore import INCOMPLETE
     if (Path(data) / INCOMPLETE).exists():
         # A restore was cut before its last check: serving this folder would show part of the data as if whole.
@@ -375,6 +413,9 @@ def make_app(data, dist, origin, device='cpu', policy=None):
     app.state.session_policy = policy
     app.state.context_registry = core.state.context_registry
     app.state.browser_origins = {origin}
+    app.state.behind_proxy = behind_proxy
+    app.state.team_data = Path(data)
+    core.state.team_behind_proxy = behind_proxy
     app.add_middleware(TeamAccess, core=core, accounts=accounts, origin=origin, policy=policy)
 
     from backend.api.v2.errors import ApiV2Error, storage_full
@@ -438,7 +479,8 @@ def make_app(data, dist, origin, device='cpu', policy=None):
         try:
             session = accounts.login(body.username, body.password, transport='cookie',
                                      ttl_seconds=policy.idle_seconds, absolute_seconds=policy.absolute_seconds,
-                                     enforce_password_policy=True)
+                                     enforce_password_policy=True, peer=client_address(request),
+                                     device=device_marker(request, body.username))
         except sqlite3.OperationalError as exc:
             if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
                 raise
@@ -446,7 +488,7 @@ def make_app(data, dist, origin, device='cpu', policy=None):
                                  '서버 저장 공간이 가득 차 로그인할 수 없습니다. 관리자에게 공간 확보를 요청하십시오.')
         except ValueError:
             return account_error(401, 'invalid_credentials', '로그인 정보를 확인하십시오.')
-        return signed_in_response(session)
+        return set_device_marker(signed_in_response(session), accounts, session['user'])
 
     from backend.team_sso import install as install_sso
     sso = install_sso(app, accounts, policy, origin, set_session_cookies)
@@ -494,8 +536,9 @@ def make_app(data, dist, origin, device='cpu', policy=None):
         """Re-enter the password near the absolute limit to keep working on the same screen."""
         actor = request.state.account_user
         session = accounts.renew_session(actor['id'], body.password, request.state.account_session_token,
-                                         policy.idle_seconds, policy.absolute_seconds)
-        return signed_in_response(session)
+                                         policy.idle_seconds, policy.absolute_seconds, peer=client_address(request),
+                                         device=device_marker(request, actor['username']))
+        return set_device_marker(signed_in_response(session), accounts, session['user'])
 
     @app.post('/api/session/password')
     def change_password(body: PasswordChange, request: Request):
@@ -507,8 +550,11 @@ def make_app(data, dist, origin, device='cpu', policy=None):
                                  '이 계정에는 비밀번호가 없습니다. 비밀번호 로그인이 필요하면 관리자에게 임시 비밀번호를 요청하십시오.')
         require_strong(body.new_password, actor['username'], field='new_password')
         accounts.change_own_password(actor['id'], body.current_password, body.new_password,
-                                     request.state.account_session_token)
-        return {'updated': True, 'user': {**actor, 'password_change_required': False}}
+                                     request.state.account_session_token, peer=client_address(request),
+                                     device=device_marker(request, actor['username']))
+        # The new password ends the markers of the old one; this browser has just proved the new one.
+        return set_device_marker(JSONResponse({'updated': True, 'user': {**actor, 'password_change_required': False}}),
+                                 accounts, actor)
 
     @app.post('/api/session/logout')
     def end_session(request: Request, everywhere: bool = False):
@@ -574,7 +620,8 @@ def make_app(data, dist, origin, device='cpu', policy=None):
             return account_error(422, "invalid_account", "변경할 항목을 입력하십시오.")
         updated = accounts.update_user(identifier, actor["id"], disabled=body.disabled,
                                        display_name=body.display_name, approve_sso=sso is not None,
-                                       session_token=request.state.account_session_token)
+                                       session_token=request.state.account_session_token,
+                                       peer=client_address(request))
         # The administrator needs to distinguish a completed approval from local access alone.
         return with_sign_in(updated)[0] if sso and body.disabled is False else updated
 
@@ -583,7 +630,8 @@ def make_app(data, dist, origin, device='cpu', policy=None):
         actor = require_admin(request)
         target = next((user for user in accounts.users() if user["id"] == identifier), None)
         require_strong(body.password, target["username"] if target else None)
-        accounts.reset_password(identifier, body.password, actor["id"], request.state.account_session_token)
+        accounts.reset_password(identifier, body.password, actor["id"], request.state.account_session_token,
+                                peer=client_address(request))
         return {"updated": True, "user_id": identifier}
 
     app.mount('/assets', StaticFiles(directory=dist / 'assets'), name='assets')
@@ -603,9 +651,9 @@ def make_app(data, dist, origin, device='cpu', policy=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['init', 'serve'])
+    parser.add_argument('command', choices=['init', 'serve', 'reset-admin-password'])
     parser.add_argument('--data', type=Path, required=True)
-    parser.add_argument('--admin', default='admin')
+    parser.add_argument('--admin')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8443)
     parser.add_argument('--origin', default='https://localhost:8443')
@@ -623,14 +671,26 @@ def main():
 
     if args.command == "init":
         data.mkdir(parents=True, exist_ok=True)
+    if args.command == "reset-admin-password":
+        if not args.admin:
+            parser.error("비밀번호를 재설정할 관리자 로그인 아이디를 --admin으로 지정하십시오.")
+        if not sys.stdin.isatty():
+            parser.error("관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.")
+        if not (data / "accounts" / "accounts.sqlite").is_file():
+            parser.error("계정 저장소를 찾을 수 없습니다. 설치할 때 사용한 데이터 폴더를 확인하십시오.")
     try:
         with data_lock(data):
+            if args.command == "reset-admin-password":
+                reset_administrator(data, args.admin)
+                return
             if args.command == "init":
                 if not (data / "projects").exists():
                     write_json(data / BINDING, {"root": str(data)})
                 account = AccountStore(data / "accounts" / "accounts.sqlite")
-                if not account.users():
-                    bootstrap_administrator(account, args.admin)
+                if not account.users(limit=1):
+                    bootstrap_administrator(account, 'admin' if args.admin is None else args.admin)
+                else:
+                    print('이미 계정이 있어 첫 관리자를 다시 만들지 않았습니다. 기존 비밀번호를 사용하십시오.')
                 return
             if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
                 migrate(data, previous, restore=True)
@@ -641,21 +701,70 @@ def main():
         parser.exit(1, f"{exc}\n")
 
 
-def bootstrap_administrator(account, admin):
-    # The installer chooses this password, so it is not temporary; it must still meet the rules.
+def _administrator_password(admin, *, recovery=False):
+    interactive = sys.stdin.isatty()
+    name = '관리자 임시 비밀번호' if recovery else '첫 관리자 비밀번호'
+    retry = '재설정 명령을 다시 실행하십시오.' if recovery else '설치를 다시 실행하십시오.'
+    if recovery and not interactive:
+        raise SystemExit('관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.')
     for _ in range(3):
         try:
-            password = getpass.getpass('첫 관리자 비밀번호를 입력하십시오(12자 이상) > ')
+            if interactive:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', getpass.GetPassWarning)
+                    password = getpass.getpass(f'{name}를 입력하십시오(12자 이상) > ')
+                    require_strong(password, admin)
+                    if password != getpass.getpass(f'{name}를 다시 입력하십시오 > '):
+                        print('두 비밀번호가 일치하지 않습니다. 처음부터 다시 입력하십시오.', file=sys.stderr)
+                        continue
+            else:
+                # Keep the one-line unattended installer contract. Never fall back to an echoing terminal.
+                line = sys.stdin.readline()
+                if not line:
+                    raise EOFError
+                password = line.rstrip('\r\n')
+                require_strong(password, admin)
+            return password
+        except getpass.GetPassWarning:
+            raise SystemExit('비밀번호 입력을 숨길 수 없습니다. 터미널을 확인한 뒤 ' + retry) from None
         except EOFError:
-            raise SystemExit('관리자 비밀번호를 받지 못했습니다. 입력을 준비한 뒤 설치를 다시 실행하십시오.') from None
-        try:
-            require_strong(password, admin)
+            raise SystemExit('관리자 비밀번호를 받지 못했습니다. 입력을 준비한 뒤 ' + retry) from None
         except AccountError as weak:
             print(str(weak), file=sys.stderr)
-            continue
-        account.bootstrap(admin, password)
-        return
-    raise SystemExit('관리자 비밀번호가 세 번 거절되었습니다. 비밀번호 조건을 확인한 뒤 설치를 다시 실행하십시오.')
+    raise SystemExit('관리자 비밀번호가 세 번 거절되었습니다. 비밀번호 조건을 확인한 뒤 ' + retry)
+
+
+def bootstrap_administrator(account, admin):
+    password = _administrator_password(admin)
+    account.bootstrap(admin, password)
+    print(f'첫 관리자 계정 ‘{admin}’을 만들었습니다.')
+
+
+def reset_administrator(data, admin):
+    """Offline only, under the service's exclusive installation lock. Never grant or enable access."""
+    account = AccountStore(data / "accounts" / "accounts.sqlite")
+    with account._db() as db:
+        target = db.execute("SELECT id FROM users WHERE username=? AND administrator=1 AND disabled=0",
+                            (admin,)).fetchone()
+        if not target:
+            raise ValueError("사용 중인 관리자 계정을 찾을 수 없습니다. 데이터 폴더와 로그인 아이디를 확인하십시오.")
+        uid = target["id"]
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sso_accounts'").fetchone():
+            if db.execute("SELECT 1 FROM sso_accounts WHERE user_id=? AND password_login=0", (uid,)).fetchone():
+                raise ValueError("사내 계정으로만 로그인하는 관리자입니다. 사내 계정 담당자에게 문의하십시오.")
+        password = _administrator_password(admin, recovery=True)
+        salt = secrets.token_hex(16)
+        db.execute("UPDATE users SET salt=?,password_hash=?,must_change_password=1 WHERE id=?",
+                   (salt, account._password(password, salt), uid))
+        # The new salt invalidates this account's browser markers. Clear both shared and per-browser blocks.
+        cleared = account._clear_failures(db, admin)
+        db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        account._audit(db, 'local-console', 'account.password.local', None, 'allowed',
+                       user_id=uid, temporary=True, operator_uid=os.geteuid(),
+                       **({'unlocked': cleared, 'username': admin, 'address': 'local'} if cleared else {}))
+    account._log_cleared(cleared, admin, 'local-console', 'password-reset')
+    print(f'관리자 ‘{admin}’의 임시 비밀번호를 설정하고 기존 세션을 종료했습니다. '
+          '서버를 다시 시작하고 로그인한 뒤 비밀번호를 변경하십시오.')
 
 
 def serve(parser, args, data):
@@ -671,7 +780,7 @@ def serve(parser, args, data):
     elif not (args.cert and args.key):
         parser.error('Supply --cert and --key or --behind-proxy')
     app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', args.origin, args.device,
-                   SessionPolicy.from_environment())
+                   SessionPolicy.from_environment(), behind_proxy=args.behind_proxy)
     # Bound HTTP draining so the lifespan can cancel training before the service stop deadline.
     uvicorn.run(app, host=args.host, port=args.port, ssl_certfile=args.cert, ssl_keyfile=args.key,
                 proxy_headers=args.behind_proxy, forwarded_allow_ips='127.0.0.1', access_log=False,

@@ -4,6 +4,10 @@ import { defineConfig, devices } from '@playwright/test';
 // 백엔드·웹 서버는 e2e-http/global-setup.ts 가 띄우고 끝나면 정리한다.
 const port = Number(process.env.MV_E2E_WEB_PORT ?? 4175);
 
+// 현장 시간대를 정한 서버로 시험한다. 정하지 않으면 모든 관리자 화면에 그 안내가 나온다.
+// 따로 주지 않으면 시험을 돌리는 컴퓨터의 시간대를 현장으로 둔다. 두 시계가 다른 경우는 site-time.spec.ts가 본다.
+process.env.MV_TIMEZONE ??= Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export default defineConfig({
   testDir: 'e2e-http',
   testMatch: '*.spec.ts',

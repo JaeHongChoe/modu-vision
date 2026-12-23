@@ -1,0 +1,46 @@
+{
+  "about": [
+    "Every place that shows or cuts a time without backend/site_time.py or web/src/domain/siteTime.ts, and why.",
+    "The guards are backend/tests/test_site_time_guard.py, web/eslint.site-time.js and web/src/domain/siteTimeGuard.test.ts.",
+    "A new place fails, and so does an entry whose place is gone: remove the entry together with the place.",
+    "batch: the batch of docs/rebuild/design-time-basis-2026-12-24.md that repairs the place, or \"stays\".",
+    "code: the syntax does not show the place as a clock; this text stands in the function (in the web: in the file)."
+  ],
+  "exceptions": [
+    { "file": "web/src/domain/tasks.ts", "function": "defaultProjectName", "batch": 2, "reason": "Month and day in the default name of a project are those of the browser." },
+    { "file": "web/src/api/http/mapping.ts", "function": "monthDay", "batch": 2, "reason": "The day a project was made, on the start page, is that of the browser." },
+    { "file": "web/src/messages.record.ts", "function": "clockAfter", "batch": 2, "reason": "The time at which uploading is possible again, and whether that is today, follow the browser." },
+    { "file": "web/src/api/http/client.ts", "function": "Http.timeZone", "batch": 2, "reason": "The request header X-Modu-Timezone names the zone of the browser; the server ignores it. Remove it." },
+    { "file": "web/src/api/fake/setup.ts", "function": "createFakeSetup.tomorrow3", "batch": 2, "reason": "The next backup of the demonstration is at 03:00 of the browser. No product data." },
+    { "file": "web/src/api/operationDay.ts", "function": "useOperationDay", "code": "legacy: true", "batch": 2, "reason": "The day for a server without the endpoint of the day. The server delivers the web, so it can go." },
+    { "file": "web/src/screens/inspection/ReviewMode.tsx", "function": "ReviewMode", "code": "formatTimeOfDay(row.reviewedAt)", "batch": 2, "reason": "The time of a confirmed verdict stands without its date, also when it is of an earlier day." },
+
+    { "file": "backend/api/v2/alert_mail.py", "function": "_when", "batch": 3, "reason": "The times in an alert mail are on the clock of the host, although the mail names the zone of the installation." },
+    { "file": "backend/team_installation.py", "function": "warn_proxy_address", "batch": 3, "reason": "The warning about a proxy at the start prints a time of the host without naming a zone." },
+    { "file": "backend/member_allowances.py", "function": "charge", "code": "datetime.fromtimestamp(retry, timezone.utc).isoformat()", "batch": 3, "reason": "The sentence about the upload limit contains the ISO text of an instant in UTC." },
+    { "file": "backend/api/v2/report_tables.py", "function": "make_inspection", "code": "ended=max(filter(None, moments), default=None)", "batch": 3, "reason": "The end of the period is the largest formatted text, not the latest instant." },
+
+    { "file": "backend/api/v2/decision_records.py", "function": "parse_bound", "code": "midnight.min, timezone.utc", "batch": 4, "reason": "A bound that is only a date begins at midnight in UTC and not in the installation." },
+
+    { "file": "backend/api/v2/display_names.py", "function": "timed_name", "code": "local_timestamp(when, zone)", "batch": 5, "reason": "The automatic names of models and inspections contain a time, and they are stored." },
+    { "file": "backend/api/v2/display_names.py", "function": "saved_model_name", "code": "timed_name(base, created, zone)", "batch": 5, "reason": "Moves the time in a stored model name; it has to remove it. It does not know the form with an offset." },
+    { "file": "backend/api/v2/inspection.py", "function": "stage_run", "code": "display_names.run_name(spec)", "batch": 5, "reason": "Stores the name of an inspection with its time; nothing repairs that name after a change of the zone." },
+    { "file": "backend/api/v2/inspection.py", "function": "pending_rows", "code": "display_names.model_reference(", "batch": 5, "reason": "Writes the name of a model with its time into the settings of a pending inspection." },
+    { "file": "backend/api/v2/designation.py", "function": "_name", "code": "model_reference(", "batch": 5, "reason": "Names with a time go into the history of the operating model and of the verdict limits." },
+    { "file": "backend/api/v2/line_inference.py", "function": "infer", "code": "model_reference(", "batch": 5, "reason": "Every record of the line in the ledger stores the name of the model with its time." },
+    { "file": "backend/api/v2/packages.py", "function": "download_model_package", "code": "modelDisplayName=model_reference(", "batch": 5, "reason": "The description of a model package contains the name of the model with its time." },
+    { "file": "backend/api/v2/ocr_family.py", "function": "_readme", "code": "model_reference(project, model)", "batch": 5, "reason": "The description of a reading model contains the name of the model with its time." },
+
+    { "file": "backend/api/v2/reports.py", "function": "download_report", "batch": 6, "reason": "The file name of an issued report has the right zone and a form of its own." },
+    { "file": "backend/api/v2/inspection.py", "function": "copy_folder_name", "batch": 6, "reason": "The folder of copied photos has the right zone and a form of its own, with seconds." },
+    { "file": "backend/api/v2/display_names.py", "function": "run_export_name", "code": "stamp.replace(\" \", \"_\")", "batch": 6, "reason": "Makes the stamp of a file name from the readable text instead of file_stamp." },
+    { "file": "backend/engine/worker_preflight.py", "function": "PreflightStore._quarantine", "batch": 6, "reason": "The name of a file that was set aside is on the clock of the host. It shall be UTC with a Z." },
+    { "file": "backend/api/v2/decision_records.py", "function": "decision_response", "code": "f\"시각({shown})\"", "batch": 6, "reason": "The CSV file has no column with the instant and its offset for programs." },
+    { "file": "web/src/api/http/lineHttp.ts", "function": "exportDecisions", "code": "filename: `decisions.${format", "batch": 6, "reason": "The files of the ledger carry neither the project nor a date in their name." },
+
+    { "file": "backend/api/routes_label_suggestions.py", "function": "_sortable_time", "batch": "stays", "reason": "Reads a time only to sort suggestions; nobody sees it." },
+    { "file": "backend/api/v2/notice_follow.py", "function": "_place", "batch": "stays", "reason": "A key in UTC inside the database, never shown." },
+    { "file": "backend/api/v2/operation_trends.py", "function": "utc_bound", "batch": "stays", "reason": "A key of the stored quarter hours in UTC, never shown." },
+    { "file": "backend/api/v2/photo_tags.py", "function": "parse_taken", "batch": "stays", "reason": "촬영 일시 is what the camera or a person wrote. It has no zone and must not be converted." }
+  ]
+}

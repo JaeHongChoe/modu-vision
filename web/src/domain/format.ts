@@ -1,4 +1,5 @@
 import { confidenceWord as W } from '../messages.format';
+import { siteDay, siteText, siteZone } from './siteTime';
 
 /** 초 → "mm:ss" */
 export function formatClock(totalSeconds: number): string {
@@ -36,7 +37,7 @@ export function formatModelSize(bytes: number): string {
 }
 
 /**
- * UTC ISO 시각 → 사용자 시간대의 "2026-12-02 15:07". 읽을 수 없으면 null.
+ * UTC ISO 시각 → 현장 시간대의 "2026-12-02 15:07". 읽을 수 없으면 null.
  * 일반 시각은 분까지 표시한다. 연속 작업을 대조해야 하는 기록은 formatEventTime을 쓴다.
  */
 export function formatDateTime(iso: string | null | undefined): string | null {
@@ -45,12 +46,8 @@ export function formatDateTime(iso: string | null | undefined): string | null {
 
 /** 서버 로그와 대조하는 시각. 같은 분에 여러 번 전송하거나 백업할 수 있다. */
 export function formatEventTime(iso: string | null | undefined, withZone = false): string | null {
-  const stamp = formatStamp(iso);
-  if (!stamp || !iso) return null;
-  const seconds = stamp + ':' + pad2(new Date(iso).getSeconds());
-  return withZone
-    ? seconds + ' (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ')'
-    : seconds;
+  const stamp = formatStampSeconds(iso);
+  return stamp && withZone ? `${stamp} (${siteZone()})` : stamp;
 }
 
 /** Unix 초 → 같은 형식 */
@@ -61,12 +58,9 @@ export function formatUnix(seconds: number | null | undefined): string | null {
 /** 저장 공간·학습 메모리·전송량은 같은 기준으로 표시한다. */
 export const formatGiB = formatBytes;
 
-/** UTC ISO 시각 → 사용자 시간대의 "10:02" (24시간). 읽을 수 없으면 null. */
+/** UTC ISO 시각 → 현장 시간대의 "10:02" (24시간). 읽을 수 없으면 null. */
 export function formatTimeOfDay(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return formatStamp(iso)?.slice(11) ?? null;
 }
 
 /** 서버 번호(검사·모델·작업)를 화면에 줄여 보일 때의 한 형식: 앞 6자리 */
@@ -80,35 +74,34 @@ export function formatRunName(iso: string | null | undefined, id: string): strin
   return when ? `${when} 검사` : `검사 ${formatShortId(id)}`;
 }
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
+function stampOf(iso: string | null | undefined, seconds: boolean): string | null {
+  const at = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(at) ? null : siteText(at, seconds);
+}
 
-/** UTC ISO 시각 → 사용자 시간대의 "2026-12-02 15:07" (관리 화면의 표 형식). 읽을 수 없으면 null. */
+/** UTC ISO 시각 → 현장 시간대의 "2026-12-02 15:07" (관리 화면의 표 형식). 읽을 수 없으면 null. */
 export function formatStamp(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return `${formatDay(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return stampOf(iso, false);
 }
 
 /** 확정과 되돌림이 한 분 안에 이어지는 수정 이력에는 초까지 표시한다. */
 export function formatStampSeconds(iso: string | null | undefined): string | null {
-  const stamp = formatStamp(iso);
-  return stamp && iso ? `${stamp}:${pad2(new Date(iso).getSeconds())}` : null;
+  return stampOf(iso, true);
 }
 
-/** Date → 사용자 시간대의 "2026-12-02" */
+/** Date → 현장 시간대의 "2026-12-02" */
 export function formatDay(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return siteDay(d);
 }
 
 /**
- * "2026-12-02" → 사용자 시간대의 그날 0시(Date). 형식이 다르거나 없는 날짜(2월 30일 등)면 null.
- * 끝 날짜를 포함하려면 호출하는 쪽이 하루를 더한다.
+ * "2026-12-02" → 그 날짜(UTC 0시의 Date). 형식이 다르거나 없는 날짜(2월 30일 등)면 null.
+ * 날짜가 맞는지만 본다. 현장의 그날이 시작하는 순간은 operationBound로 구한다.
  */
 export function parseDay(text: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
   if (!m) return null;
   const [y, mo, da] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const d = new Date(y, mo - 1, da);
-  return d.getFullYear() === y && d.getMonth() === mo - 1 && d.getDate() === da ? d : null;
+  const d = new Date(Date.UTC(y, mo - 1, da));
+  return d.getUTCFullYear() === y && d.getUTCMonth() === mo - 1 && d.getUTCDate() === da ? d : null;
 }

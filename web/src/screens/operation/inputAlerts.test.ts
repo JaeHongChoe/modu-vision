@@ -1,6 +1,34 @@
 import { expect, it } from 'vitest';
 import { inputAlerts } from './inputAlerts';
 
+it('오늘 집계와 같은 서버 날짜로 마지막 사진과 연속 중복 경고를 표시한다', () => {
+  const row = {
+    id: 'device',
+    state: 'running' as const,
+    inputStopped: true,
+    modelMismatch: false,
+    lastPhotoAt: '2026-12-01T03:14:00Z',
+    modelId: null,
+    expectedIntervalSeconds: 30,
+  };
+  const duplicateFrames = {
+    consecutive: 0,
+    lastAlertAt: '2026-12-01T03:12:00Z',
+    skipped: 3,
+    recentNames: [],
+  };
+  const status = { activeModelId: null, watches: [{ ...row, duplicateFrames }], lineKeys: [row] };
+  const clock = { timeZone: 'UTC-06:00', legacy: false };
+  const alerts = inputAlerts(status, undefined, true, clock);
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]?.text).toContain('2026-11-30 21:12');
+  for (const alert of alerts) {
+    expect(alert.text).toContain('마지막 사진 · 2026-11-30 21:14');
+    expect(alert.text).toContain('서버 시간대 UTC-06:00');
+  }
+  expect(inputAlerts(status)[0]?.text).toContain('2026-12-01 03:14 (UTC)');
+});
+
 it('shows stopped input and model mismatch independently for each source', () => {
   const row = {
     id: 'one',

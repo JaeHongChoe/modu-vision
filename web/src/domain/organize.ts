@@ -7,6 +7,8 @@ import type {
 import type { BinCounts, PhotoFilter, PhotoMatch } from '../api/organize';
 import { UNLABELED } from './dataset';
 import { parseDay } from './format';
+import { operationBound } from './operationTime';
+import { siteZone } from './siteTime';
 
 /**
  * 자료 정리 조건. 화면의 상태와 주소(?q=&tag=…)는 이 모양 하나로 오간다.
@@ -92,11 +94,11 @@ export function dayIssue(filter: Pick<OrganizeFilter, DayField>) {
   return null;
 }
 
-/** 이 브라우저의 날짜 하루의 시작(초). 다음 날 0시를 구하려면 days=1 */
-export function localDayStart(date: string, days = 0): number {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  // 서버가 받는 등록 시각의 범위 밖은 경계에 맞춘다. 현지 자정이 기준 시각보다 이를 수 있다.
-  const seconds = new Date(y, m - 1, d + days).getTime() / 1000;
+/** 현장 날짜 하루의 시작(초). 다음 날의 시작을 구하려면 days=1. 날짜 고르개가 보이는 날과 같은 날이다. */
+export function localDayStart(date: string, days: 0 | 1 = 0): number {
+  const bound = operationBound(date, days === 1, siteZone());
+  // 서버가 받는 등록 시각의 범위 밖은 경계에 맞춘다. 현장 자정이 기준 시각보다 이를 수 있다.
+  const seconds = bound ? Date.parse(bound) / 1000 : Infinity;
   return Math.max(0, Math.min(1e11, seconds));
 }
 

@@ -12,9 +12,12 @@ import { FileRows } from './FileRows';
 export function UploadPanel({
   uploader,
   allowance = true,
+  inDrop = false,
   labelFilesHint,
 }: {
   uploader: Uploader;
+  /** 사진이 없을 때에는 진행 상태를 큰 사진 추가 칸에 표시한다. */
+  inDrop?: boolean;
   /** 건너뛴 파일에 박스 파일(JSON·XML·TXT)이 있을 때 건너뜀 목록 위에 보일 안내 (불량 위치 검출) */
   labelFilesHint?: string;
   /** false: 남은 허용량 줄은 화면의 사진 추가 칸이 직접 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
@@ -25,7 +28,7 @@ export function UploadPanel({
   if (state.phase === 'running') {
     const { done, total, bytesDone, bytesTotal, current, failed, phase } = state.progress;
     const fraction = bytesTotal ? (bytesDone ?? 0) / bytesTotal : total ? done / total : 0;
-    return (
+    const progress = (
       <div className="upload" role="region" aria-label={M.regionLabel}>
         <div className="upload-head">
           <b>{state.cancelling ? M.cancelling : M.running}</b>
@@ -56,6 +59,7 @@ export function UploadPanel({
         <p className="small muted">{M.keepOpen}</p>
       </div>
     );
+    return inDrop ? <div className="drop">{progress}</div> : progress;
   }
   // 올리기 전에는 이 계정의 남은 허용량을 한 줄로 보인다 (제한이 없으면 아무것도 없다).
   if (state.phase !== 'finished') return quota;

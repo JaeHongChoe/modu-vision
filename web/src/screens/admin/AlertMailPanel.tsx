@@ -11,6 +11,7 @@ import { useSettingsAnchor } from './useSettingsAnchor';
 import { ReadFailure } from '../StorageReadNotice';
 import { WarningBox } from '../../components/Warning';
 import { formatEventTime } from '../../domain/format';
+import { siteZone } from '../../domain/siteTime';
 import { attemptTime, hasNewRound, useTestReceipt } from './useTestReceipt';
 import { coverageLines, deliveryHistory, mail as M } from '../../messages.notify';
 import { line } from '../../messages.line';
@@ -392,7 +393,7 @@ function Attempts({ attempts, recipients }: { attempts: MailAttempt[]; recipient
         <table className="data-table delivery-history">
           <thead>
             <tr>
-              <th scope="col">{M.attemptTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}</th>
+              <th scope="col">{M.attemptTime(siteZone())}</th>
               <th scope="col">{M.attemptKind}</th>
               <th scope="col">{M.attemptNo}</th>
               <th scope="col">{M.attemptResult}</th>

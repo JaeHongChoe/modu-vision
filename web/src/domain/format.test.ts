@@ -39,24 +39,20 @@ describe('defaultProjectName', () => {
 
 describe('관리 화면의 날짜 형식', () => {
   it('yyyy-mm-dd만 읽고 없는 날짜는 거절한다', () => {
-    expect(parseDay('2026-12-02')?.getDate()).toBe(2);
-    expect(parseDay(' 2026-02-28 ')?.getMonth()).toBe(1);
+    expect(parseDay('2026-12-02')?.getUTCDate()).toBe(2);
+    expect(parseDay(' 2026-02-28 ')?.getUTCMonth()).toBe(1);
     expect(parseDay('2026-02-30')).toBeNull();
     expect(parseDay('12/02/2026')).toBeNull();
     expect(parseDay('')).toBeNull();
   });
-  it('같은 분의 작업을 초로 구분하고 필요할 때 브라우저 시간대를 붙인다', () => {
-    const first = new Date(2026, 11, 2, 6, 1, 7, 190).toISOString();
-    const second = new Date(2026, 11, 2, 6, 1, 28).toISOString();
-    expect(formatEventTime(first)).toBe('2026-12-02 06:01:07');
-    expect(formatEventTime(second, true)).toBe(
-      '2026-12-02 06:01:28 (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ')',
-    );
+  it('같은 분의 작업을 초로 구분하고 필요할 때 현장 시간대를 붙인다', () => {
+    expect(formatEventTime('2026-12-01T21:01:07.190Z')).toBe('2026-12-02 06:01:07');
+    expect(formatEventTime('2026-12-01T21:01:28Z', true)).toBe('2026-12-02 06:01:28 (Asia/Seoul)');
     expect(formatEventTime(null, true)).toBeNull();
     expect(formatEventTime('확인 불가')).toBeNull();
   });
   it('시각을 yyyy-mm-dd HH:MM으로 쓴다', () => {
-    const d = new Date(2026, 11, 2, 6, 1);
+    const d = new Date('2026-12-01T21:01:00Z');
     expect(formatStamp(d.toISOString())).toBe('2026-12-02 06:01');
     expect(formatDay(d)).toBe('2026-12-02');
     expect(formatStamp(null)).toBeNull();

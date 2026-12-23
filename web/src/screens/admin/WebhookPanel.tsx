@@ -12,6 +12,7 @@ import { WarningBox } from '../../components/Warning';
 import { accepted, attemptTime, hasNewRound, useTestReceipt } from './useTestReceipt';
 import { deliveryHistory } from '../../messages.notify';
 import { line as L, webhookRefusal as refusal } from '../../messages.line';
+import { siteZone } from '../../domain/siteTime';
 import { AlertMail } from './AlertMailPanel';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 
@@ -345,6 +346,10 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   );
 }
 
+/** 보내지 않고 내린 결정 통보. 전송 실패가 아니다. */
+const WITHHELD = ['superseded', 'record_missing', 'notice_rewritten', 'notice_unreadable'];
+const withheld = (a: DeliveryAttempt) => WITHHELD.includes(a.error ?? '');
+
 function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
   if (attempts.length === 0) return <p className="small muted">{L.webhook.noAttempts}</p>;
   return (
@@ -357,9 +362,7 @@ function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
         <table className="data-table delivery-history">
           <thead>
             <tr>
-              <th scope="col">
-                {L.webhook.attemptTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}
-              </th>
+              <th scope="col">{L.webhook.attemptTime(siteZone())}</th>
               <th scope="col">{L.webhook.attemptKind}</th>
               <th scope="col">{L.webhook.attemptNo}</th>
               <th scope="col">{L.webhook.attemptResult}</th>
@@ -371,7 +374,7 @@ function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
                 <td className="mono">{attemptTime(a.attemptedAt)}</td>
                 <td>{L.webhook.attemptName(a.type)}</td>
                 <td>{L.webhook.attemptLabel(a.deliveryId, a.attempt)}</td>
-                <td className={accepted(a) ? undefined : 'warn-text'}>
+                <td className={accepted(a) || withheld(a) ? undefined : 'warn-text'}>
                   {L.webhook.attemptText(a.status, a.error)}
                 </td>
               </tr>
