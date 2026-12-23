@@ -36,7 +36,8 @@ def test_sixteen_simultaneous_first_administrators_leave_exactly_one(tmp_path):
     path = tmp_path / "accounts" / "accounts.sqlite"
     path.parent.mkdir()
     AccountStore(path)  # the schema exists, no account yet
-    context = multiprocessing.get_context("fork")
+    # Not "fork": after other tests this process has threads, and a child forked at that moment can wait for ever.
+    context = multiprocessing.get_context("forkserver")
     barrier, results = context.Barrier(16), context.Queue()
     workers = [context.Process(target=_race, args=(path, barrier, results, index)) for index in range(16)]
     for worker in workers:
