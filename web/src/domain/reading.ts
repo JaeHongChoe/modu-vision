@@ -224,7 +224,8 @@ export function loadDraft(
   try {
     const raw = storage?.getItem(storageKey(projectId, owner));
     if (!raw) return emptyDraft();
-    const { unsent: _, ...v } = JSON.parse(raw) as Partial<StoredDraft>;
+    const v = JSON.parse(raw) as Partial<StoredDraft>;
+    delete v.unsent;
     return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
   } catch {
     return emptyDraft();
