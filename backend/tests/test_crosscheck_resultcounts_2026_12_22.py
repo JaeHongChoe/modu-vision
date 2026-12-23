@@ -113,8 +113,8 @@ def test_blind_repeat(team, monkeypatch, first):
 
 
 @needs_progress
-@finding("C3 되돌린 뒤 처음 재검 수와 확인 없이 합격한 수가 달라집니다")
-@pytest.mark.parametrize("surface", ["sent", "unseen"])
+@pytest.mark.parametrize("surface", [
+    pytest.param("sent", marks=finding("C3 되돌린 뒤 처음 재검 수가 달라집니다")), "unseen"])
 def test_withdrawn_automatic_pass(server, monkeypatch, surface):
     app, api = server
     _, base, project = goodbad(app, api, "되돌린 판정")
@@ -456,7 +456,6 @@ def test_cutoff_round_trip_is_a_new_revision(tmp_path, monkeypatch):
         compare(next(row for row in rows if row["key"] == "field_defects")["has"], 0)
 
 
-@finding("C13 검사 보고서의 확인 대기 명칭이 다릅니다")
 def test_report_waiting_label(one):
     app, _, project, _, run, _ = one
     info = dict(report(app, project, run)[0].rows)

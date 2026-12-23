@@ -13,7 +13,8 @@ class Unsafe(AssertionError):
 def receipt(day, number):
     return dict(decisionId=str(day), source="api", partId=number, photoHash=str(day) * 64,
                 arrived=datetime(2026, 1, day, tzinfo=timezone.utc), history=[dict(decision="NG")],
-                verdict="불합격", humanVerdict="NG", modelVerdict="OK", modelWouldPass=True)
+                verdict="불합격", humanVerdict="NG", modelVerdict="OK", modelWouldPass=True,
+                state="NG", person="NG", now="불합격", held=None)  # what read_records says of a confirmed reject
 
 
 def test_number_reuse_counts_both_misses():

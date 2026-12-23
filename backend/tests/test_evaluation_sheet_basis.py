@@ -209,8 +209,11 @@ MISSED, WAITS, CLEAR = ("hold", 1), ("hold", 0), ("expandable", 0)
     ([said("", "NG", 1), said("", "OK", 2)], MISSED),
     ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
       said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("c", "OK", 4)], MISSED),
-    ([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
-      said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], WAITS)],
+    # An undo restores nothing, also as an opinion: only b said good after c's reject.
+    pytest.param([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
+                  said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], MISSED,
+                 marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+                     "open, exits join (fx-verdictout-1): an undo returns an earlier good as an opinion")))],
     ids=["one-passes", "confirmed", "one-passes-a-dispute", "one-good-came-before", "two-pass-and-nobody-settles",
          "one-settles", "two-settle", "taken-back", "own-correction",
          "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass", "the-one-user-corrects",
