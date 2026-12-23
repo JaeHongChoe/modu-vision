@@ -160,7 +160,9 @@ like the other three ways (`line_stops.announces`; test `test_line_join_2026_12_
 `line-connection.md` 6.4 said that an undo brings back any earlier reject; since section 10 of the joined report it is another person's only.
 
 **The correction notices and the line.** `notice_follow` asks `pass_stops.Stops.reason` for the verdict of now, and for a line record that would
-be told as a pass also what a resend would be answered (`decision_records._answered`). The line's entries are in the same list, so each of
+be told as a pass also what the record answers now (`decision_records._answered`). It does not ask the stops that only a line's own request
+asks (`line_basis`, `change_watch`, `being_written` for a person's pass; `line_inference._pass_refused`): a notice can say 합격 of a person's
+pass that the line itself would be refused, and says 재검 from that refusal on. The line's entries are in the same list, so each of
 them sends its one correction, in the line's shape. The table of `test_notice_follow_2026_12_23.py` has a row for each of the four.
 
 ## 9. Tests whose expectation or set-up changed
@@ -197,11 +199,12 @@ Counted from the syntax tree (backend, integrations and web together; expected f
 | joined branch (`d5f283f2a`) | 29 | 95 |
 | merged | 34 | 96 |
 
-The merge adds the nine marks of the line path to the joined 29 and removes four of `test_one_verdict_at_every_exit.py`.
+The merge adds the nine marks of the line path to the joined 29 and removes three of `test_one_verdict_at_every_exit.py` (the counter says
+four, because it also counts the decorator around a marked parameter).
 
 | Mark | State | Reason |
 |---|---|---|
-| `AT_ITS_TURN` (the line's answer and the answer to a resend) and the row of the trend that counted the stored word | removed | they pass with the line path |
+| `AT_ITS_TURN` (the line's answer and the answer to a resend) and the row of the field evidence (`_evidence_counts`) | removed | they pass with the line path |
 | L1, L2, L4, L6, L9, L10, L18 (`@unreleased`) | left | they describe a pass at the line; none is released (`PASS_RELEASED`) |
 | X19 | left | needs the origin of the physical number, which comes with the pass of the line |
 | SB-fx-linehard-1-3 | left | next release, with the pass of the line |
@@ -240,3 +243,102 @@ or the whole file was run again: `test_line_pass_not_released_2026_12_22.py` (26
 
 **Not run:** the rest of the backend suite and of the browser specs; the Windows line-PC job, whose files belong to another branch; training journeys.
 The repaired head of the joined branch is not merged yet; the files it touches are run again then.
+
+# Third merge: the joined branch's repair round at `3b8020416`
+
+`git merge 3b8020416`, merge commit `d1e093fe4` (parents `ed705aec4`, `3b8020416`; no rebase). It holds the resolutions only. What the merge
+made necessary is in `b151b6bb5`. The resolutions of section 8 are kept.
+
+## 12. Conflicts, hunk by hunk
+
+| File, hunk | The line path | The joined branch | Kept | Rule |
+|---|---|---|---|---|
+| `inspection.py`, before `change_decision` | the decorator that announces a reject | the new function `unmatched_pass` at the same place | the function first, then the decorator directly above `change_decision` | the announcement belongs to the function that stores the reject |
+| `pass_stops.py`, `Stops.reason` and `_of_record` | `to_line` goes through `_of_record` into `_first` | `_of_record` is split: `_given` makes the pass, `_first` asks; new `rejected` | the joined split and `rejected`; `self._first(self._given(record), to_line)` | the joined block stays, the change of the line path goes into it |
+| `pass_stops.py`, the pass of a line record | `self._first(Pass(...), to_line)` | `return Pass(...)` | the joined line; `to_line` is asked in `reason` | the same |
+| `operations_status.py`, import | `line_flights`, `notice_follow` | `notice_follow`, `unstarted` | all three; both reason codes (`not_delivered`, `record_damaged`) are there | no contradiction |
+
+A test fails without each of the two guards. Taken out in a copy of the tree on the server (`/tmp/fx-linehard-1/guards/`):
+
+| Taken out | Fails |
+|---|---|
+| the decorator above `change_decision` | `test_line_prerequisites_2026_12_22.py::test_no_pass_while_a_hold_or_a_reject_waits_to_be_written[reject]`, `[both]` |
+| `to_line` in `_first` | `test_one_verdict_at_every_exit.py::test_a_line_is_refused_a_persons_pass_after_a_change_and_then_every_exit_says_so` |
+| the announcement in `carried.ensure` (section 14) | `test_line_join_2026_12_23.py::test_a_reject_that_the_comparison_writes_back_is_announced_before_it_waits`, `::test_a_comparison_that_fails_ends_its_announcement` |
+| `legacyState` among the removed keys (section 13) | `test_line_join_2026_12_23.py::test_a_hidden_line_record_keeps_what_an_earlier_version_stored_to_itself` |
+
+## 13. Merged without a conflict, looked at again
+
+| Place | Found |
+|---|---|
+| `decision_records._deliver_one` | `for_line` stands in front of `notice_body.decision`; the round's `except (CannotTell, *ODD)` is before it |
+| `decision_records.decision_response` | `changedAfterFirstReply` is among the removed keys. New: `legacyState` (what an earlier version had stored, with the names in its second check) is removed too; its last reader in the function is `pass_stops.ended`, before that block |
+| `decision_records.dispatch` | `line_answers.recover` stands before `queue_alerts`, guarded for each project |
+| `review_queue.py` | both announcements: `review_action`, `second_in_review` |
+| `field_evidence.apply` | no `register`: a look shows the count and stores nothing |
+
+**Two rules for every branch, asked of the code of the line path.**
+- One record that raises holds itself: `line_answers.recover` read all rejects that a stopped process had left in one transaction. One that could
+  not be read stopped the others in every round, and the alerts of the project with them. Now it stays where it is, is named in the log once, and
+  its request gets no pass (`test_line_join_2026_12_23.py::test_one_kept_reject_that_cannot_be_read_holds_only_itself`).
+- Stored evidence read by a key: `line_inference.evaluate` reads by index only what it has just made itself; the evidence of earlier inspections
+  comes through `inspection_evidence.history`, which the round made strict. The line path shows a photo's verdict nowhere of its own; a line record's
+  is asked of `pass_stops`.
+
+No text of the line path advises 다시 평가 after an upgrade. At the start of a project the line path has no step of its own: `recover` runs in the
+loop, guarded for each project.
+
+## 14. Ways of the round that store a reject or end a pass and take the project lock
+
+Paths are under `backend/api/v2/`.
+
+| Place | Announced | Why, and the test |
+|---|---|---|
+| `carried.py` 1817, `ensure`: the comparison writes back a person's reject that the ledger lacks, and sets damaged records to 재검 | now, from before the wait for the lock to its release | `line_stops.writing` holds no lock while it waits, so the order of the locks is the same and there is no new wait. The two tests of section 12 |
+| new ways into `ensure`: `compare_again` 1703 (after an upgrade step), `ledger_exchanged` 1688, `ask_again` 1695, `settings_back` 439, `begin_again` 451, the follow-up loop 2437, `inspection.start_project`, `unstarted.start_again` and `inspections_again` | by `ensure` | each of them ends in `ensure`, also the calls before `second_in_review` (`inspection.py` 2774), `change_decision` 2603 and `review_region` 2720 |
+| `inspection.change_decision` 2597: the round lets everybody decide a pass whose record cannot be matched | was | the decorator covers the new way too |
+| `review_queue.second_in_review` 888, rewritten in part | was | `test_a_second_persons_word_in_the_review_is_announced_before_it_waits` |
+| `carried.py`, `flush` after the comparison (`return_to_review` 1435) | needs none | it follows a reject that is stored by then |
+| `field_reviews.transaction` 182 | needs none | the count of evidence and the catalogue; the word itself comes through `review_action`, which is announced |
+| `live_copies.py` 956, 1117, 1144; `second_check_raise.py` 143; `notice_follow.py` 254, 383, 459 | needs none | files and notices; no word of a person is stored |
+| `unstarted.failed` and `pass_stops.settings_round`: a project that did not start, lost settings | needs none | they take no project lock: the passes end in the same moment, and the last look before an answer reads it (`Stops.unread`) |
+| `inspection_counts._upgrade`: an upgrade step holds photos | needs none | takes no project lock and stores no person's word; the comparison after it is announced |
+
+So row R22 of the line-contract build is done here.
+
+## 15. Tests
+
+No expectation of an existing test changed. New in `test_line_join_2026_12_23.py`: the four tests named in sections 12 and 13. They send what a
+screen or a line sends; no `override`.
+
+## 16. Marks
+
+Counted from the syntax tree: `ed705aec4` 34 expected failures, `3b8020416` 30, merged 35. No mark was removed or relabelled. One came with the
+joined branch and stays: JR13 (R16, a resend that waits for a report being written longer than its time), which its reason gives to the
+line-contract build. The others are those of section 10.
+
+## 17. The lines of the additions file that name this branch
+
+| Line | State |
+|---|---|
+| 24 (branch names) | done: no file of this branch has the prefix |
+| 27 (SB-3, a replaced key) | left: next release, with the pass of the line; the mark stays |
+| 40 | done: the conditions of the line are entries of `pass_stops.CONDITIONS` |
+| 83, 187, 481, 683, 688, 755, 777, 785, 806 | not of this branch: the turns of others; `automatic_pass_stop` asks `Stops(...).reason`, so an entry they add is asked by the first answer, the resend and every list |
+| 95 (two restore identifiers) | not applicable yet: no notice of this tree carries a restore identifier; it goes with the change that adds it |
+| 112 | done: the settlement side of `inspection.py` is the joined one; the test ran (section 18) |
+| 153 (C5, C10) | done: `test_line_resend_c5_c10_2026_12_22.py` |
+| 162 (R1 to R3) | done before; `LINE` stays closed |
+| 163 | left for the merge turn: `record_line` against rc-line-1; `test_soak.py` ran |
+| 165 (the reviewer's server cases) | of `test_crosscheck_line_server_2026_12_22.py` all pass but `test_new_exposure_same_code` (X19, marked); of `test_crosscheck_line_round_2026_12_23.py` all pass; the case of `test_soak.py` about the identity passes on the hosted Linux machine, so neither machine nor code fails |
+| 176, 339, 544, 637, 947, 1168, 1169 | nothing to do here |
+| 293, 385 | done: `line_answer` and `line_resend` have no mark any more |
+| 425 | done: the notices of the line follow, with a row for each entry |
+| 457 | done: `rejected_elsewhere` is asked of a person's line pass too |
+| 470 | done: both cases of `test_soak.py` use a real record |
+| 503, 508, 510, 512 | the tests named there ran (section 18) |
+| 521, 523, 748 | done at the second merge (section 9) |
+| 707 | done: `inspection_region` stands before `line_basis` |
+| 957 (R15) | left: a row of the line-contract build |
+| 1172, 1175, 1177 | done: sections 12 to 14 and 18; the two sentences of sections 8 and 10 are corrected |
+| 1181 (R22) | done: section 14 |
