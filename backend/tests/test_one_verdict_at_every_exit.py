@@ -360,8 +360,8 @@ def live_folder(case):
 
 
 def followed_copy(case):
-    """A copied file that is there already: the folder it lies in after it was compared with its record. One starts in the
-    pass folder and one in the review folder, and both end in the same."""
+    """A copied file that is there already: the folder it lies in after the server's round over the copies. One starts in
+    the pass folder and one in the review folder, and both end in the same."""
     import os
     from contextlib import contextmanager
     from unittest import mock
@@ -386,8 +386,16 @@ def followed_copy(case):
                 db.execute("begin immediate")
                 live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}")
                 live_copies.published(db, run, f"from-{start}")
-        live_copies.compare(case.project, "c.snapshot like 'from-%'")
-        live_copies.settle(case.project, wait=None)
+        with decision_records.connection(store.v2_dir(case.project)) as db:
+            said, = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
+        if said == PASS:
+            # What ends or holds this pass is not in the record: the server finds it in its own round, by its own choice.
+            for kept in (live_copies._retry_at, live_copies._compare_at, live_copies._starting):
+                kept.clear()
+            live_copies.retry_waiting(case.project)
+        else:   # the record was changed before these files were there, as in a publication
+            live_copies.compare(case.project, "c.snapshot like 'from-%'")
+            live_copies.settle(case.project, wait=None)
     with decision_records.connection(store.v2_dir(case.project)) as db:
         for table in ("copy_files", "live_copy_returns"):
             db.execute(f"delete from mes.{table} where snapshot like 'from-%'")

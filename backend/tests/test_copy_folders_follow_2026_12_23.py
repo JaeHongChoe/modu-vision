@@ -10,6 +10,7 @@ every step of every sequence the invariant is compared with what is on disk (``F
 What the record says is read from the photo list and the decision list, the way a person sees it, not from the function
 under test. ``Floor.check`` waits for moves that are under way and never asks for a retry: no test here passes because a
 later start or the minute loop repaired something, unless it says so."""
+import hashlib
 import json
 import threading
 import time
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, inspection, live_copies, store
+from backend.api.v2 import carried, decision_records, inspection, line_inference, live_copies, pass_stops, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_crosscheck_paths import shade, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
@@ -26,7 +27,7 @@ from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evalu
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
-from backend.tests.test_verdict_enumeration import _people
+from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 
 PASS, REJECT, REVIEW = "합격", "불합격", "재검"
 WORDS = {"OK": PASS, "NG": REJECT, "REVIEW": REVIEW}
@@ -581,6 +582,184 @@ def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch
     assert floor.issues() is None
     floor.say(part, "OK")
     floor.check(part, PASS)
+
+
+# ---------------------------------------------------------------- a person's pass that something outside its record ends
+
+def a_round_of_the_loop(project):
+    """What the server does by itself about once a minute (``carried.follow_up``), with its own choice of files."""
+    live_copies._retry_at.clear()
+    live_copies._compare_at.clear()
+    live_copies.retry_waiting(project)
+
+
+def a_reject_nobody_can_link(floor, part):
+    """The picture of another photo is lost while the server runs, and then a person rejects that photo."""
+    run, summary = floor.inspected("other.png", 90)
+    root = inspection.home(floor.project) / run_id(run)
+    with inspection.connection(root) as db:
+        db.execute("update evidence set details=json_remove(details,'$.pixels')")
+        db.commit()
+    (root / "1").rename(root / "1.saved")
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("update mes.decisions set body=json_remove(body,'$.pixels') where id=?", (f"{run_id(run)}-1",))
+    decide(floor.other, run, summary, 1, "NG", 0, visibleMs=700).raise_for_status()
+    assert carried.unlinked_rejects(floor.project)
+
+
+def the_inspection_file_is_lost(floor, part):
+    path = inspection.home(floor.project) / part.id / "run.sqlite"
+    path.rename(path.with_name("saved.sqlite"))
+
+
+def a_line_reject_after_the_inspection_was_deleted(floor, part):
+    floor.api.post(part.run + "/archive", json={}).raise_for_status()
+    floor.api.delete(part.run).raise_for_status()
+    data = shade(200)
+    line_inference.record_line(floor.project, dict(
+        decisionId="line-1", source="api", project=floor.project["id"], time="2026-12-23T00:00:00+00:00", modelId="model",
+        modelVersion=None, policyVersion=None, name="line.png", photoHash=hashlib.sha256(data).hexdigest(),
+        overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict=REVIEW, fieldScoreValid=True,
+        modelVerdict="REVIEW"), data=data)
+    floor.other.put(floor.base + "/line-decisions/line-1/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
+
+
+OUTSIDE = {"unlinked_reject": a_reject_nobody_can_link, "inspection_unavailable": the_inspection_file_is_lost,
+           "conflicting_decisions": a_line_reject_after_the_inspection_was_deleted}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("reason", OUTSIDE)
+def test_the_loop_takes_a_persons_pass_out_when_something_else_ends_it(floor, kind, reason):
+    """No action of a person on this photo announces it, and the server is not started again."""
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    a_round_of_the_loop(floor.project)
+    assert floor.files(part.run) == [(part.pid, PASS)]
+    OUTSIDE[reason](floor, part)
+    assert carried.idle(30)
+    a_round_of_the_loop(floor.project)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        record = json.loads(db.execute("select body from mes.decisions where id=?", (f"{part.id}-{part.pid}",)).fetchone()[0])
+        assert record["verdict"] == PASS   # the record itself was not changed: only the question outside it
+        now = live_copies.verdict_now(floor.project, db, store.metadata(floor.project)[0], part.id, part.pid)
+        assert (now.label, now.why) == (REVIEW, reason)
+    assert floor.issues() is None
+
+
+@pytest.mark.parametrize("readable", [True, False], ids=["at the start", "the settings cannot be read at the start"])
+def test_the_copies_of_an_earlier_version_are_compared_like_the_others_after_the_first_start(floor, monkeypatch, readable):
+    """It did not mark the file of a person's pass as one to compare again."""
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    ledger_of = store.v2_dir(floor.project)
+    with decision_records.connection(ledger_of) as db:
+        db.execute("update mes.copy_files set depends=0")
+    with monkeypatch.context() as patch:
+        if not readable:
+            patch.setattr(pass_stops, "settings_read", lambda project: False)
+        _restart(floor.project)
+        live_copies.settle(floor.project, wait=None, join=True)
+    if not readable:
+        a_round_of_the_loop(floor.project)
+    with decision_records.connection(ledger_of) as db:
+        assert db.execute("select label,depends from mes.copy_files").fetchall() == [(PASS, 1)]
+    the_inspection_file_is_lost(floor, part)
+    a_round_of_the_loop(floor.project)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+# ---------------------------------------------------------------- the ledger was lost, or an older one was put back
+
+LEDGERS = {"lost": True, "an older one is put back": False}
+
+
+def ledger_goes(floor, older, lost):
+    path = store.v2_dir(floor.project) / decision_records.FILE
+    if lost:
+        for file in path.parent.glob(path.name + "*"):
+            file.unlink()
+    else:
+        _put_back(older, path)
+    _restart(floor.project)
+
+
+def folders(floor):
+    """Every visible copy in the output folder, whoever knows of it."""
+    return sorted(path.parent.name for path in floor.out.rglob("*.png")
+                  if not any(part.startswith(".") for part in path.relative_to(floor.out).parts))
+
+
+@pytest.mark.parametrize("word", ["NG", None], ids=["rejected", "taken back"])
+@pytest.mark.parametrize("ledger_is", LEDGERS)
+def test_a_copy_made_for_a_download_is_found_by_its_receipt(floor, ledger_is, word):
+    """The inspection alone says where its file was put."""
+    run, summary = floor.inspected()
+    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(part, "OK")
+    older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
+    floor.api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
+    assert folders(floor) == [PASS]
+    ledger_goes(floor, older, LEDGERS[ledger_is])
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        assert not db.execute("select 1 from mes.copy_files").fetchone()
+    floor.say(part, word)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) == [REJECT if word else REVIEW] and floor.said(part) == folders(floor)[0]
+    assert floor.issues() is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("ledger_is", LEDGERS)
+def test_a_file_that_was_moved_into_the_pass_folder_is_found_there(floor, ledger_is, kind):
+    """It was put into the review folder, and the older ledger still says so."""
+    part = floor.copied(kind)
+    older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    ledger_goes(floor, older, LEDGERS[ledger_is])
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) == [REJECT] and floor.said(part) == REJECT
+    assert floor.issues() is None
+
+
+def test_a_file_that_was_taken_from_the_pass_folder_is_told_after_the_ledger_was_lost(floor):
+    run, summary = floor.inspected()
+    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(part, "OK")
+    floor.api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
+    ledger_goes(floor, None, True)
+    next(floor.out.rglob("*.png")).unlink()
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.issues()[:2] == (1, 0)
+
+
+def test_a_publication_the_server_did_not_finish_gets_its_receipt_at_the_start(floor, monkeypatch):
+    run, summary = floor.inspected()
+    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(part, "OK")
+    rename = inspection.os.rename
+
+    def stopped(source, target, **kwargs):
+        rename(source, target, **kwargs)
+        raise OSError("stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(inspection.os, "rename", stopped)
+        patch.setattr(inspection, "_publication_stopped", lambda *args: None)
+        with pytest.raises(OSError, match="stopped"):
+            floor.api.post(run + "/copy", json={"folder": "sorted"})
+    assert folders(floor) == [PASS]
+    _restart(floor.project)
+    ledger_goes(floor, None, True)
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) == [REJECT]
 
 
 def test_a_store_with_two_queues_keeps_every_row_in_one(tmp_path):

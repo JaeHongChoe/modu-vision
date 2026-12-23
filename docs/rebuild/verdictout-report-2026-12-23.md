@@ -1,5 +1,7 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
+**Final head of the code: `c5cbb08de`.** Later commits are documents only. Section 8 says what ran on it, and what did not.
+
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
 ## 1. Items and commits
@@ -55,7 +57,7 @@ No call to `restore_held` is left. `supported`, `after_undo`, `adopt_lines` and 
 
 ## 5. The join with the finished cut
 
-Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb22b4286`. `carried.VERSION` is 6 (5 in the cut), so the first start runs both steps once: every record is derived from its history again, and every pass taken over from another record becomes a re-check.
+Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb22b4286`. `carried.VERSION` was 6 there (5 in the cut) and is 8 now, after the merges, so the first start runs both steps once: every record is derived from its history again, and every pass taken over from another record becomes a re-check.
 
 | Conflict | Kept | Rule that decides |
 | --- | --- | --- |
@@ -192,7 +194,7 @@ Changed after the three merges and by the ruling "one label, one value":
 | `web/e2e-team/waiting-pass.spec.ts` | `verdict` of an agreed photo is `OK`; a stored different opinion reads as a confirmed reject with an undo | the person's `decision` is `OK`, because `verdict` is the model's own word and that varies; neither the sentence nor the button is there | section 17 |
 | `web/e2e-team/second-check.spec.ts` | the inspector reads the number of second checks in `지금 할 일` and on the result screen | the inspector reads the re-check number and no word of the second check there; the failure of the list and its retry are checked with the manager | section 17 |
 | the same file, a reject that waits for its second person | an item among the re-checks of `오늘` | the list `불합격 두 번째 확인` of its own | section 19, point 5 |
-| `web/e2e-http/apply.spec.ts`, the header of the result file | `검사 구분` follows the verdict | `당시 판정` stands before it | section 9 |
+| `web/e2e-http/apply.spec.ts`, the header of the result file | `검사 구분` follows the verdict | `당시 판정` stands before it, and `지금 합격으로 내보내지 않는 이유` is the last column | section 9 |
 | `web/e2e-http/apply.spec.ts` and `review-state.spec.ts`, the button of a region | `영역 1 확인` | `영역 1 불량 확인` | the button says what it stores |
 | `test_notice_follow_2026_12_23.py`, the numbers of the follow-up message | `ended` and `standing` are the notices sent | they are the records that changed; `notices` is the number told | section 11 |
 
@@ -206,25 +208,49 @@ Only the setup changed in `test_v2_operation_trends.py::test_trends_days_pareto_
 
 ## 8. What was run
 
-Product code last changed at `88f74f950`; later commits are documents only.
+**On the final head `c5cbb08de`**, all on the development server without a GPU:
+
+| What | Result |
+| --- | --- |
+| `test_one_verdict_at_every_exit.py`, whole, in two parts | 177 passed, 27 expected failures |
+| `test_notice_follow_2026_12_23.py` | 129 passed |
+| `test_copy_folders_follow_2026_12_23.py` | 82 passed |
+| `test_record_recovery_2026_12_23.py` | 47 passed |
+| `test_crosscheck_paths.py`, with its real-model cases | 40 passed |
+| `test_inspection_runs.py` | 37 passed |
+| `test_round6_cut_2026_12_23.py` | 9 passed |
+| `test_quiet_ledger_2026_12_23.py`, `test_interrupted_copies_2026_12_23.py` | 7 and 7 passed |
+| `test_check_and_publication_2026_12_23.py` | 4 passed |
+| `test_crosscheck_join_2026_12_23.py` | 29 passed, 2 expected failures (J6, J6b) |
+| `test_label_quality.py` | 15 passed |
+| the two security files of this branch, which the hosted lane leaves out | 5 passed; 1 passed and 1 expected failure |
+| the three fault tests, in their present limits | 1 passed each: import 356 s, label 746 s, exclude 932 s |
+| statements of an import and an exclusion, counted twice against `b7b1ccc33` | 172 = 172 and 331 = 331, both times |
+
+**Not finished on the final head by me:** web (types, lint, unit tests, build), the browser specs of `web/e2e`, `web/e2e-team` and `web/e2e-http`, and the rest of the three backend lists below. My hosted chain was stopped before its first step ended (run 51247699298, cancelled, no result). The whole set runs for this head as run 51261894121, started and read by the coordinator; its result was not there when this was written.
+
+**On earlier heads of the same day.** What changed in the product after `67e888fac` is the order of `/review/disagreements` and one condition at the start of a project without a ledger (`live_copies.settle`); after `369be2611` also everything in section 19.
 
 | Lane | Head | What | Result |
 | --- | --- | --- | --- |
-| `mvg` run 51119857300 | `c48bf8ac9` | 88 backend files | 3,223 passed, 1 failed, 10 expected failures, 19 skipped |
-| `mvg` run 51144450023 | `5baf90bfa` | 12 backend files | 485 passed, 0 failed, 9 expected failures, 15 skipped |
-| `mvg` run 51142328937 | `88f74f950` | web: typecheck, lint, 2,027 unit tests, build | passed |
-| `mvg` run 51142887011 | `88f74f950` | team browser: `waiting-pass`, `second-check`, `line-review` | 5 passed |
-| `mvl` | `88f74f950` to `f96de3cbb` | 90 backend files, one call per file, the enumeration in parts | 3,230 passed, 4 failed, 10 expected failures, 30 skipped |
-| `mvr` | `88f74f950` | http browser: `line-review`, `review-state` | 9 passed |
-| `mvr` | `88f74f950` | `test_one_verdict_at_every_exit.py` | 99 passed, 4 expected failures |
-| `mvr` | `88f74f950` | `test_review_security_third_c_fx_verdictout_1_2026_12_23.py` | 5 passed |
-| `mvr` | `88f74f950` | `test_review_security_third_fx_verdictout_1_2026_12_22.py` | 1 passed, 1 expected failure, 0 failed, 0 skipped |
-| `mvr` | `88f74f950` | the three training cases of `test_crosscheck_paths.py` | 3 passed |
-| `mvr` | `59674d8dc` | browser with the fake backend, 10 spec names | 88 passed |
+| `mvg` 51241062683 | `67e888fac` | web | passed |
+| `mvg` 51242130026 | `67e888fac` | `web/e2e-http`: `apply`, `review-state`, `line-review` | 8 passed, 3 failed; section 21 |
+| `mvg` 51236208389 | `369be2611` | team browser: `waiting-pass`, `second-check`, `line-review`, `review-claude-guard` | 6 passed. `second-check.spec.ts` was changed after it and has not run since |
+| `mvg` 51237645990 | `369be2611` | all of `web/e2e` | 496 passed, 1 failed, 53 skipped: `training-state.spec.ts:158`, which fails on other branches too |
+| `mvr` | `382c92515` | `test_assistant_project_removal.py`, `test_second_opinion_in_review_2026_12_23.py`, `test_review_guard_carry_2026_12_22.py`, `test_crosscheck_join_2026_12_23.py` | 14, 11 and 10 passed; 29 passed and 2 expected failures |
+| `mvr` | `67e888fac` | `test_review_claims.py`, `test_label_quality.py`, `test_crosscheck_review_guard_2026_12_20.py`, `test_verdict_settlement_2026_12_20.py`, `test_alert_mail.py` | 10, 15, 23, 7 and 50 passed |
+| `mvr` | `369be2611` | list C below | every file passed |
+| `mvr` | `fa1b6a7b5`, `dbc26b8e0` | the enumeration, once after the three merges | 164 of 164; one test was corrected between the two, section 7 |
 
-The one hosted failure is `test_tls_and_supplied_pair`, which fails there on the base as well. The four `mvl` failures pass hosted and come from the Mac: `test_api_v2.py::test_same_class_across_korean_folder_spellings_keeps_its_first_name[NFC]` and `[NFD]`, `test_crosscheck_allowed_folders_2026_12_20.py::test_exact_filesystem_names`, `test_inspection_runs.py::test_inspection_upload_limit_counts_photo_bytes_and_bounds_multipart`.
+`verdicts.py`, `opinions.py` and the fold did not change after the enumeration.
 
-Not run: the whole backend suite, the other browser specs, anything on a GPU, and the join with the finished cut.
+**The three backend lists**, meant to run with one process on one machine. Whatever fails in the coordinator's run with three processes and is named here is run once more alone. The two enumeration parts on the real stack take about 11 minutes each.
+
+- A: `acceptance_clock` `acceptance_secrets` `api_v2` `api_v2_lifecycle` `api_v2_reports` `assistant_collection_pages` `assistant_decision_preview` `assistant_product_journeys` `assistant_reading_preview` `assistant_task_preview` `assistant_trends` `carried_decisions` `crosscheck_allowed_folders_2026_12_20` `crosscheck_drift_2026_12_20` `crosscheck_existing_verdictout_2026_12_22` `crosscheck_fixes` `crosscheck_join_2026_12_23` `crosscheck_paths` `crosscheck_resultcounts_2026_12_22` `crosscheck_verdict` `crosscheck_verdict_round6_2026_12_22` `decision_store_creation` `drift_hold_paths` `factory_webhook` `hold_reasons_across_paths` `inspection_runs` `label_quality` `legacy_model_inputs` `line_inference` `line_prerequisites_2026_12_22` `model_comparisons` `notice_follow_2026_12_23` `operating_model` `operations_criterion` `opinions_2026_12_22` `project_roles` `review_claims` `review_pace_2026_12_20` `review_security_fixes_2026_12_17` `review_verdict_fixes_2026_12_18` `review_verdict_fourth_fixes_2026_12_20` `round6_cut_2026_12_23` `service_e05` `team_restore_decisions` `v2_drift` `v2_photo_organize` `verdict_legacy_upgrade` `verdict_round5_fixes_2026_12_22` `waiting_pass_outputs_2026_12_22`
+- B: `acceptance_outbound` `alert_mail` `api_v2_audit_contract` `api_v2_report_cover` `api_v2_upload_controls` `assistant_comparison_preview` `assistant_operation_preview` `assistant_project_removal` `assistant_settings_preview` `assistant_tool_disclosure` `camera_preview_upgrade` `check_and_publication_2026_12_23` `crosscheck_astra_fix_2026_12_20` `crosscheck_existing_verdict_2026_12_22` `crosscheck_explain_2026_12_20` `crosscheck_followup_2026_12_19` `crosscheck_mutation_2026_12_17` `crosscheck_perf_2026_12_20` `crosscheck_review_guard_2026_12_20` `crosscheck_verdict_round5_2026_12_22` `crosscheck_verdict_second_2026_12_19` `decision_summary` `drift_watch` `field_evidence` `inspection_carry` `interrupted_copies_2026_12_23` `legacy_decision_projection` `line_commissioning` `line_key_review` `member_allowances` `notice_fields_2026_12_23` `one_verdict_at_every_exit` `operation_download_capability_scope` `operations_stage2` `project_decision_access` `review_astra_walk_2026_12_19` `review_guard_carry_2026_12_22` `review_realdata_fixes_2026_12_18` `review_upgrade` `review_verdict_fourth_2026_12_19` `review_verdict_third_2026_12_19` `second_check_draw_2026_12_22` `team_operational_storage` `undo_recorded_as_disagreement` `v2_operation_trends` `verdict_enumeration` `verdict_merge_2026_12_22` `verdict_settlement_2026_12_20`
+- C: `acceptance_backup` `acceptance_inspection_policy` `acceptance_kill_operation` `acceptance_load` `acceptance_object_ids` `api_v2_detection` `api_v2_home_operations` `api_v2_patchcore` `api_v2_segmentation` `assistant_subscription_sandbox` `audit_decision_threshold` `calibration_evidence` `copy_folders_follow_2026_12_23` `data_workbench_readonly_storage` `day_one_calibration` `day_one_routing` `home_retrain` `inspection_history` `inspection_ledger_contention` `inspection_region` `join_fixes_2026_12_23` `ocr_family` `patch_classification` `photo_input_safety` `polish_safety` `product_data_workbench` `quality_review_share` `quiet_ledger_2026_12_23` `record_recovery_2026_12_23` `registered_folder_intake` `review_confirm_binding_2026_12_19` `second_opinion_in_review_2026_12_23` `server_setup` `service_s6_07` `team_relocation` `v2_evaluation_charts` `v2_field_learning` `v2_hardening_contract` `v2_label_import_matching` `v2_training_failures` `watch_intake`
+
+**Not part of my runs:** the 500 backend test files outside the lists, the line PC on Windows, anything on a GPU.
 
 ## 9. One current verdict at every exit
 
@@ -471,3 +497,35 @@ The places without a column read the same stored words as the ones with a column
 `Stops.unread` is no entry of the list and stops a person's pass as well: while the settings cannot be read the lists say 재검 and every count 합격. No other entry is asked of a person's own pass on a photo: `NOT_ASKED` gives the reason for each. For a line record it is only `unlinked_reject`, and `not_repeated` for one that repeats.
 
 So one SQL condition on "no person confirmed it" is not enough for (d). A person's pass needs three facts beside it: a standing reject of the same picture, a row in `unlinked_words`, and a row in `unread_runs` or a difference between the inspection and the ledger. The last two are tables or rows of the ledger already. The state that matters most to people is the third row: such a photo reads 재검 on every list and nobody has it as work. The rows of the exits table for a person's pass cover `unlinked_reject`, the second and the third case of `rejected_elsewhere` and `not_repeated` with strict marks. A person's pass under `inspection_there` and `ledger_agrees` has no state in the table yet.
+
+## 21. Failures reported for `eb22b4286`, and what the last runs found
+
+| Reported | State |
+| --- | --- |
+| 7. `apply.spec.ts`, the header of the result file | the product was right, the test was old. My first correction at `67e888fac` missed the last column and failed again; corrected in `c5cbb08de`. **Not run since**: it is in run 51261894121 |
+| 8. `apply.spec.ts`, `영역 분할`, the button `영역 1 확인` | passes at `67e888fac` (run 51242130026); the test and what it uses were not touched after it |
+| 9. `test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic[False]` and `[True]` | pass at `c5cbb08de` |
+| the two cases of `review-state.spec.ts` | the whole file passes at `67e888fac` |
+
+Two more were found by these runs and corrected in `c5cbb08de`:
+
+- **A defect of this branch.** `test_crosscheck_paths.py::test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can` failed every time from `92fc06b2b` on and passes at `41cd014ec` and at `3bceb371d`. Since `d68397f26` a project without a ledger is not given one at its start, so the mark "compare the whole list of copies once" was left behind and was used by the first retry, long after. That comparison wrote its own reason and `server` over the reason and the person of a move that was still waiting. The file moved to the right folder in every case. The mark is set only when there is a ledger. The earlier full runs of this file were before `92fc06b2b`; I had not repeated it at the later heads.
+- **A test setup.** `line-review.spec.ts`, two cases: their project had line records and no model in its catalogue, which reads as settings that are lost, so a confirmed pass reads 재검. The fixture names the model now. **Not run since**: it is in run 51261894121.
+
+One thing of the same kind is left for the owner of `live_copies.py`: at a real restart while an output folder cannot be reached, the comparison of the whole list still writes its reason and `server` over a move that is waiting. The file goes to the right folder; the list of moved files then does not name the person whose decision moved it.
+
+**Tests that were to be closed or explained.** The twelve and the eleven named after the merges pass at the heads where they last ran (section 8). `test_no_project_removal_after_a_concurrent_change[waiting-photo]` passes too. `test_every_way_out_has_a_row` passes: `report_tables._standing`, `decision_records._still_newest`, `notice_follow._differing` and `notice_follow.expected` have their rows.
+
+**Marks left** (`count-marks.py` at `c5cbb08de`: 28 `xfail`, 11 `skip`, 6 calls):
+
+| File | Marks | Waits for |
+| --- | --- | --- |
+| `test_one_verdict_at_every_exit.py` | 27 cases: the counts of each state with a stop and the five columns one by one; two about `field_evidence`; `line_answer`, `line_resend` | the locks series (d); rc-line-1; fx-linehard-1 |
+| `test_crosscheck_join_2026_12_23.py` | J6, J6b | the line-contract build R14 |
+| `test_crosscheck_verdict_round6_2026_12_22.py` | the four `Part B (C4):` cases | they stay as they are |
+| `test_crosscheck_resultcounts_2026_12_22.py` | C9 and C13; ten more are skipped with one unmarked test, because `pass_progress` and `review_counts` are not here | the branch that brings those modules |
+| `test_review_security_third_fx_verdictout_1_2026_12_22.py` | V7 | the trunk, after group 3 |
+
+**Lines of the walk that are left:** the group of (d) (section 20), the four of the screen list and R3 (section 19), and the texts and explanations that belong to au-copy-1 and rc-explain-1. F1 is gone. The comparison of the walk was not run by me on this head.
+
+**Copies of a pass.** For a pass the rule of rc-admin-1 stands (it is not copied a second time) and comes with the merge of that branch; for 재검 and 불합격 the rule here stands. Nothing was changed for it here, and no test fixes the second copy of a pass.

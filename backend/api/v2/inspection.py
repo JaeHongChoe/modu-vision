@@ -3133,6 +3133,9 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                         # folder would hold it.
                         raise ApiV2Error(409, "copy_results_changed",
                                          "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
+                    if listed:
+                        # The inspection says by itself where its files were put, also when the ledger is lost.
+                        live_copies.exported(db, snapshot, folder, [(pid, name, label) for pid, name, _, label in files])
                     os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
                     if listed:
                         live_copies.published(ledger, root.name, snapshot)
