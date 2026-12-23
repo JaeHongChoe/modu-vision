@@ -332,10 +332,12 @@ describe('맡은 확인', () => {
     await access.queue('p1', { includeClaimed: true });
     expect((await access.checkSettings!('p1')).secondCheckPercent).toBe(30);
     await access.act('p1', { item: 'photo/a', action: 'takeover', note: '교대' });
+    await access.reviewPace!('p1', '2026-12-01T00:00:00.000Z', '2026-12-08T00:00:00.000Z');
     expect(s.calls).toEqual([
       'GET /projects/p1/review?includeClaimed=true',
       'GET /projects/p1/review/settings',
       'POST /projects/p1/review/actions',
+      'GET /projects/p1/review-pace?start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-08T00%3A00%3A00.000Z',
     ]);
   });
 });

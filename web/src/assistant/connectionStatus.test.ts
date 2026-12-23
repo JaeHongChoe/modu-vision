@@ -144,6 +144,85 @@ it('연결 시험의 공급자와 모델, 표시할 답변과 목록을 대조�
   }
 });
 
+it('승인 대기 중인 요청에서 실행할 값이 빠지면 과거 기록과 구별한다', async () => {
+  const card = { type: 'approval', tool: 'start_training', text: '학습 작업' };
+  const writeValues = {
+    tool: 'start_training',
+    count: 1,
+    rows: [{ path: 'body.speed', label: '학습 방식', value: '빠르게' }],
+  };
+  for (const [state, values] of [
+    ['approval', undefined],
+    ['done', undefined],
+    ['approval', writeValues],
+  ] as const) {
+    const api = createHttpAssistant({
+      fetch: async () =>
+        new Response(JSON.stringify({ state, events: [{ ...card, writeValues: values }] })),
+    });
+    const page = await api.events('r', 0);
+    expect(page.events[0]?.writeValues).toEqual(
+      state === 'approval' ? (values ?? null) : undefined,
+    );
+  }
+});
+
+it('첨부 목록은 같은 요청과 도구의 승인 대기에만 연결한다', async () => {
+  const tool = 'import_photos';
+  const card = { type: 'approval', requestId: 'r1', tool, text: '사진 가져오기' };
+  const files = { requestId: 'r1', tool, count: 1, names: ['사진.png'] };
+  for (const [state, pendingFiles, expected] of [
+    ['approval', files, files],
+    ['approval', { ...files, tool: 'inspect_uploaded' }, null],
+    ['approval', { ...files, requestId: 'other' }, null],
+    ['approval', undefined, null],
+    ['done', files, undefined],
+  ] as const) {
+    const api = createHttpAssistant({
+      fetch: async () => new Response(JSON.stringify({ state, events: [card], pendingFiles })),
+    });
+    const page = await api.events('r', 0);
+    expect(page.events[0]?.pendingFiles).toEqual(expected);
+    expect(page.pendingFiles).toBeUndefined();
+  }
+});
+
+it('대기 중인 같은 요청과 프로젝트에만 전사를 붙이고 기록의 전사는 무시한다', async () => {
+  const card = {
+    type: 'approval',
+    requestId: 'r',
+    tool: 'accept',
+    text: '전사 확정',
+    pendingTranscript: { texts: ['이전 기록'] },
+  };
+  const draft = {
+    requestId: 'r',
+    projectId: 'project',
+    modelId: 'm',
+    photoId: 'p',
+    revision: 2,
+    texts: ['새 문자'],
+    accepted: null,
+  };
+  for (const [state, pendingTranscript, expected] of [
+    ['approval', draft, draft],
+    ['approval', { ...draft, requestId: 's' }, null],
+    ['approval', { ...draft, projectId: 'other' }, null],
+    ['approval', undefined, null],
+    ['done', draft, undefined],
+  ] as const) {
+    const api = createHttpAssistant({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({ state, project: 'project', events: [card], pendingTranscript }),
+        ),
+    });
+    const page = await api.events('r', 0);
+    expect(page.events[0]?.pendingTranscript).toEqual(expected);
+    expect(page.pendingTranscript).toBeUndefined();
+  }
+});
+
 it('도우미 설정에서 확인한 값으로만 저장하고 연결을 시험하고 키를 지웁니다', async () => {
   const seen: Array<[string | undefined, string | null]> = [];
   const view = await createFakeAssistant({ provider: 'local' }).getSettings();
