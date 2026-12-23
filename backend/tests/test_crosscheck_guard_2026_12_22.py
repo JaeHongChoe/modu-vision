@@ -172,8 +172,9 @@ class Copy:
         shutil.copytree(source or self.seed, self.root)
         if world == "empty":
             return
-        decide(self.author, self.run, self.summary, 1, "NG" if world == "undo" else world,
-               0, visibleMs=600, seen=False).raise_for_status()
+        said = decide(self.author, self.run, self.summary, 1, "NG" if world == "undo" else world,
+                      0, visibleMs=600, seen=False)
+        assert said.is_success, said.text   # which refusal, when there is one
         if world == "undo":
             self.author.delete(self.photo + "/decision", params=dict(revision=1, policyRevision=self.policy)).raise_for_status()
 
