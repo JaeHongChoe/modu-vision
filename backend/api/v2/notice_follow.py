@@ -135,19 +135,39 @@ def delivered(db, notice):
 
 
 def expected(project, state, identifiers):
-    """How many notices ``follow`` would send of these records if the project's settings were ``state``: the warning
-    before the two-person check is switched on or off."""
-    from . import decision_records, pass_stops
+    """How many notices ``follow`` would send if the project's settings were ``state``: the warning before the two-person
+    check is switched on or off. ``identifiers``: the records whose own waiting for a second person would change. With them
+    change the model's passes that rested on what those people said: of the same picture, and, when the field evidence
+    becomes another one, every pass of the model (one person's catches are none while they wait, and too few of them close
+    the automatic pass)."""
+    from . import decision_records, field_evidence, field_reviews, pass_stops
 
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
         if not db.execute("select 1 from mes.hook").fetchone():
             return 0
-        rows = db.execute("""select t.verdict,d.body from mes.notice_told t join mes.decisions d using(id)
-                             where t.id in (select value from json_each(?))""", (json.dumps(sorted(identifiers)),)).fetchall()
-        stops, modes = pass_stops.Stops(project, state, db), {}
-        return sum(passes is not None and passes != (verdict in PASS) for verdict, passes in (
-            (verdict, _passes(directory, json.loads(body), state, stops, modes)) for verdict, body in rows))
+        evidence = field_reviews.supposed(directory, state)
+        rows = db.execute("""with own as (select value as id from json_each(:ids)),
+                                  seen as (select pixels from mes.notice_told where id in (select id from own) and pixels is not null)
+                             select t.verdict,d.body from mes.notice_told t join mes.decisions d using(id)
+                             where t.id in (select id from own) or t.pixels in (select pixels from seen)
+                                or :models!='[]' and json_extract(d.body,'$.humanVerdict') is null
+                                   and json_extract(d.body,'$.modelId') in (select value from json_each(:models))""",
+                          dict(ids=json.dumps(sorted(identifiers)),
+                               models=json.dumps(sorted({json.loads(key)[0] for key in evidence})))).fetchall()
+        now = store.metadata(project)[0]
+
+        def passes(settings):
+            stops, modes = pass_stops.Stops(project, settings, db), {}
+            return [_passes(directory, json.loads(body), settings, stops, modes) for _, body in rows]
+
+        before, token = passes(now), field_evidence.supposed.set(evidence)
+        try:
+            after = passes(state)
+        finally:
+            field_evidence.supposed.reset(token)
+        return sum(then is not None and then != was and then != (verdict in PASS)
+                   for (verdict, _), was, then in zip(rows, before, after))
 
 
 def follow(directory):
@@ -163,6 +183,8 @@ def follow(directory):
             return   # what the new version changed is told with its number; nothing else is compared before
     with decision_records.connection(directory) as db:
         place = _place(directory, db)
+        if place["change"] and not _evidence_follows(directory, db):
+            return   # the evidence is counted with the settings of before: the passes that rest on it would be found late
         if not db.execute("select 1 from mes.hook").fetchone():
             if place["changed"]:
                 _keep(db, dict(place, change=None, after=""))   # nobody to tell
@@ -186,6 +208,27 @@ def follow(directory):
         done = len(page) < size
         place = dict(place, after="" if done else page[-1][0], done=done)
     _queue(directory, looked, answered, {row[0] for row in page}, place)
+
+
+def _evidence_follows(directory, db):
+    """Is the field evidence counted with the settings of now? A change of them stores the two one after the other."""
+    from . import decision_records, field_reviews
+
+    try:
+        project = decision_records._manifest(directory)
+        state = store.metadata(project)[0]
+        if field_reviews.is_current(db, state):
+            return True
+        lock = store.project_lock(project)
+        if not lock.acquire(timeout=LOCK_SECONDS):
+            return False
+        try:
+            field_reviews.ensure_current(db, project, state)
+        finally:
+            lock.release()
+    except (decision_records.CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
+        pass
+    return False   # the next call looks again
 
 
 def _place(directory, db):

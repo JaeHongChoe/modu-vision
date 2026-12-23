@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from PIL import Image
@@ -220,8 +221,14 @@ def empty():
 CLOCK_SLACK = 300  # seconds an audit's draw time may lie ahead of the clock (small time corrections)
 
 
+# What ``read`` answers in the place of the ledger while a setting is only considered (``field_reviews.supposed``).
+supposed: ContextVar[dict] = ContextVar("supposed_field_evidence", default={})
+
+
 def read(db, key):
     """Count only this rule's evidence. Carry stops (never favorable counts) across rules."""
+    if key in supposed.get():
+        return json.loads(supposed.get()[key])
     field, others = empty(), []
     rows = db.execute("""select key,body from mes.field_summary where key=?
         union all select key,body from mes.field_stops where model=? and key!=?""",

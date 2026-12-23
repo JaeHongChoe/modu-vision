@@ -272,6 +272,70 @@ def test_the_warning_before_the_setting_is_changed_names_the_notices(on, reviewe
     assert [n["verdict"] for n in case.receiver.sent[count:]] == [REVIEW if on else PASS] * 2
 
 
+def caught_by_one_person(case):
+    """The gate of the model stands open on catches one person each confirmed; the pass of the case was given under it."""
+    from backend.api.v2 import field_evidence
+    from backend.tests.test_field_evidence import config, inspect
+
+    rule, at = config("model"), "2026-12-01T00:00:00+00:00"
+    with decision_records.connection(case.receiver.directory) as db:
+        for index in range(1, field_evidence.needed(0, 0, rule["target"]) + 1):
+            item = inspect(db, rule, f"{'c' * 32}-{index}", group=f"caught-{index}", score=.9)
+            item.update(source="run", runId="c" * 32, rowId=index, humanVerdict="NG", verdict="불합격", modelId="model")
+            item["overrideHistory"] = [dict(revision=1, pid=index, event="decision", decision="NG", previous=None, actor="member",
+                                            at=at, act=dict(kind="decide", verdict="NG"))]
+            decision_records.save(db, item)
+        assert not field_evidence.permission(rule, field_evidence.read(db, rule["key"]))["reviewAllNormal"]
+        db.execute("delete from mes.outbox")
+        db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',json(?)) where id=?",
+                   (json.dumps(dict(config=rule, wouldPass=True, automaticPass=True)), case.record_id))
+
+
+def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches(reviewers, line, monkeypatch):  # noqa: F811
+    """Those catches are no evidence while they wait for their second person: the automatic pass closes, and what the
+    model passed under it is a re-check. Switched off again, the catches count and the pass is one again."""
+    case = OWN(reviewers, line, monkeypatch)
+    caught_by_one_person(case)
+    before = announced(case)
+
+    def ask(value):
+        with decision_records.connection(case.receiver.directory) as db:
+            kept = [db.execute(f"select * from mes.{table}").fetchall() for table in (
+                "field_summary", "field_policy", "field_checks", "field_review_state", "outbox")]
+            said = case.api.get(case.base + "/review/settings/raise", params=dict(percent=value)).raise_for_status().json()
+            assert kept == [db.execute(f"select * from mes.{table}").fetchall() for table in (
+                "field_summary", "field_policy", "field_checks", "field_review_state", "outbox")]   # it was only asked
+        return said["waiting"], said["notices"]
+
+    assert ask(100) == (0, 1)
+    percent(case.api, case.base, 100)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert (row["verdict"], row["recordedVerdict"]) == ("REVIEW", "OK")
+    assert ask(0) == (0, 1)
+    percent(case.api, case.base, 0)
+    drain(case)
+    assert told(case, before) == [REVIEW, PASS]
+
+
+def test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it(reviewers, line, monkeypatch):  # noqa: F811
+    """The settings and the evidence are stored one after the other. A sender that looks in between would compare the
+    passes of the model with the evidence of before."""
+    from backend.api.v2 import field_reviews
+
+    case = OWN(reviewers, line, monkeypatch)
+    caught_by_one_person(case)
+    before = announced(case)
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 1e9)   # the slow round finds nothing for it
+    with store.transaction(case.project) as state:
+        state["secondCheckPercent"] = 100   # the server stops here: the evidence is not counted again
+    with decision_records.connection(case.receiver.directory) as db:
+        assert not field_reviews.is_current(db, store.metadata(case.project)[0])
+    drain(case)
+    assert told(case, before) == [REVIEW]
+
+
 def move(case, *places, monkeypatch):
     """The manager changes the notice address on the screen."""
     monkeypatch.setattr(decision_records.webhook_transport, "destination", lambda url: None)   # nothing is looked up here
