@@ -74,6 +74,13 @@ describe('남은 확인 수', () => {
 });
 
 describe('거절된 확정의 문장', () => {
+  it('이어받은 판정이 바뀌면 다른 곳에서 확정한 것으로 단정하지 않는다', () => {
+    const conflict = new ApiError('revision_conflict', '최신 검사 결과를 다시 확인하십시오.');
+    const copy = row({ decision: 'OK', decisionRevision: 1, decisionSourceRun: 'original' });
+    expect(decisionError(conflict, copy)).toContain('이어받은 판정이 바뀌어 기록하지 않았습니다.');
+    expect(decisionError(conflict, recorded)).toContain('다른 곳에서 먼저 확정되거나 되돌려져');
+  });
+
   it('다른 사람이 맡은 사진은 풀리는 때와 넘겨받는 곳을 말한다', () => {
     const text = decisionError(new ApiError('claimed', '다른 사람이 검토 중입니다.'));
     expect(text).toContain('다른 사람이 맡아 확인하는 사진입니다.');

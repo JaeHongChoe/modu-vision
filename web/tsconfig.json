@@ -21,9 +21,11 @@
     "src",
     "e2e",
     "e2e-http",
+    "e2e-windows",
     "vite.config.ts",
     "playwright.config.ts",
     "playwright.http.config.ts",
+    "playwright.windows.config.ts",
     "eslint.config.js"
   ]
 }
