@@ -1074,7 +1074,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(decisions.every((r) => r.decision !== null && r.reviewer)).toBe(true);
   await shot(page, 'inspect-4-done');
 
-  // 결과 파일(CSV): 기계 판정과 사람의 확정을 따로 담는다
+  // 결과 파일(CSV): 자동 판정과 사람의 확정을 따로 담는다
   await openFolds(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),

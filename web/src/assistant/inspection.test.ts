@@ -608,7 +608,8 @@ it.each(['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'
 
 it.each([
   [{ verdict: 'NG', needsReview: false }, '자동 판정(불합격)'],
-  [{ verdict: 'OK', needsReview: false }, '자동 판정(합격)'],
+  // 되돌리기는 합격을 되살리지 않는다 (판정 규칙 C2). 합격이라고 답해도 돌아갔다고 말하지 않는다.
+  [{ verdict: 'OK', needsReview: false }, '검사 기록에서 현재 판정을 확인하십시오.'],
   [{ verdict: 'REVIEW', needsReview: false }, '확인 대기'],
   [{ verdict: 'OK', needsReview: true }, '재검토가 필요합니다'],
   [{ verdict: 'NG', needsReview: true }, '재검토가 필요합니다'],

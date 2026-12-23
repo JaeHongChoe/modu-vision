@@ -244,7 +244,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
               ? L.decision.needsReview
               : r.verdict === 'REVIEW'
                 ? M.results.inspection.undone
-                : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+                : r.needsReview === false && r.verdict === 'NG'
                   ? L.decision.automatic(M.results.verdict[r.verdict]!)
                   : L.decision.undone,
       );

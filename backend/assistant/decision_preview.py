@@ -23,7 +23,7 @@ BLOCKED = "처리하지 못한 사진은 합격으로 확정할 수 없습니다
 PART = "사진이 보관되지 않은 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
 PART_UNREADABLE = "보관한 사진을 읽을 수 없는 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
 # An approval here is the decision of the person who gives it, never a second person's confirmation.
-WAITING = "두 사람 확인을 기다리는 라인 사진입니다. 처음 판정한 사람이 아닌 사람이 라인 재검 화면에서 사진을 확인하고 판정하십시오."
+WAITING = "두 번째 확인을 기다리는 라인 사진입니다. 처음 판정한 사람이 아닌 사람이 라인 재검 화면에서 사진을 확인하고 판정하십시오."
 
 
 def _require(ok, reason=UNAVAILABLE):

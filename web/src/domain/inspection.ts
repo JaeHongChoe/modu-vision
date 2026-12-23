@@ -324,7 +324,7 @@ export function runReviewLead(run: InspectionRun, rows: readonly InspectionRow[]
 export function recheckReason(row: InspectionRow): string | null {
   const reasons = carryNotice.recheckReason;
   if (row.returnedForDisagreement) return reasons.disagreement;
-  // 합격이 지금 재검인 이유는 당시 판정 옆에(RecordedVerdict), 두 사람 확인 대기는 판정 상태에 적는다.
+  // 합격이 지금 재검인 이유는 당시 판정 옆에(RecordedVerdict), 두 번째 확인 대기는 판정 상태에 적는다.
   if (row.handoutStop || row.reasonCode === 'second_check_pending') return null;
   if (
     row.returnedFor === 'source_decision_changed' ||
@@ -410,7 +410,7 @@ const decisionTone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 
 /**
  * 종류는 판정처럼 보이는 이름이어도 판정 기호나 색을 붙이지 않는다. 처리 실패 마감은 실제 불합격이다.
- * 지금 합격이 아닌 합격(두 사람 확인 대기, 답한 뒤의 변경)은 서버가 REVIEW로 준다 (waiting). 당시의 말은
+ * 지금 합격이 아닌 합격(두 번째 확인 대기, 답한 뒤의 변경)은 서버가 REVIEW로 준다 (waiting). 당시의 말은
  * recordedVerdict에만 있다.
  */
 export function rowVerdict(

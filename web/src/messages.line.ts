@@ -322,7 +322,7 @@ export const carry = {
   confirmAria: (n: number) => `영역 ${n} 불량 확인`,
   dismissAria: (n: number) => `영역 ${n} 해제`,
   regionNote:
-    '영역을 불량으로 확인하면 그 사진에 대한 불량 의견으로 기록되어, 합격이던 사진은 확인 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
+    '영역을 불량으로 확인하면 그 사진에 대한 불합격 의견으로 기록되어, 합격이던 사진은 확인 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
   regionFailed: '영역을 기록하지 못했습니다.',
   regionRecorded: (n: number, decision: 'confirm' | 'dismiss') =>
     `영역 ${n} ${decision === 'confirm' ? '불량 확인을' : '해제를'} 기록했습니다.`,
@@ -648,8 +648,8 @@ export const line = {
     /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
     settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
-    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 양품 의견 */
-    goodOpinion: '양품 의견 (판정에 반영하지 않음)',
+    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 합격 의견 */
+    goodOpinion: '합격 의견 (판정에 반영하지 않음)',
     model: '모델',
     noActor: '작업자 기록 없음',
     partCheck: (who: string, when: string) => `사진 없이 부품을 직접 확인함 · ${who} · ${when}`,

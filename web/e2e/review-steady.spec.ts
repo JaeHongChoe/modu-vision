@@ -163,7 +163,7 @@ test.describe('한 장씩 확인', () => {
     const decided = page.locator('table.run-table tbody tr', { hasText: '불합격으로 확정 ·' });
     await expect(decided).toHaveCount(1);
     await expect(decided).toContainText(no);
-    // 판정 칸은 사람의 확정이고, 기계 판정은 상태 칸에 따로 있다
+    // 판정 칸은 사람의 확정이고, 자동 판정은 상태 칸에 따로 있다
     await expect(decided.locator('td').nth(2)).toHaveText('불합격');
     await expect(decided).toContainText('모델 판정 재검');
     // 확정한 사진을 다시 열면 저장 표시가 분명하다

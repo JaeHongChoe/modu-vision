@@ -296,7 +296,7 @@ export const queue = {
     proposal: '제안 확인',
     inspection: '재검',
     line: '라인 재검',
-    blocked: '다시 확인',
+    blocked: '재검토 필요',
     expert: '전문가 확인',
     second: '두 사람 확인',
   },
