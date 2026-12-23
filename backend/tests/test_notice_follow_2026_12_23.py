@@ -47,8 +47,17 @@ def announced(case):
     return len(told(case))
 
 
+def without_the_line_record(project):
+    """The fixture of the line leaves a pass of the model in the project. It changes with the settings as well
+    (``test_the_setting_reaches_the_models_pass_of_a_line``); a test about photos counts them alone."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        for table in ("decisions", "line_words", "trend_facts"):
+            db.execute(f"delete from mes.{table} where id='line-pass'")
+
+
 def photo(make):
     def made(reviewers, line, monkeypatch):  # noqa: F811
+        without_the_line_record(reviewers[3])
         case = make(Case(reviewers, monkeypatch))
         case.record_id = case.id
         return case
@@ -278,6 +287,7 @@ def test_the_last_notice_says_what_the_list_says(happen, after, reviewers, line,
 
 @pytest.mark.parametrize("on", (True, False))
 def test_the_warning_before_the_setting_is_changed_names_the_notices(on, reviewers, line, monkeypatch):  # noqa: F811
+    without_the_line_record(reviewers[3])
     case = Case(reviewers, monkeypatch)
     stand_in(monkeypatch, held_pass)
     case.run = upload(case.api, case.base, [f"part-{index}.png" for index in range(4)])
@@ -345,6 +355,31 @@ def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_c
     percent(case.api, case.base, 0)
     drain(case)
     assert told(case, before) == [REVIEW, PASS]
+
+
+def test_the_setting_reaches_the_models_pass_of_a_line(reviewers, line, monkeypatch):  # noqa: F811
+    """The catches of the line's model were confirmed by one person each. While they wait for their second person a new
+    request would not pass, so what the line was answered is a re-check at every exit; the dialog says so before."""
+    case = line_pass(reviewers, line, monkeypatch)
+    before = announced(case)
+
+    def ask(value):
+        said = case.api.get(case.base + "/review/settings/raise", params=dict(percent=value)).raise_for_status().json()
+        return tuple(said[key] for key in ("waiting", "fallen", "ended", "standing", "notices"))
+
+    def listed():
+        row, = [row for row in case.api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
+                if row.get("decisionId") == case.record_id]
+        return row["verdict"], row["reasons"]
+
+    assert ask(100) == (0, 1, 1, 0, 1)
+    percent(case.api, case.base, 100)
+    drain(case)
+    assert told(case, before) == [REVIEW] and listed() == (REVIEW, ["pass_candidate_held"])
+    assert ask(0) == (0, 0, 0, 1, 1)
+    percent(case.api, case.base, 0)
+    drain(case)
+    assert told(case, before) == [REVIEW, PASS] and listed()[0] == PASS
 
 
 def test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it(reviewers, line, monkeypatch):  # noqa: F811

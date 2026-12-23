@@ -125,3 +125,85 @@ Every failure of these runs is listed in section 5 or was a test of section 3 th
   model rejects good parts, and automatic reject is not suspended by them. More good parts may be scrapped unnoticed; no defective part passes.
 - When the second check is switched on, catches confirmed by one person wait for their second and open no gate, so earlier passes of the model read as 재검.
 - The later rule that the last notice a receiver holds equals the current verdict meets `decision_records.for_line` and the notices of `line_answers`.
+
+# Second merge: the joined branch at `d5f283f2a`
+
+`git merge d5f283f2a`, merge commit `2eca57625` (parents `1c0d1fdbf`, `d5f283f2a`; no rebase). Sections 1 to 7 above describe the
+first merge and stay as they were, except that section 9 names what was missing from section 4.
+
+## 8. Conflicts, hunk by hunk
+
+| File, hunk | The line path | The joined branch | Kept | Rule |
+|---|---|---|---|---|
+| `decision_records.py`, import | `verdicts` | `record_recovery` | both | no contradiction |
+| `decision_records.py`, `SourceDecisionChanged.reason` | `not_delivered` | `record_damaged` | both codes | one reason code per fact |
+| `decision_records.py`, `decision_response` | the hidden record also loses `changedAfterFirstReply` | the block is new: only what was said is hidden, the current verdict and the reason from before stay | the joined block; `changedAfterFirstReply` added to the fields it removes (it tells that somebody changed the answer) | section 12, the reader's role |
+| `decision_records.py`, `_deliver_one` | a line's notice has the shape `for_line` | `return True`; the last look moved into `_still_newest` | the joined flow with `for_line` in front of `notice_body.decision` | R3; section 11 |
+| `drift_watch.py`, `tick` | a hold is announced before its first wait (`line_stops.writing`) | a look that changes nothing opens no transaction (`_take_up`) | the joined look first, then the announced step | the stricter outcome; section 16 |
+| `drift_watch.py`, functions | `_reaches_hold` | `_take_up` | both | no contradiction |
+| `field_evidence.py`, `apply` | a look never registers a unit; its number is only computed | a look registers a unit, but not a preview of the assistant | the line path: no look registers, so a preview does not either | only a transaction that records a decision may write what later draws rest on |
+| `inspection.py`, before `change_decision` | the decorator that announces a reject | the new function `shown_photo` at the same place | both; the decorator stays on `change_decision` | no contradiction |
+| `operations_status.py`, import and `WithdrawnLinePass.reason` | `line_flights`; `not_delivered` | `notice_follow`; `record_damaged` | both | no contradiction |
+| `pass_stops.py`, `CONDITIONS` | `capture`, `refused`, `line_basis` | `inspection_there`, `ledger_agrees`, `unlinked_reject` | all six; `line_basis` moved behind `inspection_region` | the more specific reason is named first (coordinator, 11:41) |
+| `review_queue.py`, import | `line_stops` | `live_copies` | both | no contradiction |
+| `test_one_verdict_at_every_exit.py`, `ON_PHOTOS`, `ON_THE_LINE` | `line_decision` | `followed_copy` | both | every way out has a row |
+| `line_review_fixture.py` | the model is added when it is missing | the model is added always, with the reason | the joined comment, the condition of the line path | the same fix twice |
+| `line-connection.md`, 6.4 | the line's answers to a resend | an upgrade is told with one number | the line's text with the joined sentence | section 11 |
+| generated types | | | made again on the server with both generators | |
+
+`line_inference.py` had no conflict: the joined branch did not touch it.
+
+**Merged without a conflict, and changed by hand.** `review_queue.second_in_review` is new in the joined branch: the second person's
+decision in the ordinary review. It takes the project's lock itself, before it reaches the functions that announce a reject to the line
+answers. A second person's reject that waited there was unseen by a line answer recorded before it. It is announced now for the whole call,
+like the other three ways (`line_stops.announces`; test `test_line_join_2026_12_23.py`, which holds the lock and looks).
+`line-connection.md` 6.4 said that an undo brings back any earlier reject; since section 10 of the joined report it is another person's only.
+
+**The correction notices and the line.** `notice_follow` asks `pass_stops.Stops.reason` for the verdict of now, and for a line record that would
+be told as a pass also what a resend would be answered (`decision_records._answered`). The line's entries are in the same list, so each of
+them sends its one correction, in the line's shape. The table of `test_notice_follow_2026_12_23.py` has a row for each of the four.
+
+## 9. Tests whose expectation or set-up changed
+
+Missing from section 3 (found by the examiner):
+
+| Test | Change | Rule |
+|---|---|---|
+| `test_line_pass_stop_2026_12_22.py::test_a_listing_asks_again_for_another_input_and_after_a_change_of_the_evidence` | replaced by `..._asks_once_for_each_input_and_again_for_the_next_page`: only a new `Stops` asks again | each request, file and notice makes its own `Stops`; no cache lives longer |
+| `test_line_answers_2026_12_22.py::test_a_line_is_told_what_was_decided_and_nothing_about_who_did` | the forbidden word is `"settlement"` in quotes | the reason code `settlement_open` contains the word and is allowed; the event of that name is not |
+| `test_line_pass_not_released_2026_12_22.py::test_a_photo_people_passed_in_an_inspection_is_no_pass_on_the_line` | first merge: the reason was no longer pinned. Now pinned again: `source_decision_changed` for the repeated pass of an earlier version, `pass_candidate_held` for a new request, whose model now calls the photo good (automatic pass is not open for that model) | C1; section 6.4 of the line manual |
+| `test_line_first_reject_2026_12_22.py` | `reject_sampled` is False in two places | set-up: a drawn reject is answered 재검, and the subject of the file is a first answer 불합격 |
+| `test_unproven_side_values_2026_12_22.py::test_such_a_record_adds_to_no_count_of_passes_or_good_parts[NG-*]` | the control photo is another picture (a person's reject of the same picture holds it as a re-check). The early return is gone: a reject drawn for a person while automatic pass is held is passed by a person and must be seen by `trendPassed`, `failToPass` and `overturned` | a control that can fail |
+
+At this merge:
+
+| Test | Change | Rule |
+|---|---|---|
+| stand-ins of `stored_pass_facts` in five files of the line path | `split="test"` | set-up: later the condition opens only for test photos; those with a miss name it too, so that they prove the miss |
+| `test_notice_follow_2026_12_23.py` | four rows: `capture`, `refused`, `line_basis`, `being_written` | every condition has a row |
+| `test_line_join_2026_12_23.py` | new: order of the reasons; the announced second opinion | section 8 |
+| `test_notice_follow_2026_12_23.py` | the numbers of the joined branch are unchanged; the record `line-pass` that the project of the line path starts with is taken out before they are counted (`without_the_line_record`) | set-up |
+| `test_notice_follow_2026_12_23.py::test_the_setting_reaches_the_models_pass_of_a_line` | new: switching the second check on closes the gate a one-person catch had opened, so the model's pass of a line is told as 재검, and as 합격 again when it is switched off | the condition `line` asks the evidence of now |
+| `test_line_answers_2026_12_22.py`, `sender.infer` | takes a file name, `part.png` when none is given | set-up |
+
+## 10. Marks
+
+Counted from the syntax tree (backend, integrations and web together; expected failures):
+
+| Head | Expected failures | Skips |
+|---|---|---|
+| line path before (`1c0d1fdbf`) | 35 | 96 |
+| joined branch (`d5f283f2a`) | 29 | 95 |
+| merged | 34 | 96 |
+
+The merge adds the nine marks of the line path to the joined 29 and removes four of `test_one_verdict_at_every_exit.py`.
+
+| Mark | State | Reason |
+|---|---|---|
+| `AT_ITS_TURN` (the line's answer and the answer to a resend) and the row of the trend that counted the stored word | removed | they pass with the line path |
+| L1, L2, L4, L6, L9, L10, L18 (`@unreleased`) | left | they describe a pass at the line; none is released (`PASS_RELEASED`) |
+| X19 | left | needs the origin of the physical number, which comes with the pass of the line |
+| SB-fx-linehard-1-3 | left | next release, with the pass of the line |
+| `STILL_OPEN`, and the evidence that counts a confirmed reject as caught | left | the row of rc-line-1, not of this branch |
+| J6, J6b | came with the joined branch, left | open there: a stored line pass follows the setting of two people only with the next contract of the line |
+| the others | came with the joined branch, left | its report |

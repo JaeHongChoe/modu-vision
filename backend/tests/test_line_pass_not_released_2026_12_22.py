@@ -125,10 +125,12 @@ def test_a_photo_people_passed_in_an_inspection_is_no_pass_on_the_line(reviewers
         earlier = send("earlier")
         must(earlier["verdict"] == "합격" and earlier["decisionSourceRun"], said(earlier))
     switch_off(monkeypatch)
+    stand_in(monkeypatch, lambda _: dict(prediction="OK", confidence=.99, verdict="OK"))
     for request in ("earlier", "new", "new"):
         answer = send(request)  # no pass is taken over from another record (C1), whatever is released
-        # The earlier answer repeated that person's pass, and says that it no longer does; the new one is the model's own.
-        reason = "source_decision_changed" if request == "earlier" else HELD[1][0]
+        # The earlier answer repeated that person's pass, and says that it no longer does. The new one is the model's own
+        # pass, which waits already because automatic pass is not open for this model.
+        reason = "source_decision_changed" if request == "earlier" else "pass_candidate_held"
         check(said(answer) == ("재검", [reason]) and not answer["decisionSourceRun"], (request, said(answer)))
 
 
