@@ -2,6 +2,7 @@
 stops no look, and a watch that says nothing for a moment changes nothing that was given."""
 import json
 import sqlite3
+import tarfile
 import time
 from contextlib import closing
 from datetime import datetime
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import team_restore
 from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies
 from backend.api.v2 import notice_follow, store
 from backend.tests import drift_seed
@@ -332,6 +334,28 @@ def test_a_live_copy_whose_input_closes_at_the_last_check_goes_to_the_review_fol
     monkeypatch.setattr(inspection, "_publish_watch_copy", silently)
     part = floor.copied("watch")
     assert silent and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+def test_a_backup_takes_the_store_of_the_watch_between_two_of_its_writes(tmp_path):
+    """The watch writes while a backup reads: its journal comes and goes, and is no file of the backup."""
+    directory = tmp_path / "site" / "projects" / "one" / "v2"
+    directory.mkdir(parents=True)
+    drift_gate.fail(directory, drift_gate.number(directory), "stored")
+    stored = drift_gate.read(directory)
+    with closing(sqlite3.connect(directory / drift_gate.FILE, isolation_level=None)) as writer:
+        writer.execute("begin immediate")
+        writer.execute("update look set model='not stored yet'")
+        journal = directory / (drift_gate.FILE + "-journal")
+        assert journal.is_file()
+        with tarfile.open(tmp_path / "backup.tar", "w") as tar:
+            withheld, _ = team_restore._archive_tree(tar, tmp_path / "site", tmp_path, "staged-")
+        writer.execute("rollback")
+    with tarfile.open(tmp_path / "backup.tar") as tar:
+        names = [Path(name).name for name in tar.getnames()]
+        tar.extractall(tmp_path / "restored", filter="data")
+    assert drift_gate.FILE in names and journal.name not in names and withheld == []
+    restored = drift_gate.read(tmp_path / "restored" / "projects" / "one" / "v2")
+    assert restored == stored and restored["look"]["model"] == "stored"
 
 
 def silent(case, *, answers=False):

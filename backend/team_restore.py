@@ -32,6 +32,9 @@ SECRET_STORES = {
     "assistant/assistant.sqlite": (("settings", "update settings set secret=null where secret is not null"),
                                    ("local_secret", "delete from local_secret")),
     "line-decisions.sqlite": (("hook", "delete from hook"), ("hook_actor", "delete from hook_actor")),
+    # It holds no secret. The drift watch writes it several times a second, so it is copied through SQLite as well: its
+    # journal is gone before it could be read, and the file alone could be caught in the middle of a write.
+    "drift-watch.sqlite": (),
 }
 BACKUP_STATUS = "last-success.json"
 BACKUP_HISTORY = "history.json"
@@ -733,9 +736,9 @@ def _archive_tree(tar, root, folder, prefix):
             path = here / name
             relative = str(relative_dir / name) if relative_dir != Path(".") else name
             sidecar = next((relative.removesuffix(suffix) for suffix in ("-wal", "-shm", "-journal")
-                            if relative.endswith(suffix) and _secret_store(relative.removesuffix(suffix))), None)
+                            if relative.endswith(suffix) and _secret_store(relative.removesuffix(suffix)) is not None), None)
             if sidecar:
-                if not (root / sidecar).exists() and sidecar not in orphaned:
+                if _secret_store(sidecar) and not (root / sidecar).exists() and sidecar not in orphaned:
                     withheld.append({"kind": "secret_rows", "path": sidecar})
                     orphaned.add(sidecar)
                 continue
@@ -745,7 +748,7 @@ def _archive_tree(tar, root, folder, prefix):
                 withheld.append({"kind": "secret_file", "path": relative})
                 continue
             statements = _secret_store(relative)
-            if statements and path.is_file() and not path.is_symlink():
+            if statements is not None and path.is_file() and not path.is_symlink():
                 with _scrubbed_copy(path, statements, folder, prefix) as (copy, removed):
                     if _private_key(copy):
                         raise ValueError(f"설정 저장소 {relative}에 개인 키가 남아 있습니다. 내용을 점검한 뒤 다시 백업하십시오.")
