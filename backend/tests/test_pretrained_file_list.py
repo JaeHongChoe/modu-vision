@@ -77,9 +77,10 @@ def test_the_page_lists_the_files_the_command_approves(server, monkeypatch, caps
     with pytest.raises(SystemExit):
         command(monkeypatch, asked)
     capsys.readouterr()
+    approved_by_command = {d for d in asked.compared if len(d) == 64}  # the argument parser compares its "--" as well
     rows = api.get(PAGE).json()["items"]
     # ROTATED_BOX_FILE leaves this line together with the expected failure below.
-    assert {row["sha256"] for row in rows} == set(asked.compared) - {ROTATED_BOX_FILE}
+    assert {row["sha256"] for row in rows} == approved_by_command - {ROTATED_BOX_FILE}
     assert [row["recipe"] for row in rows] == list(training_recipes.PINNED_WEIGHTS)
     assert "yolox_s" in training_recipes.PINNED_WEIGHTS and set(pretrained_registry.RECIPES) == {r["recipe"] for r in rows}
     # A screen that asks for "the detection file" takes the first one: it must be the one an installation needs.
