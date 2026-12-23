@@ -28,7 +28,7 @@ REPO = HERE.parents[2]
 WEB = REPO / "web"
 WORK = Path(os.environ.get("RUNNER_TEMP") or os.environ.get("TEMP") or "/tmp") / "team-trial"
 ENGINE = REPO / ".team-engine" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-EVERY = "fcntl,flags,unix,dirfd,ids,fsync,share"
+EVERY = "fcntl,flags,unix,dirfd,fsync,share"  # not "ids": as user 0, tarfile calls os.chown, which Windows lacks
 PASSWORD = "harbour lantern " + secrets.token_hex(6)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -385,7 +385,7 @@ class Client:
 def family(pid):
     import psutil
     try:
-        return {p.pid: (p.create_time(), " ".join(Path(a).name if os.sep in a else a for a in p.cmdline()[:5]))
+        return {p.pid: (p.create_time(), " ".join(Path(a).name if os.sep in a else a for a in p.cmdline()[:8]))
                 for p in psutil.Process(pid).children(recursive=True)}
     except psutil.Error:
         return {}

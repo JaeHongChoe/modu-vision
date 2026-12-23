@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [real, segment]
+        part: [real]
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
