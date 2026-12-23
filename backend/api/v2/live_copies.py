@@ -912,7 +912,8 @@ def settle(project, *, retry=False, wait=REQUEST_SECONDS, start=False, join=Fals
     if retry:
         from . import second_check_raise
         second_check_raise.resume(project)   # queues what a change of the second check could not reach before
-    if start:
+    if start and (store.v2_dir(project) / decision_records.FILE).is_file():
+        # (A ledger made after this start lists nothing yet that could differ from its records.)
         with _guard:
             _starting.add(key)
     with _guard:
