@@ -757,7 +757,12 @@ function CompareSection({
             </Button>
           </div>
         ) : holdout && (holdout.unverified > 0 || !holdout.frozenAt) ? (
-          <FormError>{M.compare.noRecord}</FormError>
+          <>
+            {!!holdout.waiting?.length && <WaitingTruths id={id} photos={holdout.waiting} />}
+            {(holdout.unverified > (holdout.waiting?.length ?? 0) || !holdout.frozenAt) && (
+              <FormError>{M.compare.noRecord}</FormError>
+            )}
+          </>
         ) : !activeModelId ? (
           <p>
             {M.compare.noActive} {back}

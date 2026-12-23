@@ -37,7 +37,7 @@ from backend import kept_line_photos
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import (FOLDER, FOLDERS, INDEX, PASSES, REMOVED, REVIEW, file_bytes, file_of, folder,
                                       going as _going, kept_photo, names as _names, unverified_photo, which_kept)
-from . import routes, store
+from . import record_recovery, routes, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/line-originals")
@@ -482,7 +482,8 @@ def explain(project, items):
     with decision_records.preview_connection(directory) as db:
         for item in missing:
             row = db.execute("select body from mes.decisions where id=?", (item["id"].removeprefix("line/"),)).fetchone()
-            original = state_of(directory, json.loads(row[0]), ledger=db) if row else None
+            record = record_recovery.readable(row[0]) if row else None
+            original = state_of(directory, record, ledger=db) if record else None
             if original is None:
                 continue
             if original.message:
@@ -759,8 +760,10 @@ def decisions_of(directory, digests, *, index=False):
                             found.setdefault(digest, set()).add(identifier)
         except (OSError, sqlite3.Error):
             mark, found = 0, {}
-        while rows := _ask(ledger, """select rowid,id,json_extract(body,'$.source'),json_extract(body,'$.photoHash')
-                                      from decisions where rowid>? order by rowid limit ?""", (mark, PAGE)):
+        # ``index``, so for a list: a row that is no record keeps the others from nobody.
+        whole = f" and not {record_recovery.UNREADABLE}" if index else ""
+        while rows := _ask(ledger, f"""select rowid,id,json_extract(body,'$.source'),json_extract(body,'$.photoHash')
+                                       from decisions where rowid>?{whole} order by rowid limit ?""", (mark, PAGE)):
             for _, identifier, source, digest in rows:
                 if source == "api" and digest in digests:
                     found.setdefault(digest, set()).add(identifier)
@@ -1065,8 +1068,8 @@ def start(app):
                     continue
                 try:
                     sweep(dict(project_dir=str(home.parent)))
-                except Exception:
-                    _log.exception("The retention period of line photos could not be applied")
+                except Exception:   # nothing of it was deleted; every other project goes on
+                    _log.exception("The retention period of line photos could not be applied in the project %s", home.parent.name)
             stop.wait(SWEEP_SECONDS)
         drain(3)
 
@@ -1278,7 +1281,7 @@ def line_original(project_id: str, decision_id: str, request: Request) -> LineOr
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
         row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
-        item = json.loads(row[0]) if row else {}
+        item = (record_recovery.readable(row[0]) if row else None) or {}
         if item.get("source") != "api":
             raise not_found("라인 판정")
         return checked(project, db, item, state_of(directory, item, ledger=db))

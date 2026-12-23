@@ -767,9 +767,13 @@ def designate(request, project, model_id, body: Designation | None):
         if active_model(project, fresh) != current:
             raise changed
         _check_revision(fresh, preview.get("normalRevision"), preview.get("regionRevision"))
-        if preview.get("candidateField"):   # a frozen photo may have been decided again since the preview was read
+        if preview.get("candidateField"):
+            # Since the preview was read a frozen photo may have been decided again, and the comparison made again as
+            # well: then its new figures were neither shown nor explained, and may ask for a reason.
             from .field_learning import comparison_stands
-            if not comparison_stands(project, fresh, fresh.get("fieldComparisons", {}).get(model_id, {})):
+            report = fresh.get("fieldComparisons", {}).get(model_id, {})
+            if (not comparison_stands(project, fresh, report)
+                    or report.get("facts", {}).get(model_id) != preview["candidateField"]):
                 raise compare_first
         entry = record_designation(project, fresh, request, model_id,
                                    origin="rollback" if preview["rollback"] else "designation",

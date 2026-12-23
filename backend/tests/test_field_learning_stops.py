@@ -8,15 +8,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, drift_reference, field_learning, model_manifests, pass_stops, routes, store
+from backend.api.v2 import carried, decision_records, drift_reference, field_learning, model_manifests, pass_stops, routes, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import goodbad, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_line_originals import Line
 from backend.tests.test_one_verdict_at_every_exit import (  # noqa: F401  (fixture: later_condition)
-    PASS, REJECT, REVIEW, Case, kept_truth, later_condition, passed_again, photo_example, photo_truth, undone,
+    PASS, REJECT, REVIEW, Case, _undo, as_on_screen, kept_truth, later_condition, passed_again, photo_example, photo_truth,
 )
+from backend.tests.test_record_recovery_2026_12_23 import damage_live
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent
 
@@ -77,10 +78,9 @@ def test_a_reject_of_the_same_picture_before_the_lock_refuses_a_persons_pass(pat
     case = Case(reviewers, monkeypatch).by_person()
     again = upload(case.api, case.base, ["copy.png"])
     summary = terminal(case.api, again)
-    row, = case.api.get(again + "/photos").json()["items"]
     photos = len(store.read_state(case.project)["photos"])
-    happened = before_the_lock(monkeypatch, lambda: stand.decide(
-        case.other, again, summary, 1, "NG", row["decisionRevision"], override=True).raise_for_status())
+    happened = before_the_lock(monkeypatch, lambda: as_on_screen(
+        case.other, SimpleNamespace(run=again, summary=summary), "NG"))
     refused = ask(case, path)
     # The photo may have been sent back to a person by then; its decision is another one then.
     assert happened and refused.status_code == 409, refused.text
@@ -151,9 +151,8 @@ def compare(case):
     return case.api.post(case.base + "/field/compare/candidate")
 
 
-def decide(case, verdict, revision, person=None):
-    more = dict(visibleMs=600) if verdict == "OK" else {}
-    stand.decide(person or case.api, case.run, case.summary, 1, verdict, revision, override=True, **more).raise_for_status()
+def decide(case, verdict):
+    as_on_screen(case.api, case, verdict)
 
 
 def test_a_frozen_pass_rejected_later_is_a_defect_every_model_has_to_catch(reviewers, monkeypatch):  # noqa: F811
@@ -166,7 +165,7 @@ def test_a_frozen_pass_rejected_later_is_a_defect_every_model_has_to_catch(revie
     asked.clear()
     assert compare(case).json() == first and not asked   # nothing changed: the stored report
 
-    decide(case, "NG", 1)
+    decide(case, "NG")
     assert kept_truth(case) == REJECT
     second = compare(case).raise_for_status().json()
     assert sorted(asked) == ["candidate", "model"]       # made again, by both
@@ -174,7 +173,7 @@ def test_a_frozen_pass_rejected_later_is_a_defect_every_model_has_to_catch(revie
     assert [second["facts"][model][key] for model in ("model", "candidate") for key in ("defects", "missed")] == [1, 0, 1, 1]
     assert second["changedSinceFreeze"] == 1
 
-    decide(case, "OK", 2)                                # passed again: a good part again
+    decide(case, "OK")                                # passed again: a good part again
     assert kept_truth(case) == PASS and compare(case).raise_for_status().json() == first
     assert store.read_state(case.project)["fieldHoldout"] == frozen
 
@@ -183,8 +182,13 @@ def test_a_frozen_pass_that_waits_holds_the_comparison_and_says_so(reviewers, mo
     case = Case(reviewers, monkeypatch).by_person()
     frozen_with_a_candidate(case, monkeypatch, model="OK", candidate="OK")
     compare(case).raise_for_status()
-    undone(case)   # a reject taken back brings no pass back: the photo reads re-check
+    _undo(case.api, case, 1)   # the pass is taken back: the photo reads re-check
     assert kept_truth(case) == REVIEW
+    waits, = waiting(case.api, case)
+    assert (waits["decisionId"], waits["name"]) == (case.id, "part.png") and waits["openable"]
+    assert f"{waits['run']}-{waits['photoId']}" == case.id and "사진 업로드 검사" in waits["inspection"]
+    listed, = [row for row in case.api.get(case.base + "/decisions").json()["items"] if row["decisionId"] == case.id]
+    assert waits["message"] in [detail["message"] for detail in listed["reasonDetails"]]   # as every list says it
     refused = compare(case)
     assert refused.status_code == 409 and refused.json()["code"] == "invalid_holdout"
     assert "평가 사진 1장이 결정을 기다리고 있어" in refused.json()["message"], refused.text
@@ -194,23 +198,98 @@ def test_a_frozen_pass_that_waits_holds_the_comparison_and_says_so(reviewers, mo
 def test_a_reject_that_only_the_model_gave_is_no_truth(reviewers, monkeypatch):  # noqa: F811
     """A person passed what the model rejected, and takes that back: the record reads the reject of the model again."""
     case = Case(reviewers, monkeypatch).automatic(lambda name: dict(prediction="NG", confidence=.99, verdict="NG"))
-    decide(case, "OK", 0)
+    decide(case, "OK")
     assert (photo_truth(case), kept_truth(case)) == (PASS, PASS)
     case.api.delete(case.run + "/photos/1/decision", params=dict(
         revision=1, policyRevision=case.summary["policyRevision"])).raise_for_status()
     listed, = [row for row in case.api.get(case.base + "/decisions").json()["items"] if row["decisionId"] == case.id]
     assert (listed["verdict"], listed["humanVerdict"]) == (REJECT, None)
     assert kept_truth(case) == REVIEW
+    assert [row["reason"] for row in waiting(case.api, case)] == ["model_reject"]
+
+
+def waiting(api, case):
+    """The frozen photos that wait, as the screen of the comparison names them."""
+    return api.get(case.base + "/field").raise_for_status().json()["holdout"]["waiting"]
+
+
+def test_a_second_person_is_not_told_that_a_first_opinion_waits(reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch).by_person()
+    assert (photo_truth(case), kept_truth(case)) == (PASS, PASS) and not waiting(case.api, case)
+    percent(case.api, case.base, 100)
+    assert [row["reason"] for row in waiting(case.api, case)] == ["second_check_pending"]
+    hidden, = waiting(case.other, case)
+    assert hidden["reason"] == "waits" and hidden["decisionId"] == case.id and "한 사람" not in hidden["message"]
+
+
+def test_a_record_that_cannot_be_read_waits_by_name_and_the_others_answer(team, monkeypatch):  # noqa: F811
+    line = Line(team, monkeypatch)
+    good, bad, third = (line.confirmed(png(n), word, partId=str(n)) for n, word in ((1, "OK"), (2, "NG"), (3, "NG")))
+    case = SimpleNamespace(api=line.api, base=line.base, id=good["decisionId"])
+    line.field("holdout", decisionIds=[good["decisionId"], bad["decisionId"]],
+               decisionRevisions={good["decisionId"]: 1, bad["decisionId"]: 1}).raise_for_status()
+    damage_live(line.project, good["decisionId"])
+    kept = line.api.get(line.base + "/field").raise_for_status().json()["holdout"]
+    assert (kept["byDecision"], kept["unverified"]) == ({"NG": 1}, 1)
+    waits, = kept["waiting"]
+    assert (waits["decisionId"], waits["reason"], waits["openable"], waits["run"]) == (case.id, "record_missing", False, None)
+    listed = line.api.get(line.base + "/field/line-photos").raise_for_status().json()["items"]
+    assert {row["decision"]["decisionId"] for row in listed} == {bad["decisionId"], third["decisionId"]}
+    # It may name the very part of another photo: nothing becomes an example while that cannot be known.
+    refused = line.field("candidates", decisionId=third["decisionId"], decisionRevision=1)
+    assert refused.status_code == 409 and refused.json()["code"] == "record_damaged", refused.text
+    assert refused.json()["details"] == {"staleDecisionId": case.id} and case.id in refused.json()["message"]
+    assert line.field("candidates", decisionId=case.id, decisionRevision=1).json()["code"] == "record_damaged"
+
+
+@pytest.mark.parametrize("path", EXITS)
+@pytest.mark.parametrize("held", (False, True), ids=("check off", "check on"))
+def test_a_pass_with_a_history_nobody_can_read_is_no_example(held, path, reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch).by_person()
+    if held:
+        percent(case.api, case.base, 100)
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.decisions set body=json_insert(body,'$.overrideHistory[#]','unreadable') where id=?", (case.id,))
+    refused = ask(case, path)
+    assert refused.status_code == 409 and refused.json()["code"] == "pass_stopped", refused.text
+    assert not store.read_state(case.project).get("fieldHoldout")
+
+
+def test_an_inspection_with_a_frozen_photo_is_not_deleted(reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch).by_person()
+    free = upload(case.api, case.base, ["free.png"])
+    terminal(case.api, free)
+    assert photo_truth(case) == PASS
+    for run in (case.run, free):
+        case.api.post(run + "/archive").raise_for_status()
+    refused = case.api.delete(case.run)
+    assert refused.status_code == 409 and refused.json()["code"] == "inspection_in_holdout", refused.text
+    assert refused.json()["details"] == {"count": 1} and "사진 1장이 고정 평가에 있어" in refused.json()["message"]
+    assert case.api.get(case.run + "/archive").json()["deletedAt"] is None
+    decide(case, "NG")                                   # the way out stays open
+    assert kept_truth(case) == REJECT
+    case.api.delete(free).raise_for_status()
+
+
+def test_a_frozen_photo_whose_inspection_an_earlier_version_deleted_is_named(reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch).by_person()
+    assert photo_truth(case) == PASS
+    _undo(case.api, case, 1)
+    with store.transaction(case.project) as state:
+        state.setdefault("archivedInspections", {})[case.id.rpartition("-")[0]] = dict(
+            at="2026-12-01T00:00:00+00:00", deletedAt="2026-12-01T00:00:00+00:00", modelId="model")
+    waits, = waiting(case.api, case)
+    assert (waits["reason"], waits["openable"]) == ("inspection_deleted", False)
 
 
 def test_a_frozen_reject_that_is_passed_later_stays_a_defect(reviewers, monkeypatch):  # noqa: F811
     case = Case(reviewers, monkeypatch)
     case.run = upload(case.api, case.base, ["part.png"])
     case.summary = terminal(case.api, case.run)
-    decide(case, "NG", 0)
+    decide(case, "NG")
     frozen_with_a_candidate(case, monkeypatch, model="OK", candidate="NG")
     first = compare(case).raise_for_status().json()
-    decide(case, "OK", 1)
+    decide(case, "OK")
     kept = case.api.get(case.base + "/field").json()["holdout"]
     assert (kept["byDecision"], kept["unverified"], kept["changedSinceFreeze"]) == ({"NG": 1}, 0, 0)
     assert first["items"][0]["truth"] == "NG" and compare(case).raise_for_status().json() == first
@@ -223,7 +302,7 @@ def test_a_reject_during_the_comparison_leaves_no_report(reviewers, monkeypatch)
 
     def then_reject(*args, **kwargs):
         if not asked:
-            decide(case, "NG", 1)
+            decide(case, "NG")
         return predict(*args, **kwargs)
     monkeypatch.setattr(routes, "_predict", then_reject)
     refused = compare(case)
@@ -242,6 +321,8 @@ def test_a_frozen_line_pass_is_worth_what_its_record_reads_now(team, monkeypatch
     assert kept_truth(case) == REJECT
     line.decide(item, None, 2).raise_for_status()        # the reject taken back: no pass by an undo
     assert kept_truth(case) == REVIEW
+    waits, = waiting(case.api, case)
+    assert (waits["decisionId"], waits["name"], waits["run"], waits["openable"]) == (case.id, "part.png", None, True)
     line.decide(item, "OK", 3).raise_for_status()
     assert kept_truth(case) == PASS
 
@@ -261,7 +342,7 @@ def test_a_report_with_other_truths_designates_no_model(used, reviewers, monkeyp
     compare(case).raise_for_status()
     before = preview(case)
     assert before["candidateField"]["missed"] is None and not before["fieldComparisonRequired"]
-    decide(case, "NG", 1)
+    decide(case, "NG")
     stale = preview(case)
     assert stale["candidateField"] is None and stale["fieldComparisonRequired"]
     refused = designate(case)
@@ -281,12 +362,33 @@ def test_a_reject_between_the_preview_and_the_designation_is_seen(reviewers, mon
     build = drift_reference.build
 
     def then_reject(*args, **kwargs):   # after the preview was read, before the project's lock is taken
-        decide(case, "NG", 1)
+        decide(case, "NG")
         return build(*args, **kwargs)
     monkeypatch.setattr(drift_reference, "build", then_reject)
     refused = designate(case)
     assert refused.status_code == 409 and refused.json()["code"] == "field_comparison_required", refused.text
     assert store.read_state(case.project)["activeModelId"] == "model"
+
+
+def test_figures_that_came_after_the_preview_are_not_designated_unseen(reviewers, monkeypatch):  # noqa: F811
+    """The photo is rejected and the comparison made again while the evaluation of the model is read: the new report
+    stands, but the person saw the old one, and was asked for no reason."""
+    case = Case(reviewers, monkeypatch).by_person()
+    frozen_with_a_candidate(case, monkeypatch, model="OK", candidate="OK")
+    compare(case).raise_for_status()
+    build = drift_reference.build
+
+    def then_again(*args, **kwargs):
+        decide(case, "NG")
+        compare(case).raise_for_status()
+        return build(*args, **kwargs)
+    with monkeypatch.context() as during:
+        during.setattr(drift_reference, "build", then_again)
+        refused = designate(case)
+    assert refused.status_code == 409 and refused.json()["code"] == "field_comparison_required", refused.text
+    assert store.read_state(case.project)["activeModelId"] == "model"
+    assert preview(case)["candidateField"]["missed"] == 1
+    assert designate(case).raise_for_status().json()["entry"]["candidateField"]["missed"] == 1
 
 
 @pytest.mark.parametrize("path", EXITS)

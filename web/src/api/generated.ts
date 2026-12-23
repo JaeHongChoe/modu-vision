@@ -1603,6 +1603,7 @@ export type FieldHoldout = {
   unverified: number;
   unavailable?: number;
   changedSinceFreeze?: number;
+  waiting?: Array<WaitingTruth>;
   byDecision: {
     [key: string]: number;
   };
@@ -4956,6 +4957,17 @@ export type WaitingForFieldReview = {
   runId?: string | null;
   rowId?: number | string | null;
   decisionId?: string | null;
+};
+
+export type WaitingTruth = {
+  decisionId: string;
+  name?: string | null;
+  run?: string | null;
+  photoId?: string | null;
+  inspection?: string | null;
+  reason: string;
+  message: string;
+  openable?: boolean;
 };
 
 export type Watch = {

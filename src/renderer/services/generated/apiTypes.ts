@@ -1792,6 +1792,7 @@ export type FieldHoldout = {
   unverified: number;
   unavailable?: number;
   changedSinceFreeze?: number;
+  waiting?: Array<WaitingTruth>;
   byDecision: {
     [key: string]: number;
   };
@@ -4664,6 +4665,17 @@ export type VersionCreateRequest = {
   name: string;
   note?: string;
   dataset_path?: string | null;
+};
+
+export type WaitingTruth = {
+  decisionId: string;
+  name?: string | null;
+  run?: string | null;
+  photoId?: string | null;
+  inspection?: string | null;
+  reason: string;
+  message: string;
+  openable?: boolean;
 };
 
 export type Watch = {

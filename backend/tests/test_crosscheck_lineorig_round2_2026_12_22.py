@@ -1,4 +1,4 @@
-"""Independent checks on exact line photos. Only the stated observation may be an expected failure."""
+"""Independent checks on exact line photos. None of them is an expected failure any more."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
@@ -15,10 +15,6 @@ from backend.tests.test_crosscheck_lineorig_2026_12_22 import Violation, candida
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_line_originals import DEFAULTS, fresh, line, outcome, sha  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
-
-
-def defect(reason):
-    return pytest.mark.xfail(strict=True, raises=Violation, reason=reason)
 
 
 @pytest.mark.parametrize("where", ["cold", "check", "confirm", "carried"])
@@ -421,7 +417,6 @@ def test_blind_filtered_count(line, team, role):
         raise Violation("Only the record with the first OK disappeared")
 
 
-@defect("Part B (C4): aggregate refusal identifies a first OK in a one-photo project")
 def test_blind_summary(line, team):
     reader = blind(line, team, "inspector")
     item = line.send(png(60))
@@ -610,7 +605,6 @@ def test_legacy_upgrade_and_replay(line, monkeypatch, tmp_path_factory):
     assert {row[-1] for row in compare_readings.saved_photos(directory.parent)} == {None, png(80)}
 
 
-@defect("Part B (C4): the decision list removes the reason only on first OK")
 def test_blind_empty_reason(line, team):
     reader = blind(line, team, "inspector")
     item = line.send(png(82))

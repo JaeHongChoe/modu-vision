@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import tempfile
 import time
@@ -17,8 +18,9 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
-from . import (decision_records, duplicate_labels, evaluation_jobs, inspection, line_originals, model_manifests,
-               pass_stops, photo_pages, receiving, response_models, routes, store, verdicts)
+from . import (decision_records, display_names, duplicate_labels, evaluation_jobs, inspection, line_originals, model_manifests,
+               pass_stops, photo_pages, receiving, record_recovery, response_models, routes, store, verdicts)
+from .decision_reasons import reason_message
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -65,6 +67,19 @@ class FieldCounts(BaseModel):
     confirmed: int
 
 
+class WaitingTruth(BaseModel):
+    """A frozen photo that waits for a decision, and where a person decides it: the photo ``photoId`` of the inspection
+    ``run``, or the line record ``decisionId``. ``openable``: that place is still there."""
+    decisionId: str
+    name: str | None = None
+    run: str | None = None
+    photoId: str | None = None
+    inspection: str | None = None
+    reason: str
+    message: str
+    openable: bool = True
+
+
 class FieldHoldout(BaseModel):
     count: int
     frozenAt: float | None
@@ -73,6 +88,8 @@ class FieldHoldout(BaseModel):
     unavailable: int = 0
     # Of the counted photos: those that were frozen as a pass and that a person rejected since. They count as rejects.
     changedSinceFreeze: int = 0
+    # Of the unverified photos: those that a person can put right, by name. While there is one nothing is compared.
+    waiting: list[WaitingTruth] = Field(default_factory=list)
     byDecision: dict[str, int]
 
 
@@ -120,7 +137,9 @@ def _legacy_records(project, entries):
                 group = ids[start:start + 400]
                 marks = ",".join("?" * len(group))
                 for did, body in db.execute(f"select id,body from mes.decisions where id in ({marks})", group):
-                    row = json.loads(body)
+                    row = record_recovery.readable(body)
+                    if row is None:
+                        continue   # its source stays unknown, and the others are looked up
                     decision_records.restore_sorting(row, directory, modes)
                     records[did] = row
     return records
@@ -161,7 +180,7 @@ def _require_pass(project, d, photo, state, db):
     example of a good part, a person's pass or the model's own, reads pass now. Asked when the record is read and again
     under the project's lock, where everything that can stop a pass is written. A decision that waits for its second
     person is left to the callers, who refuse it with an answer of its own."""
-    if d.get("sorting") or _proposed(photo) != "OK" or _unsettled(d, state):
+    if d.get("sorting") or _proposed(photo) != "OK" or _unsettled(d, state) and not decision_records.unmatched(d, state):
         return
     if _reads(d, pass_stops.Stops(project, state, db))[0] == inspection.LABEL["OK"]:
         return
@@ -221,22 +240,103 @@ def _present_truths(project, state, frozen):
 
     A photo frozen as a pass is worth what its record reads now: a pass, or a reject once a person rejected it (the
     part was passed and is a defect: every model has to catch it). None: it waits for a decision, because it reads
-    re-check, waits for its second person, or reads a reject that only the model gave. A photo frozen as a reject stays
-    one, and waits only for a second person."""
-    truths = {digest: item.get("decision") for digest, item in frozen.items()}
+    re-check, waits for its second person, or reads a reject that only the model gave. So does one whose record is not
+    there or cannot be read: it holds the comparison by name (``_waiting``), and every other photo keeps its answer. A
+    photo frozen as a reject stays one, and waits only for a second person."""
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
+    # A freeze of an earlier version may name no decision of the ledger; its source is unknown in any case (``_restore``).
+    truths = {digest: None if item.get("decision") == "OK" and "trial" in item else item.get("decision")
+              for digest, item in frozen.items()}
     with decision_records.reading(store.v2_dir(project)) as db:
         stops = pass_stops.Stops(project, state, db)
         for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
                                     (json.dumps(list(ids)),)).fetchall():
-            row, digest = json.loads(body), ids[did]
-            if _unsettled(row, state):
-                truths[digest] = None
-            elif truths[digest] == "OK" and not (frozen[digest].get("sorting") or row.get("sorting")):
-                word, human = _reads(row, stops)
-                truths[digest] = ("OK" if word == inspection.LABEL["OK"]
-                                  else "NG" if word == inspection.LABEL["NG"] and human == "NG" else None)
+            row, digest = record_recovery.readable(body), ids[did]
+            if row is not None:
+                try:
+                    truths[digest] = _present_truth(row, frozen[digest], stops)
+                except decision_records.ODD:
+                    decision_records.uninterpreted(dict(row, decisionId=did))
     return truths
+
+
+def _present_truth(row, item, stops):
+    if _unsettled(row, stops.state):
+        return None
+    if item.get("decision") != "OK" or item.get("sorting") or row.get("sorting"):
+        return item.get("decision")
+    word, human = _reads(row, stops)
+    return ("OK" if word == inspection.LABEL["OK"]
+            else "NG" if word == inspection.LABEL["NG"] and human == "NG" else None)
+
+
+WAITS = {
+    "record_missing": "판정 기록을 찾거나 읽을 수 없습니다. 관리자에게 판정 번호를 알려 기록 점검을 요청하십시오.",
+    "inspection_deleted": "원래 검사를 삭제해 판정을 확정할 수 없습니다. 관리자가 백업에서 검사를 복원해야 합니다.",
+    "model_reject": "모델만 불합격으로 판정했습니다. 사람이 합격 또는 불합격으로 확정해야 합니다.",
+    "second_reject": "한 사람이 불합격으로 판정했습니다. 다른 사람이 확인해야 합니다.",
+    "waits": "현재 판정이 재검입니다. 사람이 합격 또는 불합격으로 확정해야 합니다.",
+}
+
+
+def _waiting(request, project, state, truths):
+    """The frozen photos that wait, by name, with the reason every list gives (``decision_records.decision_response``)
+    and the place where a person decides. A reader who may be the second person of a photo is told only that it waits."""
+    frozen = {state["fieldHoldout"][digest]["decisionId"]: state["fieldHoldout"][digest]
+              for digest, truth in truths.items() if truth is None}
+    if not frozen:
+        return []
+    with decision_records.reading(store.v2_dir(project)) as db:
+        rows = {did: record_recovery.readable(body) for did, body in db.execute(
+            "select id,body from mes.decisions where id in (select value from json_each(?))",
+            (json.dumps(list(frozen)),)).fetchall()}
+    blind = getattr(request.state, "blind_reader", None)
+    deleted, names = inspection.deleted_run_ids(state), {}
+    return [_waits(request, project, state, item, rows.get(did), blind, deleted, names) for did, item in frozen.items()]
+
+
+def _waits(request, project, state, item, row, blind, deleted, names):
+    did = item["decisionId"]
+    line = row is not None and row.get("source") == "api"
+    run, _, pid = did.rpartition("-")
+    if line or not re.fullmatch("[a-f0-9]{32}", run) or not pid.isdecimal():
+        run = pid = None
+    elif run not in names:
+        names[run] = _inspection_name(request, project, run)
+    reason, message = "record_missing", None
+    if run in deleted:
+        reason = "inspection_deleted"
+    elif row is not None:
+        try:
+            reason, message = _why(request, project, state, row, blind)
+        except (ApiV2Error, *decision_records.ODD):
+            decision_records.uninterpreted(dict(row, decisionId=did))
+            reason = "waits"
+    return dict(decisionId=did, name=item.get("name"), run=run, photoId=pid, inspection=names.get(run), reason=reason,
+                message=message or WAITS[reason], openable=reason not in ("record_missing", "inspection_deleted"))
+
+
+def _why(request, project, state, row, blind):
+    """``(code, sentence)`` of a record that waits; the sentence is None for the ones in ``WAITS``."""
+    if decision_records.hidden_review(row, state, blind):
+        return "waits", None
+    if row.get("verdict") == inspection.LABEL["NG"]:
+        return ("second_reject" if _unsettled(row, state) else "model_reject"), None
+    if _unsettled(row, state) and not decision_records.unmatched(row, state):
+        return decision_records.SECOND_CHECK_PENDING, reason_message(decision_records.SECOND_CHECK_PENDING)
+    shown, = decision_records.decision_response(request, project, [copy.deepcopy(row)], 1, "json")["items"]
+    why = next((detail for detail in shown["reasonDetails"] if detail["code"] not in inspection.LABEL), None)
+    return (why["code"], why["message"]) if why else ("waits", None)
+
+
+def _inspection_name(request, project, run):
+    """As the list of inspections names it, or None when its file cannot be read."""
+    try:
+        with inspection.connection(inspection.home(project) / run) as db:
+            return display_names.run_name(json.loads(db.execute("select spec from run").fetchone()[0]),
+                                          display_names.display_zone(request))
+    except (OSError, sqlite3.Error, ApiV2Error, *decision_records.ODD):
+        return None
 
 
 def comparison_stands(project, state, report, truths=None):
@@ -293,12 +393,19 @@ def annotate_pending(project, state, items, photos):
             item.update(pendingTrial=event["trial"], pendingSorting=event["sorting"])
 
 
+def _record_unreadable(did):
+    return ApiV2Error(409, "record_damaged", f"읽을 수 없는 판정 기록이 있습니다. 관리자에게 판정 번호 {did}의 기록 점검을 요청하십시오.",
+                      details={"staleDecisionId": did})
+
+
 def record(project, did, expected=None, *, require_revision=False):
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
     if not row:
         raise ApiV2Error(404,"unknown_decision","판정 기록을 찾을 수 없습니다.")
-    d=json.loads(row[0])
+    d = record_recovery.readable(row[0])
+    if d is None:
+        raise _record_unreadable(did)
     if d["source"] == "api":
         return _line_record(project, d, expected, require_revision)
     decision_records.restore_sorting(d, store.v2_dir(project), {})
@@ -386,6 +493,13 @@ def _sent_parts(project, digests, *, index=False):
     directory, found = store.v2_dir(project), {}
     if not digests or not (directory / decision_records.FILE).is_file():
         return found
+    with decision_records.connection(directory) as db:
+        # A record that cannot be read may name one of these photos, under another number. A list goes on without it.
+        # Whoever decides on the answer (an example, the frozen set, a split) is refused, with its name.
+        damaged = None if index else db.execute(
+            f"select id from mes.decisions where {record_recovery.UNREADABLE} order by id limit 1").fetchone()
+    if damaged:
+        raise _record_unreadable(damaged[0])
     ids = line_originals.decisions_of(directory, digests, index=index)
     with decision_records.connection(directory) as db:
         for digest, group in ids.items():
@@ -519,7 +633,8 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
     project = routes._project(request)
     directory = store.v2_dir(project)
     order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
-    filters = ["json_extract(body,'$.source')='api'", "json_extract(body,'$.humanVerdict') in ('OK','NG')",
+    # A row that is no record keeps the others from nobody (as in ``GET /decisions``).
+    filters = [f"not {record_recovery.UNREADABLE}", "json_extract(body,'$.source')='api'", "json_extract(body,'$.humanVerdict') in ('OK','NG')",
                "json_extract(body,'$.verdict') in ('합격','불합격')", "json_extract(body,'$.decisionSourceRun') is null",
                "json_extract(body,'$.carriedDecision') is null"]
     args = []
@@ -679,8 +794,11 @@ def field_summary(project_id:str,request:Request) -> FieldSummary:
                          and (since is None or reviewed_at > since))
         _add(trial if event["trial"] else field, event, confirmed)
     suggest = field["confirmed"] >= 10
+    holdout, truths = _holdout(project, state)
+    if holdout:
+        holdout["waiting"] = _waiting(request, project, state, truths)
     return dict(activeModelId=active, since=since, **field, trial=trial if trial["byDecision"] else None,
-                holdout=holdout_summary(project, state), unverifiedCount=unknown, suggestRetraining=suggest,
+                holdout=holdout, unverifiedCount=unknown, suggestRetraining=suggest,
                 reasons=["confirmed_field_photos_at_least_10"] if suggest else [])
 
 
@@ -902,7 +1020,7 @@ def compare_holdout(request, project, model_id):
         unknown = summary["unverified"] - waiting
         raise ApiV2Error(409, "invalid_holdout", " ".join(filter(None, (
             waiting and f"평가 사진 {waiting}장이 결정을 기다리고 있어 비교할 수 없습니다. "
-                        "원래 기록에서 재검 사유나 두 사람 확인을 살펴보고 합격 또는 불합격으로 확정하십시오.",
+                        "‘현장에서 배운 것’의 비교 항목에서 해당 사진을 열어 합격 또는 불합격으로 확정하십시오.",
             unknown and f"출처나 합격·불합격 판정을 확인할 수 없는 평가 사진이 {unknown}장 있어 비교할 수 없습니다."))))
     if summary and summary["unavailable"]:
         raise ApiV2Error(409, "original_changed", "고정한 평가 원본을 모두 확인할 수 없습니다. 관리자에게 복구를 요청하십시오.")

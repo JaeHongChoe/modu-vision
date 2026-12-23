@@ -686,9 +686,24 @@ def test_a_pass_is_frozen_as_a_truth_only_while_it_is_one(state, reviewers, monk
     _counted(state, (photo_truth,), reviewers, monkeypatch)
 
 
+def as_on_screen(api, case, verdict):
+    """A person's decision on the first photo with what the review screen sends (``useDecisions.ts``): one that stands is
+    taken back first, and ``override`` goes along only where the model's verdict stands and nobody decided."""
+    def shown():
+        return api.get(case.run + "/photos").raise_for_status().json()["items"][0]
+
+    row = shown()
+    if row["decision"] is not None:
+        _undo(api, case, row["decisionRevision"])
+        row = shown()
+    override = row["decision"] is None and row["verdict"] in ("OK", "NG") and not row.get("needsReview")
+    stand.decide(api, case.run, case.summary, 1, verdict, row["decisionRevision"], **(dict(override=True) if override else {}),
+                 **(dict(visibleMs=600) if verdict == "OK" else {})).raise_for_status()
+
+
 def rejected(case):
     """The person who passed the photo finds the defect."""
-    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    as_on_screen(case.api, case, "NG")
 
 
 FROZEN = {**{state: row for state, row in STATES.items() if row[0] in (Case.by_person, Case.by_person_with_region)},

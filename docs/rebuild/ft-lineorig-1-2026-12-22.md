@@ -401,7 +401,7 @@
 
 출구 표의 `test_a_frozen_pass_is_a_truth_only_while_it_is_one`은 `test_a_frozen_pass_is_worth_what_its_record_reads_now`가 되었고 상태 `rejected after the freeze`가 늘었습니다. `WAYS_OUT`의 `field_learning._unsettled_truth`는 `field_learning._present_truths`가 되었습니다.
 
-**통합할 때 볼 것.** `designation.py`에서 `_preview`의 `comparison_stands` 조건(671~677행)과 `designate`의 거래 안 확인(752~754행, 770~773행)은 이 파일의 주변 줄을 바꾸는 다른 브랜치와 합친 뒤에도 둘 다 남아야 합니다.
+**통합할 때 볼 것.** `designation.py`에서 `_preview`의 `comparison_stands` 조건(671~677행)과 `designate`의 거래 안 확인(752~754행, 770~777행. 행 번호는 15절의 변경 뒤의 것입니다)은 이 파일의 주변 줄을 바꾸는 다른 브랜치와 합친 뒤에도 둘 다 남아야 합니다.
 
 | 어디 | 커밋 | 무엇 | 결과 |
 |---|---|---|---|
@@ -413,3 +413,124 @@
 | `mvg pytest` 51243011028 | `857407b20` | 이 모듈들을 읽는 26개 파일(출구 표 제외) | 통과 545, 실패 0, 예상 실패 2, 건너뜀 9(학습 엔진이나 가중치가 없는 기계) |
 
 브라우저 시험과 전체 백엔드 시험은 실행하지 않았습니다.
+
+## 15. 판정 규칙 브랜치의 마지막 수리와 합친 것 · 2026년 12월 23일
+
+`JaeHongChoe/fx-verdictout-1`의 `3b8020416`을 합쳤습니다. 합친 커밋은 `75e549a44`입니다. 부모는 `bf28d597d`와 `3b8020416`입니다. 이 브랜치가 다음 통합에 내는 것은 그 뒤의 커밋을 포함한 마지막 커밋입니다.
+
+### 충돌한 곳
+
+| 파일 | 판정 규칙 브랜치 | 이 브랜치 | 남긴 것과 이유 |
+|---|---|---|---|
+| `carried.py` 가져오기 | `record_recovery` | `kept_line_photos`의 세 함수 | 둘 다 |
+| `carried.py` `keep_line_word` | 라인 사진을 판정 기록에서 직접 읽고, 이어서 `record_recovery.answered`를 부름 | 라인 사진을 `kept_picture`로만 읽음 | 읽는 함수는 이 브랜치의 것 하나입니다. `answered`와 손상된 기록을 그대로 두는 아래의 답은 판정 규칙 브랜치의 자리에 그대로 있습니다 |
+| `field_learning.py` 고정 사진의 정답 | 원장을 `decision_records.reading`으로 읽음 | 두 사람 확인만 묻던 함수를 `_present_truths`로 바꿈 | `_present_truths`가 `reading`으로 읽습니다 |
+| `review_queue.py` 가져오기 | `live_copies` | `line_originals` | 둘 다 |
+| `review_queue.py` `_act` | `asked`를 기억하고, 맡기와 놓기에서 항목을 `second_item`으로 바꿈 | 잠금을 `line_inference.without_photos()`로 감쌈 | 판정 규칙 브랜치의 문장이 이 브랜치의 `with` 안에 순서대로 있습니다. `second_item`은 검사 사진만 읽으므로 라인 사진을 묻지 않습니다 |
+| `decision_preview.py` 가져오기 | `pass_stops` | `line_inference` | 둘 다 |
+| `test_one_verdict_at_every_exit.py` 가져오기 | `live_copies` | `project_removal` | 둘 다 |
+| `line_review_fixture.py` | 학습 작업을 없을 때만 넣고, 원장의 사진을 직접 고쳐 손상을 만듦 | 손상을 `line_photos.damage`로 만듦 | 작업은 없을 때만 넣고, 손상은 `damage`로 만듭니다. 새 사진은 원장에 없습니다 |
+| `OperationOverview.tsx` | `StoppedNotice` | `LineOriginalsNotice` | 둘 다 보입니다 |
+| 생성한 타입 두 파일 | | | 개발 서버에서 다시 만들었습니다 |
+
+### 이번에 더한 것
+
+1. **지정 직전에 다시 한 비교.** `designation.designate`는 잠금 안에서 저장된 비교의 수가 미리보기의 `candidateField`와 같은지도 묻습니다. 그 사이 사진을 다시 판정하고 비교까지 다시 했다면, 새 결과는 맞지만 사람이 본 것은 이전의 수입니다. 409 `field_comparison_required`로 거절합니다.
+2. **기다리는 고정 사진의 이름.** `GET /field`의 `holdout.waiting`이 사진마다 이름, 검사, 이유, 정하는 자리를 줍니다. 이유는 판정 목록과 같은 문장입니다(`decision_records.decision_response`). 두 번째 사람일 수 있는 사람에게는 기다린다는 것만 말합니다. 화면은 장수와 사진마다 그 자리로 가는 버튼을 보입니다. 비교를 거절하는 문장도 이 목록을 가리킵니다.
+3. **고정 사진이 있는 검사는 삭제하지 않습니다.** `DELETE /inspections/{run}`은 아무것도 지우기 전에 409 `inspection_in_holdout`과 장수로 거절합니다. 프로젝트 전체의 삭제는 그대로입니다. 검사 사진 한 장만 지우는 기능은 제품에 없습니다. 라인 사진은 보관 기간이 지나 지워져도 고정한 사본이 남고, 부품을 확인해 판정할 수 있으므로 막지 않습니다. 이전 버전에서 이미 검사를 지운 사진은 `inspection_deleted`로 이름을 말합니다.
+4. **출구 표의 호스트 실행.** 아래 표에 실행 번호가 있습니다.
+5. **`rc-perf-1`과 시험 삼아 합친 결과.** 아래에 있습니다.
+
+판정 규칙 브랜치의 규칙을 이 브랜치의 코드에 맞춘 것은 다음과 같습니다.
+
+- **읽을 수 없는 기록 한 건.** 고정 사진의 기록이 없거나 읽을 수 없으면 그 사진만 `record_missing`으로 기다리고, 요약과 라인 사진 목록은 답합니다. 라인 사진을 후보, 고정 평가, 분할에 넣는 일은 읽을 수 없는 기록이 하나라도 있으면 409 `record_damaged`와 판정 번호로 거절합니다. 그 기록이 같은 부품의 다른 사진일 수 있기 때문입니다.
+- **지우는 일.** 보관 기간의 정리는 읽을 수 없는 기록이 있는 프로젝트에서 아무 사진도 지우지 않습니다. 그 기록이 어느 사진을 가리키는지 모르기 때문입니다. 다음 시작이 그 기록을 바꾸면 다시 정리합니다. 상태의 `ledgerRead`가 `false`입니다.
+- **시작할 때 프로젝트마다 도는 일.** 정리의 첫 회전은 프로젝트마다 나누어 막혀 있었습니다. 로그가 이제 프로젝트 폴더의 이름을 말합니다. 실제로 시작한 서버와 두 프로젝트로 시험합니다.
+- **읽을 수 없는 판정 이력의 합격**은 두 사람 확인이 꺼져 있어도 켜져 있어도 `pass_stopped`이며 후보나 고정 평가가 되지 않습니다.
+- **저장된 근거의 칸.** 이 브랜치의 코드는 사진의 근거를 `inspection.carry.read`와 `.get`으로만 읽습니다. 색인으로 읽는 곳은 `line_inference.evaluate`가 같은 요청에서 방금 만든 근거뿐입니다.
+- **다시 평가.** 이 브랜치의 문장 가운데 업그레이드 뒤의 해결책으로 다시 평가를 권하는 것은 없습니다.
+
+### 기대나 방법이 바뀐 시험
+
+| 시험 | 전 | 지금 | 규칙 |
+|---|---|---|---|
+| `test_field_learning_stops.py`의 `decide`, 출구 표의 `rejected` | 이미 정한 사진에 `override=True`로 다시 판정 | `as_on_screen`: 먼저 되돌리고, 화면이 보내는 때에만 `override=True` | 판정 시험은 그 상태의 화면이 보내는 것을 보냅니다. 확인하는 결과는 그대로입니다 |
+| `test_v2_field_learning.py`의 `test_proposals_and_holdouts_are_bound_to_the_displayed_review` | 손으로 만든 검사 파일에 `run` 표가 없고 `decisions`의 칸이 모자람 | 제품과 같은 표와 줄을 넣음. 확인은 그대로 | 읽을 수 없는 검사의 합격은 모든 출구에서 재검입니다 |
+
+약해진 확인은 없고, 새로 붙인 표시도 없습니다.
+
+- **뗀 표시 두 건.** `test_crosscheck_lineorig_round2_2026_12_22.py`의 `test_blind_summary`와 `test_blind_empty_reason`(`Part B (C4)`)이 통과합니다. 판정 규칙 브랜치가 첫 사람의 의견이 두 번째 사람에게 드러나던 두 곳을 닫았습니다. 확인은 그대로이고 엄격한 표시만 뗐습니다.
+- **남은 표시.** 출구 표의 예상 실패 24건은 전부터 적힌 것이며 이 브랜치의 것이 아닙니다.
+
+### `rc-perf-1`과 합칠 때의 `line_inference.py`
+
+`git merge-tree`로 이 브랜치와 `rc-perf-1`의 `630eaf83d`(판정 규칙 브랜치의 `3b8020416`을 이미 포함)를 합쳐 보았습니다. 생성한 파일을 빼면 충돌은 `line_inference.py`의 여섯 곳과 출구 표의 가져오기뿐입니다. 아래의 해결을 이 브랜치 밖의 시험용 커밋에서만 돌렸고, `rc-perf-1`의 것은 이 브랜치에 하나도 넣지 않았습니다.
+
+두 표시는 같은 물음(한 번 읽어 확인한 사진을 다시 읽어야 하는가)에 답하지만 사진이 있는 곳이 다릅니다. `Kept.mark`는 원장 옆의 파일이 다시 쓰였는지를 파일의 번호와 시각으로 압니다. 원장 안의 사진에는 크기밖에 없어서, 같은 크기로 바뀐 사진을 놓칩니다. `mark_image_writes`는 원장이 쓰기마다 번호를 새로 주므로 바로 그 경우를 압니다. 그래서 **파일은 `Kept.mark`, 원장 안의 사진은 원장의 쓰기 번호**입니다. 원장 안의 사진은 이전 버전이 넣은 것뿐이며, 새 사진은 이 브랜치부터 파일로 갑니다.
+
+| 곳 | 남는 표시 | 이유 |
+|---|---|---|
+| 가져오기 | | 둘 다. `line_originals`와 `model_binding` |
+| `record_line`에서 재검 사진을 남기는 곳 | 없음 | 원장에 사진을 쓰지 않습니다. `item["fieldImageAvailable"] = True` 한 줄이며 `mark_image_writes`를 부르지 않습니다 |
+| `_readable`의 설명 | 둘 다 | 열쇠의 셋째 값은 마지막 쓰기의 표시입니다 |
+| `_ledger` 다음의 함수들 | 둘 다 | `looked_at`, `without_photos`, `check_photo`와 `mark_image_writes`를 모두 둡니다 |
+| `unreadable_photos`의 설명 | 둘 다 | |
+| `unreadable_photos`의 본문 | 파일은 `Kept.mark`, 원장 안의 사진은 쓰기 번호 | 번호를 얻지 못하면(원장이 바쁘거나 읽기 전용) 그 사진은 매번 읽습니다. 엄격한 쪽입니다 |
+
+`rc-perf-1`의 `has_images`와 `counted`는 `which_kept`가 대신하므로 없어집니다. 충돌 표시 밖에 남는 `counted = has_images`부터 `except`까지의 여섯 줄도 아래로 바꿔야 합니다. 그대로 두면 이름이 없어 오류가 납니다.
+
+```python
+    if _looked.get() is not None:
+        return {digest for digest in digests if _looked.get().get(digest) is not None}
+    ledger = _ledger(db)
+    kept = which_kept(db, digests)
+    stored, writes = {digest for digest, photo in kept.items() if photo.mark[0] == "ledger"}, {}
+    if stored:
+        try:
+            mark_image_writes(db)
+            writes = dict(db.execute("select digest,n from mes.field_image_writes where digest in "
+                                     "(select value from json_each(?))", (json.dumps(list(stored)),)).fetchall())
+        except sqlite3.OperationalError:
+            pass  # the ledger is busy or read-only: those are read this time
+    bad = set()
+    for digest in digests:
+        if digest not in kept:
+            bad.add(digest)
+            continue
+        # A photo of the ledger without a number says nothing about its bytes: it is read every time.
+        mark = writes.get(digest) if digest in stored else kept[digest].mark
+        key = (ledger, digest, mark) if mark is not None else None
+        with _readable_guard:
+            if key in _readable:
+                continue
+        data = kept_photo(db, digest)
+        if _photo_fault(data, digest):
+            bad.add(digest)
+        elif key:
+            with _readable_guard:
+                _readable.add(key)
+    return bad
+```
+
+나머지 다섯 곳은 다음과 같습니다.
+
+```python
+from backend.kept_line_photos import kept_photo, unverified_photo, which_kept
+from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, line_originals, model_binding, pass_invariant, review_claims, routes, store, verdicts
+
+            item["fieldImageAvailable"] = True  # line_originals.keep, below, once the decision is committed
+
+_readable = set()  # (ledger file, digest, mark of its last write) of the kept photos this process has read and decoded once
+
+# after _ledger: _looked, looked_at, without_photos and check_photo as here, then mark_image_writes as in rc-perf-1
+
+    queue. A photo that was read once is read again only after another write of it: a file beside the ledger tells
+    by its own mark, a photo in the ledger by the number the ledger gives each write of it (a replaced photo can
+    have the same length). One that fails is read every time.
+```
+
+출구 표의 가져오기는 `live_copies`, `model_binding`, `opinions`, `pass_stops`, `project_removal`을 모두 둡니다.
+
+### 돌린 시험
+
+이 절의 커밋 뒤에 돌린 결과를 이어서 적습니다.

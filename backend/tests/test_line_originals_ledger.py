@@ -8,16 +8,19 @@ import sqlite3
 import statistics
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
-from backend import team_restore
+from backend import kept_line_photos, team_restore
 from backend.api.v2 import decision_records, line_originals as photos, store
 from backend.tests.line_photos import damage, lose
 from backend.tests.test_api_v2 import png
-from backend.tests.test_line_originals import DAY, fresh, line, outcome, sha  # noqa: F401
+from backend.tests.test_line_originals import DAY, Line, fresh, line, outcome, sha  # noqa: F401
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze, ledger, member_of
+from backend.tests.test_one_project_stops_no_start_2026_12_23 import settings_are
 from backend.tests.test_team_server import team  # noqa: F401
 
 
@@ -455,3 +458,22 @@ def test_the_card_counts_the_undecided_photos_that_go_soon(line):
         state["lineOriginals"] = dict(days=7)
     # At once, not only when the measured value is a minute old.
     assert line.api.get(line.base + "/line-originals").json()["undecidedSoon"] == dict(days=7, rejected=1, unscored=1)
+
+
+def test_a_project_that_cannot_be_read_keeps_no_other_from_its_retention_period(team, monkeypatch, caplog):  # noqa: F811
+    """A real start with two projects. The settings of the first one cannot be read: nothing of it is deleted, the log
+    names it, and the round goes on."""
+    app, client = team
+    lines = sorted((Line(team, monkeypatch) for _ in range(2)), key=lambda one: one.project["project_dir"])
+    odd, other = lines
+    for index, one in enumerate(lines):
+        one.confirmed(png(60 + index), "NG", partId="a")
+    assert photos.drain()
+    assert other.status()["check"] is None
+    settings_are(SimpleNamespace(settings=store.v2_dir(odd.project) / "catalog.sqlite"), "{")
+    caplog.clear()
+    with client:
+        until(lambda: other.status()["check"], 30)
+    assert Path(odd.project["project_dir"]).name in caplog.text and "retention period" in caplog.text
+    for index, one in enumerate(lines):
+        assert kept_line_photos.file_of(store.v2_dir(one.project), sha(png(60 + index)))
