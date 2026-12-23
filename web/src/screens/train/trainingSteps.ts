@@ -77,7 +77,7 @@ export function stepItems(
       item.detail =
         auto && auto.total > 1
           ? P.candidateTrained(auto.candidate)
-          : M.stageTrainingDone(job.totalRounds);
+          : M.stageTrainingDone(job.round);
     if (i === 3 && i <= stage) {
       if (finalCheck || job.status === 'done')
         item.detail = finalCheck ? P.selecting : M.validationDone;
