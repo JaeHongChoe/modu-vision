@@ -352,6 +352,20 @@ def say(api, case, verdict):
                  visibleMs=700).raise_for_status()
 
 
+@pytest.mark.parametrize("path", EXITS)
+def test_a_pass_of_a_picture_rejected_in_a_deleted_inspection_is_no_example(path, reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch)
+    first = upload(case.api, case.base, ["first.png"])
+    say(case.other, SimpleNamespace(run=first, summary=terminal(case.api, first)), "NG")
+    case.api.post(first + "/archive", json={}).raise_for_status()
+    case.api.delete(first).raise_for_status()
+    case.by_person()
+    assert carried.idle(30) and EXITS[path](case) == REVIEW
+    assert not store.read_state(case.project).get("fieldHoldout")
+    say(case.other, case, "OK")
+    assert carried.idle(30) and EXITS[path](case) == PASS
+
+
 def test_a_reject_of_a_deleted_inspection_goes_on_holding_a_frozen_pass(reviewers, monkeypatch):  # noqa: F811
     """The rule J2-1 at the exits of this module: until the person who gave the reject decides the picture again."""
     case = Case(reviewers, monkeypatch).by_person()
@@ -366,7 +380,6 @@ def test_a_reject_of_a_deleted_inspection_goes_on_holding_a_frozen_pass(reviewer
 
     def asked():
         assert carried.idle(30) and kept_truth(case) == REVIEW
-        assert photo_example(case) == REVIEW
         waits, = waiting(case.api, case)
         assert waits["openable"] and "불합격" in waits["message"], waits
         assert case.api.post(f"{case.base}/field/compare/{model}").json()["code"] == "invalid_holdout"

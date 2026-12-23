@@ -280,11 +280,15 @@ def stored(line, item, body=None):
     with sqlite3.connect(ledger_path(line)) as db:
         found, = db.execute("select cast(body as blob) from decisions where id=?", (item["decisionId"],)).fetchone()
         if body is not None:
-            for index, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
-                                     "and sql like '%json%'").fetchall():
-                db.execute(f'drop index "{index}"')
             assert body != found
-            db.execute("update decisions set body=cast(? as text) where id=?", (body, item["decisionId"]))
+            write = "update decisions set body=cast(? as text) where id=?", (body, item["decisionId"])
+            try:
+                db.execute(*write)
+            except sqlite3.Error:   # an index that reads the text refuses it
+                for index, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
+                                         "and sql like '%json%'").fetchall():
+                    db.execute(f'drop index "{index}"')
+                db.execute(*write)
     return found
 
 
@@ -340,8 +344,9 @@ def test_no_room_is_made_while_a_record_cannot_be_read(line):
     sound = stored(line, waiting)
     stored(line, waiting, name(b"verdict")(sound))
     line.monkeypatch.setattr(photos, "limit_bytes", lambda *_, **__: int(len(png(60)) * 2.5))
-    refused = line.send(png(63))
-    assert refused["verdict"] == "재검" and line.original(refused)["reason"] == "limit_reached"
+    refused = dict(waiting, decisionId="refused", photoHash=sha(png(63)))
+    photos.keep(line.project, refused, png(63))   # what follows an answer: a request itself might have the row written again
+    assert photos.drain() and photos.state_of(store.v2_dir(line.project), refused).reason == "limit_reached"
     assert (line.folder / sha(png(60))).exists() and (line.folder / sha(png(61))).exists()
     check = line.status()["check"]   # said at once, not after the next cleanup
     assert check["ledgerRead"] is False and check["off"]["decisions"] == [waiting["decisionId"]]
@@ -366,16 +371,24 @@ def test_nothing_is_deleted_when_a_record_is_damaged_after_the_cleanup_asked(lin
     assert line.status()["check"]["off"]["decisions"] == [waiting["decisionId"]] and line.original(decided)["state"] == "kept"
 
 
-def test_the_cleanup_goes_on_after_a_start_wrote_the_record_again(line):
-    waiting, decided = line.send(png(60)), line.confirmed(png(61))
+@pytest.mark.parametrize("request_key,index", (("key", "index"), ("key", "index lost"), (None, "index")))
+def test_the_cleanup_goes_on_after_a_start_wrote_the_record_again(line, request_key, index):
+    """With a request key the answer is kept, and the record names its photo again. Without one it names none, and the
+    index still knows whose photo it was: it stays, and is said."""
+    sent = line.api.post(line.base + "/models/operating/infer", files={"file": ("part.png", png(60), "image/png")}, headers={
+        "Authorization": "Bearer " + line.key, **({"Idempotency-Key": request_key} if request_key else {})})
+    waiting, decided = sent.raise_for_status().json(), line.confirmed(png(61))
     assert photos.drain() and photos.sweep(line.project) == 0
     stored(line, waiting, name(b"photoHash")(stored(line, waiting)))
-    lose_index(line)
+    if index == "index lost":
+        lose_index(line)
     assert photos.sweep(line.project, time.time() + 400 * DAY) == 0 and line.status()["check"]["off"]
     _restart(line.project)
     assert photos.sweep(line.project, time.time() + 400 * DAY) == 1
-    assert line.status()["check"]["off"] is None and line.original(decided)["reason"] == "expired"
-    assert line.photo(waiting).status_code == 200
+    check = line.status()["check"]
+    assert check["off"] is None and check["heldPhotos"] == (0 if request_key else 1)
+    assert line.original(decided)["reason"] == "expired" and (line.folder / sha(png(60))).exists()
+    assert line.photo(waiting).status_code == (200 if request_key else 404)
 
 
 def test_every_damaged_record_is_counted_and_the_first_ones_are_named(line):

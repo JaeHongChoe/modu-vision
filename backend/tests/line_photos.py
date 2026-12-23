@@ -4,7 +4,7 @@ import hashlib
 from unittest import mock
 
 from backend import kept_line_photos
-from backend.api.v2 import designation, line_inference, line_originals, store
+from backend.api.v2 import carried, designation, line_inference, line_originals, store
 
 
 def record_pass(project, identifier, data, name="part.png", **fields):
@@ -16,6 +16,7 @@ def record_pass(project, identifier, data, name="part.png", **fields):
                 verdict="합격", fieldScoreValid=True, modelVerdict="OK", **fields)
     allowed = dict(rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
                    exceptionEnabled=False, exceptionReason=None)
+    carried.ensure(project)   # as every request has it: nothing is passed in a project nobody compared yet
     with mock.patch.object(designation, "pass_criterion", return_value=allowed):
         line_inference.record_line(project, item, data=data)
     assert item["verdict"] == "합격", item["reasons"]
