@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { usePersonName } from '../TeamSession';
 import type { Box } from '../../api/types';
 import { boxCss, type StagePx } from '../../domain/boxEdit';
@@ -6,9 +7,12 @@ import { boxColorStyle } from '../../domain/boxColors';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { durationText, overlappingBox, proposalBox, warningGroups } from '../../domain/prelabel';
+import { useDraftCount } from '../data/LabelDrafts';
+import { proposals as N } from '../../messages.proposals';
 import { prelabel as M } from '../../messages.site';
 import { prelabelPanel as P } from '../../messages.editor';
 import type { useProposalReview } from './useProposalReview';
+import '../../styles/proposals.css';
 
 type Review = ReturnType<typeof useProposalReview>;
 
@@ -63,7 +67,7 @@ export function ProposalLayer({
             {sel && (
               <BoxCaption
                 box={box}
-                name={`${P.tag} ${review.number} · ${p.certainty === 'certain' ? M.certain : M.ambiguous}`}
+                name={`${N.tag(review.number ?? 1)} · ${p.certainty === 'certain' ? M.certain : M.ambiguous}`}
                 selected={Boolean(editing)}
                 proposal
                 stage={stage}
@@ -79,120 +83,255 @@ export function ProposalLayer({
   );
 }
 
+/** 안쪽 칸이 보이도록 바깥 칸만 옮긴다. 창 전체는 움직이지 않는다. */
+function reveal(outer: HTMLElement | null | undefined, inner: HTMLElement | null | undefined) {
+  if (!outer || !inner || outer.scrollHeight <= outer.clientHeight) return;
+  const o = outer.getBoundingClientRect();
+  const i = inner.getBoundingClientRect();
+  if (i.top < o.top) outer.scrollTop -= o.top - i.top;
+  else if (i.bottom > o.bottom) outer.scrollTop += i.bottom - o.bottom;
+}
+
 /**
- * 오른쪽 상자: 제안 상태와 동작 단추 세 개(채택·제외·수정 후 채택). 대기 제안을 모두 정하면 그 자리에
- * `사진 확인 완료` 하나가 나온다. 다음 제안·다음 사진은 키표(N·P, [ ])에 있고, 검수 기록과 서버 경고는 접힘 안에 있다.
+ * 오른쪽 상자: 이 사진의 사전 박스 목록(하나에 한 줄)과 사진 확인. 채택하거나 제외한 줄은 남고 단추만 꺼진다. 아래의
+ * 안내 칸은 높이를 미리 잡아 두어, 무엇을 하든 그 아래의 단추가 움직이지 않는다. 다음 사전 박스·다음 사진은 키표
+ * (N·P, [ ])에 있고, 검수 기록은 접힘 안에 있다.
  */
 export function ProposalSide({ review, boxes }: { review: Review; boxes: readonly Box[] }) {
+  const { photoId, enabled, batch, view, selected } = review;
+  const anchor = useRef<HTMLSpanElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const started = useRef<string | undefined>(undefined);
+  // 사진마다 옆 칸을 맨 위에서 시작하고, 사진에서 고른 사전 박스의 줄은 늘 옆 칸 안에 보인다.
+  useLayoutEffect(() => {
+    const side = anchor.current?.closest<HTMLElement>('.detside');
+    if (enabled && started.current !== photoId) {
+      started.current = photoId;
+      if (side) side.scrollTop = 0;
+    }
+    const row = list.current?.querySelector<HTMLElement>('li.on');
+    reveal(list.current, row);
+    reveal(side, row);
+  }, [photoId, enabled, selected, batch?.jobId]);
+  return (
+    <>
+      <span ref={anchor} hidden />
+      {batch && view && (
+        <ProposalPanel
+          key={`${batch.jobId}:${view.photo.id}`}
+          review={review}
+          batch={batch}
+          view={view}
+          boxes={boxes}
+          list={list}
+        />
+      )}
+    </>
+  );
+}
+
+function ProposalPanel({
+  review,
+  batch,
+  view,
+  boxes,
+  list,
+}: {
+  review: Review;
+  batch: NonNullable<Review['batch']>;
+  view: NonNullable<Review['view']>;
+  boxes: readonly Box[];
+  list: RefObject<HTMLOListElement | null>;
+}) {
   const person = usePersonName();
-  const { batch, view, ordered, current, editBox } = review;
+  const { all, ordered, current, editBox } = review;
   const busy = review.busy || review.paused;
-  if (!batch || !view) return null;
   const overlap = overlappingBox(
     boxes,
     editBox ?? (current && review.size ? proposalBox(current, review.size) : null),
   );
-  const warnings = warningGroups(batch.warnings ?? []);
   const confirmed = view.photo.reviewed && batch.confirmedAt !== null;
+  const by = person(batch.confirmedBy) || null;
+  // 답은 화면이 아니라 서버에 저장된 박스로 말한다.
+  const saved = view.photo.boxes.length;
+  const drafts = useDraftCount(review.projectId, view.photo.id);
+  // 채택하면 사라지는 안내(초안, 경고)는 이 사진을 보는 동안 자리를 남겨 아래의 단추가 움직이지 않게 한다.
+  const [both, setBoth] = useState(false);
+  if (drafts > 0 && !both) setBoth(true);
+  const warnings = warningGroups(batch.warnings ?? []);
+  const [seen, setSeen] = useState<readonly string[]>([]);
+  const fresh = warnings.filter((w) => !seen.includes(w.body)).map((w) => w.body);
+  if (fresh.length) setSeen([...seen, ...fresh]);
   return (
     <div className="proposal-side stack" aria-label={M.title} role="group">
       <p className="small">
-        <b>{M.proposals}</b> · {M.proposalsOf(ordered.length, batch.proposals.length)}
-        <br />
-        {current && review.number && (
-          <span className="proposal-current" aria-live="polite">
-            {M.selection(review.number, current.cls, current.score)}
-          </span>
+        <b>{M.proposals}</b> · {N.count(ordered.length, all.length)}
+        {all.length > 0 && (
+          <>
+            <br />
+            <span className="muted">{M.notCounted}</span>
+          </>
         )}
-        {ordered.length > 0 && <span className="muted">{M.notCounted}</span>}
       </p>
-      {!confirmed && batch.proposals.length === 0 && <p className="small muted">{M.noProposals}</p>}
-      {review.busy && (
-        <p role="status" className="small muted">
-          {M.savingReview}
+      {all.length > 0 && both && (
+        <p className="small proposal-order" data-gone={drafts === 0 || undefined}>
+          {N.modelFirst}
         </p>
       )}
-      {ordered.length > 1 && !editBox && (
-        <div className="proposal-cycle">
-          <Button
-            size="sm"
-            disabled={busy}
-            aria-label={M.previousProposal}
-            title={M.previousProposal}
-            onClick={() => review.next(-1)}
-          >
-            ← <kbd>P</kbd>
-          </Button>
-          <Button
-            size="sm"
-            disabled={busy}
-            aria-label={M.nextProposal}
-            title={M.nextProposal}
-            onClick={() => review.next()}
-          >
-            → <kbd>N</kbd>
-          </Button>
-          <Button
-            size="sm"
-            disabled={busy}
-            aria-pressed={review.single}
-            onClick={() => review.setSingle(!review.single)}
-          >
-            {M.selectOnly}
-          </Button>
-        </div>
-      )}
-      {editBox && (
-        <p className="small" role="status">
-          {M.editing}
-        </p>
-      )}
-      {overlap !== null && (
-        <p className="prelabel-note warn small" role="status">
-          {M.overlap(overlap)}
-        </p>
-      )}
-      {warnings.map(({ body, count }) => (
-        <WarningBox key={body} tone="warn" title={M.warningTitle(count)} body={body} />
-      ))}
-      {ordered.length > 0 || editBox ? (
-        <div className="row">
-          <Button size="sm" disabled={!current || busy || !!editBox} onClick={review.accept}>
-            {M.accept} <kbd>A</kbd>
-          </Button>
-          <Button size="sm" disabled={!current || busy || !!editBox} onClick={review.reject}>
-            {M.reject} <kbd>R</kbd>
-          </Button>
-          {editBox ? (
-            <Button size="sm" variant="primary" disabled={busy} onClick={review.commitEdit}>
-              {M.editAccept} <kbd>Enter</kbd>
+      {all.length > 0 && (
+        <>
+          <p className="sr proposal-current" aria-live="polite">
+            {current && review.number
+              ? N.selection(review.number, current.cls, current.score)
+              : N.allDecided}
+          </p>
+          <ol className="proposal-list" aria-label={N.list} ref={list}>
+            {all.map((p, i) => {
+              const on = p.id === current?.id;
+              const done = p.status !== 'pending';
+              const off = done || busy || !!editBox;
+              return (
+                <li
+                  key={p.id}
+                  data-proposal-row={p.id}
+                  className={[on && 'on', done && 'done'].filter(Boolean).join(' ') || undefined}
+                >
+                  <button
+                    type="button"
+                    className="proposal-pick"
+                    aria-pressed={on}
+                    disabled={off}
+                    onClick={() => review.select(p.id)}
+                  >
+                    <span className="proposal-name">
+                      {i + 1}. {p.cls}
+                    </span>
+                    <span className="proposal-state">
+                      {p.status === 'pending'
+                        ? N.rowScore(p.certainty === 'certain' ? M.certain : M.ambiguous, p.score)
+                        : N.state[p.status]}
+                    </span>
+                  </button>
+                  <Button
+                    size="sm"
+                    disabled={off}
+                    aria-label={N.acceptAria(i + 1)}
+                    onClick={() => review.accept(p)}
+                  >
+                    {M.accept} <kbd aria-hidden="true">A</kbd>
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={off}
+                    aria-label={N.rejectAria(i + 1)}
+                    onClick={() => review.reject(p)}
+                  >
+                    {M.reject} <kbd aria-hidden="true">R</kbd>
+                  </Button>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="row">
+            <Button
+              size="sm"
+              disabled={busy || !!editBox || ordered.length < 2}
+              aria-label={N.previous}
+              title={N.previous}
+              onClick={() => review.next(-1)}
+            >
+              ← <kbd>P</kbd>
             </Button>
-          ) : (
-            <Button size="sm" disabled={!current || busy} onClick={review.startEdit}>
-              {M.editAccept} <kbd>E</kbd>
+            <Button
+              size="sm"
+              disabled={busy || !!editBox || ordered.length < 2}
+              aria-label={N.next}
+              title={N.next}
+              onClick={() => review.next()}
+            >
+              → <kbd>N</kbd>
             </Button>
+            {editBox ? (
+              <Button size="sm" variant="primary" disabled={busy} onClick={review.commitEdit}>
+                {M.editAccept} <kbd>Enter</kbd>
+              </Button>
+            ) : (
+              <Button size="sm" disabled={!current || busy} onClick={review.startEdit}>
+                {M.editAccept} <kbd>E</kbd>
+              </Button>
+            )}
+          </div>
+          {all.length > 1 && (
+            <div className="proposal-cycle">
+              <Button
+                size="sm"
+                disabled={busy || !!editBox || ordered.length < 2}
+                aria-pressed={review.single}
+                onClick={() => review.setSingle(!review.single)}
+              >
+                {N.selectOnly}
+              </Button>
+            </div>
           )}
-        </div>
-      ) : confirmed ? (
-        <p className="small" role="status">
-          {M.confirmed(person(batch.confirmedBy) || null)}
-        </p>
-      ) : (
-        <div className="row">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void review.confirm()}>
-            {M.confirmPhoto} <kbd>C</kbd>
-          </Button>
-        </div>
+        </>
       )}
+      <div className="proposal-slot stack">
+        {review.busy ? (
+          <p role="status" className="small muted">
+            {M.savingReview}
+          </p>
+        ) : editBox ? (
+          <p className="small" role="status">
+            {N.editing}
+          </p>
+        ) : null}
+        {overlap !== null && !review.busy && !editBox && (
+          <p className="prelabel-note warn small" role="status">
+            {M.overlap(overlap)}
+          </p>
+        )}
+        {ordered.length > 0 ? (
+          !review.busy &&
+          !editBox &&
+          overlap === null && <p className="small muted">{N.pendingFirst}</p>
+        ) : confirmed ? (
+          <p className="small" role="status">
+            {saved ? N.confirmedBoxes(by, saved) : N.confirmedNone(by)}
+          </p>
+        ) : (
+          !review.busy && (
+            <>
+              {boxes.length === 0 && <p className="small">{N.noneAccepted}</p>}
+              <div className="row">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => void review.confirm()}
+                >
+                  {boxes.length ? M.confirmPhoto : N.confirmNone} <kbd>C</kbd>
+                </Button>
+              </div>
+            </>
+          )
+        )}
+      </div>
+      {seen.map((body) => {
+        const now = warnings.find((w) => w.body === body);
+        return (
+          <div key={body} className="proposal-warning" data-gone={!now || undefined}>
+            <WarningBox tone="warn" title={M.warningTitle(now?.count ?? 1)} body={body} />
+          </div>
+        );
+      })}
       <details className="adv">
         <summary>{P.sideMore}</summary>
         <div className="body stack">
           <p className="small muted">
             {M.counters(batch.counters)} · {M.activeTime(durationText(batch.counters.activeMs))}
           </p>
-          {batch.proposals.length > 0 && <p className="small muted">{M.groupGuide}</p>}
-          {batch.truncated && <p className="small muted">{M.truncatedPhoto}</p>}
-          {ordered.length > 0 && <p className="small muted">{M.confirmBlocked}</p>}
+          {all.length > 0 && <p className="small muted">{N.order}</p>}
+          {batch.truncated && <p className="small muted">{N.truncated}</p>}
         </div>
       </details>
     </div>

@@ -49,6 +49,10 @@
   text-align: center;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
+/* 한꺼번에 확인에서 고르지 않은 초안의 번호 */
+.draft-tag.off {
+  opacity: 0.6;
+}
 .draft-tag.on {
   outline: 2px solid var(--on-photo);
 }

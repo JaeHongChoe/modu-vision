@@ -1,0 +1,74 @@
+/* ===== 편집기 옆 칸의 사전 박스 목록 (ProposalViews) ===== */
+
+/* 하나에 한 줄. 많으면 목록 안에서 넘긴다. 줄의 높이와 단추의 자리는 채택하거나 제외해도 그대로다. */
+.proposal-list {
+  display: grid;
+  gap: var(--s-1);
+  max-height: 178px;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.proposal-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-1);
+  height: 40px;
+  padding: 0 var(--s-1) 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.proposal-list > li.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.proposal-list > li.done {
+  background: var(--surface-2);
+}
+.proposal-pick {
+  display: grid;
+  align-content: center;
+  height: 100%;
+  min-width: 0;
+  padding: 0 var(--s-2);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.proposal-pick:disabled {
+  cursor: default;
+}
+.proposal-name,
+.proposal-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+.proposal-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.proposal-state {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+/* A와 R은 사진에서 고른 하나에만 듣는다. 다른 줄에서는 자리만 남긴다. */
+.proposal-list > li:not(.on) kbd {
+  visibility: hidden;
+}
+
+/* 안내와 확인 단추의 칸: 가장 긴 안내만큼 높이를 잡아 둔다 */
+.proposal-slot {
+  min-height: 104px;
+}
+.proposal-order[data-gone],
+.proposal-warning[data-gone] {
+  visibility: hidden;
+}

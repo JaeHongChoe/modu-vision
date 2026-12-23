@@ -1,8 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
+  keys,
+  prelabelKeys,
   useReviewPrelabel,
   usePhotoPrelabel,
+  type Dataset,
   type PhotoPrelabel,
   type Proposal,
   type ReviewInput,
@@ -17,6 +21,7 @@ import {
   proposalBox,
   proposalOrder,
 } from '../../domain/prelabel';
+import { proposals as N } from '../../messages.proposals';
 import { prelabel as M } from '../../messages.site';
 
 interface Options {
@@ -57,6 +62,7 @@ export function useProposalReview({
 }: Options) {
   const query = usePhotoPrelabel(projectId, photoId, enabled);
   const review = useReviewPrelabel();
+  const cache = useQueryClient();
   const view: PhotoPrelabel | null =
     enabled && query.data && query.data.photo.id === photoId ? query.data : null;
   const batch = view?.batch ?? null;
@@ -65,6 +71,8 @@ export function useProposalReview({
   const size = useMemo(() => (width && height ? { width, height } : null), [width, height]);
 
   const ordered = useMemo(() => proposalOrder(pendingProposals(view)), [view]);
+  /** 처리한 것까지 모두, 목록에 보이는 순서. 번호는 이 순서이고 채택하거나 제외해도 바뀌지 않는다. */
+  const all = useMemo(() => proposalOrder(view?.batch?.proposals ?? []), [view]);
   const [single, setSingle] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [editBox, setEditBox] = useState<Box | null>(null);
@@ -124,6 +132,20 @@ export function useProposalReview({
           const settled = await settle();
           if (!settled.ok) return false;
           if (settled.revision !== undefined) photo = { ...photo, revision: settled.revision };
+          else if (action === 'confirm') {
+            // 확인은 서버에 저장된 박스로 남는다. 화면의 박스와 수가 다르면 단추가 말한 것과 다른 것이 저장된다.
+            const page = cache.getQueryData<Dataset>(keys.dataset(projectId));
+            const shownBoxes =
+              page?.kind === 'detection' ? (page.annotations[photo.id]?.boxes.length ?? 0) : null;
+            if (shownBoxes !== null && shownBoxes !== view.photo.boxes.length) {
+              await Promise.all([
+                cache.invalidateQueries({ queryKey: prelabelKeys.photo(projectId, photo.id) }),
+                cache.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+              ]);
+              notify(N.boxesDiffer);
+              return false;
+            }
+          }
         }
         if (photo.id !== view.photo.id) return false;
         const signature = JSON.stringify([
@@ -166,7 +188,7 @@ export function useProposalReview({
         }
       }
     },
-    [projectId, paused, view, batch, batchKey, review, notify, settle],
+    [projectId, paused, view, batch, batchKey, review, notify, settle, cache],
   );
 
   // 표시 기록은 한 번만 보낸다. 응답을 받기 전의 첫 검수도 같은 사진에서 그 뒤에 이어 보낸다.
@@ -181,8 +203,10 @@ export function useProposalReview({
 
   const current = ordered.find((p) => p.id === selected) ?? null;
 
-  const accept = () => current && void send('accept', { proposal: current });
-  const reject = () => current && void send('reject', { proposal: current });
+  const accept = (proposal: Proposal | null = current) =>
+    void (proposal && send('accept', { proposal }));
+  const reject = (proposal: Proposal | null = current) =>
+    void (proposal && send('reject', { proposal }));
   const startEdit = () => {
     if (current && size && !editBox) setEditBox(proposalBox(current, size));
   };
@@ -196,6 +220,7 @@ export function useProposalReview({
     setEditBox(null);
     setSelected(nextProposalId(ordered, selected, step));
   };
+  /** 사진 확인. 단추, C 키, 편집기의 `불량 없음`(Shift+N)이 모두 이 함수로 온다. */
   const confirm = () => (ordered.length > 0 ? Promise.resolve(false) : send('confirm'));
   const addBox = (box: Box) => {
     if (!size) return Promise.resolve(false);
@@ -264,7 +289,11 @@ export function useProposalReview({
     ordered,
     single: single && ordered.length > 1,
     setSingle,
-    number: current && batch ? batch.proposals.findIndex((p) => p.id === current.id) + 1 : null,
+    all,
+    number: current ? all.findIndex((p) => p.id === current.id) + 1 : null,
+    projectId,
+    photoId,
+    enabled,
     selected,
     select: (id: string | null) => {
       setEditBox(null);
