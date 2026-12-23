@@ -2182,6 +2182,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     _link_source(request, project, source)
     from .drift import training_baseline
     baseline = training_baseline(project,state["photos"].values())
+    from .label_quality import training_reviewers
     job_id = child_id
     config._search_child_id = job_id
     config._on_reserved = lambda link: training_preparation.forward_cancel(project, job_id, link.store)
@@ -2195,8 +2196,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   splitDigest=training_options.split_digest(state), validationOnly=validation_only, searchId=search_id,
                   recordedMissesLeftOut=len(left_out),
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
-                  reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
-                                     if p.get("split") and p.get("reviewedBy")}),
+                  **training_reviewers(state["photos"].values()),
                   durationBasis={**_duration_basis(request,project,state,speed), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))

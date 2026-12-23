@@ -422,6 +422,7 @@ export function fakeLabelQuality(
           {
             person: FIRST,
             confirmed,
+            imported: 0,
             confirmedRecent: Math.min(confirmed, 12),
             labels,
             secondChecks: 0,

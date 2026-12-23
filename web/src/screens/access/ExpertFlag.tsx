@@ -4,7 +4,10 @@ import { useApi, useCapabilities } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { expertCheck as M } from '../../messages.access';
+import { question as Q } from '../../messages.secondlabel';
 import { ExpertSlot } from './ExpertSlot';
+import { PhotoQuestions } from './PhotoQuestions';
+import { questionsKey } from './useQuestions';
 
 export function PhotoClaimSlot({ photoId, ready }: { photoId: string; ready: boolean }) {
   const slot = useContext(ExpertSlot);
@@ -36,11 +39,14 @@ export function ExpertFlag({
   const [reason, setReason] = useState('');
   const send = useMutation({
     mutationFn: () => api!.flag(projectId, { photoId, reason: reason.trim() }),
-    onSuccess: () => cache.invalidateQueries({ queryKey: ['review-queue', projectId] }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: questionsKey(projectId) });
+      return cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
+    },
   });
   if (!api) return null;
   if (inViewer && slot?.kind === 'expert' && slot.photoId === photoId) return null;
-  return (
+  const form = (
     <details className="expert-flag">
       <summary>{shared ? M.title : M.localTitle}</summary>
       {!shared && <p className="small muted">{M.localHint}</p>}
@@ -78,10 +84,16 @@ export function ExpertFlag({
           disabled={!ready || !reason.trim() || send.isPending}
           onClick={() => send.mutate()}
         >
-          {shared ? M.send : M.save}
+          {shared ? Q.send : M.save}
         </Button>
       )}
       {send.error && <FormError>{send.error.message}</FormError>}
     </details>
+  );
+  return (
+    <>
+      <PhotoQuestions projectId={projectId} photoId={photoId} inViewer={inViewer} />
+      {form}
+    </>
   );
 }

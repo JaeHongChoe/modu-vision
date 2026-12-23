@@ -100,6 +100,8 @@ export function LabelCanvas({
   showSecond = true,
   fill = false,
   gesture = 0,
+  onCorners,
+  onTooSmall,
 }: {
   width: number;
   height: number;
@@ -118,6 +120,10 @@ export function LabelCanvas({
   fill?: boolean;
   /** 사진 보기가 이동·확대를 시작할 때마다 커진다. 그리던 박스를 버린다. */
   gesture?: number;
+  /** 닫지 않은 영역의 점 수. 이름표에는 닫은 영역만 있으므로 제출하기 전에 알아야 한다 */
+  onCorners?: (count: number) => void;
+  /** 끌어 그린 박스가 너무 작아 만들지 않았는지. 새로 끌기 시작하면 false로 돌아간다 */
+  onTooSmall?: (small: boolean) => void;
 }) {
   const { ref, scale } = useScale(width);
   const svg = useRef<SVGSVGElement>(null);
@@ -132,6 +138,8 @@ export function LabelCanvas({
     setDraft(null);
   }, [gesture]);
 
+  useEffect(() => onCorners?.(path.length), [path.length, onCorners]);
+
   const point = (e: { clientX: number; clientY: number }): [number, number] => {
     const el = svg.current;
     const m = el?.getScreenCTM();
@@ -142,10 +150,10 @@ export function LabelCanvas({
   const set = (next: Partial<Marks>) => onChange?.({ ...marks, ...next });
 
   const closeRegion = () => {
-    if (path.length >= 3 && active) {
-      set({ regions: [...marks.regions, { cls: active, points: path }] });
-      onSelect?.(marks.regions.length);
-    }
+    // 점이 모자라 닫지 못하는 영역을 말없이 버리지 않는다. 버리는 것은 Esc다.
+    if (path.length < 3 || !active) return;
+    set({ regions: [...marks.regions, { cls: active, points: path }] });
+    onSelect?.(marks.regions.length);
     setPath([]);
   };
 
@@ -168,7 +176,7 @@ export function LabelCanvas({
       onSelect?.(null);
     } else if (e.key === 'Enter' && mode === 'region') {
       e.preventDefault();
-      closeRegion();
+      if (!e.repeat) closeRegion();
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       if (mode === 'region' && path.length) setPath(path.slice(0, -1));
@@ -182,6 +190,7 @@ export function LabelCanvas({
 
   const down = (e: PointerEvent<SVGSVGElement>) => {
     if (mode === 'view' || e.button !== 0) return;
+    onTooSmall?.(false);
     const [x, y] = point(e);
     const target = e.target as Element;
     const index = Number(target.getAttribute('data-index'));
@@ -253,7 +262,7 @@ export function LabelCanvas({
       if (draft.w * scale >= MIN_SCREEN && draft.h * scale >= MIN_SCREEN) {
         set({ boxes: [...marks.boxes, draft] });
         onSelect?.(marks.boxes.length);
-      }
+      } else if (draft.w > 0 || draft.h > 0) onTooSmall?.(true);
     }
     setDrag(null);
     setDraft(null);

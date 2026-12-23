@@ -1,16 +1,27 @@
 import { useEffect, useState, type RefObject } from 'react';
 
 /**
+ * 보았다고 치는 가장 짧은 시간 (ms). 줄여 본 사진의 안내를 읽을 틈과, 지울 표시 하나를 보이는 시간이 같다.
+ * 이보다 빨리 이어 누른 것은 따로 한 누르기로 치지 않는다.
+ */
+export const READ_FIRST = 700;
+
+/**
  * 사진 보기(ZoomStage)의 지금 배율과, 연 뒤로 원본 픽셀을 100% 이상으로 본 적이 있는지.
  * ZoomStage는 배율을 `data-zoom`으로 알리고, 원본 해상도 사진을 다 받으면 그 그림에 `ready`를 붙인다.
  * 원본을 따로 받는 사진(needsDetail)은 원본을 받기 전에는 확대해도 줄인 사진이므로 본 것으로 치지 않는다.
  */
-export function useSeenAtFullSize(ref: RefObject<HTMLElement>, needsDetail: boolean) {
+export function useSeenAtFullSize(
+  ref: RefObject<HTMLElement>,
+  needsDetail: boolean,
+  /** 묻는 사진이 화면에 보이는 동안만 본다. 같은 화면의 다른 사진을 본 것으로 치지 않는다 */
+  active = true,
+) {
   const [scale, setScale] = useState(0);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !active) return;
     const read = () => {
       const zoom = Number(el.querySelector<HTMLElement>('.zs-viewport')?.dataset.zoom ?? 0);
       if (!zoom) return;
@@ -34,7 +45,7 @@ export function useSeenAtFullSize(ref: RefObject<HTMLElement>, needsDetail: bool
       watch.disconnect();
       el.removeEventListener('load', read, true);
     };
-  }, [ref, needsDetail]);
+  }, [ref, needsDetail, active]);
   /** 도구 막대의 100%와 같은 키를 눌러 가운데를 100%로 보이고, 방향키로 옮길 수 있게 초점을 둔다 */
   const showActual = () => {
     window.dispatchEvent(
@@ -43,4 +54,20 @@ export function useSeenAtFullSize(ref: RefObject<HTMLElement>, needsDetail: bool
     ref.current?.querySelector<HTMLElement>('.zs-viewport')?.focus({ preventScroll: true });
   };
   return { scale, seen, showActual };
+}
+
+/** 줄여 본 사진이면 첫 번째 누르기에는 알리기만 하고, 안내를 읽은 뒤 한 번 더 누르면 보낸다. */
+export function useSecondPress(unseen: boolean) {
+  const [warnedAt, setWarnedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (!unseen) setWarnedAt(null);
+  }, [unseen]);
+  return {
+    warned: unseen && warnedAt !== null,
+    press: (send: () => void) => {
+      if (!unseen) return send();
+      if (warnedAt === null) return setWarnedAt(performance.now());
+      if (performance.now() - warnedAt >= READ_FIRST) send();
+    },
+  };
 }

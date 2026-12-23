@@ -71,11 +71,11 @@ describe('이름표 확인 요청의 상태', () => {
 
   it('기다리는 요청이 있으면 같은 사진에 다시 요청하는 단추를 두지 않는다', () => {
     const slot = <PhotoLabelRequest projectId="p" photoId="p1" />;
-    expect(render(slot)).toContain('>확인 요청</button>');
-    expect(render(slot, { items: [request] })).not.toContain('>확인 요청</button>');
+    expect(render(slot)).toContain('>이름표 확인 요청</button>');
+    expect(render(slot, { items: [request] })).not.toContain('>이름표 확인 요청</button>');
     const kept = render(slot, { items: [{ ...request, state: 'kept', canWithdraw: false }] });
     expect(kept).toContain('원래 이름표 유지');
-    expect(kept).toContain('>확인 요청</button>');
+    expect(kept).toContain('>이름표 확인 요청</button>');
   });
 
   it('검토 권한이 없거나 맞힌 사진이면 요청 단추를 두지 않는다', () => {

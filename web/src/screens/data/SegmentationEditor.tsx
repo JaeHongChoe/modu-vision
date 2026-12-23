@@ -17,6 +17,8 @@ import {
 import { drafts as DM } from '../../messages.assist';
 import { useEditorDataset, useReloadEditedPhoto } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
+import { useAwaitsAnswer } from '../access/useQuestions';
+import { question as Q } from '../../messages.secondlabel';
 import { useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -57,6 +59,8 @@ import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
 import { useHoldEditor } from './useOrganize';
 import { useClaimedPhoto } from '../access/ExpertSlot';
+import { useMarksHeld } from '../access/removedMarks';
+import { removal as RM } from '../../messages.secondlabel';
 import { maskRecovery as R } from '../../messages.editorFrame';
 
 interface Props {
@@ -266,6 +270,8 @@ export function SegmentationEditor({
     keysPaused: assisting || assistBusy || !showMask,
   };
   const drafts = useLabelDrafts(draftHost);
+  const marksHeld = useMarksHeld(photo?.id);
+  const awaits = useAwaitsAnswer(projectId, photo?.id);
 
   if (!photo || !info) return null;
 
@@ -317,7 +323,7 @@ export function SegmentationEditor({
     const pending = canvas.current?.strokes().length ?? 0;
     if (!dirty && pending === 0) return done?.();
     send((checked) => {
-      toast(checked ? M.saved : S.emptyMask(cur + 1));
+      toast(checked ? M.saved : awaits ? Q.savedOpen(cur + 1) : S.emptyMask(cur + 1));
       if (checked || !beforeTraining) done?.();
     });
   };
@@ -339,12 +345,14 @@ export function SegmentationEditor({
     goToId(list[Math.max(0, Math.min(list.length - 1, listIndex + d))]?.id);
 
   const markNoDefect = () => {
+    if (marksHeld) return toast(RM.decideFirst);
     if (!showMask) return;
     if (waiting) return toast(S.noEmptySave(cur + 1));
     if (recovery.offer) return toast(S.recoveryPending);
     if (dirty || canvasState.painted || canvas.current?.strokes().length)
       return toast(S.maskPaintedNoDefect);
-    send(() => {
+    send((checked) => {
+      if (!checked) return;
       toast(board.markedNone(cur + 1));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);

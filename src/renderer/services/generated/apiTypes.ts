@@ -229,6 +229,10 @@ export type AnnotationSaveRequest = {
   mask_classes?: Array<{ [key: string]: unknown }> | null;
 };
 
+export type AnswerRead = {
+  item: string;
+};
+
 export type AppliedRuntime = {
   runtime: "tensorrt" | "openvino";
   checkId: string;
@@ -1606,6 +1610,46 @@ export type ExpectedReviewClaim = {
   claimedAt: string;
 };
 
+export type ExpertAnswer = {
+  item: string;
+  photoId: string;
+  photoName?: string | null;
+  reason: string;
+  askedBy: string;
+  askedAt: string;
+  state: "open" | "answered";
+  answer?: string;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+  projectId: string;
+  projectName: string;
+  photoAvailable: boolean;
+};
+
+export type ExpertAnswers = {
+  items: Array<ExpertAnswer>;
+};
+
+export type ExpertQuestion = {
+  item: string;
+  photoId: string;
+  photoName?: string | null;
+  reason: string;
+  askedBy: string;
+  askedAt: string;
+  state: "open" | "answered";
+  answer?: string;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+};
+
+export type ExpertQuestions = {
+  items: Array<ExpertQuestion>;
+  width?: number | null;
+  height?: number | null;
+  marked?: boolean;
+};
+
 export type ExplanationResponse = {
   available: boolean;
   mapUrl?: string | null;
@@ -2410,6 +2454,11 @@ export type LabelCheckView = {
   result?: LabelAgreementView | null;
 };
 
+export type LabelChecksWaiting = {
+  labels: number;
+  imported: number;
+};
+
 export type LabelClassAgreement = {
   cls: string;
   unit: "photo" | "box" | "pixel";
@@ -2632,6 +2681,7 @@ export type LabelSuggestionThresholdAdvice = {
 export type LabellerStat = {
   person: string;
   confirmed: number;
+  imported?: number;
   confirmedRecent: number;
   labels: number;
   secondChecks: number;
@@ -5184,6 +5234,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/review/flag": Flag;
   "POST /api/v2/projects/{project_id}/review/label-check": SecondLabelInput;
   "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreementInput;
+  "POST /api/v2/projects/{project_id}/review/questions/read": AnswerRead;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
   "POST /api/v2/projects/{project_id}/smart-propagation": SmartTransfer;
   "POST /api/v2/projects/{project_id}/snapshots": DataSnapshotBody;
@@ -5461,6 +5512,7 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/label-drafts/similar": DraftRun;
   "GET /api/v2/projects/{project_id}/label-quality": LabelQualityView;
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "GET /api/v2/projects/{project_id}/label-quality/waiting": LabelChecksWaiting;
   "GET /api/v2/projects/{project_id}/label-requests": LabelRequestPage;
   "POST /api/v2/projects/{project_id}/label-requests": LabelRequestsCreated;
   "GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}": PhotoLabelCheck;
@@ -5529,6 +5581,8 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
   "POST /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
   "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreed;
+  "GET /api/v2/projects/{project_id}/review/questions": ExpertQuestions;
+  "GET /api/v2/projects/{project_id}/review/questions/answers": ExpertAnswers;
   "GET /api/v2/projects/{project_id}/review/settings": ReviewSettingsView;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
   "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;

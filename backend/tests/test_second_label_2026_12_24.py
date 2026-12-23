@@ -8,7 +8,8 @@ from PIL import Image
 
 from backend.api.v2 import label_quality as lq
 from backend.api.v2 import label_requests, moves, store
-from backend.tests.test_crosscheck_verdict import project_of
+from backend.tests.test_api_v2 import imported
+from backend.tests.test_crosscheck_verdict import goodbad, project_of
 from backend.tests.test_label_quality import photo_bytes, second_item, setup
 from backend.tests.test_label_requests import act, as_user, ask, marked, one
 from backend.tests.test_team_server import login, team  # noqa: F401
@@ -206,6 +207,24 @@ def test_there_is_nothing_to_answer_when_the_label_has_all_my_marks(team):
     act(client, path, item, "agree", note=NOTE).raise_for_status()
 
 
+@pytest.mark.parametrize("task", ["detection", "segmentation"])
+def test_my_marks_are_not_added_to_a_label_that_changed_meanwhile(team, task):
+    first = BOX if task == "detection" else square(10, 10, 30)
+    mine = MINE if task == "detection" else square(120, 40, 12)
+    moved = dict(BOX, x=BOX["x"] + 4) if task == "detection" else square(14, 10, 30)
+    app, client, path, pid, item, result = compared(team, task, [first], [first, mine])
+    assert result["secondOnly"] == [1]
+    # The first person saves the label again after my marks were handed in, as an earlier page or a lapsed claim allows.
+    client.post(path + "/review/actions", json={"item": item, "action": "release"}).raise_for_status()
+    label(client, login(client, "member"), path, one(client, path, pid), task, [moved])
+    before = stored(app, path)[1]["photos"][pid]
+    as_user(client, "admin")
+    refused = agree(client, path, item, "add")
+    assert refused.status_code in (404, 409), refused.text
+    after = stored(app, path)[1]
+    assert after["photos"][pid] == before and item not in after.get("reviewResults", {})
+
+
 def test_only_the_person_who_took_the_check_can_answer(team):
     _, client, path, _, item, _ = compared(team, "detection", [BOX], [MINE])
     client.post(path + "/review/actions", json={"item": item, "action": "release"}).raise_for_status()
@@ -328,6 +347,52 @@ def test_corrected_marks_that_leave_a_place_need_a_reason(team, task):
     # A mark that was only moved a little is still the same defect.
     save(14, 12)
     act(client, base, item, "agree").raise_for_status()
+
+
+@pytest.mark.parametrize("task,defect,good,other", [
+    ("classification", "NG", "OK", "찍힘"), ("anomaly", "defect", "good", None)])
+def test_the_good_label_in_place_of_a_defect_needs_a_reason_like_a_deleted_mark(team, task, defect, good, other):
+    app, client = team
+    as_user(client, "admin")
+    if task == "classification":
+        pid, base, project = goodbad(app.state.core, client, "양품으로 변경")
+        client.post(base + "/labels", json={"name": other}).raise_for_status()
+        photo, second = [dict(p) for p in _two_photos(client, base, pid)]
+    else:
+        base, photo = setup(app, client, task)
+        project, second = project_of(app.state.core, base.rsplit("/", 1)[-1]), None
+        client.patch(f"{base}/photos/{photo['id']}",
+                     json={"label": defect, "revision": photo["revision"]}).raise_for_status()
+        photo = one(client, base, photo["id"])
+    assert photo["label"] == defect
+    uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    client.put(base + "/access/assignment", json={"userId": uid, "role": "labeller"}).raise_for_status()
+
+    def requested(row, label):
+        as_user(client, "admin")
+        request, = ask(client, base, one(client, base, row["id"]), dict(kind="label", label=label)).json()["items"]
+        as_user(client, "member")
+        act(client, base, "correction/" + request["id"], "claim").raise_for_status()
+        return "correction/" + request["id"]
+
+    item = requested(photo, good)
+    before = store.read_state(project)["photos"][photo["id"]]
+    for note in ("", "  ", "네"):
+        refused = act(client, base, item, "agree", note=note)
+        assert refused.status_code == 422 and refused.json()["code"] == "correction_reason_required", refused.text
+        assert store.read_state(project)["photos"][photo["id"]] == before
+    act(client, base, item, "agree", note=NOTE).raise_for_status()
+    assert store.read_state(project)["photos"][photo["id"]]["label"] == good
+    # The other way, and from one kind of defect to another, no defect goes.
+    act(client, base, requested(photo, defect), "agree").raise_for_status()
+    if other:
+        act(client, base, requested(second, other), "agree").raise_for_status()
+        assert store.read_state(project)["photos"][second["id"]]["label"] == other
+
+
+def _two_photos(client, base, pid):
+    imported(client, pid, per_label=4)
+    return [p for p in client.get(base + "/photos", params={"limit": 200}).json()["items"] if p["label"] == "NG"][:2]
 
 
 def test_areas_are_counted_as_deleted_only_when_nothing_of_them_is_left():

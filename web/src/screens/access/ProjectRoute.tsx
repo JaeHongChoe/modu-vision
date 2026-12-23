@@ -7,7 +7,8 @@ import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
-import { ExpertSlot, type EditorPhoto, type ExpertHost } from './ExpertSlot';
+import { AskedPhotoGuard } from './AskedPhotoGuard';
+import { ExpertSlot, type EditorPhoto, type ExpertHost, type RemovedMarksSeen } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
 import { secondCheck as SC } from '../../messages.inspect';
@@ -82,16 +83,18 @@ import { limited as L, roles, type RoleKey } from '../../messages.access';
 
 export function ProjectRoute({ children }: { children: ReactNode }) {
   const { key, state } = useLocation();
+  const { projectId = '' } = useParams();
   const item = (state as { assignment?: QueueItem } | null)?.assignment;
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const [host, attach] = useState<ExpertHost | null>(null);
   const [editorPhoto, report] = useState<EditorPhoto | null>(null);
+  const [marks, reportMarks] = useState<RemovedMarksSeen | null>(null);
   const slot =
     (item?.kind === 'expert' ||
       item?.kind === 'correction' ||
       (item?.kind === 'photo' && item.rejection)) &&
     item.photoId
-      ? { kind: item.kind, photoId: item.photoId, attach, report }
+      ? { kind: item.kind, photoId: item.photoId, attach, report, reportMarks }
       : null;
   return (
     <ExpertSlot.Provider value={slot}>
@@ -100,8 +103,11 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
         labelReady={readyFor === key}
         expertHost={slot ? host : null}
         editorPhoto={slot ? editorPhoto : null}
+        marks={slot ? marks : null}
       />
-      <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
+      <AskedPhotoGuard projectId={projectId}>
+        <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
+      </AskedPhotoGuard>
     </ExpertSlot.Provider>
   );
 }

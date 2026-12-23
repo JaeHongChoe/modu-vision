@@ -49,6 +49,7 @@ import { Pill } from '../../components/Tag';
 import { useAccount, usePersonName } from '../TeamSession';
 import { target } from './TodayQueue';
 import { LabelQualityEntry } from './LabelQuality';
+import { LabelChecksWaiting } from './LabelChecksWaiting';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
@@ -1451,6 +1452,11 @@ function SecondCheck({
         <p className="small" data-testid="second-samples">
           {M.second.samples}
         </p>
+        <LabelChecksWaiting
+          id={id}
+          on={applied === undefined ? undefined : applied !== 0}
+          open={open}
+        />
         {!api.checkSettings ? (
           <FormError>{M.second.current}</FormError>
         ) : current.error ? (

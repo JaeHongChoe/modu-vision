@@ -752,7 +752,7 @@ export function DetectionEditor({
                 ) : null)
               }
               {...image.stage}
-              rememberKey={removed.on ? undefined : 'detection-editor:' + photo.id}
+              rememberKey={removed.framed ? undefined : 'detection-editor:' + photo.id}
               adjustScope="detection-editor"
               onGestureStart={clearGesture}
             >

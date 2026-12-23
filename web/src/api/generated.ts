@@ -166,6 +166,10 @@ export type AllowedFolderAddition = {
   password?: string | null;
 };
 
+export type AnswerRead = {
+  item: string;
+};
+
 export type AppliedInspectionRegion = {
   revision: number;
   digest: string;
@@ -1456,6 +1460,46 @@ export type ExpectedReviewClaim = {
   claimedAt: string;
 };
 
+export type ExpertAnswer = {
+  item: string;
+  photoId: string;
+  photoName?: string | null;
+  reason: string;
+  askedBy: string;
+  askedAt: string;
+  state: "open" | "answered";
+  answer?: string;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+  projectId: string;
+  projectName: string;
+  photoAvailable: boolean;
+};
+
+export type ExpertAnswers = {
+  items: Array<ExpertAnswer>;
+};
+
+export type ExpertQuestion = {
+  item: string;
+  photoId: string;
+  photoName?: string | null;
+  reason: string;
+  askedBy: string;
+  askedAt: string;
+  state: "open" | "answered";
+  answer?: string;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+};
+
+export type ExpertQuestions = {
+  items: Array<ExpertQuestion>;
+  width?: number | null;
+  height?: number | null;
+  marked?: boolean;
+};
+
 export type ExplanationPhoto = {
   photoId: string;
   name: string;
@@ -2208,6 +2252,11 @@ export type LabelCheckView = {
   result?: LabelAgreementView | null;
 };
 
+export type LabelChecksWaiting = {
+  labels: number;
+  imported: number;
+};
+
 export type LabelClassAgreement = {
   cls: string;
   unit: "photo" | "box" | "pixel";
@@ -2442,6 +2491,7 @@ export type LabelRequestsCreated = {
 export type LabellerStat = {
   person: string;
   confirmed: number;
+  imported?: number;
   confirmedRecent: number;
   labels: number;
   secondChecks: number;
@@ -6448,6 +6498,15 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/label-quality/waiting": {
+    path: {
+      project_id: string;
+    };
+    responses: {
+      "200": LabelChecksWaiting;
+      "422": HTTPValidationError;
+    };
+  };
   "GET /api/v2/projects/{project_id}/label-requests": {
     path: {
       project_id: string;
@@ -7947,6 +8006,37 @@ export interface Operations {
     body: LabelAgreementInput;
     responses: {
       "200": LabelAgreed;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/review/questions": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      photoId?: string | null;
+    };
+    responses: {
+      "200": ExpertQuestions;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/review/questions/answers": {
+    path: {
+      project_id: string;
+    };
+    responses: {
+      "200": ExpertAnswers;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/review/questions/read": {
+    path: {
+      project_id: string;
+    };
+    body: AnswerRead;
+    responses: {
+      "200": { [key: string]: unknown };
       "422": HTTPValidationError;
     };
   };

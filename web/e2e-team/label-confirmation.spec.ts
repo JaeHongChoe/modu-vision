@@ -70,10 +70,10 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
     for (const [i, reason] of ['조명 반사로 보임', '긁힘이 보이지 않음'].entries()) {
       const card = missed.nth(i);
       asked.push((await card.locator('[data-photo]').getAttribute('data-photo'))!);
-      await card.getByRole('button', { name: '확인 요청', exact: true }).click();
+      await card.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
       await expect(dialog.getByLabel('바꿀 이름표')).toHaveValue('정상');
       await dialog.getByLabel('요청 사유').fill(reason);
-      await dialog.getByRole('button', { name: '확인 요청', exact: true }).click();
+      await dialog.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect(card).toContainText('확인 대기');
     }
@@ -121,6 +121,12 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       const agree = bar.getByRole('button', { name: '변경 확정', exact: true });
       await expect(agree).toBeEnabled();
       await shot(second, 'team-decide');
+      // 불량을 양품으로 바꾸는 확정은 사유가 있어야 한다
+      await agree.click();
+      await expect(bar.getByRole('alert')).toContainText(
+        '불량을 양품으로 바꾸는 사유를 두 글자 이상 적으십시오.',
+      );
+      await bar.getByLabel('의견 (필수)').fill('확대하여 보니 반사광임');
       await agree.click();
       await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
     });
@@ -152,7 +158,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
         .filter({ has: page.locator(`[data-photo="${changed.photoId}"]`) });
       await expect(done.locator('.label-request')).toContainText('변경 확정');
       await expect(done).toContainText(`확인: ${username}`);
-      await expect(done.getByRole('button', { name: '확인 요청', exact: true })).toHaveCount(0);
+      await expect(done.getByRole('button', { name: '이름표 확인 요청', exact: true })).toHaveCount(0);
       await done.scrollIntoViewIfNeeded();
       await shot(page, 'team-result-decided');
       expect((await send(page, results)).value.mistakes).toEqual(recorded.mistakes);

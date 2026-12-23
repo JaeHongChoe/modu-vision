@@ -125,6 +125,7 @@ def header(project, model_id, entry, generated, person, zone, *, sorting=False, 
         ["모델 생성 시각",local_timestamp(created, zone)],
         ["학습 작업자",person(entry.get("created_by"))],
         ["학습 데이터 검토자",", ".join(map(person, entry.get("reviewedBy") or [])) or None],
+        *([["가져온 이름표","가져온 사람: " + ", ".join(map(person, entry["importedBy"]))]] if entry.get("importedBy") else []),
         ["보고서 생성 시각",local_timestamp(generated, zone)],
         # Every time in the report is rendered in this zone; the stored records stay in UTC.
         ["시각 표시 시간대",zone_label(zone)],

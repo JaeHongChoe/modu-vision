@@ -14,6 +14,7 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
+import { imported } from '../../messages.secondlabel';
 import { list as LR } from '../../messages.labelRequests';
 import { extra as X } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
@@ -463,7 +464,12 @@ function People({
                 {data.people.map((p) => (
                   <tr key={p.person}>
                     <th scope="row">{person(p.person)}</th>
-                    <td className="num">{num(p.confirmed)}</td>
+                    <td className="num">
+                      {num(p.confirmed)}
+                      {(p.imported ?? 0) > 0 && (
+                        <div className="small muted">{imported.count(p.imported ?? 0)}</div>
+                      )}
+                    </td>
                     <td className="num">{num(p.confirmedRecent)}</td>
                     <td className="num">{num(p.labels)}</td>
                     <td className="num">{num(p.secondChecks)}</td>

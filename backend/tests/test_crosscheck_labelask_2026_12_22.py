@@ -279,7 +279,7 @@ def test_rename_after_agreement_preserves_both_people(missed, evaluate):
     reviewer = colleague(app, client, request)
     item = "correction/" + request["id"]
     for action in ("claim", "agree"):
-        act(client, base, item, action).raise_for_status()
+        act(client, base, item, action, note="확대해 보니 반사광입니다.").raise_for_status()
     assert one(client, base, photo["id"])["label"] == "OK"
     as_user(client, request["requestedBy"])
     rename(client, base, "OK", "양품").raise_for_status()
@@ -317,7 +317,7 @@ def test_restored_and_confirmed_is_accounted_for(missed, evaluate):
     request = request_change(client, base, one(client, base, pid))
     reviewer = colleague(app, client, request)
     for action in ("claim", "agree"):
-        act(client, base, "correction/" + request["id"], action).raise_for_status()
+        act(client, base, "correction/" + request["id"], action, note="확대해 보니 반사광입니다.").raise_for_status()
     report, state = evaluate(project)
     assert state["photos"][pid]["label"] == "OK" and report["evaluated"] == 8
     changes = report["labelChanges"]
@@ -418,7 +418,7 @@ def test_upgrade_and_reopen_preserve_request_and_original(missed):
     colleague(app, client, request)
     item = "correction/" + request["id"]
     for action in ("claim", "agree"):
-        act(client, base, item, action).raise_for_status()
+        act(client, base, item, action, note="확대해 보니 반사광입니다.").raise_for_status()
     assert client.get(url).json()["originalRecord"] == original
     assert one(client, base, photo["id"])["label"] == "OK"
 

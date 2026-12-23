@@ -7,6 +7,7 @@ import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
+import { ExpertAnswers } from './access/ExpertAnswers';
 import { TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
@@ -227,6 +228,7 @@ export function StartScreen() {
           />
         )
       )}
+      <ExpertAnswers projects={projects.data ?? []} />
       <TrainingAlerts projects={projects.data ?? []} readOnly />
       {projects.isPending && (
         <p className="muted small" role="status">

@@ -699,3 +699,58 @@ g.lq-mark {
   gap: var(--s-1);
   font-size: var(--fs-sm);
 }
+
+/* 담당자에게 물은 내용과 답: 편집기 위, 크게 보기 안, 오늘 */
+.asked-place:empty {
+  display: none;
+}
+.asked-photo,
+.asked-past,
+.asked-answers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.asked-photo li,
+.asked-answers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  overflow-wrap: anywhere;
+}
+.asked-photo li {
+  padding: var(--s-2) var(--s-4);
+  border-left: 4px solid var(--review);
+  background: var(--review-bg);
+}
+.asked-photo li.answered {
+  border-left-color: var(--accent);
+  background: var(--surface);
+}
+.asked-photo li > div:first-child,
+.asked-answers li > div:first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.asked-photo p,
+.asked-past p,
+.asked-answers p {
+  margin: 0;
+}
+.asked-place .asked-photo {
+  margin-bottom: var(--s-3);
+}
+.asked-answers li {
+  padding: var(--s-3) var(--s-4);
+}
+.asked-answers li + li {
+  border-top: 1px solid var(--line);
+}
+.asked-answers .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}

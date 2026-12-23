@@ -1,7 +1,12 @@
 import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { correctionHold, type EditorPhoto, type ExpertHost } from './ExpertSlot';
+import {
+  correctionHold,
+  type EditorPhoto,
+  type ExpertHost,
+  type RemovedMarksSeen,
+} from './ExpertSlot';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keys } from '../../api/hooks';
@@ -23,14 +28,29 @@ import {
   result as R,
 } from '../../messages.labelQuality';
 import { ask as AM, decide as RD, status as RS } from '../../messages.labelRequests';
-import { extra as X, recorded as DONE, removal } from '../../messages.secondlabel';
+import {
+  answering as EA,
+  extra as X,
+  question as EQ,
+  recorded as DONE,
+  reduced,
+  removal,
+} from '../../messages.secondlabel';
+import { formatDateTime } from '../../domain/format';
+import { questionsKey, usePhotoQuestions } from './useQuestions';
+import { useSecondPress, useSeenAtFullSize } from './useSeenAtFullSize';
 import { useToast } from '../../components/Toast';
 import { changeText, requestsKey } from './LabelRequest';
 import { className } from './DefectBook';
 import { removedMarks } from './removedMarks';
 import { useLabelCheck } from './SecondLabel';
+import { READ_FIRST } from './useSeenAtFullSize';
 import { firstDecision } from './TodayQueue';
 import { isInspectionCheck } from './SecondInspectionCheck';
+
+/** 이보다 긴 사진은 화면이 줄인 사진을 먼저 보인다. 원본을 받아야 원본 픽셀을 본 것이다. */
+const PREVIEW = 2048;
+const wholePage = { current: document.body };
 
 type Decision = { action: Action['action']; extraMarks?: 'add' | 'wrong' };
 
@@ -40,11 +60,14 @@ export function ReviewAssignment({
   labelReady = false,
   expertHost = null,
   editorPhoto = null,
+  marks = null,
 }: {
   onPhoto?: boolean;
   labelReady?: boolean;
   expertHost?: ExpertHost | null;
   editorPhoto?: EditorPhoto | null;
+  /** 확정하면 지워질 표시 가운데 아직 보지 않은 것 (박스·영역 편집기가 알린다) */
+  marks?: RemovedMarksSeen | null;
 }) {
   const person = usePersonName();
   const { projectId = '' } = useParams();
@@ -87,7 +110,33 @@ export function ReviewAssignment({
   const [asking, setAsking] = useState(false);
   // 사유 없이 누른 단추 (이름표 변경 확인)
   const [unexplained, setUnexplained] = useState<'keep' | 'remove' | null>(null);
+  // 보지 않은 표시가 남은 채 확정을 누른 뒤: 안내를 보이고, 이어진 빠른 누르기는 따로 한 확정으로 치지 않는다.
+  const [stopped, setStopped] = useState(false);
+  const pressedAt = useRef(-Infinity);
   const toast = useToast();
+  // 질문에 답하는 사람도 줄여 본 사진으로 답하지 않는다 (팀 서버). 메모는 자기 것이라 묻지 않는다.
+  const answering = expert && shared;
+  const asked = usePhotoQuestions(projectId, answering ? item.photoId : undefined).data;
+  const showing = Boolean(answering && (editorPhoto?.shown || expertHost?.ready));
+  const stage = useSeenAtFullSize(
+    wholePage,
+    !asked || Math.max(asked.width ?? 0, asked.height ?? 0) > PREVIEW,
+    showing,
+  );
+  const second = useSecondPress(answering && !stage.seen);
+  // 표시가 있는 사진은 편집기가 표시로 확대해 연다. 표시가 없으면 어디를 볼지 모르므로 100%로 연다.
+  const openedAt = useRef<string | null>(null);
+  const showActual = useRef(stage.showActual);
+  showActual.current = stage.showActual;
+  const unmarked = showing && asked?.marked === false;
+  useEffect(() => {
+    if (!unmarked || !item || openedAt.current === item.id) return;
+    const frame = requestAnimationFrame(() => {
+      openedAt.current = item.id;
+      showActual.current();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [unmarked, item]);
   // 이름표의 두 사람 확인: 독립 표시를 내야 결정할 수 있고, 일치 점수를 여기서 본다.
   const labelCheck = useLabelCheck(projectId, item);
   const project = useProject(projectId).data;
@@ -110,6 +159,10 @@ export function ReviewAssignment({
   /** 오늘로 돌아갔을 때 보일 한 줄. 이름표 확인과 이름표 변경 확인만 알린다. */
   const outcome = (action: Action['action'], extraMarks?: 'add' | 'wrong') => {
     const agreed = action === 'agree';
+    if (answering && action === 'resolve') {
+      const text = DONE.answered(person(item.flaggedBy));
+      return item.photoName ? DONE.line(item.photoName, text) : text;
+    }
     if (!agreed && action !== 'disagree') return null;
     const photo = item?.photoName ?? labelCheck.data?.photo.name;
     let text: string | null = null;
@@ -157,6 +210,7 @@ export function ReviewAssignment({
     onSuccess: async (_, { action, extraMarks }) => {
       await cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
       await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
+      if (expert) await cache.invalidateQueries({ queryKey: questionsKey(projectId) });
       if (correction || extraMarks === 'add') {
         // 확정하거나 내 표시를 더하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
         for (const queryKey of [
@@ -226,7 +280,12 @@ export function ReviewAssignment({
     );
   }
   const decision = firstDecision(item);
-  const hold = correction ? correctionHold(expertHost, editorPhoto) : null;
+  const removing = correction?.proposal.kind === 'no_defect';
+  const hold = correction
+    ? (correctionHold(expertHost, editorPhoto) ??
+      // 편집기가 지울 표시의 자리를 알리기 전에는 보았는지 알 수 없다
+      (removing && !expertHost && (marks?.unseen ?? null) === null ? 'photo' : null))
+    : null;
   const withNote = item.kind === 'expert' || item.kind === 'second' || Boolean(correction);
   const below = Boolean(result?.below);
   const difference = result && reviewDifference(result, project);
@@ -245,16 +304,32 @@ export function ReviewAssignment({
     if (secondOnly.length) return setAsking(true);
     save.mutate({ action: 'agree' });
   };
+  // 한 장에 이름표가 하나인 사진을 양품으로 바꾸는 확정도 불량 표시를 지우는 일과 같다. 서버도 사유를 요구한다.
+  const toGood =
+    correction?.proposal.kind === 'label' &&
+    correction.proposal.label === (project?.task === 'anomaly' ? 'good' : project?.normalLabel) &&
+    (correction.missed || correction.original.label !== correction.proposal.label);
   // 불량 표시를 지우는 확정은 원래 이름표 유지처럼 사유가 있어야 한다. 고치기에서 지워지는지는 서버가 세어 알린다.
   const deletes = Boolean(
     correction &&
     (correction.proposal.kind === 'no_defect'
       ? removedMarks(correction) !== 0
-      : (save.error as { code?: string } | null)?.code === 'correction_reason_required'),
+      : toGood || (save.error as { code?: string } | null)?.code === 'correction_reason_required'),
   );
   const shortNote = note.trim().length < AM.minReason;
   const confirmChange = () => {
     if (deletes && shortNote) return setUnexplained('remove');
+    if (removing && marks && marks.total > 1) {
+      // 보지 않은 표시를 여는 누르기는 확정하지 않는다. 빠르게 이어 누르면 모두 지나쳐 확정되지 않게 한다.
+      const quick = performance.now() - pressedAt.current < READ_FIRST;
+      pressedAt.current = performance.now();
+      if (marks.unseen) {
+        setStopped(true);
+        if (!quick) marks.openNext();
+        return;
+      }
+      if (quick) return;
+    }
     save.mutate({ action: 'agree' });
   };
   const reject = () => {
@@ -267,13 +342,20 @@ export function ReviewAssignment({
     if (shortNote) return setUnexplained('keep');
     save.mutate({ action: 'disagree' });
   };
+  const shortAnswer = answering && shortNote;
+  const answer = () => {
+    setTried(true);
+    if (shortAnswer) return;
+    if (answering) return second.press(() => save.mutate({ action: 'resolve' }));
+    save.mutate({ action: 'resolve' });
+  };
   const rejection = item.kind === 'photo' ? claim.data?.rejection : null;
   return place(
     <Card className="claim-bar" aria-labelledby="claim-title">
       <div className="meta">
         <p className="row">
           <strong id="claim-title">{expert && !shared ? E.localTitle : M.title}</strong>
-          {(!expert || shared) && <Pill>{Q.kinds[item.kind]}</Pill>}
+          {(!expert || shared) && <Pill>{correction ? RD.title : Q.kinds[item.kind]}</Pill>}
           {assignmentName}
         </p>
         {item.kind === 'second' && item.firstReviewer && !blind && (
@@ -288,7 +370,14 @@ export function ReviewAssignment({
             {item.flaggedBy && <p className="small">{RS.asked(person(item.flaggedBy))}</p>}
           </>
         )}
-        {item.reason && <p className="small">{M.reason(item.reason)}</p>}
+        {answering && item.flaggedBy && (
+          <p className="small">{EQ.asked(person(item.flaggedBy), formatDateTime(item.at) ?? '')}</p>
+        )}
+        {item.reason && (
+          <p className={answering ? undefined : 'small'}>
+            {answering ? EQ.askedText(item.reason) : M.reason(item.reason)}
+          </p>
+        )}
         {correction && (
           <p className="small muted">
             {hold
@@ -401,26 +490,33 @@ export function ReviewAssignment({
                 ? deletes
                   ? removal.noteRequired
                   : RD.note
-                : M.note}
+                : answering
+                  ? EA.note
+                  : M.note}
           </label>
           <input
             id={noteId}
             className="input"
             value={note}
             maxLength={1000}
-            required={noteNeeded || deletes}
+            required={noteNeeded || deletes || answering}
             aria-invalid={
-              (tried && noteNeeded && !note.trim()) || Boolean(unexplained && shortNote)
+              (tried && ((noteNeeded && !note.trim()) || shortAnswer)) ||
+              Boolean(unexplained && shortNote)
             }
             aria-describedby={noteId + '-hint'}
             onChange={(e) => setNote(e.target.value)}
           />
           <span className="hint" id={noteId + '-hint'}>
             {expert
-              ? E.noteHint
+              ? answering
+                ? EA.hint(person(item.flaggedBy))
+                : E.noteHint
               : correction
                 ? deletes
-                  ? removal.noteHint
+                  ? correction.proposal.kind === 'label'
+                    ? removal.goodHint
+                    : removal.noteHint
                   : RD.noteHint
                 : blind && noteNeeded
                   ? D.needNote
@@ -432,10 +528,11 @@ export function ReviewAssignment({
         {item.kind === 'expert' && (
           <Button
             variant="primary"
-            disabled={save.isPending || expertHost?.ready === false}
-            onClick={() => save.mutate({ action: 'resolve' })}
+            disabled={save.isPending || (answering ? !showing : expertHost?.ready === false)}
+            onClick={answer}
+            onKeyDown={(e) => e.repeat && e.preventDefault()}
           >
-            {M.resolve}
+            {answering ? EA.send : M.resolve}
           </Button>
         )}
         {correction && (
@@ -443,10 +540,14 @@ export function ReviewAssignment({
             {/* 모델이 찾지 못한 불량을 양품으로 바꾸거나 불량 표시를 지울 수 있는 쪽을 권하는 단추로 두지 않는다 */}
             <Button
               variant={
-                correction.missed || correction.proposal.kind !== 'label' ? undefined : 'primary'
+                correction.missed || correction.proposal.kind !== 'label' || (deletes && shortNote)
+                  ? undefined
+                  : 'primary'
               }
               disabled={save.isPending || Boolean(hold)}
               onClick={confirmChange}
+              // Enter를 누르고 있는 동안 이어지는 누르기는 새 결정이 아니다
+              onKeyDown={(e) => e.repeat && e.preventDefault()}
             >
               {RD.confirm}
             </Button>
@@ -539,8 +640,28 @@ export function ReviewAssignment({
         )}
       </div>
       {tried && noteNeeded && !note.trim() && <FormError>{D.needNote}</FormError>}
+      {tried && shortAnswer && <FormError>{EA.need}</FormError>}
+      {second.warned && !shortAnswer && (
+        <div className="lq-reduced" role="alert">
+          <p>{stage.scale < 1 ? EA.small(stage.scale) : EA.loading}</p>
+          <Button size="sm" onClick={stage.showActual}>
+            {reduced.actual}
+          </Button>
+        </div>
+      )}
       {unexplained && shortNote && (
-        <FormError>{unexplained === 'remove' ? removal.needNote : RD.needNote}</FormError>
+        <FormError>
+          {unexplained !== 'remove'
+            ? RD.needNote
+            : correction?.proposal.kind === 'label'
+              ? removal.needGoodNote
+              : removal.needNote}
+        </FormError>
+      )}
+      {stopped && marks && marks.unseen !== null && (
+        <p className="small lq-miss" role="alert">
+          {marks.unseen ? removal.unseen(marks.unseen, marks.total) : removal.allSeen}
+        </p>
       )}
       {save.error && <FormError>{save.error.message}</FormError>}
     </Card>,

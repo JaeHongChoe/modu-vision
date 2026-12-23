@@ -704,6 +704,11 @@ def decide(request, project, state, item, action, note, user):
         label = record["proposal"]["label"]
         if project["task"] == "classification" and label not in store.all_labels(state):
             raise ApiV2Error(409, "label_request_outdated", "제안한 이름표가 삭제되거나 이름이 바뀌었습니다. 다시 요청하십시오.")
+        # One label per photo: the good label in place of a defect is the same act as deleting a defect mark.
+        if (len(note) < MIN_REASON and is_good(project, state, dict(label=label))
+                and not is_good(project, state, photo)):
+            raise ApiV2Error(422, "correction_reason_required",
+                             "불량 이름표가 양품으로 바뀝니다. 불량이 아니라고 본 사유를 두 글자 이상 적으십시오.")
         store.move_photo(project, state, pid, label)
         routes._review_label(request, photo, True)
         routes._assign(project, state)

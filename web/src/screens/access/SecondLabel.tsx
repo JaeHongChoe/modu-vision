@@ -27,12 +27,12 @@ import {
 } from '../../domain/labelAgreement';
 import { common } from '../../messages';
 import { check as M, result as R } from '../../messages.labelQuality';
-import { compare as C, reduced } from '../../messages.secondlabel';
+import { compare as C, reduced, unfinished } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBookPanel } from './DefectBook';
 import { LabelCanvas, useMaskOutline, type Marks } from './LabelCanvas';
-import { useSeenAtFullSize } from './useSeenAtFullSize';
+import { useSecondPress, useSeenAtFullSize } from './useSeenAtFullSize';
 
 export const checkKey = (projectId: string, item: string) =>
   ['label-check', projectId, item] as const;
@@ -69,9 +69,6 @@ export function checkRenditions(photo: LabelCheckPhoto): Renditions {
     };
   return { base: originalUrl ?? previewUrl };
 }
-
-/** 첫 누르기의 안내를 읽기 전에 두 번 눌러 제출되지 않게 한다 (ms) */
-const READ_FIRST = 700;
 
 /** 두 사람 확인 (이름표): 먼저 표시를 가린 채 직접 표시하고 제출하면 종류별 일치 점수를 보인다. */
 export function SecondLabel({
@@ -128,7 +125,10 @@ function Checker({
   const [outlines, setOutlines] = useState(true);
   const [fill, setFill] = useState(false);
   const [gesture, setGesture] = useState(0);
-  const [warnedAt, setWarnedAt] = useState<number | null>(null);
+  // 닫지 않은 영역의 점 수와, 그 영역을 둔 채 제출하려 했는지
+  const [corners, setCorners] = useState(0);
+  const [unclosed, setUnclosed] = useState(false);
+  const [tooSmall, setTooSmall] = useState(false);
   const legend = useId();
   const submit = useMutation({
     mutationFn: () =>
@@ -193,14 +193,17 @@ function Checker({
 
   // 줄여 본 사진을 표시 없이 내면 먼저 알린다. 표시를 그리거나 100%로 보면 그 안내는 맞지 않는다.
   const unseen = !labelMode && count === 0 && !stage.seen;
+  const { warned, press: pressTwice } = useSecondPress(unseen);
   useEffect(() => {
-    if (!unseen) setWarnedAt(null);
-  }, [unseen]);
-  const warned = unseen && warnedAt !== null;
+    if (!corners) setUnclosed(false);
+  }, [corners]);
   const press = () => {
-    if (!unseen) return setConfirm(true);
-    if (warnedAt === null) return setWarnedAt(performance.now());
-    if (performance.now() - warnedAt >= READ_FIRST && editable) submit.mutate();
+    if (corners > 0) {
+      setUnclosed(true);
+      // 안내대로 Esc와 Enter가 바로 듣게 그리던 판에 초점을 둔다
+      media.current?.querySelector<HTMLElement>('.lq-stage')?.focus({ preventScroll: true });
+    } else if (unseen) pressTwice(() => editable && submit.mutate());
+    else setConfirm(true);
   };
 
   const first = result
@@ -321,6 +324,8 @@ function Checker({
                   selected={selected}
                   onSelect={setSelected}
                   gesture={gesture}
+                  onCorners={setCorners}
+                  onTooSmall={setTooSmall}
                   {...(first ? { first } : {})}
                   showFirst={outlines && showFirst}
                   showSecond={outlines && showSecond}
@@ -431,7 +436,9 @@ function Checker({
                 </>
               )}
               {submit.error && <FormError>{submit.error.message}</FormError>}
-              {warned && (
+              {tooSmall && <FormError>{unfinished.box}</FormError>}
+              {unclosed && corners > 0 && <FormError>{unfinished.area(corners)}</FormError>}
+              {warned && !corners && (
                 <div className="lq-reduced" role="alert">
                   <p>{stage.scale < 1 ? reduced.small(stage.scale) : reduced.loading}</p>
                   <Button size="sm" onClick={stage.showActual}>

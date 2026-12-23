@@ -28,7 +28,7 @@ SCORE = training_options._score  # the fixture ``evaluate`` replaces it
 def confirm(app, client, base, request):
     reviewer = colleague(app, client, request)
     for action in ("claim", "agree"):
-        act(client, base, "correction/" + request["id"], action).raise_for_status()
+        act(client, base, "correction/" + request["id"], action, note="확대해 보니 반사광입니다.").raise_for_status()
     as_user(client, request["requestedBy"])
     return reviewer
 

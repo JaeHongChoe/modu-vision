@@ -293,7 +293,7 @@ test.describe('결과 화면', () => {
     await sampleResult(page);
     const first = page.locator('article.wrong').first();
     await expect(first.locator('.why').first()).not.toBeEmpty();
-    await expect(first.locator('.acts').getByRole('button')).toHaveText(['확인 요청']);
+    await expect(first.locator('.acts').getByRole('button')).toHaveText(['이름표 확인 요청']);
     await expect(first.getByRole('button', { name: /크게 보기/ })).toBeVisible();
   });
 

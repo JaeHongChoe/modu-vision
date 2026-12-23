@@ -222,8 +222,8 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const [outline, setOutline] = useState<MaskOutline | null>(null);
   const removed = useRemovedMarks(photo.id, outline && outline.areas);
   const disabled = held || removed.on;
-  const claimed = useRef(removed.on);
-  claimed.current = removed.on;
+  const claimed = useRef(removed.traced);
+  claimed.current = removed.traced;
   const outlined = removed.on && strokes.length === 0 && draft.length === 0;
   const outlineBounds = outline && unionRect(outline.areas);
 
@@ -737,7 +737,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         name={photo.file}
         mode={tool === 'pan' ? 'view' : 'editor'}
         {...image.stage}
-        rememberKey={removed.on ? undefined : 'mask-editor:' + photo.id}
+        rememberKey={removed.framed ? undefined : 'mask-editor:' + photo.id}
         adjustScope="mask-editor"
         className="mask-view"
         stable

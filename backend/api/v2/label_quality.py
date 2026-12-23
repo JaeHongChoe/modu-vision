@@ -9,6 +9,7 @@ records that the second person took it back (``agree_label_check``).
 """
 import base64
 import io
+import json
 import time
 import uuid
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ from .errors import ApiV2Error
 router = APIRouter(prefix="/projects/{project_id}")
 access.ROUTES.update({
     "label_check": "review", "submit_label_check": "review", "agree_label_check": "review",
-    "label_quality": "manage", "label_quality_settings": "manage",
+    "label_quality": "manage", "label_quality_settings": "manage", "label_checks_waiting": "manage",
 })
 EXCLUSIONS["agree_label_check"] = "내가 찾은 불량을 이름표에 더할지는 맡은 사람이 사진을 보며 화면에서 직접 고릅니다."
 
@@ -150,7 +151,10 @@ class LabelClassStat(BaseModel):
 
 class LabellerStat(BaseModel):
     person: str
+    # Photos this person confirmed on the screen. A label that came with a file is not among them (``imported``).
     confirmed: int
+    # Labels this person brought in from files, confirmed by the import and not looked at here since.
+    imported: int = 0
     confirmedRecent: int
     labels: int
     secondChecks: int
@@ -193,6 +197,12 @@ class LabelQualityView(BaseModel):
     people: list[LabellerStat]
     reasons: dict[str, int]
     recent: list[LabelComparison]
+
+
+class LabelChecksWaiting(BaseModel):
+    labels: int
+    # Those among them that came with files and were never confirmed on the screen.
+    imported: int
 
 
 class LabelQualitySettings(BaseModel):
@@ -694,6 +704,42 @@ def _iso(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat() if seconds else None
 
 
+def imported_label(photo):
+    """A label that came with a file and that nobody has confirmed on the screen since. An import stores who brought it
+    (``reviewedBy``, the first person of a second check) and no time; a confirmation always stores its time."""
+    return bool(photo.get("labelSource")) and not photo.get("reviewedAt")
+
+
+def training_reviewers(photos):
+    """Who confirmed the labels a training used, and apart from them who only brought labels in from files. The model
+    keeps both, so its report never names an importer as a reviewer."""
+    reviewed, imported = set(), set()
+    for photo in photos:
+        if photo.get("split") and photo.get("reviewedBy"):
+            (imported if imported_label(photo) else reviewed).add(photo["reviewedBy"])
+    return dict(reviewedBy=sorted(reviewed), **({"importedBy": sorted(imported)} if imported else {}))
+
+
+@router.get("/label-quality/waiting", summary="두 사람 확인을 켤 때 기다릴 이름표 수", openapi_extra=policy("read"))
+def label_checks_waiting(project_id: str, request: Request) -> LabelChecksWaiting:
+    """How many labels wait for a second person while the two-person check is on, asked whether it is on or not."""
+    from . import photo_pages
+    labels = imported = 0
+    with photo_pages.connection(routes._project(request)) as db:
+        state, _ = photo_pages.metadata(db)
+        answers = state.get("reviewResults", {})
+        for pid, body in db.execute("select id,body from photos"):
+            photo = json.loads(body)
+            if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo):
+                continue
+            key = review_claims.second_key("photo", pid, photo.get("revision", 0), review_claims.ON)
+            if review_claims.answered(answers.get("second/" + key), "photo"):
+                continue
+            labels += 1
+            imported += imported_label(photo)
+    return LabelChecksWaiting(labels=labels, imported=imported)
+
+
 @router.get("/label-quality", response_model=LabelQualityView, summary="라벨 품질 통계",
             openapi_extra=policy("read"))
 def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, le=365)) -> dict:
@@ -708,7 +754,7 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
     people = {}
 
     def person(name):
-        return people.setdefault(name, dict(person=name, confirmed=0, confirmedRecent=0, labels=0, secondChecks=0,
+        return people.setdefault(name, dict(person=name, confirmed=0, imported=0, confirmedRecent=0, labels=0, secondChecks=0,
                                              rejectedByThem=0, checkedByOthers=0, rejectedReceived=0,
                                              scores=[], last=0.0))
 
@@ -719,6 +765,9 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
         if not who or not confirmed or photo.get("pendingLabel"):
             continue
         p = person(who)
+        if imported_label(photo):
+            p["imported"] += 1
+            continue
         p["confirmed"] += 1
         at = photo.get("reviewedAt") or 0
         p["confirmedRecent"] += at >= since
@@ -792,3 +841,8 @@ def label_quality_settings(project_id: str, request: Request, body: LabelQuality
                      current=body.agreementThreshold)
         state["labelAgreementThreshold"] = body.agreementThreshold
     return body
+
+
+from . import expert_questions  # noqa: E402  (its routes stand beside these, under the same project)
+
+router.include_router(expert_questions.router)

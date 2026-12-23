@@ -6,8 +6,8 @@
 import { num } from './domain/num';
 
 export const ask = {
-  open: '확인 요청',
-  title: '이름표 확인을 다른 사람에게 요청합니다',
+  open: '이름표 확인 요청',
+  title: '이름표 확인 요청',
   photos: (n: number) => `사진 ${num(n)}장`,
   current: '현재 이름표',
   evaluated: (label: string) => `평가할 때 이름표: ${label}`,
@@ -27,8 +27,8 @@ export const ask = {
   single: '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   unconfirmed: '아직 이름표를 확정하지 않은 사진입니다. 사진과 이름표에서 먼저 확정하십시오.',
   cancel: '취소',
-  submit: '확인 요청',
-  sent: (n: number) => (n > 1 ? `사진 ${num(n)}장의 확인을 요청했습니다.` : '확인을 요청했습니다.'),
+  submit: '이름표 확인 요청',
+  sent: (n: number) => (n > 1 ? `사진 ${num(n)}장의 이름표 확인을 요청했습니다.` : '이름표 확인을 요청했습니다.'),
   already: (n: number) => `이미 확인 대기인 사진 ${num(n)}장은 다시 요청하지 않습니다.`,
   restOnly: (n: number) => `나머지 사진 ${num(n)}장만 옮깁니다.`,
   moveRest: '나머지 사진 옮기기',
@@ -61,7 +61,7 @@ export const status = {
 } as const;
 
 export const decide = {
-  title: '이름표 변경 확인',
+  title: '이름표 확인 요청',
   lead: '사진을 직접 보고 판단하십시오. 확정하면 이름표가 바뀌고, 이전 평가 결과는 그대로 남습니다.',
   reviseLead:
     '사진에서 표시를 고쳐 저장한 뒤 확정하십시오. 고칠 것이 없으면 원래 이름표를 유지하십시오.',
@@ -77,12 +77,12 @@ export const decide = {
 } as const;
 
 export const list = {
-  tab: '확인 요청',
+  tab: '이름표 확인 요청',
   title: '이름표 확인 요청',
   lead: '오판정 사진에서 다른 사람에게 맡긴 이름표 확인입니다. 요청한 사람은 확정할 수 없습니다.',
   totals: (open: number, confirmed: number, kept: number, closed: number) =>
     `확인 대기 ${num(open)}건 · 변경 확정 ${num(confirmed)}건 · 원래 이름표 유지 ${num(kept)}건 · 취소·무효 ${num(closed)}건`,
-  empty: '확인 요청이 없습니다. 결과 화면의 오판정 사진에서 요청할 수 있습니다.',
+  empty: '이름표 확인 요청이 없습니다. 결과 화면의 오판정 사진에서 요청할 수 있습니다.',
   photo: '사진',
   change: '원래 이름표 → 제안',
   reason: '사유',

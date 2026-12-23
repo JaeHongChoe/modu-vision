@@ -103,14 +103,14 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     await page.goto(`/p/${id}/result`);
   });
 
-  await card.getByRole('button', { name: '확인 요청', exact: true }).click();
-  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인을 다른 사람에게 요청합니다');
+  await card.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
+  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인 요청');
   await expect(dialog).toContainText('모델이 찾지 못한 불량');
   await expect(dialog).toContainText(
     '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   );
   await expect(dialog.getByLabel('바꿀 이름표')).toHaveValue('정상');
-  const submit = dialog.getByRole('button', { name: '확인 요청', exact: true });
+  const submit = dialog.getByRole('button', { name: '이름표 확인 요청', exact: true });
   await expect(submit).toBeDisabled();
   await dialog.getByLabel('요청 사유').fill('확대해 보니 긁힘이 아니라 조명 반사');
   await shot(page, 'ask-dialog');
@@ -122,7 +122,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   await expect(card).toContainText(
     '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   );
-  await expect(card.getByRole('button', { name: '확인 요청', exact: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '이름표 확인 요청', exact: true })).toHaveCount(0);
   await shot(page, 'result-open');
 
   await test.step('요청한 사람은 어떤 경로로도 이름표를 바꾸거나 확정하지 못한다', async () => {
@@ -189,7 +189,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
       .locator('article.wrong')
       .filter({ has: page.locator(`[data-photo="${photoId}"]`) });
     await again.getByRole('button', { name: '요청 취소' }).click();
-    await expect(again.getByRole('button', { name: '확인 요청', exact: true })).toBeVisible();
+    await expect(again.getByRole('button', { name: '이름표 확인 요청', exact: true })).toBeVisible();
     await expect(again).toContainText('요청 취소');
   });
 });
