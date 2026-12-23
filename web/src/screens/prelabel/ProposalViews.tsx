@@ -83,13 +83,20 @@ export function ProposalLayer({
   );
 }
 
-/** 안쪽 칸이 보이도록 바깥 칸만 옮긴다. 창 전체는 움직이지 않는다. */
-function reveal(outer: HTMLElement | null | undefined, inner: HTMLElement | null | undefined) {
+/**
+ * 안쪽 칸이 보이도록 바깥 칸만 옮긴다. 창 전체는 움직이지 않는다. below는 안쪽 칸 아래에 남길 여백이다
+ * (브라우저가 스크롤 위치를 정수로 맞추므로 여백이 없으면 마지막 1픽셀이 잘릴 수 있다).
+ */
+function reveal(
+  outer: HTMLElement | null | undefined,
+  inner: HTMLElement | null | undefined,
+  below = 0,
+) {
   if (!outer || !inner || outer.scrollHeight <= outer.clientHeight) return;
   const o = outer.getBoundingClientRect();
   const i = inner.getBoundingClientRect();
   if (i.top < o.top) outer.scrollTop -= o.top - i.top;
-  else if (i.bottom > o.bottom) outer.scrollTop += i.bottom - o.bottom;
+  else if (i.bottom + below > o.bottom) outer.scrollTop += i.bottom + below - o.bottom;
 }
 
 /**
@@ -111,7 +118,7 @@ export function ProposalSide({ review, boxes }: { review: Review; boxes: readonl
     }
     const row = list.current?.querySelector<HTMLElement>('li.on');
     reveal(list.current, row);
-    reveal(side, row);
+    reveal(side, row, 1);
   }, [photoId, enabled, selected, batch?.jobId]);
   return (
     <>
@@ -154,7 +161,7 @@ function ProposalPanel({
     if (undecided) asked.current = true;
     else if (asked.current && !review.busy) {
       asked.current = false;
-      reveal(slot.current?.closest<HTMLElement>('.detside'), slot.current);
+      reveal(slot.current?.closest<HTMLElement>('.detside'), slot.current, 8);
     }
   }, [undecided, review.busy]);
   const busy = review.busy || review.paused;

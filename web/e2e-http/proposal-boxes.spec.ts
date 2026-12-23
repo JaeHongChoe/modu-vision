@@ -410,6 +410,29 @@ for (const size of SIZES) {
   });
 }
 
+for (const size of SIZES)
+  test(`${size.width}x${size.height} › 찾은 불량보다 잘못된 박스가 많은 기준은 만들기 단추 옆에서 말한다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const { id } = await project(`약한 모델 ${size.width}`, '긁힘', [
+      { name: 'a.png', buffer: scratchPhoto(5) },
+    ]);
+    await withModel(page, id);
+    await page.goto(`/p/${id}/data`);
+    await expect(page.getByRole('button', { name: /^사전 박스 만들기 \(/ })).toBeInViewport({
+      ratio: 1,
+      timeout: 20_000,
+    });
+    // 검증 사진 40장에서 사진당 평균 3개가 틀렸고, 불량 20개 중 절반을 찾았다.
+    const sentence = page.getByText(
+      '이 기준으로 검증 사진에서 잘못된 박스가 120개, 위치를 찾은 불량이 10개였습니다.',
+    );
+    await expect(sentence).toBeInViewport({ ratio: 1 });
+    await expect(sentence).toContainText('사진 전체를 보며 불량을 직접 표시하고');
+    await look(page, 'weak');
+  });
+
 test('목록을 읽은 뒤 다른 사람이 박스를 지운 사진은 불량 없음이라고 말하기 전에는 확인되지 않는다', async ({
   page,
 }) => {
