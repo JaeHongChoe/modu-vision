@@ -594,8 +594,11 @@ def list_projects(request: Request):
 @router.get("/labelsets")
 def list_labelsets(request: Request):
     project = get_current_project(request)
+    root = Path(project["project_dir"])
+    if not (root / "labelsets.json").exists() and project.get("active_labelset_id", "default") != "default":
+        raise IncompleteProject(project)
     try:
-        return load_labelsets(Path(project["project_dir"]))
+        return load_labelsets(root, create=False)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

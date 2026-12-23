@@ -15,8 +15,8 @@ from PIL import Image
 import pytest
 
 from backend.api.v2 import explanations, image_cache, inspection, store
-from backend.engine import inspection_session as runtime, project_labelsets
-from backend.tests.test_acceleration import fake_openvino, finish  # noqa: F401
+from backend.engine import inspection_session as runtime, model_files, project_labelsets
+from backend.tests.test_acceleration import apply_record, fake_openvino, no_criterion  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, graph, inspected, saved_result, seed
 from backend.tests.test_crosscheck_verdict import decide, terminal
@@ -240,20 +240,19 @@ def test_inspection_keeps_the_original_pixels(server, monkeypatch):  # noqa: F81
     check(picture.status_code in (409, 422), "map on replacement pixels")
 
 
-@defect("X5: acceleration accepts another graph of the same size and mtime. Fixed on JaeHongChoe/rc-perf-1 "
-        "(d1eefd12f, backend/engine/inspection_session.py); remove this mark when that branch is merged")
-def test_acceleration_rechecks_the_graph(server, monkeypatch, fake_openvino):  # noqa: F811
+def test_acceleration_rechecks_the_graph(server, monkeypatch, fake_openvino, no_criterion):  # noqa: F811
+    """X5. An accelerated runtime can only be measured in this version, so nothing can be applied through the API. An
+    approval that an earlier version left is laid down instead. The replaced graph of the same size and time is then
+    noticed by the identity of the model, before any runtime is asked."""
     api = server[1]
     project, model, photo, _, url = saved_result(*server, monkeypatch, "plain")
     base = url.split("/explanations/")[0]
-    started = api.post(base + "/acceleration/checks", json={"runtime": "openvino"})
-    started.raise_for_status()
-    report = finish(api, project["id"], JOB, started.json())
-    assert report["state"] == "passed", report
-    applied = api.put(base + "/acceleration", json={"runtime": "openvino", "checkId": report["id"]})
-    applied.raise_for_status()
-    assert applied.json()["applied"]["active"]
     weights = model.root / "classifier.onnx"
+    apply_record(model.root, weights)
+    sent = {"file": ("a.png", photo.read_bytes(), "image/png")}
+    first = api.post(base + "/predict", files=sent)   # its first photo records the identity of the operating model
+    first.raise_for_status()
+    assert first.json()["prediction"]
     old = weights.stat()
     record = runtime.read_record(model.root)
     replacement = graph(model.root.parent / "other", 1)
@@ -263,11 +262,12 @@ def test_acceleration_rechecks_the_graph(server, monkeypatch, fake_openvino):  #
     assert record["files"][weights.name] != store.sha256_file(weights)
     assert explanations._digest(weights) == store.sha256_file(weights)
     before = runtime.usage(model.root)[0].get("openvino", 0)
-    prediction = api.post(base + "/predict", files={"file": ("a.png", photo.read_bytes(), "image/png")})
+    prediction = api.post(base + "/predict", files=sent)
     prediction.raise_for_status()
-    used, fallback = runtime.usage(model.root)
-    check(used.get("openvino", 0) == before and (fallback or {}).get("reason") == "model_files_changed",
-          (used, fallback))
+    used, _ = runtime.usage(model.root)
+    answer = prediction.json()
+    check(used.get("openvino", 0) == before == fake_openvino["opened"] == 0
+          and (answer["verdict"], answer["reason"]) == ("REVIEW", "model_files_changed"), (used, answer))
 
 
 def test_no_repair_of_incomplete_project_on_map_read(server, monkeypatch):  # noqa: F811
@@ -308,6 +308,8 @@ def test_three_stored_targets(server, monkeypatch, method):  # noqa: F811
             spec.graph.initializer[1].CopyFrom(numpy_helper.from_array(maps, "saliency_map"))
             spec.graph.output[1].type.tensor_type.shape.dim[1].dim_value = 3
         onnx.save(spec, path)
+    with store.edit_job(project, JOB) as job:   # the evaluation that these three stored answers stand for
+        job["evaluation"]["modelFiles"] = model_files.fingerprint(model.root)
     for index, label in enumerate(labels):
         with store.edit_job(project, JOB) as job:
             job["evaluation"]["predictionRows"][0]["prediction"] = label

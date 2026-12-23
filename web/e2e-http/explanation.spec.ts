@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ExplanationResponse, InspectionPhoto, PhotoPageResponse } from '../src/api/generated';
 import { partImage, png } from './images';
@@ -41,6 +42,12 @@ async function openReview(page: Page, projectId: string, runId: string) {
   await page.goto(`/p/${projectId}/operate/inspect/${runId}`);
   await page.getByRole('button', { name: '확인 시작' }).click();
   return page.getByLabel('한 장씩 확인');
+}
+
+/** MV_SHOTS가 있으면 그 폴더에 화면을 남긴다. */
+async function capture(page: Page, name: string) {
+  if (process.env.MV_SHOTS)
+    await page.screenshot({ path: join(process.env.MV_SHOTS, `${name}.png`) });
 }
 
 test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 겹치고, 켜고 꺼도 검사 기록은 그대로다', async ({
@@ -105,7 +112,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   const again = await api<ExplanationResponse>(relative(explained[0]!.explanationUrl));
   expect({ ...again, milliseconds: null }).toEqual({ ...status, milliseconds: null });
 
-  // 결과 화면: 오판정 목록에서는 꺼져 있고, 크게 보기에서는 모델이 불량으로 답한 사진만 켜져 있다.
+  // 결과 화면: 오판정 목록에서는 꺼져 있고, 크게 보기도 어느 답이든 꺼진 채 열린다.
   await page.goto(`/p/${id}/result`);
   const ids = new Set(explained.map((p) => p.photoId));
   const wrong = results.mistakes.filter((m) => m.photo && ids.has(m.photo.id)).length;
@@ -151,7 +158,7 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
     await page.getByRole('button', { name: `${m.name} 크게 보기` }).click();
     const dialog = page.getByRole('dialog');
     const zoomToggle = dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-    await expect(zoomToggle).toBeChecked({ checked: !good });
+    await expect(zoomToggle).not.toBeChecked();
     await expect(dialog.getByText(NOTE)).toBeVisible();
     await zoomToggle.check();
     if ((await mapOrReason(dialog, dialog.locator('.heat-overlay[alt="모델이 본 곳"]'))) === 'map')
@@ -188,9 +195,10 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await expect(heading).toContainText('No.');
   const shownAt = await heading.innerText();
   const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-  // 양품으로 답한 사진이면 꺼진 채 열린다. 켜서 이어 본다.
-  const row = photos.items.find((r) => shownAt.includes(`No. ${r.id}`))!;
-  await expect(toggle).toBeChecked({ checked: row.prediction !== '양품' });
+  // 어느 답이든 사진을 있는 그대로 연다. 켜서 이어 본다.
+  await expect(toggle).not.toBeChecked();
+  await expect(review.locator('.explanation-layer')).toHaveCount(0);
+  await capture(page, 'review-map-off');
   await toggle.check();
   await expect(review.getByText(NOTE)).toBeVisible();
   const layer = review.locator('.review-image img.explanation-layer');
@@ -200,12 +208,31 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await expect
     .poll(() => photo.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0))
     .toBe(true);
+  await capture(page, 'review-map-on');
   await toggle.uncheck();
   await expect(layer).toHaveCount(0);
   await expect(heading).toHaveText(shownAt);
   await toggle.check();
   if (shown === 'map') await expect(layer).toBeVisible();
   await expect(heading).toHaveText(shownAt);
+
+  // 화면을 다시 열면 켜 두었던 표시가 이어지지 않는다. 모델이 불량으로 답한 사진도 그대로 열린다.
+  await openReview(page, id, start.body.id);
+  const rejected = photos.items.filter((r) => r.prediction !== '양품').map((r) => `No. ${r.id}`);
+  const number = async () => (await heading.innerText()).match(/No\. \d+/)?.[0] ?? '';
+  await expect(heading).toContainText('No.');
+  await expect(toggle).not.toBeChecked();
+  for (let i = 1; i < photos.items.length && !rejected.includes(await number()); i++) {
+    const left = await number();
+    await page.keyboard.press(']');
+    await expect.poll(number).not.toBe(left);
+    await expect(toggle).not.toBeChecked();
+  }
+  expect(rejected).toContain(await number());
+  await expect(layer).toHaveCount(0);
+  await capture(page, 'review-defect-map-off');
+  await toggle.check();
+  if ((await mapOrReason(review, layer)) === 'map') await capture(page, 'review-defect-map-on');
 
   // 지도를 열고 끄는 동안 서버의 판정·순서·확정은 하나도 바뀌지 않았다.
   expect(await rowsOf(run)).toEqual(before);

@@ -45,7 +45,7 @@ PARTS = (
         "expertFlags", "defectBook",
     })),
     ("models", "모델과 작업 기록", frozenset({
-        "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels",
+        "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels", "modelFiles",
         "calibrations", "calibrationHistory", "enhancementRecipe",
     })),
     ("criterion", "판정 기준", frozenset({
@@ -84,6 +84,8 @@ def parts(state):
     for key, value in state.items():
         if key == "stateRevision":
             continue  # counts every save, also of unrelated parts; the parts themselves are compared
+        if key == "mapNotes":  # a note about a displayed map: nothing that anybody approves rests on it
+            continue
         grouped[owner.get(key, OTHER[0])][key] = _jobs(value) if key == "jobs" and isinstance(value, dict) else value
     return {code: _digest(values) for code, values in grouped.items()}
 
@@ -136,7 +138,7 @@ def _scoped_parts(state, name, args):
         if name == "delete_project":
             return parts(state)
         # Audit entries do not grant access. Compare actual roles and sharing settings.
-        relevant = {k: v for k, v in state.items() if k != "accessHistory"}
+        relevant = {k: v for k, v in state.items() if k not in ("accessHistory", "mapNotes")}
         if name in {"delete_photo", "delete_photos", "patch_photo", "bulk_move", "put_annotation",
                     "accept", "review_prelabel", "create_smart_proposal"}:
             ids = body.get("ids") or [args.get("photo_id")]

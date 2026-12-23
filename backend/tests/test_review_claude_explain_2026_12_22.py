@@ -81,16 +81,20 @@ def test_the_response_names_the_answer_the_map_argues_for(server, monkeypatch): 
 def test_looking_again_does_not_read_unchanged_model_files_again(server, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
 
-    from backend.api.v2 import explanations
+    from backend.engine import model_files
     project, _, _, url = inspected(*server, monkeypatch)
-    api, read, hashed = server[1], store.sha256_file, []
-    monkeypatch.setattr(store, "sha256_file", lambda path: hashed.append(Path(path)) or read(path))
+    # Whatever reads a model file as a whole reports it here.
+    api, keep, hashed = server[1], model_files._keep, []
+    monkeypatch.setattr(model_files, "_keep", lambda path, *rest: hashed.append(Path(path)) or keep(path, *rest))
     weights = Path(project["models_dir"]) / JOB / "classifier.onnx"
     # A file written a moment ago is read every time: its next change could carry the same time.
     assert api.get(url).json()["available"] and api.get(url).json()["available"]
     assert hashed.count(weights) >= 4
-    monkeypatch.setattr(explanations, "time", SimpleNamespace(time_ns=lambda: time.time_ns() + 60 * 10 ** 9))
-    api.get(url)
+    monkeypatch.setattr(model_files, "time", SimpleNamespace(time_ns=lambda: time.time_ns() + 60 * 10 ** 9))
+    # Once the file is no longer new, one request reads it once: for its identity and for the map together.
+    hashed.clear()
+    assert api.get(url).json()["available"]
+    assert hashed.count(weights) == 1
     hashed.clear()
     assert api.get(url).json()["available"] and api.get(url + ".png").is_success
     assert weights not in hashed
@@ -155,7 +159,7 @@ def test_opening_maps_changes_no_stored_fact_and_starts_no_work(server, monkeypa
                 spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
                 inspection.carry.write(db, 1, dict(
                     inspection.carry.evidence((root / "1").read_bytes(), spec, {}, None),
-                    mapModel=api_maps.model_record(Path(project["models_dir"]) / JOB)))
+                    mapModel=api_maps.model_files.fingerprint(Path(project["models_dir"]) / JOB)))
             inspection.transition(root.name, "start")
             inspection.inspection_counts.ensure(root)
     else:

@@ -15,7 +15,7 @@ import { FormError } from '../../components/FormError';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
@@ -72,6 +72,7 @@ import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
 import { UpgradeNotices } from './UpgradeNotices';
+import { DesignateDialog } from './DesignateDialog';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -647,6 +648,7 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
+  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -687,6 +689,27 @@ function OperationalNotices({
           />
         )
       )}
+      {current?.modelFilesChangedAt && activeId && (
+        <WarningBox
+          tone="warn"
+          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
+          body={M.alerts.storage.model_files_changed}
+        >
+          {(project.access?.canDesignate ?? true) && (
+            <Button size="sm" onClick={() => setAgain(activeId)}>
+              {O.designateAgain}
+            </Button>
+          )}
+        </WarningBox>
+      )}
+      <DesignateDialog
+        projectId={project.id}
+        modelId={again}
+        onClose={() => {
+          setAgain(null);
+          void status.refetch();
+        }}
+      />
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
         <WarningBox

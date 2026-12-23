@@ -388,4 +388,6 @@ export const exchange = {
   } as Record<string, string>,
   exporting: '내보내는 중입니다.',
   exported: (name: string) => `‘${name}’ 파일 내려받기를 시작했습니다.`,
+  exportLeftOut: (count: number) =>
+    `방향 정보가 있는 사진 ${num(count)}장은 제외했습니다. 이름표의 위치는 바로 세운 사진 기준이어서, 원본 파일을 저장된 방향대로 읽는 프로그램에서는 위치가 어긋납니다. 제외한 사진의 이름은 압축 파일의 ‘제외한 사진.txt’에 있습니다.`,
 };

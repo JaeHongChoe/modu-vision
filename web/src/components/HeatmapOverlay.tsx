@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useApi } from '../api';
 import type { AnomalyPrediction } from '../api/anomaly';
@@ -140,6 +140,27 @@ export function HeatmapImage({
 
 /* ---------- 모델이 본 곳 (분류) ---------- */
 
+const EXPLANATION = 'explanation';
+const watched = new WeakSet<QueryClient>();
+
+/**
+ * 표시를 끄면 그 자리에서 요청을 취소하고 받아 둔 그림을 버린다. 끄는 것만으로는 조회가 사라지지 않아,
+ * 그대로 두면 다시 켰을 때 볼 수 있는지 묻기 전에 이전 그림이 보인다.
+ */
+function dropWhenOff(client: QueryClient) {
+  if (watched.has(client)) return;
+  watched.add(client);
+  client.getQueryCache().subscribe((event) => {
+    if (
+      event.type === 'observerOptionsUpdated' &&
+      event.query.queryKey[0] === EXPLANATION &&
+      !event.query.isActive() &&
+      (event.query.state.data !== undefined || event.query.state.fetchStatus !== 'idle')
+    )
+      event.query.reset();
+  });
+}
+
 /**
  * 모델이 본 곳을 켰을 때만 서버에 묻는다. 서버는 처음 열 때 계산하고 저장해 두므로 같은 사진은 다시 계산하지 않는다.
  * 볼 수 있는지는 판정과 두 사람 확인에 따라 달라지므로 답을 화면에 남겨 두지 않는다. 열 때마다 다시 묻고,
@@ -152,8 +173,9 @@ export function useExplanation(
   version?: string | number,
 ) {
   const read = useApi().explanation;
+  dropWhenOff(useQueryClient());
   const { data, isFetching, isError } = useQuery<Explanation>({
-    queryKey: version === undefined ? ['explanation', url] : ['explanation', url, version],
+    queryKey: version === undefined ? [EXPLANATION, url] : [EXPLANATION, url, version],
     queryFn: ({ signal }) => (read as NonNullable<typeof read>)(url as string, signal),
     enabled: enabled && Boolean(url && read),
     staleTime: 0,
@@ -165,16 +187,17 @@ export function useExplanation(
 }
 
 /**
- * 지도를 켰는지. 처음부터 켜 두는 사진(불량이라는 답)에서 고른 상태는 그런 사진끼리 이어지고,
- * 꺼 두는 사진(양품이라는 답)은 켠 사진 한 장에서만 켜진다. 다른 사진으로 넘어가면 다시 꺼진 상태다.
+ * 지도를 켰는지. 사진은 늘 있는 그대로 열린다: 옅은 불량이 표시에 가려지면 안 된다.
+ * 불량이라는 답의 사진에서 사람이 켜면 이 화면을 여는 동안 그런 사진끼리 이어지고, 저장하지 않는다.
+ * 양품이라는 답의 사진은 켠 사진 한 장에서만 켜진다. 다른 사진으로 넘어가면 다시 꺼진 상태다.
  */
-export function useMapSwitch(photo: string | number | null | undefined, startsOn: boolean) {
-  const [kept, setKept] = useState(true);
+export function useMapSwitch(photo: string | number | null | undefined, keepsChoice: boolean) {
+  const [kept, setKept] = useState(false);
   const [opened, setOpened] = useState<string | number | null>(null);
   if (opened !== null && opened !== photo) setOpened(null);
-  const on = startsOn ? kept : photo != null && opened === photo;
+  const on = keepsChoice ? kept : photo != null && opened === photo;
   const change = (next: boolean) =>
-    startsOn ? setKept(next) : setOpened(next && photo != null ? photo : null);
+    keepsChoice ? setKept(next) : setOpened(next && photo != null ? photo : null);
   return [on, change] as const;
 }
 
@@ -185,7 +208,14 @@ export function useExplanationAvailable(url: string | null | undefined): boolean
 }
 
 /** 켠 동안의 상태: 계산 중이거나, 표시할 수 없는 이유. 표시할 수 있으면 어느 답의 근거인지와 한계를 쓴다. */
-export function ExplanationStatus({ state }: { state: ReturnType<typeof useExplanation> }) {
+export function ExplanationStatus({
+  state,
+  otherPhoto = false,
+}: {
+  state: ReturnType<typeof useExplanation>;
+  /** 화면의 사진이 지도를 만든 사진과 다른 파일이다 */
+  otherPhoto?: boolean;
+}) {
   if (state.isFetching && !state.data)
     return (
       <p className="small muted" role="status">
@@ -200,6 +230,12 @@ export function ExplanationStatus({ state }: { state: ReturnType<typeof useExpla
     );
   const data = state.data;
   if (!data) return null;
+  if (data.available && otherPhoto)
+    return (
+      <p className="small muted" role="status" data-reason="other_photo">
+        {X.otherPhoto}
+      </p>
+    );
   if (data.available)
     return (
       <>
@@ -213,7 +249,7 @@ export function ExplanationStatus({ state }: { state: ReturnType<typeof useExpla
     );
   return (
     <p className="small muted" role="status" data-reason={data.reasonCode ?? undefined}>
-      {(data.reasonCode && X.reasons[data.reasonCode]) || data.reason || X.reasons.failed}
+      {data.reason || (data.reasonCode && X.reasons[data.reasonCode]) || X.reasons.failed}
     </p>
   );
 }
@@ -225,12 +261,14 @@ export function ExplanationControls({
   opacity,
   onOpacity,
   state,
+  otherPhoto,
 }: {
   on: boolean;
   onChange: (on: boolean) => void;
   opacity: number;
   onOpacity: (v: number) => void;
   state: ReturnType<typeof useExplanation>;
+  otherPhoto?: boolean;
 }) {
   return (
     <div className="stack explanation-controls" data-testid="explanation-controls">
@@ -242,7 +280,7 @@ export function ExplanationControls({
         label={X.toggle}
         hint={X.note}
       />
-      {on && <ExplanationStatus state={state} />}
+      {on && <ExplanationStatus state={state} otherPhoto={otherPhoto} />}
     </div>
   );
 }

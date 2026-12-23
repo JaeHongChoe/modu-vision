@@ -1292,6 +1292,8 @@ def run_or_load_evaluation(
         "confusion_matrix": res["confusion_matrix"],
         "test_predictions": res["test_predictions"],
         "evaluated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        # Written only here, where the photos were just read. A result kept by an earlier version has none.
+        "read_upright": True,
     }
     if "dataset_provenance" in res:
         payload["dataset_provenance"] = res["dataset_provenance"]

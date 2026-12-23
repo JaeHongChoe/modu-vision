@@ -12,6 +12,7 @@ import {
   carriedDecisionOf,
   decisionWord,
   previousDecisionLine as previousLine,
+  undoneToRecheck,
 } from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { carry as C } from '../../messages.line';
@@ -45,6 +46,8 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
       </span>
     );
   }
+  if (undoneToRecheck(row))
+    return <span className="carry-tag small">{previousLine(row, 'row', sorting)}</span>;
   const carried = carriedDecisionOf(row);
   if (carried)
     return (

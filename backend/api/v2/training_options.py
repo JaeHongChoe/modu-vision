@@ -873,9 +873,10 @@ def classification_comparison(state):
     return normal, misclassified
 
 
-def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False):
+def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False, bound=None):
+    """``bound``: the one classifier of ``models``, opened from files whose identity the caller records."""
     import time
-    from . import evaluation_orientation, inspection_region, model_manifests, model_timing, routes, store, verdict
+    from . import evaluation_orientation, inspection_region, model_binding, model_manifests, model_timing, routes, store, verdict
     from backend.engine.getitune_runtime import classifier
     from backend.engine.getitune_detection import Detector
 
@@ -905,7 +906,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         evaluation = entry.get("evaluation") or {}
         if (task == "classification" and evaluation.get("split") == split and not entry.get("enhancement")
                 and inspection_region.same_as_training(project, model, state)
-                and evaluation_orientation.stands(project, model, entry)):
+                and evaluation_orientation.stands(project, model, entry)
+                and (bound is None or evaluation.get(model_binding.EVALUATED) == bound.files.digest)):
             predictions = {r["photoId"]: r for r in evaluation.get("predictionRows", [])
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():
@@ -943,7 +945,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         runtime = load(root)
         patch = (root / "patch.onnx").is_file()
         if runtime is None and task == "classification":
-            runtime = classifier(model, root.parent)
+            runtime = bound or classifier(model, root.parent)
         policy_normal = _model_good_classes(runtime, evaluation, state) if task == "classification" else set()
         if runtime is None and task == "detection":
             runtime = Detector(project, model)

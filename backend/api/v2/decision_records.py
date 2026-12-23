@@ -31,7 +31,8 @@ from .display_names import TRIAL_NOTICE, display_zone, model_number, model_refer
 
 router = APIRouter(prefix="/projects/{project_id}")
 FILE = "line-decisions.sqlite"
-OPERATIONAL_ALERTS = {"input_stopped", "frozen_camera", "backup_failed", "backup_overdue", "low_disk_space", "designation_removed"}
+OPERATIONAL_ALERTS = {"input_stopped", "frozen_camera", "backup_failed", "backup_overdue", "low_disk_space",
+                      "designation_removed", "model_files_changed"}
 FROZEN_CAMERA = "같은 사진이 3장 연속 들어왔습니다. 카메라가 멈췄을 수 있습니다. 장비와 해당 부품을 확인하십시오."
 # Quality notices have their own payload format. Keep their measurements and signatures on retry.
 RETRYABLE_ALERTS = alert_retries.ALERT_KINDS
@@ -178,15 +179,17 @@ def save(db, item, *, field_state=None, notice_after=0):
     return queued
 
 
-def skipped_frame(db, root, spec, number, name, digest, at, frozen):
-    """A receipt without a prediction, review, pass, or field assignment. Never send it as a verdict."""
+def skipped_frame(db, root, spec, number, name, digest, at, frozen, seen):
+    """A receipt without a prediction, review, pass, or field assignment. Never send it as a verdict.
+
+    ``at``: when it was skipped. ``seen``: when the folder scan first saw this publication."""
     from . import alert_mail, operation_trends
     reasons = ["duplicate_content"]
     entry = dict(decisionId=f"{root.name}-skip-{number:012d}", runId=root.name, time=at, project=spec["projectId"],
                  source="watch", modelId=spec["modelId"], modelDisplayName=spec.get("modelDisplayName"),
                  modelVersion=(spec.get("policy") or {}).get("modelCreatedAt"), policy=None, policyVersion=None,
                  photoHash=digest, name=name, verdict="건너뜀", reasons=reasons, reasonDetails=reason_details(reasons),
-                 overrideHistory=[], regions=[], publication=spec["watch"]["publication"], discovery="scan")
+                 overrideHistory=[], regions=[], publication=spec["watch"]["publication"], discovery="scan", receivedAt=seen)
     db.execute("insert into mes.decisions values(?,?,?)",
                (entry["decisionId"], at, json.dumps(entry, ensure_ascii=False)))
     operation_trends.record(db, entry)
@@ -425,6 +428,10 @@ def derive(db, root, project_id, spec, pid, data=None):
         record["regionHistory"] = answers
     if item.get("receivedAt") is not None:
         record["receivedAt"] = item["receivedAt"]
+    if item.get("replacedAt") is not None:
+        record["replacedAt"] = item["replacedAt"]
+    if item.get("handled"):
+        record["handled"] = item["handled"]  # what happened to a part nobody could inspect: never a verdict
     from . import pass_stops
     if judged := pass_stops.basis(spec, item):
         # What was read when the photo arrived and was judged. Every later question about its pass is asked with this.
@@ -517,6 +524,8 @@ class DecisionRecord(BaseModel):
     trial: bool | None = None
     # 라인 요청이 보낸 부품 번호(partId). 폴더·실시간 검사에는 없다.
     partId: str | None = None
+    # 사진 없이 남은 기록을 사람이 처리 완료로 닫은 내용(note, by, at). 판정이 아니다.
+    handled: dict | None = None
     alignment: dict | None = None
     upright: dict | None = None
 

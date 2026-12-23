@@ -4,7 +4,12 @@ import { useApi, type InspectionRow, type InspectionRun } from '../../api';
 import { Button } from '../../components/Button';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import { decisionStatus, rowVerdict, secondCheckText } from '../../domain/inspection';
+import {
+  decisionStatus,
+  isWaitingPass,
+  rowVerdict,
+  secondCheckText,
+} from '../../domain/inspection';
 import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { limited } from '../../messages.access';
@@ -67,7 +72,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
   return (
     <>
       <strong>{secondCheckText(check)}</strong>
-      {check === 'pending' && <> · {RF.savedTeam}</>}
+      {check === 'pending' && <> · {isWaitingPass(row) ? RF.savedWaiting : RF.savedTeam}</>}
       {check === 'agreed' && <> · {RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
     </>

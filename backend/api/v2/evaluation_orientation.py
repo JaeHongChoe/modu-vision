@@ -9,23 +9,31 @@ release, so for its models only the evaluation is examined.
 
 - An evaluation made now records ``readUpright``; the validation scores have a small receipt beside them.
 - A training input staged now holds upright pixels, and its model records ``inputPixels: upright``.
-- For anything without that record, the headers of the evaluation photos and, for the engines above, of the training
-  photos are read once: when the server starts, when a
-  project is opened or restored, and when an older model is evaluated for the first time. The answer is kept with the
-  model under ``evaluationOrientation``. No request reads photo files for this. What could not be determined is tried
-  again at the next start or opening.
+- For anything without that record, the evaluation photos and, for the engines above, the training photos are read
+  once: when the server starts, when a project is opened or restored, and when an older model is evaluated for the
+  first time. Only a file whose content is the one recorded at training says anything (``_recorded``): a photo that was
+  restored from elsewhere is no proof. The answer is kept with the model under ``evaluationOrientation``. No request
+  reads photo files for this. What could not be determined is tried again at the next start or opening.
 - ``stands`` is the only question the pass rules ask. A record that is affected, undetermined or not yet checked does
   not stand. The stored figures are never rewritten; the result says that they do not describe inspection. Evaluating
   again measures the model upright, so that sentence goes. What it was trained on does not change: the sentence about
   the training photos stays, and in both cases automatic pass needs a new training.
+- ``required`` is the question of whoever shows figures: with an answer, the stored figures are not given as current
+  anywhere. They may appear as a dated record that is named so. It is about the figures alone: a model that learned
+  from turned photos and was measured upright has figures that describe inspection, and its passes are held all the same.
 
 Every other task was upright in training, evaluation and inspection from its first release, as were classification with
 photo enhancement and the patch models, so only whole-photo classification without enhancement is examined.
 """
+import hashlib
+import io
 import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
 
 from backend.engine.checkpoint_paths import trusted_job_dir
 
@@ -37,11 +45,41 @@ READ = "readUpright"
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
-def turned(path):
-    """Whether the photo carries an orientation other than normal. Reads headers only."""
+class TrainingOrientation(BaseModel):
+    """The model learned from turned photos as stored. This stays true until a new training."""
+    status: Literal["affected", "unknown"]
+    photos: int
+    # Photos whose orientation could not be determined.
+    unread: int
+
+
+class EvaluationOrientation(BaseModel):
+    """The stored evaluation read turned photos as stored, so it does not describe what inspection judges.
+
+    `unaffected` when only the training photos are concerned, or after a complete re-evaluation."""
+    status: Literal["affected", "unknown", "unaffected"]
+    photos: int
+    # Photos whose orientation could not be determined.
+    unread: int
+    canReevaluate: bool
+    training: TrainingOrientation | None = None
+
+
+class EvaluationRequired(BaseModel):
+    """No figure of the stored evaluation is given as current. ``evaluatedAt`` dates the record that is left out."""
+    status: Literal["affected", "unknown"]
+    photos: int
+    unread: int
+    canReevaluate: bool
+    evaluatedAt: str | None = None
+    reevaluatedAt: str | None = None
+
+
+def turned(photo):
+    """Whether the photo (a path, or its bytes) carries an orientation other than normal. Reads headers only."""
     from PIL import Image
 
-    with Path(path).open("rb") as stream:
+    with io.BytesIO(photo) if isinstance(photo, bytes) else Path(photo).open("rb") as stream:
         if stream.read(len(PNG)) == PNG and not _png_may_turn(stream):
             return False
         stream.seek(0)
@@ -119,23 +157,44 @@ def _evaluated_at(entry):
     return (entry.get("evaluation") or {}).get("evaluatedAt")
 
 
-def _photos(project, entry):
+def _manifest(project, entry):
+    """(the frozen state, whether the training input was staged upright), as sealed by the digest of the record."""
     from . import model_manifests
 
     digest = entry.get("manifestDigest")
     if not digest:
-        return {}
+        return {}, False
     try:
-        return model_manifests.read(project, digest)["state"]["photos"]
+        manifest = model_manifests.read(project, digest)
+        return manifest["state"], manifest.get(model_manifests.PIXELS) == model_manifests.UPRIGHT
     except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
-        return {}
+        return {}, False
+
+
+def _recorded(data, digest, path, original, region, upright):
+    """Whether ``data`` is what training kept of the photo with this content: the photo itself, or the copy that was
+    staged for it. Such a copy is upright, painted with a masked region or made for a photo with an orientation, and
+    is compared with the original picture for picture. A copy is accepted only from a training that made copies:
+    before (without ``inputPixels: upright`` and without a mask) an upright file is not what the model was given."""
+    from . import inspection_region, region_geometry
+
+    if not digest:
+        return False
+    if hashlib.sha256(data).hexdigest() == digest:
+        return True
+    if path == original or not (upright or region and region_geometry.has_mask(region)):
+        return False
+    source = original.read_bytes()
+    return (hashlib.sha256(source).hexdigest() == digest
+            and inspection_region.placed(io.BytesIO(source), io.BytesIO(data), region))
 
 
 def _examine(project, entry, root, seen):
-    from . import model_manifests
+    from . import inspection_region, model_manifests
 
     evaluation_pending, scores_pending = _pending(entry, root)
-    photos = _photos(project, entry)
+    frozen_state, upright = _manifest(project, entry)
+    photos, region = frozen_state.get("photos") or {}, frozen_state.get(inspection_region.APPLIED)
     wanted, unread = set(), 0
     if evaluation_pending:
         evaluation = entry.get("evaluation") or {}
@@ -171,12 +230,16 @@ def _examine(project, entry, root, seen):
         found = 0
         for pid in wanted:
             answer = None
+            digest = (photos.get(pid) or {}).get("sha256")
             try:
                 for path in files(pid):
                     if path.is_file() and path.resolve().is_relative_to(home):
-                        if path not in seen:
-                            seen[path] = turned(path)
-                        answer = seen[path]
+                        key = path, digest
+                        if key not in seen:
+                            data = path.read_bytes()
+                            original = model_manifests.object_path(project, digest) if digest else path
+                            seen[key] = turned(data) if _recorded(data, digest, path, original, region, upright) else None
+                        answer = seen[key]
                         break
             except Exception:  # An unreadable or refused image: it cannot be determined.
                 answer = None
@@ -197,7 +260,7 @@ def _training_count(entry):
 
 
 def check(project, model_id, *, seen=None):
-    """Read the headers of this model's evaluation and training photos once and keep the answer with the model."""
+    """Read this model's evaluation and training photos once and keep the answer with the model."""
     entry = store.job_entry(project, model_id)
     if entry.get("kind") != "training" or entry.get("deletedAt") or project.get("task") != "classification":
         return
@@ -235,6 +298,46 @@ def check_project(project):
             logging.getLogger(__name__).exception("Evaluation photos could not be checked for %s", model_id)
 
 
+def required(project, model_id, entry=None):
+    """None, or why the stored evaluation may not be shown as what the model does now, and whether it can be redone.
+
+    ``reevaluatedAt`` names a later complete re-evaluation. It has figures of its own and does not make the stored ones
+    current."""
+    if project.get("task") != "classification":
+        return None
+    entry = store.job_entry(project, model_id) if entry is None else entry
+    if _readable(project, model_id, entry)[0]:
+        return None
+    from . import model_manifests
+
+    total = (entry.get("evaluation") or {}).get("total")
+    later = [item["evaluatedAt"] for item in entry.get("evaluations") or []
+             if isinstance(item, dict) and item.get(READ) and not item.get("partial") and item.get("evaluatedAt")]
+    return dict(_part(entry.get(KEY) or {}, total if type(total) is int else 0),
+                canReevaluate=model_manifests.can_reevaluate(project, entry), evaluatedAt=_evaluated_at(entry),
+                reevaluatedAt=datetime.fromtimestamp(max(later), timezone.utc).isoformat() if later else None)
+
+
+def _readable(project, model_id, entry):
+    """``_answers``, or for a record that cannot be read: figures that do not stand, and nothing about the training."""
+    try:
+        return _answers(project, model_id, entry)
+    except (ApiV2Error, OSError, ValueError):
+        return False, True
+
+
+def _part(record, total):
+    return dict(status="affected" if record.get("status") == "affected" else "unknown",
+                photos=record.get("photos", 0), unread=record.get("unread", total))
+
+
+def sentence(facts):
+    """Why the stored figures are not current, for a report or a message."""
+    if facts["status"] == "affected":
+        return f"평가 사진 중 방향 정보가 있는 {facts['photos']:,}장을 검사와 다른 방향으로 읽었습니다."
+    return f"평가 사진 {facts['unread']:,}장의 방향 정보를 확인하지 못했습니다."
+
+
 def notice(project, model_id, entry):
     """What the result says about a model whose evaluation or training photos were read as stored, or None.
 
@@ -243,23 +346,14 @@ def notice(project, model_id, entry):
     about the training photos (``training``) stays with the model."""
     if project.get("task") != "classification":
         return None
-    try:
-        measured, learned = _answers(project, model_id, entry)
-    except (ApiV2Error, OSError, ValueError):
-        measured, learned = False, True
-    measured = measured or any(
-        isinstance(item, dict) and item.get(READ) and not item.get("partial") for item in entry.get("evaluations") or [])
-    if measured and learned:
-        return None
     from . import model_manifests
 
-    def part(record, total):
-        return dict(status="affected" if record.get("status") == "affected" else "unknown",
-                    photos=record.get("photos", 0), unread=record.get("unread", total))
-
-    record = entry.get(KEY) or {}
-    total = (entry.get("evaluation") or {}).get("total")
-    return dict(dict(status="unaffected", photos=0, unread=0) if measured
-                else part(record, total if type(total) is int else 0),
-                canReevaluate=model_manifests.can_reevaluate(project, entry),
-                **({} if learned else dict(training=part(record.get("training") or {}, _training_count(entry)))))
+    facts, learned = required(project, model_id, entry), _readable(project, model_id, entry)[1]
+    measured = facts is None or bool(facts["reevaluatedAt"])
+    if measured and learned:
+        return None
+    told = dict(status="unaffected", photos=0, unread=0) if measured else {
+        key: facts[key] for key in ("status", "photos", "unread")}
+    if not learned:
+        told["training"] = _part((entry.get(KEY) or {}).get("training") or {}, _training_count(entry))
+    return dict(told, canReevaluate=model_manifests.can_reevaluate(project, entry))

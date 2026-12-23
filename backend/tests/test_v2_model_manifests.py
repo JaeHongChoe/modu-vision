@@ -516,7 +516,7 @@ def test_reevaluation_pins_current_role_with_the_corrected_answer(tmp_path, monk
     from types import SimpleNamespace
     from backend.api.v2 import moves, routes, training_options
 
-    project = {"project_dir": str(tmp_path), "task": "classification"}
+    project = {"project_dir": str(tmp_path), "models_dir": str(tmp_path / "models"), "task": "classification"}
     store.init_project(project)
     photo = dict(file="part.png", name="part.png", added_at=1, label="흠",
                  sha256=manifests.digest_bytes(b"part"), split="test")

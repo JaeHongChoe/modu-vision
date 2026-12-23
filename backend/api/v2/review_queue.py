@@ -48,6 +48,8 @@ class ReviewGroup(BaseModel):
     mine: int
     rejected: int
     firstRejection: LabelRejection | None = None
+    # Photos sent back to a person (``blocked``): the first one's ``reasonText`` is the reason of all of them.
+    sameReason: bool | None = None
     runCount: int | None = None
 
 
@@ -409,7 +411,12 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if run in sorting_runs and not d.get("sorting"):
                     decision_records.sorting_result(d)
                 if d["verdict"] == "재검":
-                    yield row("blocked" if "changed_evidence" in d["reasons"] else "inspection", did, **fields)
+                    blocked = "changed_evidence" in d["reasons"]
+                    # What sent the photo back, in the words of its inspection. ``changed_evidence`` alone says no more.
+                    why = next((code for code in d["reasons"] if code != "changed_evidence"), None) if blocked else None
+                    if why:
+                        fields.update(reason=why, reasonText=reason_message(why))
+                    yield row("blocked" if blocked else "inspection", did, **fields)
                 else:
                     if not d["overrideHistory"]:
                         continue
@@ -472,6 +479,7 @@ def _overview(rows, user, focus=None):
     groups = {}
     focused = {}
     runs = {}
+    reasons = {}
     counts = Counter()
     for row in rows:
         # Keep photo and inspection second checks in their own sections, and trials separate.
@@ -486,6 +494,8 @@ def _overview(rows, user, focus=None):
             focused[key] = dict(row, group=group)
         group["total"] += 1
         runs[key][row.get("run")] += 1
+        if kind == "blocked":
+            reasons.setdefault(key, set()).add(row.get("reason"))
         # Resume the first item already claimed. Otherwise open the first rejected label,
         # then the first available entry. Preserve the server's ranking within each tier.
         if row.get("rejection"):
@@ -501,6 +511,8 @@ def _overview(rows, user, focus=None):
     # Focus is applied only to visible entries, after checking role and effective claim.
     groups.update(focused)
     for key, first in groups.items():
+        if key in reasons:
+            first["group"]["sameReason"] = len(reasons[key]) == 1
         if None not in runs[key]:
             first["group"]["runCount"] = runs[key][first["run"]]
     return list(groups.values()), dict(counts)

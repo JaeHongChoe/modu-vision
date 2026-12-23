@@ -64,8 +64,10 @@ test.describe('모델이 본 곳', () => {
     await expect(layer).toBeVisible();
 
     // 단추에 초점이 있으면 화살표 키는 단추의 것이므로 다음 사진 단추로 넘긴다.
+    // 양품으로 답한 사진에서 켠 상태는 불량으로 답한 다음 사진으로도 이어지지 않는다.
     await dialog.getByRole('button', { name: '다음 사진' }).click();
-    await expect(toggle).toBeChecked();
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
     await expect(
       dialog.getByText('이 사진에는 판정 쪽으로 뚜렷하게 기여한 곳이 없습니다.'),
     ).toBeVisible();
@@ -80,7 +82,7 @@ test.describe('모델이 본 곳', () => {
     );
   });
 
-  test('결과 화면: 모델이 불량으로 답한 사진은 목록에 겹치고 크게 보기에서 켜진 채 열린다', async ({
+  test('결과 화면: 모델이 불량으로 답한 사진은 목록에 겹치고 크게 보기에서는 꺼진 채 열린다', async ({
     page,
   }) => {
     await page.goto('/p/recent-screw/result?fake=fast&record=auto-pass-open');
@@ -94,12 +96,15 @@ test.describe('모델이 본 곳', () => {
     expect(await thumb.boundingBox()).toEqual(await photo.boundingBox());
     await page.locator('.wrong .ph-zoom').first().click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' })).toBeChecked();
+    const toggle = dialog.getByRole('checkbox', { name: '모델이 본 곳 표시' });
+    await expect(toggle).not.toBeChecked();
+    await expect(dialog.getByRole('img', { name: '모델이 본 곳' })).toHaveCount(0);
+    await toggle.check();
     await expect(dialog.getByRole('img', { name: '모델이 본 곳' })).toBeVisible();
     await expect(dialog.getByText(/^모델의 답 ‘불량’에 기여한 곳만 표시합니다/)).toBeVisible();
   });
 
-  test('재검 화면: 불량으로 답한 사진에 처음부터 켜져 있고, 끄고 켜도 사진 번호와 확정 단추가 그대로다', async ({
+  test('재검 화면: 불량으로 답한 사진도 꺼진 채 열리고, 켜고 꺼도 사진 번호와 확정 단추가 그대로다', async ({
     page,
   }) => {
     await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
@@ -120,9 +125,11 @@ test.describe('모델이 본 곳', () => {
     await expect(heading).toContainText('No. 10');
 
     const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-    await expect(toggle).toBeChecked();
-    await expect(review.getByText(NOTE)).toBeVisible();
     const layer = review.locator('.review-image img.explanation-layer');
+    await expect(toggle).not.toBeChecked();
+    await expect(layer).toHaveCount(0);
+    await expect(review.getByText(NOTE)).toBeVisible();
+    await toggle.check();
     await expect(layer).toBeVisible();
     await expect(review.getByText(/^모델의 답 ‘.+’에 기여한 곳만 표시합니다/)).toBeVisible();
     const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
@@ -139,22 +146,27 @@ test.describe('모델이 본 곳', () => {
     await expect(heading).toContainText('No. 10');
   });
 
-  test('재검 화면: 양품으로 답한 사진은 꺼진 채 열리고, 켜도 그 사진 한 장에서만 보인다', async ({
+  test('재검 화면: 켠 상태는 불량으로 답한 사진끼리만 이어지고, 다시 열면 모두 꺼져 있다', async ({
     page,
   }) => {
-    await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
-    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
-    await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-      '검사를 마쳤지만 확인할 사진이 남아 있습니다',
-      { timeout: 15_000 },
-    );
-    await page.getByRole('button', { name: '확인 시작' }).click();
+    const open = async () => {
+      await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
+      await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        '검사를 마쳤지만 확인할 사진이 남아 있습니다',
+        { timeout: 15_000 },
+      );
+      await page.getByRole('button', { name: '확인 시작' }).click();
+    };
+    await open();
     const review = page.getByLabel('한 장씩 확인');
     const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
     const layer = review.locator('.review-image img.explanation-layer');
     const heading = review.getByRole('heading');
     // 재검 사진을 차례로 열어 처음 상태를 지도 아래에 적힌 모델의 답과 맞춰 본다. 7의 배수에는 지도가 없다.
+    // 사람이 켜기 전에는 어느 사진에서도 꺼져 있고, 켠 뒤에는 불량으로 답한 사진에서만 이어진다.
+    let chosen = false;
     const seen = { good: 0, defect: 0 };
     let last = '';
     for (let i = 0; i < 40; i++) {
@@ -166,10 +178,12 @@ test.describe('모델이 본 곳', () => {
         await expect(layer).toHaveCount(startedOn ? 1 : 0);
         await toggle.check();
         await expect(layer).toBeVisible();
-        await expect(review.getByText(/^모델의 답 ‘/)).toContainText(
-          startedOn ? '모델의 답 ‘불량’에' : GOOD_TARGET,
-        );
-        seen[startedOn ? 'defect' : 'good'] += 1;
+        const target = await review.getByText(/^모델의 답 ‘/).innerText();
+        const good = target.includes(GOOD_TARGET);
+        if (!good) expect(target).toContain('모델의 답 ‘불량’에');
+        expect(startedOn).toBe(!good && chosen);
+        chosen ||= !good;
+        seen[good ? 'good' : 'defect'] += 1;
       }
       await review.locator('.zs-viewport').focus();
       await page.keyboard.press(']');
@@ -178,7 +192,14 @@ test.describe('모델이 본 곳', () => {
         .catch(() => undefined);
     }
     expect(seen.good).toBeGreaterThan(1);
-    expect(seen.defect).toBeGreaterThan(0);
+    expect(seen.defect).toBeGreaterThan(1);
+    // 화면을 새로 열면 켠 상태가 남지 않는다.
+    await open();
+    for (let i = 0; i < 4 && !(await heading.innerText()).includes('No. 10'); i++)
+      await page.keyboard.press('ArrowRight');
+    await expect(heading).toContainText('No. 10');
+    await expect(toggle).not.toBeChecked();
+    await expect(layer).toHaveCount(0);
   });
 });
 

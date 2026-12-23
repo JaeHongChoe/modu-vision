@@ -35,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from . import designation, drift_watch, field_evidence, inspection_region, store, verdicts
+from . import designation, drift_watch, field_evidence, inspection_region, model_binding, store, verdicts
 from .decision_reasons import MESSAGES, reason_message
 from .errors import ApiV2Error
 
@@ -49,6 +49,7 @@ RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the
 SECOND_PERSON = "second_check_pending"
 NOT_CARRIED = "carried_pass_ended"
 
+MODEL_FILES = "model_files"
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
 OWN, REPEATED, PERSON = "own", "repeated", "person"       # what it rests on: the model, an earlier decision, a person
 
@@ -85,6 +86,7 @@ SINCE = {
     "pass_candidate_held": "운영 모델의 저장 평가가 지금 자동 합격 기준에 미치지 못합니다.",
     inspection_region.CHANGED_REASON: "판정한 뒤 검사 영역이 바뀌었거나, 바뀐 영역으로 운영 모델을 평가하지 않았습니다.",
     field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
+    model_binding.REASON: "판정한 뒤 운영 모델의 파일이 바뀌었습니다.",
     verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
 }
 
@@ -97,7 +99,7 @@ def basis(recipe, item):
         return None
     return dict(receivedAt=item["receivedAt"], task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
-                passRuleRevision=frozen.get("passRuleRevision", 0),
+                passRuleRevision=frozen.get("passRuleRevision", 0), modelFingerprint=item.get("modelFingerprint"),
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
 
 
@@ -214,6 +216,12 @@ class Stops:
             self._known[key] = read()
         return self._known[key]
 
+    def model_files_moved(self):
+        """Did the operating model's files change since a pass was asked about them? Nothing in the settings or the
+        ledger says it before the next photo, so a copy that took a while asks this before it is published."""
+        return MODEL_FILES in self._known and not model_binding.matches(
+            self.project, self.state["activeModelId"], self._known[MODEL_FILES])
+
     def _kept(self, run, pid):
         from . import inspection
 
@@ -270,6 +278,17 @@ def _settings(stops, given):
 def _region(stops, given):
     if given.judged["region"] != inspection_region.digest_of(stops.state.get(inspection_region.KEY)):
         return inspection_region.CHANGED_REASON
+
+
+def _model_files(stops, given):
+    """Is the operating model still the files, under the designation, that gave the pass (``model_binding.pass_stop``)?
+    A record that does not say which files judged it is stopped."""
+    judged_by = given.record if given.source == LINE else dict(
+        modelId=given.model, modelFingerprint=given.judged.get("modelFingerprint"),
+        designationRevision=given.judged["designationRevision"])
+    active = stops.state.get("activeModelId")
+    return model_binding.pass_stop(stops.state, judged_by, active and stops.once(
+        MODEL_FILES, lambda: model_binding.fingerprint(stops.project, active)))
 
 
 def _change_watch(stops, given):
@@ -343,9 +362,7 @@ CONDITIONS = (
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
     Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
-    # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
-    # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
-    # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).
+    Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files),
     Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch),
     Condition("line", _of(LINE, by=(OWN,)), _line),
     Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation),

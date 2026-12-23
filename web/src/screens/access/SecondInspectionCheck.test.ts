@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { QueueItem } from '../../api/projectAccess';
 import { limitedHome } from '../../messages.team';
 import { queue } from '../../messages.access';
-import { firstDecision, openingRun, target } from './TodayQueue';
+import { carryNotice } from '../../messages.inspect';
+import { blockedReason, firstDecision, openingRun, target } from './TodayQueue';
 import { isInspectionCheck, nextCheck, checkCount } from './SecondInspectionCheck';
 
 const item = (id: string, over: Partial<QueueItem> = {}): QueueItem => ({
@@ -20,6 +21,19 @@ it('혼자 쓰는 오늘 화면의 확인 시작 단추를 작업과 함께 한 
     expect(label.endsWith('확인 시작')).toBe(true);
     expect(label).not.toContain('확인 확인');
   }
+});
+
+it('다시 확인할 사진은 검사 목록과 같은 이유를 말하고, 이유가 섞인 묶음은 첫 사진의 이유라고 한다', () => {
+  const why = carryNotice.recheckReason.carried_pass_ended;
+  const group = { total: 3, mine: 0, rejected: 0 };
+  const blocked = item('inspection/r-1', { kind: 'blocked', source: undefined, reasonText: why });
+  expect(blockedReason(blocked, 1)).toBe(why);
+  expect(blockedReason({ ...blocked, group: { ...group, sameReason: true } }, 3)).toBe(why);
+  expect(blockedReason({ ...blocked, group: { ...group, sameReason: false } }, 3)).toBe(
+    `첫 사진 · ${why}`,
+  );
+  // 이유 없이 근거만 달라진 사진과 이전 서버의 응답
+  expect(blockedReason({ ...blocked, reasonText: undefined }, 3)).toBe(queue.blockedWhy);
 });
 
 it('라인 재검에는 같은 프로젝트의 결정 번호만 쓰고 원본 경로나 검사 번호를 따라가지 않는다', () => {

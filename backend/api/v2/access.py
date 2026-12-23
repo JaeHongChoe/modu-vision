@@ -113,8 +113,8 @@ def enforce(request: Request):
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
         if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
-                          "review_inspection", "review_region", "settle_inspection", "undo_inspection",
-                          "cancel_inspection", "watch_control") and "jid" in params:
+                          "review_inspection", "close_handled", "review_region", "settle_inspection",
+                          "undo_inspection", "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
                 request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
@@ -327,8 +327,9 @@ def _check_review(request, state, current=None):
 
 HISTORY_LIMIT = 10000
 PERCENT_EVENT = "second_check_percent"
-# Entries a full history may lose, the first kind first: notes that anyone who inspects can cause at will, then the
-# review assignments a manager changes in daily work. Every other entry stays, also one a later version adds:
+# Entries a full history may lose, the first kind first: notes that anyone who inspects can cause at will (written here
+# by an earlier version; now they have a list of their own, explanation_access.NOTES), then the review assignments a
+# manager changes in daily work. Every other entry stays, also one a later version adds:
 # a change of role or of a setting is never pushed out. Line keys have their own record (line_keys.KEY_EVENTS).
 ORDINARY_EVENTS = ("map_during_second_check", "review_release", "review_takeover")
 
@@ -427,7 +428,11 @@ def project_access(project_id: str, request: Request, preview: Mode = "assigned"
     from .photo_pages import connection, metadata
     with connection(_project(request)) as db:
         state, _ = metadata(db)
-    return {**snapshot(request,state,preview,limit,offset), "history":state.get("accessHistory",[])[offset:offset+limit]}
+    from .explanation_access import noted
+    history = state.get("accessHistory", [])
+    if notes := noted(state):
+        history = sorted(history + notes, key=lambda entry: entry["at"])
+    return {**snapshot(request,state,preview,limit,offset), "history":history[offset:offset+limit]}
 
 
 @router.put("/access", openapi_extra=policy("destructive", AccessChange))
@@ -538,6 +543,7 @@ ROUTES = {
     "field_settings": "manage",
     "get_field_settings": "read",
     "review_inspection": "inspect",
+    "close_handled": "inspect",
     "review_region": "inspect",
     "undo_inspection": "inspect",
     "settle_inspection": "manage",

@@ -169,6 +169,9 @@ def build(request, project, model_id):
         inputs, source = training_inputs(entry), "training"
         if not inputs:
             inputs, source = evaluation_inputs(project, state, [r.get("photoId") for r in rows]), "evaluation"
+        from . import evaluation_orientation
+        if evaluation_orientation.required(project, model_id):
+            rows = []  # scores of photos read another way than inspection reads them are no reference for it
         return from_rows(project["task"], rows, policy, inputs, model_id=model_id, input_source=source)
     except Exception:
         logger.warning("Drift reference unavailable for %s", model_id, exc_info=True)

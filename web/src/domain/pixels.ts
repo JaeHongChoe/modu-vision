@@ -105,12 +105,13 @@ function rgbaOf(
   return ctx.getImageData(0, 0, w, h).data;
 }
 
-/** 서버의 무손실 블록 (`…/pixels/{bx}/{by}.png`) */
-export function serverPixels(root: string): PixelSource {
+/** 서버의 무손실 블록 (`…/pixels/{bx}/{by}.png`). content는 화면에 보인 사진 파일의 식별값이다. */
+export function serverPixels(root: string, content?: string): PixelSource {
+  const pin = content ? `?content=${content}` : '';
   return {
-    key: root,
+    key: root + pin,
     read: async (bx, by) => {
-      const res = await fetch(`${root}/${bx}/${by}.png`, { credentials: 'same-origin' });
+      const res = await fetch(`${root}/${bx}/${by}.png${pin}`, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`pixels ${res.status}`);
       const gray = res.headers.get('X-Pixel-Format') === 'gray';
       // 색 공간 변환과 미리 곱한 알파를 끄면 PNG의 값이 그대로 나온다.
@@ -176,11 +177,13 @@ export function pixelsFor(
 ): PixelSource | null {
   if (!url) return null;
   const m = SERVER_PHOTO.exec(url);
-  const key = m ? `${m[1]}/pixels` : opts.fullResolution && size ? `img|${url}` : null;
+  const content = m ? /[?&]content=([0-9a-f]+)/.exec(url)?.[1] : undefined;
+  const root = m ? `${m[1]}/pixels` : null;
+  const key = root ? root + (content ?? '') : opts.fullResolution && size ? `img|${url}` : null;
   if (!key) return null;
   const hit = made.get(key);
   if (hit) return hit;
-  const source = m ? serverPixels(key) : imagePixels(url, size!);
+  const source = root ? serverPixels(root, content) : imagePixels(url, size!);
   made.set(key, source);
   if (made.size > 64) made.delete(made.keys().next().value as string);
   return source;

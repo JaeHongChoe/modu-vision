@@ -17,6 +17,7 @@ from pathlib import Path
 
 from backend import team_upgrade_precheck
 from backend.api.v2 import carried, decision_records, store
+from backend.api.v2.decision_reasons import MESSAGES
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, passed, stand_in, terminal, upload)
@@ -240,6 +241,12 @@ def test_upgrade_returns_stale_stored_copies_once_and_reports_the_count(server, 
     for run in copies + [kept_copy]:
         row = photo(api, run)
         assert passed(api, run) == 0 and row["needsReview"] and row["returnedFor"] == "carried_pass_ended", row
+    # The home screen gives the reason the inspection gives, and says that it is the reason of all of them.
+    waiting, = [item for item in api.get(base + "/review", params=dict(summary="true")).json()["items"]
+                if item["kind"] == "blocked"]
+    assert (waiting["reason"], waiting["reasonText"]) == ("carried_pass_ended", MESSAGES["carried_pass_ended"]), waiting
+    assert (waiting["group"]["total"], waiting["group"]["sameReason"]) == (3, True), waiting
+    assert waiting["reasonText"] == row["reasonMessage"]
     totals = trends(api, base)
     assert (totals["passed"], totals["pending"]) == (1, 3)  # kept is a person's own pass; first is now a reject
     # A restart reads the stored index: nothing is counted or returned twice.

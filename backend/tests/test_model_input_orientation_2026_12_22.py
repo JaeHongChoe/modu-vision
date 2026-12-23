@@ -566,8 +566,9 @@ def fast_model_from_before(project, *, turned=0, evaluation=(), engine="frozen_c
     digest = model_manifests.freeze(project, dict(photos=photos, labels=["NG", "OK"], normal_label="OK"), {})
     root = Path(project["models_dir"]) / MODEL
     (root / "model_meta.json").write_text(json.dumps(dict(classes=["NG", "OK"], engine=engine)))
-    source = model_manifests.directory(project, digest) / "photos"
     earlier.staged_as_before(project, digest)
+    digest = earlier.recorded_as_before(project, digest)
+    source = model_manifests.directory(project, digest) / "photos"
     with store.edit_job(project, MODEL) as entry:
         entry.update(manifestDigest=digest, frozenSource=str(source),
                      photos={f"{photo['label']}/{photo['file']}": pid for pid, photo in photos.items()},
@@ -603,6 +604,14 @@ def test_a_model_trained_on_turned_photos_needs_a_new_training_for_automatic_pas
     result = api.get(url + "/results").json()
     assert result.get("evaluationOrientation") == expected
     assert result["correct"] == result["total"], "the figures stay visible"
+    # The figures are left out where they do not describe inspection. What the model learned from holds its passes only.
+    measured = (expected or {}).get("status", "unaffected") == "unaffected"
+    assert (orientation.required(project, MODEL) is None) is measured
+    forecast, preview = (api.get(url + path).json() for path in ("/routing-forecast", "/designation-preview"))
+    assert forecast["held"] or not expected
+    assert bool(forecast.get("evaluationOrientation")) is not measured
+    assert bool(preview.get("candidateReevaluation")) is not measured and bool(preview["candidate"]) is measured
+    assert (preview["passCriterion"]["rule"] == "held") is bool(expected)
     started(project)
     assert not read, "the stored answer is used"
 
@@ -630,6 +639,21 @@ def test_an_unreadable_training_photo_counts_as_turned(prepared):  # noqa: F811
     assert rule(project) == "held"
     notice = api.get(f"{base}/models/{MODEL}/results").json()["evaluationOrientation"]
     assert notice["status"] == "unaffected" and notice["training"] == dict(status="unknown", photos=0, unread=1)
+
+
+def test_a_training_photo_with_another_content_is_no_proof(prepared):  # noqa: F811
+    """The rule of the evaluation photos holds for the training photos: an upright file in the place of a tagged one
+    would otherwise say that the model learned from the right picture."""
+    _, project, _ = prepared
+    photos = fast_model_from_before(project, turned=1)
+    entry, pid = store.job_entry(project, MODEL), "p_" + "a" * 31 + "0"
+    path = Path(entry["frozenSource"]) / next(name for name, key in entry["photos"].items() if key == pid)
+    assert orientation.turned(path)
+    path.unlink()
+    earlier.upright(project, photos[pid]).save(path)
+    record = started(project)["evaluationOrientation"]
+    assert record["status"] == "unaffected" and record["training"] == dict(status="unknown", photos=0, unread=1)
+    assert not orientation.stands(project, MODEL)
 
 
 def test_a_new_training_records_its_rule_and_needs_no_look_at_its_photos(prepared, monkeypatch):  # noqa: F811

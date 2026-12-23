@@ -1755,6 +1755,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         },
       );
     },
+    closeInspectionRecord(projectId, runId, rowId, note): Promise<InspectionRow> {
+      return decisions.post<InspectionRow>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/handled`,
+        { note },
+      );
+    },
     settleInspection(projectId, runId, rowId, decision, reason, guard): Promise<InspectionRow> {
       return http.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/settlement`,
@@ -1790,10 +1796,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         throw e;
       }
     },
-    inspectionViewUrl(projectId, runId, rowId, part, overlay) {
+    inspectionViewUrl(projectId, runId, rowId, part, overlay, content) {
       const path = part === 'base' ? 'base.jpg' : `${part.level}/${part.col}/${part.row}.jpg`;
+      const query = new URLSearchParams();
+      if (overlay) query.set('overlay', 'true');
+      if (content) query.set('content', content);
       return http.url(
-        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/view/${path}${overlay ? '?overlay=true' : ''}`,
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/view/${path}${query.size ? `?${query}` : ''}`,
       );
     },
     inspectionCsvUrl(projectId, runId) {

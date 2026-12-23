@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
+from .evaluation_orientation import EvaluationOrientation
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
@@ -507,9 +508,11 @@ class ExplanationResponse(BaseModel):
     target: str | None = None
     label: str
     reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
-                        "time_limit", "busy", "failed", "second_check", "model_changed", "photo_changed",
-                        "unrecorded"] | None = None
+                        "time_limit", "busy", "failed", "second_check", "model_files_changed", "photo_changed",
+                        "unrecorded", "answer_changed"] | None = None
     reason: str | None = None
+    photoContent: str | None = None
+    """SHA-256 of the photo the map was computed from. A map is shown over that photo only."""
     milliseconds: int | None = None
 
 
@@ -606,25 +609,6 @@ class CorrectionTarget(BaseModel):
     label: str | None
     revision: int
     predictionAvailable: bool
-
-
-class TrainingOrientation(BaseModel):
-    """The model learned from turned photos as stored. This stays true until a new training."""
-    status: Literal["affected", "unknown"]
-    photos: int
-    unread: int
-
-
-class EvaluationOrientation(BaseModel):
-    """The stored evaluation read turned photos as stored, so it does not describe what inspection judges.
-
-    `unaffected` when only the training photos are concerned, or after a complete re-evaluation."""
-    status: Literal["affected", "unknown", "unaffected"]
-    photos: int
-    # Photos whose orientation could not be determined.
-    unread: int
-    canReevaluate: bool
-    training: TrainingOrientation | None = None
 
 
 class ModelResultsResponse(Extensible):

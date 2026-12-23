@@ -427,6 +427,9 @@ def make_model(request, project, model_id, generated, job_id=None):
     info.rows.extend([name+" 사진", (entry.get("splitCounts") or {}).get(key)] for key,name in SPLITS.items())
     if policy.get("regionNotice"):
         info.rows.append(["검사 영역", policy["regionNotice"]])
+    from . import evaluation_orientation
+    if not deleted and (again := evaluation_orientation.required(project, model_id, entry)):
+        return _unproven_model(info, again, policy, sources, sorting=sorting, **cover_facts)
     if (deleted and project["task"] == "classification" and not result.get("evaluationFacts")
             and (result.get("confusion") or result.get("correct") is not None)):
         return report_sorting.retained_model(info, sources, **cover_facts)
@@ -551,6 +554,37 @@ def make_model(request, project, model_id, generated, job_id=None):
     tables = Tables([info,class_counts(project["task"],result,rows,limited=limited),evidence])
     tables.cover = report_cover.model_cover(**cover_facts, rows=rows, policy=policy, policy_known=policy_known,
                                             sources=sources)
+    return tables
+
+
+AGAIN = "다시 평가 필요"
+
+
+def _unproven_model(info, again, policy, sources, *, sorting, result, zone, **cover_facts):
+    """No current figure from an evaluation that did not measure what inspection judges. Its counts are kept as a
+    dated record in a table of their own."""
+    from . import evaluation_orientation
+    reason = evaluation_orientation.sentence(again)
+    figures = ("다르게 분류", "재검 예상") if sorting else ("놓친 불량", "과검출", "재검")
+    note = reason + (" 다시 평가한 결과는 결과 화면의 평가 기록에 있습니다." if again["reevaluatedAt"]
+                     else " 다시 평가하십시오." if again["canReevaluate"] else " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.")
+    info.rows.extend([[AGAIN, note]] + [[name, AGAIN] for name in figures])
+    facts = result.get("evaluationFacts") or {}
+    record = Table("이전 평가 기록 · 현재 검사 성능 아님", ("항목", "값"))
+    record.rows.extend([
+        ["평가 시각", local_timestamp(again["evaluatedAt"], zone) or "기록 없음"],
+        ["평가 사진", facts.get("total", result.get("total"))],
+        *([] if sorting else [["불량 사진", facts.get("defects", "미측정")],
+                              ["놓친 불량", facts.get("missed") if facts.get("defects") else "미측정"]]),
+        ["정답과 같게 분류한 사진", result.get("correct")], ["사용 제한", reason]])
+    tables = Tables([info, record])
+    bare = {k: v for k, v in result.items() if k not in ("evaluationFacts", "confusion", "photos", "mistakes")}
+    cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
+                                     sources=sources)
+    cover.kpis = [report_cover.Kpi(name, AGAIN, reason, "review")
+                  for name in (figures if sorting else ("놓친 불량", "재검률", "과검출"))]
+    cover.notes = [f"저장된 평가: {note}"]
+    tables.cover = cover
     return tables
 
 

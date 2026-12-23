@@ -38,6 +38,7 @@ import {
 import { focusDomain, FULL_DOMAIN, percentText, tickDecimals } from '../../domain/scoreAxis';
 import { result2 as R2 } from '../../messages.result2';
 import { common } from '../../messages';
+import { record } from '../../messages.record';
 import { operation } from '../../messages.operation';
 import { thresholdPercent as cutoff } from '../../domain/thresholdText';
 import { evalCharts as M } from '../../messages.evalcharts';
@@ -138,7 +139,14 @@ export function ThresholdPreviewCard({
     return data.previewUnavailable && data.previewUnavailable !== 'unsupported_task' ? (
       <Card pad className="threshold-preview" data-testid="threshold-preview">
         <h2>{M.title}</h2>
-        <p className="small muted">{M.unavailable[data.previewUnavailable]}</p>
+        {data.evaluationOrientation ? (
+          <p className="small" role="status">
+            <strong>{record.reevaluateFirst}.</strong>{' '}
+            {record.reevaluateWhy(data.evaluationOrientation)}
+          </p>
+        ) : (
+          <p className="small muted">{M.unavailable[data.previewUnavailable]}</p>
+        )}
       </Card>
     ) : null;
   const preview = (

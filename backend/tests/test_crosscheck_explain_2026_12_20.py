@@ -20,7 +20,7 @@ import pytest
 
 from backend.api.v2 import explanations as api_maps, image_cache, inspection
 from backend.api.v2 import lifecycle, model_manifests, store
-from backend.engine import class_activation as cam, inspection_session, linear_head_map as linear
+from backend.engine import class_activation as cam, inspection_session, linear_head_map as linear, model_files
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import DESIGNATED, project_of, stand_in, terminal, upload
@@ -305,6 +305,8 @@ def saved_result(app, api, monkeypatch, mode):
     with store.edit_job(project, JOB) as job:
         job.update(manifestDigest=digest, frozenSource=str(frozen), photos={"OK/quadrants.png": PID},
                    evaluation=dict(split="test", heldOut=mode == "automatic", readUpright=mode == "rotation",
+                                   # A real evaluation records which model files gave its answers.
+                                   modelFiles=model_files.fingerprint(model.root),
                                    predictionRows=[dict(photoId=PID, prediction=saved)]))
         if mode == "automatic":
             job.update(validationOnly=True, searchId="search")

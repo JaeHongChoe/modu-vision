@@ -19,11 +19,14 @@ import threading
 from PIL import Image
 
 from backend.engine.class_activation import Unavailable, check_deadline
-from . import access, decision_records, inspection_evidence, photo_pages, review_claims, store
+from . import access, decision_records, inspection_evidence, model_binding, photo_pages, review_claims, store
 
 # A record that cannot be read as JSON is no waiting record, and it must not stop the index from being made.
 PENDING_LINE = ("json_extract(case when json_valid(body) then body end,'$.lineSecondCheck.state')='pending'")
 LISTED = 20
+INTAKE = "photoPixels"  # in a line record: ``picture`` of the photo it was sent
+NOTES = "mapNotes"  # in the project record, beside the access history and with a limit of its own
+NOTE_LIMIT = 1000
 _pictures = OrderedDict()
 _guard = threading.Lock()
 
@@ -66,7 +69,7 @@ def withhold(db, request, jid, items):
     from .inspection import actor
     state = getattr(request.state, "inspection_check_state", {})
     offered = [item["id"] for item in items if item.get("explanationUrl")]
-    if offered and state.get("secondCheckPercent"):
+    if offered and review_claims.checking(state):
         waiting = awaiting_second(db, state, jid, actor(request), offered)
         for item in items:
             if item["id"] in waiting:
@@ -92,7 +95,8 @@ def _tables(db):
 
 
 def _waiting_lines(db):
-    return db.execute(f"""SELECT id, json_extract(body,'$.photoHash'), json_extract(body,'$.lineSecondCheck.first')
+    return db.execute(f"""SELECT id, json_extract(body,'$.photoHash'), json_extract(body,'$.{INTAKE}'),
+                                 json_extract(body,'$.lineSecondCheck.first')
                           FROM mes.decisions WHERE {PENDING_LINE}""").fetchall()
 
 
@@ -101,8 +105,8 @@ def waiting_rows(project, state, reader, content, *, file=None):
 
     ``content`` is ``picture(data)`` and ``file`` the SHA-256 of the file. ``state`` is read before this call: an
     opinion or a decision saved in between leaves the photo waiting, never open. Decided inspection photos are found
-    through the ledger's index by picture. Line records keep the digest of the file they were sent; the few that
-    wait are compared by picture as well, because the same picture can be stored in another file."""
+    through the ledger's index by picture. A line record keeps the digest of the file it was sent and, taken at
+    intake, of its picture, because the same picture can be stored in another file: nothing is decoded here."""
     ledger = _ledger(project)
     if ledger is None:
         return []
@@ -110,7 +114,7 @@ def waiting_rows(project, state, reader, content, *, file=None):
     with closing(ledger) as db:
         tables = _tables(db)
         found = []
-        if state.get("secondCheckPercent") and "photo_decisions" in tables:
+        if review_claims.checking(state) and "photo_decisions" in tables:
             gone = deleted_run_ids(state)
             decided = {}
             for run, pid in db.execute("SELECT run, pid FROM mes.photo_decisions WHERE pixels=?", (content,)).fetchall():
@@ -119,10 +123,8 @@ def waiting_rows(project, state, reader, content, *, file=None):
             for run, ids in decided.items():
                 found.extend(dict(run=run, photoId=pid) for pid in sorted(_waiting_in(project, state, run, reader, ids)))
         lines = _waiting_lines(db) if "decisions" in tables else []
-        for identifier, digest, first in lines:
-            if first == reader or not digest:
-                continue
-            if digest == file or ("field_images" in tables and _kept_picture(db, digest) == content):
+        for identifier, digest, pixels, first in lines:
+            if first != reader and (digest and digest == file or pixels and pixels == content):
                 found.append(dict(lineDecision=identifier))
     return found
 
@@ -138,22 +140,6 @@ def _waiting_in(project, state, run, reader, ids):
         return awaiting_second(db, state, run, reader, ids)
 
 
-def _kept_picture(db, digest):
-    with _guard:
-        if digest in _pictures:
-            return _pictures[digest]
-    row = db.execute("SELECT data FROM mes.field_images WHERE digest=?", (digest,)).fetchone()
-    # A kept photo that is gone or damaged cannot be shown to the second person either.
-    if not row or not isinstance(row[0], bytes) or hashlib.sha256(row[0]).hexdigest() != digest:
-        return None
-    try:
-        return picture(row[0])
-    except Unavailable as exc:
-        if str(exc) != "unreadable":
-            raise
-        return None
-
-
 def require_free(project, reader, data, *, row=None):
     """No record with this picture, nor the inspection photo ``row``, waits for a second person who could be
     ``reader``."""
@@ -166,7 +152,7 @@ def require_free(project, reader, data, *, row=None):
 
 def two_person_check_in_use(project):
     """Whether anything here can be waiting: asked only when the picture behind an address is unknown."""
-    if store.metadata(project)[0].get("secondCheckPercent"):
+    if review_claims.checking(store.metadata(project)[0]):
         return True
     ledger = _ledger(project)
     if ledger is None:
@@ -178,22 +164,46 @@ def two_person_check_in_use(project):
 def note_fresh_map(project, request, reader, model_id, data):
     """A person submitted a photo afresh and gets its map, although a record with that picture waits for its
     second person. It cannot be prevented (they hold the file), so it is written where the project's access and
-    review settings are audited."""
+    review settings are audited: one line for an account and a picture, however often it is asked for, in a list of
+    its own that can never push out a change of roles."""
     state = store.metadata(project)[0]
-    rows = waiting_rows(project, state, reader, picture(data), file=hashlib.sha256(data).hexdigest())
+    content = picture(data)
+    rows = waiting_rows(project, state, reader, content, file=hashlib.sha256(data).hexdigest())
     if not rows:
         return
     with store.project_lock(project), photo_pages.connection(project) as db:
         current, _ = photo_pages.metadata(db)
-        access.audit(current, request, "map_during_second_check", modelId=model_id, rows=rows[:LISTED], count=len(rows))
+        _note(current, request, content, dict(modelId=model_id, rows=rows[:LISTED], count=len(rows)))
         db.execute("UPDATE meta SET body=?", (json.dumps(current),))
 
 
-def require_recorded(details, current, data):
+def _note(state, request, content, facts):
+    entry = {}
+    access.audit(entry, request, "map_during_second_check", picture=content, **facts)
+    entry, = entry["accessHistory"]
+    kept = state.setdefault(NOTES, [])
+    earlier = next((n for n in kept if (n["actor"], n["picture"]) == (entry["actor"], content)), None)
+    if earlier:
+        kept.remove(earlier)
+        entry.update(at=earlier["at"], times=earlier["times"] + 1, lastAt=entry["at"])
+    else:
+        entry["times"] = 1
+    kept.append(entry)
+    del kept[:-NOTE_LIMIT]
+
+
+def noted(state):
+    """The notes as entries of the access history."""
+    return [{k: v for k, v in note.items() if k != "picture"} for note in state.get(NOTES, [])]
+
+
+def require_recorded(project, model_id, details, data):
     """The inspection's own record against the model files and the photo as they are now."""
     if not details.get("mapModel") or not details.get("pixels"):
         raise Unavailable("unrecorded")
-    if current != details["mapModel"]:
-        raise Unavailable("model_changed")
+    if not model_binding.matches(project, model_id, details["mapModel"]):
+        raise Unavailable(model_binding.REASON)
+    if details.get("photoContent", hashlib.sha256(data).hexdigest()) != hashlib.sha256(data).hexdigest():
+        raise Unavailable("photo_changed")
     if picture(data) != details["pixels"]:
         raise Unavailable("photo_changed")

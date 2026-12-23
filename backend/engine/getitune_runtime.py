@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from backend.engine.checkpoint_paths import trusted_job_dir
+from backend.engine.model_files import settings, stored, using
 
 
 def upright(path):
@@ -30,36 +31,50 @@ def classifier(job_id, models_dir):
 
 
 class Classifier:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, root):
         path = root / "classifier.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("ONNX 모델 파일을 찾을 수 없습니다.")
         self.root = root
-        self.metadata = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        self.metadata = settings(root / "model_meta.json")
+
+    @classmethod
+    def held(cls, files):
+        """The model in ``files``. Nothing is opened yet, and nothing is ever read from its folder."""
+        model = cls.__new__(cls)
+        model.root, model.files, model.metadata = files.root, files, files.json("model_meta.json")
+        return model
+
+    def load_files(self, files):
+        """Judge from these bytes only: settings, scores and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.metadata = files.json("model_meta.json")
+        self.files = files
+        self.session = files.session("classifier.onnx")
+        self.enhancement = from_files(files, self.metadata)
 
     @cached_property
     def session(self):
         from .inspection_session import session
+        if self.files is not None:
+            return self.files.session("classifier.onnx")
         return session(self.root / "classifier.onnx")
 
     @cached_property
     def cam_session(self):
-        path = self.root / "classifier-cam.onnx"
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("판정 근거를 제공하는 분류 모델이 아닙니다.")
+        from .class_activation import graph
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
-        data = path.read_bytes()
-        expected = getattr(self, "map_digests", {}).get(path.name)
-        if expected and hashlib.sha256(data).hexdigest() != expected:
-            raise ValueError("표시용 모델 파일이 바뀌었습니다.")
+        data, _ = graph(self, "classifier-cam.onnx")
         return ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
 
     @cached_property
     def enhancement(self):
-        from .enhancement_runtime import for_model
-        return for_model(self.root, self.metadata)
+        from .enhancement_runtime import for_model, from_files
+        return for_model(self.root, self.metadata) if self.files is None else from_files(self.files, self.metadata)
 
     def predict(self, image):
         if self.enhancement is not None:
@@ -93,10 +108,9 @@ class Classifier:
             return False
 
     def validation_scores(self):
-        path = self.root / "validation_scores.json"
-        if path.is_symlink() or not path.is_file():
-            return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        with using(self.files):
+            text = stored(self.root / "validation_scores.json")
+        return None if text is None else json.loads(text)
 
     def evaluate(self, source, *, rows=None):
         manifest = self.root / "getitune-input.json"

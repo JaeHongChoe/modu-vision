@@ -12,7 +12,7 @@ from PIL import Image
 import pytest
 
 from backend.api.v2 import (classification_assessment, designation, evaluation_orientation as orientation,
-                            model_manifests, routes, store, training_options)
+                            model_manifests, pass_stops, routes, store, training_options)
 from backend.engine import class_activation as cam
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, project_of, saved_result
@@ -43,8 +43,22 @@ def staged_as_before(project, digest):
         path.hardlink_to(model_manifests.object_path(project, photo["sha256"]))
 
 
-def model_from_before(project, *, turned=(), region=None):
-    """A trained classifier exactly as an earlier version left it: figures, scores and frozen photos, no record."""
+def recorded_as_before(project, digest):
+    """An earlier version did not record which pixels an input holds, so its record has another digest."""
+    manifest = model_manifests.read(project, digest)
+    del manifest[model_manifests.PIXELS]
+    data = model_manifests.encoded(manifest)
+    earlier = model_manifests.digest_bytes(data)
+    folder = model_manifests.directory(project, digest)
+    (folder / "manifest.json").write_bytes(data)
+    folder.rename(model_manifests.directory(project, earlier))
+    return earlier
+
+
+def model_from_before(project, *, turned=(), region=None, copies=False):
+    """A trained classifier exactly as an earlier version left it: figures, scores and frozen photos, no record.
+
+    ``copies``: its input was staged by this version, with an upright copy of every turned photo."""
     photos, rows, scores = {}, [], []
     for index, (split, (truth, prediction, confidence)) in enumerate(
             [("test", row) for row in TEST] + [("val", row) for row in VALIDATION]):
@@ -63,8 +77,10 @@ def model_from_before(project, *, turned=(), region=None):
     if region:
         state["inspectionRegion"] = region
     digest = model_manifests.freeze(project, state, {})
-    if not region:  # Masked copies were upright before, too.
+    if not region and not copies:  # Masked copies were upright before, too.
         staged_as_before(project, digest)
+    if not copies:
+        digest = recorded_as_before(project, digest)
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
     (root / "classifier.onnx").touch()
@@ -179,11 +195,11 @@ def test_a_model_from_before_is_examined_once_and_only_an_unaffected_one_may_pas
 
     read = []
     headers = orientation.turned
-    monkeypatch.setattr(orientation, "turned", lambda path: read.append(path) or headers(path))
+    monkeypatch.setattr(orientation, "turned", lambda data: read.append(data) or headers(data))
     entry = started(project)
     kept = entry["evaluationOrientation"]
     assert {key: kept[key] for key in expected} == expected and kept["checkedAt"]
-    assert len(read) == len(set(read)) == len(TEST) + len(VALIDATION) - (harm is lose)
+    assert len(read) == len(set(read)) == len(TEST) + len(VALIDATION) - (harm is not None)
     assert entry["evaluation"] == stored, "the stored evaluation is never rewritten"
 
     read.clear()
@@ -218,6 +234,67 @@ def test_a_masked_copy_is_judged_by_what_the_evaluation_read(prepared):
         status="affected", photos=1, unread=0, evaluatedAt="2026-12-01T00:00:00", checkedAt=0)
 
 
+def upright(project, photo):
+    from PIL import ImageOps
+
+    with Image.open(model_manifests.object_path(project, photo["sha256"])) as image:
+        return ImageOps.exif_transpose(image).convert("RGB")
+
+
+def tagged_again(project, photo):
+    """The pixels of the original as they lie in its file, with its tag, saved anew: the picture is the same."""
+    with Image.open(model_manifests.object_path(project, photo["sha256"])) as image:
+        image.load()
+        stream = io.BytesIO()
+        image.save(stream, "PNG", exif=image.getexif())
+    return stream.getvalue()
+
+
+SAME, FOUND, UNPROVEN = dict(status="unaffected", photos=0, unread=0), dict(status="affected", photos=2, unread=0), \
+    dict(status="affected", photos=1, unread=1)
+
+
+@pytest.mark.parametrize("put,copies,expected", [
+    # The staged file of a tagged photo as training left it: the photo itself before, its upright copy now.
+    (None, False, FOUND), (None, True, SAME),
+    # The same picture upright, written by somebody else. It proves something only where training made copies.
+    ("upright", False, UNPROVEN), ("upright", True, SAME),
+    # A file with another content is no proof on either side, whether it carries a tag or not.
+    ("other", False, UNPROVEN), ("other", True, dict(status="unknown", photos=0, unread=1)),
+    ("tagged", False, UNPROVEN), ("tagged", True, dict(status="unknown", photos=0, unread=1)),
+])
+def test_a_tagged_photo_is_compared_with_its_record_whether_or_not_a_copy_was_staged(prepared, put, copies, expected):
+    _, project, _ = prepared
+    photos = model_from_before(project, turned=TURNED_TEST, copies=copies)
+    pid = f"p_{0:032x}"
+    path, photo = frozen(project, pid), photos[pid]
+    assert orientation.turned(model_manifests.object_path(project, photo["sha256"]))
+    assert orientation.turned(path) is not copies
+    if put:
+        path.unlink()  # The name of the staged file only: the sealed original and the shared copy stay.
+        if put == "upright":
+            upright(project, photo).save(path, "PNG")
+        elif put == "other":
+            Image.new("RGB", (12, 24), "white").save(path, "PNG")
+        else:
+            path.write_bytes(tagged_again(project, photo))
+            assert orientation.turned(path)
+    record = started(project)["evaluationOrientation"]
+    assert {key: record[key] for key in expected} == expected
+    assert orientation.stands(project, MODEL) is (expected == SAME)
+
+
+def test_an_upright_copy_proves_nothing_when_its_original_is_another_photo(prepared):
+    _, project, _ = prepared
+    photos = model_from_before(project, turned=TURNED_TEST, copies=True)
+    original = model_manifests.object_path(project, photos[f"p_{0:032x}"]["sha256"])
+    data = tagged_again(project, photos[f"p_{0:032x}"])
+    original.unlink()
+    original.write_bytes(data)  # The same picture, so only its content differs from the record.
+    record = started(project)["evaluationOrientation"]
+    assert (record["status"], record["photos"], record["unread"]) == ("unknown", 0, 1)
+
+
 def test_an_evaluation_whose_photos_are_not_recorded_cannot_be_determined(prepared):
     _, project, _ = prepared
     model_from_before(project)
@@ -225,8 +302,9 @@ def test_an_evaluation_whose_photos_are_not_recorded_cannot_be_determined(prepar
         entry.pop("manifestDigest")
         entry["evaluation"]["predictionRows"][0]["photoId"] = None
     record = started(project)["evaluationOrientation"]
-    # One evaluation photo without its number, and validation scores without the list of their photos.
-    assert (record["status"], record["photos"], record["unread"]) == ("unknown", 0, 1 + len(VALIDATION))
+    # Without the frozen record nothing says which content an evaluation photo had, and one photo has no number
+    # either. The validation scores have no list of their photos.
+    assert (record["status"], record["photos"], record["unread"]) == ("unknown", 0, len(TEST) + len(VALIDATION))
     assert rule(project) == "held"
 
 
@@ -307,21 +385,34 @@ def test_a_run_in_progress_is_asked_again_when_it_is_settled(prepared, verified,
     assert passed(api, run) == 0
 
 
+@pytest.mark.parametrize("affected", [False, True])
+def test_a_pass_given_before_the_photos_were_examined_is_held_wherever_it_leaves(prepared, affected):
+    """Every exit asks ``pass_stops`` about a stored pass: the model's own, of an inspection and of the line."""
+    _, project, _ = prepared
+    model_from_before(project, turned=TURNED_TEST if affected else ())
+    started(project)
+    stops = pass_stops.Stops(project, store.read_state(project), None)
+    given = {name: pass_stops.Pass(source, pass_stops.OWN, MODEL, record={})
+             for name, source in (("stored_evaluation", pass_stops.PHOTO), ("line", pass_stops.LINE))}
+    asked = {c.name: c.ask(stops, given[c.name]) for c in pass_stops.CONDITIONS if c.name in given}
+    assert asked == dict.fromkeys(given, "pass_candidate_held" if affected else None)
+
+
 def test_every_policy_view_holds_and_the_figures_stay(prepared):
     from backend.engine.getitune_runtime import classifier
 
     api, project, _ = prepared
     model_from_before(project, turned=TURNED_TEST)
     seen = {}
+    now = charts(api, project["id"])
+    assert now["preview"] is None and now["previewUnavailable"] == "evaluation_not_upright"
     for name in ("unchecked", "affected"):
         state, entry = store.read_state(project), store.job_entry(project, MODEL)
         model = classifier(MODEL, Path(project["models_dir"]))
         field = routes._field_policy(project, MODEL, model, state)
         read = classification_assessment.read(project, state, MODEL, entry)
-        preview = charts(api, project["id"])["preview"]
         for policy in (field, read.policy):
             assert policy["reason"] == "stored_evaluation_required" and policy["reviewAllNormal"], name
-        assert preview["automaticPassHeld"]
         assert read.facts("test")["defects"] == 31 and read.facts("test")["missed"] == 0
         seen[name] = read.facts("test")
         started(project)
@@ -407,19 +498,17 @@ def test_a_new_evaluation_records_that_it_was_read_upright(prepared, monkeypatch
 
 @pytest.mark.parametrize("recorded", [False, True])
 def test_a_result_map_explains_the_pixels_its_evaluation_read(server, monkeypatch, recorded):  # noqa: F811
-    """The stored answer of an older evaluation was made from the pixels as stored, so its map still explains those."""
-    import numpy as np
-
+    """An evaluation from before says neither how it read the photo nor which model files answered: it gets no map."""
     project, model, path, answer, url = saved_result(*server, monkeypatch, "rotation")
     staged_as_before(project, store.job_entry(project, JOB)["manifestDigest"])
     with store.edit_job(project, JOB) as entry:
         if not recorded:
-            del entry["evaluation"]["readUpright"]
+            del entry["evaluation"]["readUpright"], entry["evaluation"]["modelFiles"]
     with Image.open(path) as photo:
-        stored = cam.explain(model, Image.fromarray(np.array(photo)), answer)
-        upright = cam.explain(model, photo, answer)
-        maps = {False: cam.overlay(np.rot90(stored.grid, 2), photo.size), True: cam.overlay(upright.grid, photo.size)}
-    assert maps[False] != maps[True]
+        expected = cam.overlay(cam.explain(model, photo, answer).grid, photo.size)
     reply = server[1].get(url + "/map.png")
-    reply.raise_for_status()
-    assert reply.content == maps[recorded]
+    if recorded:
+        assert reply.is_success and reply.content == expected
+        return
+    body = server[1].get(url).json()
+    assert reply.status_code == 422 and body["reasonCode"] == "unrecorded" and "다시 평가" in body["reason"]

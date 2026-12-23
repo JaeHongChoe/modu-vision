@@ -606,12 +606,15 @@ export interface Explanation {
     | 'busy'
     | 'failed'
     | 'second_check'
-    | 'model_changed'
+    | 'model_files_changed'
     | 'photo_changed'
     | 'unrecorded'
+    | 'answer_changed'
     | null;
-  /** 서버의 설명 (화면은 reasonCode의 문구를 먼저 쓴다) */
+  /** 서버의 설명. 검사 사진과 평가 사진의 사유가 달라 화면은 이 문장을 먼저 쓴다. */
   reason?: string | null;
+  /** 지도를 만든 사진 파일의 SHA-256. 화면의 사진이 다른 파일이면 겹치지 않는다. */
+  photoContent?: string | null;
 }
 
 /** 실험용 패치 모델이 판정한 사진 한 장 (결과 화면). 저장된 위치 후보와 점수 분포는 당시의 사진 위에만 표시한다. */
@@ -1157,6 +1160,13 @@ export interface Api {
     decision: Exclude<InspectionVerdict, 'REVIEW'> | string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
+  /** 사진 없이 남은 기록을 부품 처리 내용과 함께 닫는다. 판정이 아니며 되돌릴 확정도 생기지 않는다. */
+  closeInspectionRecord(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    note: string,
+  ): Promise<InspectionRow>;
   /**
    * 담당자의 이견 정리: 이견이 있는 사진에 남길 판정과 그 사유를 기록한다. 판정과 사유는 판정 이력에 남는다.
    * 정리할 이견이 없으면 ApiError('nothing_to_settle').
@@ -1205,6 +1215,8 @@ export interface Api {
     rowId: number,
     part: 'base' | { level: number; col: number; row: number },
     overlay: boolean,
+    /** 사진 파일의 SHA-256 (사진 보기 정보). 그 사이 파일이 바뀌었으면 서버가 거절한다. */
+    content?: string | null,
   ): string;
   /** 결과 CSV 주소 (Excel용 UTF-8) */
   inspectionCsvUrl(projectId: string, runId: string): string;

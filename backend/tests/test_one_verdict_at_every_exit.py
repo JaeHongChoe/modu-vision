@@ -29,7 +29,8 @@ from urllib.parse import urlencode
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, opinions, pass_stops, store, verdicts,
+    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, model_binding, opinions, pass_stops,
+    store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -251,6 +252,24 @@ def not_evaluated(case):
     stand._STORED_EVALUATION_PASSES["on"] = False
 
 
+def other_model_files(case):
+    (model_binding.folder(case.project, "model") / "weights.bin").write_bytes(b"other files")
+
+
+def model_change_recorded(case):
+    """Another photo found other files; the old ones are back by now."""
+    with store.transaction(case.project) as state:
+        state[model_binding.KEY]["changedAt"] = datetime.now(timezone.utc).isoformat()
+
+
+def without_model_files(case):
+    """A photo whose record does not say which files judged it."""
+    case.record(lambda row: row["passBasis"].pop("modelFingerprint"))
+    with inspection.connection(case.root) as db:
+        db.execute("update photos set result=json_remove(result,'$.modelFingerprint')")
+        db.commit()
+
+
 STATES = {
     "the model's pass": (Case.automatic, None, (PASS, PASS, None)),
     "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (REVIEW, REVIEW, "drift_hold")),
@@ -261,6 +280,10 @@ STATES = {
     "no good label": (Case.automatic, lambda case: case.settings(normalLabelRequired=True), (REVIEW, REVIEW, "normal_label_required")),
     "another inspection region": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: dict(
         revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), (REVIEW, REVIEW, inspection_region.CHANGED_REASON)),
+    "other model files": (Case.automatic, other_model_files, (REVIEW, REVIEW, model_binding.REASON)),
+    "a change of the model files on record": (Case.automatic, model_change_recorded, (REVIEW, REVIEW, model_binding.REASON)),
+    "no model files kept": (Case.automatic, without_model_files, (REVIEW, REVIEW, model_binding.UNCONFIRMED)),
+    "a person's pass, other model files": (Case.by_person, other_model_files, (PASS, PASS, None)),
     "the evaluation no longer allows it": (Case.automatic, not_evaluated, (REVIEW, REVIEW, "pass_candidate_held")),
     "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
     "the hold cannot be read": (Case.automatic, unreadable, (REVIEW, None, pass_stops.UNREADABLE)),
@@ -733,8 +756,10 @@ def test_settings_from_before_the_pass_do_not_let_it_out(reviewers, monkeypatch)
     assert decision_list(case) == (REVIEW, "model_not_designated")
 
 
-def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(reviewers, monkeypatch):
-    """A reject of the same picture in another inspection changes neither this inspection nor the settings."""
+@pytest.mark.parametrize("change", (rejected_elsewhere, other_model_files))
+def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(change, reviewers, monkeypatch):
+    """A reject of the same picture in another inspection changes neither this inspection nor the settings, and other
+    model files change nothing that is recorded before the next photo."""
 
     case = Case(reviewers, monkeypatch).automatic()
     real, done = inspection.copy_file, []
@@ -743,7 +768,7 @@ def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(re
         real(*args)
         if not done:
             done.append(True)
-            rejected_elsewhere(case)
+            change(case)
 
     monkeypatch.setattr(inspection, "copy_file", during)
     with pytest.raises(ApiV2Error) as refused:
@@ -1510,6 +1535,7 @@ NOT_ASKED = {
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
     "inspection_region": JUDGED_BY,
+    "model_files": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
     "change_watch": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
     "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "stored_evaluation": JUDGED_BY,

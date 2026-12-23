@@ -15,7 +15,11 @@ import {
   type MetricSummary,
   type ValidationFacts,
 } from '../../api';
-import { designationRows, differentNormalRole } from '../../api/designation';
+import {
+  changedFilesBesideWarning,
+  designationRows,
+  differentNormalRole,
+} from '../../api/designation';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -27,6 +31,7 @@ import { evidenceState, isModelStop } from '../../domain/passEvidence';
 import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
@@ -154,11 +159,14 @@ function Body({
     pretrainedRequired: preview.pretrainedRequired ?? candidateModel?.pretrainedRequired,
   });
   const pretrainedAdvice = usePretrainedNeedsText(inspectionNeedsPretrained, pretraining);
+  const again = preview.candidateReevaluation;
   const failed = candidateModel?.metrics.val?.failed;
   const noneTitle = failed ? M.dialog.warnPartialTitle : M.dialog.warnNoneTitle;
   const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
   const validationMisses = (id: string | null) => {
     const candidate = id === preview.modelId;
+    // 검사와 같은 방향으로 읽었다는 근거가 없는 평가의 수치는 지금의 수치로 쓰지 않는다.
+    if (candidate ? again : preview.currentReevaluation) return null;
     const recorded =
       (candidate ? preview.candidateTraining : preview.currentTraining)?.validationMissed ??
       models?.find((model) => model.id === id)?.metrics.val?.missed;
@@ -267,12 +275,16 @@ function Body({
       )
     : null;
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
+  const filesChanged = preview.warning === 'model_files_changed';
+  const notUpright = preview.warning === 'evaluation_not_upright';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
     preview.warning === 'missed_locations' ||
     heldOutWarning ||
+    filesChanged ||
+    notUpright ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -286,9 +298,13 @@ function Body({
       ? missedTitle
       : preview.warning === 'missed_locations'
         ? M.dialog.warnLocationsTitle
-        : preview.warning === 'no_defect_comparison'
-          ? noneTitle
-          : null;
+        : filesChanged
+          ? M.dialog.filesChangedTitle
+          : notUpright
+            ? M.dialog.notUprightTitle
+            : preview.warning === 'no_defect_comparison'
+              ? noneTitle
+              : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
@@ -315,25 +331,29 @@ function Body({
             : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : heldOutWarning
-          ? heldOut
-          : preview.warning === 'no_defect_comparison'
-            ? failed
-              ? noneBody
-              : R2.verdictNone
-            : sorting || (preview.candidateTest?.missed ?? 0) > 0
-              ? null
-              : changed
-                ? regionHold
-                  ? null
-                  : region.status.checkArea
-                : holdNotice
-                  ? null
-                  : forecast.isFetching
-                    ? region.status.loading
-                    : forecast.isError
-                      ? region.status.failed
-                      : R2.verdictOk;
+        : heldOutWarning || filesChanged
+          ? filesChanged
+            ? M.dialog.filesChanged
+            : heldOut
+          : notUpright && again
+            ? `${record.reevaluateWhy(again)} ${M.dialog.notUprightReason}`
+            : preview.warning === 'no_defect_comparison'
+              ? failed
+                ? noneBody
+                : R2.verdictNone
+              : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                ? null
+                : changed
+                  ? regionHold
+                    ? null
+                    : region.status.checkArea
+                  : holdNotice
+                    ? null
+                    : forecast.isFetching
+                      ? region.status.loading
+                      : forecast.isError
+                        ? region.status.failed
+                        : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -540,6 +560,24 @@ function Body({
           {heldOut}
         </p>
       )}
+      {again && !notUpright && (
+        <p className="small candidate-risk" role="note">
+          <strong>{record.reevaluateFirst}.</strong> {record.reevaluateWhy(again)}
+        </p>
+      )}
+      {preview.currentReevaluation && (
+        <p className="small" role="note">
+          <strong>
+            {M.dialog.colCurrent} · {record.reevaluateFirst}.
+          </strong>{' '}
+          {record.reevaluateWhy(preview.currentReevaluation)}
+        </p>
+      )}
+      {changedFilesBesideWarning(preview) && (
+        <p className="small candidate-risk" role="note">
+          <strong>{M.dialog.filesChangedTitle}.</strong> {M.dialog.filesChanged}
+        </p>
+      )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
@@ -638,6 +676,7 @@ function Body({
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
+            filesChanged ||
             holdNotice ||
             forecast.isError ||
             forecast.isFetching ? null : (

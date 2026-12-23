@@ -16,11 +16,12 @@ The map is read from the stored ONNX graph. Nothing is retrained and no gradient
 checked against the model's own logits; a graph that does not decompose exactly gives no map.
 """
 from dataclasses import dataclass
-import hashlib
 import math
 import threading
 
 import numpy as np
+
+from .model_files import contents
 
 POOLS = {"AveragePool": "avg", "MaxPool": "max", "GlobalAveragePool": "avg", "GlobalMaxPool": "max"}
 # Budget in scalar values, including retained class maps and temporary arrays.
@@ -233,24 +234,36 @@ class Explainer:
         return index, evidence(maps, logits, self.head.bias, index)
 
 
+MAX_GRAPH = 512 * 1024 ** 2
 _explainers = {}
 _explainers_guard = threading.Lock()
 
 
-def explainer(path, *, expected=None):
-    """One prepared graph per stored model file, at most two held at a time."""
-    if path.is_symlink() or path.stat().st_size > 512 * 1024 ** 2:
+def prepared(digest):
+    """Whether the graph with this digest is ready, so that its file need not be read again."""
+    with _explainers_guard:
+        return digest in _explainers
+
+
+def explainer(path, *, held=None):
+    """One prepared graph per stored model file, at most two held at a time.
+
+    ``held`` is (bytes or None, digest) of a graph the caller has read: the file is not opened then."""
+    if held is None and (path.is_symlink() or path.stat().st_size > MAX_GRAPH):
         raise Unsupported("invalid explanation graph")
-    data = path.read_bytes()
-    key = hashlib.sha256(data).hexdigest()
-    if expected and key != expected:
-        raise Unsupported("classifier changed while reading")
+    data, key = held or contents(path)
+    if data is not None and len(data) > MAX_GRAPH:
+        raise Unsupported("invalid explanation graph")
     with _explainers_guard:
         found = _explainers.get(key)
     if isinstance(found, str):
         raise Unsupported(found)
     if found is not None:
         return found
+    if data is None:
+        data, digest = contents(path)  # another model took the prepared place meanwhile
+        if digest != key:
+            raise Unsupported("classifier changed while reading")
     try:
         built = Explainer(data)
     except Unsupported as exc:

@@ -9,6 +9,7 @@ import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { Button } from '../../components/Button';
 import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
 import { missCounts as C } from '../../messages';
+import { record } from '../../messages.record';
 import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
 import { useResultModel } from './useResultModel';
@@ -80,6 +81,7 @@ export function DecisionStrip({
   const checking = query.isFetching || query.isError;
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
+  const orientation = forecast?.evaluationOrientation;
   const classification = missed?.classification;
   const hasErrors = !!classification?.errors;
   const warning = (changed ? measured?.missed : missed?.bad)
@@ -98,7 +100,7 @@ export function DecisionStrip({
       )}
     </span>
   );
-  if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
+  if ((orientation || (changed && forecast?.regionHold)) && verdict === 'ready') verdict = 'held';
   const pending = query.isError ? region.status.failed : region.status.loading;
   const unsure = checking && verdict === 'ready' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
@@ -155,7 +157,18 @@ export function DecisionStrip({
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">
           <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
-          {changed ? (
+          {orientation && !measured ? (
+            <>
+              <strong className="decision-num">{record.reevaluateFirst}</strong>
+              <span className="decision-sub">{record.reevaluateWhy(orientation)}</span>
+              {missed && (
+                <span className="decision-sub">
+                  {record.earlierRecord} · {missed.value}
+                </span>
+              )}
+              {photos}
+            </>
+          ) : changed ? (
             <>
               {measured?.missed != null ? (
                 <div>

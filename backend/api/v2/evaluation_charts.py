@@ -98,7 +98,9 @@ class EvaluationCharts(BaseModel):
     modelId: str
     preview: ThresholdPreview | None
     previewUnavailable: Literal["unsupported_task", "unsupported_model", "no_normal_label",
-                                "no_validation_scores"] | None
+                                "no_validation_scores", "evaluation_not_upright"] | None
+    evaluationOrientation: evaluation_orientation.EvaluationRequired | None = None
+    """Set with ``evaluation_not_upright``: no count at any threshold is given from the stored scores."""
     confusion: ConfusionPhotos | None
     photos: dict[str, PhotoRef]
 
@@ -167,8 +169,6 @@ def _classification(project, model_id, entry, state, photos):
     facts = routes._validation_policy(model, state, scores=rows)
     if not rows or not facts:
         return None, "no_validation_scores"
-    if facts.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry):
-        facts = dict(facts, **routes.MISSING_EVALUATION)
     rows = [tuple(row) for row in rows]
     gate = "passGate" in model.metadata
     current = float(facts["effectiveThreshold"])
@@ -292,7 +292,10 @@ def charts(request, project, model_id):
     state = dict(state, photos={}, labels=sorted(
         set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold))
     photos = _Photos(project, model_id, entry)
-    if project["task"] == "classification":
+    again = evaluation_orientation.required(project, model_id, entry)
+    if again:
+        preview, missing = None, "evaluation_not_upright"
+    elif project["task"] == "classification":
         preview, missing = _classification(project, model_id, entry, state, photos)
     elif project["task"] == "detection":
         if (Path(project["models_dir"]) / model_id / "patch.onnx").is_file():
@@ -318,7 +321,7 @@ def charts(request, project, model_id):
                     counts["rejected"] = 0
     confusion = _confusion(entry, photos) if project["task"] == "classification" else None
     return dict(modelId=model_id, preview=preview, previewUnavailable=None if preview else missing,
-                confusion=confusion, photos=photos.refs)
+                confusion=confusion, photos=photos.refs, **({"evaluationOrientation": again} if again else {}))
 
 
 @router.get("/evaluation-charts", responses=output.json_response(EvaluationCharts), openapi_extra=policy("read"))

@@ -1,11 +1,69 @@
 """Atomic, content-addressed derivatives in the server thumbnail cache."""
 
 import hashlib
+import os
 import re
+import threading
+import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from backend.api.routes_dataset import THUMBNAIL_CACHE_DIR
+from .errors import ApiV2Error
+
+CHANGED = "사진 파일이 바뀌었습니다. 사진을 다시 여십시오."
+UNREADABLE = "이미지를 열 수 없습니다."
+_contents = {}
+_guard = threading.Lock()
+
+
+def content_id(path):
+    """The SHA-256 of a stored photo: part of the key of everything drawn from it.
+
+    Read again only when the file may have changed: a write always moves the change time, and a file written within
+    the last seconds could be written once more at the same one. Windows keeps no change time, so it reads always."""
+    try:
+        info = path.stat()
+        stamp = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        settled = os.name != "nt" and info.st_ctime_ns < time.time_ns() - 5 * 10 ** 9
+        with _guard:
+            found = _contents.get(str(path))
+        if settled and found and found[0] == stamp:
+            return found[1]
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        raise ApiV2Error(422, "unreadable", UNREADABLE) from None
+    if settled:
+        with _guard:
+            if len(_contents) >= 8192:
+                _contents.clear()
+            _contents[str(path)] = stamp, digest
+    return digest
+
+
+def pinned(path, content):
+    """``content_id``, refused when the caller asks for another content than the file has now."""
+    now = content_id(path)
+    if content and content != now:
+        raise ApiV2Error(409, "photo_changed", CHANGED)
+    return now
+
+
+def read_as(path, content):
+    """The bytes of a stored photo, only while they are the ones that ``content`` names."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise ApiV2Error(422, "unreadable", UNREADABLE) from None
+    if hashlib.sha256(data).hexdigest() != content:
+        raise ApiV2Error(409, "photo_changed", CHANGED)
+    return data
+
+
+def headers(content, wanted):
+    """An address that names the content can be kept; any other one is asked again, so a replaced photo is noticed."""
+    return {"Cache-Control": "private, max-age=3600" if wanted else "private, no-cache", "X-Photo-Content": content}
 
 
 def cached(key, render):
@@ -73,9 +131,20 @@ def save_encoded_mask(project_root, model_id, png, size):
 def _store_mask(project_root, model_id, data):
     key = hashlib.sha256(data).hexdigest()
     path = mask_path(project_root, model_id, key)
-    if not path.is_file():
+    if not path.is_file() or path.read_bytes() != data:
         write(path, data)
     return key
+
+
+def read_intact(path, key):
+    """The bytes of a stored map, or None when they are gone or are no longer the ones its key names.
+
+    ``key`` is the start of the SHA-256 of the map. A changed map is not shown; the next photo that draws the same
+    map stores it again."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    data = path.read_bytes()
+    return data if hashlib.sha256(data).hexdigest().startswith(key) else None
 
 
 # One global budget for classification maps. The first hash matches model_cache_files.

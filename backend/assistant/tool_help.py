@@ -125,8 +125,8 @@ AREAS = {
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
                              "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
-        "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
-        "acceleration_check": "Read one accelerated-runtime equivalence check report.",
+        "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
+        "acceleration_check": "Read one measurement of an accelerated runtime (speed and differing answers).",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
         "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
                               "current one; recordedVerdict is what was said at the time of a pass that is a "

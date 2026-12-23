@@ -27,6 +27,8 @@ export const explanation = {
   thumbMissing: '표시 없음',
   loading: '모델이 본 곳을 계산하는 중입니다.',
   imageFailed: '모델이 본 곳의 그림을 불러오지 못했습니다.',
+  /** 지도의 사진과 화면의 사진이 다른 파일일 때 */
+  otherPhoto: '화면의 사진과 지도를 만든 사진이 달라 표시할 수 없습니다. 사진을 다시 여십시오.',
   /** 요청 하나가 끝나기를 기다리는 한도를 넘겼을 때. 다음 사진의 요청은 이어진다. */
   requestSlow: '서버가 제때 답하지 않았습니다.',
   requestFailed: '모델이 본 곳을 확인하지 못했습니다. 다시 켜면 한 번 더 시도합니다.',
@@ -40,9 +42,10 @@ export const explanation = {
     busy: '다른 사진을 계산하는 중입니다. 잠시 뒤 다시 켜십시오.',
     failed: '이 사진은 표시할 수 없습니다.',
     second_check: '두 사람 확인이 끝나면 볼 수 있습니다.',
-    model_changed: '검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.',
+    model_files_changed: '검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.',
     photo_changed: '검사한 뒤에 보관된 사진이 바뀌어 표시할 수 없습니다.',
     unrecorded:
       '검사할 때의 모델 파일 기록이 없어 표시할 수 없습니다. 사진을 다시 검사하면 볼 수 있습니다.',
+    answer_changed: '다시 평가한 판정이 저장된 판정과 달라 표시할 수 없습니다.',
   } satisfies Record<Reason, string>,
 };

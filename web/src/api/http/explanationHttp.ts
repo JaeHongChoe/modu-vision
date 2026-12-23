@@ -80,7 +80,10 @@ export function httpExplanation(http: Http) {
       const status = await limited(signal, LIMIT, (s) => http.get<Explanation>(path, s));
       if (status.available && status.mapUrl) {
         try {
-          const address = status.mapUrl.replace(/^\/api\/v2(?=\/)/, '');
+          // 그림도 상태가 말한 사진의 것이어야 한다. 그 사이 사진이 바뀌었으면 서버가 거절하고, 다시 물어 이유를 받는다.
+          const address =
+            status.mapUrl.replace(/^\/api\/v2(?=\/)/, '') +
+            (status.photoContent ? `?content=${status.photoContent}` : '');
           const picture = await limited(signal, LIMIT, (s) => http.blob(address, s));
           return { ...status, mapUrl: await dataUrl(picture) };
         } catch (e) {

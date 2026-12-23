@@ -1,4 +1,5 @@
 """Write synthetic saved evaluations into the browser suite's isolated project store."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -27,6 +28,13 @@ def allow_saved_model():
     routes._model = lookup
 
 
+def save_scores(model_dir, scores):
+    """Validation scores with the receipt that training writes beside them: every photo was read upright."""
+    data = json.dumps(scores).encode()
+    (model_dir / "validation_scores.json").write_bytes(data)
+    (model_dir / "validation-scores-upright.json").write_text(json.dumps({"sha256": hashlib.sha256(data).hexdigest()}))
+
+
 def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
     misses = int(cohort in ("missed", "legacy"))
@@ -35,8 +43,7 @@ def evaluation(method, cohort, model=MODEL):
         labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
         cells = [[0] * len(labels) for _ in labels]
         cells[0][0], cells[1][0], cells[1][1] = 2-defects, misses, defects-misses
-        result["confusion"] = dict(labels=labels, cells=cells)
-        return result
+        return dict(result, confusion=dict(labels=labels, cells=cells), readUpright=True)
     if method == "detection":
         return dict(result, totalPhotos=2, defectivePhotos=defects,
                     photosWithMatchedDefect=defects-misses, perClass={})
@@ -80,13 +87,18 @@ def seed(project_dir, method, second=False):
         if second and method in ("detection", "segmentation"):
             # A second finished model with the same saved evaluation, for tests that change the operating model.
             from backend.tests.test_operating_model import seed_approved_dense_fixture
-            (Path(project["models_dir"]) / SECOND).mkdir(parents=True)
+            second_dir = Path(project["models_dir"]) / SECOND
+            second_dir.mkdir(parents=True)
+            (second_dir / "best_model.pt").write_bytes(b"stand-in weights of the second model")
             seed_approved_dense_fixture(project, SECOND, Path(project_dir).parent / "fixture-weights")
             with store.transaction(project) as state:
                 store.add_job(state, SECOND, "training", last_state="done",
                               frozenResults=evaluation(method, cohort, SECOND))
         model_dir = Path(project["models_dir"]) / MODEL
         model_dir.mkdir(parents=True)
+        if method not in ("binary", "classes"):
+            # Never opened, but a designation names the files it accepts and refuses a model without any.
+            (model_dir / "best_model.pt").write_bytes(b"stand-in weights")
         if method in ("detection", "segmentation"):
             from backend.tests.test_operating_model import seed_approved_dense_fixture
             seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")
@@ -101,7 +113,7 @@ def seed(project_dir, method, second=False):
                 scores[1] = ["NG", "NG", .95]
             elif cohort == "unmeasured":
                 scores[1] = ["OK", "OK", .91]
-            (model_dir / "validation_scores.json").write_text(json.dumps(scores))
+            save_scores(model_dir, scores)
         if method == "anomaly":
             (model_dir / "patchcore-input.json").write_text(json.dumps({"anomalyPolicyVersion": 3}))
             (model_dir / "anomaly-results.json").write_text(json.dumps(result["photos"]), encoding="utf-8")

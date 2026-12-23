@@ -94,11 +94,13 @@ def test_a_preview_of_an_earlier_version_is_refused_while_the_check_is_in_use(sa
 
 
 def line_record(project, state, *, digest, first="admin", data=None):
-    body = json.dumps(dict(source="api", photoHash=digest, lineSecondCheck=dict(state=state, first=first)))
+    pixels = inspection.carry.pixel_identity(data) if data else None   # taken when the photo arrives
+    body = json.dumps(dict(source="api", photoHash=digest, photoPixels=pixels, lineSecondCheck=dict(state=state, first=first)))
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
         if data:
-            db.execute("insert or replace into mes.field_images values(?,?)", (digest, data))
+            # Nothing reads the kept file again to answer a request: it would not decode.
+            db.execute("insert or replace into mes.field_images values(?,?)", (digest, b"kept elsewhere"))
         db.execute("insert or replace into mes.decisions values(?,?,?)",
                    ("line-1", "2026-12-22T00:00:00+00:00", body))
 
@@ -174,7 +176,7 @@ def test_each_mismatch_says_why(server, monkeypatch):  # noqa: F811
     meta = model.root / "model_meta.json"
     kept = meta.read_bytes()
     meta.write_text(json.dumps(dict(json.loads(kept), classes=["OK", "NG"])))   # the same graph, other names
-    assert api.get(url).json()["reasonCode"] == "model_changed"
+    assert api.get(url).json()["reasonCode"] == "model_files_changed"
     meta.write_bytes(kept)
     assert api.get(url).json()["available"]
     details(root, lambda d: d.pop("mapModel"))   # inspected before the model file was recorded
@@ -185,7 +187,7 @@ def test_each_mismatch_says_why(server, monkeypatch):  # noqa: F811
 
 def test_an_upgrade_of_the_product_keeps_the_maps(server, monkeypatch):  # noqa: F811
     _, _, _, url = inspected(*server, monkeypatch)
-    monkeypatch.setattr(inspection.carry, "runtime_identity", lambda root: "another version")
+    monkeypatch.setattr(inspection.carry, "runtime_identity", lambda root, *files: "another version")
     assert server[1].get(url).json()["available"]
 
 
