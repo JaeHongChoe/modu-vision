@@ -54,25 +54,45 @@ NOTICE_HOLD_SECONDS = 5
 ROUND_SECONDS = 1
 
 
+# The ledgers whose tables this process has made sure of: which file it was, and SQLite's own count of the changes of its
+# tables. Another file in its place, or a table that another process added or took away, is seen by them.
+_sure = {}
+
+
 def attach(db, directory):
     if any(row[1] == "mes" for row in db.execute("pragma database_list")):
         return
-    db.execute("attach database ? as mes", (str(directory / FILE),))
+    path = directory / FILE
+    db.execute("attach database ? as mes", (str(path),))
+    seen = _shape(db, path)
+    if _sure.get(str(path)) == seen:
+        return   # nothing but this one reading: most openings only look
     # A new store gets its tables in one transaction. Created one statement at a time, each of the several dozen
     # tables and indexes is its own disk commit, and the first project list after new projects appeared paid
     # that for every one of them (over half a second per project on a busy disk). An existing store keeps the
     # statement-by-statement path: there the statements only add what a newer version introduced.
     fresh = db.execute("select 1 from mes.sqlite_master limit 1").fetchone() is None
+    from . import carried
     if fresh:
         db.execute("begin immediate")
     try:
         _schema(db)
+        if fresh:
+            carried.born(db, directory)
     except BaseException:
         if fresh and db.in_transaction:
             db.execute("rollback")
         raise
     if fresh:
         db.execute("commit")
+    if not db.in_transaction:   # what is not committed yet can still be taken back
+        _sure[str(path)] = _shape(db, path)
+
+
+def _shape(db, path):
+    count = db.execute("pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
+    file = path.stat()
+    return file.st_dev, file.st_ino, count
 
 
 def _schema(db):
@@ -111,6 +131,8 @@ def _schema(db):
     db.execute("""create table if not exists mes.delivery_attempts(
                id integer primary key, outbox_id integer, at text, attempt integer,
                http_status integer, error text, kind text)""")
+    db.execute("""create table if not exists mes.input_stopped(
+                  kind text, id text, last_photo text, primary key(kind,id))""")   # ``operations_status.queue_alerts``
     from .alert_mail import schema as mail_schema; mail_schema(db)
     from . import carried, live_copies, notice_follow
     carried.schema(db)
@@ -129,6 +151,14 @@ def preview_connection(directory):
             db.execute("attach database ':memory:' as mes")
             _schema(db)
             db.commit()
+        yield db
+
+
+@contextmanager
+def reading(directory):
+    """For a call that only looks. A project without a ledger reads as one with an empty ledger, and none is made: it is
+    made when there is something to write into it."""
+    with (connection if (directory / FILE).is_file() else preview_connection)(directory) as db:
         yield db
 
 
@@ -585,7 +615,7 @@ def _daily_rows(directory, lower, upper):
     # entire histories to the browser. Release the ledger before opening any legacy run.
     from . import verdicts
 
-    with connection(directory) as db:
+    with reading(directory) as db:
         return db.execute("""
             select at, id, case when json_valid(body) then json_array(
                 json_extract(body, '$.source', '$.runId', '$.verdict', '$.trial', '$.overrideHistory[#-1]',
@@ -739,7 +769,7 @@ def decisions(project_id: str, request: Request,
                         "json_extract(body,'$.overrideHistory[#-1].event') is not 'undo'",
                         "nullif(json_extract(body,'$.overrideHistory[#-1].decision'),'') is not null"))
         order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
-    with connection(directory) as db:
+    with reading(directory) as db:
         if after:
             cursor = db.execute(f"select {order},id from mes.decisions where id=?",(after,)).fetchone()
             if not cursor:
@@ -1269,7 +1299,7 @@ def review_pace(project_id: str, request: Request,
 
 @router.get("/decision-webhook", openapi_extra=policy("read"))
 def webhook_state(project_id: str, request: Request, response: Response) -> WebhookState:
-    with connection(store.v2_dir(routes._project(request))) as db:
+    with reading(store.v2_dir(routes._project(request))) as db:
         db.execute("begin")
         response.headers[HOOK_REVISION] = _hook_revision(db)
         hook = db.execute("select url from mes.hook").fetchone()
@@ -1350,6 +1380,28 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
     return dict(enabled=False)
 
 
+# The alerts whose retry window ended while they waited in the queue, and those whose next hourly round is due.
+_EXPIRED = """from mes.outbox o join mes.alert_first_failure a using(id)
+              where a.at<=:window and o.id not in (select id from mes.manual_alert_round)"""
+_ROUNDS = """from mes.failed_alerts f join mes.alert_first_failure a using(id) left join mes.alert_round_start r using(id)
+             where (coalesce(r.at,a.at)<=:round or coalesce(r.at,a.at)>:ahead) and a.at>:window"""
+
+
+def _times(now):
+    return dict(now=now, late=now + DUE_HORIZON, ahead=now + 60, window=now - ALERT_RETRY_WINDOW,
+                round=now - ALERT_ROUND_INTERVAL)
+
+
+def _anything_due(db, now):
+    """Can ``readmit_alerts`` or ``_next_notice`` have something to do? Asked four times a second of every project, so
+    without the write lock; what is found is looked at again with it."""
+    return bool(db.execute(f"""select exists(select 1 from mes.hook) and (
+        exists(select 1 from mes.outbox where follow in (0,1) and (due<=:now or due>:late))
+        or exists(select 1 from mes.failed_alerts where unixepoch(failed_at) is not null
+                  and id not in (select id from mes.alert_first_failure))
+        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _times(now)).fetchone()[0])
+
+
 def readmit_alerts(db, now):
     if not db.execute("select 1 from mes.hook").fetchone():
         return
@@ -1359,20 +1411,14 @@ def readmit_alerts(db, now):
                   select id, unixepoch(failed_at) from mes.failed_alerts where unixepoch(failed_at) is not null""")
     # A round already in the outbox can outlive the window during downtime.
     # Preserve its failure for the operator, who can still start a manual round.
-    expired = db.execute("""select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts
-                            from mes.outbox o join mes.alert_first_failure a using(id)
-                            where a.at<=? and o.id not in (select id from mes.manual_alert_round)""",
-                         (now - ALERT_RETRY_WINDOW,)).fetchall()
+    expired = db.execute(f"select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts {_EXPIRED}",
+                         _times(now)).fetchall()
     for oid, kind, body, first, attempts in expired:
         last = db.execute("select at from mes.delivery_attempts where outbox_id=? order by id desc limit 1", (oid,)).fetchone()
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.failed_alerts values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.outbox where id=?", (oid,))
-    rows = db.execute("""select f.id,f.body from mes.failed_alerts f
-                         join mes.alert_first_failure a using(id)
-                         left join mes.alert_round_start r using(id)
-                         where (coalesce(r.at,a.at)<=? or coalesce(r.at,a.at)>?) and a.at>?""",
-                      (now - ALERT_ROUND_INTERVAL, now + 60, now - ALERT_RETRY_WINDOW)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS}", _times(now)).fetchall()
     db.executemany("insert or replace into mes.alert_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.failed_alerts where id=?", ((identifier,) for identifier, _ in rows))
@@ -1691,6 +1737,8 @@ def _deliver_one(directory):
     from . import carried, notice_follow
 
     with connection(directory) as db:
+        if not _anything_due(db, time.time()):
+            return False
         db.execute("begin immediate")
         readmit_alerts(db, time.time())
         now = time.time()

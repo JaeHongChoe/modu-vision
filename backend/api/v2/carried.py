@@ -88,6 +88,7 @@ SHOWN = 20
 REQUEST_SECONDS = 1   # how long a request waits for an inspection that is busy before leaving it queued
 RETRY_SECONDS = 5
 _built = set()   # project stores whose index was read from the inspections by this process
+_empty = set()   # those of them that had no inspection and no ledger: there is nothing to write down (``born``)
 _stale = set()   # stores where an inspection disagreed with the index: it is read again before its next use
 _dirty = set()   # stores with repeats still waiting to be returned
 _open = {}       # stores with a decision that queued repeats and has not yet returned them itself
@@ -178,6 +179,18 @@ def schema(db):
             # A record that cannot be read as JSON. The same records are then found by reading them all.
             _unindexed.add(path)
             logging.getLogger(__name__).warning("The line repeat index could not be made", exc_info=True)
+
+
+def born(db, directory):
+    """In the transaction that makes a ledger. The comparison of a project without inspections and without a ledger writes
+    nothing down, so the ledger that is made later says it here: all its records are this version's, and the next start
+    does not take them for an earlier one's."""
+    with _guard:
+        if str(directory) not in _empty:
+            return   # not compared yet, or a ledger that was lost: the comparison reads everything
+        _empty.discard(str(directory))
+    db.execute("insert or ignore into mes.carry_index values(1,?,1,0,null)", (VERSION,))
+    db.execute("insert or ignore into mes.line_single_checked values(1,?,0)", (datetime.now(timezone.utc).isoformat(),))
 
 
 _KEYS = ("run", "pid", "pixels", "name", "decision", "seq", "trial", "sorting", "fingerprint", "disputed")
@@ -1340,6 +1353,11 @@ def _flush(project, *, only=None, timeout=None):
     directory = store.v2_dir(project)
     key = str(directory)
     done, left, busy, empty = 0, 0, set(), False
+    if not (directory / decision_records.FILE).is_file():
+        with _guard:
+            if not _open.get(key):
+                _dirty.discard(key)
+        return 0, 0   # nothing was ever queued
     try:
         with decision_records.connection(directory) as db:
             pending = list(db.execute("select run,pid,reason,actor,found from mes.carry_pending"
@@ -1878,6 +1896,11 @@ def rebuild(project, *, full=False, progress=None):
     roots = [root for root in (sorted(folder.iterdir()) if folder.is_dir() and not folder.is_symlink() else ())
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file())]
+    with _guard:
+        _empty.discard(str(directory))
+        if not roots and not (directory / decision_records.FILE).is_file():
+            _empty.add(str(directory))
+            return   # nothing to compare and nothing to store: no ledger is made
     with decision_records.connection(directory) as db:
         known = dict(db.execute("select run,mark from mes.carry_runs"))
         row = db.execute("select version from mes.carry_index where id=1").fetchone()

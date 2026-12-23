@@ -53,15 +53,14 @@ _seen = {}   # ledger -> the settings read last, and when the slow round went on
 def schema(db):
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
         return
-    if db.in_transaction:
-        return _create(db)
-    db.execute("begin immediate")   # the tables and what an earlier version had sent, or nothing
+    db.execute("savepoint notice_tables")   # the tables and what an earlier version had sent, or nothing
     try:
         _create(db)
-        db.commit()
     except BaseException:
-        db.rollback()
+        db.execute("rollback to notice_tables")
         raise
+    finally:
+        db.execute("release notice_tables")
 
 
 def _create(db):
@@ -143,7 +142,7 @@ def expected(project, state, identifiers):
     from . import decision_records, field_evidence, field_reviews, pass_stops
 
     directory = store.v2_dir(project)
-    with decision_records.connection(directory) as db:
+    with decision_records.reading(directory) as db:
         if not db.execute("select 1 from mes.hook").fetchone():
             return 0
         evidence = field_reviews.supposed(directory, state)

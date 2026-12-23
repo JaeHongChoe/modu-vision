@@ -612,6 +612,12 @@ def storage_issues(root, now):
     return issues
 
 
+def _stopped(db):
+    """The conditions the receiver was told of."""
+    return {(kind, identifier): last for kind, identifier, last in
+            db.execute("select kind,id,last_photo from mes.input_stopped")}
+
+
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
@@ -626,14 +632,14 @@ def queue_alerts(project, *, now=None):
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
     )) for issue in current["storageIssues"]})
     with decision_records.connection(directory) as db:
+        if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
+                key: last for key, (last, _) in active.items()}):
+            return   # told already, or nothing to tell: this look stores nothing
         db.execute("begin immediate")
-        db.execute("""create table if not exists mes.input_stopped(
-                      kind text, id text, last_photo text, primary key(kind,id))""")
         alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)})
         if not alert_retries.webhook_enabled(db):
             return
-        prior = {(kind, identifier): last for kind, identifier, last in
-                 db.execute("select kind,id,last_photo from mes.input_stopped")}
+        prior = _stopped(db)
         for key in prior.keys() - active.keys():
             db.execute("delete from mes.input_stopped where kind=? and id=?", key)
         for key, (last_photo, body) in active.items():

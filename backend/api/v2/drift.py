@@ -221,7 +221,7 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     zone = server_zone()
     today = datetime.now(zone).date()
     directory = store.v2_dir(project)
-    with decision_records.connection(directory) as db:
+    with decision_records.reading(directory) as db:
         buckets = []
         modes = {}
         for offset in reversed(range(days)):
@@ -266,7 +266,7 @@ def queue_alerts(directory):
         tick(directory)
     except Exception:  # the daily alerts below must still go out
         logger.exception("Drift watch unavailable")
-    with decision_records.connection(directory) as db:
+    with decision_records.reading(directory) as db:
         dirty = db.execute("select day,model from mes.drift_dirty limit 1").fetchone()
         if not dirty:
             return

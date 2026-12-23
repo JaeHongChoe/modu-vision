@@ -479,7 +479,7 @@ def operation_trends(project_id: str, request: Request,
     totals = dict.fromkeys(TOTALS, 0)
     types = {}
     cache = {}
-    with decision_records.connection(store.v2_dir(project)) as db:
+    with decision_records.reading(store.v2_dir(project)) as db:
         progress = prepare(db, directory=store.v2_dir(project))
         if progress:
             return dict(preparing=dict(counted=progress[0], total=progress[1]), timeZone=zone_name(zone),
@@ -607,7 +607,7 @@ def search_decisions(project_id: str, request: Request,
         if bound is not None:
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
-    with decision_records.connection(store.v2_dir(project)) as db:
+    with decision_records.reading(store.v2_dir(project)) as db:
         if prepare(db, directory=store.v2_dir(project)):
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")

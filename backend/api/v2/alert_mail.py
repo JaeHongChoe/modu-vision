@@ -62,6 +62,15 @@ def enqueue(db, body):
                (json.dumps(body, ensure_ascii=False),))
 
 
+def changed(db, active):
+    """Would ``queue`` write anything? Asked every few seconds of every project, so before the write lock is taken."""
+    prior = {(kind, identifier): last for kind, identifier, last in
+             db.execute("select kind,id,last_photo from mes.mail_active")}
+    if not db.execute("select 1 from mes.mail_route").fetchone():
+        return bool(prior)
+    return prior != {key: last for key, (last, _) in active.items()}
+
+
 def queue(db, active, names=None):
     """Mail each newly active condition once; forget conditions that ended (they may alert again)."""
     if not db.execute("select 1 from mes.mail_route").fetchone():
@@ -79,26 +88,34 @@ def queue(db, active, names=None):
         enqueue(db, dict(body, inputName=names[key]) if names.get(key) else body)
 
 
+# As for the receiver (``decision_records._EXPIRED``, ``_ROUNDS``).
+_EXPIRED = """from mes.mail_outbox o join mes.mail_first_failure a using(id)
+              where a.at<=:window and o.id not in (select id from mes.mail_manual_round)"""
+_ROUNDS = """from mes.mail_failed f join mes.mail_first_failure a using(id) left join mes.mail_round_start r using(id)
+             where (coalesce(r.at,a.at)<=:round or coalesce(r.at,a.at)>:ahead) and a.at>:window"""
+
+
+def _anything_due(db, now):
+    """Can ``readmit`` or the sender have something to do? Asked every second of every project, without the write lock."""
+    return bool(db.execute(f"""select exists(select 1 from mes.mail_route) and (
+        exists(select 1 from mes.mail_outbox where due<=:now or due>:late)
+        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _ledger()._times(now)).fetchone()[0])
+
+
 def readmit(db, now):
     """Return failed alerts to the outbox once an hour while the retry window is open."""
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute("""select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts
-                            from mes.mail_outbox o join mes.mail_first_failure a using(id)
-                            where a.at<=? and o.id not in (select id from mes.mail_manual_round)""",
-                         (now - ledger.ALERT_RETRY_WINDOW,)).fetchall()
+    expired = db.execute(f"select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts {_EXPIRED}",
+                         ledger._times(now)).fetchall()
     for oid, kind, body, first, attempts in expired:
         last = db.execute("select at from mes.mail_attempts where outbox_id=? order by id desc limit 1",
                           (oid,)).fetchone()
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.mail_failed values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.mail_outbox where id=?", (oid,))
-    rows = db.execute("""select f.id,f.body from mes.mail_failed f
-                         join mes.mail_first_failure a using(id)
-                         left join mes.mail_round_start r using(id)
-                         where (coalesce(r.at,a.at)<=? or coalesce(r.at,a.at)>?) and a.at>?""",
-                      (now - ledger.ALERT_ROUND_INTERVAL, now + 60, now - ledger.ALERT_RETRY_WINDOW)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS}", ledger._times(now)).fetchall()
     db.executemany("insert or replace into mes.mail_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.mail_outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.mail_failed where id=?", ((oid,) for oid, _ in rows))
@@ -271,8 +288,10 @@ def deliver(directory, origin=None):
 def _deliver_one(directory, origin):
     ledger = _ledger()
     with ledger.connection(directory) as db:
-        db.execute("begin immediate")
         now = time.time()
+        if not _anything_due(db, now):
+            return
+        db.execute("begin immediate")
         readmit(db, now)
         row = db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
                             from mes.mail_outbox o, mes.mail_route r
@@ -430,7 +449,7 @@ def _directory(request):
 
 @router.get("/alert-mail", response_model_exclude_unset=True, openapi_extra=policy("read"))
 def alert_mail_state(project_id: str, request: Request, response: Response) -> AlertMailState:
-    with _ledger().connection(_directory(request)) as db:
+    with _ledger().reading(_directory(request)) as db:
         db.execute("begin")
         route = db.execute("select recipients,actor,updated_at from mes.mail_route").fetchone()
         pending, _, revision = _ledger().queue_state(db, mail=True)

@@ -158,7 +158,6 @@ def unfinished(project):
     if not (directory / decision_records.FILE).is_file():
         return 0
     with decision_records.connection(directory) as db:
-        export_schema(db)
         rows = db.execute("select run,snapshot,folder from mes.export_copy_started order by at").fetchall()
     done = 0
     for run, snapshot, folder in rows:

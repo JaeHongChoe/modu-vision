@@ -295,8 +295,8 @@ def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_c
     """Those catches are no evidence while they wait for their second person: the automatic pass closes, and what the
     model passed under it is a re-check. Switched off again, the catches count and the pass is one again."""
     case = OWN(reviewers, line, monkeypatch)
-    caught_by_one_person(case)
     before = announced(case)
+    caught_by_one_person(case)
 
     def ask(value):
         with decision_records.connection(case.receiver.directory) as db:
@@ -325,8 +325,8 @@ def test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it(revie
     from backend.api.v2 import field_reviews
 
     case = OWN(reviewers, line, monkeypatch)
-    caught_by_one_person(case)
     before = announced(case)
+    caught_by_one_person(case)
     monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 1e9)   # the slow round finds nothing for it
     with store.transaction(case.project) as state:
         state["secondCheckPercent"] = 100   # the server stops here: the evidence is not counted again
