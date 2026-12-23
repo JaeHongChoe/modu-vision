@@ -107,6 +107,10 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await page.keyboard.press(']');
   await expect(position(page)).toHaveText('16 / 24');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  // 줄여 본 사진이라 한 번 더 눌러야 기록한다.
+  await page.keyboard.press('Shift+N');
+  await expect(page.locator('.reduced-photo')).toContainText('줄여 보고 있습니다');
+  await expect(position(page)).toHaveText('16 / 24');
   await page.keyboard.press('Shift+N');
   await expect(
     page.getByText('16번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
@@ -114,9 +118,13 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await expect(position(page)).toHaveText('17 / 24');
   // 박스를 그리고 떠난 15번 사진은 확인 전이고, 불량 없음으로 확인한 16번 사진만 확인됨이 되었다.
   await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(15);
-  await expect(
-    page.locator('.strip').getByRole('button', { name: /, 박스 1개, 확인 전$/ }),
-  ).toHaveCount(1);
+  const open = page.locator('.strip').getByRole('button', { name: /, 박스 1개, 확인 전$/ });
+  await expect(open).toHaveCount(1);
+  await open.click();
+  await expect(position(page)).toHaveText('15 / 24');
+  await expect(stage(page)).toHaveAttribute('aria-busy', 'false');
+  await page.keyboard.press('c');
+  await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(16);
 });
 
 test('박스 색은 종류별이고 겹선의 바깥 검정은 중간 회색 사진 위에서 3:1 이상이며, 이름표는 박스 바깥 위에 있다', async ({
@@ -383,4 +391,10 @@ test('마스크 편집기: 획을 놓자마자 ]를 눌러도 그 획을 저장�
   await expect(pos).not.toHaveText(first);
   await expect(page.locator('.toast')).toContainText('영역이 저장되었고 확인 전입니다');
   expect(await reviewed()).toBe(before);
+  // 그 사진을 다시 열고 C를 눌러야 확인한 사진이 하나 는다.
+  await page.locator('.toast').getByRole('button').click();
+  await expect(pos).toHaveText(first);
+  await expect(mask).toHaveAttribute('aria-busy', 'false');
+  await page.keyboard.press('c');
+  await expect.poll(reviewed).toBe(before + 1);
 });

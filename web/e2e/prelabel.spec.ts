@@ -242,6 +242,8 @@ test('제안이 없는 사진도 Shift+N으로 검수 기록과 확인 상태를
   await page.keyboard.press(']');
   await expect(page.getByText('이 사진에는 제안이 없습니다.', { exact: false })).toBeVisible();
   await page.keyboard.press('Shift+N');
+  await expect(page.locator('.reduced-photo')).toBeVisible();
+  await page.keyboard.press('Shift+N');
   await expect(page.locator('.box.proposal')).toHaveCount(1);
   await page.keyboard.press('[');
   await expect(page.getByText('worker님이 확인을 완료했습니다.')).toBeVisible();

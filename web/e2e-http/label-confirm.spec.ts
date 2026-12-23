@@ -363,6 +363,8 @@ for (const viewport of [
       await page.keyboard.press('Escape');
       await page.keyboard.press('a');
       await expect.poll(savedArea(id, 1)).toEqual({ reviewed: false, areas: ['얼룩'] });
+      // 채택한 영역을 화면이 다시 받은 뒤에 칠한다 (받는 동안의 획은 놓이지 않는다).
+      await expect(page.getByText(/칠한 종류: 얼룩/)).toBeVisible();
       await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
       await drag(page, [0.05, 0.1], [0.12, 0.1]);
       await page.keyboard.press('Control+s');

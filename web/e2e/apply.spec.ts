@@ -117,8 +117,13 @@ test('마스크 편집: 칠하고, 되돌리고, 다각형·사각형·지우개
   // 저장
   await page.keyboard.press('Control+s');
   await expect(page.getByText('저장했습니다.')).toBeVisible();
-  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
+  await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
   await expect(page.getByText(/저장 전/)).toHaveCount(0);
+  await expect(page.getByText('아직 확인하지 않음', { exact: true })).toBeVisible();
+  // 저장은 확인이 아니다. C로 확인하면 다음 사진이 열리므로 돌아와 상태를 본다.
+  await page.keyboard.press('c');
+  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
+  await page.keyboard.press('[');
   await expect(page.getByText('확인함', { exact: true })).toBeVisible();
 });
 
@@ -140,7 +145,11 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await drag(page, [0.3, 0.3], [0.6, 0.5]);
   await expect(page.getByText(/사진을 옮기면 변경을 저장합니다/)).toBeVisible();
   await page.keyboard.press('PageUp');
-  await expect(page.getByText('저장했습니다.')).toBeVisible();
+  await expect(page.getByText(/^14번 사진은 영역이 저장되었고 확인 전입니다/)).toBeVisible();
+  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
+  await page.getByRole('button', { name: '14번 사진 열기' }).click();
+  await ready(page);
+  await page.keyboard.press('c');
   await expect(page.getByText('확인한 사진 12 / 14장')).toBeVisible();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page).toHaveURL(/\/train$/);

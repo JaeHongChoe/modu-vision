@@ -108,7 +108,8 @@ export function RotatedControls({
         <DirectionSetting
           projectId={projectId}
           enabled={directionEnabled}
-          show={anyRotated || shape === 'rotated'}
+          // 방금 그린 회전 박스의 사진은 아직 확인 전이라 anyRotated에 들지 않는다.
+          show={anyRotated || shape === 'rotated' || Boolean(r)}
         />
       </div>
     </details>

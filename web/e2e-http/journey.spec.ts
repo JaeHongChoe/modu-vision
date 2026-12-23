@@ -1120,6 +1120,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     },
   );
   expect(conflict.ok()).toBeTruthy();
+  await stage.getByRole('button', { name: /긁힘 박스/ }).click();
   await stage.getByRole('button', { name: /긁힘 박스/ }).press('ArrowRight');
   await expect(page.getByRole('alert')).toContainText('최신 박스를 불러왔습니다');
   const originalStageWidth = (await stage.boundingBox())!.width;
@@ -1174,7 +1175,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   }
   await page.getByRole('button', { name: /part-02.png/ }).click();
   await addClass('찍힘');
-  await stage.getByRole('button', { name: /긁힘 박스/ }).focus();
+  await stage.getByRole('button', { name: /긁힘 박스/ }).click();
   await button('찍힘').click();
   await expect(page.locator('.boxlist')).toContainText('1. 찍힘');
   await button('긁힘').click();

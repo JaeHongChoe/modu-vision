@@ -401,6 +401,10 @@ test('마스크를 그리는 중에는 확인하지 않고 저장을 시작하�
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
   await expect(page.locator('.save-line')).toContainText('저장됨');
   expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.keyboard.press('c');
+  await expect
+    .poll(async () => (await photosOf(id)).find((p) => p.reviewed)?.maskClasses)
+    .toEqual(['긁힘']);
 });
 
 async function maskInk(page: Page) {
@@ -470,7 +474,11 @@ for (const format of ['마스크 PNG', 'LabelMe JSON']) {
     await page.goto(`/p/${id}/data`);
     await expect(mask(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
     await paint(page, [0.2, 0.3], [0.6, 0.5]);
-    await page.keyboard.press('Control+s');
+    // 확인한 사진만 내려받는다. C로 확인하면 다음 사진이 열리므로 돌아온다.
+    await page.keyboard.press('c');
+    await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
+    await page.keyboard.press('[');
+    await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
     const download = page.getByRole('button', { name: format, exact: true });
     await expect(download).toBeEnabled();
     const photo = (await photosOf(id))[0]!;
@@ -596,7 +604,15 @@ test('앞선 사진의 박스 저장 오류는 다음 사진을 저장한 뒤에
   await page.getByRole('button', { name: '다시 저장' }).click();
   await expect.poll(stored).toBe(2);
   await expect(page.locator('.save-line.error')).toHaveCount(0);
-  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  const checked = async () => (await photosOf(id)).filter((p) => p.reviewed).length;
+  expect(await checked()).toBe(0);
+  await page.keyboard.press('c');
+  await expect.poll(checked).toBe(1);
+  await page.getByRole('button', { name: new RegExp('^' + first!) }).click();
+  await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
+  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+  await page.keyboard.press('c');
+  await expect.poll(checked).toBe(2);
 });
 
 test('원본을 받기 전에 목록에서 편집할 박스를 고를 수 없다', async ({ page }) => {
@@ -936,4 +952,6 @@ test('브라우저에 마스크 복구본을 남기지 못하면 편집 화면�
     .poll(async () => (await photosOf(id)).filter((p) => p.maskClasses?.includes('긁힘')))
     .toHaveLength(1);
   expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed)).toHaveLength(1);
 });
