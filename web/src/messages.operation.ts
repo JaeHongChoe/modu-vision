@@ -739,6 +739,18 @@ export const overview = {
       ? `되돌리기 전 기준에서 자동 합격으로 나간 판정이 ${num(count)}건 있습니다. 프로젝트 설정에서 판정 번호를 보고 다시 확인하십시오.`
       : '',
   /** 담당자가 위 알림을 읽었다고 기록하는 단추 */
+  /** 저장된 내용이 손상되어 대기열에서 뺀 통보와 메일. 무엇에 관한 것이었는지 서버가 다시 알려 줄 수 없다. */
+  unreadNotices: {
+    title: '읽을 수 없는 통보가 있어 보내지 못했습니다',
+    body: (n: number) =>
+      `저장된 내용을 읽을 수 없는 통보 ${num(n)}건을 대기열에서 뺐습니다. 뒤의 통보는 계속 보냅니다. 아래 번호와 시각으로 수신 서버의 기록을 대조하고, 해당 부품의 현재 판정을 결정 기록에서 확인하십시오.`,
+    listLabel: '보내지 못한 통보',
+    item: (channel: 'webhook' | 'mail', id: number, about: string, at: string) =>
+      `${channel === 'mail' ? '메일' : '웹훅'} #${id} · ${about} · ${at}`,
+    decision: (id: string) => `판정 번호 ${id}`,
+    unknown: '종류 미확인',
+    more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
+  },
   upgradeNotices: {
     acknowledge: '위 알림을 확인했습니다',
     askManager: '알림은 담당자나 서버 관리자가 확인했다고 기록할 때까지 남습니다.',

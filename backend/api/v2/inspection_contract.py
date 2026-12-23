@@ -88,7 +88,7 @@ class InspectionPhoto(BaseModel):
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
                          "decision_undone", "legacy_history", "record_behind", "settlement_open",
-                         "region_defect"] | None = None
+                         "region_defect", "deleted_inspection_reject"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
     # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.

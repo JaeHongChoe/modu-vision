@@ -83,6 +83,7 @@ def _ledger(project):
         return None
     db = sqlite3.connect(":memory:", uri=True, timeout=5)
     try:
+        decision_records.record_recovery.as_text(db, path.parent)   # one damaged text stops no other record
         db.execute("ATTACH DATABASE ? AS mes", (path.resolve().as_uri() + "?mode=ro",))
     except BaseException:
         db.close()

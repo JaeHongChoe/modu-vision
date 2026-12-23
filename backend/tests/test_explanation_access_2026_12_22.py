@@ -128,6 +128,22 @@ def test_a_waiting_line_record_hides_the_same_picture(team, monkeypatch, stored)
     assert other.get(url).json()["available"]
 
 
+def test_a_damaged_text_of_a_waiting_line_record_stops_no_other_map(team, monkeypatch):  # noqa: F811
+    """One byte that is no UTF-8 made SQLite's whole answer unreadable. The record still waits for what is left of it."""
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    project, _, root, url = inspected(app.state.core, owner, monkeypatch)
+    other = join(app, owner, url.split("/inspections/")[0], "inspector")
+    unrelated = url.replace("/photos/1/", "/photos/2/")
+    line_record(project, "pending", digest="damaged", data=(root / "1").read_bytes())
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=cast(replace(cast(body as blob),cast('damaged' as blob),x'ff') as text)"
+                   " where id='line-1'")
+    said = other.get(unrelated).raise_for_status().json()
+    assert said["available"], said
+    assert other.get(url).raise_for_status().json()["reasonCode"] == "second_check"   # known by its picture
+
+
 def test_the_waiting_records_are_found_by_index(server, monkeypatch):  # noqa: F811
     project, *_ = inspected(*server, monkeypatch)
     with decision_records.connection(store.v2_dir(project)) as db:

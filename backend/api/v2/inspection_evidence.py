@@ -160,7 +160,7 @@ def interpreted(text):
     if not isinstance(facts.get("previousDecision"), dict | None):
         wrong.add("previousDecision")
     whole = (not wrong and isinstance(regions, list) and len(known) == len(regions) and "fingerprint" in facts
-             and facts.get("needsReview") in (False, True))
+             and isinstance(facts.get("needsReview"), bool))   # a number is no answer: 0 is not the "no" of this program
     facts.update({key: None for key in wrong}, regions=known)
     facts.setdefault("pixels", None)
     if not whole:
@@ -301,7 +301,7 @@ def stored(db, pid):
 
 # Where ``interpreted`` finds that not all of the evidence can be read, for a query over ``evidence``.
 NOT_WHOLE = """case when not json_valid(details) or json_type(details) is not 'object' then 1 else
-    coalesce(json_extract(details,'$.needsReview'),5) not in (0,1)
+    coalesce(json_type(details,'$.needsReview'),'') not in ('true','false')
     or coalesce(json_type(details,'$.fingerprint'),'') not in ('text','null')
     or coalesce(json_type(details,'$.pixels'),'null') not in ('text','null')
     or coalesce(json_type(details,'$.sourceRun'),'null') not in ('text','null')

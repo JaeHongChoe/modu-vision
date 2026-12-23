@@ -75,7 +75,7 @@ describe('통보 주소 거절 code', () => {
     expect(t(null, 'destination_unresolved')).toContain('DNS');
     expect(t(null, 'invalid_url')).toContain('형식');
     // 보내지 않고 내린 통보는 실패로 읽히지 않는다.
-    for (const code of ['superseded', 'record_missing']) {
+    for (const code of ['superseded', 'record_missing', 'notice_rewritten', 'notice_unreadable']) {
       expect(t(null, code)).toContain('보내지 않음');
       expect(t(null, code)).not.toContain('실패');
     }

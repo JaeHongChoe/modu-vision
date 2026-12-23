@@ -261,11 +261,11 @@ def drift_thresholds(project_id: str, request: Request, body: Thresholds) -> Thr
 
 
 def queue_alerts(directory):
-    try:
+    from . import unstarted
+
+    with unstarted.logged(directory, "Drift watch unavailable"):   # the daily alerts below must still go out
         from .drift_watch import tick
         tick(directory)
-    except Exception:  # the daily alerts below must still go out
-        logger.exception("Drift watch unavailable")
     if not (directory / decision_records.FILE).is_file():
         return   # nothing was decided yet, so no day waits here
     with decision_records.connection(directory) as db:

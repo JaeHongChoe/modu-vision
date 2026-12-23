@@ -317,6 +317,7 @@ def _result_source(project, model_id, photo_id, reader):
 
 
 def _inspection_source(project, jid, pid, archives, reader):
+    from . import field_evidence
     from . import inspection, inspection_region
     from .original_input import stored_issue
     # Before the run's snapshot: a decision or an opinion saved in between leaves the photo waiting, never open.
@@ -339,7 +340,7 @@ def _inspection_source(project, jid, pid, archives, reader):
     if project["task"] != "classification" or {"candidates", "scoreMap", "denseScoreMap"} & item.keys():
         raise Unavailable("unsupported_model")
     if (inspection.failed(item) or not item.get("prediction")
-            or (item.get("fieldAssignment") or {}).get("stream") == "audit"):
+            or field_evidence.assigned(item).get("stream") == "audit"):
         raise Unavailable("no_prediction")
     model_id = spec.get("modelId")
     if not model_id:
