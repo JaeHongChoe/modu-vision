@@ -1279,7 +1279,7 @@ def _unreadable_records(root):
             continue
         with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             record_recovery.as_text(db, store.parent)
-            if not db.execute("select 1 from sqlite_master where type='table' and name='decisions'").fetchone():
+            if not {"id", "body"} <= {row[1] for row in db.execute("pragma table_info(decisions)")}:
                 continue
             found = [str(key).removeprefix(record_recovery.NO_TEXT) for key, in db.execute(
                 f"select id from decisions where {record_recovery.UNREADABLE} order by rowid")]

@@ -25,7 +25,7 @@ from backend.tests.folder_admin import admin_client, grant
 from backend.tests.test_api_v2 import create, png
 from backend.tests.test_crosscheck_verdict import decide as answer, stored_evaluation_pass, terminal, upload  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import ledger, photo, run_id
-from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import later
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, later
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_deleted_reject_2026_12_23 import CODE as DELETED_REJECT, deleted
 from backend.tests.test_notice_follow_2026_12_23 import announced, drain, told
@@ -321,6 +321,7 @@ def restored_elsewhere(case, archive, target):
     root = Path(case.project["project_dir"]).parent.parent
     team_restore.restore(target, archive)
     case.receiver.directory = target / case.receiver.directory.relative_to(root)
+    _restart(decision_records._manifest(case.receiver.directory))   # what was told is compared only in a started project
     drain(case)   # nothing leaves without an address
     with decision_records.connection(case.receiver.directory) as db:
         assert db.execute("update mes.hook set url='',secret=''").rowcount == 1
@@ -577,8 +578,9 @@ def test_one_record_that_is_no_text_does_not_stop_a_restore(made, gone, reviewer
     word(api, other, "NG").raise_for_status()
     source = Path(project["project_dir"]).parent.parent
     with decision_records.connection(Path(project["project_dir"]) / "v2") as db:   # a path that a restore elsewhere rewrites
-        db.execute("update mes.decisions set body=json_set(body,'$.file_path',?) where id=?",
-                   (str(source / "projects" / "part.png"), key(run)))
+        body, = db.execute("select body from mes.decisions where id=?", (key(run),)).fetchone()
+        db.execute("update mes.decisions set body=? where id=?", (
+            json.dumps({**json.loads(body), "file_path": str(source / "projects" / "part.png")}, ensure_ascii=False), key(run)))
     before = {name: record["verdict"] for name, record in ledger(api, base).items()}
     assert before[key(run)] == PASS
     spoiled = spoil(project, key(run))
