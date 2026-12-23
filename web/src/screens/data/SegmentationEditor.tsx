@@ -387,7 +387,9 @@ export function SegmentationEditor({
   // 확인한 사진에서는 저장하지 않은 획이 있을 때만 한다 (획을 저장하고 다음 사진으로).
   const reviewable = canvasState.painted && (!info.reviewed || dirty);
   const confirmPhoto = () => {
-    if (!showMask || waiting || !reviewable) return;
+    // 방금 마친 획은 아직 화면 상태(reviewable)에 없을 수 있다. 편집 영역에 직접 묻는다.
+    const pending = canvas.current?.strokes().length ?? 0;
+    if (!showMask || waiting || (!reviewable && pending === 0)) return;
     if (recovery.offer) return toast(S.recoveryPending);
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
       if (!mask.reviewed || !hasAreas(mask)) return toast(S.emptyMask(cur + 1));

@@ -588,7 +588,7 @@ export function DetectionEditor({
 
   const confirmBoxes = () => {
     if (!photo || locked || awaitingProposals || review.batch) return;
-    if (edits.reviewedOf(photo.id) || boxes.length === 0 || unfinished()) return;
+    if (edits.reviewedOf(photo.id) || !edits.boxesOf(photo.id).length || unfinished()) return;
     const id = photo.id;
     const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
     void edits.confirm(id, 'boxes').then((ok) => {

@@ -495,6 +495,26 @@ test('마지막 박스를 지우면 확인 전이 되고 되돌리면 박스와 
   await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 0 });
 });
 
+test('다각형을 닫자마자 누른 C도 그 영역까지 저장하고 확인한다', async ({ page }) => {
+  const id = await project('segmentation', '닫자마자 확인', smallPhotos(3));
+  await openAreas(page, id);
+  for (const n of [1, 2, 3]) {
+    await at(page, n, 3);
+    await mask(page).focus();
+    await page.keyboard.press('p');
+    const r = (await mask(page).boundingBox())!;
+    for (const [x, y] of [
+      [0.2, 0.2],
+      [0.5, 0.2],
+      [0.5, 0.6],
+    ] as const)
+      await page.mouse.click(r.x + r.width * x, r.y + r.height * y);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('c');
+    await expect.poll(savedArea(id, n)).toEqual({ reviewed: true, areas: ['긁힘'] });
+  }
+});
+
 test('저장하지 못한 확인은 그 뒤에 그린 박스에 이어지지 않는다', async ({ page }) => {
   const id = await project('detection', '확인 저장 실패', smallPhotos(2));
   await openBoxes(page, id);
