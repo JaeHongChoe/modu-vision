@@ -268,6 +268,17 @@ def test_no_stored_setting_opens_a_pass_again(operating, monkeypatch, setting):
     assert line(operating, part())["reasons"] == [HIDDEN]
 
 
+def test_a_project_restored_from_its_backup_still_gives_no_pass(operating, tmp_path):
+    from backend.api.routes_project import _load_project_unfenced
+    from backend.engine.project_archive import create_archive, restore_archive
+    project = operating[3]
+    activate(project)
+    archive = create_archive(project, tmp_path / "archives")
+    restored = _load_project_unfenced(restore_archive(Path(archive["archive_path"]), tmp_path / "new"))
+    result = routes._predict(None, restored, MODEL, part(), "piece.png")
+    assert (result["verdict"], result["reason"]) == ("REVIEW", HIDDEN)
+
+
 def test_the_policy_and_the_approval_say_the_same(operating, monkeypatch):
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
@@ -678,7 +689,7 @@ def test_a_live_copy_that_is_late_goes_to_the_review_folder(operating, output, m
         db.execute("create table snapshots(pid integer primary key, copied integer not null default 0)")
         db.execute("insert into snapshots(pid) values(1)")
         db.commit()
-        recipe = json.loads(db.execute("select spec from run").fetchone()[0])
+        recipe = dict(json.loads(db.execute("select spec from run").fetchone()[0]), watch=dict(copyTo=str(output)))
         fd = os.open(output, os.O_RDONLY)
         try:
             inspection.copy_watch_results(root, db, fd, recipe=recipe, project=project)
