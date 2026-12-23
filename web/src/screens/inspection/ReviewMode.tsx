@@ -26,6 +26,7 @@ import {
 import {
   ROW_PAGE,
   useCapabilities,
+  useInspection,
   useInspectionPhotoView,
   useInspectionUrls,
   useInspectionViewUrl,
@@ -169,9 +170,12 @@ export function ReviewMode({
     busy,
     undoing,
     inFlight,
+    sending,
     events,
   } = useDecisions(project.id, run, rows, notify);
   const last = currentLast(recorded, rows);
+  /** 검사 요약을 받은 시각: 그 뒤에 보낸 확정은 요약의 재검 수에 아직 들어 있지 않다 */
+  const summaryAt = useInspection(project.id, run.id).dataUpdatedAt;
   const lastNormal = run.policy?.normalLabel ?? project.normalLabel;
   const periodFor = useMemo(() => watchPeriods(run, lastNormal), [run, lastNormal]);
   /** 합격 확정을 한 번 더 기다리는 사진 번호 (모델이 불량으로 본 사진) */
@@ -263,11 +267,14 @@ export function ReviewMode({
   const hasMore = more?.hasMore ?? false;
   const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
   // 아직 읽지 않은 쪽이 있으면 읽은 줄만 세면 적게 보이므로 서버가 센 재검 수를 쓴다
-  // (연달아 확정하는 동안에는 다음 요약을 받을 때 줄어든다. 저장 중인 장수는 따로 보인다).
+  // (요약을 받은 뒤에 보낸 확정은 빼서, 빠르게 확정하는 동안에도 수가 멈추지 않는다).
   const remaining = remainingReview({
     loaded: loadedRemaining,
     hasMore: hasMore || more?.includesPending === false,
     serverCount: openReviewCount(run),
+    summaryAt,
+    sending,
+    events,
   });
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)

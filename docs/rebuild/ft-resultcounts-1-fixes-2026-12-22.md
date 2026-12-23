@@ -170,7 +170,7 @@
 | `backend/tests/test_crosscheck_resultcounts_2026_12_22.py` | 이 브랜치의 시험. 정리 시험은 담당자가 정리하는 저쪽 것 | C1, C2, C4 |
 | `docs/manual/inspector.md` | 4단계는 `확인 대기 N장`, 5단계는 되돌리면 재검 | C2 |
 | `web/src/messages.ts` | `처리 완료 · 확인 대기`와 저쪽의 당시 판정 문구 | 한 이름, 한 현재 판정 |
-| `web/src/screens/inspection/ReviewMode.tsx` | 저쪽의 장수(`openReviewCount`). 요약에서 추정해 빼는 계산은 되살리지 않음 | C9 지적 |
+| `web/src/screens/inspection/ReviewMode.tsx` | 저쪽의 장수(`openReviewCount`). 요약에서 빼는 계산은 이때 되살리지 않았고, 2026-12-23에 보낸 시각으로 견주는 계산으로 되살림(마지막 절) | C9 지적 |
 | `web/src/manualPhrases.test.ts` | 양쪽 항목 | 없음 |
 | `web/src/api/generated.ts` | 저쪽 것을 두고 다시 생성 | 생성 파일 |
 

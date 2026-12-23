@@ -71,6 +71,9 @@ describe('남은 확인 수', () => {
     loaded: 40,
     hasMore: true,
     serverCount: 200,
+    summaryAt: 1000,
+    sending: [],
+    events: [],
   };
 
   it('목록을 다 읽었으면 읽은 대기 행 수가 남은 수다', () => {
@@ -81,8 +84,22 @@ describe('남은 확인 수', () => {
     expect(remainingReview(base)).toBe(200);
   });
 
+  it('보낸 확정은 서버 응답 전부터 남은 수에서 빠진다', () => {
+    expect(remainingReview({ ...base, sending: [1100, 1200, 1300, 1400, 1500] })).toBe(195);
+  });
+
+  it('요약을 받은 뒤의 확정만 더 빼고, 요약에 이미 들어간 확정은 두 번 빼지 않는다', () => {
+    const events = [
+      { at: 900, delta: -1 },
+      { at: 1100, delta: -1 },
+      { at: 1200, delta: -1 },
+      { at: 1300, delta: 1 },
+    ];
+    expect(remainingReview({ ...base, events })).toBe(199);
+  });
+
   it('읽은 대기 행보다 작게 보이지 않는다', () => {
-    expect(remainingReview({ ...base, serverCount: 10 })).toBe(40);
+    expect(remainingReview({ ...base, serverCount: 10, sending: [1100, 1200] })).toBe(40);
   });
 });
 
