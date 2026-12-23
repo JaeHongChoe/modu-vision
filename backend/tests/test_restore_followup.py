@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from backend import team_restore
-from backend.api.v2 import decision_records, inspection, notice_follow, operations_status, unread_notices
+from backend.api.v2 import decision_records, inspection, notice_follow, operations_status, restored_passes, unread_notices
 from backend.main import create_app
 from backend.tests.folder_admin import admin_client, grant
 from backend.tests.test_api_v2 import create, png
@@ -256,6 +256,7 @@ def restored_ledger(case):
     with closing(sqlite3.connect(ledger)) as db, db:
         db.execute("delete from hook")
     assert team_restore._hold_notifications(root, {"receivers": [str(ledger.relative_to(root))]})
+    team_restore._mark_restored(root)
     team_restore._tell_again(root)
     drain(case)   # nothing leaves without an address
     count = len(told(case))
@@ -431,7 +432,8 @@ def test_a_waiting_pass_that_stands_no_more_corrects_the_receiver(stopped, since
 
 @pytest.mark.parametrize("field", ("photoHash", "modelId"))
 def test_a_waiting_pass_of_another_photo_or_model_is_another_content(field, reviewers, monkeypatch):  # noqa: F811
-    """The exception for a restored pass is for the same record, the same photo and the same model, and nothing wider."""
+    """The exception for a restored pass is for the same record, the same photo and the same model, and nothing wider: this
+    one is held for a person (``restored_passes``)."""
     case = waiting_pass(reviewers, monkeypatch)
     (number,), (notice,) = case.receiver.numbers, case.receiver.sent
     assert notice[field]
@@ -439,12 +441,15 @@ def test_a_waiting_pass_of_another_photo_or_model_is_another_content(field, revi
     with decision_records.connection(case.receiver.directory) as db:
         assert db.execute(f"update mes.outbox set body=json_set(body,'$.{field}','another')").rowcount == 1
     tried_again(case)
-    assert case.receiver.numbers[-1] != number and case.receiver.sent[-1]["noticeRevision"] > notice["noticeRevision"]
+    assert (case.receiver.numbers, case.receiver.sent) == ([number], [notice])
+    with decision_records.connection(case.receiver.directory) as db:
+        assert [item["decisionId"] for item in restored_passes.listed(db)["items"]] == [case.id]
+        assert not db.execute("select count(*) from mes.outbox").fetchone()[0]
 
 
 def test_a_number_that_last_said_no_pass_is_not_used_for_the_pass_after_a_restore(reviewers, monkeypatch):  # noqa: F811
     """The pass was held back for a second person, the receiver was told so under this number, and then the check was
-    switched off again."""
+    switched off again. Under a new number it would stand above a reject told since: it leaves under none."""
     case = waiting_pass(reviewers, monkeypatch)
     percent(case.api, case.base, 100)
     with decision_records.connection(case.receiver.directory) as db:
@@ -455,8 +460,9 @@ def test_a_number_that_last_said_no_pass_is_not_used_for_the_pass_after_a_restor
     before = len(case.receiver.sent)
     restored_ledger(case)
     tried_again(case)
-    assert {n["verdict"] for n in case.receiver.sent[before:]} == {PASS} and held_by_receiver(case) == PASS
-    assert not set(case.receiver.numbers[before:]) & set(case.receiver.numbers[:before])
+    assert case.receiver.sent[before:] == []
+    with decision_records.connection(case.receiver.directory) as db:
+        assert [item["decisionId"] for item in restored_passes.listed(db)["items"]] == [case.id]
 
 
 @pytest.mark.parametrize("broken", ("cut off", "its name"))
@@ -649,6 +655,7 @@ def test_the_restore_names_the_time_after_which_decisions_are_missing(two_projec
     team_restore.restore(tmp_path / "restored", archive)
     line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith("확인 필요 · 이 백업은 ")]
     assert datetime.fromisoformat(taken).astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)") in line
+    assert datetime.now().astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:") in line
     assert "불합격을 포함해 이 서버에 없습니다" in line and "그 시스템의 기록으로 확인하십시오" in line
     assert "기준 시각이 기록되어 있지 않습니다" in team_restore._newer_decisions(None)
 

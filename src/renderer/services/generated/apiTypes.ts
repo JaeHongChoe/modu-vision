@@ -2874,6 +2874,7 @@ export type OperationsStatus = {
   receiverReentry?: ReceiverReentry | null;
   heldNotices?: HeldNotices | null;
   unreadNotices?: UnreadNotices | null;
+  restoredPasses?: RestoredPasses | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -3759,6 +3760,18 @@ export type RestoreRecord = {
 export type RestoreRequest = {
   target_dir: string;
   expected_archive_sha256: string;
+};
+
+export type RestoredPass = {
+  decisionId: string;
+  name?: string | null;
+};
+
+export type RestoredPasses = {
+  count: number;
+  reason?: "restored_pass_held";
+  message: string;
+  items: Array<RestoredPass>;
 };
 
 export type RetentionPinRequest = {

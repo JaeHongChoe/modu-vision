@@ -5,9 +5,10 @@ if [[ $(id -u) == 0 ]]; then
     exit 1
 fi
 # --ack-pretrained-removal: accept that the listed operating models lose their designation at the first start.
+# --ack-earlier-clock: go on although this server's clock is before the time of the backup, because that time is the wrong one.
 ack=()
-if [[ ${1:-} == --ack-pretrained-removal ]]; then ack=("$1"); shift; fi
-if [[ $# != 1 ]]; then echo "사용법: MV_DATA=/absolute/path deploy/$(basename "$0") [--ack-pretrained-removal] ARCHIVE" >&2; exit 2; fi
+while [[ ${1:-} == --ack-pretrained-removal || ${1:-} == --ack-earlier-clock ]]; do ack+=("$1"); shift; done
+if [[ $# != 1 ]]; then echo "사용법: MV_DATA=/absolute/path deploy/$(basename "$0") [--ack-pretrained-removal] [--ack-earlier-clock] ARCHIVE" >&2; exit 2; fi
 archive=$(realpath -m "$1")
 root=${MV_DATA:?MV_DATA를 지정하십시오.}
 if [[ $root != /* ]]; then root="$PWD/$root"; fi

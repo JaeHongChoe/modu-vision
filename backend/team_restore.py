@@ -660,11 +660,32 @@ def _hold_notifications(root, manifest):
     return held
 
 
+def _mark_restored(root):
+    """No record of the backup is raised to a pass here before a person has decided it, and every new notice stands above
+    what the original server can have sent (``restored_passes``)."""
+    from backend.api.v2 import record_recovery, restored_passes
+
+    for path in sorted(_decision_stores(root)):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                record_recovery.as_text(db, path.parent)
+                if {"id", "body"} <= {row[1] for row in db.execute("pragma table_info(decisions)")}:
+                    restored_passes.mark(db, sorted((path.parent / "inspections").glob("*/run.sqlite")))
+        except sqlite3.Error as exc:
+            raise ValueError("재확인 필요 · 백업에 있던 판정을 표시하지 못했습니다.") from exc
+
+
+NUMBERS_AHEAD = 10_000_000   # delivery numbers between the last one of the backup and the first one after the restore
+
+
 def _renumber_notices(root):
     """New notices get numbers that the original server cannot have used after this backup was made.
 
     A receiver ignores a project and delivery number it has seen before. A restored server that counted on from the
-    backup would repeat the numbers of the days since then, and those verdicts would be dropped without a word."""
+    backup would repeat the numbers of the days since then, and those verdicts would be dropped without a word. The clock
+    alone does not say how far to go: it can be behind the one the last numbers were made with."""
     for path in sorted(_decision_stores(root)):
         if path.is_symlink() or not path.is_file():
             continue
@@ -674,7 +695,7 @@ def _renumber_notices(root):
                 if not {"hook", "outbox", "sqlite_sequence"} <= tables or not db.execute("select 1 from hook").fetchone():
                     continue
                 row = db.execute("select seq from sqlite_sequence where name='outbox'").fetchone()
-                number = max(row[0] if row else 0, int(time.time()))
+                number = max((row[0] if row else 0) + NUMBERS_AHEAD, int(time.time()))
                 db.execute("delete from sqlite_sequence where name='outbox'")
                 db.execute("insert into sqlite_sequence(name,seq) values('outbox',?)", (number,))
         except sqlite3.Error as exc:
@@ -708,8 +729,9 @@ def _tell_again(root):
                     db.execute(f"update notice_told set sure=0 where verdict not in {passes}")
                     db.execute(f"""update notice_told set sure=1 where verdict in {passes}
                                    and coalesce(queued,0) not in (select id from outbox)""")
-                if "outbox" not in tables:
+                if not {"outbox", "restored_revision"} <= tables:
                     continue
+                lowest, = db.execute("select floor from restored_revision").fetchone()
                 for column in ("revision integer", "sent text"):   # an outbox of an earlier version
                     if column.split()[0] not in columns:
                         db.execute(f"alter table outbox add column {column}")
@@ -734,22 +756,46 @@ def _tell_again(root):
                     and coalesce(case when json_valid(d.body) then json_extract(d.body,'$.verdict') end,'') not in {passes}
                     """).fetchall()
                 for oid, row, revision in waiting:
-                    revision = max(revision + 1, int(time.time() * 1000))
+                    revision = max(revision + 1, lowest)
                     db.execute("update decision_revisions set revision=? where rowid=?", (revision, row))
                     db.execute("update outbox set revision=? where id=?", (revision, oid))
         except sqlite3.Error as exc:
             raise ValueError("재확인 필요 · 다시 보낼 판정 통보를 기록하지 못했습니다.") from exc
 
 
+def _now():
+    return datetime.fromtimestamp(time.time(), timezone.utc)
+
+
+def _shown_time(moment):
+    return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")
+
+
+def _check_clock(manifest, acknowledged):
+    """A clock that is before the time of the backup is wrong, or was when the backup was made. The notices after a restore
+    are numbered from it, so an administrator looks first. ``acknowledged``: they know that the time of the backup is the
+    wrong one. A time that cannot be read is refused with the comparison of the archive, and an old archive has none."""
+    from backend.api.v2.operation_trends import decision_time_utc
+
+    try:
+        taken = decision_time_utc(json.loads(manifest)["snapshot_at"])
+    except (ValueError, OverflowError, KeyError, TypeError):
+        return
+    if _now() < taken and not acknowledged:
+        raise ValueError(f"이 서버의 시각 {_shown_time(_now())}이 백업을 만든 시각 {_shown_time(taken)}보다 이릅니다. 서버의 시각을 "
+                         "맞춘 뒤 다시 복원하십시오. 백업을 만든 시각이 잘못 기록된 것을 확인했으면 --ack-earlier-clock 옵션을 붙여 "
+                         "다시 실행하십시오.")
+
+
 def _newer_decisions(snapshot_at):
     """What nobody can see in the restored data: the decisions made after the backup."""
     try:
-        moment = datetime.fromisoformat(snapshot_at).astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")
-        since = f"이 백업은 {moment}의 기록입니다."
+        since = f"이 백업은 {_shown_time(datetime.fromisoformat(snapshot_at))}의 기록입니다."
     except (TypeError, ValueError, OverflowError):
         since = "이 백업에는 기준 시각이 기록되어 있지 않습니다. 백업 파일을 만든 시각을 기준으로 삼으십시오."
     return (f"확인 필요 · {since} 그 뒤에 내린 판정은 불합격을 포함해 이 서버에 없습니다. 판정 통보나 라인 응답을 받는 시스템에 "
-            "그 뒤의 판정이 남아 있으면 그 판정이 더 새로운 것입니다. 그때부터 판정한 부품은 그 시스템의 기록으로 확인하십시오.")
+            "그 뒤의 판정이 남아 있으면 그 판정이 더 새로운 것입니다. 그때부터 판정한 부품은 그 시스템의 기록으로 확인하십시오. "
+            f"이 서버의 시각은 {_shown_time(_now())}입니다. 실제 시각과 다르면 서비스를 시작하지 말고, 시각을 맞춘 뒤 새 폴더에 다시 복원하십시오.")
 
 
 PRETRAINED_CACHE = "PRETRAINED_WEIGHTS_CACHE_DIR"
@@ -1348,6 +1394,7 @@ def restore_legacy(root, archive_sha256, *, acknowledged=False):
     dropped = _drop_subscriptions(root)
     _end_sign_ins(root)
     _distrust_derived(root)
+    _mark_restored(root)
     _renumber_notices(root)
     _tell_again(root)
     actual = inventory(root)
@@ -1386,9 +1433,11 @@ WITHHELD_NOTICE = {
 
 
 def check_members(tar):
-    """Refuse an archive entry a backup never writes: absolute or parent paths, devices, FIFOs, outside links."""
+    """Refuse an archive entry a backup never writes: absolute or parent paths, devices, FIFOs, outside links. Returns the
+    text of the manifest (None: an old archive), which is the last entry and is read here on the way."""
     from pathlib import PurePosixPath
 
+    manifest = None
     for item in tar:
         name = PurePosixPath(item.name)
         if INCOMPLETE in name.parts or AWAITING in name.parts:
@@ -1401,6 +1450,9 @@ def check_members(tar):
             base = name.parent if item.issym() else PurePosixPath()
             if INCOMPLETE in target.parts or target.is_absolute() or ".." in (base / target).parts:
                 raise ValueError(f"백업 파일의 링크가 데이터 폴더 밖을 가리킵니다 · {item.name[:200]}")
+        if item.isfile() and name == PurePosixPath(MANIFEST):
+            manifest = tar.extractfile(item).read()
+    return manifest
 
 
 def _restore_prefix(root):
@@ -1520,7 +1572,7 @@ def finish_restore(root):
         os.close(fd)
 
 
-def restore(root, archive, *, acknowledged=False):
+def restore(root, archive, *, acknowledged=False, earlier_clock=False):
     if archive.resolve().is_relative_to(root.resolve()):
         raise ValueError("백업 파일이 복원 대상 안에 있습니다. 백업 파일과 분리된 새 경로에 복원하십시오.")
     # Serialize from admission until publication. A second command cannot distinguish a live restore
@@ -1531,23 +1583,25 @@ def restore(root, archive, *, acknowledged=False):
                 _review_pretrained(root, waiting["archiveSha256"], waiting.get("original"), acknowledged)
                 finish_restore(root)
             return
-        _restore_locked(root, archive, acknowledged=acknowledged)
-
-
-def _restore_locked(root, archive, *, acknowledged=False):
-    begin_restore(root)
-    try:
-        # Use one open file for extraction and the administrator's receipt, even if the path is replaced.
+        # Use one open file for the checks, extraction and the administrator's receipt, even if the path is replaced.
         with archive.open("rb") as source:
             before = os.fstat(source.fileno())
             with tarfile.open(fileobj=source) as tar:
-                check_members(tar)
-                tar.extractall(root, filter="data")
+                _check_clock(check_members(tar), earlier_clock)   # nothing is changed before
             source.seek(0)
-            archive_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
-            after = os.fstat(source.fileno())
-            if (before.st_size, before.st_ctime_ns) != (after.st_size, after.st_ctime_ns):
-                raise ValueError("복원 중 백업 파일이 바뀌었습니다. 파일을 대조한 뒤 다시 복원하십시오.")
+            _restore_locked(root, source, before, acknowledged=acknowledged)
+
+
+def _restore_locked(root, source, before, *, acknowledged=False):
+    begin_restore(root)
+    try:
+        with tarfile.open(fileobj=source) as tar:
+            tar.extractall(root, filter="data")
+        source.seek(0)
+        archive_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+        after = os.fstat(source.fileno())
+        if (before.st_size, before.st_ctime_ns) != (after.st_size, after.st_ctime_ns):
+            raise ValueError("복원 중 백업 파일이 바뀌었습니다. 파일을 대조한 뒤 다시 복원하십시오.")
         if not (root / MANIFEST).exists():
             restore_legacy(root, archive_sha256, acknowledged=acknowledged)
             finish_restore(root)
@@ -1577,6 +1631,7 @@ def _restore_locked(root, archive, *, acknowledged=False):
         _end_sign_ins(root)
         _distrust_derived(root)
         waiting = _hold_notifications(root, manifest)
+        _mark_restored(root)
         _renumber_notices(root)
         _tell_again(root)
         actual = inventory(root)
@@ -1673,6 +1728,7 @@ def main():
     # deploy/backup-scheduled and deploy/upgrade name their runs so the storage screen can tell them apart.
     parser.add_argument("--kind", choices=BACKUP_KINDS, default=os.environ.get("MV_BACKUP_KIND") or "manual")
     parser.add_argument("--ack-pretrained-removal", action="store_true")
+    parser.add_argument("--ack-earlier-clock", action="store_true")
     args = parser.parse_args()
     if args.action == "restore" and args.root.is_symlink():
         print("복원 실패 · 복원 대상에 바로 가기를 사용할 수 없습니다.", file=sys.stderr)
@@ -1718,7 +1774,7 @@ def main():
             else:
                 if root.exists() and not (root / INCOMPLETE).is_file() and not _empty_volume(root):
                     raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
-                restore(root, archive, acknowledged=args.ack_pretrained_removal)
+                restore(root, archive, acknowledged=args.ack_pretrained_removal, earlier_clock=args.ack_earlier_clock)
                 print("복원 완료 · 서비스 시작 후 관리 화면에서 서버 폴더를 다시 승인하고 검사 화면에서 실시간 검사를 다시 시작하십시오.")
     except PretrainedReview as exc:
         print(exc, file=sys.stderr)

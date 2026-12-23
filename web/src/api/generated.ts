@@ -2866,6 +2866,7 @@ export type OperationsStatus = {
   receiverReentry?: ReceiverReentry | null;
   heldNotices?: HeldNotices | null;
   unreadNotices?: UnreadNotices | null;
+  restoredPasses?: RestoredPasses | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -4085,6 +4086,18 @@ export type RestoreRecord = {
   decisions: number;
   modelFiles?: number | null;
   resetItems?: Array<"assistant" | "service" | "subscription" | "tls" | "webhook"> | null;
+};
+
+export type RestoredPass = {
+  decisionId: string;
+  name?: string | null;
+};
+
+export type RestoredPasses = {
+  count: number;
+  reason?: "restored_pass_held";
+  message: string;
+  items: Array<RestoredPass>;
 };
 
 export type ResultPhoto = {

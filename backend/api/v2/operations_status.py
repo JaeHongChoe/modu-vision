@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, restored_passes, routes, store, unread_notices, unstarted
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -324,6 +324,8 @@ class OperationsStatus(BaseModel):
     receiverReentry: ReceiverReentry | None = None
     heldNotices: HeldNotices | None = None
     unreadNotices: unread_notices.UnreadNotices | None = None
+    # Passes that are held back after a restore until a person has decided the record.
+    restoredPasses: restored_passes.RestoredPasses | None = None
     activeRejectStop: RejectStop | None = None
     exceptionWithdrawal: ExceptionWithdrawal | None = None
     missTargetReset: MissTargetReset | None = None
@@ -565,6 +567,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["heldNotices"] = dict(count=held, reason=decision_records.NOTICE_UNREADABLE,
                                              message=decision_records.NOTICES_HELD)
             result["unreadNotices"] = unread_notices.listed(db)
+            result["restoredPasses"] = restored_passes.listed(db)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
             elif decision_records.held_after_restore(db):

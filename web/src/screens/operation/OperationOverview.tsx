@@ -19,6 +19,7 @@ import { Fragment, useId } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
+import { RestoredPasses } from './RestoredPasses';
 import { DriftWatchCard } from './DriftWatch';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
@@ -927,6 +928,7 @@ function OperationalNotices({
           body={status.data.heldNotices.message}
         />
       )}
+      {status.data?.restoredPasses && <RestoredPasses held={status.data.restoredPasses} />}
       <DeliveryFailures
         projectId={project.id}
         admin={admin}

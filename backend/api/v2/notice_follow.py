@@ -150,7 +150,7 @@ def expected(project, state, identifiers):
     change. With them change the model's passes that rested on what those people said: of the same picture, and, when the
     field evidence becomes another one, every pass of the model (one person's catches are none while they wait, and too few
     of them close the automatic pass)."""
-    from . import decision_records, field_evidence, field_reviews, pass_stops, record_recovery
+    from . import decision_records, field_evidence, field_reviews, pass_stops, record_recovery, restored_passes
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
@@ -192,12 +192,13 @@ def expected(project, state, identifiers):
             after = passes(state)
         finally:
             field_evidence.supposed.reset(token)
+        kept = {row[0] for row in rows if restored_passes.marked(db, row[0])}   # no pass of them is told
     found = dict(ended=set(), standing=set(), notices=0)
     for (identifier, told, _), was, then in zip(rows, before, after):
         if was is None or then is None or then == was:
             continue
         found["standing" if then else "ended"].add(identifier)
-        found["notices"] += listens and told is not None and then != (told in PASS)
+        found["notices"] += listens and told is not None and then != (told in PASS) and not (then and identifier in kept)
     return found
 
 
@@ -333,9 +334,10 @@ def _keep(db, place):
 
 def _differing(directory, db, rows):
     """``{id: does it pass now}`` of the rows whose told verdict is not the one of now. A record that is gone from the
-    ledger, or that nobody can read there, passes no more, and the others are compared as ever. None: nothing can be said
-    about any pass now."""
-    from . import decision_records, pass_stops, record_recovery
+    ledger, or that nobody can read there, passes no more, and the others are compared as ever. A pass that is held after a
+    restore (``restored_passes``) is no difference, and a record that was held and is none any more is one. None: nothing
+    can be said about any pass now."""
+    from . import decision_records, pass_stops, record_recovery, restored_passes
 
     if not rows:
         return {}
@@ -359,7 +361,10 @@ def _differing(directory, db, rows):
             passes, item = False, None
         _named(directory, identifier, body is not None and item is None)
         # (What was told can be damaged itself: then nobody knows it, and it is told again.)
-        if passes is not None and (passes != (verdict in PASS) or not sure or verdict not in KNOWN):
+        if passes is not None and restored_passes.held(db, identifier):
+            if not passes:
+                found[identifier] = False
+        elif passes is not None and (passes != (verdict in PASS) or not sure or verdict not in KNOWN):
             found[identifier] = passes
     return found
 
@@ -424,7 +429,7 @@ def _line_agrees(directory, identifier, passes):
 def _queue(directory, looked, identifiers, page, place):
     """Ask again where nothing can change, and queue, in one step with how far the comparison came. A project that is
     busy does not keep the notices of the others waiting: the same records are compared again."""
-    from . import decision_records, unread_notices
+    from . import decision_records, restored_passes, unread_notices
 
     lock = store.project_lock(dict(project_dir=str(directory.parent)))
     if not lock.acquire(timeout=LOCK_SECONDS):
@@ -438,12 +443,18 @@ def _queue(directory, looked, identifiers, page, place):
                                  where t.id in (select value from json_each(?)) or t.pixels in (select value from json_each(?))""",
                               (json.dumps(sorted(identifiers)), json.dumps(looked))).fetchall()
             bodies, before = {row[0]: row[4] for row in rows}, {row[0]: row[1] for row in rows}
+            sure = {row[0] for row in rows if row[2]}
             differs = _differing(directory, db, rows)
             if differs is None:
                 return
             for identifier, passes in differs.items():
                 if passes and identifier not in identifiers:
                     continue   # a pass only as it was asked above (``_line_agrees``)
+                if passes and restored_passes.hold(db, identifier):
+                    continue
+                restored_passes.no_pass(db, identifier)
+                if not passes and identifier in sure and before[identifier] in KNOWN and before[identifier] not in PASS:
+                    continue   # it was held, and the receiver holds the re-check
                 known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier
                 decision_records.queue_notice(db, identifier, bodies[identifier] if known else gone(directory, identifier),
                                               follow=True)
@@ -481,7 +492,7 @@ def first_start(directory, change):
     gets ONE notice with the number and the place of the list. In steps, each stored; a server that stops goes on where
     it was. Returns whether the change is done. Until then only rejects are sent of the records still to be compared
     (``decision_records._next_notice``)."""
-    from . import decision_records
+    from . import decision_records, restored_passes
 
     seen = _seen.setdefault(str(directory), {})
     if change in seen.setdefault("changes", set()):
@@ -515,7 +526,9 @@ def first_start(directory, change):
             if differs is None:
                 return False
             for identifier, *_ in rows:
-                if identifier not in differs or differs[identifier] and identifier not in agreed:
+                # (A restored record that no person has decided since is told as no pass: ``follow`` holds it.)
+                if identifier not in differs or differs[identifier] and (
+                        identifier not in agreed or restored_passes.marked(db, identifier)):
                     db.execute("delete from mes.notice_change_items where change=? and id=?", (change, identifier))
                     continue
                 verdict = "합격" if differs[identifier] else "재검"

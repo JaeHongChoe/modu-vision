@@ -745,6 +745,13 @@ export const overview = {
     unknown: '종류 미확인',
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
+  /** 복원한 백업에 있던 판정 가운데 사람이 다시 판정할 때까지 합격 통보를 보류한 것 */
+  restoredPasses: {
+    title: '복원 뒤 합격 통보를 보류했습니다',
+    listLabel: '합격 통보를 보류한 판정',
+    item: (name: string | null, id: string) => (name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`),
+    more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
+  },
   upgradeNotices: {
     acknowledge: '위 알림을 확인했습니다',
     askManager: '알림은 담당자나 서버 관리자가 확인했다고 기록할 때까지 남습니다.',
