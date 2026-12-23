@@ -76,7 +76,8 @@ export function sessionCheck(request: SessionRequest) {
 }
 
 /**
- * 현재 로그인의 401이면 로그인 화면으로 돌려보낸다. 변경 요청이 거절되었으면 그 사실을 남겨
+ * 현재 로그인의 401이거나 서버가 로그인이 끝난 까닭(X-Session-End)을 보내면 로그인 화면으로 돌려보낸다.
+ * 까닭이 있는 403은 변경에 필요한 쿠키가 없거나 다른 로그인의 것일 때다. 변경 요청이 거절되었으면 그 사실을 남겨
  * 다시 로그인한 뒤 "저장되지 않았습니다"를 보인다. 조용히 사라지는 작업이 없게 한다.
  */
 export function checkSession(
@@ -85,7 +86,7 @@ export function checkSession(
   request?: SessionRequest,
   sent = loginRevision,
 ) {
-  if (status !== 401 || typeof window === 'undefined') return;
+  if ((status !== 401 && !(status === 403 && end)) || typeof window === 'undefined') return;
   const reason: SessionEnd = end && ENDS.includes(end) ? (end as SessionEnd) : 'ended';
   let unsaved: UnsavedAction | null = null;
   const method = (request?.method ?? 'GET').toUpperCase();

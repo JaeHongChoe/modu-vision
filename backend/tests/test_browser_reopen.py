@@ -57,7 +57,7 @@ def test_both_cookies_live_equally_long_wherever_they_are_set(team):  # noqa: F8
     headers = {'Origin': ORIGIN, 'X-CSRF-Token': signed_in.json()['csrf_token']}
     renewed = client.post('/api/session/renew', headers=headers, json={'password': PASSWORD})
     assert renewed.status_code == 200, renewed.text
-    limit = app.state.session_policy.absolute_seconds if hasattr(app.state, 'session_policy') else 12 * 3600
+    limit = 12 * 3600
     for response in (signed_in, renewed):
         session, token = lifetimes(response)
         assert session == token and limit - 60 < session <= limit

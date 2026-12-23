@@ -69,10 +69,11 @@ if (
     (value) => value,
   );
   const stdio = ['inherit', 'pipe', 'pipe'];
-  // npx is a .cmd file on Windows, which only a shell starts.
+  // npx is a .cmd file on Windows, which only a shell starts. wsl.exe takes an option in quotes for a command.
+  const quoted = (part) => (/^[\w./:\\=-]+$/.test(part) ? part : `"${part}"`);
   const child =
     process.platform === 'win32'
-      ? spawn([command, ...args.map((part) => `"${part}"`)].join(' '), { shell: true, stdio })
+      ? spawn([command, ...args.map(quoted)].join(' '), { shell: true, stdio })
       : spawn(command, args, { stdio });
   through(child.stdout, process.stdout, secrets);
   through(child.stderr, process.stderr, secrets);

@@ -286,12 +286,25 @@ class TeamAccess:
                 if request.method not in {'GET', 'HEAD'}:
                     if wrong := address_refusal(request, self.origins):
                         return await reject(403, code=wrong)
+                    # Ending this one sign-in needs no token: a person must always be able to leave, and the check
+                    # above has shown that the request comes from the server's own page.
+                    if path != '/api/session/logout' or scope['query_string']:
+                        try:
+                            await run_in_threadpool(self.accounts.cookie_session, token,
+                                                    request.headers.get('x-csrf-token', ''))
+                        except (OSError, sqlite3.OperationalError) as error:
+                            return await account_storage_failure(error)
+                        except ValueError:
+                            # Not a matter of rights: the browser lost the token, or it belongs to another sign-in.
+                            return await reject(403, 'missing')
+                elif path == '/api/session/me' and request.query_params.get('optional') == '1':
+                    # A page that opens without the token could only look. It asks for a sign-in instead.
                     try:
-                        await run_in_threadpool(self.accounts.cookie_session, token, request.headers.get('x-csrf-token', ''))
+                        await run_in_threadpool(self.accounts.cookie_session, token, request.cookies.get(CSRF, ''))
                     except (OSError, sqlite3.OperationalError) as error:
                         return await account_storage_failure(error)
                     except ValueError:
-                        return await reject(403)
+                        return await JSONResponse(None)(scope, receive, headers)
                 if actor.get('password_change_required') and path not in TEMPORARY_PASSWORD_PATHS:
                     return await reject(403, code='password_change_required')
                 # Changes count as activity; reads do not, so screens that poll cannot keep an idle session alive.
@@ -404,10 +417,11 @@ def set_device_marker(response, accounts, user):
 
 def set_session_cookies(response, session, policy):
     lifetime = max(0, int(session['absolute_expires_at'] - time.time()))
-    # The cookie lives to the absolute limit; the server enforces the shorter idle limit.
+    # Both cookies live to the absolute limit; the server enforces the shorter idle limit. Without a lifetime of its
+    # own the second would end with the browser and leave a sign-in that can read and change nothing.
     response.set_cookie(COOKIE, session['token'], httponly=True, secure=True, samesite='strict',
                         max_age=lifetime, path='/')
-    response.set_cookie(CSRF, session['csrf_token'], secure=True, samesite='strict', path='/')
+    response.set_cookie(CSRF, session['csrf_token'], secure=True, samesite='strict', max_age=lifetime, path='/')
     return response
 
 

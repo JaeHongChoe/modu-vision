@@ -1,4 +1,4 @@
-import { expect, test, type Download } from '@playwright/test';
+import { chromium, expect, test, type Download } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,16 +69,28 @@ test('서버의 개인 키로 서명한 다른 사이트의 인증서는 신뢰�
  * Windows PC에서 보내는 처음 한 시간: 첫 계정, 프로젝트, 사진, 학습, 검사, 한 장의 판정, 운영 화면, 기록과 보고서.
  * 인증서를 신뢰한 뒤에 돈다. 사진은 모두 시험이 만든 합성 PNG이고, 파일과 폴더 이름에는 한글과 빈칸이 있다.
  */
-test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 한다', async ({
-  page,
-  browser,
-  context,
-}, info) => {
+test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 한다', async ({ browser }, info) => {
   test.setTimeout(1_800_000);
   const tag = randomBytes(3).toString('hex');
   const work = mkdtempSync(join(tmpdir(), '윈도 사진 '));
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // 사람이 쓰는 브라우저처럼 프로필을 디스크에 두고 연다: 닫았다가 다시 열어도 같은 프로필이다
+  const profile = mkdtempSync(join(tmpdir(), 'mv-profile-'));
+  const { channel, launchOptions, locale } = info.project.use;
+  const open = async () => {
+    const opened = await chromium.launchPersistentContext(profile, {
+      ...launchOptions,
+      channel,
+      locale,
+      viewport: null,
+      baseURL: process.env.MV_TEAM_URL!,
+      acceptDownloads: true,
+    });
+    const first = opened.pages()[0] ?? (await opened.newPage());
+    first.on('pageerror', (error) => errors.push(error.message));
+    return [opened, first] as const;
+  };
+  let [context, page] = await open();
   /** Windows가 받아들이는 이름으로 저장하고 내용을 돌려준다 */
   const keep = async (download: Promise<Download>) => {
     const file = await download;
@@ -171,6 +183,21 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       );
       expect((await ask(page, '/projects/' + id)).value.activeModelId).toBeTruthy();
       // 판정할 사진이 남도록 모든 사진을 사람이 보게 한다
+      expect((await ask(page, '/projects/' + id, 'PATCH', { reviewThreshold: 1 })).status).toBe(
+        200,
+      );
+    });
+
+    await test.step('브라우저를 닫았다가 다시 연다: 다시 로그인하지 않고 이어서 저장한다', async () => {
+      await context.close();
+      [context, page] = await open();
+      await page.goto('/');
+      await expect(page.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
+      const kept = (await context.cookies()).filter((cookie) =>
+        ['__Host-mv-session', '__Host-mv-csrf'].includes(cookie.name),
+      );
+      expect(kept).toHaveLength(2);
+      expect(Math.abs(kept[0]!.expires - kept[1]!.expires)).toBeLessThan(2);
       expect((await ask(page, '/projects/' + id, 'PATCH', { reviewThreshold: 1 })).status).toBe(
         200,
       );
@@ -301,10 +328,18 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       await local.close();
     });
 
+    await test.step('로그아웃한다', async () => {
+      await page.getByLabel(/계정 메뉴/).click();
+      await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+      await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
+    });
+
     // 화면을 재는 시험(screens.spec.ts)이 같은 프로젝트와 검사를 연다
     writeFileSync(join(outFolder(), 'place.json'), JSON.stringify({ project: id, run }));
     expect(errors).toEqual([]);
   } finally {
+    await context.close();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     rmSync(work, { recursive: true, force: true });
   }
 });

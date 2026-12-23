@@ -80,7 +80,7 @@ def test_the_session_cookie_is_bound_and_dies_with_every_way_a_session_ends(team
     assert "secure" in csrf and "samesite=strict" in csrf and "httponly" not in csrf
     headers = {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
     # The cookie alone does not authorize a write.
-    assert client.post("/api/session/logout", headers={"Origin": ORIGIN}).status_code in (401, 403)
+    assert client.post("/api/session/activity", headers={"Origin": ORIGIN}).status_code in (401, 403)
 
     # 1. Signing out ends that session for every holder of the cookie.
     stolen = copy(app, client)
