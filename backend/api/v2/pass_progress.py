@@ -202,8 +202,8 @@ def confirmed_parts(db, key, since, received=None):
             continue
         try:
             at = datetime.fromisoformat(row.get("secondCheckedAt") or row["overrideHistory"][-1]["at"]).timestamp()
-        except (KeyError, IndexError, TypeError, ValueError):
-            continue   # nothing says when it was confirmed: it does not make the rate look faster
+        except (KeyError, TypeError, ValueError):
+            continue
         parts[part] = min(at, parts.get(part, at))
     return sum(at >= since for at in parts.values()), first
 

@@ -1,13 +1,12 @@
 """Home cards from catalog metadata and aggregate inspection results."""
 import json
 import sqlite3
-from itertools import islice
 from pathlib import Path
 import time
 from typing import Literal
 
 from .designation import PassCriterion, needs_pretrained_file
-from .paging import Limit, Offset, visible_projects
+from .paging import Limit, Offset, project_page
 from .response_models import ProjectTask, TrainingDeviceState
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -278,10 +277,9 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []
     from . import carried
-    # A project whose start raised is in ``stoppedProjects`` and takes no place on a page: a reader who moves on by
-    # the number of projects it got would otherwise take the page for the last one and miss the others.
-    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"]))
-    for project in islice(started, offset, offset + limit):
+    for project in project_page(request, offset, limit):
+        if unstarted.held(project["project_dir"]):
+            continue
         seen.append(project)
         # Counts, passes and the next review are not answered from a project whose inspections are still
         # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.

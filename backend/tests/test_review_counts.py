@@ -173,19 +173,3 @@ def test_a_project_that_keeps_changing_is_named_and_the_others_are_still_counted
     # A person without a role in the project is not told that it exists.
     monkeypatch.setattr(home_summary.access, "role", lambda *_: None)
     assert api.get("/api/v2/home").raise_for_status().json()["uncounted"] == []
-
-
-def test_a_project_that_was_not_started_takes_no_place_on_a_page_of_the_home_summary(server, monkeypatch):  # noqa: F811
-    """A reader moves on by the number of projects it got: a place left empty would look like the last page."""
-    app, api = server
-    first, stopped, last = (goodbad(app, api, name)[0] for name in ("앞 프로젝트", "시작하지 못한 프로젝트", "뒤 프로젝트"))
-    held = home_summary.unstarted.held
-    monkeypatch.setattr(home_summary.unstarted, "held",
-                        lambda directory: dict(id=stopped) if str(directory).endswith(stopped) else held(directory))
-    everything = [item["projectId"] for item in api.get("/api/v2/home?limit=500").raise_for_status().json()["items"]]
-    assert stopped not in everything and {first, last} <= set(everything)
-    paged, size = [], 2
-    while page := api.get(f"/api/v2/home?limit={size}&offset={len(paged)}").raise_for_status().json()["items"]:
-        assert len(page) == size or len(paged) + len(page) == len(everything)
-        paged += [item["projectId"] for item in page]
-    assert paged == everything

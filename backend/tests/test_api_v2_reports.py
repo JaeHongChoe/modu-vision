@@ -444,7 +444,8 @@ def test_signed_report_does_not_call_a_reject_finished_while_its_second_person_i
         state["secondCheckPercent"] = 100
         state["reviewResults"] = {key: dict(
             kind="second", id=key, item=key, source="inspection", run=jid, photoId="1", decision=decision,
-            firstReviewer="첫검사자", who="재확인자", action="agree", at="2026-12-02T02:00:00Z")} if agreed else {}
+            firstReviewer="첫검사자", who="재확인자", action="agree", verdict=decision,   # J2: stored with the value agreed with
+            at="2026-12-02T02:00:00Z")} if agreed else {}
     book = ledger()
     ref = book.submit(dict(workspace_id="local", project_id=project["id"], actor_id="test", mode="local"),
                       project["project_dir"], "inspection", {}, job_id=jid)

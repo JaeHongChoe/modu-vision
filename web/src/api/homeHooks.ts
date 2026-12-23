@@ -99,13 +99,8 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     if (!projects) return;
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
-    // 요약의 목록에 없어도 프로젝트 목록에는 있는 것: 세지 못한 프로젝트와 서버가 시작하지 못한 프로젝트
-    const named = [
-      ...(current.uncounted ?? []),
-      ...(current.stoppedProjects ?? []).filter((p) => p.reason === 'project_not_started'),
-    ].filter((p) => p.projectId && byId.has(p.projectId));
     const changed =
-      current.items.length + named.length !== projects.length ||
+      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;
