@@ -408,7 +408,7 @@ def test_a_copy_the_server_moved_still_expires_at_its_new_place(tmp_path, snapsh
     assert copied.installation.sweep().removed == 1 and files(copied.output) == [f"{copied.within}{neighbour.name}"]
     neighbour.unlink()
     copied.installation.sweep()
-    assert [path.name for path in copied.output.iterdir()] == ([] if snapshot else sorted({before, after}))
+    assert sorted(path.name for path in copied.output.iterdir()) == ([] if snapshot else sorted({before, after}))
 
 
 @pytest.mark.parametrize("snapshot", ["", SNAPSHOT], ids=["live", "per-verdict"])
