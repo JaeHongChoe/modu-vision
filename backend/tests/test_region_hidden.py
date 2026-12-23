@@ -20,7 +20,7 @@ import pytest
 from fastapi import Request, UploadFile
 from PIL import Image
 
-from backend.api.v2 import (acceleration, decision_reasons, decision_records, designation, inspection,
+from backend.api.v2 import (acceleration, calibration, decision_reasons, decision_records, designation, inspection,
                             inspection_folders, inspection_region, line_inference, localization_gate, model_manifests, packages, pass_stops,
                             report_cover, report_tables, routes, store, training_options)
 from backend.api.v2.errors import ApiV2Error
@@ -90,7 +90,7 @@ def operating(server, monkeypatch):  # noqa: F811
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *_: "fixture")
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(threshold=.5, reviewAllNormal=False))
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=30, missed=0))
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=30, missed=0, split="test"))
     # The release of line passes is a switch of its own (``line_answers``, where that module exists); here it is on.
     if importlib.util.find_spec("backend.api.v2.line_answers"):
         monkeypatch.setattr("backend.api.v2.line_answers.PASS_RELEASED", True)
@@ -128,7 +128,10 @@ def upload(api, base, name="piece.png", data=None):
 
 
 def decide(api, run, decision, **extra):
+    """As the review screen sends it (``canOverride``): an answer that is no re-check is changed with ``override``."""
     photo, = api.get(run + "/photos").json()["items"]
+    if photo["decision"] is None and photo["verdict"] in ("OK", "NG") and not photo.get("needsReview"):
+        extra["override"] = True
     if decision == "OK":
         extra["visibleMs"] = 600   # a person who passes a photo has it open first
     api.post(run + "/photos/1/decision", json=dict(
@@ -452,6 +455,15 @@ def test_a_record_without_its_policy_is_not_read_as_judged_on_the_whole_photo(po
     assert inspection_region.outlived_record(dict(record, policy=dict(reviewThreshold=.5)), back_to_whole) is None
 
 
+@pytest.mark.parametrize("policy", ["damaged", dict(inspectionRegion="damaged"), dict(inspectionRegion=[1])])
+def test_a_record_nobody_can_interpret_is_held_and_stops_nothing_else(policy):
+    record = dict(verdict="합격", policy=policy)
+    region = {inspection_region.KEY: dict(inspection_region.empty(1), exclude=[KEEP])}
+    assert inspection_region.outlived_record(record, region) == UNREADABLE
+    assert calibration._same_region(record, {}, inspection_region.digest_of(region[inspection_region.KEY]), True) is False
+    assert report_cover.scored_region_label("damaged") == "확인 불가"
+
+
 def test_a_saved_policy_always_says_that_it_was_read(operating):
     """``recorded_digest`` tells a policy that was read by its threshold, also in a project without a region."""
     _, api, pid, _ = operating
@@ -531,7 +543,7 @@ def test_an_undo_brings_no_pass_back(operating, monkeypatch, source, after, reas
         passed, = api.get(run + "/photos").json()["items"]
         assert passed["verdict"] == "OK"
         put(api, base, 1, **after).raise_for_status()
-        decide(api, run, "NG", override=True)
+        decide(api, run, "NG")
         rejected, = api.get(run + "/photos").json()["items"]
         assert rejected["decision"] == "NG"
         delivered = receiver(project, monkeypatch)
@@ -581,11 +593,13 @@ def judged_with_it_hidden(operating):
     first = line(operating, part(), key="first")
     assert first["verdict"] == "합격"
     activate(project)
-    region = json.dumps(inspection_region.receipt(store.metadata(project)[0]))
+    state = store.metadata(project)[0]
+    region, revision = json.dumps(inspection_region.receipt(state)), inspection_region.revision(state)
     with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("update mes.decisions set body=json_set(body,'$.policy.inspectionRegion',json(?)) where id=?",
-                   (region, first["decisionId"]))
-        db.execute("update mes.line_requests set decision=json_set(decision,'$.policy.inspectionRegion',json(?))", (region,))
+        db.execute("update mes.decisions set body=json_set(body,'$.policy.inspectionRegion',json(?),'$.regionRevision',?) "
+                   "where id=?", (region, revision, first["decisionId"]))
+        db.execute("update mes.line_requests set decision="
+                   "json_set(decision,'$.policy.inspectionRegion',json(?),'$.regionRevision',?)", (region, revision))
     return api, base
 
 
@@ -613,9 +627,11 @@ def test_an_unchanged_region_and_a_person_keep_their_pass(operating, output):
     row = exported(api, run)
     assert row["현재 판정"] == "합격" and region_column(row)["value"] == "판 1"
     # A person looked at the original, hidden places included.
-    decide(api, run, "NG", override=True)
-    decide(api, run, "OK", override=True)
     put(api, base, 1, exclude=[COVER]).raise_for_status()
+    assert exported(api, run)["현재 판정"] == "재검"
+    decide(api, run, "OK")
+    assert exported(api, run)["현재 판정"] == "합격"
+    put(api, base, 2, include=[INNER]).raise_for_status()
     assert exported(api, run)["현재 판정"] == "합격"
     assert api.post(run + "/copy", json={"folder": "target"}).json()["copied"] == {"합격": 1}
 

@@ -35,7 +35,7 @@ def test_summary_includes_last_line_and_watch_beyond_ten_pages(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10003, passed=0, failed=10001, sorted=0, waiting=2,
-                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST})
+                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[])
     assert len(response.content) < 500
 
 
@@ -125,7 +125,7 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
-                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST})
+                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[])
     with ledger.connection(directory) as db:
         assert before == db.execute("select body from mes.decisions order by id").fetchall()
 
@@ -173,4 +173,4 @@ def test_summary_accepts_a_day_with_fall_back(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=day)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=0, passed=0, failed=0, sorted=0, waiting=0,
-                                   confirmed=0, trial=0, lineLast=None, lastByWatch={})
+                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[])

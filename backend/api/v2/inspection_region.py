@@ -276,7 +276,7 @@ def recorded_digest(record):
     if not isinstance(policy, dict):
         return None
     if KEY in policy:
-        return (policy[KEY] or {}).get("digest")
+        return policy[KEY].get("digest") if isinstance(policy[KEY], dict) else None
     return geometry.WHOLE_PHOTO if "reviewThreshold" in policy else None
 
 

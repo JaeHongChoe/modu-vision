@@ -113,7 +113,10 @@ def lower95(k, n):
 def _same_region(item, assignment, digest, edited):
     """Require the prediction's region, including for projects returned to whole-photo inspection."""
     from . import inspection_region
-    receipt = (item.get("policy") or {}).get("inspectionRegion") or {}
+    policy = item.get("policy") or {}
+    receipt = (policy.get("inspectionRegion") or {}) if isinstance(policy, dict) else None
+    if not isinstance(receipt, dict):
+        return False   # a record nobody can interpret is no evidence, and keeps the others from nothing
     recorded = inspection_region.recorded_digest(item)
     key = assignment.get("key")
     if key:
@@ -317,8 +320,8 @@ def schema(db):
 
 
 def safety_row(db, model_id):
-    schema(db)
-    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone()
+    made = db.execute("select 1 from mes.sqlite_master where name='reject_safety'").fetchone()
+    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone() if made else None
     return json.loads(row[0]) if row else dict(since=0., suspended=False)
 
 
@@ -387,6 +390,7 @@ def refresh_model_safety(db, model_id, item):
     at = datetime.now(timezone.utc).isoformat()
     row = dict(row, suspended=True, suspendedAt=at, samples=n, overturned=k,
                pendingAtStop=pending, overturnLower95=bound)
+    schema(db)
     db.execute("insert or replace into mes.reject_safety values(?,?)", (model_id, json.dumps(row)))
     sample = (f"두 사람 확인을 마치지 않은 {pending}장을 포함한 불합격 표본 {n}장 중 {k}장에 양품 판정이 있습니다."
               if pending else f"확인한 불합격 표본 {n}장 중 {k}장이 양품이었습니다.")
@@ -427,9 +431,7 @@ def reject_hold(db, state, model_id):
     saved = (state.get(STATE) or {}).get(model_id) or {}
     if saved.get("automaticReject") is False:
         return "calibration"
-    schema(db)
-    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone()
-    return "reject_safety" if row and json.loads(row[0]).get("suspended") else None
+    return "reject_safety" if safety_row(db, model_id).get("suspended") else None
 
 
 def project_reject_hold(project, state, model_id):

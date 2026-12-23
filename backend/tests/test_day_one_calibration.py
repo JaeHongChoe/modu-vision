@@ -712,9 +712,11 @@ def _reviewed_photo(db, *, at="2026-01-01T00:03:00Z", source="run"):
 
 
 def _opinion(rev=3, **changes):
+    # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with; one without a verdict of its
+    # own is no agreement. The agreement here is stored as the product stores it now.
     key = f"second/inspection/run-1/{rev}"
     check = dict(id=key, item=key, kind="second", source="inspection", action="agree", run="run",
-                 photoId="1", firstReviewer="first", decision="NG", who="second", at="2026-01-01T00:04:00Z")
+                 photoId="1", firstReviewer="first", decision="NG", verdict="NG", who="second", at="2026-01-01T00:04:00Z")
     return {key: dict(check, **changes)}
 
 

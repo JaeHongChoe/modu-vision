@@ -131,6 +131,7 @@ export const mail = {
     reject_suspended: '자동 불합격 중지',
     pass_copy_missing: '거둔 합격의 사본 없음',
     line_pass_withdrawn: '라인 합격의 근거 판정 변경',
+    passes_changed: '여러 기록의 합격 변경',
     test: '시험 메일',
   } as Record<string, string>,
   coverage: (value: MailAttempt['coverage']) => coverageLines(value).join(' · '),

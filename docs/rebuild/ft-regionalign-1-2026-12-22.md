@@ -59,7 +59,7 @@
 
 ## 다른 작업과 합친 결과 (2026-12-23)
 
-판정 출구를 합친 브랜치(`fx-verdictout-1`, eb22b4286)를 이 브랜치에 합쳤습니다. 모든 출구가 `pass_stops.CONDITIONS` 한 목록에 묻고, 가린 영역은 그 목록의 `inspection_region` 항목 하나입니다. 되돌리기, 알림, 복사, 목록에 따로 넣은 것은 없습니다.
+판정 출구를 합친 브랜치(`fx-verdictout-1`, eb22b4286, 이어서 3b8020416)를 이 브랜치에 합쳤습니다. 모든 출구가 `pass_stops.CONDITIONS` 한 목록에 묻고, 가린 영역은 그 목록의 `inspection_region` 항목 하나입니다. 되돌리기, 알림, 복사, 목록에 따로 넣은 것은 없습니다.
 
 ```python
 def _region(stops, given):
@@ -74,7 +74,7 @@ Condition("inspection_region", _of(LINE, PHOTO, by=(OWN,)), _region)
 | --- | --- |
 | 지금 가린 곳이 있음 | `inspection_region_hidden`. 판정 당시와 영역이 같아도, 판정 당시 영역을 몰라도 같음 |
 | 영역이 달라짐 | `inspection_region_changed` |
-| 판정 당시 영역을 모르고, 영역을 쓴 적이 있음 | `inspection_region_unreadable` |
+| 판정 당시 영역을 모르거나 읽을 수 없고, 영역을 쓴 적이 있음 | `inspection_region_unreadable` |
 | 설정을 읽지 못함 | `pass_stops`가 먼저 `pass_unconfirmed`로 답함 |
 | 막을 것이 없음, 또는 사람이 직접 준 합격 | `None` |
 
