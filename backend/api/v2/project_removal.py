@@ -71,6 +71,14 @@ PROGRESS = {"original_transfer", "transfer_rate", "suffixes", "training_keys"}
 RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite"}
 
 
+def _keeps(row):
+    """Whether the file is compared as a file. A lock that the server makes when it first needs one keeps nothing (one
+    byte where the system locks bytes): it refused the approval of a card that was made just before."""
+    name, size, _ = row
+    name = name.rsplit("/", 1)[-1]
+    return re.sub("-(wal|shm|journal)$", "", name) not in RECORDS and not (name.endswith(".lock") and size <= 1)
+
+
 def inventory(project):
     """Every file that the removal deletes, as ``(path in the project folder, size, time of the last change)``. The
     deletion counts its bytes from this list, and the card its kept originals. Links are not followed."""
@@ -125,9 +133,7 @@ def _stored(project):
     # Originals that a model's training record still holds after their photo left the list.
     kept = {name.rsplit("/", 1)[1] for name, _, _ in files if name.startswith(originals)} - listed
     return dict(photos=photos, excluded=excluded, models=models, snapshots=snapshots, trainingOriginals=len(kept),
-                stored=stored, files=_digest(
-                    row for row in files
-                    if re.sub("-(wal|shm|journal)$", "", row[0].rsplit("/", 1)[-1]) not in RECORDS))
+                stored=stored, files=_digest(filter(_keeps, files)))
 
 
 @contextmanager

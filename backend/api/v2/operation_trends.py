@@ -336,16 +336,16 @@ def prepare(db, budget=None, *, directory=None):
 def prepared(directory):
     """The ledger with its trend facts, and the progress of a fill that has not reached every record.
 
-    A read that may not write completes the facts in a private copy. When that takes too long, only the screen can
-    finish the stored ones."""
-    if not read_form.active():
-        with decision_records.reading(directory) as db:
-            yield db, prepare(db, directory=directory)
-        return
-    with decision_records.connection(directory) as db:
-        if db.execute("select 1 from mes.trend_ready where id=? and done", (FILL_REVISION,)).fetchone():
-            yield db, None
-            return
+    A read that may not write completes the facts in a private copy, and so does one of a project without a ledger, for
+    which none is made. When that takes too long, only the screen can finish the stored ones."""
+    if (directory / decision_records.FILE).is_file():
+        with decision_records.connection(directory) as db:
+            if not read_form.active():
+                yield db, prepare(db, directory=directory)
+                return
+            if db.execute("select 1 from mes.trend_ready where id=? and done", (FILL_REVISION,)).fetchone():
+                yield db, None
+                return
     with decision_records.preview_connection(directory, private=True) as db:
         with read_form.unsealed(db):
             progress = prepare(db, directory=directory)

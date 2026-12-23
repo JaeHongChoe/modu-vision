@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import decision_records
+from backend.api.v2 import decision_records, project_removal
 from backend.assistant.approval_delivery import NOT_SHOWN
 from backend.tests.test_assistant_decision_preview import inspection_project, pending
 from backend.tests.test_assistant_product_journeys import API, BASE, session, wait
+from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_team_server import ORIGIN, login
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -124,6 +125,25 @@ def test_no_project_removal_after_a_concurrent_change(session, inspection_projec
         assert item["decision"] == "NG", item
     if change == "region":
         assert item["regionDecisions"][0]["decision"] == "confirm", item
+
+
+def test_a_lock_that_the_server_makes_meanwhile_does_not_refuse_the_removal(session, inspection_project):
+    """The first delivery of a project's notices makes its lock file whenever the service gets to it."""
+    app, client = session
+    pid = inspection_project[0]["project_id"]
+    folder = project_path(app, pid) / "v2"
+    project = project_of(app.state.core, pid)
+    rid, _, event = pending(session, "delete_project", dict(project_id=pid))
+    before = project_removal.preview(project).files
+    for number, name in enumerate(("alert-delivery.lock", "alert-mail.lock", "inspections/new.lock")):
+        (folder / name).write_bytes(b"0" * (number % 2))   # one byte on Windows
+    assert project_removal.preview(project).files == before
+    kept = folder / "inspections/kept.lock"
+    kept.write_text("기록")
+    assert project_removal.preview(project).files != before
+    kept.unlink()
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True))
+    assert client.get(f"{API}/{pid}").status_code == 404
 
 
 @pytest.mark.parametrize("leftover", [False, True])
