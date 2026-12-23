@@ -749,7 +749,8 @@ export const overview = {
   restoredPasses: {
     title: '복원 뒤 합격 통보를 보류했습니다',
     listLabel: '합격 통보를 보류한 판정',
-    item: (name: string | null, id: string) => (name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`),
+    item: (name: string | null, id: string) =>
+      name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`,
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
   upgradeNotices: {
