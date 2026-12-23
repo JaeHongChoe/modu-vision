@@ -25,7 +25,7 @@ PASS = ("합격", "OK")
 HELD = "restored_pass_held"   # in the delivery record, and the reason in the overview
 MESSAGE = ("복원한 백업에 있던 판정 {:,}건이 지금은 합격으로 읽히지만 합격 통보를 보류했습니다. 백업 뒤에 원래 서버가 이 부품을 불합격으로 "
            "통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
-AHEAD = 0   # milliseconds between the restore and the revisions of its first notices
+AHEAD = 48 * 3600 * 1000   # milliseconds between the restore and the revisions of its first notices
 SHOWN = 20
 
 
@@ -73,7 +73,7 @@ def mark(db, runs):
     numbered = db.execute("select 1 from sqlite_master where name='decision_revisions'").fetchone()
     highest = db.execute("select max(revision) from decision_revisions").fetchone()[0] if numbered else None
     before = db.execute("select floor from restored_revision").fetchone()
-    lowest = int(time.time() * 1000)
+    lowest = max(int(time.time() * 1000), highest or 0, before[0] if before else 0) + AHEAD
     db.execute("insert or replace into restored_revision values(1,?)", (lowest,))
     return lowest
 

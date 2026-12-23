@@ -167,9 +167,10 @@ def _schema(db):
     db.execute("""create table if not exists mes.input_stopped(
                   kind text, id text, last_photo text, primary key(kind,id))""")   # ``operations_status.queue_alerts``
     from .alert_mail import schema as mail_schema; mail_schema(db)
-    from . import carried, live_copies, notice_follow, unread_notices
+    from . import carried, live_copies, notice_follow, restored_passes, unread_notices
     carried.schema(db)
     live_copies.schema(db)
+    restored_passes.schema(db)
     notice_follow.schema(db)
     unread_notices.schema(db)
 
@@ -1700,9 +1701,11 @@ def deliver(directory):
 
 def announce(directory, identifier):
     """Queue a decision whose shown verdict changed without a new record (its second person agreed)."""
+    from . import restored_passes
     if (directory / FILE).is_file():
         with connection(directory) as db:
             db.execute("begin immediate")
+            restored_passes.decided(db, identifier)
             row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
             if row:
                 queue_notice(db, identifier, row[0])
@@ -1717,8 +1720,10 @@ def _notice_revision(db, identifier):
 def _new_revision(db, identifier):
     """The next revision of a decision's notices, inside the ledger's write lock: always higher than the one
     before. It starts from the clock (milliseconds), so that a ledger restored from a backup does not go on
-    below what the receiver already has and have its corrections ignored."""
-    revision = max((_notice_revision(db, identifier) or 0) + 1, int(time.time() * 1000))
+    below what the receiver already has and have its corrections ignored. That clock can be behind the one of the original
+    server: after a restore no revision is below ``restored_passes.floor``."""
+    from . import restored_passes
+    revision = max((_notice_revision(db, identifier) or 0) + 1, int(time.time() * 1000), restored_passes.floor(db))
     db.execute("insert or replace into mes.decision_revisions values(?,?)", (identifier, revision))
     return revision
 
@@ -1728,12 +1733,28 @@ def queue_notice(db, identifier, body, *, after=0, follow=False):
     earlier notice of this decision is sent (``_next_notice``, ``_claim``). ``after``: seconds it waits before it
     is due. ``follow``: the record itself was not changed (``notice_follow``); the notice is dropped when the receiver
     turns out to hold its verdict already. Returns its number in the queue (``mes.outbox.id``), or None without a
-    receiver."""
-    from . import notice_follow
+    receiver.
+
+    A pass of a restored record that no person has decided since (``restored_passes``) gets no new revision. What the
+    record says is known when its notice leaves: ``_claim`` then holds the pass, or numbers the re-check anew. While
+    another notice of the record waits, that one asks the same."""
+    from . import notice_follow, restored_passes
+    waits = restored_passes.waits(db, identifier, body)
     if not db.execute("select 1 from mes.hook").fetchone():
         return None
-    oid = db.execute("insert into mes.outbox(body,due,revision,follow) values(?,?,?,?)",
-                     (body, time.time() + after if after else 0, _new_revision(db, identifier), int(follow))).lastrowid
+    oid = revision = sent = None
+    if waits and (record_recovery.readable(body) or {}).get("verdict") in ("합격", "OK"):
+        db.execute("insert or ignore into mes.decision_revisions values(?,1)", (identifier,))
+        revision, sent = _notice_revision(db, identifier), ""
+        found = db.execute(f"select id from mes.outbox where revision=? and {NOTICE_DECISION}=? order by id limit 1",
+                           (revision, identifier)).fetchone()
+        oid = found and found[0]
+    elif waits:
+        restored_passes.no_pass(db, identifier)
+    if oid is None:
+        oid = db.execute("insert into mes.outbox(body,due,revision,follow,sent) values(?,?,?,?,?)",
+                         (body, time.time() + after if after else 0, revision or _new_revision(db, identifier), int(follow),
+                          sent)).lastrowid
     notice_follow.queued(db, identifier, oid)
     return oid
 
@@ -1834,7 +1855,9 @@ def _claim(db, oid, attempts, notice):
     number and the revision to send it under, or None when it is not sent (a newer revision exists, or the queue was
     cleared). Neither ever stands for two contents: the receiver can have the last attempt although its answer was lost,
     and drops a delivery number it knows. So a retry that says something else is a new entry of the queue.
-    The one exception is ``_waited_pass``."""
+    The one exception is ``_waited_pass``. Any other pass of a restored record that no person has decided since the
+    restore is held (``restored_passes``): it leaves the queue without a new revision."""
+    from . import restored_passes
     row = db.execute("select revision,sent,body from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
     if row is None:
         return None
@@ -1844,6 +1867,9 @@ def _claim(db, oid, attempts, notice):
         return None
     content = hashlib.sha256(json.dumps(notice, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     kept = _waited_pass(sent, body, notice)
+    if notice.get("verdict") in ("합격", "OK") and not kept and restored_passes.hold(db, notice["decisionId"]):
+        _discard(db, oid, attempts, restored_passes.HELD)
+        return None
     if sent is not None and sent != content and not kept:
         revision, known = _new_revision(db, notice["decisionId"]), oid
         oid = db.execute("""insert into mes.outbox(body,attempts,due,follow)

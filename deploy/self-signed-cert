@@ -3,27 +3,61 @@
 # day. For trials and internal demonstrations only; replace it with a certificate from the company's or a public
 # certificate authority before production use (docs/deploy.md section 2).
 #
-#   deploy/self-signed-cert [--name vision.example.internal] [--days 365] [--cert FILE --key FILE]
+#   deploy/self-signed-cert [--name vision.example.internal] [--name 192.0.2.10] [--days 365] [--cert FILE --key FILE]
+#   deploy/self-signed-cert --renew [--name ...] [--days 365]
+#   deploy/self-signed-cert --signs-others
 #
+# Repeat --name for every address people type: a name or an IP address (an IP address becomes an IP entry).
 # Defaults: $MV_DATA/tls/server.crt and server.key, the name of this machine, 365 days. Existing files are never
-# replaced; the script stops and says so.
+# replaced; the script stops and says so. Only --renew replaces, and only a pair this script made: with the names of
+# the present certificate unless --name is given. The former certificate stays beside the new one, to be recognised
+# on the PCs that trust it; its key is deleted.
+#
+# The certificate is the server's own and nothing more: it cannot sign another one (CA:FALSE, server
+# authentication). Earlier versions made one that could, so a PC that trusted it trusted every site certificate
+# signed with this server's key. --signs-others succeeds when the present pair is of that kind (deploy/install).
 set -euo pipefail
 umask 077
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
-name= days=365 cert= key=
+names=() days=365 cert= key= renew=0 ask=0
 while (($#)); do
     case $1 in
-        --name) name=$2; shift;;
+        --name) names+=("$2"); shift;;
         --days) days=$2; shift;;
         --cert) cert=$2; shift;;
         --key) key=$2; shift;;
+        --renew) renew=1;;
+        --signs-others) ask=1;;
         *) echo "알 수 없는 인수: $1" >&2; exit 2;;
     esac
     shift
 done
 cert=${cert:-$data/tls/server.crt}
 key=${key:-$data/tls/server.key}
-name=${name:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)}
+
+field() { openssl x509 -in "$cert" -noout "-$1" -nameopt RFC2253 2>/dev/null | cut -d= -f2-; }
+present_names() {
+    openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | sed -n '2p' | tr -d ' ' | tr ',' '\n' |
+        sed -n 's/^DNS://p; s/^IPAddress://p'
+}
+# Made here: issued by itself, a common name alone, and the two names of this machine at the end of its list.
+made_here() {
+    [[ -f $cert && -f $key && ! -L $cert && ! -L $key ]] && [[ -n $(field subject) ]] &&
+        [[ $(field subject) == "$(field issuer)" && $(field subject) =~ ^CN=[^,+]+$ ]] &&
+        [[ $(present_names | tail -n 2 | tr '\n' ' ') == "localhost 127.0.0.1 " ]]
+}
+if ((ask)); then
+    made_here && openssl x509 -in "$cert" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE'
+    exit
+fi
+if ((renew)); then
+    made_here || {
+        echo "이 명령(deploy/self-signed-cert)으로 만든 인증서가 아니어서 바꾸지 않았습니다: $cert" >&2
+        exit 1
+    }
+    ((${#names[@]})) || mapfile -t names < <(present_names | head -n -2)
+fi
+((${#names[@]})) || names=("$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)")
 [[ $days =~ ^[1-9][0-9]{0,3}$ ]] || { echo "--days는 1~9999 사이의 숫자여야 합니다." >&2; exit 2; }
 unusable() {
     echo "인증서에 쓸 수 없는 이름입니다: $name" >&2
@@ -31,27 +65,31 @@ unusable() {
     echo "  브라우저에서 접속할 주소를 --name으로 지정하십시오. 예: deploy/self-signed-cert --name vision.example.internal" >&2
     exit 2
 }
-[[ $name =~ ^[A-Za-z0-9.:-]+$ ]] || unusable "이름에는 영문, 숫자, 점, 하이픈만 쓸 수 있습니다."
-if [[ $name != *:* ]]; then
-    ((${#name} <= 253)) || unusable "이름은 253자까지 쓸 수 있습니다(지금 ${#name}자)."
-    label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-    [[ $name =~ ^$label(\.$label)*$ ]] || unusable "점으로 나눈 각 부분은 1~63자이고 하이픈으로 시작하거나 끝날 수 없습니다."
-fi
-# The common name holds 64 characters at most. Browsers read the full name from subjectAltName.
-common=$name
-((${#common} <= 64)) || common=${name%%.*}
-command -v openssl >/dev/null 2>&1 || { echo "OpenSSL이 없어 인증서를 만들 수 없습니다. 시스템 관리자에게 openssl 설치를 요청하십시오." >&2; exit 1; }
-for path in "$cert" "$key"; do
-    if [[ -e $path || -L $path ]]; then
-        echo "이미 인증서 파일이 있어 새로 만들지 않았습니다: $path" >&2
-        echo "  바꾸려면 기존 파일을 다른 곳에 보관한 뒤 다시 실행하거나, 발급받은 인증서로 덮어쓰십시오." >&2
-        exit 1
+san=
+label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+for name in "${names[@]}"; do
+    [[ $name =~ ^[A-Za-z0-9.:-]+$ ]] || unusable "이름에는 영문, 숫자, 점, 하이픈만 쓸 수 있습니다."
+    if [[ $name =~ ^[0-9.]+$ || $name == *:* ]]; then
+        san+="IP:$name,"
+        continue
     fi
+    ((${#name} <= 253)) || unusable "이름은 253자까지 쓸 수 있습니다(지금 ${#name}자)."
+    [[ $name =~ ^$label(\.$label)*$ ]] || unusable "점으로 나눈 각 부분은 1~63자이고 하이픈으로 시작하거나 끝날 수 없습니다."
+    san+="DNS:$name,"
 done
-if [[ $name =~ ^[0-9.]+$ || $name == *:* ]]; then
-    san="IP:$name,DNS:localhost,IP:127.0.0.1"
-else
-    san="DNS:$name,DNS:localhost,IP:127.0.0.1"
+san+="DNS:localhost,IP:127.0.0.1"
+# The common name holds 64 characters at most. Browsers read the full names from subjectAltName.
+common=${names[0]}
+((${#common} <= 64)) || common=${common%%.*}
+command -v openssl >/dev/null 2>&1 || { echo "OpenSSL이 없어 인증서를 만들 수 없습니다. 시스템 관리자에게 openssl 설치를 요청하십시오." >&2; exit 1; }
+if ((!renew)); then
+    for path in "$cert" "$key"; do
+        if [[ -e $path || -L $path ]]; then
+            echo "이미 인증서 파일이 있어 새로 만들지 않았습니다: $path" >&2
+            echo "  바꾸려면 기존 파일을 다른 곳에 보관한 뒤 다시 실행하거나, 발급받은 인증서로 덮어쓰십시오." >&2
+            exit 1
+        fi
+    done
 fi
 for folder in "$data/tls" "$(dirname -- "$cert")" "$(dirname -- "$key")"; do
     if [[ $folder == "$data"/* && -L $folder && $(realpath -m -- "$folder") != "$(realpath -m -- "$data")"/* ]]; then
@@ -60,21 +98,35 @@ for folder in "$data/tls" "$(dirname -- "$cert")" "$(dirname -- "$key")"; do
     fi
 done
 install -d -m 700 -- "$(dirname -- "$cert")" "$(dirname -- "$key")"
-if ! reason=$(openssl req -x509 -newkey rsa:3072 -nodes -days "$days" -subj "/CN=$common" \
-        -addext "subjectAltName=$san" -keyout "$key" -out "$cert" 2>&1); then
-    rm -f -- "$key" "$cert"  # neither existed before
+# Written beside the final names and moved when complete: a failure leaves the present pair as it was. The settings
+# are given in full, because the extensions of the system's openssl.cnf differ and would be added to these.
+rm -f -- "$cert.new" "$key.new"
+trap 'rm -f -- "$cert.new" "$key.new"' EXIT
+if ! reason=$(openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days "$days" -subj "/CN=$common" -extensions leaf \
+        -config <(printf '%s\n' '[req]' 'distinguished_name=dn' '[dn]' '[leaf]' 'basicConstraints=critical,CA:FALSE' \
+            'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' \
+            'subjectKeyIdentifier=hash' "subjectAltName=$san") \
+        -keyout "$key.new" -out "$cert.new" 2>&1); then
     printf '%s\n' "$reason" | tail -n 4 >&2
     echo "인증서를 만들지 못했습니다. 위 오류를 확인하십시오." >&2
     exit 1
 fi
-chmod -- 600 "$key"
-chmod -- 644 "$cert"
+chmod -- 600 "$key.new"
+chmod -- 644 "$cert.new"
+former=
+if ((renew)); then
+    former=$cert.$(date +%Y%m%d-%H%M%S)
+    thumbprint=$(field 'fingerprint' | tr -d ':')
+    cp -p -- "$cert" "$former"
+fi
+mv -f -- "$key.new" "$key"  # the former key, if any, ends here
+mv -f -- "$cert.new" "$cert"
 fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
 cat <<EOF
 자체 서명 인증서를 만들었습니다.
   인증서: $cert
   개인 키: $key (서비스 계정만 읽을 수 있음)
-  이름: $name ($san), 유효 기간 ${days}일
+  이름: ${names[*]} ($san), 유효 기간 ${days}일
   SHA-256 지문: $fingerprint
 경고: 자체 서명 인증서는 어느 인증 기관도 보증하지 않습니다. 브라우저가 '안전하지 않음' 경고를 보이며,
   팀 PC마다 공개 인증서(server.crt)를 신뢰하도록 직접 설치해야 경고가 사라집니다. 설치하기 전에 위 지문을
@@ -83,3 +135,12 @@ cat <<EOF
   덮어쓰고(개인 키는 권한 600) 서비스를 다시 시작하십시오: systemctl --user restart modu-team
   (docs/deploy.md 2절 "HTTPS 및 브라우저 접속")
 EOF
+if [[ -n $former ]]; then
+    cat <<EOF
+이전 인증서를 바꾸었습니다. 이전 인증서를 신뢰하던 PC와 라인 PC에서 다음을 모두 진행하십시오.
+  1. 새 인증서($cert)를 다시 신뢰하도록 설치합니다. 라인 PC는 certificate에 적은 파일도 새 인증서로 바꿉니다.
+  2. 이전 인증서를 제거합니다. Windows PC: 관리자 권한 PowerShell에서
+     Remove-Item Cert:\\LocalMachine\\Root\\$thumbprint
+  이전 인증서는 $former 파일로 남겼고, 이전 개인 키는 삭제했습니다.
+EOF
+fi

@@ -677,7 +677,7 @@ def _mark_restored(root):
             raise ValueError("재확인 필요 · 백업에 있던 판정을 표시하지 못했습니다.") from exc
 
 
-NUMBERS_AHEAD = 0   # delivery numbers between the last one of the backup and the first one after the restore
+NUMBERS_AHEAD = 10_000_000   # delivery numbers between the last one of the backup and the first one after the restore
 
 
 def _renumber_notices(root):
@@ -778,7 +778,7 @@ def _check_clock(manifest, acknowledged):
     (Nothing of the server is imported here: that makes the state folder in the place that has to be empty.)"""
     try:
         taken = datetime.fromisoformat(json.loads(manifest)["snapshot_at"])
-        earlier = False
+        earlier = _now() < taken
     except (ValueError, OverflowError, KeyError, TypeError):
         return
     if earlier and not acknowledged:
