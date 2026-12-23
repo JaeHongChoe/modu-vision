@@ -4,6 +4,7 @@ One change per entry of upgrade_changes.ENTRIES, made in the real stores of the 
 """
 from contextlib import closing
 import json
+import math
 import re
 import shutil
 import sqlite3
@@ -12,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from backend import upgrade_changes, upgrade_return
-from backend.api.v2 import approval_revision, line_keys, photo_pages
+from backend import server_settings, upgrade_changes, upgrade_return
+from backend.api.v2 import approval_revision, inspection_retention, line_keys, photo_pages
 from backend.engine.shared_accounts import AccountStore
 
 PROJECT, FOLDER, USER = "0123abcd", "line-0123abcd", "u1"
@@ -128,6 +129,8 @@ CHANGES = {
     "receiver": table(L, "delete from hook"),
     "mail_receiver": table(L, "update mail_route set recipients='[]'"),
     "reject_stop": table(L, "update reject_safety set body='{\"suspended\": false}'"),
+    "server:copy-retention-days": lambda data: server_settings.save(data, "copy-retention-days", 90, "admin", after=0),
+    "server:backup-keep": lambda data: server_settings.save(data, "backup-keep", 30, "admin"),
     "runtime": lambda data: (data / "projects" / FOLDER / "models" / "m1" / "acceleration.json").unlink(),
     "live": lambda data: sql(data / upgrade_changes.JOBS, "update jobs set state='aborted'"),
     "project": lambda data: shutil.rmtree(data / "projects" / "old-9999ffff"),
@@ -207,6 +210,22 @@ def test_a_return_says_what_is_to_be_done_again_and_ends_the_sessions(site):
         assert db.execute("select count(*) from users").fetchone() == (1,)
     status = subprocess.run(["git", "-C", checkout, "status", "--porcelain"], capture_output=True, text=True)
     assert status.stdout == ""
+
+
+def test_after_a_return_no_copy_is_deleted_until_the_period_is_saved_again(site, monkeypatch):
+    data, checkout = site
+    monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "2")
+    inspection_retention.note_environment(data)
+    assert not inspection_retention.rule(data).unknown
+    server_settings.save(data, inspection_retention.SETTING, 90, "admin", after=0)
+    upgrade_return.mark(data, checkout, phase="opened")
+    rows = upgrade_return.losses(data)
+    assert "- 검사 출력 사본 보관 기한: 지금 90일 → 되돌리면 서비스 환경의 값" in upgrade_return.loss_text(rows)
+    _, notes = upgrade_return.put_back(data, checkout, upgrade_return.loss_digest(rows))
+    assert any("보관 기한을 다시 저장할 때까지" in note for note in notes)
+    inspection_retention.note_environment(data)  # the service starts
+    found = inspection_retention.rule(data)
+    assert found.since == math.inf and "보관 기한을 다시 저장하십시오" in found.unknown
 
 
 def edit_record(data, checkout, **fields):

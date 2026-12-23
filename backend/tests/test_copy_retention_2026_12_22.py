@@ -91,12 +91,17 @@ def left(report):
     return {reason: count for reason, count in report.left.items() if count}
 
 
+@pytest.fixture
+def label():
+    return "나사"
+
+
 @pytest.fixture(params=[False, True], ids=["operating", "trial"])
-def batch(server, sorting_folders, monkeypatch, request):  # noqa: F811
+def batch(server, sorting_folders, monkeypatch, request, label):  # noqa: F811
     """A folder made with the button on the result screen. Returns (installation, output folder, copy folder)."""
     app, api = server
     base = "/api/v2/projects/" + create(api)
-    api.post(base + "/labels", json={"name": "나사"}).raise_for_status()
+    api.post(base + "/labels", json={"name": label}).raise_for_status()
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     if not request.param:
@@ -109,7 +114,7 @@ def batch(server, sorting_folders, monkeypatch, request):  # noqa: F811
 
     monkeypatch.setattr(inspection.routes, "_model", model)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *_, **__: dict(
-        prediction="나사", confidence=1.0, verdict=None))
+        prediction=label, confidence=1.0, verdict=None))
     started = api.post(base + "/models/test/inspections/folder", json={"folder": "camera"})
     assert started.status_code == 202, started.text
     run = base + "/inspections/" + started.json()["id"]
@@ -135,6 +140,25 @@ def test_an_expired_copy_folder_is_removed_whole(batch):
     assert report.removed == 2 and not left(report)
     assert not folder.exists() and not installation.recorded()
     assert files(output / "input") == originals
+
+
+@pytest.mark.parametrize("changed", [0, 1])
+@pytest.mark.parametrize("label", [".name", "..."])
+def test_copies_of_a_class_that_begins_with_a_dot_expire_like_any_other(batch, label, changed):
+    installation, output, folder = batch
+    assert len(files(folder / label)) == 2
+    if changed:
+        (folder / label / files(folder / label)[0]).write_bytes(b"a person's")
+    confirmed, _ = inspection_retention.existing_copies(installation.request, 2**40, lambda at: True)
+    assert confirmed == 2 - changed
+    assert left(installation.sweep("out", 0)) == {"not_expired": 2}
+    report = installation.sweep("out")
+    assert report.removed == confirmed and left(report) == ({"changed": 1} if changed else {})
+    assert folder.exists() == bool(changed) and len(installation.recorded()) == changed
+    if changed:  # with its record gone it is one of the copies a person has to remove, and it is named
+        with copy_records.connection(installation.data) as db, db:
+            db.execute("delete from copies")
+        assert installation.survey("out") == (1, [folder.name], True)
 
 
 def test_what_a_person_moved_copied_or_added_stays(batch):
@@ -298,6 +322,33 @@ def test_a_clean_up_stopped_in_the_middle_is_finished_by_the_next_one(live, monk
     assert any(name.startswith(".modu-expired-") for name in files(output))
     assert installation.sweep(cutoff=0).removed == 1, "it had expired already"
     assert installation.sweep().removed == 1 and not files(output) and not installation.recorded()
+
+
+def test_a_file_under_a_private_name_keeps_its_record_until_its_folder_is_back(live, monkeypatch):
+    """The check was cut between the new name and the comparison, so the file can be a customer's: here it is one."""
+    installation, output, _ = live
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
+    path = installation.recorded()[0]
+    first = output / path
+    kept = first.stat()
+    customers = b"x" * kept.st_size
+    first.write_bytes(customers)
+    os.utime(first, ns=(kept.st_atime_ns, kept.st_mtime_ns))
+    installation.in_force()
+    interrupted(installation, output, monkeypatch)
+    private, = output.glob(".modu-expired-*")
+    away = first.parent.rename(output.with_name("folder taken away"))
+    monkeypatch.setattr(inspection_retention.time, "time", lambda: 2**33)
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert private.read_bytes() == customers and path in installation.recorded()
+    assert left(report)["unavailable"] == 1 and report.waiting == {private.name: path}
+
+    away.rename(first.parent)
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert first.read_bytes() == customers and not private.exists()
+    assert left(report)["changed"] == 1 and not report.waiting
 
 
 def test_another_folder_at_the_same_path_is_left_alone(live):

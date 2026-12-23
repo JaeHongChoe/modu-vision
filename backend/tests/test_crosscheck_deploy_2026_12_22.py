@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from backend import disk_space, service_environment, team_restore
+from backend import backup_schedule, disk_space, service_environment, team_restore
 from backend.api.v2 import (copy_records, inspection, inspection_retention as retention, lifecycle, operations_status,
                             server_setup)
 from backend.tests import test_acceptance_rollback_2026_12_22 as rollback
@@ -616,6 +616,31 @@ def test_clock_correction_after_backup(tmp_path, monkeypatch):
     issues = operations_status.storage_issues(tmp_path, now + 93601)
     if not set(issues) & {"backup_failed", "backup_overdue"}:
         raise Mismatch("Neither warning was raised")
+
+
+@pytest.mark.parametrize("named_by", ["the last success", "the copy a return needs", "a record that cannot be read"])
+def test_a_clean_up_never_deletes_the_upgrade_backup_that_is_still_needed(tmp_path, named_by):
+    """The clock was set back: the newest backup has the oldest name, and three others were made before upgrades."""
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    names = [f"2026120{day}T000000Z-0123456789ab-abcdef01.tar.gz" for day in range(1, 6)]
+    for name in names:
+        (folder / name).write_bytes(b"archive")
+    assert backup_schedule.upgrades_to_remove(tmp_path) == [names[1], names[0]]
+    if named_by == "the last success":
+        (folder / team_restore.BACKUP_STATUS).write_text(json.dumps(dict(archive=names[0], sizeBytes=2**62)))
+    elif named_by == "the copy a return needs":
+        (tmp_path / ".before-upgrade").mkdir()
+        (tmp_path / ".before-upgrade/return.json").write_text(json.dumps(dict(archive=str(folder / names[0]))))
+    else:
+        (folder / team_restore.BACKUP_STATUS).write_text("{")
+    left = [names[1]] if named_by != "a record that cannot be read" else []
+    assert backup_schedule.upgrades_to_remove(tmp_path) == left
+    if left:
+        (folder / "scheduled").mkdir()
+        # Before a backup, when there is no room for it.
+        assert backup_schedule.rotate(tmp_path, 7, None) == [folder / names[1]]
+        assert sorted(path.name for path in folder.glob("*.tar.gz")) == [names[0], *names[2:]]
 
 
 def test_partial_legacy_backup(tmp_path, monkeypatch):

@@ -912,6 +912,9 @@ export type CopyReport = {
   unrecorded?: number | null;
   unrecordedAt?: number | null;
   unrecordedFolders?: Array<string>;
+  waiting?: {
+    [key: string]: string;
+  };
   error?: string | null;
 };
 

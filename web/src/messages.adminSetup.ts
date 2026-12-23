@@ -303,6 +303,9 @@ export const copyReports = {
     count === null ? '아직 세지 않음' : `${ko(count)}장${when ? ` · ${when} 확인` : ''}`,
   unrecordedNote:
     '이전 버전이 만들었거나 사람이 옮긴 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+  waitingNote:
+    '점검이 도중에 끊겨 임시 이름으로 남은 파일입니다. 원래 폴더가 돌아오면 다음 점검에서 원래 이름으로 되돌리거나 기한이 지난 사본을 지웁니다. 폴더를 되돌릴 수 없으면 파일을 확인한 뒤 직접 옮기십시오.',
+  waitingPath: (path: string) => (path ? `원래 위치 ${path}` : '원래 위치 기록 없음'),
   folders: (names: string[], more: boolean) => `위치: ${names.join(', ')}${more ? ' 등' : ''}`,
 };
 

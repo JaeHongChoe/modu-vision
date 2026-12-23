@@ -16,6 +16,7 @@ const FOLDERS = 20;
 function OutputReport({ report }: { report: CopyReport }) {
   const left = Object.entries(report.left ?? {}).filter(([, count]) => count > 0);
   const folders = report.unrecordedFolders ?? [];
+  const waiting = Object.entries(report.waiting ?? {});
   return (
     <Card pad className="stack backup-facts">
       <div>
@@ -62,6 +63,18 @@ function OutputReport({ report }: { report: CopyReport }) {
         <p role="alert" className="prelabel-note warn">
           {report.error}
         </p>
+      )}
+      {waiting.length > 0 && (
+        <div role="status" className="prelabel-note warn stack-sm">
+          <p>{M.waitingNote}</p>
+          <ul>
+            {waiting.map(([name, path]) => (
+              <li key={name}>
+                <bdi className="mono small">{name}</bdi> · {M.waitingPath(path)}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {!!report.unrecorded && (
         <div role="status" className="prelabel-note warn stack-sm">

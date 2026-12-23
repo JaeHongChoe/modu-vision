@@ -493,6 +493,7 @@ def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyReten
         # Before the saved period goes: a stop in between leaves that one in force.
         server_settings.save(root, inspection_retention.ENVIRONMENT, days, action.username, **scope)
     server_settings.save(root, inspection_retention.SETTING, body.days, action.username, **(scope if body.days else {}))
+    server_settings.save(root, inspection_retention.CONFIRM, None, action.username)  # last: until here nothing is deleted
     action.record(previous=before.days, days=days, saved=body.days is not None,
                   **(dict(includedCopies=scope.get("included")) if days else {}))
     inspection_retention.check_now(request.app)

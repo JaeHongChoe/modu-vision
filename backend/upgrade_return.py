@@ -89,8 +89,10 @@ def now():
 
 
 def write_json(path, value):
+    """The server can write in the data folder: never through a link it left there."""
     scratch = path.with_name(path.name + ".tmp")
-    with scratch.open("w", encoding="utf-8") as stream:
+    scratch.unlink(missing_ok=True)
+    with os.fdopen(os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False)
         stream.flush()
         os.fsync(stream.fileno())
@@ -785,6 +787,15 @@ def _write_again(checkout, rows):
     return path
 
 
+def _ask_for_the_copy_period(data):
+    """The period of the copies goes back as well, whatever was decided since: inspection_retention.CONFIRM."""
+    folder = data / "server-settings"
+    if folder.is_symlink():
+        return  # such a folder is not read either, and nothing is deleted
+    folder.mkdir(mode=0o700, exist_ok=True)
+    write_json(folder / "copy-retention-confirm.json", dict(value=1, at=datetime.now(timezone.utc).isoformat(), by=""))
+
+
 def _end_sessions(data):
     """A log-in that ended since would be good again. After a return by a person everybody logs in anew."""
     path = data / "accounts" / "accounts.sqlite"
@@ -844,6 +855,8 @@ def put_back(data, checkout, accepted=None):
         _exchange(kept / "data", data, aside, facts["entries"], entries(data))
         if facts["ended"]:
             _end_sessions(data)
+            _ask_for_the_copy_period(data)
+            notes.append("검사 출력 사본은 관리 → 저장 공간에서 보관 기한을 다시 저장할 때까지 자동으로 지우지 않습니다.")
         os.sync()
         found = decision_counts(data)
         # Run again after a start, the old service may have added its own since. None may be missing.

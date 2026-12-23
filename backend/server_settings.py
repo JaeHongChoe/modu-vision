@@ -16,7 +16,9 @@ import tempfile
 FOLDER = "server-settings"
 LIMITS = {"backup-keep": (1, 9999), "copy-retention-days": (0, 36500),
           # Not saved by a person: since when the environment names this period (inspection_retention.rule).
-          "copy-retention-environment": (1, 36500)}
+          "copy-retention-environment": (1, 36500),
+          # Nor this one: the data was put back to an earlier time, so an administrator has to save the period again.
+          "copy-retention-confirm": (1, 1)}
 
 
 class SettingUnreadable(ValueError):

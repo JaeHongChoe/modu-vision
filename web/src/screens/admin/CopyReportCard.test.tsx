@@ -55,6 +55,23 @@ describe('검사 사본 정리', () => {
     expect(html).toContain(M.daysValue(0));
   });
 
+  it('임시 이름으로 남은 파일은 이름과 원래 위치를 보인다', () => {
+    items = [
+      {
+        name: '보관함',
+        output: '/srv/out',
+        checkedAt: 1_800_000_000,
+        left: { unavailable: 1 },
+        waiting: { '.modu-expired-0a': '합격/1-사진.jpg', '.modu-expired-0b': '' },
+      },
+    ];
+    const html = page();
+    expect(html).toContain(M.waitingNote);
+    expect(html).toContain('.modu-expired-0a');
+    expect(html).toContain(M.waitingPath('합격/1-사진.jpg'));
+    expect(html).toContain(M.waitingPath(''));
+  });
+
   it('점검하지 않은 출력을 사본이 없는 출력으로 보이지 않는다', () => {
     items = [{ name: '새 출력', output: '/srv/new' }];
     expect(page()).toContain(M.notChecked);

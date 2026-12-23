@@ -53,6 +53,7 @@ LEFT = {"not_expired": "기한 전", "before_period": "보관 기한을 정하�
 
 SETTING = "copy-retention-days"
 ENVIRONMENT = "copy-retention-environment"
+CONFIRM = "copy-retention-confirm"  # upgrade_return.py writes it too
 COUNT_SECONDS = 10
 
 
@@ -87,6 +88,9 @@ def rule(root):
         days = saved["value"] if saved else environment_days()
         if not days:
             return Rule(0, math.inf)
+        if server_settings.load(root, CONFIRM):
+            return Rule(days, math.inf, unknown="데이터를 복원하거나 이전 버전으로 되돌려 보관 기한도 그때의 값일 수 있으므로 사본을 지우지 "
+                                                "않습니다. 보관 기한을 다시 저장하십시오.")
         row = saved or server_settings.load(root, ENVIRONMENT)
     except server_settings.SettingUnreadable as exc:
         return Rule(0, math.inf, unknown=f"보관 기한을 읽을 수 없어 사본을 지우지 않습니다. {exc}")
@@ -96,6 +100,12 @@ def rule(root):
     if type(after) in (int, float) and math.isfinite(after):
         return Rule(days, after)
     return Rule(days, math.inf, unknown="보관 기한을 언제부터 적용했는지 확인할 수 없어 사본을 지우지 않습니다. 보관 기한을 다시 저장하십시오.")
+
+
+def ask_again(root):
+    """After a restore: the period and its "since when" are those of the backup, whatever was decided later. Nothing is
+    deleted by a period until an administrator saves one on the screen (server_care.set_copy_retention)."""
+    server_settings.save(root, CONFIRM, 1, "")
 
 
 def note_environment(root):
@@ -192,6 +202,9 @@ def _remove(output, row, inputs, aside):
     try:
         folder = _open_folder(output, path.parts[:-1], inputs)
     except FileNotFoundError as exc:
+        if _still_aside(output, aside):
+            # Not compared yet, so it can be a customer's file. Without its record nobody could give its name back.
+            raise Kept("unavailable") from exc
         raise Gone from exc
     except OSError as exc:
         raise Kept("changed" if stat_is_link_or_file(output, path) else "unavailable") from exc
@@ -290,7 +303,9 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
         after = rows[-1]["path"]
         # The private names are on record first, so a stop in the middle leaves nothing nobody can place.
         names = {row["path"]: row["aside"] or ASIDE + uuid.uuid4().hex for row in rows}
-        todo = [row for row in rows if not any(part.startswith(".") for part in PurePosixPath(row["path"]).parts)]
+        # A class name can begin with a dot. Only the private names are left out; the record protects the rest.
+        todo = [row for row in rows if not _private(row["path"])]
+        report.left["unavailable"] += len(rows) - len(todo)
         with db:
             db.executemany("update copies set aside=? where registration=? and path=?",
                            ((names[row["path"]], registration, row["path"]) for row in todo))
@@ -328,6 +343,10 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
     return report
 
 
+def _private(path):
+    return any(part.startswith(ASIDE) for part in PurePosixPath(path).parts)
+
+
 def _still_aside(output, aside):
     try:
         return _exists(output, aside)
@@ -342,7 +361,7 @@ def _remove_empty_folders(db, own, root_ino, output, since, cutoff, inputs):
                              and written_at>? and written_at<=? order by length(path) desc, path""",
                           (*own, root_ino, since, cutoff)).fetchall():
         path = PurePosixPath(row["path"])
-        if path.is_absolute() or ".." in path.parts or not path.parts or any(p.startswith(".") for p in path.parts):
+        if path.is_absolute() or ".." in path.parts or not path.parts or _private(path):
             continue
         try:
             parent = _open_folder(output, path.parts[:-1], inputs)
@@ -369,9 +388,9 @@ def survey(db, output, fd, stop=lambda: False):
     for here, names, files, folder in os.fwalk(".", dir_fd=fd, follow_symlinks=False, onerror=unread.append):
         if stop():
             return count, folders, False
-        names[:] = sorted(name for name in names if not name.startswith("."))
         parts = PurePosixPath(here).parts
         batch = bool(parts and BATCH_FOLDER.fullmatch(parts[0]))
+        names[:] = sorted(name for name in names if batch or not name.startswith("."))  # a class can begin with a dot
         for name in files:
             if name.startswith("."):
                 continue
@@ -385,6 +404,14 @@ def survey(db, output, fd, stop=lambda: False):
             if top not in folders and len(folders) < 20:
                 folders.append(top)
     return count, sorted(folders), not unread
+
+
+def waiting(db, registration, output, fd):
+    """{private name: recorded path, or "" without a record} of the first files an interrupted check renamed and nobody
+    could give their own name back yet: their folder is gone, or their record is."""
+    names = sorted(name for name in os.listdir(fd) if name.startswith(ASIDE))[:20]
+    return {name: (db.execute("select path from copies where registration=? and output=? and aside=?",
+                              (registration, str(output), name)).fetchone() or ("",))[0] for name in names}
 
 
 def forget_missing(db, registration, output, fd, before, stop=lambda: False):
@@ -449,7 +476,8 @@ def existing_copies(request, before, covers):
                                 raise CopiesUnknown("출력 폴더에 사본이 많아 제한 시간 안에 모두 세지 못했습니다.")
                             # In a folder that is not the recorded one nothing can be looked at. The copies count: the
                             # period would cover them when their volume is back.
-                            if row["root_ino"] == root_ino and row["aside"] is None and not _there(fd, row):
+                            if (_private(row["path"]) or
+                                    row["root_ino"] == root_ino and row["aside"] is None and not _there(fd, row)):
                                 continue
                             total += 1
                             left_out += not covers(row["written_at"])
@@ -481,7 +509,7 @@ def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
                 left = {key: n for key, n in done.left.items() if n}
                 if not now.days:
                     left = {"not_expired": sum(left.values())} if left else {}
-                body.update(removed=done.removed, left=left)
+                body.update(removed=done.removed, left=left, waiting=waiting(db, row["id"], output, fd))
                 if survey_due:
                     count, folders, complete = survey(db, output, fd, stop)
                     if complete:

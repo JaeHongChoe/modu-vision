@@ -444,8 +444,17 @@ def migrate(root, old, restore=False, place=None):
                         db.execute(f"update {table} set path=? where rowid=?", (directory.name, row))
     if restore:
         settle(root)
+        _ask_for_the_copy_period(root)
     if not (root / BINDING).exists() or old != new:
         write_json(root / BINDING, {"root": new})
+
+
+def _ask_for_the_copy_period(root):
+    from backend.api.v2 import copy_records, inspection_retention
+
+    inspection_retention.ask_again(root)
+    if (root / copy_records.FILE).exists():
+        print("재확인 필요 · 검사 출력 사본 보관 기한 · 관리 → 저장 공간에서 보관 기한을 다시 저장할 때까지 사본을 자동으로 지우지 않습니다.")
 
 
 def settle(root):

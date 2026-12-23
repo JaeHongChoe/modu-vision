@@ -104,9 +104,12 @@ RECORDS = {
     "stateRevision",      # counts the saves
     "secondCheckFollow",  # what turning the check on still has to do; the setting itself is above
 }
+# Saved on the screen, one file each in server-settings: what they are called and how a number reads.
+SERVER = {"copy-retention-days": ("검사 출력 사본 보관 기한", lambda days: f"{days:,}일" if days else "자동으로 지우지 않음"),
+          "backup-keep": ("예약 백업 보관 개수", lambda count: f"{count:,}개")}
 OTHERS = {"runtime": "모델의 검사 실행 가속", "live": "실시간 검사", "project": "프로젝트", "deleted": "지운 사진과 작업"}
 ENTRIES = {**{entry.code: entry.label for entry in TABLES}, **{f"setting:{key}": label for key, label in SETTINGS.items()},
-           **OTHERS}
+           **{f"server:{name}": label for name, (label, _) in SERVER.items()}, **OTHERS}
 
 
 class Unread(Exception):
@@ -331,6 +334,15 @@ def _title(folder):
         return folder.name
 
 
+def _server_setting(root, name):
+    path = root / "server-settings" / f"{name}.json"
+    if not _present(path):
+        return "서비스 환경의 값"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise Unread("바로 가기")
+    return SERVER[name][1](json.loads(path.read_text(encoding="utf-8"))["value"])
+
+
 def compare(data, kept):
     """One row per difference of ENTRIES between the data folder and the kept copy, and one per entry not compared."""
     rows = []
@@ -382,6 +394,11 @@ def compare(data, kept):
         if not entry.store.startswith("v2/"):
             add(entry.label, lambda entry=entry: list(_table_rows(entry, data / entry.store, kept / entry.store, name_of)),
                 code=entry.code)
+    for name, (label, _) in SERVER.items():
+        def server(name=name, label=label):
+            now, before = _server_setting(data, name), _server_setting(kept, name)
+            return [_row(f"server:{name}", label, now, before, identifier=name)] if now != before else []
+        add(label, server, code=f"server:{name}")
     for name in sorted({*now_projects, *kept_projects}):
         now, before, title = now_projects.get(name), kept_projects.get(name), titles[name]
         if before is None:

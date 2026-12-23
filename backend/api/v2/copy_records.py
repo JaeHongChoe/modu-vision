@@ -150,6 +150,9 @@ class CopyReport(BaseModel):
     unrecorded: int | None = Field(default=None, ge=0)
     unrecordedAt: float | None = None
     unrecordedFolders: list[str] = Field(default_factory=list)
+    # {private name: recorded path or ""}: files at the top of the output folder that an interrupted check renamed and
+    # that could not get their own name back yet.
+    waiting: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
 
 

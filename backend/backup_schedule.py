@@ -334,11 +334,21 @@ def prepare(root):
 def upgrades_to_remove(root, now=None):
     """The backups made before upgrades that the next successful scheduled backup deletes, newest first. A name stamped
     later than now dates from before the clock was set back: it counts as oldest, otherwise it would push out every
-    backup made since."""
+    backup made since. Never the last success, and never the one a return still takes files from (upgrade_return.py);
+    when either cannot be read, none is deleted."""
+    from backend import upgrade_return
+    from backend.team_restore import BACKUP_STATUS, read_backup_metadata
+
+    try:
+        held = {Path((record or {}).get("archive") or "").name
+                for record in (read_backup_metadata(root, BACKUP_STATUS), upgrade_return.record(root))}
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        return []
     limit = ((datetime.now(timezone.utc) if now is None else now) + timedelta(seconds=CLOCK_SLACK)).strftime("%Y%m%dT%H%M%S")
     names = [path.name for path in (root / "backups").iterdir()
              if UPGRADE_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()]
-    return sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True)[UPGRADE_KEEP:]
+    return [name for name in sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True)[UPGRADE_KEEP:]
+            if name not in held]
 
 
 def rotate(root, keep, made, now=None):
