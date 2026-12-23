@@ -31,6 +31,7 @@ import logging
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable
@@ -47,6 +48,7 @@ RECORDED = "recordedVerdict"           # what the model or a person said at the 
 RECORDED_HEADING = "당시 판정"           # the same in a file people open
 RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the ledger's
 SECOND_PERSON = "second_check_pending"
+UNMATCHED = record_recovery.UNMATCHED
 NOT_CARRIED = "carried_pass_ended"
 
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
@@ -125,7 +127,8 @@ def put(row, held, keys=("verdict",), *, ended=False):
 def ended(record):
     """Had this ledger record, a re-check now, been a pass that was taken back since (the decision it repeated, or a
     pass that is not carried any more), or that an undo left as an opinion? The record itself says re-check then, with
-    its own reason; ``RECORDED`` says what had been said. Never told to a person who has to decide without knowing it."""
+    its own reason; ``RECORDED`` says what had been said, to every reader but a person whose second opinion the record
+    waits for (``decision_records.hidden_review``)."""
     if record.get("sorting"):
         return False
     if record.get("source") != "api":
@@ -171,25 +174,29 @@ class Stops:
             return None
         if self.unread:
             return UNREADABLE
-        return self._asked(self._of_record, record, to_line)
+        return self._asked(lambda: self._first(self._given(record), to_line))
 
-    def _of_record(self, record, to_line):
-        """A record that waits for its second person, or that its history does not say pass of any more, is shown as
+    def rejected(self, record):
+        """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
+        return self._asked(lambda: _rejected(self, self._given(record))) == verdicts.CONFLICT
+
+    def _given(self, record):
+        """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
         re-check before (``decision_records.show_verdict``) and does not get here."""
         from . import decision_records
 
         repeated = bool(record.get("decisionSourceRun") or record.get("carriedDecision"))
         by = REPEATED if repeated else PERSON if record.get("humanVerdict") else OWN
         if record["source"] == "api":
-            return self._first(Pass(LINE, by, record["modelId"], record=record), to_line)
+            return Pass(LINE, by, record["modelId"], record=record)
         run, _, pid = record["decisionId"].rpartition("-")
         photo, judged, pixels = (record.get("runId") or run, int(pid)), record.get("passBasis"), record.get("pixels")
         if judged is None and by != PERSON:
             # Written before a record kept its basis: what its inspection kept when it judged the photo.
             judged, pixels = self._kept(*photo)
-        return self._first(Pass(
+        return Pass(
             PHOTO, by, record.get("modelId"), judged, (record.get("fieldAssignment") or {}).get("config"),
-            waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels))
+            waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels)
 
     def photo(self, recipe, item, details, run, *, waiting):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
@@ -249,25 +256,40 @@ def _repeated(stops, given):
 def _inspection_there(stops, given):
     """The inspection the photo was judged in is there and can be read. (One a person deleted was read and archived
     before: its records stay as they were.)"""
-    run = given.photo[0]
+    return record_recovery.UNAVAILABLE if _inspection(stops, given.photo[0]) == record_recovery.UNAVAILABLE else None
 
-    def missing():
-        from . import inspection
+
+def _inspection(stops, run):
+    """What is wrong with the file of an inspection, asked once for each: it is not there or cannot be opened
+    (``UNAVAILABLE``), or the ledger does not follow it (``BEHIND``)."""
+    def look():
+        from . import carried, inspection
 
         if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
-            return False
+            return None
         path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
-        return path.is_symlink() or not path.is_file() or bool(
-            stops.ledger.execute("select 1 from mes.unread_runs where run=?", (run,)).fetchone())
+        if path.is_symlink() or not path.is_file() or stops.ledger.execute(
+                "select 1 from mes.unread_runs where run=?", (run,)).fetchone():
+            return record_recovery.UNAVAILABLE
+        found = carried.follows(stops.project, run, stops.ledger, waits=() if "behind" in stops._known else (.02, .1))
+        if found == record_recovery.BEHIND:
+            stops.once("behind", lambda: True)   # a ledger that was put back differs from many: waited for once
+        return found
 
-    return record_recovery.UNAVAILABLE if stops.once(("inspection", run), missing) else None
+    return stops.once(("inspection", run), look)
 
 
 def _ledger_agrees(stops, given):
-    """The ledger says pass of the photo as well. Both are written in one step: where they differ, one of them is an
-    older copy or was damaged, and the pass is not the latest word that can be shown."""
+    """The ledger follows the inspection and says pass of the photo as well. Both are written in one step: where they
+    differ, one of them is an older copy or was damaged, and the pass is not the latest word that can be shown. The same
+    for a record whose history or second check nobody can match (``decision_records.unmatched``)."""
+    if _inspection(stops, given.photo[0]) == record_recovery.BEHIND:
+        return record_recovery.BEHIND
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
+    from . import decision_records
+    if record and decision_records.unmatched(record, stops.state):
+        return record_recovery.UNMATCHED
     return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
 
 
@@ -455,13 +477,57 @@ def _picture(path, changed, size):
     return pixel_identity(Path(path).read_bytes())
 
 
+_said = set()    # project stores whose unreadable settings are in the log since they were read last
+_not_started = set()   # project stores whose start raised (``unstarted``): nobody compared what a pass of theirs needs
+_unread = {}     # project store -> [since when the loop finds its settings unreadable, how many rounds in a row]
+
+
+def not_started(key):
+    _not_started.add(key)
+
+
+def started(key):
+    _not_started.discard(key)
+
+
 def settings_read(project):
-    """``settings_kept``, where a file that cannot be read is an answer too: no."""
-    try:
-        return settings_kept(project)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, ApiV2Error):
-        logging.exception("The settings of a project could not be read")
+    """``settings_kept``, where a file that cannot be read is an answer too: no. So is a project whose start raised."""
+    key = str(store.v2_dir(project))
+    if key in _not_started:
         return False
+    try:
+        kept = settings_kept(project)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, ApiV2Error):
+        if key not in _said:   # asked for every pass: said once
+            _said.add(key)
+            logging.exception("The settings of a project could not be read")
+        return False
+    _said.discard(key)
+    return kept
+
+
+def settings_round(project, *, start=False):
+    """One look in each round of the loop (``live_copies.retry_waiting``), and at the comparison of a start. A file can be
+    unreadable for one busy moment: that holds what is asked just then and changes nothing that was given. From the second
+    round in a row, and at a start at once, the settings are LOST (``settings_lost``). True: that begins or ends now."""
+    key = str(store.v2_dir(project))
+    if settings_read(project):
+        return (_unread.pop(key, None) or (None, 0))[1] > 1
+    found = _unread.setdefault(key, [datetime.now(timezone.utc).isoformat(), 0])
+    before, found[1] = found[1], 2 if start else found[1] + 1
+    return before < 2 <= found[1]
+
+
+def settings_lost(project):
+    """Every pass of the project is a re-check then in what was given before as well: its files leave the pass folder
+    (``live_copies.compare``) and the receiver of its notices is told (``notice_follow``), until they are read again."""
+    return unread_since(project) is not None and not settings_read(project)
+
+
+def unread_since(project):
+    """Since when the settings are lost, as the last round of the loop found them."""
+    since, rounds = _unread.get(str(store.v2_dir(project)), (None, 0))
+    return since if rounds > 1 else None
 
 
 def settings_kept(project):
@@ -472,6 +538,9 @@ def settings_kept(project):
     catalogue = directory / "catalog.sqlite"
     if catalogue.is_file():
         with closing(sqlite3.connect(catalogue.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            return db.execute("select 1 from jobs limit 1").fetchone() is not None
+            kept = db.execute("select json_valid(body),body from meta").fetchone()
+            if kept and not kept[0]:
+                json.loads(kept[1])   # the reader of the product itself decides: SQLite refuses the NaN that it writes and reads
+            return kept is not None and db.execute("select 1 from jobs limit 1").fetchone() is not None
     file = store.state_file(project)
     return file.is_file() and bool(json.loads(file.read_text(encoding="utf-8")).get("jobs"))

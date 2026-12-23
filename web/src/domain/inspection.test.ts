@@ -30,6 +30,7 @@ import {
   decisionWord,
   filterVerdicts,
   canDecide,
+  canOverride,
   isCarried,
   isPending,
   mergeRows,
@@ -550,6 +551,11 @@ describe('필터와 기준', () => {
     expect(saidDecision(repeated)).toBe('OK');
     expect(carriedDecisionOf(repeated)?.decision).toBe('OK');
     expect(canDecide(own) && canDecide(repeated)).toBe(true);
+    // 담당자가 합격으로 정리한 사진: 서버가 답할 수 있다고 알린 사람에게만 단추가 켜지고, 번복이 아니다.
+    const settled = row(3, { ...held, decision: 'REVIEW', secondCheck: 'pending', reviewer: 'A' });
+    expect(canDecide(settled)).toBe(false);
+    expect(canDecide({ ...settled, settledPassAsks: true })).toBe(true);
+    expect(canOverride({ ...settled, settledPassAsks: true })).toBe(false);
   });
   it('확정한 판정은 화면 용어로 바꾸고 종류 이름은 그대로 둔다', () => {
     expect(decisionWord('OK')).toBe('합격');

@@ -48,12 +48,10 @@ def team_default(state):
 
 
 def visible(project, actor):
-    from .photo_pages import connection, metadata
+    from . import unstarted
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
-    with connection(project) as db:
-        state, _ = metadata(db)
-    return bool(role(state, actor))
+    return bool(role(unstarted.settings(project), actor))
 
 
 def check_photo_claim(request, state, photo_id):
@@ -74,9 +72,11 @@ def enforce(request: Request):
     if "project_id" in request.path_params and (not project or not store.is_v2_project(Path(project["project_dir"]))):
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     if project:
+        from . import unstarted
         from .photo_pages import connection, metadata
-        with connection(project) as db:
-            state, _ = metadata(db)
+        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        if state is None:
+            return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)
     else:
         assigned = "admin" if not actor or actor["administrator"] else "team"

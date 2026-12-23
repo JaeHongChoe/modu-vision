@@ -208,3 +208,35 @@ The merge adds the nine marks of the line path to the joined 29 and removes four
 | `STILL_OPEN`, and the evidence that counts a confirmed reject as caught | left | the row of rc-line-1, not of this branch |
 | J6, J6b | came with the joined branch, left | open there: a stored line pass follows the setting of two people only with the next contract of the line |
 | the others | came with the joined branch, left | its report |
+
+## 11. What ran
+
+After the merge commit `2eca57625` only tests and this report changed, no product file. Each file counts once, with its last version.
+
+| Lane | What | Result |
+|---|---|---|
+| development server, one process for each file, four at a time | 121 test files: the 72 that either side of the merge changed, the 49 others that name a resolved core file or read the settings preview | 4321 passed, 6 failed, 44 expected failures, 13 skipped |
+| hosted, web (run 51283454716) | types, lint, unit tests, build | passed |
+| hosted, line (run 51284196325) | `integrations/tests` | 558 passed, 45 skipped; all five cases of `test_soak.py` ran and passed |
+| hosted, team (run 51288189378) | line-review, line-resume, second-check, waiting-pass, review-claude-guard, roles | 18 passed, 1 failed |
+| hosted, http (run 51289403849) | line-review, line-confirm-click, line-keys, line, review-state, apply | 29 passed |
+| hosted, browser (run 51294029165) | line, review-state | 18 passed |
+
+The hosted run of the backend files (51270539495, at `2eca57625`) gave no result: the machine lost its connection after about 70 minutes. The
+same files ran on the development server instead. Two of the 121 files had one case corrected after their full run and only that case
+or the whole file was run again: `test_line_pass_not_released_2026_12_22.py` (26 cases, then the corrected one) and
+`test_crosscheck_line_server_2026_12_22.py` (whole file).
+
+**Failures, all of them inherited from the joined head** (the same six tests, with the same errors, fail in the run 51261894121 of `d5f283f2a`):
+
+| Test | Error |
+|---|---|
+| `test_crosscheck_resultcounts_2026_12_22.py::test_blind_repeat` (OK, NG) | the summary has no `secondChecks` |
+| `test_v2_photo_organize.py::test_today_reads_pending_work_without_initializing_unused_stores` | a store is not there: `(False, [])` for `(True, [])` |
+| `test_review_realdata_fixes_2026_12_18.py::test_upgrade_recounts_stored_evidence_and_closes_a_gate_that_no_longer_holds` | 97 for 94 |
+| `test_assistant_settings_preview.py::test_approval_binds_current_settings_and_effective_defaults[approved-review_settings]` | the request ends as failed |
+| `test_crosscheck_verdict_round6_2026_12_22.py::test_read_across_raise_and_decision` | the awaited step is not reached in 30 seconds |
+| `web/e2e-team/second-check.spec.ts`, the shortcut case (hosted team lane; named by the coordinator) | the closing sentence does not appear |
+
+**Not run:** the rest of the backend suite and of the browser specs; the Windows line-PC job, whose files belong to another branch; training journeys.
+The repaired head of the joined branch is not merged yet; the files it touches are run again then.

@@ -144,6 +144,15 @@ def passed_again(case):
                  visibleMs=600).raise_for_status()
 
 
+def followed(case):
+    """The inspection file was changed by hand to make the state: the ledger follows it as it is now. Otherwise the
+    difference itself would hold the pass (``carried.follows``)."""
+    with inspection.connection(case.root) as db:
+        mark, = db.execute("select mark from change_mark").fetchone()
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.carry_runs set mark=? where run=?", (mark, run_id(case.run)))
+
+
 def rejected_without_identity(case):
     """The inspection of an earlier version kept no identity of its pictures: it is read from the photo itself."""
     with inspection.connection(case.root) as db:
@@ -152,6 +161,7 @@ def rejected_without_identity(case):
     with decision_records.connection(store.v2_dir(case.project)) as db:
         db.execute("update mes.photo_decisions set pixels=null where run=?", (run_id(case.run),))
     case.record(lambda row: row.pop("pixels", None))
+    followed(case)
     rejected_elsewhere(case)
 
 
@@ -161,6 +171,7 @@ def without_basis(case):
     with inspection.connection(case.root) as db:
         db.execute("update photos set result=json_remove(result,'$.receivedAt')")
         db.commit()
+    followed(case)
 
 
 def unreadable(case):
@@ -360,8 +371,8 @@ def live_folder(case):
 
 
 def followed_copy(case):
-    """A copied file that is there already: the folder it lies in after it was compared with its record. One starts in the
-    pass folder and one in the review folder, and both end in the same."""
+    """A copied file that is there already: the folder it lies in after the server's round over the copies. One starts in
+    the pass folder and one in the review folder, and both end in the same."""
     import os
     from contextlib import contextmanager
     from unittest import mock
@@ -386,8 +397,16 @@ def followed_copy(case):
                 db.execute("begin immediate")
                 live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}")
                 live_copies.published(db, run, f"from-{start}")
-        live_copies.compare(case.project, "c.snapshot like 'from-%'")
-        live_copies.settle(case.project, wait=None)
+        with decision_records.connection(store.v2_dir(case.project)) as db:
+            said, = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
+        if said == PASS:
+            # What ends or holds this pass is not in the record: the server finds it in its own round, by its own choice.
+            for kept in (live_copies._retry_at, live_copies._compare_at, live_copies._starting):
+                kept.clear()
+            live_copies.retry_waiting(case.project)
+        else:   # the record was changed before these files were there, as in a publication
+            live_copies.compare(case.project, "c.snapshot like 'from-%'")
+            live_copies.settle(case.project, wait=None)
     with decision_records.connection(store.v2_dir(case.project)) as db:
         for table in ("copy_files", "live_copy_returns"):
             db.execute(f"delete from mes.{table} where snapshot like 'from-%'")
@@ -965,6 +984,44 @@ def test_every_photo_on_which_opinions_differ_is_in_the_list(shift):
     assert listed() == [("9", "firsthand", "member"), ("1", "firsthand", "member")]
     _change(manager, case.run, 1, "NG", reason="긁힘이 맞습니다.").raise_for_status()
     assert listed() == [("9", "firsthand", "member")]
+
+
+def test_what_was_said_in_the_second_check_leaves_the_list_of_differences_like_all_others(shift):
+    """The answers of the queue of second checks (``reviewResults``) follow the same rules: a settled photo leaves, a
+    deleted inspection leaves, and the order is that of the time somebody differed."""
+    case, people = shift
+    manager, first, second = people["manager"], people["first inspector"], people["second inspector"]
+
+    def listed():
+        items = manager.get(case.base + "/review/disagreements").raise_for_status().json()["items"]
+        assert [i["at"] for i in items] == sorted(i["at"] for i in items)
+        return [(i["photoId"], i["kind"]) for i in items]
+    _change(first, case.run, 1, "NG").raise_for_status()
+    _change(second, case.run, 1).raise_for_status()   # in the ordinary review
+    item = next(i["id"] for i in second.get(case.base + "/review").raise_for_status().json()["items"]
+                if i["kind"] == "second" and i["photoId"] == "9")
+    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
+        second.post(case.base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+    assert listed() == [("1", "difference"), ("9", "second")]   # not the answers of the queue first
+    _change(manager, case.run, 9, "NG", reason="긁힘이 맞습니다.").raise_for_status()
+    assert listed() == [("1", "difference")]
+    _change(manager, case.run, 1, "NG", reason="긁힘이 맞습니다.").raise_for_status()
+    assert listed() == []
+
+
+def test_a_difference_of_a_deleted_inspection_leaves_the_list(reviewers, monkeypatch):
+    case = Case(reviewers, monkeypatch)
+    api, other, base = case.api, case.other, case.base
+    percent(api, base, 100)
+    case.by_person()
+    item, = [i["id"] for i in other.get(base + "/review").raise_for_status().json()["items"] if i["kind"] == "second"]
+    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
+        other.post(base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+    listed = lambda: len(api.get(base + "/review/disagreements").raise_for_status().json()["items"])  # noqa: E731
+    assert listed() == 1
+    api.post(case.run + "/archive", json={}).raise_for_status()
+    api.delete(case.run).raise_for_status()
+    assert listed() == 0
 
 
 def test_a_claim_ends_when_the_decision_it_was_taken_for_is_stored(shift):
@@ -1671,7 +1728,8 @@ WAYS_OUT = {
     "copy_verdict.moment": (sorted_folder, live_folder),
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
-    "live_copies.compare": (followed_copy,),
+    "live_copies._compare": (followed_copy,),
+    "live_copies._record": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),

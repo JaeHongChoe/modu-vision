@@ -306,9 +306,9 @@ def test_today_reads_pending_work_without_initializing_unused_stores(server):
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1}
     assert summary["items"][0]["id"] == "photo/pending"
-    # The first request of a project compares its records with its inspections and leaves the mark of that in the
-    # ledger (carried.require_ready); the pre-label tables stay unused.
-    assert stores() == (True, [])
+    # The first request of a project compares its records with its inspections. Where there is nothing to store, the
+    # ledger is not made for it; the pre-label tables stay unused.
+    assert stores() == (False, [])
 
     # A later inspection must be visible on the next read, even after an empty first read. Its kept photo is
     # stored with it: a record whose kept photo cannot be read is counted with the records without a photo.

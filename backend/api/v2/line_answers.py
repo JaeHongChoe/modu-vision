@@ -528,36 +528,54 @@ def recover(project):
     path = store.v2_dir(project) / decision_records.FILE
     if not path.is_file():
         return 0
-    left = "owner<>? or at<?"
+    left, unusable = "owner<>? or at<?", _unusable.setdefault(str(path), set())
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as look:
         if (not look.execute("select 1 from sqlite_master where name='line_findings'").fetchone()
-                or not look.execute(f"select 1 from line_findings where {left}",
-                                    (_INSTANCE, time.time() - LEFT_OVER_SECONDS)).fetchone()):
+                or all(decision in unusable for decision, in look.execute(
+                    f"select decision from line_findings where {left}", (_INSTANCE, time.time() - LEFT_OVER_SECONDS)))):
             return 0
     done = 0
     with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
         rows = db.execute(f"select decision,key,fingerprint,line_key,body from mes.line_findings where {left}",
                           (_INSTANCE, time.time() - LEFT_OVER_SECONDS)).fetchall()
-        for decision, key, fingerprint, line_key, body in rows:
-            db.execute("delete from mes.line_findings where decision=?", (decision,))
-            if db.execute("select 1 from mes.decisions where id=?", (decision,)).fetchone():
+        for row in rows:
+            if row[0] in unusable:
                 continue
-            item = json.loads(body)
-            # What a person says later about this record holds the same picture under any other key.
-            carried.line_pixels(db, item, item.get("linePixels"))
-            for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
-                item.pop(name, None)
-            not_passed(item, NOT_DELIVERED)
-            item.update(answerState=NOT_DELIVERED, reasonDetails=reason_details([NOT_DELIVERED]))
-            decision_records.save(db, item)
-            if key is not None:
-                # One request key points to one decision, for good: a key that has an answer, or was given to another
-                # decision since, is not turned to this one.
-                _request_table(db)
-                db.execute("insert or ignore into mes.line_requests(key,fingerprint,owner,line_key,decision_id) values(?,?,?,?,?)",
-                           (key, fingerprint, _INSTANCE, line_key, decision))
-                db.execute("update mes.line_requests set decision=?,owner=? where key=? and decision is null "
-                           "and coalesce(decision_id,?)=?", (json.dumps(item), _INSTANCE, key, decision, decision))
-            done += 1
+            db.execute("savepoint one_finding")
+            try:
+                done += _recovered(db, *row)
+            except decision_records.ODD:
+                # This one stays where it is, so its request gets no pass, and it is named once. The others go on.
+                db.execute("rollback to one_finding")
+                unusable.add(row[0])
+                logging.exception("The reject kept for the line decision %s cannot be read", row[0])
+            db.execute("release one_finding")
     return done
+
+
+_unusable: dict[str, set] = {}   # ledger -> the kept rejects that cannot be read, each in the log once
+
+
+def _recovered(db, decision, key, fingerprint, line_key, body):
+    """One reject of ``recover``: whether it became a record."""
+    db.execute("delete from mes.line_findings where decision=?", (decision,))
+    if db.execute("select 1 from mes.decisions where id=?", (decision,)).fetchone():
+        return False
+    item = json.loads(body)
+    # What a person says later about this record holds the same picture under any other key.
+    carried.line_pixels(db, item, item.get("linePixels"))
+    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
+        item.pop(name, None)
+    not_passed(item, NOT_DELIVERED)
+    item.update(answerState=NOT_DELIVERED, reasonDetails=reason_details([NOT_DELIVERED]))
+    decision_records.save(db, item)
+    if key is not None:
+        # One request key points to one decision, for good: a key that has an answer, or was given to another
+        # decision since, is not turned to this one.
+        _request_table(db)
+        db.execute("insert or ignore into mes.line_requests(key,fingerprint,owner,line_key,decision_id) values(?,?,?,?,?)",
+                   (key, fingerprint, _INSTANCE, line_key, decision))
+        db.execute("update mes.line_requests set decision=?,owner=? where key=? and decision is null "
+                   "and coalesce(decision_id,?)=?", (json.dumps(item), _INSTANCE, key, decision, decision))
+    return True

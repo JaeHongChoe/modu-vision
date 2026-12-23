@@ -5,6 +5,7 @@ One correction follows, in order, also when the sender was stopped in between. A
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -21,6 +22,18 @@ from backend.tests.test_one_verdict_at_every_exit import (
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
+
+
+@contextmanager
+def damaged_settings(project):
+    kept = {path: path.read_bytes() for path in store.v2_dir(project).glob("catalog.sqlite*")}
+    for path in kept:
+        path.write_bytes(b"damaged" * 1000)
+    try:
+        yield
+    finally:
+        for path, body in kept.items():
+            path.write_bytes(body)
 
 
 def drain(case):
@@ -81,6 +94,7 @@ def forget(case, sent=PASS):
             db.execute(f"drop trigger mes.{name}")
         for name, in db.execute("select name from mes.sqlite_master where type='table' and name like 'notice_%'").fetchall():
             db.execute(f"drop table mes.{name}")
+    decision_records.forget(case.receiver.directory)   # an upgrade is another process: it has not opened this ledger yet
     notice_follow._seen.clear()
     case.receiver.sent[:] = [dict(decisionId=case.record_id, verdict=sent, noticeRevision=1)]
 
@@ -584,6 +598,60 @@ def test_a_change_of_another_setting_counts_what_was_told_and_says_so(reviewers,
     drain(case)
     message = mails(case)[-1]
     assert message["ended"] == 1 and "notices" not in message and "합격으로 통보한 기록 1건이 재검으로" in message["message"]
+
+
+@pytest.mark.parametrize("make,count", [(PERSON, 3), (line_pass, 1)], ids=["photos", "a line answer"])
+def test_lost_settings_end_what_was_told_with_one_number_until_they_are_read_again(
+        make, count, reviewers, line, monkeypatch):  # noqa: F811
+    """No pass can be confirmed without the settings. One failed reading is a busy moment and corrects nothing."""
+    case = make(reviewers, line, monkeypatch)
+    start = announced(case)
+    if count > 1:
+        many(case, count)
+    with_mail(case)
+    drain(case)
+
+    def said():
+        return [(mail["ended"], mail["standing"], mail["message"]) for mail in mails(case) if mail["type"] == "passes_changed"]
+    with monkeypatch.context() as patch:
+        patch.setattr(pass_stops, "settings_read", lambda project: False)
+        pass_stops.settings_round(case.project)
+        drain(case)
+        assert told(case, start) == [] and said() == []
+        for _ in range(2):   # and the round after that says nothing more
+            pass_stops.settings_round(case.project)
+            drain(case)
+            assert told(case, start) == [REVIEW]
+            assert said() == [(count, 0, f"프로젝트 설정을 읽을 수 없습니다. 합격으로 통보한 기록 {count}건이 재검으로 바뀌었습니다.")]
+        assert not decision_records._published(case.receiver.directory, dict(decisionId=case.record_id))["verdict"] == PASS
+    pass_stops.settings_round(case.project)
+    drain(case)
+    assert told(case, start) == [REVIEW, PASS]
+    assert said()[1:] == [(0, count, f"프로젝트 설정을 다시 읽었습니다. 재검으로 통보한 기록 {count}건이 합격으로 확정되었습니다.")]
+
+
+@pytest.mark.parametrize("begin", ["while the server runs", "at a start"])
+def test_a_damaged_settings_file_ends_what_was_told_like_a_missing_one(reviewers, line, monkeypatch, begin):  # noqa: F811
+    """The bytes of the file are damaged: every reading of it is an error of SQLite, not an answer."""
+    from backend.api.v2 import carried
+    from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+
+    case = PERSON(reviewers, line, monkeypatch)
+    start = announced(case)
+    with damaged_settings(case.project):
+        if begin == "at a start":
+            _restart(case.project)
+            assert carried.ready(case.project)
+        else:
+            for _ in range(2):
+                pass_stops.settings_round(case.project)
+        drain(case)
+        assert told(case, start) == [REVIEW]
+    pass_stops.settings_round(case.project)
+    carried.settings_back(case.project)
+    assert carried.ready(case.project)
+    drain(case)
+    assert told(case, start) == [REVIEW, PASS]
 
 
 def test_a_new_verdict_does_not_wait_behind_many_corrections(reviewers, line, monkeypatch):  # noqa: F811

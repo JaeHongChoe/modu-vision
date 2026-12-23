@@ -1454,9 +1454,14 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
     api = clients[action[1]]
     current = photo(api, run, pid)
     if name == "decide":
+        # A settled pass that asks this person: the request of the review screen, which sends no ``override`` for it.
+        # A reader who is not told what was said sees an ordinary re-check there.
+        told = photo(clients["admin"], run, pid)
+        settled = ((told.get("settlement") or {}).get("last") or {}).get("decision") == "OK" and told.get("secondCheck") == "pending"
+        screen = current.get("settledPassAsks") or settled and (current["decision"], current["verdict"]) == (None, "REVIEW")
         return api.post(f"{run}/photos/{pid}/decision", json=dict(
             decision=action[2], revision=current["decisionRevision"], policyRevision=summary["policyRevision"],
-            override=True))
+            **({} if screen else dict(override=True))))
     if name == "undo":
         return api.delete(f"{run}/photos/{pid}/decision", params=dict(
             revision=current["decisionRevision"], policyRevision=summary["policyRevision"]))
@@ -1642,6 +1647,7 @@ def _as_an_earlier_version_left_it(project, run, pid, kind):
             details = json.loads(found[0] or "{}")
             for key in ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "legacyHeld", "decisionSeq"):
                 details.pop(key, None)
+            details["needsReview"] = False   # every version wrote this one: evidence without it cannot be read (R7-1)
             db.execute("update evidence set details=? where pid=?", (json.dumps(details), pid))
 
 

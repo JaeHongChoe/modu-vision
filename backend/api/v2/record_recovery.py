@@ -35,6 +35,7 @@ from .original_input import INPUT_GUIDANCE
 
 BEHIND = "record_behind"                 # the inspection and the ledger differ, or the inspection is the older one
 DAMAGED = "record_damaged"               # the ledger row could not be read and could not be written again
+UNMATCHED = "record_unmatched"           # the row can be read, and its history or its second check says nothing certain
 UNAVAILABLE = "inspection_unavailable"   # the inspection file, or the photo in it, is not there or cannot be read
 UNLINKED = "unlinked_reject"             # a reject somewhere cannot be linked to its picture
 SAID = ("event", "decision", "actor", "at")   # what makes two rows of a history the same action
@@ -463,6 +464,16 @@ def lost_rows(db, run):
     return {**{pid: (fact, False) for pid, fact in known.items()}, **found}
 
 
+def decided(db):
+    """The photos of an inspection (``db``: its file) that people acted on, each of which has a ledger record."""
+    if "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
+        return set()
+    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+    acted = " union ".join(("select id from main.photos where decision is not null", *(
+        f"select pid from main.{name}" for name in ("decisions", "region_decisions") if name in tables)))
+    return {pid for pid, in db.execute(f"select id from main.photos where id in ({acted}) and result is not null")}
+
+
 def catch_up(db, root, *, in_step, next_seq):
     """Inside the transaction that reads one inspection (``db`` is its file, the ledger attached), before what stands
     is derived: the inspection gets what the ledger knows and it does not, and every photo of which the latest word
@@ -535,7 +546,10 @@ def catch_up(db, root, *, in_step, next_seq):
             _append(history, "decision", "NG", None, now(), dict(meta, kind=verdicts.DECIDE, verdict="NG"), out["decision"])
         elif not carried.index_rows(run, pid, None, details, out, False)[1]:
             _append(history, "undo", None, "server", now(), dict(meta, kind=verdicts.RETURN, reason=BEHIND), out["decision"])
-    return changed, set(lost) & here
+    # The ledger followed this very file, so it held a record of every photo that people decided in it.
+    gone = {pid for pid in decided(db) if not db.execute(
+        "select 1 from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()} if in_step else set()
+    return changed, set(lost) & here | gone
 
 
 def rewritten(db, run, pids):

@@ -1083,6 +1083,7 @@ export type DecisionSummary = {
   lastByWatch: {
     [key: string]: string;
   };
+  unreadable?: Array<string>;
 };
 
 export type DefectBookView = {
@@ -2157,6 +2158,7 @@ export type HomeSummary = {
   items: Array<HomeProject>;
   trainingDevice?: TrainingDeviceState | null;
   storageWarning?: StorageWarning | null;
+  stoppedProjects?: Array<StoppedProject>;
 };
 
 export type IdentityEnrollment = {
@@ -2965,6 +2967,7 @@ export type OperationsStatus = {
   legacyHistoryHeld?: LegacyHistoryHeld | null;
   unlinkedRejects?: UnlinkedRejects | null;
   passesChanged?: Array<PassesChanged>;
+  stopped?: StoppedProject | null;
 };
 
 export type OptimizeFlowRequest = {
@@ -3080,6 +3083,7 @@ export type PassCopyIssues = {
   waiting: number;
   moved?: number;
   acknowledged?: number;
+  settingsUnreadSince?: string | null;
   items: Array<PassCopyIssue>;
 };
 
@@ -3545,7 +3549,7 @@ export type RaisePreview = {
   fallen: number;
   ended: number;
   standing: number;
-  passFolder: number;
+  passFolder: number | null;
   copies: number;
   lineAnswers: number;
   notices: number;
@@ -4303,6 +4307,15 @@ export type StartRequest = {
   parent_job_id?: string | null;
   dataset_version_id?: string | null;
   background?: boolean;
+};
+
+export type StoppedProject = {
+  projectId: string | null;
+  name: string | null;
+  since: string | null;
+  reason: "project_settings_unreadable" | "project_not_started" | "inspections_unreadable";
+  message: string;
+  inspections: Array<string>;
 };
 
 export type StorageOverview = {

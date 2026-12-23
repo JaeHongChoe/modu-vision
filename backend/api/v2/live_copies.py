@@ -11,15 +11,19 @@ THE STORED LIST (``mes.copy_files``) has one row for every file, written BEFORE 
 (``plan``): its name, the folder it is put in, and ``published`` once that is known to have happened. A stop in between
 leaves a row that a start, or the next change of the photo, compares with what is there (``unfinished``): what is there
 is a copy like any other, what is not there was never one. Later the row says in which folder the file lies (``label``).
-It is the only record of copied files: ``mes.export_copy_started``, the per-verdict copies whose publication is not
-confirmed, is read from it.
+``mes.export_copy_started``, the per-verdict copies whose publication is not confirmed, is read from it.
+
+THE RECEIPT in the inspection (``main.export_copies`` for a per-verdict copy, ``main.snapshots`` for a watch) says the same
+of its own files: where each was put, and where it lies after a move. It is for a ledger that was lost, or an older one
+that was put back: a decision on the photo finds the file by its receipt then (``_copies``).
 
 A CHANGE of a verdict queues the files it concerns in the transaction that makes it (``take_back``: a decision, a
 region, a returned photo, the same picture rejected elsewhere; the second person's answer and the setting of the second
 check through the same call). The queue (``mes.live_copy_returns``) says only that a file
 has to be compared with its record: where it belongs is read when it is moved, never stored as an order, so that a
 restart, or a further change in between, ends in the right folder. ``compare`` finds by itself what no action announced
-(a condition on the model's own pass that changed), at each start and in the follow-up loop.
+(a condition of ``pass_stops`` that began or ended): the whole list at each start, and in the follow-up loop every file
+whose record says pass, a person's as well as the model's, because something outside the record can decide about each.
 
 INTO THE PASS FOLDER a file goes only while nobody can change the answer: the verdict is read and the file renamed in
 one step under the project lock and the write locks of the inspection and the ledger (rule C5), for at most
@@ -45,16 +49,17 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as NotYet
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import decision_records, store
+from . import decision_records, record_recovery, store
 from .errors import ApiV2Error
 
 ALERT = "pass_copy_missing"
@@ -71,6 +76,11 @@ REQUEST_SECONDS = .75  # how long a request waits for its copy to leave the pass
 START_SECONDS = 5      # the same when a project is first used after a start
 MOVE_SECONDS = 20      # a folder that takes longer than this is not answering; the move is tried again later
 LOCKED_SECONDS = 3     # the same for the one rename into the pass folder, which holds the locks
+LEFT_SECONDS = 120     # a publication that is open for longer was left by a stop and could not be compared since
+# In ``live_copy_returns.upgrade``: the first start found the file by its receipt. If it was taken long ago the status
+# says so once with all the others; nobody gets a message for every such file.
+LISTED = 2
+LISTED_AT_ONCE = 500   # how many files are put into the list in one step, which holds the locks
 ROUNDS = 5             # how often a file is moved on at once when its verdict changes while it is moved
 _retry_at = {}
 _compare_at = {}  # project store -> when its conditional passes are compared again
@@ -79,6 +89,7 @@ _guard = threading.Lock()
 _waiting = set()
 _mover = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pass-copy")
 _passes = {}  # project store -> the pass over its queue that is running, and whether to go round again
+_late = []    # the threads of renames into a pass folder that outlasted ``LOCKED_SECONDS``
 _stuck = {}   # output folder -> the thread still inside a move that did not come back in time
 
 
@@ -163,9 +174,41 @@ def copied(db, pid, label, name):
 
 # ---------------------------------------------------------------- the stored list
 
-RECEIPTS = """create table if not exists main.export_copies(
-    snapshot text not null, pid integer not null, folder text not null, name text not null, at text not null,
-    primary key(snapshot, pid))"""   # what an earlier version kept of a per-verdict copy: the files in its pass folder
+def receipts(db):
+    """Of the per-verdict copies. ``label``: the folder the file lies in; null in a row of an earlier version, which kept
+    only the files it put into the pass folder, and not that one was moved."""
+    db.execute("""create table if not exists main.export_copies(
+        snapshot text not null, pid integer not null, folder text not null, name text not null, at text not null,
+        label text, primary key(snapshot, pid))""")
+    if "label" not in {column[1] for column in db.execute("pragma main.table_info(export_copies)")}:
+        db.execute("alter table main.export_copies add column label text")
+
+
+def exported(db, snapshot, folder, files):
+    """In the inspection's own write transaction: where the files (``(photo, name of the copy, verdict folder)``) of a
+    per-verdict copy lie."""
+    receipts(db)
+    at = datetime.now(timezone.utc).isoformat()
+    db.executemany("""insert into main.export_copies(snapshot,pid,folder,name,at,label) values(?,?,?,?,?,?)
+                      on conflict(snapshot,pid) do update set folder=excluded.folder,name=excluded.name,label=excluded.label""",
+                   ((snapshot, pid, folder, name, at, label) for pid, name, label in files))
+
+
+def _receipt_from_list(project, run, snapshot):
+    """The folder became visible and the server stopped before the inspection had its receipt: it is written from the
+    plan. (A deleted inspection has none.)"""
+    from . import inspection
+
+    root = inspection.home(project) / run
+    if not snapshot or root.is_symlink() or not (root / "run.sqlite").is_file():
+        return
+    with inspection.connection(root) as db:
+        decision_records.attach(db, store.v2_dir(project))
+        db.execute("begin immediate")
+        rows = _listed(db, "run=? and snapshot=?", (run, snapshot))
+        if rows:
+            exported(db, snapshot, rows[0]["folder"], [(row["pid"], row["name"], row["label"]) for row in rows])
+
 
 _FILE = ("run", "pid", "snapshot", "folder", "name", "exact", "photo", "label", "pixels", "published", "depends")
 
@@ -184,8 +227,7 @@ def plan(db, run, folder, files, *, snapshot="", stage=None):
     db.executemany(f"""insert or replace into mes.copy_files(run,pid,snapshot,folder,name,photo,label,published,stage,at,
                                                              pixels,depends)
                        select ?1,?2,?3,?4,?5,?6,?7,0,?8,?9, json_extract({body},'$.pixels'),
-                              coalesce(json_extract({body},'$.verdict')='{PASS}'
-                                       and (json_extract({body},'$.humanVerdict') is null or ?7!='{PASS}'),0)
+                              coalesce(json_extract({body},'$.verdict')='{PASS}',0)
                        from (select 1) left join mes.decisions d on d.id=?1||'-'||?2""",
                    ((run, pid, snapshot, folder, name, photo, label, stage, at) for pid, name, photo, label in files))
 
@@ -207,6 +249,7 @@ def abandon(project, run, snapshot, parent_fd):
             visible = False
         with decision_records.connection(store.v2_dir(project)) as db:
             if visible:
+                _receipt_from_list(project, run, snapshot)
                 published(db, run, snapshot)
             else:
                 db.execute("delete from mes.copy_files where run=? and snapshot=? and published=0", (run, snapshot))
@@ -231,8 +274,9 @@ def found_again(project, db, root, pid, place):
 
 
 def _copies(db, root, pid):
-    """Every copied file of one photo (``_FILE``). A copy of an earlier version is not in the list: its receipt in the
-    inspection says where it was put (``label`` None: it does not)."""
+    """Every copied file of one photo (``_FILE``). A copy that is not in the list (an earlier version made it, or the
+    ledger was lost) is known by its receipt in the inspection, which says where it was put (``label`` None: it does
+    not). Where the list and the receipt name different folders one of them is an older copy: None, look for the file."""
     found = {row["snapshot"]: row for row in _listed(db, "run=? and pid=?", (root.name, pid))}
     listed = set(found)
     tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
@@ -244,26 +288,88 @@ def _copies(db, root, pid):
     photo = db.execute("select name from main.photos where id=?", (pid,)).fetchone()
     earlier = dict(run=root.name, pid=pid, photo=photo[0] if photo else None, pixels=None, published=1, depends=0)
     folder = (spec.get("watch") or {}).get("copyTo")
-    if "snapshots" in tables and "" not in found and folder and photo:
+    if "snapshots" in tables and folder and photo:
         recorded = "copiedLabel" in {column[1] for column in db.execute("pragma main.table_info(snapshots)")}
         row = db.execute(f"select copied,{'copiedLabel,copiedName' if recorded else 'null,null'} "
                          "from main.snapshots where pid=?", (pid,)).fetchone()
-        if row and row[0] and row[1] != "":   # "": the original was gone and nothing was copied
+        if "" in found:
+            if row and row[0] and row[1] in FOLDERS and row[1] != found[""]["label"]:
+                found[""]["label"] = None
+        elif row and row[0] and row[1] != "":   # "": the original was gone and nothing was copied
             # The name the watch gave the copy. A stored name that is not a plain file name (a damaged receipt) is not
             # followed: the rule finds the copy.
             exact = bool(row[1] and plain(row[2]))
             found[""] = dict(earlier, snapshot="", folder=folder, label=row[1], exact=exact,
                              name=row[2] if plain(row[2]) else f"{root.name}-{pid}-{Path(photo[0]).name}")
     if "export_copies" in tables:
-        for snapshot, folder, name in db.execute(
-                "select snapshot,folder,name from main.export_copies where pid=?", (pid,)).fetchall():
-            if snapshot not in found and plain(snapshot) and plain(name):
-                found[snapshot] = dict(earlier, snapshot=snapshot, folder=folder, label=PASS, name=name, exact=True)
+        recorded = "label" in {column[1] for column in db.execute("pragma main.table_info(export_copies)")}
+        for snapshot, folder, name, label in db.execute(
+                f"select snapshot,folder,name,{'label' if recorded else 'null'} from main.export_copies where pid=?",
+                (pid,)).fetchall():
+            label = label if label in FOLDERS else None
+            if snapshot in found:
+                if label and label != found[snapshot]["label"]:
+                    found[snapshot]["label"] = None
+            elif plain(snapshot) and plain(name):
+                found[snapshot] = dict(earlier, snapshot=snapshot, folder=folder, label=label or PASS, name=name, exact=True)
+                if label:
+                    listed.add(snapshot)   # its receipt says where it lies now
     for snapshot, copy in found.items():
         if snapshot not in listed:
-            if db.execute(f"select 1 from mes.live_copy_returns where {_ROW} and state='{MOVED}'", _key(copy)).fetchone():
-                copy["label"] = REVIEW   # the earlier version moved it there, and its receipt does not say so
+            row = db.execute(f"select target from mes.live_copy_returns where {_ROW} and state='{MOVED}'", _key(copy)).fetchone()
+            if row:
+                copy["label"] = row[0] if row[0] in FOLDERS else REVIEW   # an earlier version moved only there, and noted no target
     return list(found.values())
+
+
+def _unlisted(db, run):
+    """The photos of an inspection (``db``: its file, the ledger attached) with a receipt for the pass folder, or for one
+    that is not known, and without a row in the list."""
+    found = set()
+    for table, column, snapshot in (("snapshots", "copiedLabel", "''"), ("export_copies", "label", "r.snapshot")):
+        columns = {row[1] for row in db.execute(f"pragma main.table_info({table})")}
+        if columns:
+            label = f"r.{column}" if column in columns else "null"
+            found |= {row[0] for row in db.execute(f"""
+                select r.pid from main.{table} r where {"r.copied=1 and" if table == "snapshots" else ""}
+                ({label} is null or {label}='{PASS}') and not exists(
+                select 1 from mes.copy_files c where c.run=? and c.pid=r.pid and c.snapshot={snapshot})""", (run,))}
+    return found
+
+
+def list_receipts(project, state):
+    """At the comparison of a start, once the settings (``state``) were read: a pass file that only the receipt of its
+    inspection knows is put into the list, which that comparison and every round after it read. An earlier version kept no
+    list, and a ledger that was lost took it along. A file in another folder stays where it is until somebody acts on its
+    photo, as an upgrade always left it. Returns the files that were listed (``_key``)."""
+    from . import inspection
+
+    home, deleted, listed = inspection.home(project), inspection.deleted_run_ids(state), set()
+    for root in sorted(home.iterdir()) if home.is_dir() and not home.is_symlink() else ():
+        if root.name in deleted or root.name.startswith(".") or root.is_symlink() or not (root / "run.sqlite").is_file():
+            continue
+        try:
+            with _open(project, root.name) as (db, _):
+                left = sorted(_unlisted(db, root.name))
+            for start in range(0, len(left), LISTED_AT_ONCE):
+                with _open(project, root.name, write=True) as (db, _):
+                    for pid in left[start:start + LISTED_AT_ONCE]:
+                        listed.update(_list(db, root, pid))
+        except Exception:   # one inspection that cannot be read stops no other
+            logging.getLogger(__name__).exception("The copied files of an inspection could not be listed")
+    return listed
+
+
+def _list(db, root, pid):
+    known = {row[0] for row in db.execute("select snapshot from mes.copy_files where run=? and pid=?", (root.name, pid))}
+    copies = [copy for copy in _copies(db, root, pid) if copy["snapshot"] not in known and copy["label"] in (None, PASS)]
+    if copies:
+        row = db.execute("select body from mes.decisions where id=?", (f"{root.name}-{pid}",)).fetchone()
+        record = record_recovery.readable(row[0]) if row else None
+        now = Now(PASS, None, depends=not record or record.get("verdict") == PASS, pixels=(record or {}).get("pixels"))
+        for copy in copies:
+            _put(db, copy, copy["label"], now)
+    return map(_key, copies)
 
 
 # ---------------------------------------------------------------- where a file belongs now
@@ -273,7 +379,7 @@ class Now:
     """Where the file of one record belongs."""
     label: str
     why: str | None         # the reason of a record that is no pass now
-    depends: bool = False   # the record says pass, and something outside it decides whether it is one
+    depends: bool = False   # the record says pass: something outside it can decide that it is none now
     quiet: bool = False     # it is held by the project, not by anything about the part
     pixels: str | None = None
 
@@ -301,8 +407,17 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None):
         return Now(REVIEW, next(iter(held), SECOND_CHECK_PENDING), depends=True, pixels=pixels)
     why = (stops or pass_stops.Stops(project, state, db)).reason(record)
     label = pass_stops.current(PASS, why)
-    return Now(label, why, depends=label != PASS or not record.get("humanVerdict"),
+    return Now(label, why, depends=True,
                quiet=bool(why) and why not in (verdicts.CONFLICT, pass_stops.NOT_CARRIED), pixels=pixels)
+
+
+def _rejected_since(body, stops):
+    """Of a pass the project holds: did a person reject the same picture elsewhere? The hold is the first reason then,
+    and says nothing about the part."""
+    try:
+        return stops.rejected(json.loads(body))
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return False
 
 
 def _standing(project, db, root, state, run, pid):
@@ -342,7 +457,7 @@ def take_back(project, db, root, pid, reason, actor=None, *, upgrade=False, stat
         return False
     given = state is not None
     if project is not None and not given:
-        state = store.metadata(project)[0]
+        state = _settings(project)
     queued = False
     if copies:
         # The inspection is asked with the saved settings, which do not have the caller's change yet. Both are asked
@@ -368,21 +483,84 @@ def copied_photos(db, run):
     return found
 
 
-def in_pass_folder(db, root, pids):
-    """How many files of these photos lie in a pass folder now, as far as is known (a copy of an earlier version that
-    did not record its folder counts, one that was taken from the pass folder does not)."""
-    return _lying(db, root, pids, lambda label: label in (None, PASS))
+def to_move(project, identifiers, *, into_pass_folder):
+    """How many files of these records lie in a pass folder now, or with ``into_pass_folder`` in another verdict folder: the
+    folders themselves are asked, and a file that was taken is in none. None: a folder does not answer. The files of a
+    deleted inspection are in the list (``mes.copy_files``)."""
+    from . import inspection
+
+    photos = {}
+    for run, _, pid in (identifier.rpartition("-") for identifier in identifiers):
+        if pid.isdecimal():
+            photos.setdefault(run, set()).add(int(pid))
+    files, directory = {}, store.v2_dir(project)
+    if not photos:
+        return 0
+    with decision_records.connection(directory) as ledger:
+        listed = [copy for copy in _listed(ledger, "1") if copy["pid"] in photos.get(copy["run"], ())]
+    for copy in listed:
+        files[_key(copy)] = copy
+    for run, pids in photos.items():
+        root = inspection.home(project) / run
+        if root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
+            continue
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            db.execute("attach database ? as mes", ((directory / decision_records.FILE).resolve().as_uri() + "?mode=ro",))
+            for pid in pids & copied_photos(db, run):
+                files.update((_key(copy), copy) for copy in _copies(db, root, pid))
+    found, folders = 0, {}
+    for copy in files.values():
+        folders.setdefault(copy["folder"], []).append(copy)
+    for folder, copies in folders.items():
+        state, places, _ = _in_time(folder, lambda: _all_there(project, folder, copies), MOVE_SECONDS)
+        if state != FOUND:
+            return None
+        found += sum((place != PASS) if into_pass_folder else (place == PASS) for place in places)
+    return found
 
 
-def outside_pass_folder(db, root, pids):
-    """How many files of these photos lie in another folder now, as far as is known."""
-    return _lying(db, root, pids, lambda label: label not in (None, PASS))
+def _all_there(project, folder, copies):
+    """The verdict folder each of these files of one output folder lies in, without those that are not there."""
+    places, kept = [], {}
+    try:
+        with _output(project, folder) as (_, output):
+            for copy in copies:
+                snapshot, name = copy["snapshot"], copy["name"]
+                if not plain(name) or snapshot and not plain(snapshot):
+                    continue
+                if snapshot not in kept:
+                    kept[snapshot] = _names(output, snapshot)
+                name = _name_there(output, copy, copy["exact"])
+                places += [place for place, names in kept[snapshot].items() if name in names][:1]
+        return FOUND, places, None
+    except ApiV2Error as exc:
+        return FAILED, exc.code, None
+    except OSError as exc:
+        return FAILED, type(exc).__name__, None
 
 
-def _lying(db, root, pids, where):
-    return sum(where(copy["label"]) and not db.execute(
-        f"select 1 from mes.live_copy_returns where {_ROW} and state in ('{MISSING}','{GONE}')", _key(copy)).fetchone()
-        for pid in pids for copy in _copies(db, root, pid))
+def _names(output, snapshot):
+    """What each verdict folder holds, the pass folder first."""
+    found, opened = {}, []
+    try:
+        if snapshot:
+            opened.append(os.open(snapshot, _DIRECTORY, dir_fd=output))
+        for folder in FOLDERS:
+            try:
+                opened.append(os.open(folder, _DIRECTORY, dir_fd=opened[0] if snapshot else output))
+            except FileNotFoundError:
+                continue
+            except NotADirectoryError:
+                if stat.S_ISLNK(os.stat(folder, dir_fd=opened[0] if snapshot else output, follow_symlinks=False).st_mode):
+                    raise   # it leads somewhere else: what lies there is not known
+                continue   # a file in the place of the folder: no copy lies in it
+            found[folder] = set(os.listdir(opened[-1]))
+    except FileNotFoundError:
+        pass   # the whole folder of that copy was taken
+    finally:
+        for directory in opened:
+            os.close(directory)
+    return found
 
 
 def _same_picture(db, body, run, pid):
@@ -407,16 +585,24 @@ def _key(copy):
     return copy["run"], copy["pid"], copy["snapshot"]
 
 
-def _queue(db, copy, now, reason, actor, *, upgrade=False, leaving=False, again=True):
+def _queue(db, copy, now, reason, actor, *, upgrade=False, leaving=False, again=True, compared=False, listed=False):
     """Queue one file unless it lies where its record belongs. ``again``: look once more for a file that was reported
-    as gone (a folder that was empty because its drive was not there)."""
+    as gone (a folder that was empty because its drive was not there). ``compared``: the comparison of the list asks,
+    and nobody decided anything: a move that waits already keeps who asked for it, why and when. ``listed``: the start
+    has only just found the file by its receipt (``LISTED``)."""
     row = db.execute(f"select state from mes.live_copy_returns where {_ROW}", _key(copy)).fetchone()
     state = row[0] if row else None
+    if compared and state is None and copy["label"] is None and now.label == PASS:
+        return False   # the receipt of an earlier version does not say where it lies: it is looked for when the pass ends
     if leaving and (state not in (None, MOVED) or copy["label"] not in (None, PASS) or now.label == PASS):
         return False
     if state not in (PENDING, FAILED) and copy["label"] == now.label and copy["published"]:
         db.execute("update mes.copy_files set depends=? where run=? and pid=? and snapshot=? and depends!=?",
                    (int(now.depends), copy["run"], copy["pid"], copy["snapshot"], int(now.depends)))
+        return False
+    if compared and state in (PENDING, FAILED):
+        db.execute(f"update mes.live_copy_returns set target=? where {_ROW} and target is not ?", (now.label, *_key(copy), now.label))
+        db.execute("update mes.copy_files set depends=? where run=? and pid=? and snapshot=?", (int(now.depends), *_key(copy)))
         return False
     if state == MISSING:
         return bool(again and db.execute(
@@ -425,12 +611,13 @@ def _queue(db, copy, now, reason, actor, *, upgrade=False, leaving=False, again=
     at = datetime.now(timezone.utc).isoformat()
     facts = dict(run=copy["run"], pid=copy["pid"], publication=copy["snapshot"], snapshot=copy["snapshot"] or None, name=copy["name"], photo=copy["photo"], folder=copy["folder"],
                  state=PENDING, reason=SECOND_CHECK_PENDING if now.why == SECOND_CHECK_PENDING else reason, actor=actor,
-                 at=at, target=now.label, upgrade=int(upgrade and not copy["snapshot"]))
+                 at=at, target=now.label, upgrade=LISTED if listed else int(upgrade and not copy["snapshot"]))
     changed = ",".join(f"{column}=excluded.{column}" for column in
                        ("name", "photo", "folder", "state", "reason", "actor", "at", "target"))
     db.execute(f"""insert into mes.live_copy_returns({','.join(facts)}) values({','.join('?' * len(facts))})
                    on conflict(run,pid,publication) do update set {changed}, settledAt=null, detail=null,
-                   upgrade=max(upgrade,excluded.upgrade)""", tuple(facts.values()))
+                   upgrade=case when upgrade={LISTED} then excluded.upgrade else max(upgrade,excluded.upgrade) end""",
+               tuple(facts.values()))
     return True
 
 
@@ -444,34 +631,59 @@ def _put(db, copy, label, now, *, published=1):
                 copy["photo"], label, now.pixels, int(published), int(now.depends), datetime.now(timezone.utc).isoformat()))
 
 
+def _settings(project):
+    """The settings of the project, or None while they cannot be read: no file belongs in the pass folder then. Reading
+    them where they are lost would leave empty ones behind."""
+    from . import pass_stops
+
+    return store.metadata(project)[0] if pass_stops.settings_read(project) else None
+
+
 def compare(project, where="1", values=(), *, again=False):
     """Compare the listed files (``where``, of ``mes.copy_files`` as ``c``) with their records and queue what lies in
-    another folder. Reads the ledger only; the inspection is asked when the file is moved. While the settings of the
-    project cannot be read nothing is said about any pass, and nothing is moved in bulk because of it."""
+    another folder. Reads the ledger only; the inspection is asked when the file is moved. Where the settings of the
+    project are lost (``pass_stops.settings_lost``) no pass can be confirmed, and its file goes to the review folder;
+    while they only cannot be read for a moment nothing is moved."""
+    return _compare(project, _settings(project), where, values, again=again) or 0
+
+
+def _compare(project, state, where, values=(), *, again=False, listed=()):
+    """``compare`` with the settings that were read. None: nothing was compared, because they cannot be read now.
+    ``listed``: the files this start has just put into the list."""
     from . import pass_stops
 
     directory = store.v2_dir(project)
-    if not (directory / "catalog.sqlite").is_file() or not (directory / decision_records.FILE).is_file():
-        return 0   # reading the state of a project without a catalogue would create one
+    if not (directory / decision_records.FILE).is_file():
+        return 0
+    if state is None and pass_stops.unread_since(project) is None:
+        return None
     found = []
     with decision_records.connection(directory) as db:
         if not db.execute(f"select 1 from mes.copy_files c where {where} limit 1", values).fetchone():
             return 0
-        state = store.metadata(project)[0]
-        stops = pass_stops.Stops(project, state, db)
-        if stops.unread:
-            return 0
-        for row in db.execute(f"""select {','.join('c.' + column for column in _FILE)}, coalesce(d.body,'') from mes.copy_files c
-                                  left join mes.decisions d on d.id=c.run||'-'||c.pid where {where}""", values):
+        stops = pass_stops.Stops(project, state or {}, db)
+        if state is not None and stops.unread:
+            return None
+        # All rows first: while they are read no decision can be stored, and each verdict is a question of its own.
+        rows = db.execute(f"""select {','.join('c.' + column for column in _FILE)}, q.target, coalesce(d.body,'')
+                              from mes.copy_files c left join mes.decisions d on d.id=c.run||'-'||c.pid
+                              left join mes.live_copy_returns q
+                                on q.run=c.run and q.pid=c.pid and q.publication=c.snapshot and q.state='{GONE}'
+                              where {where}""", values).fetchall()
+        for row in rows:
             copy = dict(zip(_FILE, row))
             now = verdict_now(project, db, state, copy["run"], copy["pid"], stops=stops, body=row[-1])
+            if now.quiet and row[-2] == now.label and not again and not _rejected_since(row[-1], stops):
+                continue   # taken from the pass folder, and looked for since the project holds it
             if now.label != copy["label"] or int(now.depends) != copy["depends"]:
                 found.append((copy, now))
     if not found:
         return 0
     with decision_records.connection(directory) as db:
         db.execute("begin immediate")
-        queued = sum(_queue(db, copy, now, now.why or "decision_changed", "server", again=again) for copy, now in found)
+        queued = sum(_queue(db, copy, now, now.why or "decision_changed", "server", again=again, compared=True,
+                            listed=_key(copy) in listed)
+                     for copy, now in found)
     if queued:
         _wait_for(project)
     return queued
@@ -486,7 +698,7 @@ def held_by_upgrade(db, root):
     queued: any other photo was copied elsewhere, and a copy that is simply gone from another folder is
     not a pass that went on.
     """
-    from . import inspection
+    from . import inspection, inspection_evidence
     from .inspection_counts import INVALIDATED
 
     if not (db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone()
@@ -503,7 +715,7 @@ def held_by_upgrade(db, root):
                               where p.result is not null and p.id in ({INVALIDATED})
                               and p.id in (select pid from main.snapshots where copied=1)""").fetchall()
         for row in rows:
-            facts = json.loads(row["heldDetails"])
+            facts, _ = inspection_evidence.interpreted(row["heldDetails"])
             before = {key: value for key, value in facts.items()
                       if key not in ("inputIssue", "modelInputIssue", "needsReview")}
             item = inspection.values({key: row[key] for key in row.keys() if key != "heldDetails"})
@@ -599,6 +811,17 @@ def _into(parent, name, places, target):
     raise failure
 
 
+def _name_there(directory, row, exact):
+    """The name of the file in this folder: an earlier version did not record the name it shortened for it."""
+    from . import inspection
+
+    limit = os.fpathconf(directory, "PC_NAME_MAX")
+    if exact or not 0 <= limit < len(os.fsencode(row["name"])):
+        return row["name"]
+    prefix = f"{row['run']}-{row['pid']}-"
+    return inspection.copy_photo_name(directory, prefix, row["name"][len(prefix):])
+
+
 def _move(project, row, known_pass):
     """Returns (state, detail, folder it lies in now or None). Never raises: the decision that caused this is already
     durable. ``row["target"]`` None: only look where the file is (``FOUND``).
@@ -620,11 +843,7 @@ def _move(project, row, known_pass):
                 except FileNotFoundError:
                     return MISSING, "copy_folder_gone", None
             try:
-                limit = os.fpathconf(fd, "PC_NAME_MAX")
-                if not row.get("exact", known_pass) and 0 <= limit < len(os.fsencode(name)):
-                    # An earlier version did not record the name it shortened for this folder.
-                    prefix = f"{row['run']}-{row['pid']}-"
-                    name = row["name"] = inspection.copy_photo_name(fd, prefix, name[len(prefix):])
+                name = row["name"] = _name_there(fd, row, row.get("exact", known_pass))
                 places = _places(fd, name, target)
                 if not places:
                     return MISSING, "not_in_any_folder", None
@@ -633,6 +852,8 @@ def _move(project, row, known_pass):
                 if places == [target]:
                     # It never left, or an earlier attempt moved it and stopped before saying so.
                     return MOVED, "already_there", target
+                if row.get("given_up") is not None and row["given_up"].is_set():
+                    return FAILED, "timeout", None   # the locks this rename needs are not held any more
                 return _into(fd, name, places, target)
             finally:
                 if fd != output:
@@ -643,46 +864,97 @@ def _move(project, row, known_pass):
         return FAILED, type(exc).__name__, None
 
 
-def _in_time(folder, work, seconds):
+def _in_time(folder, work, seconds, given_up=None, late=None):
     """What ``work`` answers about an output folder, with a time limit. ``(PENDING, None, None)``: it broke off, and
-    the record keeps saying what is still to be done."""
+    the record keeps saying what is still to be done. ``given_up`` is set when the limit is over; ``late`` then gets the
+    answer after all, in the thread that waited for the folder."""
     with _guard:
         earlier = _stuck.get(folder)
         if earlier is not None and earlier.is_alive():
             return FAILED, "timeout", None  # the folder has still not answered an earlier move
         _stuck.pop(folder, None)
-    answer = []
+    answer, given_up = [], given_up or threading.Event()
 
     def run():
         try:
-            answer.append(work())
+            found = work()
         except BaseException:
             logging.getLogger(__name__).exception("A copied file was left in its queue")
-            answer.append((PENDING, None, None))
+            found = PENDING, None, None
+        with _guard:
+            if not given_up.is_set():
+                answer.append(found)
+                return
+            if _stuck.get(folder) is thread:
+                del _stuck[folder]   # the folder answers again
+        if late is not None:
+            late(found)
 
     thread = threading.Thread(target=run, name="PassCopyMove", daemon=True)
     thread.start()
     thread.join(seconds)
-    if thread.is_alive():
-        with _guard:
-            _stuck[folder] = thread
-        return FAILED, "timeout", None
-    return answer[0]
+    with _guard:
+        if answer:
+            return answer[0]
+        given_up.set()
+        _stuck[folder] = thread
+        if late is not None:
+            _late[:] = [one for one in _late if one.is_alive()] + [thread]
+    return FAILED, "timeout", None
 
 
 def _bounded(project, row, known_pass, seconds=None):
     return _in_time(row["folder"], lambda: _move(project, row, known_pass), MOVE_SECONDS if seconds is None else seconds)
 
 
+def _into_pass_folder(project, row, known_pass):
+    """The one rename that is made with the locks held, and for no longer than ``LOCKED_SECONDS``. One that lands after
+    that asks for the verdict again by itself (JR12): a person may have rejected the part meanwhile, and could not move
+    the file while the folder did not answer."""
+    given_up = threading.Event()
+    target = {**row, "target": PASS, "given_up": given_up}
+    return _in_time(row["folder"], lambda: _move(project, target, known_pass), LOCKED_SECONDS, given_up,
+                    lambda moved: _landed_late(project, dict(row), moved, known_pass))
+
+
+def _landed_late(project, row, moved, known_pass):
+    """In the thread of that rename. The file leaves the pass folder at once when its record is no pass; what else could
+    not be moved while the folder did not answer is tried again now."""
+    try:
+        for _ in range(ROUNDS if moved[2] == PASS else 0):
+            with _open(project, row["run"], write=True) as (db, root):
+                if not _record(project, db, root, row, moved, known_pass):
+                    break
+                now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
+            moved = _move(project, {**row, "target": None if now.label == PASS else now.label}, known_pass)
+    except Exception:
+        logging.getLogger(__name__).exception("A copied file was left in its queue")
+    settle(project, retry=True, wait=0)
+
+
+def _damaged(root):
+    from . import unstarted
+
+    try:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            db.execute("select 1 from run limit 1").fetchone()
+            db.execute("select 1 from photos limit 1").fetchone()
+        return False
+    except sqlite3.Error as exc:
+        return not unstarted.passing(exc)
+
+
 @contextmanager
-def _open(project, run, *, write=False):
+def _open(project, run, *, write=False, listed=False):
     """``(connection with the ledger attached, the inspection's folder or None when it is deleted)``. ``write``: nobody
-    can change a verdict until this ends (rule C5): the project lock, and the write locks of both stores."""
+    can change a verdict until this ends (rule C5): the project lock, and the write locks of both stores. ``listed``: the
+    list of the ledger says where the file lies. Then an inspection whose file is damaged is asked as little as a deleted
+    one: none of its passes stands (``carried.follows``), and its files leave the pass folder."""
     from . import inspection
 
     directory, root = store.v2_dir(project), inspection.home(project) / run
     with store.project_lock(project) if write else nullcontext():
-        if root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.is_symlink() or not (root / "run.sqlite").is_file() or listed and _damaged(root):
             with decision_records.connection(directory) as db:
                 if write:
                     db.execute("begin immediate")
@@ -698,30 +970,56 @@ def _open(project, run, *, write=False):
 
 def _settle_file(project, row):
     """Move one queued file to where its record belongs. True: the verdict changed meanwhile, go on."""
-    with _open(project, row["run"]) as (db, root):
-        now = _standing(project, db, root, store.metadata(project)[0], row["run"], row["pid"])
+    listed = bool(row["published"])
+    with _open(project, row["run"], listed=listed) as (db, root):
+        now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
+        place_unknown = row["label"] is None and row["actor"] in (None, "server") and _no_place(db, root, row)
     known_pass = row["label"] == PASS
+    if place_unknown:
+        # An earlier version did not note where it put the file, and nobody decided anything: it only leaves the pass
+        # folder. In another folder it stays until somebody acts on its photo, and the receipt names the folder now.
+        found = _bounded(project, {**row, "target": None}, known_pass)
+        if found[0] == FOUND and found[2] != PASS:
+            with _open(project, row["run"], write=True) as (db, root):
+                _lies(db, root, row, found[2], now)
+                for table, column in (("copy_files", "snapshot"), ("live_copy_returns", "publication")):
+                    db.execute(f"delete from mes.{table} where run=? and pid=? and {column}=?", _key(row))
+            return False
     # Out of the pass folder, or between the other two: without any lock. Into the pass folder: only look, here.
     moved = _bounded(project, {**row, "target": None if now.label == PASS else now.label}, known_pass)
     if moved[0] == PENDING:
         return False
-    with _open(project, row["run"], write=True) as (db, root):
+    with _open(project, row["run"], write=True, listed=listed) as (db, root):
         return _record(project, db, root, row, moved, known_pass)
+
+
+def _no_place(db, root, row):
+    """Did the watch of an earlier version make this copy, which kept no folder in its receipt?"""
+    if row["snapshot"] or root is None or not db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone():
+        return False
+    if "copiedLabel" not in {column[1] for column in db.execute("pragma main.table_info(snapshots)")}:
+        return True
+    return db.execute("select 1 from main.snapshots where pid=? and copied=1 and copiedLabel is null", (row["pid"],)).fetchone() is not None
 
 
 def _record(project, db, root, row, moved, known_pass):
     """Under the locks: compare once more, publish into the pass folder, and say what became of the file."""
+    from . import carried, pass_stops
+
     queued = db.execute(f"select state from mes.live_copy_returns where {_ROW}", _key(row)).fetchone()
     if queued is None:
         return False
-    now = _standing(project, db, root, store.metadata(project)[0], row["run"], row["pid"])
+    settings = _settings(project)
+    now = _standing(project, db, root, settings, row["run"], row["pid"])
     state, detail, place = moved
+    if now.label == PASS and place != PASS and not carried.ready(project):
+        return False   # not compared with its inspections yet: the comparison carries the move out when it is made
     if state in (FOUND, MOVED) and place != now.label:
         if now.label != PASS:
             _lies(db, root, row, place, now)
             row["label"] = place
             return True
-        state, detail, place = _bounded(project, {**row, "target": PASS}, known_pass, LOCKED_SECONDS)
+        state, detail, place = _into_pass_folder(project, row, known_pass)
         if state == PENDING:
             return False
     at, reported = datetime.now(timezone.utc).isoformat(), queued[0] == MISSING
@@ -731,9 +1029,14 @@ def _record(project, db, root, row, moved, known_pass):
         db.execute("delete from mes.copy_files where run=? and pid=? and snapshot=? and published=0",
                    (row["run"], row["pid"], row["snapshot"]))
         return False
+    if state == MISSING and now.quiet:
+        body = db.execute("select body from mes.decisions where id=?", (f"{row['run']}-{row['pid']}",)).fetchone()
+        now = replace(now, quiet=not (body and _rejected_since(body[0], pass_stops.Stops(project, settings or {}, db))))
     if state == MISSING and not reported and (now.label == PASS or now.quiet or row["label"] not in (None, PASS)):
         state = GONE
-        if now.label != PASS or row["label"] != PASS:   # else it was taken as the pass it is: the list keeps saying so
+        # The list keeps a file that was taken as the pass it was, also while the project holds that pass: when a person
+        # rejects the part later, or its picture elsewhere, the file is reported.
+        if row["label"] != PASS and (now.label == PASS or row["label"] is not None):
             db.execute("delete from mes.copy_files where run=? and pid=? and snapshot=?",
                        (row["run"], row["pid"], row["snapshot"]))
     elif place is not None:
@@ -746,7 +1049,7 @@ def _record(project, db, root, row, moved, known_pass):
         return False
     db.execute(f"update mes.live_copy_returns set state=?,settledAt=?,detail=?,target=?,recheck=0 where {_ROW}",
                (state, at, detail, now.label, *_key(row)))
-    if state == MISSING:
+    if state == MISSING and row["upgrade"] != LISTED:
         _notify(db, project, row, at)
     if state == FAILED:
         logging.getLogger(__name__).warning("A copied file could not be moved to the folder of its verdict (%s)", detail)
@@ -756,8 +1059,9 @@ def _record(project, db, root, row, moved, known_pass):
 def _lies(db, root, row, place, now):
     """The list and the receipt of the inspection say where the file lies."""
     _put(db, row, place, now)
-    if root is not None and not row["snapshot"] and db.execute(
-            "select 1 from main.sqlite_master where name='snapshots'").fetchone():
+    if root is not None and row["snapshot"]:
+        exported(db, row["snapshot"], row["folder"], [(row["pid"], row["name"], place)])
+    elif root is not None and db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone():
         run_columns(db)
         copied(db, row["pid"], place, row["name"])
 
@@ -795,7 +1099,7 @@ def _no_receipt(project, run, snapshot):
     if root.is_symlink() or not (root / "run.sqlite").is_file():
         return
     with inspection.connection(root) as db:
-        db.execute(RECEIPTS)
+        receipts(db)
         db.execute("delete from main.export_copies where snapshot=?", (snapshot,))
 
 
@@ -814,39 +1118,77 @@ def unfinished(project):
         rows = db.execute("""select run,snapshot,folder,stage,at,case when snapshot='' then pid end,min(name)
                              from mes.copy_files where published=0 group by 1,2,3,4,5,6""").fetchall()
     settled = 0
-    for run, snapshot, folder, stage, at, pid, name in rows:
-        state, _, place = _there(project, folder, snapshot, stage, name)
-        if state not in (FOUND, MISSING):
-            continue   # the folder does not answer: asked again by the retry
-        mine = "run=? and snapshot=? and at=? and published=0 and (? is null or pid=?)"
-        values = (run, snapshot, at, pid, pid)
-        settled += 1
-        if state == MISSING and snapshot:
-            _no_receipt(project, run, snapshot)
-        with store.project_lock(project), decision_records.connection(directory) as db:
-            db.execute("begin immediate")
-            if state == MISSING:
-                db.execute(f"delete from mes.copy_files where {mine}", values)
-                continue
-            db.execute(f"update mes.copy_files set published=1, label=coalesce(?,label) where {mine}", (place, *values))
-        compare(project, "c.run=? and c.snapshot=? and (? is null or c.pid=?)", (run, snapshot, pid, pid))
+    for row in rows:
+        try:
+            settled += _unfinished(project, directory, *row)
+        except Exception:
+            # One inspection that cannot be read leaves its own copy open (``issues``) and stops no other.
+            logging.getLogger(__name__).exception("An interrupted copy is compared later")
     return settled
 
 
-def _compare_due(project, key):
-    """The whole list once after a start; otherwise only the passes that something outside their record decides about,
-    and never for more than a twentieth of the time."""
+def _unfinished(project, directory, run, snapshot, folder, stage, at, pid, name):
+    """One such publication. False: its folder does not answer, and the retry asks again."""
+    state, _, place = _there(project, folder, snapshot, stage, name)
+    if state not in (FOUND, MISSING):
+        return False
+    mine = "run=? and snapshot=? and at=? and published=0 and (? is null or pid=?)"
+    values = (run, snapshot, at, pid, pid)
+    if state == MISSING and snapshot:
+        _no_receipt(project, run, snapshot)
+    if state == FOUND:
+        try:
+            _receipt_from_list(project, run, snapshot)
+        except sqlite3.Error:   # the file follows its record all the same
+            logging.getLogger(__name__).exception("The inspection could not be told where its copy was put")
+    with store.project_lock(project), decision_records.connection(directory) as db:
+        db.execute("begin immediate")
+        if state == MISSING:
+            db.execute(f"delete from mes.copy_files where {mine}", values)
+            return True
+        db.execute(f"update mes.copy_files set published=1, label=coalesce(?,label) where {mine}", (place, *values))
+    compare(project, "c.run=? and c.snapshot=? and (? is null or c.pid=?)", (run, snapshot, pid, pid))
+    return True
+
+
+def starting(project):
+    """The whole list is still to be compared, as after a start."""
+    with _guard:
+        _starting.add(str(store.v2_dir(project)))
+
+
+def _compare_due(project):
+    """The whole list once after a start; otherwise the files whose record says pass, whoever gave it, and never for more
+    than a twentieth of the time. The comparison of the start also gives the files of an earlier version, which left out
+    a person's pass, their ``depends``; it is still to be made until it ran once with the settings read. A start that
+    cannot read them takes every pass out of the pass folder first."""
+    from . import pass_stops, unstarted
+
+    key, state = str(store.v2_dir(project)), _settings(project)
     with _guard:
         starting = key in _starting
         _starting.discard(key)
     if starting:
-        return compare(project, again=True)
+        done, listed = None, ()
+        try:
+            if state is None:
+                pass_stops.settings_round(project, start=True)
+                if unstarted.unlisted(project):
+                    listed = list_receipts(project, {})
+            else:   # not before: while a first start converts the settings they cannot be read, and no file may move for that
+                listed = list_receipts(project, state)
+            done = _compare(project, state, "1", again=state is not None, listed=listed)
+        finally:
+            if done is None or state is None:
+                with _guard:
+                    _starting.add(key)
+        return done or 0
     began = time.monotonic()
     if began < _compare_at.get(key, 0):
         return 0
-    queued = compare(project, "c.depends=1")
+    queued = _compare(project, state, "c.depends=1")
     _compare_at[key] = time.monotonic() + 20 * (time.monotonic() - began)
-    return queued
+    return queued or 0
 
 
 def _carry_out(project, retry):
@@ -854,14 +1196,19 @@ def _carry_out(project, retry):
     rename into the pass folder."""
     directory = store.v2_dir(project)
     if retry:
-        unfinished(project)
-        _compare_due(project, str(directory))
+        for step in (unfinished, _compare_due):
+            try:
+                step(project)
+            except Exception:   # the moves that wait are tried again all the same
+                logging.getLogger(__name__).exception("The copied files could not be compared with their records")
     states = (PENDING, FAILED) if retry else (PENDING,)
     marks = ",".join("?" * len(states))
-    names = ("run", "pid", "name", "photo", "folder", "state", "reason", "snapshot", "label", "exact", "published")
+    names = ("run", "pid", "name", "photo", "folder", "state", "reason", "snapshot", "label", "exact", "published", "actor",
+             "upgrade")
     with decision_records.connection(directory) as db:
         rows = [dict(zip(names, row)) for row in db.execute(f"""
-                    select q.run,q.pid,q.name,q.photo,q.folder,q.state,q.reason,q.publication,c.label,c.exact,c.published
+                    select q.run,q.pid,q.name,q.photo,q.folder,q.state,q.reason,q.publication,c.label,c.exact,c.published,
+                           q.actor,q.upgrade
                     from mes.live_copy_returns q left join mes.copy_files c
                       on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
                     where q.state in ({marks}) or q.state='{MISSING}' and q.recheck=1 order by q.at""", states)]
@@ -902,7 +1249,7 @@ def settle(project, *, retry=False, wait=REQUEST_SECONDS, start=False, join=Fals
     could not be reached before; ``wait`` None waits for the whole pass (every move in it is bounded). ``start``: the
     whole list is compared with its records as well. A caller that holds the project lock does not wait: the mover
     needs it to record a move, and carries it out as soon as the lock is free. ``join``: such a caller, after it
-    released the lock, waits for what is under way.
+    released the lock, waits for what is under way; without a limit of time also for a rename that is late.
 
     Returns how many copies the pass looked at, or 0 when it is still going on. The caller's thread never
     touches the folder, so a folder that does not answer costs a request at most ``wait``."""
@@ -916,6 +1263,9 @@ def settle(project, *, retry=False, wait=REQUEST_SECONDS, start=False, join=Fals
         # (A ledger made after this start lists nothing yet that could differ from its records.)
         with _guard:
             _starting.add(key)
+    if join and wait is None:
+        for thread in list(_late):
+            thread.join(MOVE_SECONDS)
     with _guard:
         waiting = key in _waiting
         _waiting.discard(key)
@@ -979,24 +1329,34 @@ def issues(project):
 
     A pass that was taken back and whose copy was gone stays here until someone answerable for the project
     acknowledges it. A copy that could not be moved yet says where it lies (``place``, None: not known) and where it
-    belongs (``target``)."""
+    belongs (``target``). So does one whose publication a stop left open and that could not be compared since.
+    ``settingsUnreadSince``: the files of every pass were moved to the review folder, because the settings are lost."""
+    from . import pass_stops
+
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
+    left = (datetime.now(timezone.utc) - timedelta(seconds=LEFT_SECONDS)).isoformat()
+    open_since = f"""from mes.copy_files c where c.published=0 and c.at<? and not exists(select 1 from mes.live_copy_returns q
+                     where q.run=c.run and q.pid=c.pid and q.publication=c.snapshot and q.state in ('{PENDING}','{FAILED}'))"""
     with decision_records.connection(directory) as db:
         # A per-verdict copy's file is shown with the watch copies: it is a pass file that left or has to leave.
         counts = dict(db.execute("""select case when state=? and ackAt is not null then 'acknowledged' else state end,
                                      count(*) from mes.live_copy_returns group by 1""", (MISSING,)))
-        waiting = counts.get(FAILED, 0) + counts.get(PENDING, 0)
-        if not counts.get(MISSING) and not waiting:
+        interrupted = db.execute(f"select count(*) {open_since}", (left,)).fetchone()[0]
+        waiting = counts.get(FAILED, 0) + counts.get(PENDING, 0) + interrupted
+        unread = (pass_stops.unread_since(project)
+                  if db.execute("select 1 from mes.copy_files where depends=1 limit 1").fetchone() else None)
+        if not counts.get(MISSING) and not waiting and not unread:
             return None
-        rows = db.execute("""select q.run,q.pid,q.photo,q.folder,q.state,q.at,q.target,c.label from mes.live_copy_returns q
-                             left join mes.copy_files c on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
-                             where (q.state=? and q.ackAt is null) or q.state in (?,?)
-                             order by q.at desc, q.run, q.pid limit ?""",
-                          (MISSING, FAILED, PENDING, SHOWN)).fetchall()
+        rows = db.execute(f"""select q.run,q.pid,q.photo,q.folder,q.state,q.at,q.target,c.label from mes.live_copy_returns q
+                              left join mes.copy_files c on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
+                              where (q.state=? and q.ackAt is null) or q.state in (?,?)
+                              union all select c.run,c.pid,c.photo,c.folder,'{PENDING}',c.at,c.label,null {open_since}
+                              order by 6 desc, 1, 2 limit ?""",
+                          (MISSING, FAILED, PENDING, left, SHOWN)).fetchall()
     return dict(missing=counts.get(MISSING, 0), waiting=waiting, moved=counts.get(MOVED, 0),
-                acknowledged=counts.get("acknowledged", 0),
+                acknowledged=counts.get("acknowledged", 0), settingsUnreadSince=unread,
                 items=[dict(run=run, photoId=pid, name=photo, folder=folder,
                             state=MISSING if state == MISSING else "waiting", at=at,
                             **(dict(place=label, target=target) if state != MISSING else {}))
@@ -1047,11 +1407,14 @@ def retry_waiting(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return 0
-    from . import second_check_raise
+    from . import pass_stops, second_check_raise
 
+    if pass_stops.settings_round(project):
+        _compare_at.pop(key, None)   # every pass file leaves the pass folder in this round, or can return to it
     second_check_raise.resume(project)   # settle below does it too; this one runs when the queue is empty
     with decision_records.connection(directory) as db:
-        if not (db.execute("select 1 from mes.live_copy_returns where state in (?,?) limit 1", (PENDING, FAILED)).fetchone()
+        if not (key in _starting
+                or db.execute("select 1 from mes.live_copy_returns where state in (?,?) limit 1", (PENDING, FAILED)).fetchone()
                 or db.execute("select 1 from mes.copy_files where published=0 limit 1").fetchone()
                 or db.execute("select 1 from mes.copy_files where depends=1 limit 1").fetchone()):
             return 0

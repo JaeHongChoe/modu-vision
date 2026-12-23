@@ -209,8 +209,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
     await test.step('두 번째 사람이 평소의 한 장씩 확인에서 내린 판정은 두 번째 의견으로 기록된다', async () => {
       const blind = { secondCheckPercent: 100, secondCheckBlind: true };
       expect((await send(page, project + '/review/settings', 'PUT', blind)).status).toBe(200);
-      const runs: string[] = [];
-      for (const seed of [3200, 3300]) {
+      const inspected = async (seed: number) => {
         const data = partImage(seed, false).toString('base64');
         const path = `${project}/models/${modelId}/inspections/upload`;
         const added = await upload(page, path, `part-${seed}.png`, data);
@@ -219,21 +218,28 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         await expect
           .poll(async () => (await send(page, next)).value?.state, { timeout: 120_000 })
           .toMatch(/^(completed|needs_review)$/);
+        return { next, policyRevision: (await send(page, next)).value.policyRevision as string };
+      };
+      const runs: string[] = [];
+      for (const seed of [3200, 3300]) {
+        const { next, policyRevision } = await inspected(seed);
         const first = await send(page, next + '/photos/1/decision', 'POST', {
           decision: 'OK',
           revision: 0,
-          policyRevision: (await send(page, next)).value.policyRevision,
+          policyRevision,
         });
         expect(first.status).toBe(200);
         runs.push(next);
       }
-      const answer = async (path: string, button: string) => {
+      const answer = async (path: string, button: string, told = false) => {
         await second.goto(`/p/${id}/operate/inspect/${path.split('/').at(-1)}`);
         await second.locator('[data-inspection-row="1"]').getByRole('button').first().click();
         const review = second.locator('.review');
         // 이 사람에게는 평소의 재검이다: 앞선 판정이 있다는 말이 없다.
-        await expect(review).not.toContainText('두 사람 확인');
-        await expect(review).not.toContainText('작업자가 확인한 판정');
+        if (!told) {
+          await expect(review).not.toContainText('두 사람 확인');
+          await expect(review).not.toContainText('작업자가 확인한 판정');
+        }
         const recorded = second.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().endsWith('/photos/1/decision'),
         );
@@ -262,6 +268,39 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       // 화면은 한 가지만 말한다: 확정했다는 말도 되돌리기도 없다.
       await expect(second.getByText('확정해 서버에 기록했습니다')).toHaveCount(0);
       await expect(second.getByRole('button', { name: /확정 되돌리기/ })).toHaveCount(0);
+
+      // 담당자가 자기 불합격을 이견 뒤에 합격으로 정리하면 다른 한 사람의 합격을 기다린다. 그 답은 같은 화면에서 한다.
+      const settled = async (seed: number) => {
+        const { next, policyRevision } = await inspected(seed);
+        const photo = next + '/photos/1';
+        const body = { revision: 0, policyRevision };
+        const rejected = await send(page, photo + '/decision', 'POST', { ...body, decision: 'NG' });
+        expect(rejected.status).toBe(200);
+        const query = new URLSearchParams({ revision: '1', policyRevision });
+        expect((await send(second, `${photo}/decision?${query}`, 'DELETE')).status).toBe(200);
+        const outcome = await send(page, photo + '/settlement', 'POST', {
+          ...body,
+          revision: 2,
+          decision: 'OK',
+          reason: '두 판정을 함께 확인했습니다.',
+        });
+        expect(outcome.status).toBe(200);
+        expect(outcome.value.secondCheck).toBe('pending');
+        return next;
+      };
+      const passed = await answer(await settled(3400), '합격으로 확정');
+      expect([passed.decision, passed.secondCheck]).toEqual(['OK', 'agreed']);
+      const later = await settled(3500);
+      // 정리한 담당자 자신에게는 확정 단추가 켜지지 않는다. 다른 담당자에게는 켜진다.
+      await page.goto(`/p/${id}/operate/inspect/${later.split('/').at(-1)}`);
+      await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
+      const own = page.locator('.review');
+      await expect(own.locator('.decide-saved')).toBeVisible();
+      await expect(own.getByRole('button', { name: '합격으로 확정', exact: true })).toBeDisabled();
+      const role = { userId: user.value.id, role: 'manager' };
+      expect((await send(page, project + '/access/assignment', 'PUT', role)).status).toBe(200);
+      const refused = await answer(later, '불합격으로 확정', true);
+      expect(refused.decision).toBe('NG');
     });
   } finally {
     await ctx.close();

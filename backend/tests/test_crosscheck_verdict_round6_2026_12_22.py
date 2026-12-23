@@ -753,7 +753,7 @@ def test_read_across_raise_and_decision(reviewers, monkeypatch):
     real = inspection.status
 
     def pause(*args, **kwargs):
-        if kwargs.get("reader") and not entered.is_set():
+        if "tell_waiting" in kwargs and not entered.is_set():   # a person's request (the server's own readings do not say it)
             entered.set()
             assert release.wait(45)
         return real(*args, **kwargs)
