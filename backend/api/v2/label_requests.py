@@ -14,6 +14,7 @@ label, nobody can confirm it, and every other request, photo, evaluation and sav
 import json
 import time
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -271,13 +272,13 @@ def settle(db, state):
                 db.execute(statement)
             ready = True
         if original is None:
-            saved = db.execute("SELECT body FROM label_requests WHERE id=?", (identifier,)).fetchone()
+            saved = _row(db, identifier)
             try:
                 original = json.loads(saved[0])["originalRecord"] if saved else {}
             except missed_evidence.ODD:
                 # The decision is stored in any case, together with the text that could not be read.
                 original = {}
-                record["unreadRecord"] = saved[0]
+                record["unreadRecord"] = str(saved[0], "utf-8", "replace") if isinstance(saved[0], bytes) else saved[0]
                 missed_evidence.name_it(None, f"the original label of the label request {identifier}")
         db.execute("INSERT OR REPLACE INTO label_requests(id,photo,at,state,body) VALUES(?,?,?,?,?)",
                    (identifier, record["photoId"], record["requestedAt"], record["state"],
@@ -286,10 +287,14 @@ def settle(db, state):
             del requests[identifier]
 
 
+def _row(db, identifier):
+    return next(missed_evidence.rows_of(db, "label_requests", ("body",), "WHERE id=?", (identifier,)), None)
+
+
 def stored(project, identifier):
     """The complete copy of a request, written when it was made; None if there is none that can be interpreted."""
     with photo_pages.connection(project) as db:
-        row = db.execute("SELECT body FROM label_requests WHERE id=?", (identifier,)).fetchone() if _exists(db) else None
+        row = _row(db, identifier) if _exists(db) else None
     try:
         record = json.loads(row[0]) if row else None
         if record is not None:
@@ -527,7 +532,8 @@ def list_label_requests(project_id: str, request: Request, limit: Limit = 50, of
         if photoId is not None:
             where, values = where + " AND photo=?", [photoId]
         if _exists(db):
-            for name, count in db.execute(f"SELECT state,count(*) FROM label_requests WHERE {where} GROUP BY state", values):
+            for name, count in Counter(name for name, in missed_evidence.rows_of(
+                    db, "label_requests", ("state",), f"WHERE {where}", values)).items():
                 if name in totals:
                     totals[name] += count
                 decided += count
@@ -536,9 +542,9 @@ def list_label_requests(project_id: str, request: Request, limit: Limit = 50, of
         lost, items = [row for row in page if "state" not in row], [row for row in page if "state" in row]
         if state != "open" and decided and len(page) < limit:
             start = max(0, offset - len(first))
-            for identifier, pid, raw in db.execute(
-                    f"SELECT id,photo,body FROM label_requests WHERE {where} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?",
-                    (*values, limit - len(page), start)).fetchall():
+            for identifier, pid, raw in list(missed_evidence.rows_of(
+                    db, "label_requests", ("id", "photo", "body"), f"WHERE {where} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?",
+                    (*values, limit - len(page), start))):
                 record = _decided(identifier, raw)
                 if record is None:
                     lost.append(dict(id=identifier, photoId=pid, photoName=(photo(pid) or {}).get("file")))
@@ -561,8 +567,8 @@ def _latest(db, saved, photo_id, photo, user, manager):
     waiting = [record for record in open_requests(saved).values() if record["photoId"] == photo_id]
     if waiting:
         return view(waiting[0], photo, user, manager)
-    rows = db.execute("SELECT id,body FROM label_requests WHERE photo=? AND state!='open' ORDER BY at DESC,id DESC",
-                      (photo_id,)) if _exists(db) else ()
+    rows = missed_evidence.rows_of(db, "label_requests", ("id", "body"),
+                                   "WHERE photo=? AND state!='open' ORDER BY at DESC,id DESC", (photo_id,)) if _exists(db) else ()
     record = next(filter(None, (_decided(*row) for row in rows)), None)
     return view(record, photo, user, manager, decided=True) if record else None
 
@@ -596,7 +602,7 @@ def label_request_detail(project_id: str, request_id: str, request: Request) -> 
     project = project_of(request)
     with photo_pages.connection(project) as db:
         saved, _ = photo_pages.metadata(db)
-        row = db.execute("SELECT body FROM label_requests WHERE id=?", (request_id,)).fetchone() if _exists(db) else None
+        row = _row(db, request_id) if _exists(db) else None
         if row is None:
             raise not_found("이름표 확인 요청")
         record = _decided(request_id, row[0])

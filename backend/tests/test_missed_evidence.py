@@ -449,7 +449,7 @@ def test_a_result_row_that_cannot_be_read_stops_no_save_and_hides_no_other_miss(
 
 @pytest.mark.parametrize("statement", [
     "UPDATE missed_truths SET body='{'", "UPDATE missed_truths SET body='[]'", "DELETE FROM missed_truths",
-    "UPDATE missed_truths SET body='{\"label\": 7}'",
+    "UPDATE missed_truths SET body='{\"label\": 7}'", "UPDATE missed_truths SET body=CAST(x'7B22FF227D' AS TEXT)",
 ])
 def test_a_miss_whose_marks_cannot_be_read_stays_a_miss_and_is_not_learned(missed, evaluate, monkeypatch, statement):  # noqa: F811
     _, client, project_id, base, project, photo = missed
@@ -496,6 +496,27 @@ def test_marks_that_cannot_be_read_hold_a_detection_photo_out_of_the_training(te
     assert set(missed_evidence.left_out(project, missed_evidence.trainable(project, state))) == {pid}
     report, _ = evaluate(project)
     assert report["recordedMisses"]["unreadable"] == 1 and report["excluded"] == 0
+
+
+@pytest.mark.parametrize("column", ["body", "photo", "source", "model", "sha256", "pixels", "truth", "kind"])
+def test_a_text_that_is_not_utf_8_stops_no_reading_and_ends_no_miss(missed, evaluate, column):  # noqa: F811
+    """SQLite itself refuses to return such a text."""
+    _, client, _, base, project, photo = missed
+    freeze(project)
+    other = ng(project, photo["id"])
+    rewrite(project, f"UPDATE missed_defects SET {column}=CAST(x'FF' AS TEXT)")
+    with store.edit_job(project, "model") as entry:  # the commit reads what is already recorded
+        entry["frozenResults"]["mistakes"].append(dict(photoId=other, truth="NG", prediction="OK"))
+    assert record_of(project, photo["id"]) and record_of(project, other)
+    assert relabel(client, base, photo, "OK").json()["code"] == "label_confirmation_required"
+    assert evaluate(project)[0]["recordedMisses"]["total"] == 2
+    missed_evidence.refresh(project)
+    # Which picture has to be kept can no longer be told from a damaged hash: then none is removed.
+    spare = model_manifests.object_path(project, "0" * 64)
+    spare.parent.mkdir(parents=True, exist_ok=True)
+    spare.write_bytes(b"x")
+    model_manifests.collect(project, store.read_state(project))
+    assert spare.exists() == (column == "sha256")
 
 
 def test_an_agreement_that_cannot_be_read_ends_no_record(missed):

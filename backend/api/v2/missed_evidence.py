@@ -23,6 +23,7 @@ import io
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
 from collections import Counter
@@ -65,6 +66,16 @@ def name_it(project, what):
         _named.add((where, what))
         logging.getLogger(__name__).warning("Project %s: %s cannot be interpreted. It is held and everything else goes on",
                                             where, what, exc_info=True)
+
+
+def rows_of(db, table, columns, rest="", values=()):
+    """Rows whose texts are read as bytes. SQLite refuses a whole reading for one text that is not UTF-8. A key comes back
+    with the unreadable characters replaced, and so matches nothing; ``body`` comes back as bytes, which ``json.loads``
+    refuses with one of ``ODD``."""
+    read = ",".join(f"CASE typeof({name}) WHEN 'text' THEN CAST({name} AS BLOB) ELSE {name} END" for name in columns)
+    for row in db.execute(f"SELECT {read} FROM {table} {rest}", values):
+        yield tuple(value.decode("utf-8", "replace") if isinstance(value, bytes) and column != "body" else value
+                    for column, value in zip(columns, row))
 
 
 def _ready(db):
@@ -326,7 +337,7 @@ def scan(db, project, meta, jobs, raw=None):
             continue
         if ready is None:
             ready = _ready(db)
-            stamps = dict(db.execute("SELECT job,stamp FROM missed_scans")) if ready else {}
+            stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if ready else {}
         body = (raw or {}).get(model_id) or json.dumps(job)
         stamp = hashlib.blake2b(body.encode(), digest_size=16).hexdigest() + "|" + outside
         if stamps.get(model_id) == stamp:
@@ -334,7 +345,7 @@ def scan(db, project, meta, jobs, raw=None):
         if not ready:
             _create(db)
             ready = True
-        known = db.execute("SELECT photo,source FROM missed_defects WHERE model=? AND kind='missed'", (model_id,)).fetchall()
+        known = list(rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=? AND kind='missed'", (model_id,)))
         # ``live`` results are read again with every reading of the record: today's roles decide them, or a part of them
         # cannot be interpreted and the reader has to be told so.
         live, odd = False, []
@@ -356,10 +367,11 @@ def refresh(project):
         if _ready(db):
             _create(db)  # Each table and each trigger that refuses changes is put back by itself if it is missing.
         meta, _ = photo_pages.metadata(db)
-        raw, jobs = dict(db.execute("SELECT id,body FROM jobs")), {}
-        for jid, body in raw.items():
+        raw, jobs = {}, {}
+        for jid, body in rows_of(db, "jobs", ("id", "body")):
             try:
-                jobs[jid] = json.loads(body)
+                raw[jid] = body.decode("utf-8")
+                jobs[jid] = json.loads(raw[jid])
             except ODD:
                 name_it(project, f"the record of job {jid}")
         scan(db, project, meta, jobs, raw)
@@ -520,7 +532,8 @@ def load(project, state, db=None):
             return load(project, state, opened)
     from .approval_revision import previewing
     ready = _ready(db)
-    scans = {job: (stamp, live) for job, stamp, live in db.execute("SELECT * FROM missed_scans")} if ready else {}
+    scans = {job: (stamp, live) for job, stamp, live in rows_of(
+        db, "missed_scans", ("job", "stamp", "live"))} if ready else {}
     rows = []
     for model_id, job in state["jobs"].items():
         try:
@@ -538,7 +551,7 @@ def load(project, state, db=None):
                 ready = ready or _ready(db)
                 live = ready and (db.execute("SELECT live FROM missed_scans WHERE job=?", (model_id,)).fetchone() or [0])[0]
             if live or previewing.get():
-                known = db.execute("SELECT photo,source FROM missed_defects WHERE model=?", (model_id,)) if ready else ()
+                known = rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=?", (model_id,)) if ready else ()
                 odd = []
                 rows.extend(_rows(db, project, state, model_id, job, known, odd))
                 if odd:
@@ -546,12 +559,15 @@ def load(project, state, db=None):
                     name_it(project, f"model {model_id}: {', '.join(dict.fromkeys(odd))}")
     if ready:
         truths = {}
-        for kind, sha, pixels, photo, model, source, truth, at, body in db.execute(
-                "SELECT kind,sha256,pixels,photo,model,source,truth,at,body FROM missed_defects ORDER BY seq"):
+        for kind, sha, pixels, photo, model, source, truth, at, body in rows_of(
+                db, "missed_defects", ("kind", "sha256", "pixels", "photo", "model", "source", "truth", "at", "body"),
+                "ORDER BY seq"):
+            if kind not in ("settled", "truth"):
+                kind = "missed"  # A row that does not say so any more ends nothing.
             if truth not in truths:
                 try:
-                    stored = db.execute("SELECT body FROM missed_truths WHERE digest=?", (truth,)).fetchone()
-                    truths[truth] = checked_marks(json.loads(stored[0]))
+                    (stored,), = rows_of(db, "missed_truths", ("body",), "WHERE digest=?", (truth,))
+                    truths[truth] = checked_marks(json.loads(stored))
                 except ODD:
                     truths[truth] = None
                     name_it(project, f"the marks of the missed defect on photo {photo}")
@@ -572,11 +588,14 @@ def load(project, state, db=None):
 
 
 def hashes(project):
-    """Contents whose original pixels must be kept."""
+    """Contents whose original pixels must be kept, or None: a row does not say which any more, so none may be removed."""
     from . import photo_pages
     with photo_pages.connection(project) as db:
-        return {row[0] for row in db.execute("SELECT DISTINCT sha256 FROM missed_defects WHERE sha256 IS NOT NULL")} \
-            if _ready(db) else set()
+        found = {sha for sha, in rows_of(db, "missed_defects", ("sha256",), "WHERE sha256 IS NOT NULL")} if _ready(db) else set()
+    if any(not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{64}", sha) for sha in found):
+        name_it(project, "the picture of a missed defect")
+        return None
+    return found
 
 
 # ---------------------------------------------------------------- does the present label still show the defect

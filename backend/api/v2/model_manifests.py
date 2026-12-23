@@ -248,7 +248,8 @@ def collect(project, state, protected_source=None):
         return  # Snapshot and its objects are pinned until preparation settles.
     keep = set(referenced(state))
     from .missed_evidence import hashes
-    live = {p["sha256"] for p in state["photos"].values()} | hashes(project)
+    recorded = hashes(project)
+    live = {p["sha256"] for p in state["photos"].values()} | (recorded or set())
     for digest in keep:
         live.update(p["sha256"] for p in read(project, digest)["state"]["photos"].values())
     root = store.v2_dir(project)
@@ -263,7 +264,7 @@ def collect(project, state, protected_source=None):
         if folder.name not in keep and folder.is_dir():
             shutil.rmtree(folder)
     for path in (root / "originals").glob("*/*"):
-        if path.name not in live:
+        if recorded is not None and path.name not in live:
             path.unlink(missing_ok=True)
 
 

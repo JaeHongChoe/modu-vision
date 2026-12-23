@@ -574,6 +574,9 @@ def test_assistant_never_decides_a_request():
 
 # ---------------------------------------------------------------- one request that cannot be interpreted
 
+NO_TEXT = b'{"id":"\xff"}'  # one byte that is not UTF-8: SQLite refuses to return such a text
+
+
 def damage(project, identifier, change, *, copy=None):
     """Change the open record in the catalogue, and with ``copy`` the text of the complete copy in its table."""
     from contextlib import closing
@@ -584,7 +587,7 @@ def damage(project, identifier, change, *, copy=None):
             meta["labelRequests"][identifier] = change(meta["labelRequests"][identifier])
         db.execute("UPDATE meta SET body=?", (json.dumps(meta),))
         if copy is not None:
-            db.execute("UPDATE label_requests SET body=? WHERE id=?", (copy, identifier))
+            db.execute("UPDATE label_requests SET body=CAST(? AS TEXT) WHERE id=?", (copy, identifier))
 
 
 @pytest.mark.parametrize("change", [
@@ -622,14 +625,15 @@ def test_a_request_that_cannot_be_read_is_named_and_stops_nothing_else(missed, c
     assert client.get(base + "/label-requests").json()["unreadable"] == []
 
 
-def test_a_decided_request_that_cannot_be_read_is_named_in_its_place(missed):
+@pytest.mark.parametrize("copy", ["{", "[]", NO_TEXT])
+def test_a_decided_request_that_cannot_be_read_is_named_in_its_place(missed, copy):
     _, client, _, base, project, photo = missed
     made = []
     for _ in range(3):
         request, = ask(client, base, photo, dict(kind="label", label="OK")).json()["items"]
         client.post(f"{base}/label-requests/{request['id']}/withdraw", json={}).raise_for_status()
         made.append(request["id"])
-    damage(project, made[1], None, copy="{")
+    damage(project, made[1], None, copy=copy)
     read = [client.get(base + "/label-requests", params=dict(limit=1, offset=n)).raise_for_status().json() for n in range(3)]
     assert [[row["id"] for row in page["items"]] for page in read] == [[made[2]], [], [made[0]]]
     assert [[row["id"] for row in page["unreadable"]] for page in read] == [[], [made[1]], []]
@@ -639,7 +643,7 @@ def test_a_decided_request_that_cannot_be_read_is_named_in_its_place(missed):
 
 
 @pytest.mark.parametrize("task", ["detection", "segmentation"])
-@pytest.mark.parametrize("copy", [None, "{"])
+@pytest.mark.parametrize("copy", [None, "{", NO_TEXT])
 def test_marks_saved_for_a_request_that_cannot_be_read_never_count_as_confirmed(team, task, copy):
     app, client = team
     _, base, project, photo_id = marked(app, client, task)
