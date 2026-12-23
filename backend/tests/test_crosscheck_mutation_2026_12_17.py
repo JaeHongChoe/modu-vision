@@ -829,7 +829,9 @@ def test_a_folder_pass_whose_score_cannot_count_as_field_evidence_is_held_under_
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
         threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL}))
     # An open project: any photo that does receive a field draw is an unsampled automatic pass.
-    open_draw = dict(stream="unsampled", suspended=False, reason=None, passAuthority="verified", wouldPass=True,
+    rule = f'["{MODEL}"]'
+    monkeypatch.setattr(evidence, "permission", lambda *_: dict(reviewAllNormal=False, reason=None, verified=True))
+    open_draw = dict(key=rule, config=dict(key=rule, modelId=MODEL), stream="unsampled", suspended=False, reason=None, passAuthority="verified", wouldPass=True,
                      sampled=False, newBundle=True)
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     monkeypatch.setattr(evidence, "current_controls", lambda config, state, **_: dict(config))

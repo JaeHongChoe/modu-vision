@@ -7,13 +7,14 @@ import sqlite3
 
 import pytest
 
-from backend.api.v2 import decision_records, live_copies, record_recovery, store
+from backend.api.v2 import decision_records, field_evidence, live_copies, record_recovery, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_copy_folders_follow_2026_12_23 import KINDS, a_round_of_the_loop, floor  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
+from backend.tests.test_field_evidence import config, confirm, inspect as sampled
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
 
@@ -258,6 +259,75 @@ def test_a_record_nobody_can_read_is_a_recheck_everywhere_and_asked_for(plant, h
     assert record["overrideHistory"] and all(event["event"] == "decision" for event in record["overrideHistory"]), record
     assert entry(plant.first, plant.base, run) is entry(plant.second, plant.base, run) is None
     assert day(plant.manager, plant.base)["unreadable"] == []
+
+
+UNSAID = {   # what is stored in the place of the assignment -> of the whole one
+    "no stream": lambda found: {key: value for key, value in found.items() if key != "stream"},
+    "a stream nobody knows": lambda found: dict(found, stream=["audit"]),
+    "held, and not whether it is left out": lambda found: dict({key: value for key, value in found.items() if key != "excluded"}, stream="held"),
+    "a list": lambda found: [found],
+    "a text": lambda found: "damaged",
+    "a number": lambda found: 7,
+    "an empty object": lambda found: {},
+}
+
+
+def test_a_waiting_photo_whose_assignment_says_nothing_keeps_its_inspection(plant):  # noqa: F811
+    """J3-5b. Whether the evidence needs a person's word on the photo cannot be read: it counts as needed, until somebody
+    has decided the photo. The inspections beside it answer as before."""
+    api, base = plant.manager, plant.base
+    percent(api, base, 0)
+    waits, unasked = (inspected(plant) for _ in range(2))
+    runs = {how: inspected(plant) for how in UNSAID}
+
+    def write(run, change):
+        with decision_records.connection(plant.directory) as db:
+            record = json.loads(db.execute("select body from mes.decisions where id=?", (run_id(run) + "-1",)).fetchone()[0])
+            record.update(verdict=REVIEW, humanVerdict=None, fieldAssignment=change(record["fieldAssignment"]))
+            db.execute("update mes.decisions set body=? where id=?", (json.dumps(record), run_id(run) + "-1"))
+
+    def kept():
+        every = {run_id(run) for run in (waits, unasked, *runs.values())}
+        archives = field_evidence.pending_archives(plant.project, every)
+        with decision_records.connection(plant.directory) as db:
+            assert {run for run in every if field_evidence.pending_run_review(db, run, store.metadata(plant.project)[0])} == archives
+        return archives
+
+    write(waits, lambda found: dict(found, stream="held", excluded=False))
+    write(unasked, lambda found: dict(found, stream="held", excluded=True))
+    before = kept()
+    assert run_id(waits) in before and run_id(unasked) not in before
+    for how, run in runs.items():
+        write(run, UNSAID[how])
+    assert kept() == {run_id(waits), *map(run_id, runs.values())}
+
+    for run in (waits, unasked, *runs.values()):
+        api.post(run + "/archive").raise_for_status()
+    listed = {item["id"]: bool(item.get("pendingFieldReview"))
+              for item in api.get(base + "/inspections", params=dict(archive="archived")).raise_for_status().json()["items"]}
+    assert listed == {run_id(run): run != unasked for run in (waits, unasked, *runs.values())}
+    assert api.get("/api/v2/home").status_code == 200
+    for how, run in runs.items():
+        refused = api.delete(run)
+        assert (refused.status_code, refused.json()["code"]) == (409, "inspection_evidence_pending"), how
+        says(plant.first, run, "NG").raise_for_status()
+        assert run_id(run) not in kept(), how
+        api.delete(run).raise_for_status()
+
+
+@pytest.mark.parametrize("how", UNSAID)
+def test_a_photo_after_one_whose_assignment_says_nothing_is_a_unit_of_its_own(tmp_path, how):
+    cfg = config("model")
+    with decision_records.connection(tmp_path) as db:
+        old = sampled(db, cfg, "old", digest="same", group="part", visual="0f")
+        found = json.loads(db.execute("select body from mes.decisions where id='old'").fetchone()[0])
+        for odd in (UNSAID[how](found["fieldAssignment"]), dict(found["fieldAssignment"], seed=7)):
+            db.execute("update mes.decisions set body=? where id='old'", (json.dumps(dict(found, fieldAssignment=odd)),))
+            linked = field_evidence.assign(db, cfg, "same", "part", "run", "0f", False, False)
+            assert linked["newBundle"] and linked["bundle"] != old["fieldAssignment"]["bundle"]
+        sampled(db, cfg, "next")
+        confirm(db, dict(found, fieldAssignment=UNSAID[how](found["fieldAssignment"])), "NG")
+        assert json.loads(db.execute("select body from mes.decisions where id='old'").fetchone()[0])["fieldAssignment"] is None
 
 
 def test_an_entry_the_inspection_does_not_have_is_compared_first(plant):  # noqa: F811

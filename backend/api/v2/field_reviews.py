@@ -134,7 +134,7 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
     if not row:
         return False
     item = json.loads(row[0])
-    if field_evidence.assigned(item) and update(db, item, state):
+    if field_evidence.countable(field_evidence.assigned(item)) and update(db, item, state):
         item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], state)
         field_evidence.refresh(db, item, item, reviewed_at=opinion["at"])
         return True

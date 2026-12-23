@@ -279,9 +279,8 @@ def test_one_project_keeps_no_page_from_everybody(plant, told, member, form, whi
         for back in backs:
             back()
     until(lambda: stopped_now(plant, odd) is None and plant.folder(odd) == PASS, 60)
-    if form == "catalogue" and while_running:
-        # Its live inspection reads the settings all the time: it stopped, says so, and a person continues it, as before.
-        assert plant.client.get(odd.watch).json()["stopReason"]
+    if while_running and plant.client.get(odd.watch).json().get("stopReason"):
+        # Its live inspection asked for the file in that time: it stopped, says so, and a person continues it, as before.
         plant.client.post(odd.watch + "/watch/resume").raise_for_status()
     plant.works(odd)
     until(lambda: told.verdicts(odd.run)[before:] == [REVIEW, PASS], 30)

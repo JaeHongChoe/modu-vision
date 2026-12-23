@@ -221,9 +221,12 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
     previous = {}
-    if item.get("fieldAssignment") is not None and not field_evidence.assigned(item):
-        item["fieldAssignment"] = None   # what nobody can interpret is no evidence of the record that is written now
-    if item.get("fieldAssignment"):
+    sampled = field_evidence.countable(field_evidence.assigned(item))
+    if item.get("fieldAssignment") is not None and not sampled and item.get("humanVerdict"):
+        # What nobody can interpret or count is no evidence of the word a person gave now. (A photo nobody decided keeps
+        # it, and waits because of it: ``legible``, ``field_evidence.pending_archives``.)
+        item["fieldAssignment"] = None
+    if sampled:
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
         previous = (record_recovery.readable(old[0]) if old else None) or {}
         for key in ("fieldOpenedAt", "fieldReviewPolicy", "driftReviewHeld"):
@@ -246,7 +249,7 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("delete from mes.unlinked_words where id=? and run is null", (item["decisionId"],))
     db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"],item["time"],body))
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
-    if item.get("fieldAssignment"):
+    if sampled:
         field_evidence.refresh(db, item, previous)
     from . import operation_trends
     operation_trends.record(db, item)
