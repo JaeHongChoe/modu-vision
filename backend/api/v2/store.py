@@ -123,17 +123,6 @@ def require_approved(project: dict, state: dict | None = None) -> None:
         check(project, state if state is not None else preview_state(project))
 
 
-@contextmanager
-def after_approval() -> Iterator[None]:
-    """For the server's own follow-up of a change that is stored: the approval was compared with the state before that
-    change, and comparing it with the state after it would refuse what the change itself asked for."""
-    token = check_before_update.set(None)
-    try:
-        yield
-    finally:
-        check_before_update.reset(token)
-
-
 def _next_state(project: dict) -> dict:
     """The state a change starts from. The splits that an import left open are arranged in a private copy here and
     stored together with the change. A change that is refused stores neither."""

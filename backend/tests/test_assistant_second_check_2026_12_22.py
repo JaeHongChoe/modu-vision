@@ -1,7 +1,11 @@
-"""두 번째 확인은 검토 화면에서 합니다. 도우미는 그 사진의 판정을 기록하지 않고, 첫 판정을 어디에서도 알리지 않습니다.
+"""도우미가 두 번째 확인을 기다리는 사진에 대해 말하는 것과 기록하는 것.
 
-두 번째 확인을 맡은 사람이 등록된 모든 도구를 한 번씩 부릅니다. 첫 판정만 다른 두 상태에서 결과, 카드, 거절 문구, 제공자에게 넘긴
-내용이 모두 같아야 합니다. 첫 판정이나 그 판정에 따라 움직이는 수가 하나라도 보이면 두 상태의 답이 달라집니다."""
+2026-12-23 결정(08:14)에 따라 고쳤습니다. 현재 판정과 건수는 누구에게나 같습니다. 두 번째로 확인할 수 있는 검사자에게는 먼저 확인한
+사람의 이름, 의견, 시각과 그 사진이 기다린다는 표시만 숨깁니다. 등록된 모든 도구를 한 번씩 불러 대조합니다.
+
+- 검사자: 먼저 합격으로 판정한 사진은 아무도 판정하지 않은 사진과 모든 도구의 답이 같습니다. 먼저 불합격으로 판정한 사진은
+  불합격이며, 누가 언제 판정했는지는 어느 답에도 없습니다.
+- 담당자: 기다린다는 사실을 볼 수 있으므로, 두 번째 의견을 검토 화면에서 기록하라는 안내를 받습니다."""
 
 import json
 import re
@@ -15,7 +19,6 @@ from backend.assistant import decision_preview
 from backend.tests.assistant_every_tool import Everything, call_every
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa: F401
-from backend.tests.test_review_pace_2026_12_20 import second_item
 from backend.tests.test_team_assistant import session  # noqa: F401
 from backend.tests.test_team_server import login
 
@@ -45,65 +48,115 @@ def decide_first(it, verdict):
         decision=verdict, revision=0, policyRevision=it.policy, visibleMs=900)).raise_for_status()
 
 
-def hold_second(it):
-    """The other person takes the second check of the photo, and stays signed in."""
+def hold(it):
+    """The other person takes the photo from the queue, whoever decided it before, and stays signed in."""
     it.client.headers.update(login(it.client, "member"))
-    item = second_item(it.client, it.base)
-    assert item["blind"] and "decision" not in item
+    item, = [row for row in it.client.get(it.base + "/review").raise_for_status().json()["items"]
+             if row.get("run") == it.run and row.get("photoId") == "1"]
+    assert "decision" not in item
     it.client.post(it.base + "/review/actions", json=dict(item=item["id"], action="claim")).raise_for_status()
     return item["id"]
 
 
-def verdict_calls(it, item):
+def verdict_calls(it, item, revision=1):
     """Each way a tool has to give or take back a verdict on the photo that is held."""
     photo = dict(project_id=it.pid, jid=it.run, pid=1)
     region = dict(evidenceHash=it.region["regionDecisions"][0]["evidenceHash"])
     return [
         *(("review_inspection", dict(photo, body=dict(decision=v, revision=r, policyRevision=it.policy)))
-          for v in ("OK", "NG") for r in (0, 1)),
-        ("undo_inspection", dict(photo, revision=1, policyRevision=it.policy)),
+          for v in ("OK", "NG") for r in (revision, revision + 1)),
+        ("undo_inspection", dict(photo, revision=max(1, revision), policyRevision=it.policy)),
         *(("review_region", dict(photo, index=0, body=dict(decision=v, **region))) for v in ("confirm", "dismiss")),
         *(("review_action", dict(project_id=it.pid, body=dict(item=item, action=a, **more))) for a, more in (
             ("agree", {}), ("disagree", {}), ("decide", dict(verdict="OK")), ("decide", dict(verdict="NG")))),
     ]
 
 
-@pytest.mark.parametrize("role", ["manager", "inspector"])
-def test_no_tool_tells_the_first_verdict_to_whoever_holds_the_second_check(  # noqa: F811
-        session, prelabel_project, monkeypatch, tmp_path, role):
-    """Part B (C4): what the assistant itself tells. No screen or document says that the second person cannot know."""
+def states(session, prelabel_project, monkeypatch, tmp_path, role, first):  # noqa: F811
+    """The same project once for each word in ``first`` (None: nobody decided photo 1). ``member`` holds the photo."""
     it = Everything(session, prelabel_project, monkeypatch)
     it.client.put(it.base + "/access/assignment", json=dict(userId=it.member, role=role)).raise_for_status()
     it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     root, kept = Path(it.project["project_dir"]), tmp_path / "before-the-first-decision"
     shutil.copytree(root, kept)
-
-    seen = {}
-    for verdict in ("OK", "NG"):
+    for verdict in first:
         shutil.rmtree(root)
         shutil.copytree(kept, root, copy_function=shutil.copy)   # new times, so no cache answers for the other state
-        decide_first(it, verdict)
-        item = hold_second(it)
+        as_admin(it)
+        if verdict:
+            decide_first(it, verdict)
+        counts = it.client.get(f"{it.base}/inspections/{it.run}").raise_for_status().json()["counts"]
+        item = hold(it)
         it.upload()
-        ledger = store.v2_dir(it.project)
-        with decision_records.preview_connection(ledger) as db:
-            before = db.execute("select id, body from mes.decisions order by id").fetchall()
-        opinions = verdict_calls(it, item)
-        outcomes = call_every(session, it.pid, [*opinions, *it.arguments()], handles=it.uploads.values())
-        for label in list(outcomes)[:len(opinions)]:
-            assert (outcomes[label].get("status"), outcomes[label].get("text")) == (409, decision_preview.SECOND), (
-                label, outcomes[label])
-        with decision_records.preview_connection(ledger) as db:
-            assert db.execute("select id, body from mes.decisions order by id").fetchall() == before
+        calls = verdict_calls(it, item, int(verdict is not None))
+        before = kept_records(it)
+        outcomes = call_every(session, it.pid, [*calls, *it.arguments()], handles=it.uploads.values())
+        assert kept_records(it) == before
         assert outcomes.keys() >= it.tools.keys() and len(outcomes) > 100
-        row, = outcomes["inspection_results"]["result"]["items"]
-        assert row.get("decision") is None, row
-        seen[verdict] = {label: told(outcome) for label, outcome in outcomes.items()}
+        yield it, verdict, counts, outcomes, list(outcomes)[:len(calls)]
 
-    differing = {label: (seen["OK"][label], seen["NG"][label]) for label in seen["OK"]
-                 if seen["OK"][label] != seen["NG"][label]}
-    assert not differing, {label: next((a[max(0, i - 80):i + 80], b[max(0, i - 80):i + 80]) for i in range(len(a) + 1)
-                                       if a[:i + 1] != b[:i + 1]) for label, (a, b) in differing.items()}
+
+def kept_records(it):
+    with decision_records.preview_connection(store.v2_dir(it.project)) as db:
+        return db.execute("select id, body from mes.decisions order by id").fetchall()
+
+
+def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # noqa: F811
+        session, prelabel_project, monkeypatch, tmp_path):
+    seen = {}
+    for it, verdict, counts, outcomes, calls in states(session, prelabel_project, monkeypatch, tmp_path, "inspector",
+                                                       (None, "OK", "NG")):
+        row, = outcomes["inspection_results"]["result"]["items"]
+        told_counts = outcomes["inspection_status"]["result"]["counts"]
+        assert told_counts == counts, (verdict, told_counts, counts)
+        assert (row["verdict"], row.get("decision")) == (("NG", "NG") if verdict == "NG" else ("REVIEW", None)), row
+        assert not any(row.get(key) for key in ("reviewer", "reviewedAt", "secondCheck")), row
+        if verdict:
+            record, = [json.loads(body) for ident, body in kept_records(it) if ident == f"{it.run}-1"]
+            when = record["overrideHistory"][-1]["at"]
+            assert when and not [label for label, outcome in outcomes.items()
+                                 if when in json.dumps(outcome, ensure_ascii=False, default=str)]
+        if verdict != "NG":
+            seen[verdict] = {label: AS_ANY_RECHECK.sub("", told(outcome)).replace("second/inspection/", "inspection/")
+                             for label, outcome in outcomes.items()}
+        # The ordinary decision of the photo is offered here as on the screen, and is their second opinion.
+        shown = [outcomes[label]["card"]["target"]["review"] for label in calls[:3:2]]
+        assert [view["previous"] for view in shown] == ["NG" if verdict == "NG" else None] * 2, shown
+        assert "admin" not in json.dumps(shown)
+    assert not difference(seen[None], seen["OK"])
+
+
+# The number of a photo's own state, which counts any change of it, and the kind of the item in the review queue.
+AS_ANY_RECHECK = re.compile(r'"(?:decisionRevision|revision|stateRevision)": \d+,? ?|"kind": "(?:second|inspection)",? ?')
+
+
+def difference(one, other):
+    return {label: next((a[max(0, i - 80):i + 80], b[max(0, i - 80):i + 80]) for i in range(len(a) + 1)
+                        if a[:i + 1] != b[:i + 1]) for label in one for a, b in [(one[label], other[label])] if a != b}
+
+
+def test_a_manager_gives_the_second_opinion_on_the_review_screen(  # noqa: F811
+        session, prelabel_project, monkeypatch, tmp_path):
+    for _, verdict, _, outcomes, calls in states(session, prelabel_project, monkeypatch, tmp_path, "manager", ("OK", "NG")):
+        for label in calls:
+            assert (outcomes[label].get("status"), outcomes[label].get("text")) == (409, decision_preview.SECOND), (
+                verdict, label, outcomes[label])
+
+
+def test_one_damaged_record_does_not_stop_the_card_of_the_setting(session, prelabel_project, monkeypatch):  # noqa: F811
+    """The settings card counts what waits. A record that cannot be read is named in the log, and the others are counted."""
+    it = Everything(session, prelabel_project, monkeypatch)
+    it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    decide_first(it, "OK")
+    state = store.metadata(it.project)[0]
+    sound = decision_records.second_check_counts(it.project, state, 0)
+    assert sound["waiting"] == 1
+    with decision_records.connection(store.v2_dir(it.project)) as db:
+        for ident, body in (("0" * 31 + "a-1", "{"), ("0" * 31 + "b-1", "[]"),
+                            ("0" * 31 + "c-1", json.dumps(dict(source="run", humanVerdict="OK", verdict="합격", overrideHistory=5)))):
+            db.execute("insert into mes.decisions(id, body) values(?, ?)", (ident, body))
+        db.commit()
+    assert decision_records.second_check_counts(it.project, state, 0) == sound
 
 
 @pytest.mark.parametrize("percent", [0, 100])

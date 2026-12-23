@@ -545,6 +545,8 @@ def test_member_read_does_not_create_catalogue_index(session):
 
 
 def test_blind_second_provider_cannot_infer_from_singleton(session, monkeypatch):
+    """2026-12-23 결정(08:14)에 따라 고쳤습니다. 현재 판정과 건수는 누구에게나 같습니다. 한 사람의 불합격은 바로 불합격으로
+    셉니다. 이전에는 이 집계를 거절하거나 숨겨야 했습니다. 누가 언제 판정했는지는 집계에 나오지 않습니다."""
     from backend.tests.test_assistant_product_journeys import result
 
     app, client = session
@@ -566,12 +568,13 @@ def test_blind_second_provider_cannot_infer_from_singleton(session, monkeypatch)
     rid, _ = start_journey(session, "검사 진행 상황을 확인하십시오.", [
         ("inspection_status", dict(project_id=pid, jid=item["run"])), ("final", read_history)], project=pid)
     end = wait(client, rid, "done", "failed")
-    if end["state"] == "failed":
-        assert end["events"][-1]["status"] in (403, 409)
-        return
+    assert end["state"] == "done", end["events"][-1]
     status, = seen
-    if status.get("counts", {}).get("NG") == 1:
-        raise Difference(status["counts"])
+    with second_window(client) as peer:
+        first = peer.get(run).raise_for_status().json()
+    if not status["counts"] == first["counts"] == {"NG": 1}:
+        raise Difference((status["counts"], first["counts"]))
+    assert "admin" not in json.dumps(status)
 
 
 def test_undo_after_two_decisions(session, monkeypatch):

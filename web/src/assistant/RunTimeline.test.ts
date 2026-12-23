@@ -1722,6 +1722,7 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
   expect(confirmed(false)).toContain('사진 전체의 판정은 바뀌지 않습니다.');
   expect(confirmed(false)).not.toContain('합격이 끝나고');
   expect(confirmed(undefined)).toContain('사진과 판정 내용을 대조할 수 없습니다');
+  expect(html).toContain('사진과 표시된 영역');
   const timeline = foldEvents(emptyTimeline(), [
     { type: 'approval', requestId: 'check', text: '영역', tool: 'review_region', target },
   ]);

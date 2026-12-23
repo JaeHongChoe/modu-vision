@@ -15,6 +15,8 @@ from backend.member_allowances import charge, local_slot
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
+from backend.api.v2.errors import ApiV2Error
+
 from .catalogue import policy
 from .replies import InvalidReply, require_text, stored_event
 from . import approval_delivery, intent, responses as output, usage as token_usage
@@ -141,17 +143,16 @@ def install(app, core, data, origin):
         from backend.api.v2.access import visible
         try:
             selected = core.state.context_registry.local_project(project, Request({**request.scope, "app": core}))
-        except HTTPException:
+            with approval_revision.scope("access", {}, preview=True):
+                return visible(selected, actor(request))
+        except (HTTPException, ApiV2Error):
             return False
-        with approval_revision.scope("access", {}, preview=True):
-            return visible(selected, actor(request))
 
     def require_upload_access(request, project, purposes):
         """Use the underlying operation's current action before staging or binding any bytes."""
         from pathlib import Path
 
-        from backend.api.v2 import access, store
-        from backend.api.v2.photo_pages import connection, metadata
+        from backend.api.v2 import access, store, unstarted
 
         user = actor(request)
         scoped = Request({**request.scope, "app": core})
@@ -168,9 +169,8 @@ def install(app, core, data, origin):
                 reject(404)
             if not store.is_v2_project(Path(selected["project_dir"])):
                 reject(404)
-            with approval_revision.scope("access", {}, preview=True), connection(selected) as db:
-                state, _ = metadata(db)
-            assigned = access.role(state, user)
+            with approval_revision.scope("access", {}, preview=True):
+                assigned = access.role(unstarted.settings(selected), user)
             if not assigned:
                 reject(404)
         actions = access.allowed_actions(assigned)

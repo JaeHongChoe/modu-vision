@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from PIL import Image
@@ -220,8 +221,14 @@ def empty():
 CLOCK_SLACK = 300  # seconds an audit's draw time may lie ahead of the clock (small time corrections)
 
 
+# What ``read`` answers in the place of the ledger while a setting is only considered (``field_reviews.supposed``).
+supposed: ContextVar[dict] = ContextVar("supposed_field_evidence", default={})
+
+
 def read(db, key):
     """Count only this rule's evidence. Carry stops (never favorable counts) across rules."""
+    if key in supposed.get():
+        return json.loads(supposed.get()[key])
     field, others = empty(), []
     rows = db.execute("""select key,body from mes.field_summary where key=?
         union all select key,body from mes.field_stops where model=? and key!=?""",
@@ -614,7 +621,8 @@ def unified_bundles(rows):
 
 def changed_at(history, fallback=None):
     """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
-    times = [entry.get("at") for entry in history or () if isinstance(entry, dict) and entry.get("at")]
+    times = [entry["at"] for entry in history or () if isinstance(entry, dict) and isinstance(entry.get("at"), str)
+             and entry["at"]]
     return times[-1] if times else fallback
 
 
@@ -995,16 +1003,14 @@ def apply(project, model_id, state, facts):
         state = store.metadata(project)[0]
         config = current_controls(config, state)
     config["inputsKnown"] = excluded_inputs(project, model_id)[2]
-    # An approval card reads through a read-only connection. The next ordinary read records what is missing.
-    preview = previewing.get()
     with decision_records.connection(directory) as db:
-        if not preview:
+        if not previewing.get():
             field_reviews.ensure_current(db, project, state)
         field = read(db, config["key"])
         if "waitingForReview" not in field:
             waiting = summarize(assignments(db, config["key"]))["waitingForReview"]
             field["waitingForReview"] = waiting
-            if not preview:
+            if not previewing.get():   # a preview of the assistant opens the ledger to read only
                 db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
                               where key=? and json_type(body,'$.waitingForReview') is null""",
                            (json.dumps(waiting), config["key"]))
@@ -1012,8 +1018,9 @@ def apply(project, model_id, state, facts):
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
         field.pop("_otherStops", None)
-        if not preview:
+        if not previewing.get():   # the next ordinary read registers it
             register(db, config["key"], gate["verified"])
+        # A preview says the counts that this registration would leave.
         units = dict(db.execute("select key,verifiedOpened from mes.field_units"))
         units[config["key"]] = max(units.get(config["key"], 0), int(gate["verified"]))
         registered, opened = len(units), sum(units.values())

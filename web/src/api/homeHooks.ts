@@ -46,6 +46,8 @@ export interface HomeState {
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
   trainingDevice: TrainingDeviceState | null;
   storageWarning?: HomeOverview['storageWarning'];
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트 (서버 요약이 있을 때만) */
+  stoppedProjects?: HomeOverview['stoppedProjects'];
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
@@ -226,6 +228,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
+      stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
       failed: summary.isFetchedAfterMount && summary.isError,

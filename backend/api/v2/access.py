@@ -1,5 +1,4 @@
 """Project access policy shared by the core router and the team listener."""
-import json
 import sys
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -49,12 +48,10 @@ def team_default(state):
 
 
 def visible(project, actor):
-    from .photo_pages import connection, metadata
+    from . import unstarted
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
-    with connection(project) as db:
-        state, _ = metadata(db)
-    return bool(role(state, actor))
+    return bool(role(unstarted.settings(project), actor))
 
 
 def check_photo_claim(request, state, photo_id):
@@ -75,9 +72,11 @@ def enforce(request: Request):
     if "project_id" in request.path_params and (not project or not store.is_v2_project(Path(project["project_dir"]))):
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     if project:
+        from . import unstarted
         from .photo_pages import connection, metadata
-        with connection(project) as db:
-            state, _ = metadata(db)
+        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        if state is None:
+            return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)
     else:
         assigned = "admin" if not actor or actor["administrator"] else "team"
@@ -100,19 +99,18 @@ def enforce(request: Request):
 
     if project:
         params = request.path_params
-        if reader := review_reader(project, state, actor, assigned):
-            request.state.review_reader = reader
-            if state.get("secondCheckBlind", True):
-                request.state.blind_reader = reader
-                if route_name in {"operation_trends", "drift_report", "copy_inspection",
-                                  "create_inspection_report", "create_model_report", "download_report",
-                                  "field_summary", "compare_field", "decision_summary", "freeze_holdout",
-                                  "calibration_preview", "reject_safety", "apply_calibration"}:
-                    from .decision_records import require_settled_photos
-                    require_settled_photos(project, state, reader, lines=route_name not in LINE_BLIND_TOTALS)
-        if (route_name == "review_region" and getattr(request.state, "blind_reader", None)
-                and str(params.get("pid")).isdecimal()):  # anything else is refused by the route's own check
-            require_open_regions(project, state, params, actor["username"])
+        if assigned not in ("manager", "admin"):
+            request.state.review_reader = actor["username"]
+            # Every count of re-checks is the same for every reader. How many of them only wait for a second person is told
+            # to managers, administrators and viewers, never to somebody who decides photos (``inspection.status``).
+            request.state.tell_waiting = "inspect" not in allowed_actions(assigned)
+            if state.get("secondCheckBlind", True) and "inspect" in allowed_actions(assigned):
+                # What the first person SAID (name, opinion, time, history) is kept from whoever can still decide
+                # second on the record. The current verdict and every count are the same for every reader.
+                request.state.blind_reader = actor["username"]
+                if route_name in {"create_inspection_report", "create_model_report", "download_report"}:
+                    from .decision_records import require_unmasked_document
+                    require_unmasked_document(project, state, actor["username"])
         if "jid" in params:
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
@@ -121,7 +119,8 @@ def enforce(request: Request):
                           "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
-                request.state.inspection_claims = review_claims.inspection_claims(state, params["jid"], actor["username"])
+                request.state.inspection_claims = review_claims.inspection_claims(
+                    state, params["jid"], actor["username"], second=hasattr(request.state, "blind_reader"))
         if route_name in ("inspection_results", "inspection_rows") and "inspect" in allowed_actions(assigned):
             # Older runs record the reason for a return only in the project history.
             request.state.inspection_review_results = state.get("reviewResults", {})
@@ -138,25 +137,6 @@ def enforce(request: Request):
             raise ApiV2Error(409,"claimed","다른 사람이 검토 중입니다.")
 
 
-def review_reader(project, state, actor, assigned=None):
-    """Who must not be told another person's verdict that still waits for a second person; None for a manager.
-
-    A manager who takes a second check is its second person like anyone else: while they hold one, every pending
-    first verdict is hidden from them too (one rule for every answer, so no total or list gives it away). What they
-    read before taking it is not tracked."""
-    if not actor:
-        return None  # a single-user installation has no second person
-    name = actor["username"]
-    if (assigned or role(state, actor)) not in ("manager", "admin") or holds_second_check(project, state, name):
-        return name
-    return None
-
-
-def blind_reader(project, state, actor):
-    """The same account while the project hides first verdicts, else None."""
-    return review_reader(project, state, actor) if state.get("secondCheckBlind", True) else None
-
-
 def second_checks(state):
     """Whether a decision of this project may wait for a second person: the check is on now
     (``review_claims.checking``), or it was on once, because a line record that waited then keeps waiting. A record of
@@ -168,69 +148,16 @@ def second_checks(state):
         entry.get("event") == "second_check_percent" and entry.get("previous") for entry in history)
 
 
-def second_person_reader(project, state, actor):
-    """``blind_reader`` where a decision may wait for a second person. Elsewhere there is nothing to hide, and the
-    number of a line record stays the plain count that the documents give to integrations."""
-    return blind_reader(project, state, actor) if second_checks(state) else None
-
-
-FIELD_FIGURES = ("independentDefects", "independentMisses", "caught", "missRateUpper95",
-                 "additionalZeroMissDefectsNeeded", "fieldEvidence", "reentryEvidence", "registeredUnits",
-                 "verifiedOpenedUnits", "closedAgainReason", "releaseRevision")
-
-
-def hides_field_figures(project, state, actor):
-    """A first reject of a photo the model would pass counts as a miss at once, for safety. The count and everything
-    computed from it would tell the second person how the first one decided, so it is not sent to them at all where
-    decisions are drawn. Whether the automatic pass is held, and why, stays visible."""
-    return second_person_reader(project, state, actor) is not None
-
-
-def without_field_figures(facts):
-    """The evidence for the automatic pass with its counted figures unknown (None, never 0)."""
-    if not facts or facts.get("fieldEvidence") is None:
-        return facts
-    return dict(facts, **{key: None for key in FIELD_FIGURES if key in facts})
-
-
-def holds_second_check(project, state, username):
-    held = [item for item in state.get("reviewClaims", {})
-            if review_claims.active_claim(state, item).get("owner") == username]
-    if any(item.startswith("second/inspection/") for item in held):
-        return True
-    lines = [item.removeprefix("line/") for item in held if item.startswith("line/")]
-    if not lines:
-        return False
-    from . import decision_records
-    if not (store.v2_dir(project) / decision_records.FILE).is_file():
-        return False
-    # Only a pass waits for a second person here. Hiding things from the holder of a waiting record alone would
-    # tell them so: where a decision may wait for a second person, a record in re-check nobody decided counts the same.
-    drawn = second_checks(state)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        return any(first != username and (waits == "pending" or (drawn and verdict == "재검" and human is None))
-                   for first, waits, verdict, human in db.execute(
-            f"""select json_extract(body,'$.lineSecondCheck.first'), json_extract(body,'$.lineSecondCheck.state'),
-                       json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict')
-                from mes.decisions where id in ({",".join("?" for _ in lines)})""", lines))
-
-
-def require_open_regions(project, state, params, reader):
-    """The second person is not sent the first person's answers on the marked areas (``attach_second_checks``),
-    so saving one here would replace an answer nobody showed them."""
-    from . import inspection
-    with inspection.connection(inspection.receipt(project, params["jid"])) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
-        if spec.get("mode") != "sorting" and review_claims.hidden_checks(
-                db, state, params["jid"], reader, [int(params["pid"])]):
-            raise ApiV2Error(409, "blind_second_check",
-                             "두 사람 확인을 기다리는 사진입니다. 두 사람 확인을 마친 뒤 영역을 확인하십시오.")
+def second_person_reader(state, actor):
+    """The account that is not told that a first opinion waits (``blind_reader`` in ``enforce``), where a decision may
+    wait for a second person at all; None for everybody else."""
+    if (actor and state.get("secondCheckBlind", True) and second_checks(state)
+            and (assigned := role(state, actor)) not in ("manager", "admin") and "inspect" in allowed_actions(assigned)):
+        return actor["username"]
+    return None
 
 
 HISTORY_LIMIT = 10_000
-# Totals that count a line pass waiting for its second person exactly like a record nobody decided. Only these stay
-# open while line records wait; ``test_an_open_total_counts_a_waiting_line_pass_as_undecided`` holds for each.
-LINE_BLIND_TOTALS = frozenset({"operation_trends", "drift_report", "decision_summary"})
 
 CREATING_ROUTES = ("create_project", "create_sample_project")
 CREATE_DENIAL = ("이 계정은 검사자·라벨러·보기 전용 역할만 받아 새 검사를 만들 수 없습니다. "

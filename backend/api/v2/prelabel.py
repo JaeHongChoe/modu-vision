@@ -526,7 +526,7 @@ def recover(app):
             continue
         try:
             recover_project(dict(project_dir=str(directory)))
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover prelabel jobs for %s", directory)
 
 
