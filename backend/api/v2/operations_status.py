@@ -271,14 +271,17 @@ class ChangedRecord(BaseModel):
 
 class PassesChanged(BaseModel):
     """Many records that ended being a pass (``ended``) or began to be one (``standing``) at once, by what an upgrade
-    or a change of a setting made of them (``notice_follow``). ``lines`` of them are line records. ``items`` holds the
-    newest twenty; ``/decision-search?change=`` gives the whole list."""
+    or a change of a setting made of them (``notice_follow``). ``lines`` of them are line records, and ``notices`` of them
+    were told to the receiver of notices; None: an upgrade is told as one notice, and of another setting than the two-person
+    check only the records are known that the receiver had been told of. ``items`` holds the newest twenty;
+    ``/decision-search?change=`` gives the whole list."""
     change: str
     kind: Literal["upgrade", "setting"]
     at: str
     ended: int
     standing: int
     lines: int
+    notices: int | None = None
     items: list[ChangedRecord]
 
 

@@ -2717,8 +2717,21 @@ def review_inspection(project_id: str, jid: str, pid: int, request: Request, bod
             with connection(root) as db:
                 decision_records.attach(db, store.v2_dir(project))
                 return shown_photo(db, project, request, root, project_id, pid)
-    return change_decision(request, project_id, jid, pid, body.decision, body.revision, body.policyRevision,
-                           body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs)
+    return _claim_ends(request, jid, pid, change_decision(
+        request, project_id, jid, pid, body.decision, body.revision, body.policyRevision,
+        body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs))
+
+
+def _claim_ends(request, jid, pid, stored):
+    """``stored``, the answer to a decision that is stored now. The claim taken for it ends with it."""
+    project = routes._project(request)
+    state = getattr(request.state, "inspection_check_state", None) or store.metadata(project)[0]
+    try:
+        review_claims.end_claim(project, state, jid, pid, actor(request))
+    except (ApiV2Error, sqlite3.Error, OSError):
+        # The decision is stored and its answer has to say so. The claim ends by itself later.
+        logging.getLogger(__name__).warning("A claim could not be ended after its decision", exc_info=True)
+    return stored
 
 
 @router.delete("/inspections/{jid}/photos/{pid}/decision", responses={200: {"model": InspectionPhoto}}, openapi_extra=policy("write"))
@@ -2741,8 +2754,8 @@ class Settlement(BaseModel):
 def settle_inspection(project_id: str, jid: str, pid: int, request: Request, body: Settlement):
     """A manager settles a disagreement (이견 정리): a reject that someone else's pass disputes, or a pass
     that someone disputes. Only a manager may; the written reason is kept with the decision."""
-    return change_decision(request, project_id, jid, pid, body.decision, body.revision, body.policyRevision, True,
-                           settlement=body.reason)
+    return _claim_ends(request, jid, pid, change_decision(
+        request, project_id, jid, pid, body.decision, body.revision, body.policyRevision, True, settlement=body.reason))
 
 
 @router.get("/inspections/{jid}/results.csv", response_class=Response,

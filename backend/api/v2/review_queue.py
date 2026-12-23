@@ -96,6 +96,9 @@ class ReviewItem(ClaimView):
     decision: str | None = None
     # A blind second check: the first decision is not sent; the person sends their own verdict (``decide``).
     blind: bool = False
+    # On Today: one person's reject that a second person confirms. It reads 불합격 for everybody and is no re-check, so it is
+    # a list of its own there.
+    confirmsReject: bool = False
     sorting: bool = False
     reason: str | None = None
     defectScore: float | None = None
@@ -496,7 +499,8 @@ def _overview(rows, user, focus=None):
     for row in rows:
         # Keep photo and inspection second checks in their own sections, and trials separate.
         kind = row["kind"]
-        key = kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False
+        key = (kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False,
+               bool(row.get("confirmsReject")))
         counts[count_key(row)] += 1
         if key not in groups:
             groups[key] = dict(row, group=dict(total=0, mine=0, rejected=0))
@@ -597,6 +601,10 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
         def public_item(item):
             if ordinary and waits_unseen(item):
                 return as_recheck(item)
+            if today and confirms_reject(item):
+                item["confirmsReject"] = True
+                if ordinary:   # that it is a reject everybody sees; who gave it and when is kept from this person
+                    item = {key: value for key, value in item.items() if key not in ("firstReviewer", "at")}
             # Only the submitted agreement reveals the first label. Inspection
             # checks do need the verdict, and the internal review record retains it.
             if (item["kind"] == "second" and item.get("source") == "photo"
@@ -711,10 +719,52 @@ def flag_expert(project_id:str, request:Request, body:Flag) -> dict:
 
 @router.get("/disagreements",openapi_extra=policy("read"))
 def disagreements(project_id:str, request:Request, limit: Limit = 100, offset: Offset = 0) -> dict:
-    with photo_pages.connection(routes._project(request)) as db:
-        rows = db.execute("""select r.value from meta, json_each(meta.body,'$.reviewResults') r
-                           where json_extract(r.value,'$.action')='disagree' limit ? offset ?""", (limit, offset))
-        return {"items": [json.loads(body) for (body,) in rows]}
+    """Every photo on which people's opinions differ: what a second person said in a second check, and every other
+    difference that a manager has to settle, whichever screen it was recorded on (``open_differences``)."""
+    project = routes._project(request)
+    state = store.metadata(project)[0]
+    said = [body for body in state.get("reviewResults", {}).values() if body.get("action") == "disagree"]
+    items = said + open_differences(project, state, {
+        (body.get("run"), str(body.get("photoId"))) for body in said if body.get("source") == "inspection"})
+    return {"items": items[offset:offset + limit]}
+
+
+def open_differences(project, state, listed):
+    """The records of the decision ledger on which people disagree and that no settlement has answered since
+    (``opinions.Reading.to_settle``), without the inspected photos in ``listed``. ``who`` said the later opinion, or
+    disputed the earlier one; ``firstReviewer`` said the one it differs from."""
+    ledger = store.v2_dir(project) / decision_records.FILE
+    if not ledger.is_file():
+        return []
+    deleted, found = inspection.deleted_run_ids(state), []
+    with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+        if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
+            return []
+        # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
+        rows = db.execute("""select id,body from (select id,at,case when json_valid(body) then body end as body from decisions)
+                             where json_array_length(body,'$.overrideHistory')>1
+                                or (json_array_length(body,'$.overrideHistory')=1
+                                    and (json_array_length(body,'$.regionHistory')>0 or json_array_length(body,'$.regionDecisions')>0
+                                         or json_type(body,'$.initialCarriedDecision')='object'
+                                         or json_type(body,'$.carriedDecision')='object'))
+                             order by at,id""")
+        for identifier, body in rows:
+            record = json.loads(body)
+            run, _, pid = identifier.rpartition("-")
+            photo = record.get("source") != "api"
+            if record.get("sorting") or photo and (run in deleted or (run, pid) in listed):
+                continue
+            said = opinions.reading(dict(record, decisionId=identifier), state)
+            if not said.to_settle:
+                continue
+            stated = [o for o in said.opinions if o.opinion]
+            later = said.disputes[-1] if said.disputes else stated[-1]
+            first = next((o for o in stated if o.person != later.person
+                          and (said.disputes or o.opinion != later.opinion)), None)
+            found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
+                              photoName=record.get("name"), firstReviewer=first and first.person, who=later.person,
+                              note="", at=later.at, **(dict(run=run, photoId=pid) if photo else {})))
+    return found
 
 
 def second_opinion(row, body, blind):
@@ -749,8 +799,16 @@ def blind_role(state, role):
     return blind_second_check(state) and role not in ("admin", "manager")
 
 
+def confirms_reject(item):
+    """A second check of an inspected photo that is a reject for everybody already, not a re-check."""
+    return (item["kind"] == "second" and item.get("source") == "inspection" and not item.get("sorting")
+            and item.get("decision") == "NG")
+
+
 def waits_unseen(item):
-    return item["kind"] == "second" and item.get("source") == "inspection" and not item.get("sorting")
+    """A second check of a pass: the photo is a re-check for everybody until its second person agrees."""
+    return (item["kind"] == "second" and item.get("source") == "inspection" and not item.get("sorting")
+            and not confirms_reject(item))
 
 
 def as_recheck(item):

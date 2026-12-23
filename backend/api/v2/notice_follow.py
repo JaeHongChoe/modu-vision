@@ -52,6 +52,8 @@ _seen = {}   # ledger -> the settings read last, and when the slow round went on
 
 def schema(db):
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
+        if not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='notices'").fetchone():
+            db.execute("alter table mes.notice_changes add column notices integer")
         return
     db.execute("savepoint notice_tables")   # the tables and what an earlier version had sent, or nothing
     try:
@@ -70,7 +72,8 @@ def _create(db):
         id integer primary key check(id=1), mark text, after text not null, change text)""")
     db.execute("""create table if not exists mes.notice_changes(
         change text primary key, kind text not null, at text not null, done integer not null,
-        ended integer not null default 0, standing integer not null default 0, lines integer not null default 0)""")
+        ended integer not null default 0, standing integer not null default 0, lines integer not null default 0,
+        notices integer)""")
     db.execute("""create table if not exists mes.notice_change_items(
         change text not null, id text not null, before text not null, verdict text, primary key(change, id))""")
     db.execute("create index if not exists mes.notice_change_item on notice_change_items(id)")
@@ -221,7 +224,9 @@ def follow(directory):
     answered = {identifier for identifier in differs if _line_agrees(directory, identifier, differs[identifier])}
     if place["change"]:
         done = len(page) < size
-        place = dict(place, after="" if done else page[-1][0], done=done)
+        # The whole number of the change is counted before the lock is taken: it reads every record it can concern.
+        place = dict(place, after="" if done else page[-1][0], done=done,
+                     every=_changed(directory, place["change"]) if done else None)
     _queue(directory, looked, answered, {row[0] for row in page}, place)
 
 
@@ -255,9 +260,31 @@ def _place(directory, db):
     mark = _mark(directory, db)
     if mark != place["mark"]:
         at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+        # Which two-person check the records were compared with before: with it the records that change can be counted
+        # that nobody was told of (``_changed``). An earlier version kept none.
+        before = "-" + place["mark"].partition("/")[0] if "/" in (place["mark"] or "") else ""
         # A change on top of one that is not done yet is told with it.
-        place.update(mark=mark, after="", changed=True, change=(row[2] if row else None) or f"{SETTING}-{at}")
+        place.update(mark=mark, after="", changed=True, change=(row[2] if row else None) or f"{SETTING}-{at}{before}")
     return place
+
+
+def _changed(directory, change):
+    """``{id: does it pass now}`` of every record that the change made begin or end being a pass, whether or not a receiver
+    was ever told of it, or None when that cannot be said: only for the two-person check the verdicts of before can be
+    derived. The dialog of that setting counts the same records (``second_check_raise.preview``)."""
+    from . import decision_records, review_claims, second_check_raise
+
+    try:
+        project = decision_records._manifest(directory)
+    except (decision_records.CannotTell, ApiV2Error, OSError, ValueError):
+        return None
+    percent = change.removeprefix(SETTING + "-").partition("-")[2]
+    state = store.metadata(project)[0]
+    if not percent.isdigit() or int(percent) == review_claims.percent(state):
+        return None
+    before = dict(state, secondCheckPercent=int(percent))
+    back = expected(project, before, second_check_raise.single_passes(project, state, before)[0])
+    return {**dict.fromkeys(back["standing"], False), **dict.fromkeys(back["ended"], True)}
 
 
 def _mark(directory, db):
@@ -267,10 +294,13 @@ def _mark(directory, db):
         body, = catalogue.execute("select body from meta").fetchone()
     revision = hashlib.sha256(body.encode()).hexdigest()
     if revision != seen.get("revision"):
+        from . import review_claims
+
         state = {key: value for key, value in json.loads(body).items() if key not in WORK}
-        seen.update(revision=revision, settings=hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest())
+        seen.update(revision=revision, percent=review_claims.percent(state),
+                    settings=hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest())
     stops = db.execute("select group_concat(key,'|') from (select key from mes.field_stops order by key)").fetchone()[0]
-    return hashlib.sha256(f"{seen['settings']}/{stops}".encode()).hexdigest()
+    return f"{seen['percent']}/" + hashlib.sha256(f"{seen['settings']}/{stops}".encode()).hexdigest()
 
 
 def _keep(db, place):
@@ -358,7 +388,7 @@ def _queue(directory, looked, identifiers, page, place):
                                (place["change"], identifier, before[identifier], "합격" if passes else "재검"))
             db.executemany("delete from mes.notice_look where pixels=?", ((pixels,) for pixels in looked))
             if place["change"] and place.get("done"):
-                _tell_people(directory, db, place["change"])
+                _tell_people(directory, db, place["change"], place["every"])
                 place = dict(place, change=None)
             _keep(db, place)
     except sqlite3.OperationalError:
@@ -441,10 +471,17 @@ def first_start(directory, change):
         lock.release()
 
 
-def _tell_people(directory, db, change):
-    """The end of a change of a setting: the receiver got its notices, the people of the project get one message."""
+def _tell_people(directory, db, change, every):
+    """The end of a change of a setting: the receiver got its notices, the people of the project get one message. ``every``:
+    all records that the change made begin or end being a pass (``_changed``); the notices are a part of them."""
     db.execute("insert or replace into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
                (change, SETTING, datetime.now(timezone.utc).isoformat()))
+    if every is not None:
+        told, = db.execute("select count(*) from mes.notice_change_items where change=?", (change,)).fetchone()
+        db.execute("update mes.notice_changes set notices=? where change=?", (told, change))
+        db.executemany("insert or ignore into mes.notice_change_items values(?,?,?,?)", (
+            (change, identifier, "재검" if passes else "합격", "합격" if passes else "재검")
+            for identifier, passes in sorted(every.items())))
     _finish(directory, db, change, to_receiver=False)
 
 
@@ -457,7 +494,7 @@ def _finish(directory, db, change, *, to_receiver):
     lines = db.execute("""select count(*) from mes.notice_change_items i join mes.decisions d using(id)
                           where i.change=? and json_extract(d.body,'$.source')='api'""", (change,)).fetchone()[0]
     db.execute("update mes.notice_changes set done=1,ended=?,standing=?,lines=? where change=?", (ended, standing, lines, change))
-    kind, at = db.execute("select kind,at from mes.notice_changes where change=?", (change,)).fetchone()
+    kind, at, notices = db.execute("select kind,at,notices from mes.notice_changes where change=?", (change,)).fetchone()
     for old, in db.execute("""select change from mes.notice_changes where done=1 and change not in (
                               select change from mes.notice_changes order by at desc limit ?)""", (KEPT,)).fetchall():
         db.execute("delete from mes.notice_change_items where change=?", (old,))
@@ -468,9 +505,13 @@ def _finish(directory, db, change, *, to_receiver):
             db.execute("delete from mes.notice_changes where change=?", (change,))
         return
     project = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))["id"]
-    said = [f"합격이던 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
-            f"재검이던 기록 {standing:,}건이 합격으로 확정되었습니다." if standing else ""]
+    # A change of another setting is known only where a notice said something else before: that is what is counted then.
+    was = "으로 통보한" if kind == SETTING and notices is None else "이던"
+    said = [f"합격{was} 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
+            f"재검{was} 기록 {standing:,}건이 합격으로 확정되었습니다." if standing else "",
+            f"이 가운데 {notices:,}건은 통보 주소에 보냅니다." if notices is not None else ""]
     body = dict(type=ALERT, time=at, project=project, change=change, cause=kind, ended=ended, standing=standing, lines=lines,
+                **(dict(notices=notices) if notices is not None else {}),
                 list=f"/api/v2/projects/{project}/decision-search?change={change}", message=" ".join(filter(None, (
                     "새 버전의 기준으로 이전 판정을 다시 대조했습니다." if kind == UPGRADE else "프로젝트 설정이 바뀌었습니다.", *said))))
     if to_receiver:
@@ -489,7 +530,8 @@ def _items(db, change, limit=20):
 
 def changes(db, limit=3):
     """The newest changes with their numbers and the beginning of their lists (``operations_status``)."""
-    return [dict(change=change, kind=kind, at=at, ended=ended, standing=standing, lines=lines, items=_items(db, change))
-            for change, kind, at, ended, standing, lines in db.execute(
-                """select change,kind,at,ended,standing,lines from mes.notice_changes
+    return [dict(change=change, kind=kind, at=at, ended=ended, standing=standing, lines=lines, notices=notices,
+                 items=_items(db, change))
+            for change, kind, at, ended, standing, lines, notices in db.execute(
+                """select change,kind,at,ended,standing,lines,notices from mes.notice_changes
                    where done=1 and ended+standing>0 order by at desc limit ?""", (limit,)).fetchall()]

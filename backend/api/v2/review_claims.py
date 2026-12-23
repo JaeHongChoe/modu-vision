@@ -410,6 +410,21 @@ def inspection_claims(state, run_id, username, *, second=False):
     return result
 
 
+def end_claim(project, state, run_id, photo_id, user):
+    """The claim of ``user`` on a photo of an inspection ends when the decision it was taken for is stored: from then on
+    it would only keep everybody else from the photo. ``state``: as this request read it; nothing is written when it holds
+    no such claim."""
+    from . import store
+
+    items = [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")]
+    if not any(active_claim(state, item).get("owner") == user for item in items):
+        return
+    with store.transaction(project) as now:
+        for item in items:
+            if active_claim(now, item).get("owner") == user:
+                del now["reviewClaims"][item]
+
+
 def claim_fields(claim):
     expiry = expires_at(claim)
     return {"claimedBy": claim.get("owner"), "claimedAt": claim.get("at"),

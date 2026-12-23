@@ -307,7 +307,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(page).toHaveURL(new RegExp(`/operate/inspect/${second}$`));
   const regions = blocked.regionDecisions;
   if (regions.length > 0) {
-    await page.getByRole('button', { name: '영역 1 확인' }).click();
+    await page.getByRole('button', { name: '영역 1 불량 확인' }).click();
     await expect
       .poll(async () => {
         const r = await api<{ items: Row[] }>(

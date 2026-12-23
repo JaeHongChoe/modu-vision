@@ -1355,6 +1355,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                     source: 'inspection' as const,
                     firstReviewer: '민수',
                     decision: r.decision ?? '',
+                    confirmsReject: r.decision === 'NG' && run.mode !== 'sorting',
                     sorting: run.mode === 'sorting',
                     run: run.id,
                     photoId: String(r.id),

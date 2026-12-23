@@ -657,7 +657,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     await page.getByLabel('한 장씩 확인').scrollIntoViewIfNeeded();
     if (rows.find((row) => row.verdict === 'NG')?.regionDecisions?.length) {
       await expect(page.getByText('영역 1 · 아직 정하지 않음', { exact: true })).toBeVisible();
-      const confirm = page.getByRole('button', { name: '영역 1 확인' });
+      const confirm = page.getByRole('button', { name: '영역 1 불량 확인' });
       await confirm.hover();
       await expect(
         page.locator('.review-image .zs-outlines [data-highlighted="1"] .line rect'),
@@ -1101,7 +1101,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(download.suggestedFilename().startsWith(trial + '_')).toBe(true);
   // 시각 열 이름에 표시 시간대를 적는다 (저장은 UTC, 표시와 내보내기만 바꾼다)
   expect(lines[0]).toMatch(
-    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각\([A-Za-z_/+-]+\),현재 판정,재검토 사유,검사 구분$/,
+    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각\([A-Za-z_/+-]+\),현재 판정,재검토 사유,당시 판정,검사 구분$/,
   );
   expect(lines).toHaveLength(42);
   expect(lines.slice(1).every((line) => line.endsWith(',' + trial))).toBe(true);

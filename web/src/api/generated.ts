@@ -3023,6 +3023,7 @@ export type PassesChanged = {
   ended: number;
   standing: number;
   lines: number;
+  notices?: number | null;
   items: Array<ChangedRecord>;
 };
 
@@ -4170,6 +4171,7 @@ export type ReviewItem = {
   firstReviewer?: string | null;
   decision?: string | null;
   blind?: boolean;
+  confirmsReject?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;

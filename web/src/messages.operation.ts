@@ -816,10 +816,25 @@ export const overview = {
       upgrade
         ? '업그레이드한 기준으로 합격이 바뀐 기록이 있습니다'
         : '설정을 바꾸어 합격이 바뀐 기록이 있습니다',
-    body: (ended: number, standing: number, lines: number, when: string | null) =>
+    /**
+     * told: 바뀐 기록 가운데 통보한 건수. null이면 통보한 적이 있는 기록만 견준 수라서 그렇게 적는다
+     * (업그레이드는 기록마다 통보하지 않으므로 undefined).
+     */
+    body: (
+      ended: number,
+      standing: number,
+      lines: number,
+      when: string | null,
+      told?: number | null,
+    ) =>
       [
-        ended ? `합격이던 기록 ${num(ended)}건이 재검으로 바뀌었습니다.` : '',
-        standing ? `재검이던 기록 ${num(standing)}건이 합격으로 확정되었습니다.` : '',
+        ended
+          ? `합격${told === null ? '으로 통보한' : '이던'} 기록 ${num(ended)}건이 재검으로 바뀌었습니다.`
+          : '',
+        standing
+          ? `재검${told === null ? '으로 통보한' : '이던'} 기록 ${num(standing)}건이 합격으로 확정되었습니다.`
+          : '',
+        typeof told === 'number' ? `이 가운데 ${num(told)}건은 통보 주소에 보냅니다.` : '',
         lines ? `이 가운데 라인 기록은 ${num(lines)}건입니다.` : '',
         when ? `(${when})` : '',
       ]

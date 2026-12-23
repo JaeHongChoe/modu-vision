@@ -920,6 +920,71 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
     assert _today(second, case.base)[0] == dict(inspection=15)   # one agreed, one taken by the manager
 
 
+def _change(api, run, pid, decision=None, *, reason=None):
+    """What the buttons of the one-by-one review send: a decision, a settlement (``reason``), or the undo button."""
+    revision, policy = _photos(api, run)["items"][pid - 1]["decisionRevision"], api.get(run).json()["policyRevision"]
+    url = f"{run}/photos/{pid}/"
+    if reason:
+        return api.post(url + "settlement", json=dict(decision=decision, reason=reason, revision=revision, policyRevision=policy))
+    if decision is None:
+        return api.delete(url + "decision", params=dict(revision=revision, policyRevision=policy))
+    return api.post(url + "decision", json=dict(decision=decision, revision=revision, policyRevision=policy, visibleMs=700,
+                                                **(dict(override=True) if revision else {})))
+
+
+def test_a_reject_to_confirm_is_a_list_of_its_own_and_no_re_check(shift):
+    """One person's reject is a reject for everybody. Whoever may confirm it finds it under its own name."""
+    case, people = shift
+    _change(people["first inspector"], case.run, 1, "NG").raise_for_status()
+    for name, kinds in (("manager", dict(inspection=7, second=9)), ("second inspector", dict(inspection=16)),
+                        ("first inspector", dict(inspection=7))):
+        items = _today(people[name], case.base)[1]
+        rejects = [item for item in items if item.get("confirmsReject")]
+        assert {i["kind"]: i["group"]["total"] for i in items if i not in rejects} == kinds, name
+        assert [(i["kind"], i["photoId"], i["group"]["total"]) for i in rejects] == (
+            [] if name == "first inspector" else [("second", "1", 1)]), name
+        assert people[name].get(case.run).json()["reviewCount"] == 16, name
+        if name == "second inspector":   # that it is a reject everybody sees; not who said so, and when
+            assert "firsthand" not in json.dumps(items) and not any(item.get("decision") or item.get("at") for item in items)
+
+
+def test_every_photo_on_which_opinions_differ_is_in_the_list(shift):
+    case, people = shift
+    manager, first, second = people["manager"], people["first inspector"], people["second inspector"]
+    listed = lambda: [(i["photoId"], i["firstReviewer"], i["who"]) for i in  # noqa: E731
+                      manager.get(case.base + "/review/disagreements").raise_for_status().json()["items"]]
+    assert listed() == []
+    _change(second, case.run, 9, "NG").raise_for_status()   # as the second person of a pass that waits
+    assert listed() == [("9", "firsthand", "member")]
+    _change(first, case.run, 1, "NG").raise_for_status()
+    assert listed() == [("9", "firsthand", "member")]   # nobody spoke against it yet
+    _change(second, case.run, 1).raise_for_status()   # the button "다른 의견으로 기록"
+    assert listed() == [("9", "firsthand", "member"), ("1", "firsthand", "member")]
+    _change(second, case.run, 1, "OK").raise_for_status()
+    assert listed() == [("9", "firsthand", "member"), ("1", "firsthand", "member")]
+    _change(manager, case.run, 1, "NG", reason="긁힘이 맞습니다.").raise_for_status()
+    assert listed() == [("9", "firsthand", "member")]
+
+
+def test_a_claim_ends_when_the_decision_it_was_taken_for_is_stored(shift):
+    case, people = shift
+    manager, first, second = people["manager"], people["first inspector"], people["second inspector"]
+    claims = lambda api: api.get(case.run).raise_for_status().json()["reviewClaims"]  # noqa: E731
+    act = case.base + "/review/actions"
+    _change(first, case.run, 1, "NG").raise_for_status()
+    _change(second, case.run, 1).raise_for_status()
+    item = next(i["id"] for i in _today(manager, case.base)[1] if i["photoId"] == "1")
+    manager.post(act, json=dict(item=item, action="claim")).raise_for_status()
+    assert claims(second) == {"1": "other"} and _change(second, case.run, 1, "OK").status_code == 409
+    _change(manager, case.run, 1, "NG", reason="긁힘이 맞습니다.").raise_for_status()
+    assert claims(second) == claims(manager) == {}
+    _change(second, case.run, 1).raise_for_status()   # and the photo can be disputed again at once
+    second.post(act, json=dict(item=f"inspection/{run_id(case.run)}-2", action="claim")).raise_for_status()
+    assert claims(first) == {"2": "other"}
+    _change(second, case.run, 2, "OK").raise_for_status()
+    assert claims(first) == {}
+
+
 def test_the_second_opinion_ends_the_hiding(twelve):
     case, readers = twelve
     item = f"second/inspection/{run_id(case.run)}-3/1"

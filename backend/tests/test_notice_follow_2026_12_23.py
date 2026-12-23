@@ -493,6 +493,46 @@ def test_a_change_of_the_setting_for_more_records_than_one_step(on, stopped, rev
     assert (newest["kind"], newest["ended"], newest["standing"], len(newest["items"])) == ("setting", 8 * on, 8 * (not on), 8)
 
 
+def test_one_change_has_one_number(reviewers, line, monkeypatch):  # noqa: F811
+    """The dialog, the overview, the message and its list count every record that changed. How many of them the receiver
+    is told of stands beside it as a part."""
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    case.run = upload(case.api, case.base, ["second.png", "third.png"])
+    summary = terminal(case.api, case.run)
+    for pid in (1, 2):
+        stand.decide(case.api, case.run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
+    drain(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        # Two of the three passes are from a time when nobody was told of a pass.
+        db.execute("delete from mes.notice_told where id<>?", (case.record_id,))
+    with_mail(case)
+    for on in (True, False):
+        dialog = case.api.get(case.base + "/review/settings/raise", params=dict(percent=100 * on)).raise_for_status().json()
+        assert (dialog["ended"], dialog["standing"], dialog["notices"]) == (3 * on, 3 * (not on), 1)
+        start = len(case.receiver.sent)
+        percent(case.api, case.base, 100 * on)
+        drain(case)
+        assert len(case.receiver.sent) == start + 1
+        shown = case.api.get(case.base + "/operations-status").raise_for_status().json()["passesChanged"][0]
+        message = mails(case)[-1]
+        for said in (shown, message):
+            assert (said["ended"], said["standing"], said["notices"]) == (3 * on, 3 * (not on), 1)
+        assert ("합격이던 기록 3건이" if on else "재검이던 기록 3건이") in message["message"] and "1건은 통보 주소에" in message["message"]
+        listed = case.api.get(message["list"]).raise_for_status().json()["items"]
+        assert [row["verdict"] for row in listed] == [REVIEW if on else PASS] * 3
+
+
+def test_a_change_of_another_setting_counts_what_was_told_and_says_so(reviewers, line, monkeypatch):  # noqa: F811
+    case = OWN(reviewers, line, monkeypatch)
+    announced(case)
+    with_mail(case)
+    settings(passRuleRevision=7)(case)
+    drain(case)
+    message = mails(case)[-1]
+    assert message["ended"] == 1 and "notices" not in message and "합격으로 통보한 기록 1건이 재검으로" in message["message"]
+
+
 def test_a_new_verdict_does_not_wait_behind_many_corrections(reviewers, line, monkeypatch):  # noqa: F811
     case = PERSON(reviewers, line, monkeypatch)
     announced(case)

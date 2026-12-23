@@ -324,7 +324,6 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(first.status).toBe(200);
       await second.goto('/');
-      await second.getByRole('radio', { name: /^두 사람 확인/ }).check({ force: true });
       await second
         .locator('.queue-row', { hasText: name })
         .filter({ hasText: '두 사람 확인' })
@@ -358,7 +357,6 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       };
       await prepare(4);
       await second.goto('/');
-      await second.getByRole('radio', { name: /^두 사람 확인/ }).check({ force: true });
       await second
         .locator('.queue-row', { hasText: name })
         .filter({ hasText: '두 사람 확인' })
@@ -503,11 +501,14 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     });
     // 검사 담당자: 오늘에서 한 번 맡는다
     await second.goto('/');
-    const kinds = second.getByRole('radio', { name: /^두 사람 확인/ });
-    if (await kinds.count()) await kinds.check({ force: true });
-    const queueRow = second.locator('.queue-row', { hasText: name }).filter({
-      hasText: '두 사람 확인',
-    });
+    // 한 사람의 불합격은 이미 불합격이다. 재검 목록이 아니라 제 이름의 목록에 있다.
+    const queueRow = second
+      .getByRole('region', { name: '불합격 두 번째 확인' })
+      .locator('.queue-row', { hasText: name });
+    await expect(queueRow).toContainText('3장');
+    await expect(second.getByRole('region', { name: '재검 확인' })).not.toContainText(
+      '두 사람 확인',
+    );
     await queueRow.getByRole('button', { name: /맡고 확인 시작/ }).click();
     await expect(second.getByRole('heading', { name: '두 사람 확인', level: 1 })).toBeVisible();
     const review = second.getByLabel('한 장씩 확인');

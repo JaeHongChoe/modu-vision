@@ -1169,7 +1169,9 @@ export function ReviewMode({
                   <span>
                     {sorting && !last.row.closureReason
                       ? M.lastSorted(M.rowNo(last.rowId), last.label)
-                      : M.lastRecorded(M.rowNo(last.rowId), last.label)}
+                      : last.row.decision === 'REVIEW'
+                        ? M.lastWaiting(M.rowNo(last.rowId), last.label)
+                        : M.lastRecorded(M.rowNo(last.rowId), last.label)}
                   </span>
                   <span className="row">
                     <Button

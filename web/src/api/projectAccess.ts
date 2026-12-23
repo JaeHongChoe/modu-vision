@@ -80,6 +80,8 @@ export type QueueItem = {
   decision?: string;
   /** 앞선 판정을 보지 않는 두 사람 확인: 서버가 첫 판정(decision)을 보내지 않는다. 판정을 직접 고른다. */
   blind?: boolean;
+  /** 이미 모두에게 불합격인 사진을 두 번째 사람이 확인하는 일. 재검이 아니므로 오늘에 따로 모은다. */
+  confirmsReject?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */

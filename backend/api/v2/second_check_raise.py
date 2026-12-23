@@ -57,6 +57,25 @@ def _spec(db):
         return {}
 
 
+def single_passes(project, state, other):
+    """The people's passes whose waiting for a second person differs between the two states of the project's settings, and
+    those of them that wait with ``other``: two sets of record identifiers."""
+    changed, waiting = set(), set()
+    for root in _runs(project, state):
+        try:
+            with _read(root) as db:
+                spec = _spec(db)
+                if not spec or spec.get("mode") == "sorting":
+                    continue
+                now = review_claims.unconfirmed_passes(db, state, root.name)
+                then = review_claims.unconfirmed_passes(db, other, root.name)
+                changed |= {f"{root.name}-{pid}" for pid in now ^ then}
+                waiting |= {f"{root.name}-{pid}" for pid in then - now}
+        except sqlite3.Error:
+            logging.getLogger(__name__).exception("An inspection could not be read for a change of the two-person check")
+    return changed, waiting
+
+
 def preview(project, percent):
     """What switching the check (``percent`` 100: on, 0: off) would reach now. On: ``ended`` passes become a re-check,
     those of people that start waiting for a second person (``waiting``) and those of the model that lose their ground
@@ -69,19 +88,7 @@ def preview(project, percent):
     if review_claims.percent(raised) == review_claims.percent(state):
         return found
     ledger = store.v2_dir(project) / decision_records.FILE
-    drawn, changed = set(), set()
-    for root in _runs(project, state):
-        try:
-            with _read(root) as db:
-                spec = _spec(db)
-                if not spec or spec.get("mode") == "sorting":
-                    continue
-                now = review_claims.unconfirmed_passes(db, state, root.name)
-                then = review_claims.unconfirmed_passes(db, raised, root.name)
-                changed |= {f"{root.name}-{pid}" for pid in now ^ then}
-                drawn |= {f"{root.name}-{pid}" for pid in then - now}
-        except sqlite3.Error:
-            logging.getLogger(__name__).exception("An inspection could not be read for the raise preview")
+    changed, drawn = single_passes(project, state, raised)
     moved = notice_follow.expected(project, raised, changed)
     found.update(waiting=len(drawn), fallen=len(moved["ended"] - changed), ended=len(moved["ended"]),
                  standing=len(moved["standing"]), notices=moved["notices"])

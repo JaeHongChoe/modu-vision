@@ -769,7 +769,13 @@ function OperationalNotices({
         >
           <b>{M.passesChanged.title(c.kind === 'upgrade')}</b>
           <p>
-            {M.passesChanged.body(c.ended, c.standing, c.lines, formatDateTime(c.at) || null)}{' '}
+            {M.passesChanged.body(
+              c.ended,
+              c.standing,
+              c.lines,
+              formatDateTime(c.at) || null,
+              c.kind === 'upgrade' ? undefined : (c.notices ?? null),
+            )}{' '}
             {c.kind === 'upgrade' ? M.passesChanged.upgradeNote : M.passesChanged.settingNote}
           </p>
           <details className="adv">
