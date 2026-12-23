@@ -4339,6 +4339,7 @@ export type SheetPhotos = {
   linked: number;
   missed_part?: number | null;
   unidentified: number;
+  goodInDeletedRuns?: number | null;
 };
 
 export type SheetRequest = {

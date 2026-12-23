@@ -81,7 +81,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   await expect(page.locator('[data-tile="missed"]')).toContainText('0개');
   await expect(page.locator('[data-tile="missed"]')).toContainText('불량 부품 100개 중 합격 후보');
   await expect(page.locator('[data-tile="sent"]')).toContainText(
-    '재검률 100.0% · 판정한 사진 160장 중',
+    '재검률 100.0% · 판정한 검사 기록 160건 중',
   );
   await expect(page.locator('[data-tile="time"]')).toContainText('12분 0초');
   await shot(page, 'limit-unset');

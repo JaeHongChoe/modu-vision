@@ -1,8 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ledgerFileName } from '../domain/ledgerFile';
 import { useApi } from './context';
 import { inspectionStartError, keys } from './hooks';
 import type { InspectionChoice } from './inspection';
 import { useSiteApi } from './siteHooks';
+import type { Project } from './types';
 import type {
   DecisionExportFormat,
   DecisionExportQuery,
@@ -132,9 +134,13 @@ export function useDecisions(projectId: string | undefined, query: DecisionQuery
 
 export function useExportDecisions(projectId: string) {
   const site = useSiteApi();
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { query: DecisionExportQuery; format: DecisionExportFormat }) =>
-      site.exportDecisions(projectId, v.query, v.format),
+    mutationFn: async (v: { query: DecisionExportQuery; format: DecisionExportFormat }) => {
+      const file = await site.exportDecisions(projectId, v.query, v.format);
+      const name = qc.getQueryData<Project>(keys.project(projectId))?.name ?? '';
+      return { ...file, filename: ledgerFileName(name, v.query, v.format) };
+    },
   });
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from .report_cover import Bar, Chart, Cover, Kpi, percent
+from .report_first_page import in_zone
 from .report_tables import Table, Tables, document_number, report_person
 from .display_names import display_zone, local_timestamp, shown_zone, zone_label
 
@@ -45,16 +46,43 @@ def target_percent(value):
     return f"{value * 100:.10g}%"
 
 
+def half_up(value, digits=0):
+    """Rounded as people round, a half always up, by the arithmetic of the page (``halfUp`` in messages.evaluation.ts):
+    ``round`` sends 62.5 to 62."""
+    scale = 10 ** digits
+    whole = math.floor(value * scale + 0.5)
+    return whole / scale if digits else whole
+
+
 def duration(seconds):
     if seconds is None:
         return "미측정"
-    if round(seconds, 1) < 60:
-        return f"{round(seconds, 1):g}초"
-    whole = round(seconds)
+    short = half_up(seconds, 1)
+    if short < 60:
+        return f"{short:g}초"
+    whole = half_up(seconds)
     hours, minutes, rest = whole // 3600, whole % 3600 // 60, whole % 60
     if hours:
         return f"{hours:,}시간 {minutes}분"
     return f"{minutes}분 {rest}초"
+
+
+def hours_text(value):
+    return "미측정" if value is None else f"{half_up(value, 1):,.1f}".removesuffix(".0") + "시간"
+
+
+def waiting_text(sheet):
+    """Different photos and records of the ledger are two counts: one photo may have been inspected twice."""
+    return (f"서로 다른 사진 {sheet.photos.total:,}장 중 · 검사 기록 {sheet.selection.records:,}건 중 "
+            f"확인 대기 {sheet.load.waiting:,}건")
+
+
+def deleted_text(photos):
+    """What is said beside ‘양품으로 확인’ when some of it can be opened in no inspection any more."""
+    if not photos.goodInDeletedRuns:
+        return ""
+    return (f"양품으로 확인 {photos.good:,}장 가운데 {photos.goodInDeletedRuns:,}장은 삭제한 검사에만 기록이 있어 "
+            "검사 화면에서 다시 열 수 없습니다.")
 
 
 def hold_text(hold, sheet):
@@ -200,9 +228,9 @@ def make(request, project, identifier, generated, job_id):
     kpis = [
         Kpi("놓친 불량 부품", f"{m.missedParts:,}개" if m.defectiveParts else "미측정",
             f"불량 부품 {m.defectiveParts:,}개 중 합격 후보 · 상한 {bound}", "fail" if m.missedParts or m.elsewhere else "muted"),
-        Kpi("사람 확인 전 사진", f"{waiting:,}장", f"서로 다른 사진 {p.total:,}장 중 · 확인 대기 {load.waiting:,}장", "review" if waiting else "muted"),
-        Kpi("총 재검 시간", duration(took.seconds), f"사람이 확인한 재검 {took.reviewed:,}장 중 {took.measured:,}장의 측정값", "muted"),
-        Kpi("처음 재검", f"{load.sent:,}장", f"재검률 {percent(load.sent, load.records)} · 판정한 사진 {load.records:,}장 중 · 교대당 한도 {limit_text}",
+        Kpi("사람 확인 전 사진", f"{waiting:,}장", waiting_text(sheet), "review" if waiting else "muted"),
+        Kpi("총 재검 시간", duration(took.seconds), f"사람이 확인한 재검 기록 {took.reviewed:,}건 중 {took.measured:,}건의 측정값", "muted"),
+        Kpi("처음 재검", f"{load.sent:,}건", f"재검률 {percent(load.sent, load.records)} · 판정한 검사 기록 {load.records:,}건 중 · 교대당 한도 {limit_text}",
             "review" if load.sent else "muted"),
     ]
     region = "사진 전체" if basis.criterion.regionRevision is None else f"검사 영역 {basis.criterion.regionRevision}판"
@@ -233,9 +261,11 @@ def make(request, project, identifier, generated, job_id):
     notes = [rule_text(sheet), parts_text(sheet) + ".", *([miss_units_text(sheet)] if m.missedParts or m.elsewhere else []),
              *(f"한계: {text}" for text in known_limits),
              "이 문서는 작성한 때의 기록입니다. 뒤에 바뀐 판정은 들어 있지 않으며 모델 설정이나 자동 합격을 바꾸지 않습니다."]
+    if deleted_text(p):
+        notes.append(deleted_text(p))
     if s.outsideRecords:
         notes.append(f"고른 기간 밖에 같은 모델과 기준의 검사한 사진 {s.outsideRecords:,}장이 있습니다(사람 확인 전 {s.outsideUnconfirmed:,}장).")
-    cover = Cover(title=TITLE, document=document_number(job_id), generated=local_timestamp(generated, zone), kpis=kpis,
+    cover = Cover(title=TITLE, document=document_number(job_id), generated=in_zone(local_timestamp(generated, zone), zone), kpis=kpis,
                   facts=facts, basis_status=conclusion,
                   basis=reasons or [["확인한 조건", "놓친 불량이 없고, 근거와 교대당 재검 장수가 정한 기준을 충족했습니다."]],
                   charts=charts, notes=notes, tone="fail" if held or sheet.outdated else "pass", evaluation=True)
@@ -251,12 +281,12 @@ def make(request, project, identifier, generated, job_id):
         ["놓친 불량을 센 단위", miss_units_text(sheet)],
         ["확정되지 않은 합격 후보", counted(m.risks)], ["현재 기준으로 다시 판정하지 못한 불량", counted(m.unanswered)],
         ["놓칠 수 있는 비율의 상한 (95% 신뢰)", bound], ["상한을 계산한 부품", evidence_text(sheet)], ["목표", target_percent(e.target)], ["근거 규칙", rule_text(sheet)],
-        ["판정한 사진", f"{load.records:,}장"], ["처음 재검", f"{load.sent:,}장"],
-        ["재검률", percent(load.sent, load.records)], ["확인 대기", f"{load.waiting:,}장"],
+        ["판정한 검사 기록", f"{load.records:,}건"], ["처음 재검", f"{load.sent:,}건"],
+        ["재검률", percent(load.sent, load.records)], ["확인 대기", f"{load.waiting:,}건"],
         ["교대당 재검 한도", limit_text], ["한 교대 동안 가장 많은 처음 재검", peak],
         ["그 시간의 시작", stamp(load.peakStart) if load.peakStart else None],
-        ["기록한 시간 폭", "미측정" if load.observedHours is None else f"{load.observedHours:,.1f}시간"],
-        ["총 재검 시간", f"{duration(took.seconds)} (사람이 확인한 재검 {took.reviewed:,}장 중 {took.measured:,}장 측정)"],
+        ["기록한 시간 폭", hours_text(load.observedHours)],
+        ["총 재검 시간", f"{duration(took.seconds)} (사람이 확인한 재검 기록 {took.reviewed:,}건 중 {took.measured:,}건 측정)"],
         ["재검 한 장의 중앙값", duration(took.medianSeconds)],
         ["중복으로 건너뛴 입력", f"{s.skipped:,}장"],
         ["기간 밖 검사", f"{s.outsideRecords:,}장 (사람 확인 전 {s.outsideUnconfirmed:,}장)"],
@@ -271,7 +301,8 @@ def make(request, project, identifier, generated, job_id):
         ["양품 이름표", basis.criterion.normalLabel], ["사진 묶음 대조 값 (SHA-256)", s.photoSet],
         ["날짜 구분 시간대", s.timeZone], ["시각 표시 시간대", zone_label(shown_zone(zone))]])
     groups = Table("사진 구분", ("구분", "사진 수", "설명"),
-                   [[name, "기록 없음" if getattr(p, key) is None else getattr(p, key), note] for key, name, note in GROUPS] + [["합계", p.total, "서로 다른 사진의 수입니다."]])
+                   [[name, "기록 없음" if getattr(p, key) is None else getattr(p, key), deleted_text(p) if key == "good" else note]
+                    for key, name, note in GROUPS] + [["합계", p.total, "서로 다른 사진의 수입니다."]])
     names = {key: name for key, name, _ in GROUPS}
     word = {"OK": "합격", "NG": "불합격"}
 

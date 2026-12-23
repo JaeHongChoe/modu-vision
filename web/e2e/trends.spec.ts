@@ -360,7 +360,9 @@ test('결정 기록을 부품 번호와 사진 이름으로 찾는다', async ({
   for await (const chunk of await (await downloaded).createReadStream()) chunks.push(chunk);
   const lines = Buffer.concat(chunks).toString().trim().split('\n');
   expect(lines).toHaveLength(1);
-  await expect(page.getByText('decisions.jsonl · 1건', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/_결정 기록 검색 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.jsonl · 1건$/),
+  ).toBeVisible();
   expect(JSON.parse(lines[0] as string).name).toContain('_0002.png');
   // 셋째 칸이 부품 번호다 (첫 칸은 시각)
   const part = (await rows.first().locator('td').nth(2).innerText()).trim();
@@ -389,13 +391,14 @@ test('검색 결과의 다음 파일은 이어지는 행만 별도 이름으로 
   await page.getByRole('button', { name: '검색', exact: true }).click();
   const start = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-  expect((await start).suggestedFilename()).toBe('decisions.csv');
-  await expect(page.getByText(/decisions.csv · 200건/)).toBeVisible();
+  const stem = /_결정 기록 검색 2026-06-11~2026-06-24_2026-06-24_1800/.source;
+  expect((await start).suggestedFilename()).toMatch(new RegExp(`${stem}\\.csv$`));
+  await expect(page.getByText(new RegExp(`${stem}\\.csv · 200건`))).toBeVisible();
   const end = page.waitForEvent('download');
   const more = page.getByRole('button', { name: '다음 파일 내려받기 (최대 200건)' });
   await more.click();
-  expect((await end).suggestedFilename()).toBe('decisions-2.csv');
-  await expect(page.getByText('decisions-2.csv · 52건', { exact: true })).toBeVisible();
+  expect((await end).suggestedFilename()).toMatch(new RegExp(`${stem}-2\\.csv$`));
+  await expect(page.getByText(new RegExp(`${stem}-2\\.csv · 52건$`))).toBeVisible();
   await expect(more).toHaveCount(0);
 });
 
@@ -409,8 +412,12 @@ test('기간을 제한하지 않은 검색은 24일치 기록을 중복 없이 �
     const download = page.waitForEvent('download');
     await (index ? more : page.getByRole('button', { name: 'CSV로 내려받기' })).click();
     const file = await download;
-    const name = index ? `decisions-${index + 1}.csv` : 'decisions.csv';
-    expect(file.suggestedFilename()).toBe(name);
+    const name = file.suggestedFilename();
+    expect(name).toMatch(
+      new RegExp(
+        `_결정 기록 검색 전체 기간_\\d{4}-\\d{2}-\\d{2}_\\d{4}${index ? `-${index + 1}` : ''}\\.csv$`,
+      ),
+    );
     await expect(page.getByText(`${name} · ${count}건`, { exact: true })).toBeVisible();
     const rows = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/).slice(1);
     expect(rows).toHaveLength(count);

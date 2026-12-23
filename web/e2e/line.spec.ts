@@ -223,10 +223,14 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(page.getByText(/이 쪽 \d+건/)).toBeVisible();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-  expect((await csv).suggestedFilename()).toBe('decisions.csv');
+  expect((await csv).suggestedFilename()).toMatch(
+    /_결정 기록 2026-12-01_\d{4}-\d{2}-\d{2}_\d{4}\.csv$/,
+  );
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();
-  expect((await jsonl).suggestedFilename()).toBe('decisions.jsonl');
+  expect((await jsonl).suggestedFilename()).toMatch(
+    /_결정 기록 2026-12-01_\d{4}-\d{2}-\d{2}_\d{4}\.jsonl$/,
+  );
   // 통보 설정은 결정 기록 표 아래가 아니라 라인 연동에 있다
   await expect(page.getByLabel('수신 주소')).toHaveCount(0);
 });

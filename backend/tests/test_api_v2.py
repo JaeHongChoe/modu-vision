@@ -761,8 +761,10 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
 
     _, _, later_sheets = files(api, api.post(report_url))
     # All historical answers are identical. Apart from the document identity the live catalogue
-    # indicator must change in exactly one cell, from unchanged to changed.
+    # indicator must change in exactly one cell, from unchanged to changed. The first sheet is the first page: it says
+    # that its figures are of the training time (test_papers_first_page_2026_12_24.py).
     import re
+    original_sheets, later_sheets = (sheets.split("</worksheet>", 1)[1] for sheets in (original_sheets, later_sheets))
     identity = r"\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?|\d{4}-\d{2}-\d{2} \d{2}:\d{2}|RPT-[0-9A-F]{10}"
     indicator = r'(>데이터 변경</t></is></c><c [^>]+><is><t [^>]+>)없음(</t>)'
     expected, replacements = re.subn(indicator, r"\g<1>있음\g<2>", original_sheets)

@@ -164,6 +164,9 @@ class SheetPhotos(BaseModel):
     linked: int
     missed_part: int | None = None
     unidentified: int
+    goodInDeletedRuns: int | None = None
+    """Of ``good``: every record of the photo is of an inspection that was deleted. None on a sheet made before it was
+    counted."""
 
 
 class SheetMisses(BaseModel):
@@ -623,7 +626,7 @@ def figures(project, state, first=None, last=None, *, now=None):
         newness=dict({k: newness[k] for k in ("knownPhotos", "knownWithPixels", "earlierPhotos", "earlierWithPixels")},
                      compared=len(files & compared), notCompared=len(files - compared),
                      copies=len(files & copies.keys())),
-        photos=dict(tally, total=len(rows)),
+        photos=dict(tally, total=len(rows), goodInDeletedRuns=good_in_deleted_runs(rows, chosen, picture, state)),
         misses=dict(defectiveParts=len(parts), missedParts=len(missed_parts),
                     defectivePhotos=tally["defect"], missedPhotos=len(missed),
                     numberedParts=len(numbered_parts), unnumberedPhotos=len(loose), allParts=len(every_part),
@@ -635,6 +638,17 @@ def figures(project, state, first=None, last=None, *, now=None):
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
     return SheetFigures(**sheet), rows, sorted(others.values(), key=lambda row: (row["kind"], row["time"]))
+
+
+def good_in_deleted_runs(rows, chosen, picture, state):
+    """The ledger keeps the records of a deleted inspection. How many good photos have no other record?"""
+    from .inspection import deleted_run_ids
+    deleted, kept = deleted_run_ids(state), set()
+    for item in chosen:
+        run = item.get("runId") or item["decisionId"].rpartition("-")[0]
+        if item.get("source") not in ("run", "watch") or run not in deleted:
+            kept.add(picture(item))
+    return sum(row["category"] == "good" and row["key"] not in kept for row in rows)
 
 
 def classify(chosen, before, hashes, groups, state, copies=None, same=None, known=None):

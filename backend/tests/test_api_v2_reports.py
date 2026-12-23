@@ -369,13 +369,13 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
             assert word in document
         for word in ("놓친 불량", "자동 합격", "양품 이름표", "불량 종류별", "위치 수", "과검출"):
             assert word not in document
-    assert 'k-label">다르게 분류</p><p class="k-value">2장' in html
+    assert 'k-label">학습 당시 이름표 · 다르게 분류</p><p class="k-value">2장' in html   # stale
     if all_review:
-        assert 'k-label">재검 예상</p><p class="k-value">4장' in html
+        assert 'k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">4장' in html
         assert "자동 분류 대상 없음" in html
     else:
-        assert ('k-label">재검 예상</p><p class="k-value">1장' in html) is complete
-    assert ('k-label">재검 예상</p><p class="k-value">미측정' in html) is not complete
+        assert ('k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">1장' in html) is complete
+    assert ('k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">미측정' in html) is not complete
     assert ("59.99%" in sheets) is complete
 
 
@@ -475,8 +475,9 @@ def test_model_report_retained_summary_and_disk_refusal(server, monkeypatch):
     assert "불량 종류별 집계" in workbook and "맞게 분류" in sheets
     # The type name is the screen's (a classification project without the good/defect variant is 종류 분류)
     assert " · 종류 분류 · " in html
-    # Times are rendered as wall-clock values; the zone is named once, in its own row (this server runs in UTC).
-    assert html.count("UTC") == 1 and "<td>시각 표시 시간대</td><td>UTC</td>" in html
+    # Times are rendered as wall-clock values; the zone is named beside the two times of the first page and once behind
+    # it, in its own row (this server runs in UTC).
+    assert html.count("UTC") == 3 and "<td>시각 표시 시간대</td><td>UTC</td>" in html
     assert model_id not in html
 
 

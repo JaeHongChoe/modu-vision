@@ -2,6 +2,7 @@
 from collections import Counter
 from decimal import Decimal
 
+from . import report_first_page
 from .report_cover import Bar, Chart, Cover, Kpi, class_bars, legend, model_facts, percent, scoped_kpis
 
 
@@ -238,4 +239,5 @@ def make_model(info, rows, policy, sources, *, project, model_id, entry, result,
         notes.append("모델 선택에도 쓴 검증 사진의 수치이므로 실제보다 좋게 보일 수 있습니다.")
     tables.cover = Cover(title=title, document=document, generated=generated, kpis=scoped_kpis(kpis, policy), facts=facts,
                          basis_status=SCOPE, basis=basis, charts=[first, second], notes=notes, sorting=True)
+    report_first_page.of_training_time(tables.cover, result.get("sinceTraining"))
     return tables

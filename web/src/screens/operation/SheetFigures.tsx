@@ -5,6 +5,7 @@ import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
 import { formatStampSeconds } from '../../domain/format';
 import {
+  deletedGood,
   duration,
   evaluation as M,
   holdAction,
@@ -105,11 +106,11 @@ export function SheetConclusion({
         <div data-tile="waiting">
           <span>{M.kpi.waiting}</span>
           <b>{photos.total ? M.photos(waiting) : '미측정'}</b>
-          <small>{M.kpi.waitingDetail(photos.total, load.waiting)}</small>
+          <small>{M.kpi.waitingDetail(sheet)}</small>
         </div>
         <div data-tile="sent">
           <span>{M.kpi.sent}</span>
-          <b>{load.records ? M.photos(load.sent) : '미측정'}</b>
+          <b>{load.records ? M.records(load.sent) : '미측정'}</b>
           <small>{M.kpi.sentDetail(load.sent, load.records)}</small>
         </div>
         <div data-tile="time">
@@ -215,7 +216,7 @@ export function SheetDetails({
                 <tr key={key}>
                   <th scope="row">{name}</th>
                   <td className="num">{M.counted(photos[key])}</td>
-                  <td>{note}</td>
+                  <td>{key === 'good' ? deletedGood(photos) : note}</td>
                 </tr>
               ))}
               <tr>

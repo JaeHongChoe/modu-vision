@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, ApiProvider, type Api, type Project } from '../../api';
 import type { SheetFigures } from '../../api/evaluationSheets';
 import {
+  deletedGood,
   duration,
   evaluation as M,
   holdAction,
@@ -120,7 +121,7 @@ describe('품목 평가표의 결론', () => {
 
   it('측정하지 않은 값은 0으로 적지 않는다', () => {
     const view = text(sheet());
-    expect(view).toContain('사람이 확인한 재검 5장 중 0장의 측정값');
+    expect(view).toContain('사람이 확인한 재검 기록 5건 중 0건의 측정값');
     expect(view).toContain('미측정');
     expect(view).not.toContain('0초');
     expect(view).toContain('한도를 정하지 않아 계산하지 않음');
@@ -412,10 +413,63 @@ describe('평가표의 수 표기', () => {
     expect(share(0, 10)).toBe('0.0%');
     expect(threshold(0.9999999999)).toBe('1');
     expect(threshold(null)).toBe('없음');
-    expect(duration(null)).toBe('미측정');
-    expect(duration(3_725)).toBe('1시간 2분');
-    expect(duration(59.96)).toBe('1분 0초');
-    expect(duration(4.5)).toBe('4.5초');
+  });
+
+  // 같은 목록이 backend/tests/test_papers_first_page_2026_12_24.py에 있다. 화면과 보고서가 같은 값으로 올린다.
+  it.each([
+    [0, '0초'],
+    [0.04, '0초'],
+    [0.05, '0.1초'],
+    [0.25, '0.3초'],
+    [4.5, '4.5초'],
+    [59.94, '59.9초'],
+    [59.95, '1분 0초'],
+    [60.5, '1분 1초'],
+    [62.5, '1분 3초'],
+    [63.5, '1분 4초'],
+    [3599.4, '59분 59초'],
+    [3599.5, '1시간 0분'],
+    [3725, '1시간 2분'],
+    [null, '미측정'],
+  ])('시간 %s초는 반올림하여 %s로 적는다', (seconds, text) => {
+    expect(duration(seconds)).toBe(text);
+  });
+
+  it.each([
+    [0, '0시간'],
+    [0.25, '0.3시간'],
+    [0.35, '0.4시간'],
+    [2, '2시간'],
+    [8.04, '8시간'],
+    [1234.56, '1,234.6시간'],
+    [null, '미측정'],
+  ])('시간 폭 %s은 %s로 적는다', (hours, text) => {
+    expect(M.hours(hours)).toBe(text);
+  });
+
+  it('사진과 검사 기록을 따로 센다', () => {
+    const base = sheet();
+    const twice = sheet({
+      photos: { ...base.photos, total: 30 },
+      selection: { ...base.selection, records: 54 },
+      load: { ...base.load, waiting: 32 },
+    });
+    const view = renderToStaticMarkup(
+      <StaticRouter location="/">
+        <SheetConclusion projectId="p" sheet={twice} />
+      </StaticRouter>,
+    );
+    expect(view).toContain('서로 다른 사진 30장 중 · 검사 기록 54건 중 확인 대기 32건');
+  });
+
+  it('양품 가운데 삭제한 검사에만 기록이 있는 사진의 수를 알린다', () => {
+    const base = sheet();
+    const deleted = sheet({ photos: { ...base.photos, good: 20, goodInDeletedRuns: 7 } });
+    const view = renderToStaticMarkup(<SheetDetails sheet={deleted} />);
+    expect(view).toContain(
+      '양품으로 확인 20장 가운데 7장은 삭제한 검사에만 기록이 있어 검사 화면에서 다시 열 수 없습니다.',
+    );
+    expect(deletedGood(base.photos)).toBe('');
   });
 
   it('보고서와 같은 보류 사유·사진 구분 이름을 쓴다', () => {

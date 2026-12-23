@@ -370,19 +370,6 @@ def model_rows(request, project, model_id):
     return result, state, entry, policy, rows, policy_known
 
 
-def data_change(project, model_id, entry, result):
-    """The prediction rows are frozen. Compare their baseline with the live catalogue."""
-    if result.get("stale"):
-        return "있음"
-    if not entry.get("manifestDigest") or entry.get("deletedAt"):
-        return "미측정"
-    from . import model_manifests, photo_pages
-    with photo_pages.connection(project) as db:
-        photos = photo_pages.records(db, "photos")
-    changes = model_manifests.changes(project, dict(photos=photos, jobs={model_id: entry}), model_id)
-    return ("있음" if changes[0]["count"] else "없음") if changes else "미측정"
-
-
 def _classification_validation_line(project, model_id, entry, current, facts, validation):
     """Only pair counts from the same assessment. Older reports can lack the scored rows."""
     from . import classification_assessment
@@ -404,7 +391,7 @@ def make_model(request, project, model_id, generated, job_id=None):
     sorting = policy.get("mode") == "sorting"
     info = header(project,model_id,entry,generated,person,zone,sorting=sorting)
     cover_facts = dict(project=project, model_id=model_id, entry=entry, result=result,
-                       generated=local_timestamp(generated, zone), document=document_number(job_id),
+                       generated=report_first_page.in_zone(local_timestamp(generated, zone), zone), document=document_number(job_id),
                        person=person, zone=zone, current=store.metadata(project)[0], title="모델 결과 보고서")
     deleted = bool(entry.get("deletedAt"))
     if deleted:
@@ -426,8 +413,10 @@ def make_model(request, project, model_id, generated, job_id=None):
                "학습·모델 선택과 분리된 시험 사진" if split == "test" else "보류 사진 근거 기록 없음")
     if deleted and not split:
         sources = "평가 사진 구분 미확인"
+    since = report_first_page.since_training(project, model_id, entry, result, split, zone)
+    cover_facts["result"] = dict(result, sinceTraining=since)
     info.rows.extend([["집계 근거",sources],["평가 사진",total if total is not None else "미측정"],
-                      ["데이터 변경", data_change(project, model_id, entry, result)]])
+                      ["데이터 변경", since["word"]]])
     info.rows.extend([name+" 사진", (entry.get("splitCounts") or {}).get(key)] for key,name in SPLITS.items())
     if policy.get("regionNotice"):
         info.rows.append(["검사 영역", policy["regionNotice"]])
@@ -774,6 +763,7 @@ def make_inspection(request, project, root, generated, job_id=None):
                 histories[row["pid"]].append(row)
                 changes.rows.append([row["pid"],row["revision"],{"undo": "되돌림", "disagreement": "다른 의견", "settlement": "이견 정리"}.get(row["event"], "판정"),
                                      human(row["pid"],row["previous"]),human(row["pid"],row["decision"]),person(row["actor"]),timestamp(row["at"])])
+        disputes = report_first_page.Disputes(db, spec, histories, human, changes)
         if table_exists(db,"region_decisions"):
             for row in db.execute("select * from region_decisions order by pid,id"):
                 region_changes.rows.append([row["pid"],row["evidenceHash"],label(row["previous"]),
@@ -880,7 +870,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             decisions.columns += ("두 사람 확인",)
             for row in decisions.rows:
                 row.append(by_photo.get(row[0]))
-        returned = taken.tell(recorded, stopped)
+        returned, disputed = taken.tell(recorded, stopped), disputes.facts(decisions.rows)
         if recorded:
             decisions.columns += (pass_stops.RECORDED_HEADING,)
             for row in decisions.rows:
@@ -920,13 +910,14 @@ def make_inspection(request, project, root, generated, job_id=None):
     tables.cover = report_cover.inspection_cover(
         project=project, spec=spec, entry=entry, photos=outcomes, reviewers=sorted(reviewers),
         started=timestamp(spec.get("createdAt")), ended=max(filter(None, moments), default=None),
-        generated=local_timestamp(generated, zone), document=document_number(job_id), person=person, zone=zone,
+        generated=report_first_page.in_zone(local_timestamp(generated, zone), zone), document=document_number(job_id), person=person, zone=zone,
         current=current, title="현장 검사 보고서", switches=len(periods.ends),
         returned=returned)
     if progress:
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
+    tables.cover.facts.extend(disputed)
     if check_summary:
-        tables.cover.facts.append(["두 사람 확인 이력", check_summary])
+        tables.cover.facts.append([report_first_page.SECOND_ANSWERS, check_summary])
     tables.written_from = None if sorting else standing, settings
     return tables
 

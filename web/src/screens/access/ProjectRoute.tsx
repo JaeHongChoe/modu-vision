@@ -1,5 +1,6 @@
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
+import { TrainingTimeNote } from './TrainingTimeNote';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { permission } from '../../messages.access';
@@ -284,6 +285,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
   if (data.anomaly) return <ReadOnlyAnomaly project={project} facts={data.anomaly} />;
   return (
     <>
+      <TrainingTimeNote project={project} />
       <p className="lead">
         {data.headline.before}
         <strong>{data.headline.highlight}</strong>

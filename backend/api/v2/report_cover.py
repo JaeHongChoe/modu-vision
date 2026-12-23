@@ -953,10 +953,11 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     if "검증" in sources and "분리" not in sources:
         notes.append("모델 선택에도 쓴 검증 사진의 수치이므로 실제보다 좋게 보일 수 있습니다.")
     status_line = "비운영 검사 · 현장 판정 아님 — 운영 모델로 지정할 수 없습니다." if trial else status_text(status)
-    return Cover(title=title, document=document, generated=generated, kpis=scoped_kpis(kpis, policy),
-                 facts=facts, trial=trial, basis_status=status_line, basis=basis,
-                 charts=[first, evidence_chart(criterion, evidence, reevaluated=reevaluated)],
-                 notes=notes, tone=basis_tone(status))
+    cover = Cover(title=title, document=document, generated=generated, kpis=scoped_kpis(kpis, policy),
+                  facts=facts, trial=trial, basis_status=status_line, basis=basis,
+                  charts=[first, evidence_chart(criterion, evidence, reevaluated=reevaluated)],
+                  notes=notes, tone=basis_tone(status))
+    return report_first_page.of_training_time(cover, result.get("sinceTraining"))
 
 
 def class_bars(result):
@@ -1004,7 +1005,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     intake = "" if switches else " (검사 접수 때 저장한 값)"
     facts = [
         ["대상", f"{project['name']} · {task_name} · {source} · 사진 {total:,}장"],
-        ["기간", f"{started or '기록 없음'} ~ {ended or '기록 없음'}"],
+        ["기간", report_first_page.in_zone(f"{started or '기록 없음'} ~ {ended or '기록 없음'}", zone)],
         ["시험 모델" if spec.get("trial") else scope + "운영 모델", operating],
         [scope + "판정 기준", thresholds(spec.get("policy") or {}, project.get("task")) + intake],
         ["검토자", ", ".join(reviewers) or "없음"],

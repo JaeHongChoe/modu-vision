@@ -33,11 +33,14 @@ export const share = (part: number, whole: number) =>
 export const threshold = (v: number | null) =>
   v === null ? '없음' : Number(v.toPrecision(6)).toString();
 
+/** 반은 언제나 올린다. 보고서의 half_up(report_evaluation.py)과 같은 계산이다. */
+const halfUp = (value: number, scale = 1) => Math.floor(value * scale + 0.5) / scale;
+
 export function duration(seconds: number | null): string {
   if (seconds === null) return '미측정';
-  const short = Math.round(seconds * 10) / 10;
+  const short = halfUp(seconds, 10);
   if (short < 60) return `${short}초`;
-  const whole = Math.round(seconds);
+  const whole = halfUp(seconds);
   const [h, m, s] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60), whole % 60];
   if (h) return `${ko(h)}시간 ${m}분`;
   return `${m}분 ${s}초`;
@@ -207,6 +210,12 @@ export function limits(sheet: SheetFigures, stamp: Stamp = (iso) => iso) {
   ];
 }
 
+/** ‘양품으로 확인’ 가운데 어느 검사에서도 다시 열 수 없는 사진. 보고서의 deleted_text(report_evaluation.py)와 같은 문장이다. */
+export const deletedGood = ({ good, goodInDeletedRuns }: SheetPhotos) =>
+  goodInDeletedRuns
+    ? `양품으로 확인 ${ko(good)}장 가운데 ${ko(goodInDeletedRuns)}장은 삭제한 검사에만 기록이 있어 검사 화면에서 다시 열 수 없습니다.`
+    : '';
+
 export const evaluation = {
   open: '품목 평가표',
   title: '품목 평가표',
@@ -237,17 +246,19 @@ export const evaluation = {
       `불량 부품 ${ko(parts)}개 중 합격 후보 · 놓칠 수 있는 비율의 상한 ${bound}`,
     noBound: '계산 불가',
     waiting: '사람 확인 전 사진',
-    waitingDetail: (total: number, waiting: number) =>
-      `서로 다른 사진 ${ko(total)}장 중 · 확인 대기 ${ko(waiting)}장`,
+    /** 서로 다른 사진과 검사 기록은 다른 수다. 한 사진을 두 번 검사하면 기록은 두 건이다. */
+    waitingDetail: ({ photos, selection, load }: SheetFigures) =>
+      `서로 다른 사진 ${ko(photos.total)}장 중 · 검사 기록 ${ko(selection.records)}건 중 확인 대기 ${ko(load.waiting)}건`,
     time: '총 재검 시간',
     timeDetail: (reviewed: number, measured: number) =>
-      `사람이 확인한 재검 ${ko(reviewed)}장 중 ${ko(measured)}장의 측정값`,
+      `사람이 확인한 재검 기록 ${ko(reviewed)}건 중 ${ko(measured)}건의 측정값`,
     sent: '처음 재검',
     sentDetail: (sent: number, records: number) =>
-      `재검률 ${share(sent, records)} · 판정한 사진 ${ko(records)}장 중`,
+      `재검률 ${share(sent, records)} · 판정한 검사 기록 ${ko(records)}건 중`,
   },
   parts: (n: number) => `${ko(n)}개`,
   photos: (n: number) => `${ko(n)}장`,
+  records: (n: number) => `${ko(n)}건`,
   rule: (sheet: SheetFigures) =>
     `확인한 불량 부품 수로 놓칠 수 있는 비율의 상한(95% 신뢰)을 계산해 목표 ${targetPercent(sheet.evidence.target)} 이하일 때만 근거가 충분하다고 봅니다. 하나도 놓치지 않아도 불량 부품 ${ko(sheet.evidence.requiredParts)}개가 필요합니다.`,
   detailsTitle: '평가 근거',
@@ -321,7 +332,7 @@ export const evaluation = {
   },
   observed: '기록한 시간 폭',
   hours: (n: number | null) =>
-    n === null ? '미측정' : `${n.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}시간`,
+    n === null ? '미측정' : `${halfUp(n, 10).toLocaleString('ko-KR')}시간`,
   median: '재검 한 장의 중앙값',
   groupsTitle: '사진 구분',
   groupsCaption: (total: number) => `검사한 서로 다른 사진 ${ko(total)}장의 구분`,
