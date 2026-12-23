@@ -274,20 +274,30 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       const local = await context.newPage();
       await local.goto(pathToFileURL(saved.path).href);
       await expect(local.getByRole('heading', { level: 1 })).toContainText('현장 검사 보고서');
-      // 사진별 판정 표에서 확정한 사진의 줄: 사람의 판정과 그 사람이 있다
-      const table = local
-        .locator('main.detail')
-        .getByRole('table')
-        .filter({ has: local.getByRole('columnheader', { name: '수정 판정', exact: true }) });
-      const heads = await table.getByRole('columnheader').allInnerTexts();
-      const line = table.getByRole('row').filter({
-        has: local.getByRole('cell', { name: photo, exact: true }),
-      });
-      await expect(line).toHaveCount(1);
-      const cells = await line.getByRole('cell').allInnerTexts();
-      const cell = (head: string) => cells[heads.findIndex((text) => text.trim() === head)];
-      expect([cell('현재 판정'), cell('수정 판정')]).toEqual(['불합격', '불합격']);
-      expect(cell('검토자')).toContain('admin');
+      // 보고서는 판정과 검토 이력을 두 표로 나눈다. 사진의 이름으로 판정을, 그 사진의 번호로 사람을 찾는다.
+      const read = async (head: string, key: string, value: string) => {
+        const table = local
+          .locator('main.detail')
+          .getByRole('table')
+          .filter({ has: local.getByRole('columnheader', { name: head, exact: true }) });
+        await expect(table).toHaveCount(1);
+        const heads = (await table.getByRole('columnheader').allInnerTexts()).map((text) =>
+          text.trim(),
+        );
+        const rows = await table
+          .locator('tbody tr')
+          .evaluateAll((lines) =>
+            lines.map((line) => [...line.children].map((cell) => cell.textContent!.trim())),
+          );
+        const named = rows.map((row) => Object.fromEntries(heads.map((name, i) => [name, row[i]])));
+        const found = named.filter((row) => row[key] === value);
+        expect(found).toHaveLength(1);
+        return found[0]!;
+      };
+      const judged = await read('수정 판정', '사진', photo);
+      expect(judged).toMatchObject({ '현재 판정': '불합격', '수정 판정': '불합격' });
+      const history = await read('검토 시각', '번호', judged['번호']!);
+      expect(history['검토자']).toContain('admin');
       await local.close();
     });
 
