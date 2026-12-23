@@ -123,7 +123,8 @@ AREAS = {
         "watch_control": "Pause or resume a specified watch inspection after approval.",
         "list_inspections": "List inspection runs and their current states.",
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
-                             "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it.",
+                             "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
+                             "A person who can still decide second does not receive those two fields.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
         "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
         "acceleration_check": "Read one accelerated-runtime equivalence check report.",

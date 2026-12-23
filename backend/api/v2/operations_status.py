@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, photo_pages, routes, store
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -139,13 +139,17 @@ class PassCopyIssue(BaseModel):
     folder: str
     state: Literal["missing", "waiting"]
     at: str
+    # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in.
+    place: str | None = None
+    target: str | None = None
 
 
 class PassCopyIssues(BaseModel):
-    """Live copies of a withdrawn pass that are not confirmed out of the pass folder.
+    """Copies that are not confirmed in the folder of their verdict.
 
-    ``missing``: the copy was no longer there (something downstream took it). ``waiting``: the output
-    folder could not be reached yet; the server tries again."""
+    ``missing``: the copy of a pass that was taken back was no longer in the pass folder (something downstream took
+    it). ``waiting``: it lies in another folder than its verdict says, because the output folder could not be written
+    yet; the server tries again."""
     missing: int
     waiting: int
     moved: int = 0
@@ -188,7 +192,7 @@ class WithdrawnLinePass(BaseModel):
     partId: str | None = None
     # The same reasons as the record's ``sourceDecisionChanged`` (decision_records.SourceDecisionChanged).
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended"] | None = None
+                    "carried_pass_ended", "record_damaged"] | None = None
     at: str | None = None
     # False for a record whose photo was not kept: it cannot be opened in the review queue.
     reviewable: bool = True
@@ -239,6 +243,48 @@ class LegacyHistoryHeld(BaseModel):
     at: str | None
 
 
+class UnlinkedReject(BaseModel):
+    decisionId: str
+    run: str | None
+    """검사 번호. 라인 기록이면 없다."""
+    photoId: int | None
+    name: str | None
+    why: Literal["picture", "record", "line"]
+    """picture: 사진을 확인할 수 없음, record: 사진의 결정 기록을 읽을 수 없음, line: 라인 기록을 읽을 수 없음."""
+    at: str
+    openable: bool
+    """검사 결과를 열어 사진을 다시 판정할 수 있다."""
+
+
+class UnlinkedRejects(BaseModel):
+    """어느 사진의 것인지 확인할 수 없는 불합격 기록. 하나라도 있으면 합격을 내보내지 않는다 (pass_stops)."""
+    count: int
+    items: list[UnlinkedReject]
+
+
+class ChangedRecord(BaseModel):
+    decisionId: str
+    verdict: Literal["합격", "재검"]
+    name: str | None = None
+    partId: str | None = None
+
+
+class PassesChanged(BaseModel):
+    """Many records that ended being a pass (``ended``) or began to be one (``standing``) at once, by what an upgrade
+    or a change of a setting made of them (``notice_follow``). ``lines`` of them are line records, and ``notices`` of them
+    were told to the receiver of notices; None: an upgrade is told as one notice, and of another setting than the two-person
+    check only the records are known that the receiver had been told of. ``items`` holds the newest twenty;
+    ``/decision-search?change=`` gives the whole list."""
+    change: str
+    kind: Literal["upgrade", "setting"]
+    at: str
+    ended: int
+    standing: int
+    lines: int
+    notices: int | None = None
+    items: list[ChangedRecord]
+
+
 class HeldNotices(BaseModel):
     """Decision notices that are held back because the project cannot be read (``decision_records.CannotTell``)."""
     count: int
@@ -280,6 +326,9 @@ class OperationsStatus(BaseModel):
     upgradedLinePasses: UpgradedLinePasses | None = None
     singlePersonLinePasses: SinglePersonLinePasses | None = None
     legacyHistoryHeld: LegacyHistoryHeld | None = None
+    unlinkedRejects: UnlinkedRejects | None = None
+    # The newest changes that concerned many records at once.
+    passesChanged: list[PassesChanged] = Field(default_factory=list)
 
 
 class InputStoppedNotice(BaseModel):
@@ -438,11 +487,13 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["upgradedLinePasses"] = carried.adopted(project)
         result["singlePersonLinePasses"] = carried.single_passes(project)
         result["legacyHistoryHeld"] = carried.legacy_held(project)
+        result["unlinkedRejects"] = carried.unlinked_rejects(project)
         from . import live_copies
         result["passCopyIssues"] = live_copies.issues(project)
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
+            result["passesChanged"] = notice_follow.changes(db)
             if window := line_commissioning.current(db):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
                                                    expiresAt=window["expiresAt"])
@@ -589,6 +640,12 @@ def storage_issues(root, now):
     return issues
 
 
+def _stopped(db):
+    """The conditions the receiver was told of."""
+    return {(kind, identifier): last for kind, identifier, last in
+            db.execute("select kind,id,last_photo from mes.input_stopped")}
+
+
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
@@ -603,14 +660,14 @@ def queue_alerts(project, *, now=None):
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
     )) for issue in current["storageIssues"]})
     with decision_records.connection(directory) as db:
+        if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
+                key: last for key, (last, _) in active.items()}):
+            return   # told already, or nothing to tell: this look stores nothing
         db.execute("begin immediate")
-        db.execute("""create table if not exists mes.input_stopped(
-                      kind text, id text, last_photo text, primary key(kind,id))""")
         alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)})
         if not alert_retries.webhook_enabled(db):
             return
-        prior = {(kind, identifier): last for kind, identifier, last in
-                 db.execute("select kind,id,last_photo from mes.input_stopped")}
+        prior = _stopped(db)
         for key in prior.keys() - active.keys():
             db.execute("delete from mes.input_stopped where kind=? and id=?", key)
         for key, (last_photo, body) in active.items():

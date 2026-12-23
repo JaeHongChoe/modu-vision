@@ -41,10 +41,13 @@ import sqlite3
 import threading
 import time
 
-from . import approval_revision, decision_records, inspection_evidence, live_copies, pass_invariant, photo_history, review_claims, store, verdicts
+from . import approval_revision, decision_records, inspection_evidence, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 
-VERSION = 6   # 5: every photo and line record derived from its whole history again (verdicts); 6: no pass is carried
+# 5: every photo and line record derived from its whole history again (verdicts); 6: no pass is carried;
+# 7: whoever undoes has no earlier statement on the item either; 8: the inspections, the ledger and the index are
+# compared in every direction (record_recovery).
+VERSION = 8
 SOURCE_CHANGED = "source_decision_changed"
 CONFLICT = "conflicting_decisions"
 SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
@@ -82,10 +85,14 @@ LINE_RESTATE = ("json_extract(body,'$.source')='api' and (json_extract(body,'$.i
 # The word of such a reject on its picture is no part of the record: a ledger put back can hold one that fell behind.
 LINE_REJECTED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.initialVerdict')='불합격' "
                  "and json_array_length(body,'$.overrideHistory')>0")
+# Every photo record that still says it took a pass over from another record (``end_carried_passes``).
+PHOTO_REPEAT = ("json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.decisionSourceRun') is not null "
+                "and json_extract(body,'$.verdict') not in ('불합격','재검')")
 SHOWN = 20
 REQUEST_SECONDS = 1   # how long a request waits for an inspection that is busy before leaving it queued
 RETRY_SECONDS = 5
 _built = set()   # project stores whose index was read from the inspections by this process
+_empty = set()   # those of them that had no inspection and no ledger: there is nothing to write down (``born``)
 _stale = set()   # stores where an inspection disagreed with the index: it is read again before its next use
 _dirty = set()   # stores with repeats still waiting to be returned
 _open = {}       # stores with a decision that queued repeats and has not yet returned them itself
@@ -164,6 +171,7 @@ def schema(db):
     db.execute("""create table if not exists mes.line_single_checked(
         id integer primary key check(id=1), at text, count integer not null)""")
     legacy_schema(db)
+    record_recovery.schema(db)
     path = next((row[2] for row in db.execute("pragma database_list") if row[1] == "mes"), None)
     if path not in _unindexed:
         try:
@@ -172,10 +180,23 @@ def schema(db):
             db.execute(f"create index if not exists mes.decisions_line_unlinked on decisions(id) where {LINE_UNLINKED}")
             db.execute(f"create index if not exists mes.decisions_line_restate on decisions(id) where {LINE_RESTATE}")
             db.execute(f"create index if not exists mes.decisions_line_rejected on decisions(id) where {LINE_REJECTED}")
+            db.execute(f"create index if not exists mes.decisions_photo_repeat on decisions(id) where {PHOTO_REPEAT}")
         except sqlite3.OperationalError:
             # A record that cannot be read as JSON. The same records are then found by reading them all.
             _unindexed.add(path)
             logging.getLogger(__name__).warning("The line repeat index could not be made", exc_info=True)
+
+
+def born(db, directory):
+    """In the transaction that makes a ledger. The comparison of a project without inspections and without a ledger writes
+    nothing down, so the ledger that is made later says it here: all its records are this version's, and the next start
+    does not take them for an earlier one's."""
+    with _guard:
+        if str(directory) not in _empty:
+            return   # not compared yet, or a ledger that was lost: the comparison reads everything
+        _empty.discard(str(directory))
+    db.execute("insert or ignore into mes.carry_index values(1,?,1,0,null)", (VERSION,))
+    db.execute("insert or ignore into mes.line_single_checked values(1,?,0)", (datetime.now(timezone.utc).isoformat(),))
 
 
 _KEYS = ("run", "pid", "pixels", "name", "decision", "seq", "trial", "sorting", "fingerprint", "disputed")
@@ -433,7 +454,10 @@ def keep_line_word(db, item, out):
                 line_pixels(db, item, pixel_identity(kept[0]))
             except (OSError, SyntaxError, ValueError):
                 pass
+    record_recovery.answered(db, item, out)
     before = db.execute("select pixels,word from mes.line_words where id=?", (item["decisionId"],)).fetchone()
+    if (word is None and record_recovery.DAMAGED in (item.get("initialReasons") or []) and not out["standing"]["human"]):
+        return None   # the record was damaged: what the index knows of it stays until a person answers
     if before is None or before[1] == word:
         return None
     db.execute("update mes.line_words set word=?,seq=? where id=?",
@@ -449,7 +473,8 @@ def index_rows(run, pid, name, details, out, trial):
     The one rule for the decision route, the return of a repeat and the reading after a start, a restore
     or an upgrade. A decision in dispute keeps its weight (marked); a decision that is held for a person
     is no decision that stands, except a re-check an undo left (a person's decision taken back, none confirmed
-    since): it weighs on the same picture as a dispute (``HELD_WORD``) until a person decides the photo again;
+    since) or one whose latest word cannot be shown (``record_recovery.BEHIND``): it weighs on the same picture as a
+    dispute (``HELD_WORD``) until a person decides the photo again;
     a repeat is indexed as a copy of its original."""
     details = details or {}
     pixels, fingerprint = details.get("pixels"), details.get("fingerprint")
@@ -460,7 +485,7 @@ def index_rows(run, pid, name, details, out, trial):
                   int(bool(out.get("disputedSorting"))), fingerprint)], [(run, pid)], [])
     region = (([(run, pid, pixels, name, "NG", seq, int(bool(trial)), 0, fingerprint)], [(run, pid)])
               if out.get("regionDefect") else ([], []))
-    if out.get("returnedFor") == verdicts.UNDONE and not out.get("regionDefect"):
+    if out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND) and not out.get("regionDefect"):
         return ([(run, pid, pixels, name, HELD_WORD, seq, int(bool(trial)), int(bool(out.get("sorting"))),
                   fingerprint)], [(run, pid)], [])
     if out.get("decision") is None or out.get("needsReview"):
@@ -490,6 +515,14 @@ def reindex(project, db, run, pid, name, out, details, *, trial, actor=None, del
     """Inside the transaction of a person's action on one photo: its index entries are written again from
     what now stands (``index_rows``), and every repeat of it that no longer may stand is queued."""
     require_not_queued(db, run, pid)
+    if record_recovery.is_behind(db, run, pid):
+        # Somebody put an older inspection file in place since the last comparison: nothing is decided on it.
+        forget(project)
+        raise ApiV2Error(503, "records_differ", "검사 파일이 결정 기록보다 오래되어 다시 대조합니다. 잠시 뒤 최신 판정을 "
+                         "확인하고 다시 판정하십시오.")
+    root = store.v2_dir(project) / "inspections" / run
+    details, unlinked = _identified(db, root, pid, details, index_rows(run, pid, name, details, out, trial))
+    record_recovery.note_unlinked(db, run, {pid: (name, "picture")} if unlinked else {}, only=pid)
     pixels = (details or {}).get("pixels")
     db.execute("insert or ignore into mes.carry_runs(run) values(?)", (run,))
     own, disputes, copies = index_rows(run, pid, name, details, out, trial)
@@ -499,6 +532,24 @@ def reindex(project, db, run, pid, name, out, details, *, trial, actor=None, del
             db.executemany(f"insert into mes.{table} values({','.join('?' * len(rows[0]))})", rows)
     if _queue_unsupported(db, project, run, pid, pixels, actor, deleted):
         _queued(project)
+
+
+def _identified(db, root, pid, details, rows):
+    """The evidence of a photo with the identity of its picture, read again when it was lost although people's word on
+    the photo (``rows``, its index entries) depends on it. Returns ``(details, unlinked)``: ``unlinked`` when a word
+    that weighs cannot be linked to its picture. A photo that could not be processed and has none never had one."""
+    from . import inspection
+
+    if (details or {}).get("pixels") or not any(rows):
+        return details, False
+    pixels = record_recovery.picture_of(root, pid, record_recovery.record_of(db, root.name, pid))
+    if pixels:
+        if details is None:   # a receipt that keeps no evidence: only the index knows the picture
+            return dict(pixels=pixels), False
+        details = dict(details, pixels=pixels)
+        inspection_evidence.write(db, pid, details)
+        return details, False
+    return details, bool(record_recovery.weighing(*rows[:2])) and not inspection.failed(photo_history.row_of(db, pid))
 
 
 def _queued(project):
@@ -642,7 +693,7 @@ def _queue(db, project, copy, reason, actor, found, deleted):
     # The stored record of the repeat stops saying pass in this same transaction. The inspection that holds
     # it is another file: it is corrected right after the commit and writes this record again in full.
     row = db.execute("select body from mes.decisions where id=?", (f"{copy[0]}-{copy[1]}",)).fetchone()
-    item = json.loads(row[0]) if row else {}
+    item = (record_recovery.readable(row[0]) if row else None) or {}   # (a damaged one is written again from its inspection)
     if (item.get("carriedDecision") or reason == CONFLICT and item.get("humanVerdict") == "OK") and item.get("verdict") != "재검":
         item.update(verdict="재검", reasons=["changed_evidence", reason], humanVerdict=None, decisionSourceRun=None,
                     carriedDecision=None)
@@ -892,7 +943,10 @@ def withdraw_line(db, project, identifier, reason):
     if not row:
         db.execute("delete from mes.line_copies where id=?", (identifier,))
         return False
-    return withdraw(db, project, json.loads(row[0]), reason)
+    item = record_recovery.readable(row[0])
+    if item is None:
+        return False   # no pass anywhere while it cannot be read; the next start puts a re-check in its place
+    return withdraw(db, project, item, reason)
 
 
 def _original(project, carried_decision, deleted):
@@ -1000,9 +1054,10 @@ def adopt_lines(project, deleted=()):
 
     The record names the inspection, the person and the time of the decision it repeated. When that
     identifies exactly one photo and its decision still stands, the pass is followed from now on. When the
-    decision has changed or is contradicted the pass is withdrawn and announced. When the photo cannot be
-    identified with certainty the pass is unverified: it is withdrawn too, and reported as a count. One
-    transaction: it either happens or it does not, and a second run finds nothing left to do."""
+    decision has changed or is contradicted the pass is withdrawn. When the photo cannot be identified with
+    certainty the pass is unverified: it is withdrawn too. None is announced by itself: the first start of this
+    version tells one number and one list (``notice_follow.first_start``). One transaction: it either happens or
+    it does not, and a second run finds nothing left to do."""
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
         if not unadopted(db) and not unlinked(db):
@@ -1027,8 +1082,8 @@ def adopt_lines(project, deleted=()):
             db.execute("insert or replace into mes.line_copies values(?,?,?,?,?,?,null,?)",
                        (identifier, first["sourceRun"], found[0], found[1], first["decision"], DECIDED,
                         item.get("time")))
-            out, returned = derive_line(db, item, deleted=deleted, task=project.get("task"))
-            store_line(db, project, item, out, alert=returned is not None, was_pass=True)
+            out, _ = derive_line(db, item, deleted=deleted, task=project.get("task"))
+            store_line(db, project, item, out, alert=False, was_pass=True)
             if item.get("verdict") == "합격":
                 tracked += 1
             else:
@@ -1046,7 +1101,7 @@ def adopt_lines(project, deleted=()):
             reason = (OTHER_PART if item.get("partId")
                       else supported(db, (None, None, *source, 0, 0), deleted, state=store.metadata(project)[0]))
             if reason:
-                withdraw(db, project, item, reason, source=source)
+                withdraw(db, project, item, reason, source=source, alert=False)
                 withdrawn += 1
             else:
                 db.execute("insert or replace into mes.line_copies values(?,?,?,?,?,?,null,?)",
@@ -1056,11 +1111,6 @@ def adopt_lines(project, deleted=()):
                       tracked=tracked+excluded.tracked, withdrawn=withdrawn+excluded.withdrawn,
                       unverified=unverified+excluded.unverified, at=excluded.at""",
                    (tracked, withdrawn, unverified, at))
-        if unverified:
-            _announce(db, dict(
-                type=LINE_ALERT, time=at, project=project["id"], reason=UNVERIFIED, count=unverified,
-                message=(f"이전 버전에서 사람의 판정을 이어받아 라인에 합격으로 답한 기록 {unverified}건의 원래 판정을 "
-                         "확인할 수 없어 재검으로 바꿨습니다. 해당 부품을 확인하고 운영 현황의 목록에서 다시 판정하십시오.")))
     return dict(tracked=tracked, withdrawn=withdrawn, unverified=unverified)
 
 
@@ -1221,6 +1271,19 @@ def end_carried_passes(project, deleted=()):
                        (copy[0], copy[1], PASS_NOT_CARRIED, "server"))
             stricter.append(f"{copy[0]}-{copy[1]}")
             photos += 1
+        # The ledger's own mark of what a record took over finds them too when the inspection or its index entry is
+        # not there. The record and the counts are a re-check first; the inspection follows when it can be read.
+        for identifier, body in db.execute(f"select id,body from mes.decisions where {PHOTO_REPEAT}").fetchall():
+            item, key = json.loads(body), record_recovery.photo_key(identifier, directory / "inspections")
+            run = item.get("runId") or (key[0] if key else None)
+            word = (item.get("carriedDecision") or {}).get("decision") or item.get("humanVerdict")
+            if run in deleted or not carries_pass(word, bool(item.get("sorting"))):
+                continue
+            item.update(verdict="재검", reasons=["changed_evidence", PASS_NOT_CARRIED], humanVerdict=None,
+                        decisionSourceRun=None, carriedDecision=None, saidPass=word == "OK")
+            _save(db, project, item)
+            db.execute("update mes.carry_runs set mark=null where run=?", (run,))   # its inspection is read again
+            stricter.append(identifier)
         lines = [row[0] for row in db.execute("select id,decision from mes.line_copies where state in (?,?)",
                                               (CARRIED, DECIDED)).fetchall() if carries_pass(row[1], 0)]
         lines += [row[0] for row in db.execute(f"select id from mes.decisions where {LINE_REPEAT}").fetchall()]
@@ -1239,7 +1302,7 @@ def end_carried_passes(project, deleted=()):
     if photos:
         with _guard:
             _dirty.add(str(directory))
-    return stricter
+    return list(dict.fromkeys(stricter))
 
 
 def forget(project):
@@ -1342,6 +1405,11 @@ def _flush(project, *, only=None, timeout=None):
     directory = store.v2_dir(project)
     key = str(directory)
     done, left, busy, empty = 0, 0, set(), False
+    if not (directory / decision_records.FILE).is_file():
+        with _guard:
+            if not _open.get(key):
+                _dirty.discard(key)
+        return 0, 0   # nothing was ever queued
     try:
         with decision_records.connection(directory) as db:
             pending = list(db.execute("select run,pid,reason,actor,found from mes.carry_pending"
@@ -1612,18 +1680,19 @@ def ensure(project, *, stop=None, announce=False):
         reading = approval_revision.previewing.set(False)
         try:
             from . import inspection
+            # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
+            if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
+                _unindexed.clear()   # the indexes over the ledger can be made now
             # No pass is carried: what an earlier version carried becomes a re-check before anything is
             # counted again (``end_carried_passes``).
             deleted = (inspection.deleted_run_ids(store.metadata(project)[0])
                        if (store.v2_dir(project) / "catalog.sqlite").is_file() else ())
             end_carried_passes(project, deleted)
+            gaps = ()
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
-                    if gaps := sorted(index_gaps(db, deleted)):
-                        # Read those inspections again (no mark): the index is written from them.
-                        db.execute("begin immediate")
-                        db.executemany("delete from mes.carry_runs where run=?", [(run,) for run in gaps])
-            rebuild(project, full=full, progress=progress)
+                    gaps = index_gaps(db, deleted)
+            rebuild(project, full=full, progress=progress, gaps=gaps)
         except BaseException:
             if full:
                 with _guard:
@@ -1636,15 +1705,18 @@ def ensure(project, *, stop=None, announce=False):
         with _guard:
             _built.add(key)
     flush(project, force=True, timeout=None)  # also a stop between a decision and its repeats' return
-    # The same for a copy still waiting to leave the pass folder, or one whose folder could not be reached.
-    live_copies.settle(project, retry=True, wait=live_copies.START_SECONDS)
+    # The same for a copy still waiting for its folder, or one whose folder could not be reached. In the mover's thread,
+    # which nobody waits for longer than this: a copy whose publication was interrupted is compared with what is there
+    # (``live_copies.unfinished``), and the whole list of copied files once with the records.
+    live_copies.settle(project, retry=True, wait=live_copies.START_SECONDS, start=True)
 
 
 def index_gaps(db, deleted=()):
-    """R6-18. The inspections whose person's decision that stands in the ledger is missing from the index of
-    decisions (or stands there with another word). Compared at each start: such an inspection is read again, so
-    a reject the index lost still weighs on the same picture. One pass over the ledger; a record that cannot be read
-    says nothing here (it is a pass nowhere) and does not keep the project from being compared."""
+    """R6-18, J9, J14. The inspections that have to be read again although nobody wrote to them, compared at each start:
+    a person's decision that stands in the ledger is missing from the index of decisions (or stands there with another
+    word), or the index or the trends name a photo whose ledger record is gone; a ledger row that could not be read is
+    not written again yet, or a reject cannot be linked to its picture yet (``record_recovery``). One pass over the
+    ledger. A record that cannot be read says nothing here: ``record_recovery.set_aside`` named its inspection."""
     found = {run for (run,) in db.execute("""
         select distinct json_extract(d.body,'$.runId')
         from (select case when json_valid(body) then body end as body from mes.decisions) d
@@ -1655,16 +1727,27 @@ def index_gaps(db, deleted=()):
           and not exists (select 1 from mes.photo_decisions p
                           where p.run=json_extract(d.body,'$.runId') and p.pid=json_extract(d.body,'$.rowId')
                             and p.decision=json_extract(d.body,'$.humanVerdict'))""") if run}
+    for table in ("photo_decisions", "photo_copies"):
+        found |= {run for run, in db.execute(f"""select distinct run from mes.{table} p where p.pid>0
+            and not exists (select 1 from mes.decisions d where d.id=p.run||'-'||p.pid)""")}
+    for identifier, in db.execute("""select id from mes.trend_facts f
+            where not exists (select 1 from mes.decisions d where d.id=f.id)"""):
+        if key := record_recovery.photo_key(identifier):
+            found.add(key[0])
+    found |= {run for run, in db.execute("""select run from mes.damaged_decisions where run is not null and restored is null
+                                            union select run from mes.unlinked_words where run is not null""")}
     return found - set(deleted)
 
 
-def _scan(db, name, *, write=False):
+def _scan(db, name, *, write=False, root=None, unlinked=None):
     """Read one stored inspection (``db`` is its file): what stands on each photo, derived from its whole
     history by the one derivation (``verdicts.photo`` through ``photo_history``), and the index entries
     that follow from it (``index_rows``): the decisions people made themselves, the ones in dispute and the
     repeats. ``write`` (the caller holds the write transaction): a photo whose stored state is not what its
-    history gives is written from it. Returns ``(own, disputes, copies, written, held)``; ``held`` are the
-    photos an earlier version's history leaves waiting for a person that did not before."""
+    history gives is written from it. ``root`` (with ``write``): the inspection's folder, to read the identity of a
+    picture again that the evidence lost; ``unlinked`` gets the photos whose reject cannot be linked. Returns
+    ``(own, disputes, copies, written, held)``; ``held`` are the photos an earlier version's history leaves waiting for
+    a person that did not before."""
     from . import inspection
 
     own, disputes, copies, written, held = [], [], [], 0, []
@@ -1700,6 +1783,13 @@ def _scan(db, name, *, write=False):
             details = photo_history.write(db, pid, out, details)
             written += 1
         rows = index_rows(name, pid, row["name"], details, out, trial)
+        if write and root is not None and any(rows) and not (details or {}).get("pixels"):
+            details, lost = _identified(db, root, pid, details, rows)
+            if lost:
+                unlinked[pid] = (row["name"], "picture")
+            elif (details or {}).get("pixels"):
+                written += 1
+                rows = index_rows(name, pid, row["name"], details, out, trial)
         own += rows[0]
         disputes += rows[1]
         copies += rows[2]
@@ -1709,10 +1799,11 @@ def _scan(db, name, *, write=False):
 RECORD_KEYS = ("verdict", "humanVerdict", "decisionSourceRun", "regionHistory")
 
 
-def _records(project, db, root, state):
+def _records(project, db, root, state, again=()):
     """Write the stored decision record of every photo whose record does not say what the inspection says
     (a restore of a backup made while people worked, a write that was interrupted). Trends and totals
-    follow each record. Returns how many were written."""
+    follow each record. ``again``: photos whose record could not be read or is gone, written in any case. Returns how
+    many were written."""
     from . import inspection
 
     if "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
@@ -1743,7 +1834,10 @@ def _records(project, db, root, state):
             if pid in waiting:
                 continue
             found = stored.get(f"{prefix}{pid}")
-            if (found is not None and found[0] == decision and (found[1] or 0) == events and found[3] == source
+            if pid in again:
+                if found is None:
+                    _place(db, project, f"{prefix}{pid}", (root.name, pid))
+            elif (found is not None and found[0] == decision and (found[1] or 0) == events and found[3] == source
                     and found[4] == answers
                     and (not held or found[2] == "재검")):
                 continue
@@ -1751,7 +1845,7 @@ def _records(project, db, root, state):
             record = decision_records.derive(db, root, project["id"], inspection.photo_recipe(db, spec, pid), pid)
             old = db.execute("select body from mes.decisions where id=?", (record["decisionId"],)).fetchone()
             body = json.loads(old[0]) if old else None
-            if (body is not None and all(body.get(key) == record.get(key) for key in RECORD_KEYS)
+            if (pid not in again and body is not None and all(body.get(key) == record.get(key) for key in RECORD_KEYS)
                     and len(body.get("overrideHistory") or []) == len(record["overrideHistory"])):
                 continue
             decision_records.save(db, record, field_state=state if record.get("fieldAssignment") else None)
@@ -1759,6 +1853,19 @@ def _records(project, db, root, state):
     finally:
         decision_records.check_before_save.reset(token)
     return written
+
+
+def _place(db, project, identifier, key):
+    """A record that is gone is written again from its inspection as a change of a re-check, at the time the trends
+    still know: a new record would be counted as a photo that arrived now."""
+    known = db.execute(f"select {','.join(record_recovery.FACT)} from mes.trend_facts where id=?", (identifier,)).fetchone()
+    fact = dict(zip(record_recovery.FACT, known)) if known else None
+    if fact is None:
+        said = db.execute("""select json_extract(result,'$.receivedAt') from main.photos where id=?""", (key[1],)).fetchone()[0]
+        if isinstance(said, (int, float)) and said > 0:
+            fact = dict(at=datetime.fromtimestamp(said, timezone.utc).isoformat())
+    item = record_recovery.placeholder(db, identifier, None, fact, key, project["id"])
+    db.execute("insert into mes.decisions values(?,?,?)", (identifier, item["time"], json.dumps(item, ensure_ascii=False)))
 
 
 def _reread(project, root, state):
@@ -1779,11 +1886,23 @@ def _reread(project, root, state):
         decision_records.attach(db, root.parent.parent)
         db.execute("begin immediate")
         before = marking()
+        # Is this the very file the ledger last followed? Only then does it hold everything the ledger knew of it.
+        followed = db.execute("select mark from mes.carry_runs where run=?", (root.name,)).fetchone()
+        in_step = (bool(followed and followed[0]) and "change_mark" in before
+                   and db.execute("select mark from main.change_mark").fetchone()[0] == followed[0])
         mark_schema(db)
         changed = marking() != before
         changed = bool(inspection_evidence.place_answers(db)) or changed
-        own, disputes, copies, written, held = _scan(db, root.name, write=True)
-        changed = changed or bool(written)
+        caught, again = record_recovery.catch_up(db, root, in_step=in_step, next_seq=_next)
+        unlinked = {}
+        own, disputes, copies, written, held = _scan(db, root.name, write=True, root=root, unlinked=unlinked)
+        changed = changed or caught or bool(written or again)
+        if "id" in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
+            here = {row[0] for row in db.execute("select id from main.photos where result is not null or decision is not null")}
+            kept = record_recovery.without_photo(db, root, here, lambda item: _save(db, project, item))
+            own, disputes = own + kept[0], disputes + kept[1]
+            unlinked.update(kept[2])
+        record_recovery.note_unlinked(db, root.name, unlinked)
         if held:
             db.executemany("insert or ignore into mes.legacy_held(id,kind,at) values(?,?,?)",
                            [(f"{root.name}-{pid}", "photo", datetime.now(timezone.utc).isoformat()) for pid in held])
@@ -1795,7 +1914,8 @@ def _reread(project, root, state):
             db.execute(f"delete from mes.{table} where run=?", (root.name,))
             if rows:
                 db.executemany(f"insert or replace into mes.{table} values({','.join('?' * len(rows[0]))})", rows)
-        changed = bool(_records(project, db, root, state)) or changed
+        changed = bool(_records(project, db, root, state, again)) or changed
+        record_recovery.rewritten(db, root.name, again)
         # A watch may have copied a photo as a pass that is no pass now (a restore of a backup made while a
         # person rejected it, a stop before the copy left the pass folder): the copy leaves it.
         changed = bool(_returns(project, db, root)) or changed
@@ -1813,9 +1933,11 @@ def _returns(project, db, root):
         return 0
     live_copies.schema(db)
     queued = 0
-    for (pid,) in db.execute("""select s.pid from main.snapshots s where s.copied=1 and not exists(
-            select 1 from mes.live_copy_returns r where r.run=? and r.pid=s.pid)""", (root.name,)).fetchall():
-        queued += bool(live_copies.take_back(project, db, root, pid, "decision_changed", "server", upgrade=True))
+    # A copy can be in the stored list before it was confirmed (``live_copies.plan``): the server stopped in between.
+    for (pid,) in db.execute("""select s.pid from main.snapshots s
+            where (s.copied=1 or exists(select 1 from mes.copy_files c where c.run=?1 and c.pid=s.pid and c.snapshot=''))
+            and not exists(select 1 from mes.live_copy_returns r where r.run=?1 and r.pid=s.pid and r.publication='')""", (root.name,)).fetchall():
+        queued += bool(live_copies.take_back(project, db, root, pid, "decision_changed", "server", upgrade=True, leaving=True))
     return queued
 
 
@@ -1860,12 +1982,13 @@ def start_check(project, *, stop=None, wait=None):
     return thread if thread.is_alive() else None
 
 
-def rebuild(project, *, full=False, progress=None):
+def rebuild(project, *, full=False, progress=None, gaps=()):
     """Bring everything derived from the inspections in step with them. The caller holds the project lock.
 
     Derived: the index of standing decisions, disputes and repeats, the queue of repeats to return, the
     stored decision record of every inspected photo and, through the records, the trends and totals. An
-    inspection is read again when the ledger does not follow its mark; ``full`` reads them all."""
+    inspection is read again when the ledger does not follow its mark, or when it is one of ``gaps`` (``index_gaps``);
+    ``full`` reads them all."""
     from . import inspection
 
     directory = store.v2_dir(project)
@@ -1875,13 +1998,18 @@ def rebuild(project, *, full=False, progress=None):
     roots = [root for root in (sorted(folder.iterdir()) if folder.is_dir() and not folder.is_symlink() else ())
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file())]
+    with _guard:
+        _empty.discard(str(directory))
+        if not roots and not (directory / decision_records.FILE).is_file():
+            _empty.add(str(directory))
+            return   # nothing to compare and nothing to store: no ledger is made
     with decision_records.connection(directory) as db:
         known = dict(db.execute("select run,mark from mes.carry_runs"))
         row = db.execute("select version from mes.carry_index where id=1").fetchone()
     current = bool(row) and row[0] == VERSION
-    todo = [root for root in roots if full or not current or known.get(root.name) is None
+    todo = [root for root in roots if full or not current or root.name in gaps or known.get(root.name) is None
             or known[root.name] != _mark(root)]
-    gone = set(known) - {root.name for root in roots}
+    gone = (set(known) | set(gaps)) - {root.name for root in roots}
     if todo or gone or not current:
         # An inspection the index knew that is no longer here, and that nobody deleted (its deletion would be on
         # record), is not gone: it cannot be read (a partial restore, a lost disk). What the index said of it
@@ -1933,6 +2061,17 @@ def _recheck(project, deleted, gone, unchanged=(), unreadable=()):
                 continue
             for table in ("photo_decisions", "photo_disputes", "photo_copies", "carry_runs"):
                 db.execute(f"delete from mes.{table} where run=?", (run,))
+        db.execute("delete from mes.unread_runs")
+        for run in sorted(set(unreadable) - set(deleted)):
+            # What the ledger knows of its rejects weighs on, also where the index lost them; its passes are held.
+            db.execute("insert into mes.unread_runs values(?,?)", (run, record_recovery.now()))
+            own, disputes, unlinked = record_recovery.without_photo(db, store.v2_dir(project) / "inspections" / run, (), None)
+            db.executemany("insert or replace into mes.photo_decisions values(?,?,?,?,?,?,?,?,?)", own)
+            db.executemany("insert or ignore into mes.photo_disputes values(?,?)", disputes)
+            record_recovery.note_unlinked(db, run, unlinked)
+        for run, in db.execute("select distinct run from mes.unlinked_words where run is not null").fetchall():
+            if run in deleted:
+                record_recovery.note_unlinked(db, run, {})
         db.executemany("""insert into mes.carry_runs(run,mark) values(?,?)
                           on conflict(run) do update set mark=excluded.mark""", list(dict(unchanged).items()))
         before = db.execute("select next,returned,at from mes.carry_index where id=1").fetchone()
@@ -2046,6 +2185,29 @@ def _reline(project, db, rows, deleted):
             _save(db, project, item)
         if item.get("firstAnswerUnknown") or out["legacy"] and item.get("reasons") == [verdicts.LEGACY_HELD]:
             db.execute("insert or ignore into mes.legacy_held(id,kind,at) values(?,?,?)", (identifier, "line", at))
+
+
+def unlinked_rejects(project):
+    """For the operation status: the rejects that cannot be linked to their picture. While there is one no pass is
+    handed out (``pass_stops``), so each is named with where it is."""
+    from . import inspection
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return None
+    deleted = _deleted(project)
+    with decision_records.connection(directory) as db:
+        rows = [row for row in db.execute("select id,run,pid,name,why,at from mes.unlinked_words order by at desc,id")
+                if row[1] not in deleted]
+        # A line record a person can answer; one that is still unreadable needs a backup.
+        decidable = {row[0] for row in db.execute("""select id from mes.decisions where json_valid(body) and json_type(body)='object'
+                                                     and id in (select id from mes.unlinked_words where run is null)""")}
+    if not rows:
+        return None
+    return dict(count=len(rows), items=[
+        dict(decisionId=identifier, run=run, photoId=pid, name=name, why=why, at=at,
+             openable=(inspection.home(project) / run / "run.sqlite").is_file() if run else identifier in decidable)
+        for identifier, run, pid, name, why, at in rows[:SHOWN]])
 
 
 def returned(project):

@@ -13,7 +13,7 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, revie
 from backend.tests.test_team_server import team  # noqa: F401
 
 
-@finding("J1 변경 요청 도중 두 사람 확인을 켜면 첫 판정 응답만 합격입니다")
+# J1 fixed (fx-verdict-6): the mark is removed; the assertion is unchanged.
 def test_switch_before_first_decision(reviewers, monkeypatch):
     api, other, base, _ = reviewers
     run = upload(api, base, ["part.png"])
@@ -40,7 +40,7 @@ def test_switch_before_first_decision(reviewers, monkeypatch):
     check(answer["decision"] == current["decision"], (answer["decision"], current["decision"]))
 
 
-@finding("J2 두 번째 판정이 없는 저장 건을 동의로 셉니다")
+# J2 fixed (fx-verdict-6): the mark is removed; the assertion is unchanged.
 def test_absent_second_verdict(reviewers):
     api, other, base, project = reviewers
     percent(api, base, 100)
@@ -53,7 +53,6 @@ def test_absent_second_verdict(reviewers):
     check(current["verdict"] != "합격", current["verdict"])
 
 
-@finding("J3 확인을 켠 뒤 발송을 예약한 알림에 합격이 남습니다")
 def test_raise_before_claim(reviewers, monkeypatch):
     from backend.api.v2 import decision_records
     from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
@@ -78,7 +77,6 @@ def test_raise_before_claim(reviewers, monkeypatch):
     check("합격" not in receiver.verdicts(run), receiver.verdicts(run))
 
 
-@finding("J4 원장보다 오래된 검사 파일이 원장의 불합격을 합격으로 덮습니다")
 def test_older_receipt_against_new_reject(reviewers):
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import receipt
     from backend.tests.test_verdict_enumeration import _copy, _put_back
@@ -97,7 +95,7 @@ def test_older_receipt_against_new_reject(reviewers):
     check(row["verdict"] != "합격", (row["verdict"], len(row["overrideHistory"])))
 
 
-@finding("J5 두 사람 확인 중 불합격 작성자가 혼자 합격으로 정리합니다")
+# J5 fixed (fx-verdict-6): the mark is removed; the assertion is unchanged.
 def test_one_good_in_settlement(reviewers):
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
     from backend.tests.test_verdict_settlement_2026_12_20 import settle
@@ -113,7 +111,7 @@ def test_one_good_in_settlement(reviewers):
     check(row["verdict"] != "합격", (row["verdict"], photo(api, run)["decision"]))
 
 
-@finding("J6 두 사람 확인을 켜도 라인의 한 사람 합격은 그대로입니다")
+@finding("J6 (open, line-contract build R14): 두 사람 확인을 켜도 라인의 한 사람 합격은 그대로입니다")
 def test_line_single_good_after_raise(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
 
@@ -127,7 +125,6 @@ def test_line_single_good_after_raise(reviewers, line):
     check("합격" not in pair, pair)
 
 
-@finding("J7 이미 재검으로 옮긴 파일을 합격 폴더에 남은 것으로 셉니다")
 def test_raise_preview_after_a_move(watching, monkeypatch):
     from backend.api.v2 import live_copies
     from backend.tests.test_crosscheck_verdict import held_pass, stand_in
@@ -138,14 +135,30 @@ def test_raise_preview_after_a_move(watching, monkeypatch):
     api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
     percent(api, base, 100)
     live_copies.settle(project, retry=True, wait=None)
+    # Setup adjusted by the worker: turned off, the pass stands and its file goes back to 합격. Here that folder cannot
+    # be written, so the file stays in 재검, as the test wants it. The assertions are the reviewer's.
+    pass_folder, = copies.folder.glob("*/합격")
+    pass_folder.rmdir()
+    pass_folder.write_bytes(b"")
     percent(api, base, 0)
+    live_copies.settle(project, retry=True, wait=None)
     assert len(list(copies.folder.glob("*/재검/*"))) == 1
     assert not list(copies.folder.glob("*/합격/*"))
     preview = api.get(base + "/review/settings/raise?percent=100").raise_for_status().json()
     check(preview["passFolder"] == 0, preview)
+    # Added by the worker (asked for by the coordinator): until the folder can be written the manager is told of the one
+    # copy that could not be moved, where it lies and where it belongs. The follow-up loop, which tries once a minute,
+    # moves it (``carried.follow_up`` -> ``live_copies.retry_waiting``).
+    issues = api.get(base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+    assert (issues["missing"], issues["waiting"]) == (0, 1), issues
+    assert [(i["state"], i["place"], i["target"]) for i in issues["items"]] == [("waiting", "재검", "합격")]
+    pass_folder.unlink()
+    live_copies._retry_at.clear()
+    live_copies.retry_waiting(project)
+    assert len(list(copies.folder.glob("*/합격/*"))) == 1 and not list(copies.folder.glob("*/재검/*"))
+    assert api.get(base + "/operations-status").raise_for_status().json()["passCopyIssues"] is None
 
 
-@finding("J8 폴더 공개 후 거래 중단 시 합격 파일을 회수하지 못합니다")
 def test_restart_between_rename_and_receipt(watching, monkeypatch):
     from backend.tests.test_crosscheck_verdict import held_pass, stand_in
 
@@ -174,7 +187,6 @@ def test_restart_between_rename_and_receipt(watching, monkeypatch):
     check(not list(copies.folder.glob("*/합격/*")), "불합격 뒤에도 합격 파일 1장")
 
 
-@finding("J9 원장에서 빠진 판정이 시작 후에도 복구되지 않습니다")
 def test_gap_in_ledger_itself(reviewers):
     from backend.api.v2 import decision_records
 
@@ -221,7 +233,6 @@ def test_read_during_first_flush(reviewers, monkeypatch):
     check(during == after, (during, after))
 
 
-@finding("J11 불합격 사진의 화소 연결이 사라지면 같은 사진의 합격이 나갑니다")
 def test_lost_pixels_on_the_reject(reviewers):
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import later
     api, other, base, project = reviewers
@@ -238,7 +249,6 @@ def test_lost_pixels_on_the_reject(reviewers):
     check(pair[0] != "OK" and pair[1] != "합격", pair)
 
 
-@finding("J12 보고서 발급 전에 철회된 합격이 발급본의 현재 판정입니다")
 def test_reject_before_report_issue(reviewers, monkeypatch):
     import time
     from backend.api.v2 import report_files
@@ -279,7 +289,6 @@ def test_reject_before_report_issue(reviewers, monkeypatch):
     check(rows[0][4] != "합격", rows[0][3:6])
 
 
-@finding("J13 알림 번호를 받은 뒤 전송 전에 철회한 합격이 나갑니다")
 def test_undo_before_transport(reviewers, monkeypatch):
     import json
     from backend.api.v2 import decision_records
@@ -489,13 +498,17 @@ def test_line_waiting_pass_after_undo(reviewers, line):
     for revision, verdict in enumerate(("NG", "OK", "NG", None)):
         answer = api.put(url, json=dict(revision=revision, verdict=verdict,
                                        **(STATED if verdict == "OK" else {}))).raise_for_status().json()
-    assert answer["verdict"] == "재검" and answer["reasons"] == ["second_check_pending"]
-    assert ledger(api, base)["line-pass"]["secondCheck"] == "pending"
+    # Changed with the ruling of 2026-12-23 (an undo leaves its author no earlier statement): the first person's pass
+    # does not wait again after their undo; it has to be stated again before a second person's good makes it a pass.
+    assert answer["verdict"] == "재검" and answer["reasons"] == ["REVIEW"]
+    assert ledger(api, base)["line-pass"].get("secondCheck") != "pending"
     _restart(project)
     assert resend().raise_for_status().json()["verdict"] == "재검"
-    other.put(url, json=dict(revision=4, verdict="OK", **STATED)).raise_for_status()
+    api.put(url, json=dict(revision=4, verdict="OK", **STATED)).raise_for_status()
+    assert ledger(api, base)["line-pass"]["secondCheck"] == "pending"
+    other.put(url, json=dict(revision=5, verdict="OK", **STATED)).raise_for_status()
     assert resend().raise_for_status().json()["verdict"] == "합격"
-    other.put(url, json=dict(revision=5, verdict=None)).raise_for_status()
+    other.put(url, json=dict(revision=6, verdict=None)).raise_for_status()
     assert resend().raise_for_status().json()["verdict"] == "재검"
 
 
@@ -526,7 +539,6 @@ def test_legacy_held_photo_and_line(reviewers, line):
         assert items[key]["verdict"] == "재검" and items[key]["recordedVerdict"] == "합격"
 
 
-@finding("J10 복원에서 검사 파일이 빠진 이전 합격을 원장에서 거두지 않습니다")
 def test_lost_receipt_during_conversion(reviewers, monkeypatch):
     from backend.api.v2 import decision_records
     from backend.tests.test_one_verdict_at_every_exit import Case
@@ -588,7 +600,7 @@ def test_deleted_source_and_catalogue_missing(reviewers, monkeypatch):
     assert all(items[run_id(run) + "-1"]["verdict"] == "재검" for run in copies)
 
 
-@finding("J6b 두 사람 확인을 꺼도 라인의 첫 합격은 대기합니다")
+@finding("J6b (open, line-contract build R14): 두 사람 확인을 꺼도 라인의 첫 합격은 대기합니다")
 def test_line_wait_after_switch_off(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
 
@@ -703,6 +715,5 @@ def test_unreadable_with_reject_index(reviewers):
     _unreadable_reject(reviewers, old_schema=False, missing=False)
 
 
-@finding("J14 원장 JSON과 색인이 함께 불완전하면 같은 사진의 불합격이 현재 합격을 막지 않습니다")
 def test_unreadable_without_reject_index(reviewers):
     _unreadable_reject(reviewers, old_schema=False, missing=True)

@@ -145,7 +145,11 @@ export function watchPeriods(
   };
 }
 
-/** 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다. */
+/**
+ * 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다.
+ * 한 사람이 할 일의 길이일 뿐 '재검' 건수가 아니다. 화면의 재검 건수는 언제나 reviewCount다. 사진을 판정하는
+ * 검사자에게는 서버가 나눈 수를 보내지 않으므로 둘이 같다.
+ */
 export const openReviewCount = (
   run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount'>,
 ): number => run.reviewCount - (run.unconfirmedPassCount ?? 0);
@@ -153,10 +157,12 @@ export const openReviewCount = (
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
   const open = runs.filter(
-    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && openReviewCount(r) > 0,
+    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && r.reviewCount > 0,
   );
   const first = open.sort(
     (a, b) =>
+      // 첫 판정이 남은 검사를 두 번째 확인만 남은 검사보다 먼저 연다.
+      Number(!openReviewCount(a)) - Number(!openReviewCount(b)) ||
       Number(!!a.trial) - Number(!!b.trial) ||
       (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
       b.id.localeCompare(a.id),
@@ -164,8 +170,10 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
   return {
     first,
     runs: open.length,
-    total: open.reduce((n, r) => n + openReviewCount(r), 0),
-    trialCount: open.reduce((n, r) => n + (r.trial ? openReviewCount(r) : 0), 0),
+    total: open.reduce((n, r) => n + r.reviewCount, 0),
+    /** total 가운데 두 번째 사람의 확인만 남은 합격 (판정하는 검사자에게는 알리지 않으므로 0) */
+    waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
+    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
   };
 }
 
@@ -331,6 +339,7 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'conflicting_decisions' ||
     row.returnedFor === 'source_decision_waiting' ||
     row.returnedFor === 'settlement_open' ||
+    row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
     row.returnedFor === 'carried_pass_ended'
   )
@@ -365,6 +374,8 @@ export function previousDecisionLine(
     return kind === 'row' ? N.rowSettlementOpen : N.recheckBody(N.recheckReason.settlement_open);
   if (row.returnedFor === 'region_defect')
     return kind === 'row' ? N.rowRegionDefect : N.recheckBody(N.recheckReason.region_defect);
+  if (row.returnedFor === 'record_behind')
+    return kind === 'row' ? N.rowRecordBehind : N.recheckBody(N.recheckReason.record_behind);
   const p = row.previousDecision;
   if (
     !p ||
