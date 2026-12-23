@@ -232,7 +232,7 @@ test('마스크 저장 직후 새로 고치지 않아도 초안 목록에 기존
   };
   await page.keyboard.press('1');
   await draw(114, 77, 12, 6);
-  await page.keyboard.press('Control+s');
+  await page.keyboard.press('c');
   await expect(bar(page)).toContainText('지금은 1장입니다.');
   const saved = (await photosOf(id))[0]!;
   expect(saved.reviewed).toBe(true);

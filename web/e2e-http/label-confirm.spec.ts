@@ -1,0 +1,519 @@
+import { expect, test, type Page } from '@playwright/test';
+import { api, upload } from './site-helpers';
+import { png } from './images';
+import { SIDE, W, blobPhoto, padPhoto, photosOf } from './label-photos';
+
+// 사진이 언제 확인됨이 되는지 (실제 서버): `사진 확인 완료`(C)와 `불량 없음`(Shift+N)만 확인으로 바꾼다.
+// 화면의 표시만 보지 않고 서버가 기록한 확인 상태와 박스·영역을 읽는다. 사진은 모두 합성이다.
+
+const stage = (page: Page) => page.getByRole('group', { name: /마우스로 드래그/ });
+const mask = (page: Page) => page.getByRole('application', { name: /마스크 편집 영역/ });
+const boxes = (page: Page) => page.locator('.stage button.box:not(.proposal)');
+const position = (page: Page) => page.locator('.nav-pos');
+const toast = (page: Page) => page.locator('.toast');
+const state = (page: Page) => page.locator('.boxlist-head');
+const line = (page: Page) => page.locator('.save-line');
+const undo = (page: Page) => page.getByRole('button', { name: '되돌리기', exact: true });
+const percent = (page: Page) => page.getByLabel(/^배율 \d+%$/);
+const question = (page: Page) => page.locator('.reduced-photo');
+const none = (page: Page) => page.getByRole('button', { name: '불량 없음', exact: true });
+
+/** 사진 칸보다 큰 합성 사진 (2,400×1,800) */
+const large = [0, 1, 2].map((i) => () => {
+  const buffer = png(
+    2400,
+    (x, y) => {
+      const n = ((x >> 4) * 7 + (y >> 4) * 11 + i * 13) % 12;
+      return Math.hypot(x - 1200, y - 900) < 700
+        ? [150 + n, 155 + n, 157 + n]
+        : [224 + n, 225 + n, 223 + n];
+    },
+    1800,
+  );
+  return { name: `large-${i}.png`, buffer };
+});
+const largePhotos = (() => {
+  let made: { name: string; buffer: Buffer }[] | undefined;
+  return () => (made ??= large.map((make) => make()));
+})();
+const smallPhotos = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    name: `part-${i}.png`,
+    buffer: blobPhoto(i + 3).buffer,
+  }));
+
+async function project(
+  task: 'detection' | 'segmentation',
+  name: string,
+  photos: { name: string; buffer: Buffer }[],
+  classes = ['긁힘', '이물'],
+) {
+  const { id } = await api<{ id: string }>('/projects', { task, name });
+  for (const c of classes) await api(`/projects/${id}/labels`, { name: c });
+  await upload(id, photos);
+  return id;
+}
+
+async function openBoxes(page: Page, id: string) {
+  await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
+  await page.goto(`/p/${id}/data`);
+  await expect(stage(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+}
+async function openAreas(page: Page, id: string) {
+  await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
+  await page.goto(`/p/${id}/data`);
+  await expect(mask(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+}
+/** n번째 사진이 열리고 그 사진이 화면에 나올 때까지 */
+async function at(page: Page, n: number, of: number) {
+  await expect(position(page)).toHaveText(`${n} / ${of}`);
+  await expect(stage(page).or(mask(page))).toHaveAttribute('aria-busy', 'false');
+}
+
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  const r = (await stage(page).or(mask(page)).boundingBox())!;
+  await page.mouse.move(r.x + r.width * from[0], r.y + r.height * from[1]);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width * to[0], r.y + r.height * to[1], { steps: 6 });
+  await page.mouse.up();
+}
+const photo = async (id: string, n: number) => (await photosOf(id))[n - 1]!;
+const saved = (id: string, n: number) => async () => {
+  const p = await photo(id, n);
+  return { reviewed: p.reviewed, boxes: p.boxes?.length ?? 0 };
+};
+const savedArea = (id: string, n: number) => async () => {
+  const p = await photo(id, n);
+  return { reviewed: p.reviewed, areas: p.maskClasses ?? [] };
+};
+
+for (const viewport of [
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+])
+  test.describe(`${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test('검출 a: 초안을 채택하고 하나를 지우고 되돌려도 확인 전이고, C로 확인하면 다음 사진이 열린다', async ({
+      page,
+    }) => {
+      const made = [0, 1].map((i) => ({ name: `pad-${i}.png`, ...padPhoto(i) }));
+      const id = await project('detection', '초안과 확인', made, ['패드']);
+      const [x, y] = made[0]!.pads[0]!;
+      const first = await photo(id, 1);
+      await api(
+        `/projects/${id}/photos/${first.id}/annotation`,
+        {
+          revision: first.revision,
+          reviewed: false,
+          boxes: [{ id: 'seed', cls: '패드', x, y, w: SIDE, h: SIDE }],
+        },
+        'PUT',
+      );
+      await openBoxes(page, id);
+      await boxes(page).first().click();
+      await page.keyboard.press('f');
+      await expect(page.getByText('이 사진의 초안 3개')).toBeVisible({ timeout: 20_000 });
+      await page.keyboard.press('Shift+A');
+      await expect(boxes(page)).toHaveCount(4);
+      await page.getByRole('button', { name: '4번 박스 삭제' }).click();
+      await expect(boxes(page)).toHaveCount(3);
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 3 });
+      await expect(page.getByText('확인한 사진 0 / 2')).toBeVisible();
+      await expect(state(page)).toContainText('확인 전');
+      await page.keyboard.press('Control+z');
+      await expect(boxes(page)).toHaveCount(4);
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 4 });
+      await expect(page.getByText('확인한 사진 0 / 2')).toBeVisible();
+      await page.keyboard.press('c');
+      await expect(toast(page)).toHaveText('1번 사진을 박스 4개로 확인했습니다.');
+      await at(page, 2, 2);
+      expect(await saved(id, 1)()).toEqual({ reviewed: true, boxes: 4 });
+      await expect(page.getByText('확인한 사진 1 / 2')).toBeVisible();
+    });
+
+    test('검출 b: 첫 박스만 그리고 떠나면 확인 전이라고 알리고, 돌아와도 박스와 확인 전이 그대로다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '그리다 떠남', smallPhotos(3));
+      await openBoxes(page, id);
+      await drag(page, [0.2, 0.2], [0.4, 0.4]);
+      await expect(boxes(page)).toHaveCount(1);
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 1 });
+      await expect(state(page)).toContainText('확인 전');
+      const thumb = page.locator('.strip button.thumb').first();
+      await expect(thumb).toHaveAccessibleName('part-0.png, 박스 1개, 확인 전');
+      await expect(thumb.locator('.flag')).toHaveText('1');
+      await expect(thumb.locator('.flag svg')).toHaveCount(0);
+      await page.keyboard.press(']');
+      await expect(toast(page)).toContainText(
+        '1번 사진은 박스 1개가 저장되었고 확인 전입니다. 확인하려면 1번 사진을 다시 열고 C를 누르십시오.',
+      );
+      await at(page, 2, 3);
+      // 안내의 C는 지금 열린 사진에 하는 말이 아니다: 박스가 없는 이 사진에서는 아무 일도 없다.
+      await page.keyboard.press('c');
+      expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+      await toast(page).getByRole('button', { name: '1번 사진 열기' }).click();
+      await at(page, 1, 3);
+      await expect(boxes(page)).toHaveCount(1);
+      await expect(state(page)).toContainText('확인 전');
+      // 같은 사진을 같은 내용으로 다시 떠나면 거듭 알리지 않는다.
+      await page.keyboard.press(']');
+      await at(page, 2, 3);
+      await page.keyboard.press(']');
+      await at(page, 3, 3);
+      await expect(toast(page)).toHaveCount(0);
+      // 다른 화면으로 떠날 때도 알린다.
+      await drag(page, [0.2, 0.2], [0.4, 0.4]);
+      await expect(line(page)).toContainText('저장됨');
+      await page
+        .getByRole('navigation', { name: '진행 단계' })
+        .getByRole('button', { name: '오늘' })
+        .click();
+      await expect(toast(page)).toContainText('3번 사진은 박스 1개가 저장되었고 확인 전입니다.');
+      await toast(page).getByRole('button', { name: '3번 사진 열기' }).click();
+      await at(page, 3, 3);
+      expect(await saved(id, 3)()).toEqual({ reviewed: false, boxes: 1 });
+    });
+
+    test('검출 c: 불량 없음으로 확인한 사진에 그린 박스를 되돌리면 서버에도 불량 없음으로 확인한 상태다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '불량 없음 되돌리기', smallPhotos(2));
+      await openBoxes(page, id);
+      await page.keyboard.press('Shift+N');
+      await at(page, 2, 2);
+      await page.keyboard.press('[');
+      await at(page, 1, 2);
+      await expect(page.locator('.boxlist')).toHaveText('불량 없음으로 확인한 사진입니다.');
+      await drag(page, [0.2, 0.2], [0.4, 0.4]);
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: true, boxes: 1 });
+      await page.keyboard.press('Control+z');
+      await expect(boxes(page)).toHaveCount(0);
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: true, boxes: 0 });
+      await expect(page.locator('.boxlist')).toHaveText('불량 없음으로 확인한 사진입니다.');
+      await page.reload();
+      await at(page, 2, 2);
+      await expect(page.locator('.boxlist')).toContainText('사진 위에서 끌어 박스를 그리거나');
+      await page.keyboard.press('[');
+      await expect(page.locator('.boxlist')).toHaveText('불량 없음으로 확인한 사진입니다.');
+    });
+
+    test('검출 d: 번호 키는 방금 그린 박스가 아니라 다음 박스의 종류를 정하고, 클릭한 박스의 종류만 바꾼다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '번호 키', smallPhotos(1));
+      const kinds = async () => (await photo(id, 1)).boxes?.map((b) => b.cls);
+      await openBoxes(page, id);
+      await page.keyboard.press('2');
+      await expect(toast(page)).toHaveCount(0);
+      await drag(page, [0.1, 0.2], [0.3, 0.4]);
+      await expect(boxes(page).first()).toHaveClass(/sel/);
+      await page.keyboard.press('1');
+      await expect(toast(page)).toHaveText(
+        "다음 박스의 종류는 '긁힘'입니다. 방금 그린 1번 박스는 '이물' 그대로입니다.",
+      );
+      await drag(page, [0.6, 0.5], [0.8, 0.7]);
+      await expect.poll(kinds).toEqual(['이물', '긁힘']);
+      await boxes(page).first().click();
+      await page.keyboard.press('1');
+      await expect(toast(page)).toHaveText('1번 박스의 종류를 긁힘으로 바꿨습니다.');
+      await expect.poll(kinds).toEqual(['긁힘', '긁힘']);
+      // 목록의 줄을 눌러도 고른 것이다.
+      await page.locator('.boxlist button[data-key^="bs-"]').nth(1).click();
+      await page.keyboard.press('2');
+      await expect(toast(page)).toHaveText('2번 박스의 종류를 이물로 바꿨습니다.');
+      await expect.poll(kinds).toEqual(['긁힘', '이물']);
+      expect((await photo(id, 1)).reviewed).toBe(false);
+    });
+
+    test('검출 e: 방금 그린 박스는 화살표와 Delete로 바뀌지 않고, 클릭한 뒤에는 움직인다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '화살표 키', smallPhotos(1));
+      await openBoxes(page, id);
+      await drag(page, [0.2, 0.2], [0.4, 0.4]);
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 1 });
+      await expect(line(page)).toContainText('저장됨');
+      const before = await photo(id, 1);
+      const shown = await boxes(page).first().boundingBox();
+      for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'Delete'])
+        await page.keyboard.press(key);
+      await expect(toast(page)).toHaveText(
+        '키로 1번 박스를 바꾸려면 먼저 그 박스나 목록의 줄을 클릭하십시오.',
+      );
+      expect(await boxes(page).first().boundingBox()).toEqual(shown);
+      // 편집은 0.4초 뒤에 저장된다. 그보다 오래 기다려도 서버의 박스가 그대로다.
+      await page.waitForTimeout(1000);
+      expect(await photo(id, 1)).toEqual(before);
+      await boxes(page).first().click();
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+      await expect
+        .poll(async () => (await photo(id, 1)).boxes![0]!.x)
+        .toBeGreaterThan(before.boxes![0]!.x);
+    });
+
+    test('검출 f: 추가한 박스는 Esc로 지우면 남지 않고 Enter로 저장해도 확인 전이다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '박스 추가', smallPhotos(2));
+      const add = page.getByRole('button', { name: '+ 박스 추가', exact: true });
+      await openBoxes(page, id);
+      const start = await photo(id, 1);
+      await add.click();
+      await expect(boxes(page)).toHaveCount(1);
+      await expect(page.getByText(/^추가한 박스는 아직 저장하지 않았습니다/)).toBeVisible();
+      // 저장하지 않은 박스가 보이는 동안에는 불량 없음도 확인 완료도 되지 않는다.
+      await page.keyboard.press('Shift+N');
+      await expect(toast(page)).toHaveText(
+        '추가한 박스를 Enter로 저장하거나 Esc로 지운 뒤 확인하십시오.',
+      );
+      await page.keyboard.press('Escape');
+      await expect(boxes(page)).toHaveCount(0);
+      // 사진을 떠나도 지워진다.
+      await add.click();
+      await page.keyboard.press(']');
+      await at(page, 2, 2);
+      await page.keyboard.press('[');
+      await at(page, 1, 2);
+      await expect(boxes(page)).toHaveCount(0);
+      expect(await photo(id, 1)).toEqual(start);
+      await add.click();
+      await page.keyboard.press('Enter');
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 1 });
+      await expect(state(page)).toContainText('확인 전');
+      // 화살표로 옮기면 저장하고, 옮긴 것까지 한 번에 되돌린다.
+      await add.click();
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 2 });
+      await page.keyboard.press('Control+z');
+      await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 1 });
+    });
+
+    test('검출 g: 줄여 본 사진의 불량 없음은 한 번 더 묻고, 100%로 본 사진은 바로 기록한다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '줄여 본 사진', largePhotos());
+      await openBoxes(page, id);
+      const start = await photosOf(id);
+      const shown = (await percent(page).textContent())!;
+      expect(Number.parseInt(shown)).toBeLessThan(100);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toContainText(
+        `사진을 ${shown}로 줄여 보고 있습니다. 작은 불량은 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.`,
+      );
+      await expect(position(page)).toHaveText('1 / 3');
+      expect(await photosOf(id)).toEqual(start);
+      await question(page).getByRole('button', { name: '100%로 보기' }).click();
+      await expect(percent(page)).toHaveText('100%');
+      await expect(question(page)).toHaveCount(0);
+      // 100%로 본 뒤에는 다시 줄여도 한 번이면 된다.
+      await page.keyboard.press('0');
+      await expect(percent(page)).toHaveText(shown);
+      await page.keyboard.press('Shift+N');
+      await at(page, 2, 3);
+      expect(await saved(id, 1)()).toEqual({ reviewed: true, boxes: 0 });
+      // 앞 사진에서 100%로 본 것은 이 사진에 이어지지 않는다. 단추와 키는 같은 물음을 쓴다.
+      await none(page).click();
+      await expect(question(page)).toBeVisible();
+      expect(await saved(id, 2)()).toEqual({ reviewed: false, boxes: 0 });
+      await none(page).click();
+      await at(page, 3, 3);
+      expect(await saved(id, 2)()).toEqual({ reviewed: true, boxes: 0 });
+      // 사진을 바꾸면 처음부터 다시 묻는다.
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toBeVisible();
+      await page.keyboard.press('[');
+      await at(page, 2, 3);
+      await page.keyboard.press(']');
+      await at(page, 3, 3);
+      await expect(question(page)).toHaveCount(0);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toBeVisible();
+      expect(await saved(id, 3)()).toEqual({ reviewed: false, boxes: 0 });
+      // 물음 뒤에 박스를 그렸으면 두 번째 누름은 박스를 지우지 않고 거절한다.
+      await drag(page, [0.2, 0.2], [0.4, 0.4]);
+      await expect.poll(saved(id, 3)).toEqual({ reviewed: false, boxes: 1 });
+      await page.keyboard.press('Shift+N');
+      await expect(toast(page)).toContainText(
+        '박스가 있는 사진은 불량 없음으로 확인할 수 없습니다',
+      );
+      await expect(none(page)).toHaveCount(0);
+      expect(await saved(id, 3)()).toEqual({ reviewed: false, boxes: 1 });
+    });
+
+    test('영역 a: 초안을 채택하고 칠한 획을 되돌려도 확인 전이고, C로 확인하면 다음 사진이 열린다', async ({
+      page,
+    }) => {
+      const blob = blobPhoto();
+      const id = await project(
+        'segmentation',
+        '영역 초안과 확인',
+        [{ name: 'a.png', buffer: blob.buffer }, ...smallPhotos(1)],
+        ['얼룩'],
+      );
+      await openAreas(page, id);
+      await page.keyboard.press('1');
+      await page.keyboard.press('g');
+      const [bx, by, bw, bh] = blob.box;
+      const h = 160;
+      await drag(page, [(bx - 8) / W, (by - 8) / h], [(bx + bw + 8) / W, (by + bh + 8) / h]);
+      await expect(page.getByText('이 사진의 초안 1개')).toBeVisible({ timeout: 60_000 });
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('a');
+      await expect.poll(savedArea(id, 1)).toEqual({ reviewed: false, areas: ['얼룩'] });
+      await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+      await drag(page, [0.05, 0.1], [0.12, 0.1]);
+      await page.keyboard.press('Control+s');
+      await expect(line(page)).toContainText('저장됨');
+      expect((await photo(id, 1)).reviewed).toBe(false);
+      await expect(undo(page)).toBeEnabled();
+      await page.keyboard.press('Control+z');
+      await expect(page.getByText('확인한 사진 0 / 2장')).toBeVisible();
+      await expect(page.getByText('아직 확인하지 않음', { exact: true })).toBeVisible();
+      await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+      await expect(undo(page)).toBeEnabled();
+      await page.keyboard.press('c');
+      await expect(toast(page)).toHaveText('1번 사진을 얼룩 영역으로 확인했습니다.');
+      await at(page, 2, 2);
+      expect(await savedArea(id, 1)()).toEqual({ reviewed: true, areas: ['얼룩'] });
+    });
+
+    test('영역 b: 칠하고 떠나거나 저장하면 확인 전이고, 확인한 사진은 고쳐도 확인됨이다', async ({
+      page,
+    }) => {
+      const id = await project('segmentation', '칠하다 떠남', smallPhotos(2));
+      await openAreas(page, id);
+      await drag(page, [0.2, 0.2], [0.4, 0.2]);
+      await page.keyboard.press(']');
+      await expect(toast(page)).toContainText(
+        '1번 사진은 영역이 저장되었고 확인 전입니다. 확인하려면 1번 사진을 다시 열고 C를 누르십시오.',
+      );
+      await at(page, 2, 2);
+      expect(await savedArea(id, 1)()).toEqual({ reviewed: false, areas: ['긁힘'] });
+      const thumb = page.locator('.strip button.thumb').first();
+      await expect(thumb.locator('.flag')).toHaveText('영역');
+      await toast(page).getByRole('button', { name: '1번 사진 열기' }).click();
+      await at(page, 1, 2);
+      await expect(page.getByText('아직 확인하지 않음', { exact: true })).toBeVisible();
+      // 칠한 영역이 있으면 불량 없음은 몇 곳이 있는지 말하고 거절한다.
+      await drag(page, [0.6, 0.7], [0.8, 0.7]);
+      await page.keyboard.press('Shift+N');
+      await expect(toast(page)).toContainText('이 사진에는 칠한 영역이 2곳 있어');
+      await expect(page.getByRole('button', { name: '불량 없음으로 저장' })).toBeDisabled();
+      await page.keyboard.press('Control+s');
+      await expect(line(page)).toContainText('저장됨');
+      await page.keyboard.press('Shift+N');
+      await expect(toast(page)).toContainText('이 사진에는 칠한 영역이 2곳 있어');
+      expect(await savedArea(id, 1)()).toEqual({ reviewed: false, areas: ['긁힘'] });
+      // 단추로 확인한다.
+      await page.getByRole('button', { name: '사진 확인 완료', exact: true }).click();
+      await at(page, 2, 2);
+      expect(await savedArea(id, 1)()).toEqual({ reviewed: true, areas: ['긁힘'] });
+      await page.keyboard.press('[');
+      await at(page, 1, 2);
+      await drag(page, [0.3, 0.45], [0.4, 0.45]);
+      await page.keyboard.press('Control+s');
+      await expect(line(page)).toContainText('저장됨');
+      expect((await photo(id, 1)).reviewed).toBe(true);
+      // 모두 지우면 확인이 풀리고, 되돌리면 영역과 확인이 함께 돌아온다.
+      await page.getByRole('radio', { name: /지우개/ }).check();
+      for (const y of [0.2, 0.45, 0.7]) await drag(page, [0.02, y], [0.98, y]);
+      await page.keyboard.press('Control+s');
+      await expect(page.getByText('칠한 영역이 없습니다.')).toBeVisible();
+      await expect.poll(async () => (await photo(id, 1)).reviewed).toBe(false);
+      await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+      await page.keyboard.press('Control+z');
+      await expect(page.getByText(/칠한 종류: 긁힘/)).toBeVisible();
+      await expect.poll(async () => (await photo(id, 1)).reviewed).toBe(true);
+    });
+
+    test('영역 g: 줄여 본 사진의 불량 없음은 한 번 더 묻고, 되돌린 획은 불량 없음 확인을 남긴다', async ({
+      page,
+    }) => {
+      const id = await project('segmentation', '줄여 본 영역', largePhotos());
+      await openAreas(page, id);
+      const start = await photosOf(id);
+      const shown = (await percent(page).textContent())!;
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toContainText(`사진을 ${shown}로 줄여 보고 있습니다.`);
+      expect(await photosOf(id)).toEqual(start);
+      await question(page).getByRole('button', { name: '100%로 보기' }).click();
+      await expect(percent(page)).toHaveText('100%');
+      await page.keyboard.press('Shift+N');
+      await at(page, 2, 3);
+      expect(await savedArea(id, 1)()).toEqual({ reviewed: true, areas: [] });
+      const button = page.getByRole('button', { name: '불량 없음으로 저장' });
+      await button.click();
+      await expect(question(page)).toBeVisible();
+      expect((await photo(id, 2)).reviewed).toBe(false);
+      await button.click();
+      await at(page, 3, 3);
+      expect(await savedArea(id, 2)()).toEqual({ reviewed: true, areas: [] });
+      // 불량 없음으로 확인한 사진에 칠한 것을 되돌리면 불량 없음 확인이 남는다.
+      await page.keyboard.press('[');
+      await at(page, 2, 3);
+      await drag(page, [0.3, 0.3], [0.5, 0.3]);
+      await page.keyboard.press('Control+s');
+      await expect.poll(savedArea(id, 2)).toEqual({ reviewed: true, areas: ['긁힘'] });
+      await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+      await page.keyboard.press('Control+z');
+      await expect.poll(savedArea(id, 2)).toEqual({ reviewed: true, areas: [] });
+    });
+  });
+
+test('마지막 박스를 지우면 확인 전이 되고 되돌리면 박스와 확인이 함께 돌아온다', async ({
+  page,
+}) => {
+  const id = await project('detection', '마지막 박스', smallPhotos(2));
+  await openBoxes(page, id);
+  await drag(page, [0.2, 0.2], [0.4, 0.4]);
+  // 저장을 기다리지 않고 누른 C도 그 박스까지 저장하고 확인한다.
+  await page.keyboard.press('c');
+  await at(page, 2, 2);
+  expect(await saved(id, 1)()).toEqual({ reviewed: true, boxes: 1 });
+  await page.keyboard.press('[');
+  await at(page, 1, 2);
+  await expect(state(page)).toContainText('확인됨');
+  const kept = await photo(id, 1);
+  await page.keyboard.press('c');
+  await expect(position(page)).toHaveText('1 / 2');
+  expect(await photo(id, 1)).toEqual(kept);
+  await page.getByRole('button', { name: '1번 박스 삭제' }).click();
+  await expect(toast(page)).toContainText(
+    '1번 사진의 마지막 박스를 삭제해 확인 전으로 바꿨습니다.',
+  );
+  await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 0 });
+  await expect(state(page)).toContainText('확인 전');
+  await page.keyboard.press('Control+z');
+  await expect.poll(saved(id, 1)).toEqual({ reviewed: true, boxes: 1 });
+  await expect(state(page)).toContainText('확인됨');
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 0 });
+});
+
+test('저장하지 못한 확인은 그 뒤에 그린 박스에 이어지지 않는다', async ({ page }) => {
+  const id = await project('detection', '확인 저장 실패', smallPhotos(2));
+  await openBoxes(page, id);
+  await drag(page, [0.2, 0.2], [0.4, 0.4]);
+  await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 1 });
+  await expect(line(page)).toContainText('저장됨');
+  await page.route('**/annotation', (r) => r.abort('connectionreset'), { times: 1 });
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: '다시 저장' })).toBeVisible();
+  await expect(position(page)).toHaveText('1 / 2');
+  await expect(state(page)).toContainText('확인 전');
+  await drag(page, [0.6, 0.5], [0.8, 0.7]);
+  await expect.poll(saved(id, 1)).toEqual({ reviewed: false, boxes: 2 });
+  await expect(state(page)).toContainText('확인 전');
+});
+
+test('단축키 목록의 보이는 줄에 확인 완료(C)가 있다', async ({ page }) => {
+  const id = await project('detection', '단축키', smallPhotos(1));
+  await openBoxes(page, id);
+  await page.keyboard.press('?');
+  const row = page.getByRole('row', { name: /박스가 있는 사진을 확인 완료하고 다음 사진/ });
+  await expect(row).toBeInViewport();
+  await expect(row).toContainText('C');
+});

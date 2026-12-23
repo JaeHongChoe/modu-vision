@@ -133,7 +133,7 @@ async function padsHand(page: Page) {
       await drag(page, t, stage, [x, y, SIDE, SIDE]);
       await expect(page.locator('.save-line')).toContainText('저장됨');
     }
-    await expect.poll(() => reviewed(id, ids[i]!), { intervals: [50] }).toBe(true);
+    await confirmDetection(page, t, id, ids[i]!);
   }
   t.report('pads-hand', await padsQuality(id, files));
 }
@@ -358,7 +358,7 @@ async function segQuality(
 }
 
 async function saveMask(page: Page, t: Tally, id: string, photoId: string) {
-  await page.keyboard.press('Control+s');
+  await page.keyboard.press('c');
   t.keys++;
   await expect.poll(() => reviewed(id, photoId), { intervals: [50] }).toBe(true);
 }

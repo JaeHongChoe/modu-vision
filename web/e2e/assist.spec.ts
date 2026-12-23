@@ -48,7 +48,7 @@ for (const method of ['hand', 'box', 'point'] as const) {
           ),
         );
       while (await boxes.count()) {
-        await boxes.first().focus();
+        await boxes.first().click();
         await page.keyboard.press('Delete');
       }
       await expect(page.locator('.save-line')).toContainText('저장됨');

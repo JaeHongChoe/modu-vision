@@ -134,7 +134,12 @@ export function DetectionEditor({
   // 고른 박스를 사람이 직접 골랐는가(hand), 방금 그려서 골라졌는가(drawn). 키는 직접 고른 박스만 바꾼다.
   const [held, setHeld] = useState<{ id: string; by: 'hand' | 'drawn' } | null>(null);
   /** `+ 박스 추가`로 놓았지만 아직 저장하지 않은 박스 */
-  const [added, setAdded] = useState<{ photoId: string; box: Box } | null>(null);
+  const [added, showAdded] = useState<{ photoId: string; box: Box } | null>(null);
+  const addedOpen = useRef(false);
+  const setAdded = (next: typeof added) => {
+    addedOpen.current = next !== null;
+    showAdded(next);
+  };
   const [draft, setDraft] = useState<Draft | null>(null);
   const [shape, setShape] = useState<'axis' | 'rotated'>(() =>
     Object.values(annotations).some((a) => a.boxes.some((b) => b.rotated)) ? 'rotated' : 'axis',
@@ -195,6 +200,11 @@ export function DetectionEditor({
     // 사전 박스 검수를 보내기 전에 이 사진의 박스 변경을 저장한다 (같은 리비전으로 보내게).
     settle: async () => {
       if (!photo) return { ok: false };
+      // 화면에 보이는 박스가 아직 저장되지 않았으면 제안 검수로도 사진을 확인하지 않는다.
+      if (addedOpen.current) {
+        toast(L.addedFirst);
+        return { ok: false };
+      }
       const had = edits.hasChanges(photo.id);
       const ok = await edits.flush(photo.id);
       if (!had || !ok) return { ok };
