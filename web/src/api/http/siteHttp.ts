@@ -269,20 +269,25 @@ export function createHttpSite(
     },
     async getHome(signal) {
       // 라인 결정의 알림은 저장된 라인 사진을 연다 (GET /projects/{id}/line-decisions/{lineDecisionId}/photo).
-      const projects: HomeSummary['items'] = [];
+      // 쪽을 읽는 사이에 멈춘 프로젝트가 다시 시작하면 뒤의 프로젝트가 한 자리씩 밀려 다음 쪽에 또 온다. 한 번씩만 모은다.
+      const projects = new Map<string, HomeSummary['items'][number]>();
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
+      // 멈춘 프로젝트의 알림은 그 프로젝트를 지나간 쪽부터 뒤의 모든 쪽에 오고, 읽을 수 없는 검사의 알림은 그 프로젝트가
+      // 있는 쪽에만 온다. 모든 쪽의 알림을 한 번씩만 모은다. 번호와 이름을 알 수 없는 알림도 `noticeKey`는 프로젝트마다 하나다.
+      const stopped = new Map<string, NonNullable<HomeSummary['stoppedProjects']>[number]>();
       for await (const page of http.pages<HomeSummary>(
         '/home',
         (p) => p.items.length,
         500,
         signal,
       )) {
-        projects.push(...page.items);
+        for (const item of page.items) projects.set(item.projectId, item);
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;
+        for (const notice of page.stoppedProjects ?? []) stopped.set(notice.noticeKey, notice);
       }
-      const items = projects.map((item) => {
+      const items = [...projects.values()].map((item) => {
         const n = item.latestFieldNotice as { lineDecisionId?: unknown } | null | undefined;
         return n && typeof n.lineDecisionId === 'string' && n.lineDecisionId
           ? {
@@ -300,6 +305,7 @@ export function createHttpSite(
         items,
         trainingDevice: trainingDevice ?? null,
         storageWarning: storageWarning ?? null,
+        ...(stopped.size > 0 && { stoppedProjects: [...stopped.values()] }),
       };
     },
   };

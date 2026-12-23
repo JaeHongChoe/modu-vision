@@ -2871,6 +2871,7 @@ export type OperationsStatus = {
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
   heldNotices?: HeldNotices | null;
+  unreadNotices?: UnreadNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -4239,6 +4240,7 @@ export type StartRequest = {
 };
 
 export type StoppedProject = {
+  noticeKey: string;
   projectId: string | null;
   name: string | null;
   since: string | null;
@@ -4491,6 +4493,19 @@ export type UnlinkedReject = {
 export type UnlinkedRejects = {
   count: number;
   items: Array<UnlinkedReject>;
+};
+
+export type UnreadNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  decisionId?: string | null;
+  foundAt: string;
+};
+
+export type UnreadNotices = {
+  count: number;
+  items: Array<UnreadNotice>;
 };
 
 export type UpdateRow = {

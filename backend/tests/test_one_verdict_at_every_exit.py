@@ -16,6 +16,7 @@ expected values are ``(shown, handed out, stop)``. A record that is no pass beca
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import shutil
@@ -1207,6 +1208,53 @@ def test_the_servers_own_round_finds_the_model_files_by_the_folder_of_the_projec
                            project={key: case.project[key] for key in ("id", "task", "project_dir")})
     assert followed_copy(seen) == PASS
     other_model_files(case)
+    assert followed_copy(seen) == REVIEW
+
+
+def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_the_folder(reviewers, monkeypatch):
+    """The same for the two other conditions that read the model's folder, as they are and with nothing standing in for
+    them: the stored evaluation of the model, and which photos it was trained with (without them no evidence from the
+    field counts). The pass stands with both; with either of them gone it does not, so both were asked."""
+    from backend.tests.test_operating_model import stand_in_weights
+
+    case, model = Case(reviewers, monkeypatch), "job_known_by_folder"
+    directory, folder = store.v2_dir(case.project), model_binding.folder(case.project, model)
+
+    def evaluated(missed):
+        with store.transaction(case.project) as state:
+            state["jobs"][model]["frozenResults"] = dict(
+                split="val", confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
+
+    photos = json.dumps([dict(file="good/a.png", split="train", label="good", sha256="a" * 64)]).encode()
+    frozen = directory / "family-inputs" / ("anomaly-v2-" + hashlib.sha256(photos).hexdigest())
+    frozen.mkdir(parents=True)
+    (frozen / "photos.json").write_bytes(photos)
+    stand_in_weights(case.project, model)
+    (folder / "patchcore-input.json").write_text(
+        json.dumps(dict(paths=[str(frozen.resolve() / "good/a.png")])), encoding="utf-8")
+    with store.transaction(case.project) as state:
+        store.add_job(state, model, "training", last_state="done")
+        state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    evaluated(missed=0)
+    stand_in(monkeypatch, model_pass)
+    case.run = upload(case.api, case.base, ["part.png"], model=model)
+    terminal(case.api, case.run)
+    rule = field_evidence.configuration(model, dict(
+        independentDefects=30, independentMisses=0, missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded"),
+        store.metadata(case.project)[0])
+    case.record(lambda row: row.update(
+        fieldAssignment=dict(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)))
+    with decision_records.connection(directory) as db:
+        db.execute("insert or replace into mes.field_summary(key,body) values(?,?)", (rule["key"], json.dumps(
+            dict(field_evidence.empty(), caught=field_evidence.needed(0, 0, rule["target"])))))
+    seen = SimpleNamespace(id=case.id, root=case.root,
+                           project=dict(id=case.project["id"], task="anomaly", project_dir=case.project["project_dir"]))
+    assert followed_copy(seen) == PASS
+    evaluated(missed=1)
+    assert followed_copy(seen) == REVIEW
+    evaluated(missed=0)
+    assert followed_copy(seen) == PASS
+    (frozen / "photos.json").write_bytes(b"[]")
     assert followed_copy(seen) == REVIEW
 
 

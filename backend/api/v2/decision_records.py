@@ -65,6 +65,7 @@ def attach(db, directory):
     if any(row[1] == "mes" for row in db.execute("pragma database_list")):
         return
     path = directory / FILE
+    record_recovery.as_text(db, directory)
     db.execute("attach database ? as mes", (str(path),))
     seen = _shape(db, path)
     if _sure.get(str(path)) == seen:
@@ -162,10 +163,11 @@ def _schema(db):
     db.execute("""create table if not exists mes.input_stopped(
                   kind text, id text, last_photo text, primary key(kind,id))""")   # ``operations_status.queue_alerts``
     from .alert_mail import schema as mail_schema; mail_schema(db)
-    from . import carried, live_copies, notice_follow
+    from . import carried, live_copies, notice_follow, unread_notices
     carried.schema(db)
     live_copies.schema(db)
     notice_follow.schema(db)
+    unread_notices.schema(db)
 
 
 @contextmanager
@@ -173,6 +175,7 @@ def preview_connection(directory):
     """Read existing records without running migrations or creating an empty ledger on disk."""
     path = directory / FILE
     with closing(sqlite3.connect(":memory:", uri=True, timeout=15)) as db:
+        record_recovery.as_text(db, directory)
         if path.exists():
             db.execute("attach database ? as mes", (path.resolve().as_uri() + "?mode=ro",))
         else:
@@ -218,6 +221,8 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
     previous = {}
+    if item.get("fieldAssignment") is not None and not field_evidence.assigned(item):
+        item["fieldAssignment"] = None   # what nobody can interpret is no evidence of the record that is written now
     if item.get("fieldAssignment"):
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
         previous = (record_recovery.readable(old[0]) if old else None) or {}
@@ -232,7 +237,7 @@ def save(db, item, *, field_state=None, notice_after=0):
                 item["driftReviewHeld"] = True
     item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
-    damaged = db.execute(f"select at,body from mes.decisions where id=? and {record_recovery.UNREADABLE}",
+    damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
                          (item["decisionId"],)).fetchone()
     if damaged:   # its text is kept before the record is written in its place
         record_recovery.schema(db)
@@ -273,7 +278,7 @@ def skipped_frame(db, root, spec, number, name, digest, at, frozen, seen):
 def _withdrawn_assignment(previous, details):
     # Keep the original unit links and stops for a still-usable model. A reject
     # of an unreadable photo can never improve its automatic-pass evidence.
-    assignment = previous.get("fieldAssignment")
+    assignment = field_evidence.assigned(previous)
     if details.get("inputIssue") and assignment and assignment.get("config"):
         return dict(assignment, excluded=True, withdrawn=True, photoScore=None)
 
@@ -296,7 +301,7 @@ def withdraw_prediction(db, jid, pid, decision, details):
     # corrections stay in the run DB and the chronological override history.
     reasons = [reason] if held else (["legacy_model_reviewed"] if details.get("modelInputIssue")
                                     else ["operator_decision", reason])
-    config = (item.get("fieldAssignment") or {}).get("config")
+    config = field_evidence.assigned(item).get("config")
     item.update(runId=jid, rowId=pid)
     for key in ("prediction", "alignment", "upright", "initialReasons"):
         item.pop(key, None)
@@ -476,7 +481,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     model_verdict = item.get("verdict")
     initial = "재검" if details.get("needsReview") or model_verdict not in ("OK", "NG") else runs.LABEL[model_verdict]
     would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
-                      or (item.get("fieldAssignment") or {}).get("wouldPass") is True)
+                      or field_evidence.assigned(item).get("wouldPass") is True)
     record = dict(fieldAssignment=item.get("fieldAssignment"), runId=root.name, rowId=pid, defectScore=suspicion, modelVerdict=item.get("verdict"), humanVerdict=item.get("decision"),
                   initialVerdict=initial, modelWouldPass=would_pass and not runs.failed(item),
                   **({"prediction": item["prediction"]} if isinstance(item.get("prediction"), str) else {}),
@@ -665,7 +670,7 @@ def _daily_rows(directory, lower, upper):
 
     with reading(directory) as db:
         return db.execute("""
-            select at, id, case when json_valid(body) then json_array(
+            select at, id, case when not """ + record_recovery.UNREADABLE + """ then json_array(
                 json_extract(body, '$.source', '$.runId', '$.verdict', '$.trial', '$.overrideHistory[#-1]',
                     '$.sorting', '$.humanVerdict', '$.modelVerdict', '$.reasons', '$.prediction',
                     '$.decisionSourceRun', '$.carriedDecision', '$.decisionId', '$.time', '$.modelId', ?),
@@ -727,10 +732,13 @@ def decision_summary(project_id: str, request: Request,
         if not payload:
             raise _summary_unavailable(identifier)
         fields, has_verdicts, history_valid, standing, settled, odd = json.loads(payload)
-        if not history_valid and not odd:
-            raise _summary_unavailable(identifier)
         (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
          prior, carried, stored_id, stamp, model_id, capture) = fields
+        if isinstance(odd, dict) and stored_id == identifier:   # an older record does not say that it only sorts
+            restore_sorting(odd, directory, modes)
+            odd = None if odd.get("sorting") and legible(odd) else odd
+        if not history_valid and not odd:
+            raise _summary_unavailable(identifier)
         if not history_valid:
             latest = None   # nobody can say who said what last: counted by its verdict, not as confirmed by a person
         if (source not in ("api", "run", "watch") or stored_id != identifier or not identifier
@@ -898,21 +906,47 @@ def current_check(row, state):
 
 
 def legible(row):
-    """Can every entry of the history of this record be read as one? (``shown_history`` marks one that cannot.)"""
+    """Can what the present verdict of this record rests on be read: every entry of its history (``shown_history`` marks
+    one that cannot), who gave the good that stands (a category can be called OK), and the sample it was assigned to?"""
     history = row.get("overrideHistory")
-    return history is None or isinstance(history, list) and all(
-        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)
+    return (history is None or isinstance(history, list) and all(
+        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
+            row, history) and (row.get("fieldAssignment") is None or bool(field_evidence.assigned(row)))
 
 
-# The same for a query over ``mes.decisions``.
-ILLEGIBLE = """(json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
+def _good_is_signed(row, history):
+    """A person's good stands on an entry that says who gave it and, for a decision, which one it was and when. (A record
+    without any history, or one that repeats another record, is asked about elsewhere.)"""
+    if (row.get("humanVerdict") != "OK" or row.get("sorting") or not history or row.get("decisionSourceRun")
+            or row.get("carriedDecision")):
+        return True
+    said = checked_entry(history)
+    return (isinstance(said.get("actor"), str) and bool(said["actor"].strip())
+            and (said.get("event") != "decision" or bool(said.get("at") and said.get("revision"))))
+
+
+# The same for a query over ``mes.decisions``. SQLite 3.45 finds no column of the outer query in the ORDER BY of a
+# subquery ("no such column: body"), so the entry is found by its key.
+ILLEGIBLE = f"""((json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
     (json_type(body,'$.overrideHistory')!='array' or exists(
-        select 1 from json_each(body,'$.overrideHistory') where type!='object')))"""
+        select 1 from json_each(body,'$.overrideHistory') where type!='object')
+     or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.sorting') is not 1
+        and json_extract(body,'$.decisionSourceRun') is null
+        and json_extract(body,'$.carriedDecision') is null and (
+        select json_type(value,'$.actor') is not 'text' or trim(json_extract(value,'$.actor'))=''
+               or json_extract(value,'$.event')='decision' and (
+                   coalesce(json_extract(value,'$.at'),'')='' or coalesce(json_extract(value,'$.revision'),0)=0)
+        from json_each(body,'$.overrideHistory') where type='object' and key=coalesce(
+            case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement') then (
+                select max(key) from json_each(body,'$.overrideHistory')
+                where case when type='object' then json_extract(value,'$.stands') end) end,
+            (select max(key) from json_each(body,'$.overrideHistory') where type='object')))))
+    or {field_evidence.ODD_ASSIGNMENT})"""
 
 
 def unmatched(row, state):
     """Is this the pass of an inspected photo that its own record cannot support: an entry of its history cannot be read
-    (it could have been anything, a reject too), or the second person's word cannot be matched with the decision? It is
+    (it could have been anything, a reject too), nobody signed the good that stands, or the second person's word cannot be matched with the decision? It is
     no pass, with the two-person check on or off, until a person decides again: their decision writes the history anew
     from the inspection (``photo_history``), and the entry that could not be read is gone.
     ``state``: the project's catalogue state, or a function that reads it."""
@@ -1245,9 +1279,10 @@ def decision_response(request, project, rows, limit, format):
                 {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
             for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
                 row.pop(key, None)
-        if (row.get("fieldAssignment") or {}).get("withdrawn"):
+        assignment = field_evidence.assigned(row)
+        if row.get("fieldAssignment") and (not assignment or assignment.get("withdrawn")):
             row["fieldAssignment"] = None
-        elif (row.get("fieldAssignment") or {}).get("stream") == "audit" and audit_pending(row):
+        elif assignment.get("stream") == "audit" and audit_pending(row):
             hide_pending_prediction(row)
         stop = stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None
         if stop:
@@ -1550,6 +1585,8 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         db.execute("delete from mes.hook")
         # A stop notice may not have reached its first attempt yet. Keep it and any other
         # operational alert, but never forward an old decision or test to another receiver.
+        from . import unread_notices
+        unread_notices.sweep(db, "webhook")
         db.execute(f"""delete from mes.outbox where id not in (select id from mes.alert_first_failure)
                        and coalesce(json_extract(body,'$.type'),'') not in
                        ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS))
@@ -1603,9 +1640,13 @@ def readmit_alerts(db, now):
                   select id, unixepoch(failed_at) from mes.failed_alerts where unixepoch(failed_at) is not null""")
     # A round already in the outbox can outlive the window during downtime.
     # Preserve its failure for the operator, who can still start a manual round.
-    expired = db.execute(f"select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts {_EXPIRED}",
-                         _times(now)).fetchall()
-    for oid, kind, body, first, attempts in expired:
+    from . import unread_notices
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", _times(now)).fetchall()
+    for oid, body, first, attempts in expired:
+        kind = (unread_notices.read(body) or {}).get("type")
+        if kind is None:
+            _put_aside(db, oid, attempts)
+            continue
         last = db.execute("select at from mes.delivery_attempts where outbox_id=? order by id desc limit 1", (oid,)).fetchone()
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.failed_alerts values(?,?,?,?,?)", (oid, kind, body, at, attempts))
@@ -1620,7 +1661,7 @@ def deliver(directory):
     """Send the next notice that is due, and queue what the receiver has to be told of records that nobody wrote
     (``notice_follow``). Returns False when there was nothing to send."""
     from backend.engine.runtime_process_control import runtime_state_lock
-    from . import notice_follow
+    from . import notice_follow, unstarted
 
     if not (directory / FILE).is_file():
         return False   # nothing was ever queued
@@ -1631,10 +1672,8 @@ def deliver(directory):
             stack.enter_context(runtime_state_lock(directory, filename="alert-delivery.lock"))
         except ValueError:
             return False
-        try:
+        with unstarted.logged(directory, "What the receiver holds could not be compared with the records"):
             notice_follow.follow(directory)
-        except Exception:
-            logging.exception("What the receiver holds could not be compared with the records")
         return _deliver_one(directory)
 
 
@@ -1678,19 +1717,29 @@ def queue_notice(db, identifier, body, *, after=0, follow=False):
     return oid
 
 
-def _discard(db, oid, attempts, reason):
-    """Take a decision notice out of the queue without sending it, and say so in the delivery record."""
+def _put_aside(db, oid, attempts):
+    """Take a notice nobody can read out of the queue (``unread_notices``), and say so in the delivery record."""
+    from . import unread_notices
+    reason, kind = unread_notices.set_aside(db, "webhook", oid)
+    logging.warning("The queued notice %s cannot be read and was taken out of the queue (%s)", oid, reason)
+    _discard(db, oid, attempts, reason, kind)
+
+
+def _discard(db, oid, attempts, reason, kind="decision"):
+    """Take a notice out of the queue without sending it, and say so in the delivery record."""
     if not _attempt_has_kind(db):
         db.execute("alter table mes.delivery_attempts add column kind text")
     db.execute("""insert into mes.delivery_attempts(outbox_id,at,attempt,http_status,error,kind)
-                  values(?,?,?,null,?,'decision')""",
-               (oid, datetime.fromtimestamp(time.time(), timezone.utc).isoformat(), attempts + 1, reason))
+                  values(?,?,?,null,?,?)""",
+               (oid, datetime.fromtimestamp(time.time(), timezone.utc).isoformat(), attempts + 1, reason, kind))
     db.execute("delete from mes.outbox where id=?", (oid,))
 
 
 def _next_notice(db, now, decisions):
     """The next queued notice that is due, inside the ledger's write lock. A decision notice older than the
-    decision's current revision is dropped, first attempt or retry: the newer one was sent or is queued."""
+    decision's current revision is dropped, first attempt or retry: the newer one was sent or is queued. One that cannot
+    be read is put aside, and the next one has its turn."""
+    from . import unread_notices
     # What an upgrade changed is told with one number (``notice_follow.first_start``). Until a record was compared for
     # it, only a reject of it is sent.
     only = """and not (coalesce(case when json_valid(o.body) then json_extract(o.body,'$.verdict') end,'') not in ('불합격','NG')
@@ -1709,7 +1758,12 @@ def _next_notice(db, now, decisions):
                           (follow, now, now + DUE_HORIZON)).fetchone()
 
     while row := first(turn) or first(1 - turn):
-        notice = json.loads(row[1])
+        notice = unread_notices.read(row[1])
+        if notice is None and row[5] is None and (said := record_recovery.readable(row[1])) is not None and said.get("type") is None:
+            notice = said   # an object that names nothing and was numbered for no decision is sent as ever
+        if notice is None:
+            _put_aside(db, row[0], row[2])
+            continue
         if _attempt_kind(notice) != "decision":
             return row
         current = _notice_revision(db, notice["decisionId"])
@@ -1718,6 +1772,9 @@ def _next_notice(db, now, decisions):
             revision = _new_revision(db, notice["decisionId"])
             db.execute("update mes.outbox set revision=? where id=?", (revision, row[0]))
             return (*row[:5], revision)
+        if current is None:   # numbered, and for no decision anybody knows: the name in it is damaged
+            _put_aside(db, row[0], row[2])
+            continue
         if row[5] == current:
             return row
         _discard(db, row[0], row[2], "superseded")
@@ -1745,6 +1802,9 @@ def _claim(db, oid, attempts, notice):
 # Why a notice is held back (``CannotTell``): the one code and sentence of every place that counts them.
 NOTICE_UNREADABLE = "project_unreadable"
 NOTICES_HELD = "프로젝트 설정을 읽을 수 없어 합격 통보를 보류했습니다. 설정을 읽을 수 있게 되면 다시 확인해 보냅니다."
+
+
+NO_PASS = ("재검", "불합격", "REVIEW", "NG")
 
 
 class CannotTell(Exception):
@@ -1787,7 +1847,7 @@ def _answered(directory, notice):
 
     with connection(directory) as db:
         row = db.execute("select body from mes.decisions where id=?", (notice["decisionId"],)).fetchone()
-    item = json.loads(row[0]) if row else {}
+    item = record_recovery.readable(row[0] if row else None) or {}
     if item.get("source") != "api" or item.get("verdict") != "합격":
         return None
     return line_inference.current_answer(_manifest(directory), item)
@@ -1796,11 +1856,20 @@ def _answered(directory, notice):
 def _published(directory, notice):
     """A decision notice as it is sent now: the record as it stands, with the verdict every listing shows
     (``show_verdict``). The queued body is never sent as it was stored: the person's pass in it can wait for a
-    second person, or have been changed since. Returns None while the record or the project is being changed (the
+    second person, or have been changed since. A record that cannot be read is no pass: a re-check is told. Returns None while the record or the project is being changed (the
     notice is asked again in a moment), and False when the record is gone and the queued body is no reject or
     review. ``CannotTell`` when the project cannot be read; where its settings are lost (``pass_stops.settings_lost``) a
     pass is told as the re-check it is."""
-    from . import carried, pass_stops
+    from . import carried, notice_follow, pass_stops
+
+    def unreadable():
+        return notice if notice.get("verdict") in NO_PASS else json.loads(notice_follow.gone(directory, notice["decisionId"]))
+
+    def settings():
+        try:
+            return {} if lost else store.metadata(project)[0]
+        except ValueError as exc:   # of the project, not of this record
+            raise CannotTell(type(exc).__name__) from exc
 
     project = dict(project_dir=str(directory.parent))
     lost = pass_stops.settings_lost(project)
@@ -1832,21 +1901,32 @@ def _published(directory, notice):
             if run and db.execute("select 1 from mes.carry_pending where run=? and pid=?", (run, pid)).fetchone():
                 return None   # a repeat whose original changed: it is being returned to a person
         if row is None:
-            return notice if notice.get("verdict") in (None, "재검", "불합격", "REVIEW", "NG") else False
-        item = json.loads(row[0])
-        restore_sorting(item, directory, {})
-        stored = item.get("verdict")   # a very old record can have none
+            return notice if notice.get("verdict") in (None, *NO_PASS) else False
+        item = record_recovery.readable(row[0])
+        try:
+            restore_sorting(item, directory, {})
+            stored = item.get("verdict")   # a very old record can have none
+        except ODD:
+            return unreadable()
         if stored in ("합격", "OK") and not lost:
             project = _manifest(directory)   # no pass leaves while its project cannot be read
+            if pass_stops.starting(project):
+                return None   # asked again in a moment: no pass is told before the start of the project is made
             if not carried.ready(project):
                 raise CannotTell("unchecked")
-        held = show_verdict(item, lambda: {} if lost else store.metadata(project)[0]).get("verdict") != stored
+        try:
+            held = show_verdict(item, settings).get("verdict") != stored
+        except ODD:
+            return unreadable()
         stopped = None
         if item.get("verdict") in ("합격", "OK") and lost:
             stopped = pass_stops.UNREADABLE
         elif item.get("verdict") in ("합격", "OK"):
             with connection(directory) as db:
-                stopped = pass_stops.Stops(project, store.metadata(project)[0], db).reason(item)
+                stops = pass_stops.Stops(project, store.metadata(project)[0], db)
+                stopped = stops.reason(item)
+                if stopped == pass_stops.UNREADABLE and stops.odd(item):
+                    return unreadable()
     except (ApiV2Error, sqlite3.Error, OSError, ValueError) as exc:
         raise CannotTell(type(exc).__name__) from exc
     finally:
@@ -1908,9 +1988,9 @@ def _still_newest(directory, oid, attempts, notice, settings):
                 return False
             row = db.execute("select body from mes.decisions where id=?", (notice["decisionId"],)).fetchone()
             if not passing:
-                notice_follow.sending(db, oid, notice, json.loads(row[0]) if row else {})
+                notice_follow.sending(db, oid, notice, record_recovery.readable(row[0] if row else None) or {})
                 return True
-            now = _settings(directory) if held and row else None
+            now = _settings(directory) if held and row and not pass_stops.starting(project) else None
             if now is not None:
                 try:
                     project = _manifest(directory)
@@ -2056,7 +2136,7 @@ def _deliver_one(directory):
 def dispatch(app):
     stop = app.state.inspection_shutdown
     def loop():
-        from . import operations_status
+        from . import operations_status, unstarted
 
         next_input_check = 0.
         while not stop.wait(.25):
@@ -2069,29 +2149,23 @@ def dispatch(app):
                         continue
                     # One damaged project (any error, a record that is not an object included) is logged and
                     # skipped: it must never end this loop, which delivers every project's alerts.
-                    try:
+                    with unstarted.logged(folder, "Inspection input status unavailable"):
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                         operations_status.queue_alerts(project)
-                    except Exception:
-                        logging.exception("Inspection input status unavailable")
             for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
                 if stop.is_set():
                     return
-                try:
+                with unstarted.logged(file.parent, "Decision delivery ledger unavailable"):
                     if not file.is_symlink() and not file.parent.parent.is_symlink():
                         from .drift import queue_alerts
-                        try:
+                        with unstarted.logged(file.parent, "Drift evidence unavailable"):
                             queue_alerts(file.parent)
-                        except Exception:
-                            logging.exception("Drift evidence unavailable")
                         # A change of a setting can concern many records at once: more than one notice in a round,
                         # as long as the receiver takes them quickly.
                         until = time.monotonic() + ROUND_SECONDS
                         while deliver(file.parent) and time.monotonic() < until and not stop.is_set():
                             pass
-                except Exception:
-                    logging.exception("Decision delivery ledger unavailable")
     thread = threading.Thread(target=loop,name="InspectionWebhook",daemon=True)
     thread.start()
     background(app, thread)
