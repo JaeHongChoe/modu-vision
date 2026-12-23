@@ -41,6 +41,9 @@ def operating(server, trained, monkeypatch):
         state["designationHistory"] = [entry for entry in state.get("designationHistory") or []
                                        if not entry.get("filesChanged")]
     monkeypatch.setattr(session_reuse, "schedule", lambda *_: None)
+    with session_reuse._db(project) as db:  # what a test before this one compared is not known here, in any order
+        db.execute("delete from session_reuse")
+        db.commit()
     yield project, model_id, root
     for path in root.iterdir():
         if path.is_file() and path not in kept:

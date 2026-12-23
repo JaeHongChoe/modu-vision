@@ -17,8 +17,9 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import held_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import (
-    LATER, PASS, REJECT, REVIEW, Case, another_model, compared_again, hold, inspection_region, not_evaluated, passed_again, percent,
-    region_confirmed, rejected_elsewhere, second_person, undone, unlinked_reject, waiting, without_basis,
+    LATER, PASS, REJECT, REVIEW, Case, another_model, compared_again, hold, inspection_region, not_evaluated,
+    other_model_files, passed_again, percent, region_confirmed, rejected_elsewhere, second_person, undone,
+    unlinked_reject, waiting, without_basis,
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
@@ -156,6 +157,8 @@ TABLE = {
         ("another good label", OWN, settings(normalRevision=99), True),
         ("no good label", OWN, settings(normalLabelRequired=True), True)],
     "inspection_region": [("another region", OWN, settings(**REGION), True)],
+    # The files are asked once for a photo's record: nothing at a record shows that a file was written.
+    "model_files": [("other files of the same model", OWN, other_model_files, False)],
     "change_watch": [("held by the watch", OWN, lambda case: hold(case.project), True)],
     "line": [("the line no longer passes it", line_pass, objects("line"), False)],
     "stored_evaluation": [("the evaluation no longer allows it", OWN, a_defect_was_missed, False)],
