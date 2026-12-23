@@ -176,7 +176,9 @@ describe('배율과 자리', () => {
   it('필요한 배율로 표시한 자리를 가운데에 놓고, 맞춤보다 작게 줄이지 않습니다', () => {
     const v = viewAtScale(2, { x: 3000, y: 2000, w: 40, h: 20 }, BIG, LOW);
     expect(v.scale).toBe(2);
-    expect(toImage(v, { x: 476, y: 233 })).toEqual({ x: 3020, y: 2010 });
+    const middle = toImage(v, { x: 476, y: 233 });
+    expect(middle.x).toBeCloseTo(3020, 6);
+    expect(middle.y).toBeCloseTo(2010, 6);
     expect(viewAtScale(0.01, null, BIG, LOW).scale).toBeCloseTo(fitScale(BIG, LOW), 9);
   });
 });

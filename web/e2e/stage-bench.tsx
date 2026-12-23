@@ -61,7 +61,7 @@ function Screen() {
       keys: window.bench?.keys ?? [],
       told: window.bench?.told ?? [],
     };
-  });
+  }, [toast]);
   // 확인 화면처럼: 입력 칸에서 누른 키는 받지 않는다
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
