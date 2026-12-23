@@ -1813,6 +1813,10 @@ def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa:
         plan += [(kind, path) for path in _paths(Line(kind, 100, PEOPLE_OF_THE_REAL_TIER), REAL_LINE_ACTIONS, 2,
                                                  Line.resend)]
     _line_records(project, monkeypatch, len(plan))
+    # The catches that opened the gate have one person each. With the second check on they wait for their second, so the gate
+    # closes and every list reads the model's pass as a re-check (``field_evidence.summarize``, tested there). Here the
+    # subject is what people do on a record: the gate stays open.
+    monkeypatch.setattr(line_inference, "automatic_pass_held", lambda *_: None)
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     for index, (kind, _) in enumerate(plan):
         if kind != "model_pass":

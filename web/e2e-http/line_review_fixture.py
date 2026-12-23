@@ -26,6 +26,10 @@ def record(project, item, data=None):
 
 def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0):
     project = project_of(project_dir, project_id)
+    # The model that judged the photos. A project without any model has lost its settings, and no pass of it is shown.
+    with store.transaction(project) as state:
+        if "line-model" not in state["jobs"]:
+            store.add_job(state, "line-model", "training", last_state="done")
     ids = []
     for i in range(count):
         data = png(40 + i * 30, i)
