@@ -14,13 +14,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import reports
+from backend.api.v2 import carried, decision_records, reports, store
 from backend.team_server import make_app
 from backend.tests.test_review_claude_guard_2026_12_22 import line_records  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_api_v2 import imported, photos
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import known, require
-from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal, upload
+from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
 from backend.tests.test_review_pace_2026_12_20 import act, period, second_item
 from backend.tests.test_team_server import ORIGIN, PASSWORD, http_routes, login
 
@@ -170,10 +170,17 @@ class Copy:
                     raise
                 time.sleep(.05)
         shutil.copytree(source or self.seed, self.root)
+        # Another ledger is in place under a running server. It can get the file number of the one before; then only the
+        # first write notices the exchange and is refused once (``carried.require_compared``). Said here instead, so that
+        # the next request compares the records first.
+        folder = store.v2_dir(project_of(self.app.state.core, self.names["project_id"]))
+        decision_records.forget(folder)
+        carried.ledger_exchanged(folder)
         if world == "empty":
             return
-        decide(self.author, self.run, self.summary, 1, "NG" if world == "undo" else world,
-               0, visibleMs=600, seen=False).raise_for_status()
+        said = decide(self.author, self.run, self.summary, 1, "NG" if world == "undo" else world,
+                      0, visibleMs=600, seen=False)
+        assert said.is_success, said.text   # which refusal, when there is one
         if world == "undo":
             self.author.delete(self.photo + "/decision", params=dict(revision=1, policyRevision=self.policy)).raise_for_status()
 

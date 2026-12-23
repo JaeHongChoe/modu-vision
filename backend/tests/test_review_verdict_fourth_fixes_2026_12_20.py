@@ -139,7 +139,8 @@ def test_a_second_person_who_takes_a_disagreement_back_is_asked_again(team, monk
                  if item.get("run") == run_id(run)]
         assert [item["kind"] for item in items] == ["inspection"], items
         row = photo(clients["member"], run)
-        answer = decide(clients["member"], run, summary, 1, "NG", row["decisionRevision"], note="긁힘이 보입니다.")
+        # (No memo: a decision on an inspected photo takes none, ``shown.refuse_part``.)
+        answer = decide(clients["member"], run, summary, 1, "NG", row["decisionRevision"])
         assert answer.status_code == 200, answer.text
         assert photo(api, run)["disputedOpinion"] == "NG"
 
