@@ -68,12 +68,12 @@ if (
   const secrets = SECRETS.map((name) => process.env[name]).filter(
     (value) => value,
   );
+  const stdio = ['inherit', 'pipe', 'pipe'];
   // npx is a .cmd file on Windows, which only a shell starts.
-  const shell = process.platform === "win32";
-  const child = spawn(command, shell ? args.map((part) => `"${part}"`) : args, {
-    shell,
-    stdio: ["inherit", "pipe", "pipe"],
-  });
+  const child =
+    process.platform === 'win32'
+      ? spawn([command, ...args.map((part) => `"${part}"`)].join(' '), { shell: true, stdio })
+      : spawn(command, args, { stdio });
   through(child.stdout, process.stdout, secrets);
   through(child.stderr, process.stderr, secrets);
   child.on("error", (error) => {

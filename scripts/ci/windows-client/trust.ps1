@@ -16,8 +16,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows does not trust the certificate' }
 # the same listener in first-hour.spec.ts.
 wsl.exe -d team -u root -- bash /opt/linux_forged.sh other.example.internal 8444
 if ($LASTEXITCODE -ne 0) { throw 'the listener with the forged certificate did not start' }
-curl.exe --ssl-no-revoke -sS -o NUL 'https://other.example.internal:8444/'
-"curl.exe of Windows at the site with the forged certificate: exit $LASTEXITCODE"
-# 60: the peer's certificate cannot be authenticated
-if ($LASTEXITCODE -ne 60) { throw 'the forged certificate was not refused' }
+$said = (curl.exe --ssl-no-revoke -sS -o NUL 'https://other.example.internal:8444/' 2>&1 | Out-String).Trim()
+"curl.exe of Windows at the site with the forged certificate: exit $LASTEXITCODE, $said"
+# Windows names the reason: the certificate that signed it is not one that may sign (CERT_WRONG_USAGE), or no authority.
+if ($LASTEXITCODE -eq 0 -or $said -notmatch 'SEC_E_(CERT_WRONG_USAGE|UNTRUSTED_ROOT)') { throw 'the forged certificate was not refused' }
 exit 0

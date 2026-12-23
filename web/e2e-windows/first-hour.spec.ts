@@ -61,6 +61,7 @@ test('서버의 개인 키로 서명한 다른 사이트의 인증서는 신뢰�
   );
   const reason = /ERR_\w+/.exec(failed)?.[0];
   console.log(`a site signed with the server's key: ${reason}`);
+  // 이름과 날짜는 맞으므로, 막힌 까닭은 서명한 인증서에 그럴 자격이 없다는 것이다
   expect(reason).toMatch(/^ERR_CERT_(AUTHORITY_INVALID|INVALID)$/);
 });
 
