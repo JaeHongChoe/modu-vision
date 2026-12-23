@@ -601,6 +601,46 @@ def test_a_record_that_cannot_be_read_holds_the_sheet_by_name_and_everything_els
     assert row["name"] in ("odd.png", record["decisionId"]) and row["name"] in html and row["name"] in xml
 
 
+@pytest.mark.parametrize("truth", ["OK", "NG"])
+@pytest.mark.parametrize("odd", [
+    "line", [], {}, dict(config="line", wouldPass=True), dict(config={}, key="model", excluded=True),
+    dict(config={}, key=["model"], bundle="b"), dict(config={}, key="[]", rejected=True)],
+    ids=["text", "list", "empty", "config", "key-no-json", "key-no-text", "key-no-model"])
+def test_a_sample_assignment_nobody_can_interpret_is_not_a_missing_one(item, odd, truth):
+    """``field_evidence.assigned`` answers both with an empty one. A reject with a damaged one would else be a caught
+    defect, and a good one a good part, while the assignment may say that the model would have passed the photo, or that
+    it is excluded. Once a person decided again the record is written without it and counts."""
+    ready(item)
+    before = item.preview()
+    assert before["conclusion"] == "expandable"
+    record, = item.add(truth, name="odd.png")
+    counted = item.preview()
+    group = {"OK": "good", "NG": "defect"}[truth]
+    assert counted["photos"][group] == before["photos"][group] + 1 and codes(counted) == []
+
+    rewrite(item, record, json.dumps(dict(record, fieldAssignment=odd)))
+    sheet = item.preview()
+    assert sheet["holds"] == [dict(code="unreadable_records", count=1)] and sheet["conclusion"] == "hold"
+    assert (sheet["photos"], sheet["misses"], sheet["load"]) == (before["photos"], before["misses"], before["load"])
+    made = item.create()
+    _, _, (row,) = sheets.load(item.project, store.read_state(item.project), made["id"])
+    assert (row["kind"], row["name"], row["decisionId"]) == ("unreadable", "odd.png", record["decisionId"])
+
+    with ledger.connection(store.v2_dir(item.project)) as db:
+        ledger.save(db, dict(record, fieldAssignment=odd))
+    again = item.preview()
+    assert again["photos"] == counted["photos"] and again["conclusion"] == "expandable"
+
+
+def test_a_sample_assignment_of_the_usual_form_is_read(item):
+    ready(item)
+    before = item.preview()["photos"]
+    record, = item.add("NG")
+    rewrite(item, record, json.dumps(dict(record, fieldAssignment=dict(config={}, key='["model"]', wouldPass=True))))
+    sheet = item.preview()
+    assert codes(sheet) == ["missed_defects"] and sheet["photos"]["total"] == before["total"] + 1
+
+
 def test_a_damaged_record_that_was_decided_again_is_no_evidence_and_not_passed_over(item):
     """Nobody knows what the model had said: a reject is named as one that cannot be judged again."""
     ready(item)
@@ -656,4 +696,67 @@ def test_an_inspection_that_cannot_be_opened_does_not_stop_the_reading_of_the_ot
     evaluation_newness._catch_up(item.project, entries, {})
     stored = evaluation_newness.stored(item.project)
     assert wanted == ["a" * 32, "b" * 32]
-    assert (stored["a" * 64], stored["b" * 64]) == ((None, None), (None, "shown:" + "b" * 64))
+    assert stored == {"b" * 64: (None, "shown:" + "b" * 64)}
+    assert evaluation_newness.unopened(item.project) == {"a" * 64}  # looked for again, never stored as read
+
+
+@pytest.mark.parametrize("damage", [
+    lambda file: file.write_bytes(b"no database"), lambda file: file.unlink()], ids=["damaged", "gone"])
+def test_an_earlier_photo_whose_inspection_cannot_be_opened_holds_until_it_was_read(item, damage):
+    """Its picture is not known, so a later photo in another file may be the same one. Neither the period nor deleting
+    the inspection ends that; reading it does."""
+    import sqlite3
+    from contextlib import closing
+    from backend.api.v2 import inspection
+    earlier, run = saved(70), "f" * 32
+    file = inspection.home(item.project) / run / "run.sqlite"
+    file.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("create table evidence(pid integer primary key, details text)")
+        db.execute("insert into evidence values(1,?)", (
+            json.dumps(dict(pixels=evaluation_newness.identities(earlier)[1])),))
+    whole = file.read_bytes()
+    ready(item)
+    before = item.preview()
+    assert before["conclusion"] == "expandable"
+
+    item.add("NG", source="run", runId=run, rowId=1, decisionId=run + "-1", name="earlier.png", pixels=False,
+             photoHash=hashlib.sha256(earlier).hexdigest(), time=(datetime.now(timezone.utc) - timedelta(days=11)).isoformat())
+    damage(file)
+    keep(item, saved(70, format="BMP"), "NG")
+
+    def look(**period):
+        with sheets._guard:
+            sheets._shared.clear()  # a kept preview is up to a minute old
+        return item.preview(**period)
+
+    today = datetime.now(timezone.utc).astimezone().date().isoformat()
+    for sheet in (look(), look(), look(firstDay=(item.clock - timedelta(days=2)).date().isoformat(), lastDay=today)):
+        assert sheet["holds"] == [dict(code="unopened_inspections", count=1)] and sheet["conclusion"] == "hold"
+        assert (sheet["evidence"]["parts"], sheet["newness"]["compared"]) == (0, 0)  # the copy adds to no evidence
+    made = item.create()
+    _, _, outside = sheets.load(item.project, store.read_state(item.project), made["id"])
+    assert [(row["kind"], row["name"]) for row in outside] == [("unopened", "earlier.png")]
+    html, _, xml = files(item.api, item.api.post(f"{item.base}/evaluation-sheets/{made['id']}/reports"))
+    assert "earlier.png" in html and "earlier.png" in xml
+
+    item.deleted_run(run)
+    assert codes(look()) == ["unopened_inspections"]
+
+    file.write_bytes(whole)
+    sheet = look()
+    assert sheet["conclusion"] == "expandable" and sheet["photos"]["before_fixed"] == 1
+    assert sheet["misses"]["defectiveParts"] == sheet["evidence"]["parts"] == 97
+    assert item.api.get(f"{item.base}/evaluation-sheets/{made['id']}").json()["conclusion"] == "hold"
+
+
+def test_a_later_photo_whose_inspection_cannot_be_opened_is_only_not_compared(item):
+    """Nothing new rests on it, so it holds nothing; it is still looked for again."""
+    ready(item)
+    data, run = saved(71), "f" * 32
+    item.add("NG", source="run", runId=run, rowId=1, decisionId=run + "-1", pixels=False,
+             photoHash=hashlib.sha256(data).hexdigest())
+    sheet = item.preview()
+    assert sheet["conclusion"] == "expandable" and sheet["newness"]["notCompared"] == 1
+    assert (sheet["misses"]["defectiveParts"], sheet["evidence"]["parts"]) == (98, 97)
+    assert hashlib.sha256(data).hexdigest() not in evaluation_newness.stored(item.project)

@@ -217,6 +217,7 @@ def review_write(project, root):
             ensure_run_available(project, root.name)
             with connection(root) as db:
                 decision_records.begin_run_write(db, root)
+                carried.require_compared(project)
                 yield db
     finally:
         after_decision(project)
@@ -518,9 +519,10 @@ def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, proj
 
     def label_now():
         label = watch_copy_label(root, db, pid, limit, recipe=recipe, project=project)
-        # Before the records are compared with their inspections (a ledger that was exchanged) no pass leaves; the
-        # comparison moves the file.
-        return LABEL["REVIEW"] if listed and label == LABEL["OK"] and not carried.ready(project) else label
+        # Before the records are compared with their inspections (a ledger that was exchanged, a start that is under
+        # way) no pass leaves; the comparison moves the file.
+        return LABEL["REVIEW"] if listed and label == LABEL["OK"] and (
+            not carried.ready(project) or pass_stops.starting(project)) else label
 
     if project is not None:
         decision_records.begin_run_write(db, root)
@@ -569,10 +571,12 @@ def start_project(app, directory, waiting=None):
     """The steps of a start for one project. What one of them raises stops this project only: it is in the log with the
     project, no pass of it stands, and the follow-up loop starts it again (``unstarted``). Returns whether nothing
     raised. ``waiting`` gets the project whose comparison takes longer than a start waits; without it, a thread resumes
-    its inspections."""
+    its inspections. No pass enters a pass folder and none is told before the last step was made (``pass_stops.starting``,
+    ``unstarted.started``)."""
     from backend.api.routes_project import _load_project_unfenced
 
     project = None
+    pass_stops.beginning(str(directory / "v2"))
     try:
         project = _load_project_unfenced(directory)
         runs = (directory / "v2" / "inspections").is_dir()
@@ -593,6 +597,8 @@ def start_project(app, directory, waiting=None):
             resume_after(app, [(check, directory, project)])
         else:
             waiting.append((check, directory, project))
+        if not runs or check is None:
+            unstarted.started(project)
     except Exception as exc:
         unstarted.failed(directory, project, exc)
         return False
@@ -607,6 +613,7 @@ def resume_after(app, waiting):
                 return
             try:
                 resume_inspections(app, project_request(app, project), project)
+                unstarted.started(project)
             except Exception as exc:
                 unstarted.failed(directory, project, exc)
 
@@ -2441,6 +2448,7 @@ def _commit_review(project, root, reviewer, apply):
             inspection_counts.ensure(root)
             with connection(root) as db:
                 decision_records.begin_run_write(db, root)
+                carried.require_compared(project)
                 for _, write in waiting:
                     db.execute("savepoint review_photo")
                     try:
@@ -2689,7 +2697,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         decision_records.run_record(db, root, project_id, spec, pid, field_state=field_state)
         # A watch may have copied this photo as a pass. If it is no pass any more, that copy leaves the pass folder.
         live_copies.take_back(project, db, root, pid,
-                              "second_check_disagreement" if disagreement else "decision_changed", user)
+                              "second_check_disagreement" if disagreement else "decision_changed", user, judged=True)
         return shown_photo(db, project, request, root, project_id, pid)
 
     # Undo and overrides (including a second-person disagreement) take their own turn.
@@ -2750,7 +2758,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         decision_records.run_record(db, root, project_id, recipe, pid,
                                     field_state=store.metadata(project)[0] if item.get("fieldAssignment") else None)
         # A region a person confirms as a defect ends the photo's pass like any other change.
-        live_copies.take_back(project, db, root, pid, "region_decision_changed", user)
+        live_copies.take_back(project, db, root, pid, "region_decision_changed", user, judged=True)
         result = photo_view(db, root, project_id, photo(db, pid))
         checks_now(request, project)
         attach_settlements(db, request, jid, [result])

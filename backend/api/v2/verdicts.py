@@ -81,6 +81,7 @@ REGION = "region"
 PERSON = (DECIDE, AGREE, DISAGREE, UNDO, LEGACY, SETTLE)
 OWN = (DECIDE, AGREE, DISAGREE, SETTLE)   # the actions a person can take back
 CONFLICT = "conflicting_decisions"
+DELETED_REJECT = "deleted_inspection_reject"   # a person rejected the same picture in an inspection that was deleted
 SOURCE_CHANGED = "source_decision_changed"
 SECOND_CHECK_PENDING = "second_check_pending"
 BLOCKED = "REVIEW"               # line reason: a person's decision was taken back and none is left

@@ -68,6 +68,8 @@ def hold_text(hold, sheet):
         "unresolved_risk": f"불합격 의견이 있었지만 확정되지 않은 합격 후보 사진이 {n}장 있습니다.",
         "restore_unconfirmed": "백업에서 복원한 상태를 프로젝트 담당자가 아직 확인하지 않았습니다.",
         "unreadable_records": f"내용을 읽을 수 없는 판정 기록이 {n}건 있습니다. 놓친 불량이 들어 있을 수 있습니다.",
+        "unopened_inspections": (f"기준 고정 전에 검사한 사진 {n}장의 검사 파일을 열 수 없습니다. 뒤에 검사한 사진이 같은 사진인지 확인할 수 "
+                                 "없어 새 근거로 세지 않습니다."),
         "comparing": f"보관한 사진 {n}장을 아직 대조하지 못했습니다.",
         "uncompared_defects": (f"사진을 대조할 수 없는 불량 부품을 빼면 근거가 부족합니다. 불량 부품 {n}개를 더 확인하고 "
                                "하나도 놓치지 않아야 합니다."),
@@ -289,7 +291,7 @@ def make(request, project, identifier, generated, job_id):
 
     missed = table("놓친 불량 사진", lambda r: r["category"] == "defect" and r["passCandidate"])
     kinds = {"miss": "놓친 불량", "risk": "확정되지 않은 합격 후보", "unanswered": "현재 기준으로 다시 판정하지 못한 불량",
-             "unreadable": "내용을 읽을 수 없는 판정 기록"}
+             "unreadable": "내용을 읽을 수 없는 판정 기록", "unopened": "검사 파일을 열 수 없어 대조하지 못한 사진"}
     others = Table("집계 밖의 놓친 불량과 미확정 사진", ("번호", "구분", "사진", "부품 번호", "접수 시각"),
                    [[i, kinds[r["kind"]], r["name"], r["partId"], stamp(r["time"])] for i, r in enumerate(outside, 1)])
     tables, full = (Tables([summary, limit_table, record, groups, missed, others, *more]) for more in ([], [table("사진 목록", lambda r: True)]))

@@ -140,6 +140,10 @@ def _usable(item):
 
 
 def _read_one(did, record, state, stops, modes, directory):
+    if record.get("fieldAssignment") is not None and not field_evidence.assigned(record):
+        # ``assigned`` gives none for one nobody can interpret. Here it is no missing one: whether the photo was a pass
+        # candidate, was excluded or shows a part of another photo would be lost without a word.
+        raise ValueError("The sample assignment of the record cannot be interpreted")
     item = {name: record.get(name) for name in KEPT}
     item["decisionId"] = did
     item["criterion"] = criterion_of(record.get("policy"))

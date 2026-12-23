@@ -88,7 +88,8 @@ MAX_RECORDS = 100_000
 HoldCode = Literal[
     "no_photos", "missed_defects", "missed_elsewhere", "inputs_unverified", "unconfirmed", "conflicting",
     "undetermined", "insufficient_defects", "safety_stop", "limit_unset", "load_unobserved", "load_over_limit",
-    "unresolved_risk", "uncompared_defects", "comparing", "restore_unconfirmed", "unreadable_records"]
+    "unresolved_risk", "uncompared_defects", "comparing", "restore_unconfirmed", "unreadable_records",
+    "unopened_inspections"]
 Category = Literal["defect", "good", "unconfirmed", "conflicting", "unjudged", "undetermined",
                    "training", "before_fixed", "repeated", "ineligible", "linked", "missed_part", "opposed", "unidentified"]
 FixedBy = Literal["designation", "threshold", "normal_label", "region", "enhancement", "criterion_change", "unknown"]
@@ -487,7 +488,8 @@ def fixed_at(state, model, criterion, records, now):
 
 def figures(project, state, first=None, last=None, *, now=None):
     """The sheet as the stored records support it now, one row per photo of the selection, and one row per photo outside
-    its counts that holds it (a miss, an open risk, a record nobody can read) or that could not be judged again."""
+    its counts that holds it (a miss, an open risk, a record nobody can read, an earlier photo whose inspection cannot be
+    opened) or that could not be judged again."""
     from . import display_names, drift_watch, evaluation_newness
     from .operation_time import zone_name
     now = now or datetime.now(timezone.utc)
@@ -531,14 +533,17 @@ def figures(project, state, first=None, last=None, *, now=None):
     missed = {row["key"] for row in defects if row["passCandidate"]}
     undecided = {row["key"] for row in rows if row["category"] == "undetermined"}
     others = {}
+
+    def beside(kind, item):
+        return dict(kind=kind, name=item.get("name"), partId=item.get("partId"), time=item["arrived"].isoformat(),
+                    decisionId=item["decisionId"], runId=item.get("runId"), rowId=item.get("rowId"))
+
     for kind in ("miss", "risk", "unanswered"):
         for item in records:
             key = picture(item)
             if item[kind] and key not in others and key not in missed and not (
                     kind == "unanswered" and key in undecided):
-                others[key] = dict(kind=kind, name=item.get("name"), partId=item.get("partId"),
-                                   time=item["arrived"].isoformat(), decisionId=item["decisionId"],
-                                   runId=item.get("runId"), rowId=item.get("rowId"))
+                others[key] = beside(kind, item)
     counts = {kind: sum(row["kind"] == kind for row in others.values()) for kind in ("miss", "risk", "unanswered")}
 
     # A caught part is one unit however many photos show it. A miss stands for itself.
@@ -592,6 +597,8 @@ def figures(project, state, first=None, last=None, *, now=None):
     hold("missed_elsewhere", counts["miss"], counts["miss"])
     hold("unresolved_risk", counts["risk"], counts["risk"])
     hold("unreadable_records", unread, len(unread))
+    gaps = newness["gaps"]
+    hold("unopened_inspections", gaps, len(gaps))
     hold("no_photos", not chosen)
     hold("inputs_unverified", not known or tally["unidentified"], tally["unidentified"] or None)
     hold("comparing", newness["unread"], newness["unread"])
@@ -600,7 +607,8 @@ def figures(project, state, first=None, last=None, *, now=None):
     hold("undetermined", tally["undetermined"], tally["undetermined"])
     if not missed_parts and not evidence["met"]:
         enough = whole is not None and whole <= target
-        hold("uncompared_defects" if enough else "insufficient_defects", True, evidence["additionalParts"])
+        # With an inspection that cannot be opened no photo counts as compared; more parts would not help then.
+        hold("uncompared_defects" if enough else "insufficient_defects", not (enough and gaps), evidence["additionalParts"])
     hold("safety_stop", stop)
     hold("limit_unset", capacity.reviewsPerShift is None)
     if capacity.reviewsPerShift is not None and chosen:
@@ -641,7 +649,7 @@ def figures(project, state, first=None, last=None, *, now=None):
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
     return SheetFigures(**sheet), rows, sorted(
-        [*others.values(), *unread], key=lambda row: (row["kind"], row["time"] or "", row["decisionId"]))
+        [*others.values(), *(beside("unopened", item) for item in gaps), *unread], key=lambda row: (row["kind"], row["time"] or "", row["decisionId"]))
 
 
 def classify(chosen, before, hashes, groups, copies=None, same=None, known=None):

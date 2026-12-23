@@ -59,6 +59,7 @@ export function holdText(hold: SheetHold, sheet: SheetFigures): string {
     unresolved_risk: `불합격 의견이 있었지만 확정되지 않은 합격 후보 사진이 ${n}장 있습니다.`,
     restore_unconfirmed: '백업에서 복원한 상태를 프로젝트 담당자가 아직 확인하지 않았습니다.',
     unreadable_records: `내용을 읽을 수 없는 판정 기록이 ${n}건 있습니다. 놓친 불량이 들어 있을 수 있습니다.`,
+    unopened_inspections: `기준 고정 전에 검사한 사진 ${n}장의 검사 파일을 열 수 없습니다. 뒤에 검사한 사진이 같은 사진인지 확인할 수 없어 새 근거로 세지 않습니다.`,
     comparing: `보관한 사진 ${n}장을 아직 대조하지 못했습니다.`,
     uncompared_defects: `사진을 대조할 수 없는 불량 부품을 빼면 근거가 부족합니다. 불량 부품 ${n}개를 더 확인하고 하나도 놓치지 않아야 합니다.`,
     no_photos: '모델과 기준을 고정한 뒤 검사한 사진이 없습니다.',
@@ -94,6 +95,9 @@ export const holdAction: Record<SheetHold['code'], Action> = {
     text: '어느 모델의 어떤 판정인지 확인할 때까지 확대를 보류합니다. 기간을 바꿔도 없어지지 않습니다. 평가표를 만들면 보고서에 기록 이름이 나옵니다. 관리자에게 알려 기록 점검을 요청하고, 재검으로 표시된 기록은 부품을 확인해 판정을 확정하십시오.',
     to: 'records',
     link: '결정 기록 보기',
+  },
+  unopened_inspections: {
+    text: '관리자에게 알려 해당 검사의 파일을 백업에서 복원하십시오. 파일을 읽으면 보류가 끝납니다. 기간을 바꾸거나 새 부품을 더 검사하거나 그 검사를 삭제해도 없어지지 않습니다. 평가표를 만들면 보고서에 사진 이름이 나옵니다.',
   },
   restore_unconfirmed: {
     text: '백업 뒤의 판정과 설정 변경은 복원한 자료에 없습니다. 복원 시각을 확인한 뒤 복원한 상태를 확인하십시오.',

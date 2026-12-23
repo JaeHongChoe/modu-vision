@@ -16,6 +16,10 @@ A picture inspected before this store existed is read once from the original the
 the line photo kept for a reviewer) and stored (``catch_up``). Until that is done the sheet holds. A picture of which
 nothing was kept stays without pixels for good: it is counted, and it does not carry a conclusion.
 
+A picture whose inspection cannot be opened is not one of those: its pixels exist and nobody could read them. It is on
+record as such (``unopened``) and looked for again at every computation. While one from before the criterion was fixed is
+missing, any later photo could be the same picture in another file, so none counts as compared and the sheet holds.
+
 Only the exact file that was judged is read (its hash must match the record). A photo that was compressed again, resized
 or turned has other pixels and is not recognized.
 """
@@ -50,6 +54,7 @@ def _open(project):
     directory = store.v2_dir(project)
     with closing(sqlite3.connect(directory / FILE, timeout=15)) as db, db:
         db.execute("create table if not exists photos(digest text primary key, file text, shown text)")
+        db.execute("create table if not exists unopened(digest text primary key)")
         yield db
 
 
@@ -71,6 +76,15 @@ def stored(project):
     except sqlite3.DatabaseError as exc:
         raise ApiV2Error(409, "photo_pixels_unavailable",
                          "사진 대조 기록을 읽을 수 없어 평가표를 계산하지 못했습니다. 관리자에게 백업 확인을 요청하십시오.") from exc
+
+
+def unopened(project):
+    """The file hashes whose inspection could not be opened when they were looked for. One that was read since is in
+    ``stored`` as well. Kept in the store: deleting the inspection afterwards does not make its photos known."""
+    if not (store.v2_dir(project) / FILE).is_file():
+        return set()
+    with _open(project) as db:
+        return {digest for digest, in db.execute("select digest from unopened")}
 
 
 def keep(project, data, read=identities):
@@ -118,9 +132,13 @@ def drain():
 
 # ---------------------------------------------------------------- originals that were never read
 
+def _is_run(run):
+    return isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run) is not None
+
+
 def _run_folder(project, item):
     run = item.get("runId")
-    if not isinstance(run, str) or not re.fullmatch("[a-f0-9]{32}", run):
+    if not _is_run(run):
         return None
     root = inspection.home(project) / run
     return None if root.is_symlink() or not (root / "run.sqlite").is_file() else root
@@ -161,13 +179,17 @@ def _line_originals(directory, digests):
 
 def _catch_up(project, items, extra):
     """Read every original the server keeps of ``items``, in their order, and store what it shows. What was not kept is
-    stored without pixels, so that it is not looked for again."""
+    stored without pixels, so that it is not looked for again. What could not be read because its inspection cannot be
+    opened, or is not there although nobody deleted it, is noted in ``unopened`` instead."""
     directory = store.v2_dir(project)
-    roots, runs = {}, {}
+    deleted = inspection.deleted_run_ids(store.read_state(project))
+    roots, runs, closed = {}, {}, set()
     for item in items:
         run = item.get("runId")
         if run not in roots:
             roots[run] = _run_folder(project, item)
+            if roots[run] is None and _is_run(run) and run not in deleted:
+                closed.add(run)
         if roots[run] is not None:
             runs.setdefault(roots[run], []).append(item)
     shown = {}
@@ -175,8 +197,14 @@ def _catch_up(project, items, extra):
         try:
             shown.update(_run_pixels(root, rows))
         except (sqlite3.Error, *decision_records.ODD):
-            # Its photos stay without this value, which is never favourable; the other inspections are still read.
+            closed.add(root.name)  # the other inspections are still read
             logging.warning("The inspection %s could not be read for the evaluation sheet", root.name, exc_info=True)
+
+    noted = unopened(project)
+    shut = noted | {item["photoHash"] for item in items if item.get("runId") in closed}
+    if shut - noted:
+        with _open(project) as db:
+            db.executemany("insert or ignore into unopened values(?)", [(digest,) for digest in shut - noted])
 
     def work(entry, kept):
         digest, item = entry
@@ -195,7 +223,7 @@ def _catch_up(project, items, extra):
         digest = item["photoHash"]
         if roots[item.get("runId")] is not None or digest in originals:
             entries.append((digest, item))
-        else:
+        elif digest not in shut:
             lost[digest] = None, None
     put(project, lost)
     with ThreadPoolExecutor(WORKERS, thread_name_prefix="photo-pixels") as pool:
@@ -204,7 +232,8 @@ def _catch_up(project, items, extra):
             wanted = [digest for digest, item in batch
                       if not isinstance(item, Path) and roots[item.get("runId")] is None]
             kept = _line_originals(directory, wanted) if wanted else {}
-            put(project, dict(pool.map(lambda entry: work(entry, kept), batch)))
+            put(project, {digest: found for digest, found in pool.map(lambda entry: work(entry, kept), batch)
+                          if any(found) or digest not in shut})
 
 
 _running = {}
@@ -256,7 +285,9 @@ def compare(project, state, model, hashes, seen, first, rest):
     comparison matters most (they are read first), ``rest`` every other record.
 
     Returns ``copies`` ({file hash: "training" or "before_fixed"}) and ``same`` ({file hash: the first file hash with
-    the same pixels}) over all of them, ``compared`` (the file hashes with both values) and the counts of the sheet."""
+    the same pixels}) over all of them, ``compared`` (the file hashes with both values) and the counts of the sheet.
+    ``gaps``, one record for each photo of ``seen`` whose inspection cannot be opened: while there is one, ``compared``
+    is empty, because every other photo could be that picture in another file."""
     pixels = stored(project)
     missing = {}
     for item in [*first, *seen, *rest]:
@@ -267,7 +298,9 @@ def compare(project, state, model, hashes, seen, first, rest):
     if missing or reserved:
         catch_up(project, list(missing.values()), reserved)
         pixels = stored(project)
-    unread = sum(digest not in pixels for digest in [*missing, *reserved])
+    shut = unopened(project) - pixels.keys()
+    unread = sum(digest not in pixels for digest in [*(missing.keys() - shut), *reserved])
+    gaps = {item["photoHash"]: item for item in reversed(seen) if item.get("photoHash") in shut}
     trained, with_pixels = known_pixels(project, state, model, hashes, pixels)
     earlier = {item["photoHash"] for item in seen if item.get("photoHash")}
     earlier_shown = {pixels[digest][1] for digest in earlier if digest in pixels} - {None}
@@ -282,7 +315,8 @@ def compare(project, state, model, hashes, seen, first, rest):
         elif shown in earlier_shown and digest not in earlier:
             copies[digest] = "before_fixed"
         same[digest] = owner.setdefault(shown, digest) if shown else digest
-    compared = {digest for digest in same if None not in pixels[digest]}
+    compared = {digest for digest in same if None not in pixels[digest]} if not gaps else set()
     return copies, same, compared, dict(
-        knownPhotos=len(hashes), knownWithPixels=with_pixels, unread=unread, earlierPhotos=len(earlier),
+        knownPhotos=len(hashes), knownWithPixels=with_pixels, unread=unread, gaps=list(gaps.values()),
+        earlierPhotos=len(earlier),
         earlierWithPixels=sum(bool((pixels.get(digest) or (None, None))[1]) for digest in earlier))

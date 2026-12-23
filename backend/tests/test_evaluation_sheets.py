@@ -885,7 +885,9 @@ def test_only_a_manager_makes_a_sheet_sets_the_limit_or_states_one_photo_per_par
 
 
 def test_a_reviewer_who_still_owes_a_second_opinion_reads_the_same_figures(item, monkeypatch):
-    """No figure is refused because something waits, and none tells what a first person said (ruling of 2026-12-23)."""
+    """No figure is refused because something waits (ruling of 2026-12-23). The figures do not tell a first person's
+    good: that photo counts as one nobody has decided. A first person's reject is in force at once and is counted, here
+    as at every exit."""
     from backend.api.v2 import routes
     item.add("NG", overrideHistory=[dict(at=item.clock.isoformat(), actor="first", decision="NG", revision=1)],
              lineSecondCheck=dict(state="pending", decision="NG", first="first"))
@@ -908,5 +910,5 @@ def test_a_reviewer_who_still_owes_a_second_opinion_reads_the_same_figures(item,
     for answer in (everybody[2], shown := answers[2].json()):
         answer["selection"].pop("end")  # the moment of the request
     assert [answers[0].json(), answers[1].json(), shown] == everybody
-    # The photo a first person answered and the one nobody answered are the same to the reader.
     assert "unconfirmed" in codes(shown) and shown["waitingPhotos"] == 2
+    assert shown["load"]["waiting"] == 1  # the reject is no 확인 대기 any more

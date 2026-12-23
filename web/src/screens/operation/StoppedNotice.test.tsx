@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { StoppedNotice } from './StoppedNotice';
 
 const stopped = {
+  noticeKey: '0123456789abcdef',
   projectId: 'p1',
   name: '브래킷 검사',
   since: '2026-12-23T08:00:00Z',
