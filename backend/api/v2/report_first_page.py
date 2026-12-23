@@ -355,7 +355,7 @@ def _evaluated_again(project, entry, photos, zone):
 def change_sentence(since, again=False):
     """How many photos changed since the training, and what that means for the figures of this page. ``again``: one of
     them is of the later evaluation (``재평가``), and the sentence is not about that one."""
-    which = "재평가로 표시한 수치를 뺀 평가 수치는" if again else "이 보고서의 평가 수치는"
+    which = "재평가를 뺀 평가 수치는" if again else "이 보고서의 평가 수치는"
     changed = f"학습 후 {photo_changes(since['change'])} {which} {THEN}로 낸 값"
     if since["evaluated"]:
         return (f"{changed}이며 현재 이름표의 수치가 아닙니다. "

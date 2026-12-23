@@ -240,6 +240,9 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     assert again.status_code == 201, again.text
     report_, scores = again.json(), again.json()["metrics"]
     page, cells, _ = model_report(server, pid, model, tmp_path)
+    if scores["missed"]:   # the training decides: the first tile is then the figure of this evaluation
+        assert "재평가 · 놓친 불량" in cells
+        sentence = sentence.replace("이 보고서의 평가 수치는", "재평가를 뺀 평가 수치는")
     assert sentence in page and never not in page
     line, = [cell for cell in cells if f"시험 사진 {report_['originalTotal']}장 중 {report_['evaluated']}장 사용" in cell]
     defects = sum((corrected["id"] == p["id"]) != (p["label"] == "NG") for p in tested)
@@ -289,7 +292,10 @@ def test_a_figure_of_the_later_evaluation_is_not_called_one_of_the_training_time
     assert [kpi.label for kpi in cover.kpis] == ["재평가 · 놓친 불량", "학습 당시 이름표 · 과검출"]
     (_, sentence), = cover.facts
     assert "이 보고서의 평가 수치" not in sentence
-    assert "재평가로 표시한 수치를 뺀 평가 수치는 학습 당시 이름표로 낸 값이며 현재 이름표의 수치가 아닙니다." in sentence
+    assert "재평가를 뺀 평가 수치는 학습 당시 이름표로 낸 값이며 현재 이름표의 수치가 아닙니다." in sentence
+    many = dict(since, change=dict(count=49_380, added=12_345, removed=12_345, edited=24_690, splitOnly=12_345), evaluated=12_345)
+    longest = report_first_page.change_sentence(many, True)
+    assert report_cover.clip(longest) == longest   # the first page shows it whole
 
 
 # ------------------------------------------------------------------------------------------------ S337
@@ -378,7 +384,7 @@ def test_the_times_of_every_first_page_name_the_zone_the_tables_name(reviewers, 
     zone_named(page, cells, zone, "생성 시각", "기간")
 
 
-def test_the_times_of_a_model_report_and_of_an_evaluation_sheet_name_the_zone(server, tmp_path):  # noqa: F811
+def test_the_times_of_a_model_report_name_the_zone(server, tmp_path):  # noqa: F811
     from backend.api.v2.display_names import shown_zone, zone_label
 
     _, api = server
@@ -433,6 +439,7 @@ def test_the_evaluation_sheet_says_how_many_good_photos_are_of_a_deleted_inspect
     assert made["photos"]["good"] == 4 and made["photos"]["goodInDeletedRuns"] == 2
     page, _, sheets = files(item.api, item.api.post(f"{item.base}/evaluation-sheets/{made['id']}/reports"))
     text = html.unescape(re.sub(r"<[^>]+>", " ", page if isinstance(page, str) else page.decode()))
+    assert re.search(r"생성 시각\s+\d{4}-\d\d-\d\d \d\d:\d\d \(UTC\)", text)   # S340
     assert "서로 다른 사진 6장 중 · 검사 기록 7건 중 확인 대기 2건" in text
     assert "재검률 100.0% · 판정한 검사 기록 7건 중" in text
     deleted = "양품으로 확인 4장 가운데 2장은 삭제한 검사에만 기록이 있어 검사 화면에서 다시 열 수 없습니다."
