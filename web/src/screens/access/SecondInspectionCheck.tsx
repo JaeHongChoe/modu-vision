@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api';
@@ -56,13 +56,14 @@ const photoOf = (projectId: string, item: QueueItem) => {
 /** 되돌린 사진을 다시 맡을 때의 항목 번호: 같은 두 사람 확인이 다시 기다리거나, 일반 재검으로 남는다. */
 export const reopenItems = (item: QueueItem, photo: { run: string; id: number }): QueueItem[] => [
   item,
-  {
-    id: `inspection/${photo.run}-${photo.id}`,
-    kind: 'inspection',
+  // 서버는 사람의 기록이 바뀌어 다시 기다리는 재검을 'blocked/'로, 그 밖의 재검을 'inspection/'으로 센다.
+  ...(['blocked', 'inspection'] as const).map((kind) => ({
+    id: `${kind}/${photo.run}-${photo.id}`,
+    kind,
     claimedBy: null,
     run: photo.run,
     photoId: String(photo.id),
-  },
+  })),
 ];
 
 /** 검사 사진의 두 사람 확인인가 (사진·이름표의 두 사람 확인은 다른 화면이다) */
@@ -198,8 +199,11 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
     },
   });
   /** 되돌릴 수 있는 답: 방금 이 사진에 기록했거나(다음 사진을 아직 열지 못했다) 바로 앞 사진에 기록했다 */
-  const last: Answer | undefined =
-    save.isSuccess && !finished ? { item, choice: save.variables.choice } : passed.last;
+  const given = save.isSuccess && !finished ? save.variables.choice : undefined;
+  const last = useMemo<Answer | undefined>(
+    () => (given ? { item, choice: given } : passed.last),
+    [given, item, passed.last],
+  );
   const lastPhoto = last ? photoOf(projectId, last.item) : null;
   const undo = useMutation({
     mutationFn: async (answer: Answer) => {

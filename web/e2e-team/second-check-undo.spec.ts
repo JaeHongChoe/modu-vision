@@ -288,7 +288,7 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await expect(lead.getByText(/앞서 직접/)).toHaveCount(0);
     });
 
-    const item = `inspection/${first.id}-1`;
+    const item = `blocked/${first.id}-1`; // 의견이 갈려 다시 기다리는 재검의 번호
     const form = page.getByRole('form', { name: '이견 정리' });
     await test.step('다른 사람이 맡은 동안에는 정리할 수 없다: 화면도 서버도 받지 않는다', async () => {
       const act = (action: string) =>
@@ -339,6 +339,41 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await expect(form).toBeVisible();
       const left = await stored(first.run);
       expect([left.verdict, left.settlement.toSettle]).toEqual(['REVIEW', true]);
+    });
+
+    await test.step('다른 의견을 되돌리면 그 사진이 재검으로 다시 열리고, 그 사실을 한 문장으로 말한다', async () => {
+      const third = await inspect(3300);
+      await look(one.page, third.run + '/photos/1');
+      const passed = await send(one.page, third.run + '/photos/1/decision', 'POST', {
+        decision: 'OK',
+        revision: 0,
+        policyRevision: third.policyRevision,
+      });
+      expect(passed.status).toBe(200);
+      await two.page.goto('/');
+      await two.page
+        .locator('.queue-row', { hasText: name })
+        .filter({ hasText: '두 사람 확인' })
+        .getByRole('button', { name: /맡고 확인 시작/ })
+        .click();
+      await expect(agree).toBeEnabled();
+      await confirmKey(two.page, 'd');
+      await expect(line).toContainText('No. 1 · 다른 의견으로 기록했습니다');
+      await expect(two.page.getByRole('button', { name: '오늘 화면 열기' })).toBeVisible();
+      await two.page.keyboard.press('z');
+      const review = two.page.locator('.review');
+      await expect(review).toContainText(
+        'No. 1 · 방금 기록한 불합격 의견을 되돌렸습니다. 이 사진은 재검으로 남아 있으며, 합격으로 확정하면 다른 사람의 확인이 한 번 더 필요합니다.',
+      );
+      await expect(
+        review.getByRole('button', { name: '불합격으로 확정', exact: true }),
+      ).toBeEnabled();
+      const left = await stored(third.run);
+      expect([left.decision, left.verdict, left.returnedFor]).toEqual([
+        null,
+        'REVIEW',
+        'decision_undone',
+      ]);
     });
   } finally {
     await one.context.close();

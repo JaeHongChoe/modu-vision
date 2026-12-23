@@ -414,7 +414,7 @@ export function fakeProjectAccess(
       if (b.action === 'claim') {
         if (heldByOther.has(key)) throw new ApiError('claimed', '다른 사람이 검토 중입니다.');
         if (
-          b.item.startsWith('second/inspection/') &&
+          /^(second\/inspection|inspection|blocked)\//.test(b.item) &&
           (completed.has(key) || !inspection(id).some((item) => item.id === b.item))
         )
           throw new ApiError('not_found', '검토 항목을 찾을 수 없습니다.');

@@ -19,7 +19,7 @@ from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers, undo  # noqa: F401
 from backend.tests.test_join_fixes_2026_12_23 import third_manager
 from backend.tests.test_second_opinion_in_review_2026_12_23 import REVIEW as SECOND
-from backend.tests.test_second_opinion_in_review_2026_12_23 import waiting  # noqa: F401
+from backend.tests.test_second_opinion_in_review_2026_12_23 import decision_records_verdict, waiting  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
 
@@ -57,15 +57,18 @@ def test_the_undo_of_an_agreement_takes_the_copy_out_of_the_pass_folder_and_the_
 
 
 def test_the_undo_of_an_agreement_keeps_both_entries_and_corrects_the_receiver(waiting):  # noqa: F811
+    before = waiting.left(SECOND)
     waiting.in_the_review("OK").raise_for_status()
     agreed = waiting.left(SECOND)
-    assert (agreed["verdict"], agreed["sent"][-1]) == (PASS, PASS)
+    assert agreed["sent"][-1] == PASS
     progress = waiting.api.get(waiting.run).json()["secondCheckVersion"]
 
     answer = undo_photo(waiting.other, waiting, SECOND)
     assert answer.status_code == 200, answer.text
     after = waiting.left(SECOND)
-    assert (after["verdict"], after["opinion"], after["history"]) == (REVIEW, None, [("decision", "OK", "admin")])
+    assert {**after, "sent": None} == {**before, "sent": None}   # rows, record, lists and claims, for both people
+    assert (after["opinion"], after["history"]) == (None, [("decision", "OK", "admin")])
+    assert decision_records_verdict(waiting, SECOND) == REVIEW
     assert after["sent"] == [*agreed["sent"], REVIEW]   # the correction, once
     kept = answers(waiting.project)[waiting.key(SECOND) + "/undone/1"]
     assert (kept["who"], kept["action"], kept["undone"]["who"]) == ("member", "agree", "member")
@@ -138,7 +141,7 @@ def test_the_undo_of_a_reject_given_as_the_second_person_leaves_the_photo_in_re_
         revision=row["decisionRevision"], policyRevision=part.summary["policyRevision"]))
     assert answer.status_code == 200, answer.text
     left = answer.json()
-    assert (left["decision"], left["verdict"], left["reasonCode"], left.get("secondCheck")) == (
+    assert (left["decision"], left["verdict"], left["returnedFor"], left.get("secondCheck")) == (
         None, "REVIEW", "decision_undone", None)
     floor.check(part, REVIEW)
     # The first person's own pass still stands behind the photo, so the second person's pass is not enough by itself …
@@ -234,8 +237,8 @@ def disputed(api, other, base):
 def test_a_photo_somebody_else_holds_is_not_settled(reviewers, word):  # noqa: F811
     api, other, base, project = reviewers
     run, summary, revision = disputed(api, other, base)
-    item, act = f"inspection/{run_id(run)}-1", lambda who, what: who.post(
-        base + "/review/actions", json=dict(item=item, action=what))
+    item, = [row["id"] for row in other.get(base + "/review").raise_for_status().json()["items"] if row.get("run") == run_id(run)]
+    act = lambda who, what: who.post(base + "/review/actions", json=dict(item=item, action=what))  # noqa: E731
     act(other, "claim").raise_for_status()
     before = photo(api, run)
     refused = settle(api, run, summary, word, revision)
