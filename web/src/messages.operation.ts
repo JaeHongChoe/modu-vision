@@ -7,6 +7,7 @@ import type { ReentryEvidence } from './api/generated';
 import type { DesignationOrigin, ValidationFacts } from './api/designation';
 import type { FieldAssessment } from './api/generated';
 import { particle } from './domain/josa';
+import { formatShortId } from './domain/format';
 import { num } from './domain/num';
 import { classReview } from './messages.routing';
 
@@ -393,6 +394,12 @@ export const overview = {
   todo: {
     title: '지금 할 일',
     review: (n: number) => `재검 ${ko(n)}장`,
+    /** 재검 전체를 나눈 수. 담당자와 보기 전용에게만 보인다. */
+    parts: (first: number, waiting: number) =>
+      first
+        ? `이 가운데 첫 판정이 필요한 사진 ${ko(first)}장, 두 번째 확인을 기다리는 사진 ${ko(waiting)}장`
+        : '모두 두 번째 확인을 기다리는 사진입니다.',
+    startFirstAria: (start: string, n: number) => `${start} · 첫 판정이 필요한 사진 ${ko(n)}장`,
     linePhotos: (n: number) => `라인 재검 ${ko(n)}장`,
     linePhotoScope: '사진을 보관한 라인 판정 중 다른 사람이 맡은 건은 뺍니다.',
     /** 사진을 보관하지 않은 기록이 섞이면 장이 아니라 건으로 세고, 그 수를 따로 밝힌다. */
@@ -402,6 +409,8 @@ export const overview = {
     lineStart: '라인 재검 확인 시작',
     second: (n: number) => `두 사람 확인 ${ko(n)}장`,
     secondScope: '직접 판정한 사진과 다른 사람이 맡은 사진은 제외합니다.',
+    /** 두 번째 확인을 기다리는 합격은 현재 판정이 재검이다. 그래서 위의 재검 수에도 들어 있다. */
+    secondIncluded: '이 가운데 재검으로 표시된 사진은 위의 재검 수에도 들어 있습니다.',
     secondStart: '두 사람 확인 시작',
     secondStartAria: (n: number) => `두 사람 확인 ${ko(n)}장 시작`,
     secondError: '두 사람 확인 목록을 불러오지 못했습니다.',
@@ -762,6 +771,31 @@ export const overview = {
       `업데이트하면서 이전 버전이 남긴 판정 기록을 다시 읽었습니다${when ? ` (${when})` : ''}. 되돌린 확정이 무엇이었는지 기록에 남지 않은 검사 사진 ${num(photos)}장과 라인 기록 ${num(lines)}건은 이전 화면의 판정을 그대로 두되 합격으로 세지 않습니다. 합격이었던 기록은 재검으로 바꾸었으므로 검사 목록과 라인 재검 목록에서 다시 판정하십시오.`,
     link: '검사 목록 보기',
   },
+  unlinkedReject: {
+    title: '어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격을 내보내지 않습니다',
+    body: (count: number) =>
+      `저장된 기록이 손상되었거나 없어져 불합격 기록 ${num(count)}건을 해당 사진과 연결할 수 없습니다. 같은 부품이 합격으로 나갈 수 있으므로, 아래 기록을 모두 해결할 때까지 이 프로젝트의 합격은 재검으로 표시하고 알림과 사본에서도 합격으로 내보내지 않습니다.`,
+    listLabel: '확인할 불합격 기록',
+    item: (name: string | null, run: string | null, photoId: number | null) =>
+      `${name ?? '이름을 알 수 없는 사진'}${run ? ` · 검사 ${formatShortId(run)}` : ' · 라인 기록'}${photoId ? ` · 사진 ${num(photoId)}번` : ''}`,
+    why: {
+      picture: '원본 사진을 확인할 수 없음',
+      record: '결정 기록과 검사 파일을 읽을 수 없음',
+      line: '라인 결정 기록을 읽을 수 없음',
+    },
+    todo: {
+      picture:
+        '부품을 확인한 뒤 해당 검사에서 이 사진을 다시 판정하십시오. 불합격을 유지하려면 서버 관리자에게 원본 사진의 복원을 요청하거나 해당 검사를 보관한 뒤 삭제하십시오.',
+      record:
+        '서버 관리자에게 이 검사의 백업 복원을 요청하십시오. 복원한 뒤 서버를 다시 시작하면 다시 대조합니다.',
+      line: '부품을 확인한 뒤 이 기록을 다시 판정하십시오. 불합격을 유지하려면 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
+      lineLost:
+        '이 기록은 다시 판정할 수 없습니다. 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
+    },
+    openRun: '검사 열기',
+    openLine: '다시 판정',
+    more: (count: number) => `그 밖에 ${num(count)}건이 더 있습니다.`,
+  },
   singleLine: {
     title: '한 사람의 판정으로 합격이 된 라인 사진이 있습니다',
     body: (count: number, when: string | null) =>
@@ -775,6 +809,44 @@ export const overview = {
     ) =>
       `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''}${reviewer ? ` · 판정한 사람 ${reviewer}` : ''}${when ? ` · ${when}` : ''}`,
     more: (count: number) => `그 밖에 ${num(count)}건이 더 있습니다.`,
+  },
+  /** 업그레이드나 설정 변경 한 번으로 여러 기록의 합격이 바뀐 경우 (passesChanged) */
+  passesChanged: {
+    title: (upgrade: boolean) =>
+      upgrade
+        ? '업그레이드한 기준으로 합격이 바뀐 기록이 있습니다'
+        : '프로젝트 설정에 따라 합격이 바뀐 기록이 있습니다',
+    /**
+     * told: 바뀐 기록 가운데 통보한 건수. null이면 통보한 적이 있는 기록만 견준 수라서 그렇게 적는다
+     * (업그레이드는 기록마다 통보하지 않으므로 undefined).
+     */
+    body: (
+      ended: number,
+      standing: number,
+      lines: number,
+      when: string | null,
+      told?: number | null,
+    ) =>
+      [
+        ended
+          ? `합격${told === null ? '으로 통보한' : '이던'} 기록 ${num(ended)}건이 재검으로 바뀌었습니다.`
+          : '',
+        standing
+          ? `재검${told === null ? '으로 통보한' : '이던'} 기록 ${num(standing)}건이 합격으로 확정되었습니다.`
+          : '',
+        typeof told === 'number' ? `이 가운데 ${num(told)}건은 통보 주소에 보냅니다.` : '',
+        lines ? `이 가운데 라인 기록은 ${num(lines)}건입니다.` : '',
+        when ? `(${when})` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    upgradeNote:
+      '통보 주소와 메일에는 기록마다 알리지 않고 건수와 목록의 위치를 한 번 알립니다. 이미 합격으로 내보낸 부품이 있는지 목록에서 확인하십시오.',
+    settingNote: '통보 주소에는 기록마다 통보하고, 메일에는 건수와 목록을 한 통으로 알립니다.',
+    listLabel: '합격이 바뀐 기록',
+    item: (name: string | null, part: string | null, verdict: string) =>
+      `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''} · 지금 ${verdict}`,
+    all: (count: number) => `전체 ${num(count)}건 보기`,
   },
   withdrawnLine: {
     title: '라인에 합격으로 답한 부품을 확인하십시오',
@@ -790,22 +862,45 @@ export const overview = {
       drift_recheck: '변화 감지로 다시 확인',
       same_photo_other_part: '다른 부품 번호의 같은 사진',
       carried_pass_ended: '이어받은 합격 종료',
+      record_damaged: '결정 기록 손상',
     } as Record<string, string>,
     link: '다시 판정',
     noPhoto: '사진이 보관되지 않은 기록입니다. 부품을 직접 확인한 뒤 판정하십시오.',
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
   },
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트, 읽을 수 없는 검사 (stopped). 할 일은 서버 문장이 말한다 */
+  stopped: {
+    title: {
+      project_settings_unreadable: '프로젝트 설정을 읽을 수 없습니다',
+      project_not_started: '서버가 시작하지 못한 프로젝트입니다',
+      inspections_unreadable: '읽을 수 없는 검사가 있습니다',
+    },
+    body: (message: string, since: string | null) =>
+      since ? `${message} (${since}부터)` : message,
+    inspections: (ids: readonly string[]) =>
+      `검사 번호 ${ids.slice(0, 3).join(', ')}${ids.length > 3 ? ` 외 ${num(ids.length - 3)}건` : ''}`,
+    /** 이 프로젝트에서 일하는 사람인지 서버가 지금 알 수 없을 때 */
+    unnamed: '이름을 확인할 수 없는 프로젝트',
+  },
   passCopy: {
     title: '합격을 거둔 사진의 사본을 확인하십시오',
+    /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
+    titleWaiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
+    /** 프로젝트 설정을 읽을 수 없어 합격 사본을 모두 재검 폴더로 옮겼을 때 */
+    titleUnread: '프로젝트 설정을 읽을 수 없어 합격 사본을 재검 폴더로 옮겼습니다',
+    unread: (since: string | null) =>
+      `${since ? `${since}부터 ` : ''}프로젝트 설정을 읽을 수 없어 합격 폴더의 사본을 재검 폴더로 옮겼습니다. 관리자가 백업에서 프로젝트 설정을 복원해야 합니다. 서버가 1분마다 다시 확인하며, 설정을 다시 읽으면 합격인 사진의 사본은 합격 폴더로 돌아갑니다.`,
     missing: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     waiting: (count: number) =>
-      `합격 판정을 거둔 사진 ${num(count)}장의 사본을 합격 폴더에서 아직 옮기지 못했습니다. 판정별 복사 폴더에 연결할 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
-    moved: (count: number) =>
-      `그 밖에 ${num(count)}장의 사본은 합격 폴더에서 재검 폴더로 옮겼습니다.`,
+      `사진 ${num(count)}장의 사본을 현재 판정의 폴더로 아직 옮기지 못했습니다. 판정은 저장되었지만 파일은 다른 폴더에 있습니다. 판정별 복사 폴더에 연결하고 쓸 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
+    moved: (count: number) => `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
     stateWaiting: '옮기지 못함',
+    /** 옮기지 못한 사본이 지금 있는 폴더와 옮길 폴더. 아직 찾아보지 못했으면 지금 있는 폴더를 모른다 */
+    way: (place: string | null | undefined, target: string) =>
+      place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,
     item: (name: string | null, folder: string, when: string | null) =>
       `${name ?? '이름 없는 사진'} · ${folder}${when ? ` · ${when}` : ''}`,
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
@@ -895,6 +990,7 @@ export const overview = {
       reject_suspended: '자동 불합격 중지',
       pass_copy_missing: '거둔 합격의 사본 없음',
       line_pass_withdrawn: '라인 합격의 근거 판정 변경',
+      passes_changed: '여러 기록의 합격 변경',
     },
     delivery: (id: number) => `전송 번호 ${id}`,
     detail: (at: string, attempts: number, zone: string) =>
@@ -970,8 +1066,10 @@ export const overview = {
     partialTrial: (n: number) => `읽은 기록 중 비운영 검사 ${ko(n)}장을 제외했습니다.`,
     empty: '오늘 기록된 판정이 없습니다.',
     failed: '오늘 판정을 불러오지 못했습니다.',
-    summaryUnavailable:
-      '내용을 확인할 수 없는 판정이 있어 오늘 합계를 표시하지 않습니다. 관리자에게 프로젝트와 날짜를 알려 기록 점검을 요청하십시오.',
+    /** 해석할 수 없는 이력이 있는 기록은 재검으로 세고 번호를 말한다 */
+    unreadable: (n: number) =>
+      `판정 이력을 해석할 수 없는 사진 ${ko(n)}장을 재검으로 셌습니다. 검사를 열어 다시 판정하십시오.`,
+    unreadableList: '판정 이력을 해석할 수 없는 사진의 결정 번호',
     unavailable: '이 서버는 결정 기록을 제공하지 않아 오늘의 판정 수를 표시할 수 없습니다.',
     records: '기록 보기',
   },

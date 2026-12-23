@@ -84,3 +84,41 @@
 | 예행 7 `pass_progress.conditions` | 해당 없음. 그 파일이 이 바탕에 없다 |
 | 07:49, 08:03, 08:14, 08:20에 더한 규칙(역할과 무관한 숫자, 정정 통보, 두 방향의 복사 폴더, 가림의 범위) | 남김. 줄기의 마지막 상태와 함께 온다. 그 차이를 합칠 때 같은 파일을 다시 돌린다 |
 
+## 시험 결과
+
+마지막 줄을 뺀 모든 결과는 `f19900cc5`에서 얻었다. 그 뒤에는 이 보고서만 바뀌었다. **전체 백엔드 시험은 돌리지 않았다.** 이 Mac에서 돌린 것은 고치는 동안의 확인이며 결과로 세지 않는다.
+
+| 레인과 실행 | 범위 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---|---|---|---|---|
+| mvg pytest 51226686616 | 이 브랜치의 시험 파일과 출구 표 등 25개, 바뀐 코드를 읽는 파일 15개 | 1,356 | 4 | 29 | 0 |
+| mvg pytest 51221891219 | 판정, 이어받기, 정리, 검토, 통보, 추이 파일 43개 | 802 | 5 | 7 | 12 |
+| mvg engine 51230923067 | 실제로 학습하는 파일 5개 | 132 | 4 | 0 | 2 |
+| mvg web 51221306862 | 형 검사, 문법 검사, 단위 시험, 묶음 | 성공 | 0 | | |
+| mvg browser 51233943872 | `drift-watch`, `operation` | 17 | 0 | 0 | 0 |
+| mvg http 51234380278 | `field` | 5 | 0 | 0 | 0 |
+| mvr | 공개 레인이 받지 않는 파일 2개 (제품 코드는 `f19900cc5`와 같다) | 6 | 0 | 1 | 0 |
+
+### 실패 13건은 모두 줄기의 바탕에서 온다
+
+이 병합이 만든 실패는 남아 있지 않다.
+
+| 시험 | 실행 | 근거 |
+|---|---|---|
+| `test_review_verdict_fixes_2026_12_18.py::test_the_upgrade_follows_withdraws_or_marks_unverified_…` | 51226686616 | 알려진 목록. `eb22b4286` 그대로에서도 같은 줄에서 실패하는 것을 확인했다 |
+| `test_inspection_runs.py::test_grouped_rejection_returns_every_copy_…` | 51226686616 | 알려진 목록 |
+| `test_crosscheck_resultcounts_2026_12_22.py::test_raise_during_read` | 51221891219 | 알려진 목록 |
+| `test_crosscheck_verdict_round6_2026_12_22.py::test_settlement_and_dispute_same_revision` | 51221891219 | 알려진 목록 |
+| `test_inspection_carry.py` 3건 (`test_worker_carry_block_and_resolution`, `test_running_inspection_uses_new_target_on_next_photo`, `test_review_can_confirm_or_overturn_…`) | 51221891219 | 알려진 목록 |
+| `test_inspection_runs.py::test_overlapping_review_commits_…` 2건 | 51226686616 | 코드를 읽은 판단이며 `eb22b4286`에서 돌려 보지는 않았다. 줄기의 `current_verdicts` → `stopped_passes`가 저장하는 중에 프로젝트 설정을 읽는다. 시험의 프로젝트에는 설정 파일이 없어 처음 읽을 때 프로젝트 잠금을 한 번 더 잡고, 시험이 잠금에 놓은 차단기가 깨진다. 이 병합은 그 길을 바꾸지 않았다 |
+| `test_crosscheck_paths.py::test_real_model_passes_nothing_by_itself_…` 2건 (`detection-boxes-True`, `segmentation-masks-True`) | 51230923067 | 합격을 이어받는다고 기대한다(C1과 반대). 줄기의 뒤 커밋 `112d56bf6`이 고쳤다 |
+| `test_crosscheck_paths.py::test_upgrade_that_returns_a_stale_repeat_…` | 51230923067 | 줄기의 뒤 커밋 `dd31b2845`가 고쳤다 |
+| `test_assistant_product_journeys.py::test_draft_boxes_wait_for_human_then_train` | 51230923067 | 줄기의 결함이며 뒤 커밋 `6aeba70e0`이 고쳤다. 줄기 보고서의 설명을 따랐다 |
+
+### 돌리지 않은 것과 결과를 얻지 못한 실행
+
+- 낱말이 겹쳐 목록에 들었던 파일 가운데 이 API를 쓰지 않는 41개, 바뀐 코드를 거의 읽지 않는 14개, 학습 후보 10개는 돌리지 않았다. 레인이 가득 차 있어 바뀐 것을 읽는 파일로 줄였다.
+- `mvg team`은 돌리지 않았다. 팀 화면 시험 가운데 변화 감지, 복사, 바뀐 사유 이름을 쓰는 것이 없다.
+- 51180914611은 두 시간 동안 288건 뒤에서 멈춰 있어 다음 실행으로 끝냈다. 멈춘 자리는 `test_assistant_decision_preview.py`나 `test_assistant_product_journeys.py`다. 앞의 파일은 따로 돌려 통과했고, 뒤의 파일은 학습 엔진이 있는 레인에서 끝까지 돌았다. 엔진이 없는 레인에서 학습을 기다린 것으로 보이지만 확인하지는 않았다.
+- 51212854146은 기계가 스스로 꺼져 결과가 없다.
+- 51203562006(`498dcab02`)의 실패 37건 가운데 36건을 고쳤다. 20건은 평가 CSV의 이름을 불러오지 않은 내 잘못이었고, 나머지는 위의 표에 적은 기대와 표시다. 남은 1건은 위의 첫 줄이다.
+

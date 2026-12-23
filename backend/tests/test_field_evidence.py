@@ -149,9 +149,12 @@ def _second_verdict(db, item, state, truth="NG", revision=1):
 
 
 def _second_state(**changes):
+    # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with; one without a verdict of its
+    # own is no agreement. The agreement here is stored as the product stores it now.
     key = "second/inspection/run-1/1"
     opinion = dict(id=key, item=key, kind="second", source="inspection", firstReviewer="first",
-                   run="run", photoId="1", who="second", action="agree", decision="NG", at="2026-01-01T00:01:00Z")
+                   run="run", photoId="1", who="second", action="agree", decision="NG", verdict="NG",
+                   at="2026-01-01T00:01:00Z")
     return dict(secondCheckPercent=100, reviewResults={key: dict(opinion, **changes)})
 
 

@@ -30,6 +30,7 @@ stored as a hold yet, no finished look for ``drift_gate.STALL`` seconds, or none
 Every input is known by the id of its registration (``folder:<id>``, ``line:<key id>`` with whatever the line adds to
 it), never by a name: a new registration under an old name is a new input.
 """
+import copy
 import json
 import logging
 import re
@@ -303,6 +304,27 @@ def _failed(facts):
     return bool(((facts or {}).get("look") or {}).get("failed"))
 
 
+LASTS = 60.             # a watch that says nothing for longer than this is no moment any more (``momentary``)
+_STARTED = time.monotonic()
+_SILENT = {}            # project folder -> since when every look at it raises (monotonic)
+
+
+def momentary(state, code):
+    """Is ``code``, why a pass is a re-check now, only that the watch cannot say anything at this moment: its first look
+    of this run is not done, the last one is a little too old, or it raised once? Every question asked now is answered on
+    the strict side then, but what was given stays as it is (no file leaves its folder, no receiver gets a correction),
+    like for settings that cannot be read for one round (``pass_stops.settings_round``). After ``LASTS`` seconds the watch
+    is lost, and every exit follows."""
+    if code != FAILED or _ENDED.is_set() or holds(state) is None or getattr(state, "directory", None) is None:
+        return False
+    try:
+        look = (_facts(state) or {}).get("look")
+    except sqlite3.Error:
+        look = None
+    seen = look["at"] if look and look["run"] == drift_gate.RUN else _STARTED
+    return time.monotonic() - min(seen, _SILENT.get(str(state.directory), seen)) < LASTS
+
+
 def blind(state, model_id):
     """Whether the watch cannot say anything about this model just now, for the project's status."""
     try:
@@ -556,10 +578,11 @@ def ordered(db, directory):
     db.execute("create index if not exists mes.drift_order_input on drift_order(model,stream,seq)")
     db.execute("create table if not exists mes.drift_note(id text primary key, stream text, aside integer not null default 0)")
     numbered_before = db.execute("select coalesce(max(seq),0) from mes.drift_order").fetchone()[0]
+    readable = "(select id,at,case when json_valid(body) then body end as body from mes.decisions)"
     db.execute(f"""insert or ignore into mes.drift_order(id,model,stream) select id,{_MODEL.format('body')},{_STREAM.format('body')}
-        from mes.decisions where id not in (select id from mes.drift_order) order by at,id""")
+        from {readable} where id not in (select id from mes.drift_order) order by at,id""")
     changes = None
-    for run, in db.execute("select distinct substr(id,1,32) from mes.decisions where id like '%-%' "
+    for run, in db.execute(f"select distinct substr(id,1,32) from {readable} where id like '%-%' "
                            "and json_extract(body,'$.source') in ('run','watch')").fetchall():
         if not re.fullmatch(r"[0-9a-f]{32}", run):
             continue   # not the record of an inspection
@@ -660,6 +683,32 @@ def streams(directory, model_id):
             "where s.k is not null) select k from s where k is not null", dict(m=model_id))]
 
 
+_named = set()   # the records named in the log by this process
+
+
+def _as_record(identifier, body):
+    """The ledger record in ``body``, or None when the watch cannot read what it needs of it. Such a record is named once
+    in the log and counts as a photo without a judgement: a few change nothing, many close the input (``in_range``), and
+    every other record is read. Its own pass is held at the exits (``pass_stops``)."""
+    from . import decision_records, record_recovery
+    row = record_recovery.readable(body)
+    try:
+        if (row is not None and row["decisionId"] == identifier and all(
+                row.get(key) is None or isinstance(row[key], dict)
+                for key in ("fieldAssignment", "inputStats", "policy", "lineKey"))
+                and isinstance(row.get("receivedAt", 0.), (int, float, type(None)))
+                and isinstance((row.get("fieldAssignment") or {}).get("receivedAt", 0.), (int, float, type(None)))
+                and datetime.fromisoformat(row["time"])):
+            return row
+    except decision_records.ODD:
+        pass
+    if identifier not in _named and len(_named) < decision_records.NAMED:
+        _named.add(identifier)
+        logger.warning("The drift watch cannot read the decision record %s; it counts as a photo without a judgement",
+                       identifier)
+    return None
+
+
 def window(directory, model_id, start, size=WINDOW, stream=None):
     return _window(directory, model_id, start, size, stream)[0]
 
@@ -678,13 +727,17 @@ def _window(directory, model_id, start, size=WINDOW, stream=None):
     with decision_records.connection(directory) as db:
         ordered(db, directory)
         cursor = db.execute(
-            "select o.seq,d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
+            "select o.seq,o.id,d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
             f"where o.model=? {'' if stream is None else 'and o.stream=? '}and o.seq>? and o.aside=0 "
-            "and coalesce(json_extract(d.body,'$.trial'),0)=0 and json_extract(d.body,'$.verdict') is not '건너뜀' "
-            "and coalesce(json_extract(d.body,'$.sorting'),0)=0 order by o.seq desc",
+            "and case when json_valid(d.body) then coalesce(json_extract(d.body,'$.trial'),0)=0 "
+            "and json_extract(d.body,'$.verdict') is not '건너뜀' "
+            "and coalesce(json_extract(d.body,'$.sorting'),0)=0 else 1 end order by o.seq desc",
             (model_id, *(() if stream is None else (stream,)), start["seq"] or 0))
-        for seq, body in cursor:
-            row = json.loads(body)
+        for seq, identifier, body in cursor:
+            row = _as_record(identifier, body)
+            if row is None:
+                skipped += 1
+                continue
             if boundary is not None:
                 received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
                 if (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary:
@@ -951,6 +1004,7 @@ def _known(directory, model):
 def tick(directory, *, force=False, stop=None):
     """Evaluate the operating model's window when new photos arrived; record changes, place holds, alert.
     ``stop``: the service's stop signal; nothing is written once it is set."""
+    from . import decision_records
     from .drift import model_state
     manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
     project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
@@ -965,6 +1019,8 @@ def tick(directory, *, force=False, stop=None):
         model = state.get("activeModelId")
         note_recalls_left(project)
         facts, here = _known(directory, model)
+        if facts is None and here is None and not (directory / decision_records.FILE).is_file():
+            return None   # nobody decided anything here yet: nothing is written down (every input stays closed)
         if facts and facts["lost"] and here is not None:
             _start_again(directory, project, model, facts["lost"])
             state = model_state(project)
@@ -993,6 +1049,7 @@ def tick(directory, *, force=False, stop=None):
     except Exception:
         with _SEEN_LOCK:
             _SEEN.pop(key, None)
+            _SILENT.setdefault(key, begun)
         try:
             drift_gate.fail(directory, look or drift_gate.number(directory), state.get("activeModelId"))
         except sqlite3.Error:
@@ -1000,38 +1057,32 @@ def tick(directory, *, force=False, stop=None):
         raise
     ended = None
     try:
-        with _meta(project) as (db, fresh):
-            if stop is not None and stop.is_set():
-                return None
-            if (fresh.get("activeModelId") != state.get("activeModelId") or fresh.get(REFERENCE) != state.get(REFERENCE)
-                    or beginning(fresh, model) != beginning(state, model) or fresh.get(HOLD) != state.get(HOLD)
-                    or fresh.get(HOLDS) != state.get(HOLDS)):
-                return None
-            found, changed = (drift_gate.read(directory)["found"].get(model) if model else None), False
-            if found:
+        found = drift_gate.read(directory)["found"].get(model) if model else None
+        if stop is not None and stop.is_set():
+            return None
+        if not state.get(PENDING) and not found and not _take_up(
+                copy.deepcopy({key: value for key, value in state.items() if key != "jobs"}), project, model, results, reference):
+            # Nothing to store and nothing to tell: no lock is taken. Settings that change meanwhile make what is confirmed
+            # below void by themselves (``_basis``).
+            fresh, notices = state, []
+        else:
+            with _meta(project) as (db, fresh):
+                if stop is not None and stop.is_set():
+                    return None
+                if (fresh.get("activeModelId") != state.get("activeModelId") or fresh.get(REFERENCE) != state.get(REFERENCE)
+                        or beginning(fresh, model) != beginning(state, model) or fresh.get(HOLD) != state.get(HOLD)
+                        or fresh.get(HOLDS) != state.get(HOLDS)):
+                    return None
                 # Whichever look found it, and whatever the photos since then look like. Without the same standing it has
                 # been stored as a hold already, or its designation is over.
-                ended = found["basis"]
-                if ended == _standing(fresh, model) and not held(fresh, model) and hold_level(fresh) is not None:
-                    _hold(fresh, model, found)
-                    changed = True
-            if model and holds(fresh) is None:
-                if held(fresh, model):
-                    fresh[HOLDS] = _next_number(fresh)
-                else:
-                    _hold(fresh, model, _unreadable(project, model))
-                changed = True
-            measured = _measured(results)
-            if model and measured:
-                changed = _apply(fresh, project, model, measured, reference, placed=changed) or changed
-            elif fresh.pop(WATCH, None) is not None:
-                changed = True
-            if changed:
-                db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
-            notices = fresh.get(PENDING, [])
-            basis = _basis(fresh, model)
-            clear = [] if not model or not reference or held(fresh, model) else [
-                stream for stream, result in results.items() if in_range(result)]
+                found = drift_gate.read(directory)["found"].get(model) if model else None
+                ended = found and found["basis"]
+                if _take_up(fresh, project, model, results, reference, found):
+                    db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
+                notices = fresh.get(PENDING, [])
+        basis = _basis(fresh, model)
+        clear = [] if not model or not reference or held(fresh, model) else [
+            stream for stream, result in results.items() if in_range(result)]
     except Busy:
         _told(directory, project, model)
         raise
@@ -1040,6 +1091,7 @@ def tick(directory, *, force=False, stop=None):
     drift_gate.finish(directory, look, model, begun, ledger=here, basis=basis, confirmed=clear, at=now_iso())
     with _SEEN_LOCK:
         _TOLD.pop(key, None)
+        _SILENT.pop(key, None)
         _SEEN[key] = (None if any(map(issues, results.values())) else signature, begun)
     _flush(directory, project, notices)
     return headline(results, state)
@@ -1084,6 +1136,8 @@ def dispatch(app):
     Every project is looked at by itself: one that is slow or does not answer keeps its own worker, never another
     project. Returns an event that is set when every project had its first look, successful or not."""
     from . import decision_records
+    global _STARTED
+    _STARTED = time.monotonic()
     stop, failing, busy, guard = app.state.inspection_shutdown, set(), set(), threading.Lock()
     looked, waiting, first = threading.Event(), set(), None   # the projects of the first round without a look yet
     _ENDED.clear()
@@ -1096,7 +1150,8 @@ def dispatch(app):
             pass   # looked at again on the next round
         except Exception:
             if directory not in failing:
-                logger.exception("Drift watch unavailable")
+                logger.exception("The drift watch cannot look at the project in %s: its automatic passes are held, and "
+                                 "every other project is looked at", directory.parent.name)
             failing.add(directory)
         finally:
             with guard:
@@ -1147,6 +1202,25 @@ def dispatch(app):
     thread.start()
     decision_records.background(app, thread)
     return looked
+
+
+def _take_up(fresh, project, model, results, reference, found=None):
+    """Put into the project's state what this look says. ``found``: a change that is not stored as a hold yet. Returns
+    whether that changed the state."""
+    changed = False
+    if found and found["basis"] == _standing(fresh, model) and not held(fresh, model) and hold_level(fresh) is not None:
+        _hold(fresh, model, found)
+        changed = True
+    if model and holds(fresh) is None:
+        if held(fresh, model):
+            fresh[HOLDS] = _next_number(fresh)
+        else:
+            _hold(fresh, model, _unreadable(project, model))
+        changed = True
+    measured = _measured(results)
+    if model and measured:
+        return _apply(fresh, project, model, measured, reference, placed=changed) or changed
+    return fresh.pop(WATCH, None) is not None or changed
 
 
 def _apply(fresh, project, model, results, reference, placed=False):
@@ -1219,14 +1293,18 @@ def earlier_passes(project, state):
         for cause in hold.get("inputs") or ():
             if not cause.get("startedSeq"):
                 continue
-            for body, in db.execute(
-                    "select d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
-                    "where o.model=? and o.stream=? and o.seq>=? and json_extract(body,'$.verdict')='합격' and json_extract(body,'$.humanVerdict') is null "
+            for identifier, body in db.execute(
+                    "select o.id,d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
+                    "where o.model=? and o.stream=? and o.seq>=? and case when json_valid(d.body) then "
+                    "json_extract(body,'$.verdict')='합격' and json_extract(body,'$.humanVerdict') is null "
                     "and json_extract(body,'$.carriedDecision') is null "
                     "and json_extract(body,'$.decisionSourceRun') is null "
-                    "and coalesce(json_extract(body,'$.trial'),0)=0 and coalesce(json_extract(body,'$.sorting'),0)=0 "
+                    "and coalesce(json_extract(body,'$.trial'),0)=0 and coalesce(json_extract(body,'$.sorting'),0)=0 end "
                     "order by o.seq desc", (hold["modelId"], cause["key"], cause["startedSeq"])):
-                row = json.loads(body)
+                row = _as_record(identifier, body)
+                if row is None:   # a pass that nobody can send anywhere is counted like that of a deleted inspection
+                    found.append((dict(decisionId=identifier, input=cause["key"], inputName=cause.get("name")), False))
+                    continue
                 decision_records.restore_sorting(row, directory, modes)
                 if row.get("sorting"):
                     continue

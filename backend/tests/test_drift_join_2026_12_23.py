@@ -1,0 +1,266 @@
+"""The drift watch beside what the joined branch built: every project starts by itself, one record that cannot be read
+stops no look, and a watch that says nothing for a moment changes nothing that was given."""
+import json
+import sqlite3
+import time
+from contextlib import closing
+
+import pytest
+
+from backend.api.v2 import decision_records as ledger, drift_gate, drift_watch as watch, live_copies, pass_stops, store
+from backend.tests import drift_seed
+from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
+from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW, a_round_of_the_loop, floor  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
+    allow_exception, model_pass, stand_in, stored_evaluation_pass,
+)
+from backend.tests.test_drift_gate import reason, watched
+from backend.tests.test_team_server import team  # noqa: F401  (fixture of ``floor``)
+
+
+# ---------------------------------------------------------------- the start, and every round after it
+
+@pytest.mark.usefixtures("real_watch")
+@pytest.mark.parametrize("raises", ("its records", "its settings", "its project file"))
+def test_a_project_that_raises_at_the_start_closes_only_its_own_inputs(server, monkeypatch, caplog, raises):  # noqa: F811
+    """The service is started for real with two projects whose inputs were open."""
+    app, api = server
+    (odd, odd_directory), (other, other_directory) = watched(app, api, 31), watched(app, api, 32)
+    shipped, broken = watch.evaluate_inputs, [True]
+    settings, manifest = odd_directory / "catalog.sqlite", odd_directory.parent / "project.json"
+    kept = manifest.read_bytes()
+    with closing(sqlite3.connect(settings)) as db:
+        body, = db.execute("select body from meta").fetchone()
+
+    def evaluate(project, state):
+        if broken and project["id"] == odd["id"]:
+            raise RuntimeError("something nobody thought of")
+        return shipped(project, state)
+
+    def written(text):
+        with closing(sqlite3.connect(settings)) as db, db:
+            for kind, name in db.execute("""select type,name from sqlite_master where tbl_name='meta' and sql is not null
+                                            and type in ('trigger','index')""").fetchall():
+                db.execute(f'drop {kind} "{name}"')
+            db.execute("update meta set body=?", (text,))
+
+    if raises == "its records":
+        monkeypatch.setattr(watch, "evaluate_inputs", evaluate)
+    elif raises == "its settings":
+        written("{")
+    else:
+        manifest.write_bytes(b"{")
+    drift_seed.restart(monkeypatch)
+    began = time.monotonic()
+    with api:
+        assert time.monotonic() - began < watch.START_WAIT      # nobody waits for the project that raised
+        until(lambda: reason(other) is None, 10)
+        named = [r for r in caplog.records if "drift watch cannot look at" in r.getMessage()]
+        assert [odd_directory.parent.name in r.getMessage() for r in named] == [True] and named[0].exc_info
+        if raises == "its settings":
+            written(body)
+        assert reason(odd) in watch.UNWATCHED
+        assert api.get(f"/api/v2/projects/{other['id']}/drift/watch").json()["passHold"] is None
+        if raises == "its records":
+            shown = api.get(f"/api/v2/projects/{odd['id']}/drift/watch").raise_for_status().json()
+            assert (shown["state"], shown["issues"], shown["passHold"]) == ("incomplete", ["calculation"], watch.FAILED)
+            assert api.get(f"/api/v2/projects/{odd['id']}/operations-status").status_code == 200
+        broken.clear()
+        manifest.write_bytes(kept)
+        until(lambda: reason(odd) is None, 15)      # looked at again by itself: no restart is needed
+
+
+@pytest.mark.usefixtures("real_watch")
+def test_a_project_nobody_decided_in_gets_no_store_of_the_watch(server):  # noqa: F811
+    from backend.tests.test_api_v2 import create
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    project = _project(app, create(api, "빈 프로젝트", "anomaly"))
+    directory = store.v2_dir(project)
+    watch.tick(directory, force=True)
+    assert not (directory / ledger.FILE).exists() and not (directory / drift_gate.FILE).exists()
+
+
+# ---------------------------------------------------------------- one record that cannot be read
+
+def _damage(directory, *bodies):
+    """The newest records become ``bodies``, as damage leaves them. Returns their ids."""
+    with ledger.connection(directory) as db:
+        for trigger, in db.execute("select name from mes.sqlite_master where type='trigger' and tbl_name='decisions'").fetchall():
+            db.execute(f'drop trigger mes."{trigger}"')
+        for index, in db.execute("select name from mes.sqlite_master where type='index' and tbl_name='decisions' "
+                                 "and sql is not null").fetchall():
+            db.execute(f'drop index mes."{index}"')
+        ids = [row[0] for row in db.execute("select id from mes.decisions order by rowid desc limit ?", (len(bodies),))]
+        for identifier, body in zip(ids, bodies):
+            if callable(body):
+                kept = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+                body = json.dumps(body(kept))
+            db.execute("update mes.decisions set body=? where id=?", (body, identifier))
+    return ids
+
+
+ODD = ("{", "[]", lambda row: dict(row, time=7), lambda row: dict(row, fieldAssignment="x"),
+       lambda row: {**row, "inputStats": [1]})
+
+
+@pytest.mark.usefixtures("real_watch")
+def test_records_that_cannot_be_read_are_named_and_the_others_are_looked_at(server, caplog):  # noqa: F811
+    project, directory = watched(*server, 33)
+    ids = _damage(directory, *ODD)
+    for _ in range(2):
+        watch.tick(directory, force=True)
+    assert reason(project) is None      # five of 200 are no gap
+    _, _, results = watch.evaluate_inputs(project, store.metadata(project)[0])
+    assert (results["run"]["unscored"], results["run"]["photos"], watch.issues(results["run"])) == (5, 195, [])
+    named = [r.getMessage() for r in caplog.records if "cannot read the decision record" in r.getMessage()]
+    assert sorted(named) == sorted(f"The drift watch cannot read the decision record {i}; it counts as a photo without a judgement"
+                                   for i in ids)
+    assert server[1].get(f"/api/v2/projects/{project['id']}/drift").status_code == 200
+
+
+@pytest.mark.usefixtures("real_watch")
+def test_many_records_that_cannot_be_read_confirm_no_input(server):  # noqa: F811
+    project, directory = watched(*server, 34)
+    _damage(directory, *(["{"] * 12))
+    _, _, results = watch.evaluate_inputs(project, store.metadata(project)[0])
+    assert watch.issues(results["run"])[0] == "unscored" and not watch.in_range(results["run"])
+
+
+@pytest.mark.usefixtures("real_watch")
+def test_a_ledger_of_an_earlier_version_with_a_damaged_record_is_numbered(server):  # noqa: F811
+    _, directory = watched(*server, 35)
+    ids = _damage(directory, "{")
+    with ledger.connection(directory) as db:
+        db.execute("drop table mes.drift_order")
+    assert watch.position(directory) == 200
+    with ledger.connection(directory) as db:
+        assert db.execute("select model from mes.drift_order where id=?", ids).fetchone() == (None,)
+
+
+@pytest.mark.usefixtures("real_watch")
+def test_an_earlier_pass_that_cannot_be_read_is_counted_and_not_sent(server):  # noqa: F811
+    app, api = server
+    project, directory = watched(app, api, 36)
+    with ledger.connection(directory) as db:
+        ids = [row[0] for row in db.execute("select id from mes.decisions order by rowid desc limit 3")]
+        for identifier in ids:
+            db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격') where id=?", (identifier,))
+    _damage(directory, lambda row: dict(row, lineKey="x"))
+    with store.transaction(project) as state:
+        watch.place(state, "active", level=2, measures=["brightness"], inputs=[dict(
+            key="run", name=None, measures=["brightness"], startedAt=None, startedSeq=1, estimated=False)])
+    found = watch.earlier_passes(project, store.metadata(project)[0])
+    assert [row["decisionId"] for row, _ in found] == ids and not found[0][1]
+    assert api.get(f"/api/v2/projects/{project['id']}/drift/watch").json()["hold"]["passes"]["photos"] == 0
+    assert api.get(f"/api/v2/projects/{project['id']}/drift/watch/passes").json()["total"] == 0   # no inspection of theirs is there
+
+
+# ---------------------------------------------------------------- a moment without an answer
+
+def _age(project, seconds):
+    """The last look at this project was that long ago."""
+    with closing(sqlite3.connect(store.v2_dir(project) / drift_gate.FILE)) as db, db:
+        assert db.execute("update look set at=?,failed=0,run=?", (time.monotonic() - seconds, drift_gate.RUN)).rowcount
+
+
+@pytest.fixture
+def model_copy(floor, monkeypatch):  # noqa: F811
+    """A pass of the model whose copy is in the pass folder, and no look but the ones a test makes."""
+    monkeypatch.setattr(watch, "tick", lambda *args, **kwargs: None)
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    part = floor.copied("watch")
+    assert floor.files(part.run) == [(part.pid, PASS)]
+    return part
+
+
+def test_a_silent_watch_moves_no_file_for_a_moment_and_every_file_when_it_lasts(floor, model_copy, monkeypatch):  # noqa: F811
+    part, project = model_copy, floor.project
+    monkeypatch.setattr(watch, "_STARTED", time.monotonic() - 2 * watch.LASTS)
+    _age(project, drift_gate.STALL + 5)
+    assert floor.said(part) == REVIEW       # whoever asks now gets the strict answer
+    a_round_of_the_loop(project)
+    assert floor.files(part.run) == [(part.pid, PASS)]
+    _age(project, watch.LASTS + 5)
+    a_round_of_the_loop(project)
+    assert floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
+    _age(project, -3600)
+    a_round_of_the_loop(project)
+    assert floor.said(part) == PASS and floor.files(part.run) == [(part.pid, PASS)]
+
+
+def test_a_look_that_keeps_raising_is_no_moment(floor, model_copy, monkeypatch):  # noqa: F811
+    """Every failed look notes its own time: since when they fail counts."""
+    project = floor.project
+    directory = store.v2_dir(project)
+    drift_gate.fail(directory, drift_gate.number(directory), "model")
+    state = store.metadata(project)[0]
+    assert watch.momentary(state, watch.FAILED) and not watch.momentary(state, watch.COLLECTING)
+    monkeypatch.setitem(watch._SILENT, str(directory), time.monotonic() - watch.LASTS - 1)
+    assert not watch.momentary(state, watch.FAILED)
+
+
+def test_a_change_found_at_the_last_moment_keeps_the_file_out_of_the_pass_folder(floor, model_copy, monkeypatch):  # noqa: F811
+    """The file was moved out for a while and could return: the watch stores what it found right before the rename."""
+    part, project = model_copy, floor.project
+    monkeypatch.setattr(watch, "_STARTED", time.monotonic() - 2 * watch.LASTS)
+    _age(project, watch.LASTS + 5)
+    a_round_of_the_loop(project)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    _age(project, -3600)
+    shut, found = drift_gate.Commit.shut, []
+
+    def closes_first(self, question):
+        if self.db is None and not found:
+            found.append(1)
+            drift_seed.found(project)
+        return shut(self, question)
+
+    monkeypatch.setattr(drift_gate.Commit, "shut", closes_first)
+    a_round_of_the_loop(project)
+    live_copies.settle(project, wait=None, join=True)
+    assert found and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+def test_a_live_copy_whose_input_closes_at_the_last_check_goes_to_the_review_folder(floor, monkeypatch):  # noqa: F811
+    """The store of the watch does not answer when the copy is about to become visible: it is no pass, and it is copied
+    once."""
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    from backend.api.v2 import inspection
+
+    published, silent = inspection._publish_watch_copy, []
+
+    def silently(*args):
+        silent.append(1)
+        with monkeypatch.context() as patch:
+            patch.setattr(drift_gate.Commit, "shut", lambda self, question: True)
+            return published(*args)
+
+    monkeypatch.setattr(inspection, "_publish_watch_copy", silently)
+    part = floor.copied("watch")
+    assert silent and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+def test_the_receiver_is_told_of_a_silent_watch_only_when_it_lasts(floor, model_copy, monkeypatch):  # noqa: F811
+    from backend.api.v2 import notice_follow
+
+    project = floor.project
+    directory = store.v2_dir(project)
+    monkeypatch.setattr(watch, "_STARTED", time.monotonic() - 2 * watch.LASTS)
+    with ledger.connection(directory) as db:
+        body, = db.execute("select body from mes.decisions").fetchone()
+
+    def passes():
+        state = store.metadata(project)[0]
+        with ledger.connection(directory) as db:
+            return notice_follow._passes(directory, json.loads(body), state, pass_stops.Stops(project, state, db), {})
+
+    assert passes() is True
+    _age(project, drift_gate.STALL + 5)
+    assert passes() is None     # nothing is said: what was told stays, and a new pass waits
+    _age(project, watch.LASTS + 5)
+    assert passes() is False

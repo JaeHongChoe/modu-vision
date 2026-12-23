@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, routes, store, verdicts
+from . import alert_mail, decision_records, record_recovery, routes, store, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 
@@ -192,9 +192,11 @@ def day_rows(db, day, model, directory, modes, zone, checks=None):
     pass that waits for its second person counts as a review, and as reviewed by nobody yet."""
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
+    # A row that is no record keeps the others from nobody: the operation status names it.
     rows = [json.loads(r[0]) for r in db.execute(
-        "select body from mes.decisions where at>=? and at<? and json_extract(body,'$.modelId')=? "
-        "and coalesce(json_extract(body,'$.trial'),0)=0 and json_extract(body,'$.verdict') is not '건너뜀' order by at,id",
+        f"select body from mes.decisions where at>=? and at<? and case when {record_recovery.UNREADABLE} then 0 else "
+        "json_extract(body,'$.modelId')=? and coalesce(json_extract(body,'$.trial'),0)=0 "
+        "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
         (lower, upper, model))]
     for row in rows:
         decision_records.restore_sorting(row, directory, modes)
@@ -222,7 +224,7 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     zone = server_zone()
     today = datetime.now(zone).date()
     directory = store.v2_dir(project)
-    with decision_records.connection(directory) as db:
+    with decision_records.reading(directory) as db:
         buckets = []
         modes = {}
         for offset in reversed(range(days)):
@@ -269,6 +271,8 @@ def queue_alerts(directory):
         pass  # the watch's own loop comes back to it
     except Exception:  # the daily alerts below must still go out
         logger.exception("Drift watch unavailable")
+    if not (directory / decision_records.FILE).is_file():
+        return   # nothing was decided yet, so no day waits here
     with decision_records.connection(directory) as db:
         dirty = db.execute("select day,model from mes.drift_dirty limit 1").fetchone()
         if not dirty:

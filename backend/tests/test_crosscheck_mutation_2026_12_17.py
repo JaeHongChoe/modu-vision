@@ -1081,8 +1081,9 @@ def test_a_second_opinion_recorded_for_another_photo_does_not_count():
 
     key = "second/inspection/run-5/1"
     row = dict(event="decision", decision="OK", actor="first", pid=5, at="2026-12-01T00:00:00+00:00")
+    # The agreement carries the value agreed with, as ``review_queue.review_action`` stores it (J2, 2026-12-23).
     check = dict(who="second", action="agree", kind="second", source="inspection", id=key, item=key, run="run",
-                 photoId="5", decision="OK", firstReviewer="first", at="2026-12-01T00:05:00+00:00")
+                 photoId="5", decision="OK", verdict="OK", firstReviewer="first", at="2026-12-01T00:05:00+00:00")
     assert review_claims.second_check_matches(check, key, "run", row) is True
     assert review_claims.second_check_matches(dict(check, photoId="6"), key, "run", row) is False
 

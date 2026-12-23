@@ -21,6 +21,8 @@ export interface TodayCounts {
   lineLast: string | null;
   /** 검사 번호별 오늘 마지막 판정 시각 (실시간 검사·폴더 검사. 결정 번호가 `검사번호-사진번호`) */
   lastByRun: Map<string, string>;
+  /** 판정 이력을 해석할 수 없어 재검으로 센 기록의 결정 번호. 서버의 하루 집계만 알려 준다 */
+  unreadable?: string[];
 }
 
 const PASS = new Set(['합격', 'OK']);
