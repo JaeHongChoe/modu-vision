@@ -483,18 +483,17 @@ export function ReviewMode({
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
   const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
-  /** 확정이 적용될 사진의 식별 (같은 번호라도 판정 기록이 바뀌면 다른 사진) */
-  const rowKey = row ? photoKey(row.id, row.decisionRevision) : null;
+  /**
+   * 확정이 적용될 사진의 식별 (같은 번호라도 판정 기록이 바뀌면 다른 사진). 되돌리는 동안은 없다: 답이 온 뒤 새로 연
+   * 사진처럼 처음부터 잰다. 두 번째 의견의 되돌리기는 기록 번호를 바꾸지 않으므로 번호만으로는 다시 재지 않는다.
+   */
+  const rowKey = row && !undoing ? photoKey(row.id, row.decisionRevision) : null;
   /**
    * 확정 보호가 기다리는 화면: 사진이 다 그려졌을 때. 처리하지 못한 사진을 열 수도 없으면 화면에 보이는 것은
    * 그 안내이고 할 수 있는 확정은 사유를 적은 불합격 마감뿐(서버가 합격을 거절한다)이므로, 안내가 보인 때부터 같은 0.4초를 잰다.
    */
   const gateShown = imageReady || (processFailed && imageFailed);
-  // 되돌리는 동안은 사진을 보인 것으로 치지 않는다: 답이 온 뒤 새로 연 사진처럼 처음부터 잰다.
-  // 두 번째 의견의 되돌리기는 기록 번호를 바꾸지 않으므로 번호만으로는 다시 재지 않는다.
-  const confirmGate = useConfirmGate(gateShown && !undoing && rowKey !== null ? rowKey : null);
-  closeGate.current = () => confirmGate.gate.hide();
-  photoSeen.current = confirmGate.open;
+  const confirmGate = useConfirmGate(gateShown && rowKey !== null ? rowKey : null);
   useEffect(() => {
     if (!confirmGate.open) setArmed(null);
   }, [confirmGate.open]);
@@ -502,6 +501,8 @@ export function ReviewMode({
     () => ({ ...confirmGate, photo: gateShown ? rowKey : null }),
     [confirmGate, gateShown, rowKey],
   );
+  closeGate.current = () => confirmGate.gate.hide();
+  photoSeen.current = confirmGate.open;
   useLayoutEffect(() => {
     // 근거로 삼은 판정이 바뀌면 이전의 합격 대기와 마감 사유를 재사용하지 않는다.
     setArmed(null);
