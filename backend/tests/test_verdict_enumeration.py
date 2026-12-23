@@ -1412,8 +1412,10 @@ def _check_photos(api, base, project, run, models, clients=None):
              if item["kind"] in ("inspection", "blocked")}
     # The second check, as each person sees it (nobody is asked about their own decision; nothing stays claimed
     # between steps, and only a manager reads the claimed items).
-    seconds = {(item.get("run"), str(item.get("photoId"))) for client in (clients or {"admin": api}).values()
-               for item in _pages(client, base + "/review") if item["kind"] == "second"}
+    lists = [item for client in (clients or {"admin": api}).values() for item in _pages(client, base + "/review")]
+    seconds = {(item.get("run"), str(item.get("photoId"))) for item in lists if item["kind"] == "second"}
+    # J5: a pass that a manager settled is asked of everybody whose own good does not stand on it, as a re-check.
+    stated = {(item.get("run"), str(item.get("photoId"))) for item in lists if item["kind"] == "inspection"}
     for pid, (model, path) in models.items():
         row = items[pid]
         out = model.stored
@@ -1428,7 +1430,8 @@ def _check_photos(api, base, project, run, models, clients=None):
         if clients and row["decision"] and not row["needsReview"] and row.get("secondCheck") not in (None, "agreed"):
             # 4: a decision that waits for its second person is asked of one, also after an undo brought it
             # back and after the second person took a disagreement back (RV4-7).
-            assert row["secondCheck"] == "pending" and (run_id(run), str(pid)) in seconds, (path, row)
+            asked = seconds | stated if any(action[0] == "settle" for action in path) else seconds
+            assert row["secondCheck"] == "pending" and (run_id(run), str(pid)) in asked, (path, row)
     _stored_equals_rebuild(project, run_id(run))                            # 5
 
 

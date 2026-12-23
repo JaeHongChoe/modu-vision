@@ -72,6 +72,15 @@ Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb
 | `test_crosscheck_paths.py` (follow-up) | both assert the same outcome; the reject arrives while the bytes are written | C5 |
 | `web/src/domain/inspection.ts`, `generated.ts` | both; the types are generated again | - |
 
+The three merges after it:
+
+| Merge | Conflict | Kept | Rule that decides |
+| --- | --- | --- | --- |
+| `fx-carried-1` `c2b3d3403` | `test_one_verdict_at_every_exit.py::WAYS_OUT` | the rows of this branch, which are the same rows | none needed |
+| `fx-copies-1` `698297244` | `live_copies.py`; the two sections of `crosscheck-join-2026-12-23.md` | the merged branch's file; both sections | the folder of a copy follows the current verdict, and that branch is its owner (J7, J8) |
+| `fx-verdict-6` `3bceb371d` | `inspection.py`, the row of a photo | both: `shown_photo` of this branch, and in it the merged branch's reading of the check at this moment (`checks_now`), so every caller of the row has it | J1: an answer reads the setting inside the change it answers |
+| the same | `test_round6_cut_2026_12_23.py`, a pass undone after a reject | the same expectation on both sides, 재검 | the undo rule, section 10 |
+
 Added in the join: the ledger names what sent a photo back (`reasons` holds the code after `changed_evidence`, `reasonDetails` shows only that sentence); `recordedVerdict` is also given for a pass that was taken back or that an undo does not bring back (`saidPass` in the evidence of a photo, `pass_stops.ended` for the ledger), never to a person who has to decide without knowing it; the report names the reason of a photo sent back to a person.
 
 Two defects of the join, found by its runs and fixed in `839bfa712`: the decision list, the search and the exports answered 500 when a person had said good on a line photo not proven to show its part (`pass_stops.ended` was asked after the history had been changed for the reader), and one unreadable ledger record made the start comparison fail, which refused the whole project (`carried.index_gaps`).
@@ -169,6 +178,21 @@ Changed after the reviewer's check of the join:
 | `web/e2e-team/waiting-pass.spec.ts` | a second person's reject elsewhere gives the reason `conflicting_decisions` in `reasonCode` | in `returnedFor`; the photo is returned (`changed_evidence`) | names of the code |
 | `web/e2e-team/review-claude-guard.spec.ts` | trained up to three times until the model rejected a photo | takes the first photo when the model rejects none; the reject it is about is a person's | a small model is not the same every time |
 | `test_one_verdict_at_every_exit.py::WAYS_OUT` | `report_tables.make_inspection` | `report_tables._standing`, and three functions of the notices | names of the code |
+
+Changed after the three merges and by the ruling "one label, one value":
+
+| Test | Before | Now | Rule |
+| --- | --- | --- | --- |
+| `test_round6_cut_2026_12_23.py`, a pass taken back after another person's reject | the earlier pass stands | re-check | undo rule, section 10 |
+| `test_verdict_enumeration.py`, the two tests on the real stack | the person who can decide second sees no verdict | they see the current verdict without name and time | reader's role, section 12 |
+| `test_crosscheck_review_guard_2026_12_20.py`, the counts of an inspection | the inspector gets `secondChecks` | the field is absent for an inspector, whether or not the first opinion is hidden | section 17 |
+| `test_notice_follow_2026_12_23.py::test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches`, the last line | reads `recordedVerdict` from the row of the photo | reads it from the decision record | the test writes the model's part into the ledger only |
+| `test_verdict_enumeration.py`, the photo the model passed, on the real stack | a pass that waits is asked of somebody as a second check | a pass that a manager settled is asked of everybody whose own good does not stand on it, as a re-check | J5 (`9b39f43d5`) |
+| `web/src/domain/inspection.test.ts` | the re-check number of a manager is without the waiting passes | the whole number, the waiting part apart | section 17 |
+| `web/e2e-team/waiting-pass.spec.ts` | `verdict` of an agreed photo is `OK`; a stored different opinion reads as a confirmed reject with an undo | the person's `decision` is `OK`, because `verdict` is the model's own word and that varies; neither the sentence nor the button is there | section 17 |
+| `web/e2e-team/second-check.spec.ts` | the inspector reads the number of second checks in `지금 할 일` and on the result screen | the inspector reads the re-check number and no word of the second check there; the failure of the list and its retry are checked with the manager | section 17 |
+
+Only the setup changed in `test_inspection_carry.py::test_held_model_carries_identical_decision_without_new_evidence`: it waits for the copies to rest before its last read. The product shows nobody two numbers that disagree: the record and the numbers of the field evidence are saved in one transaction (`decision_records.save` with `field_evidence.refresh`), and `return_to_review` is one transaction too. The test read twice, once before and once after the return.
 
 Only the setup changed in `test_inspection_carry.py::test_review_can_confirm_or_overturn_an_automatic_detection_reject` (its project had no model in the catalogue, which reads as settings that are lost), in `field_numbers` of the same file (two reads in one snapshot) and in `test_crosscheck_followup_2026_12_19.py::test_a_long_check_at_start_...` (the second project is made before the wait is shortened to 0.2 s, which a busy disk exceeds).
 
@@ -289,7 +313,8 @@ The current verdict and every count are the same for every reader. Kept from a p
 | inspection counts, photo list and its filters, CSV, search | verdict and number of a waiting photo differed | the same |
 | list of records, JSON, CSV, JSONL | the same | the same, without what was said |
 | reports for signature (made and downloaded) | 403 `blind_second_check` while a check is open | unchanged: a report names who said what |
-| review queue: kind `second`, `secondChecks`, list `awaitingSecond` | a person's own work | unchanged, for `rc-guard-1` |
+| review queue asked for one project: kind `second`, list `awaitingSecond` | a person's own work | unchanged, for `rc-guard-1` |
+| `오늘`, `secondChecks`, `unconfirmedPassCount` | a person's own work, with the sign of the second check | section 17 |
 | approval cards of the assistant | verdict differed | the same verdict, without what was said |
 
 The help of the setting `앞선 판정을 가리고 확인` ended with "다른 화면에서는 첫 판정을 짐작할 수 있으므로 첫 판정을 모르는 확인을 보장하지는 않습니다." It now says: "두 번째로 확인할 수 있는 사람에게는 검사 결과와 판정 기록에서도 먼저 확인한 사람의 이름, 의견, 시각, 이력을 표시하지 않습니다. 현재 판정과 건수는 모든 사람에게 같습니다. 불합격은 바로 불합격으로, 합격은 두 번째 확인을 마칠 때까지 재검으로 표시하므로 첫 판정을 알 수 있습니다."
@@ -304,7 +329,9 @@ The help of the setting `앞선 판정을 가리고 확인` ended with "다른 �
 | J12 | closed | `3b861dce8` | `test_reject_before_report_issue`; `test_check_and_publication_2026_12_23.py` |
 | J13 | closed | `0df736e21` | `test_undo_before_transport`; `test_check_and_publication_2026_12_23.py` |
 | J6, J6b | open, line-contract build R14 | mark names it | `test_line_single_good_after_raise`, `test_line_wait_after_switch_off` |
-| J1, J2, J5 | open here | settlement author's branch | marks stay until that merge |
+| J1 | closed by the merge of `fx-verdict-6` | `edd22e0e5` | `test_switch_before_first_decision`; `test_join_fixes_2026_12_23.py` |
+| J2 | closed by the same merge | `118fc10ac` | `test_absent_second_verdict`; `test_opinions_2026_12_22.py` |
+| J5 | closed by the same merge | `9b39f43d5`, `285f64f28`, `3fe815be9` | `test_one_good_in_settlement`; `test_join_fixes_2026_12_23.py` |
 | J4, J9, J10, J11, J14 | closed by the merge of `fx-carried-1` (`f359e583b`) | the five commits are named in `crosscheck-join-2026-12-23.md` | `test_record_recovery_2026_12_23.py` |
 
 The case of a stale repeat and its copy shows rule C1: the first start ends the carried pass and moves its copy to the re-check folder with the reason `carried_pass_ended`.
@@ -334,7 +361,7 @@ The walk was made at `23ca2eaa8`. Points 2 to 4 of what it asks of this head:
 **The places where the role changed a verdict or a number (its section 4).**
 
 - The assistant's answer: it reads the same requests as the screens, so every reader gets the same words and numbers (`test_a_reject_is_a_reject_and_a_waiting_pass_a_re_check_for_every_reader`, rows `assistant, photos` and `assistant, records`).
-- `지금 할 일`: a waiting pass is a re-check, so for the person who can decide second it is in the number of re-checks and in the list of second checks. The card says so beside the second number (`messages.operation.ts`, `secondIncluded`). Taking it out of the first number would say how many of the photos had been passed. A manager's number of re-checks leaves the waiting passes out, as before, because they are told that those wait for somebody else.
+- `지금 할 일`: at `e3d81ffb6` a manager and a viewer read 8 and the inspectors 17 at the same moment. Section 17 says what each role reads now.
 - What was refused: nothing the operation shows is refused to any reader (`test_no_reader_is_refused_what_the_operation_shows`). Two things stay closed. The report for signature is refused to a person who can still decide second, with the reason, because it names who said what and cannot be redacted once issued; a viewer can make it now. The copy by verdict needs the right to operate, which inspectors and viewers do not have; it has nothing to do with the second check.
 
 **A decision in the ordinary review (its J9).** It was still refused here with `already_decided`. `a50035c11` records it as that person's second opinion, exactly as from the list: the same word agrees, another one is a difference of opinion (`review_queue.second_in_review`; `test_second_opinion_in_review_2026_12_23.py`, which compares both ways for the four pairs of words; browser: the last step of `waiting-pass.spec.ts`). Two people cannot be the same person, a claim of a colleague is kept, and a decision on an older revision or policy is refused. The assistant's card for such a photo is the card of any re-check. The test found one more sign of the first opinion: the photo's reason read "작업자가 확인한 판정을 적용했습니다." and the record's reason was empty. Both give the reason from before anybody decided.
@@ -350,3 +377,40 @@ Built in `d68397f26` and `92fc06b2b`.
 3. **The loops look before they lock.** `_anything_due` for the notices and the mail, `alert_mail.changed` and `_stopped` for the queue of alerts, and the drift watch works on a copy of its state and stores only what differs.
 
 Tests: `test_quiet_ledger_2026_12_23.py`. The fault tests and their limits are unchanged.
+
+## 17. One label, one value
+
+The number under the plain label `재검` is the number of photos whose current verdict is 재검, for every reader, on the cards, the tabs, the search, `지금 할 일` and in `/home`. Its two parts, the photos that need a first decision and the passes that wait for their second person, go to a manager, an administrator and a viewer. An inspector gets them nowhere, also when the project does not hide the first opinion.
+
+**Where "7 and 1" came from.** `오늘` groups its list by kind. At that step of the walk the list of both inspectors had 7 photos of the kind `재검` and 1 of the kind `다시 확인`; the 9 waiting passes were a third kind, `두 사람 확인`, in the list of the second inspector only. `지금 할 일` said 17 (8 + 9) to the inspectors and took the 9 out for a manager and a viewer.
+
+| Reader at that step | `오늘` | `지금 할 일` |
+| --- | --- | --- |
+| manager, administrator | 재검 7, 다시 확인 1, 두 사람 확인 9 | 재검 17, of these 8 need a first decision and 9 wait for their second person |
+| first inspector, who passed the 9 | 재검 7, 다시 확인 1 | 재검 17 |
+| second inspector | 재검 16, 다시 확인 1 | 재검 17 |
+| viewer | no list of work | 재검 17, of these 8 and 9 |
+
+These rows are derived from the rule and from `test_every_page_says_one_re_check_number_and_the_parts_only_to_who_does_not_decide` and `test_today_holds_what_the_person_can_decide`, which build a shift of 17 photos of the same kinds. The walk itself was not repeated by me.
+
+**What changed.**
+
+| Place | Before | Now |
+| --- | --- | --- |
+| `/home`: `awaitingReviewCount`, `reviewCount`, `trialReviewCount`, and `reviewCount` of `latestRun` and `reviewRun` | without the waiting passes for a manager, with them for the others | with them for every reader. **These fields changed their meaning for a manager.** |
+| `/home`: `reviewRunId`, `reviewRun` | the newest inspection with a re-check | an inspection with photos that need a first decision goes first, the same for every reader |
+| inspection counts: `unconfirmedPassCount`, `secondChecks` | absent only for a person from whom the first opinion is hidden | absent for every inspector; present and equal for manager, administrator and viewer (`access.enforce` sets `tell_waiting`) |
+| `오늘` | a waiting pass is an item `두 사람 확인` | for an inspector from whom the first opinion is hidden it is an item `재검` like any other, without name, opinion, time or source. Taking it takes the second check itself, so two people cannot take it under two names |
+| the overview | one number, reduced for a manager | the whole number, and under it the two parts for those who get them; the button opens an inspection with first decisions; when all wait, there is no button for a first decision |
+| the lead of an inspection and the start of the one-by-one review | the number of first decisions under the label `재검` | `재검 17장 가운데 첫 판정이 필요한 8장` where the two differ |
+| a second inspector's reject in the one-by-one review | also "불합격으로 확정해 서버에 기록했습니다" and `확정 되돌리기` | only the sentence that it was stored as a different opinion and the photo stays a re-check |
+
+For `rc-astra-1` and the assistant: `awaitingReviewCount` includes the waiting passes for everybody; `unconfirmedPassCount` is a part of it and is missing for an inspector. Nobody subtracts it or adds it. `tool_help.py` says so; `runtime.py` passes both fields on unchanged.
+
+Not changed: the answer of the review queue of one project (`/projects/{id}/review`), which is the turn of `rc-guard-1`; its `blind_reader` stays the one source. The report for signature stays refused to a person who can still decide second.
+
+Three limits. A photo that a manager settled as good and that waits for another person's good is in `오늘` as a re-check for everybody who can give it, also for another manager, while the overview counts it with the photos that wait for their second person; when only such photos are left, the overview has no button for them and `오늘` has. The one-by-one review shows the server's number of re-checks until all pages of the list are loaded, so for a moment `남은 재검` can be higher than the person's own list. The evidence card of the pass rule still names how many catches wait for a second person; that is evidence and not the number of waiting photos.
+
+## 18. Exits owned elsewhere
+
+`field_learning.record()` asks no stop for an inspected photo. A model's pass that reads 재검 can therefore become (1) a label candidate `양품` through `send_candidate` and (2) a frozen good truth of the evaluation through `freeze_holdout`. Neither has a row in the exits table yet. Owner: `ft-lineorig-1`. Nothing of it was changed here.

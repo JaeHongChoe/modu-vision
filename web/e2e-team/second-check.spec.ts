@@ -639,12 +639,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('첫 판정을 마쳤습니다');
       await expect(
-        page.getByText(
-          `두 사람 확인 대상 ${held.length}장 중 대기 ${pendingAfterDisagreement}장`,
-          {
-            exact: false,
-          },
-        ),
+        page.getByText(`두 사람 확인 대상 ${held.length}장 중 대기 ${pendingAfterDisagreement}장`, {
+          exact: false,
+        }),
       ).toBeVisible();
       const fold = page.locator('summary').filter({ hasText: '두 사람 확인 대기 사진' });
       const waiting = page.getByRole('table', { name: '두 사람 확인 대기 사진' });
