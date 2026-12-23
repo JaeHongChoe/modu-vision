@@ -12,8 +12,10 @@ import { GpuPanel } from './GpuPanel';
 import { FoldersPanel } from './FoldersPanel';
 import { AdminSummary } from './AdminSummary';
 import { PretrainedPanel } from './PretrainedPanel';
+import { UpgradePanel } from './UpgradePanel';
 import { pretrained as P, summary as SM } from '../../messages.adminSetup';
 import { gpu as G, line as L } from '../../messages.line';
+import { upgrade as U } from '../../messages.serverCare';
 import { UsersScreen, useAccount } from '../TeamSession';
 import { useMaybeAssistant } from '../../assistant/context';
 import { AssistantSettingsScreen } from '../../assistant/AssistantSettings';
@@ -52,6 +54,7 @@ export function useAdminSections(): { title: string; items: Section[] }[] {
         { path: 'gpus', label: G.nav },
         { path: 'pretrained', label: P.nav },
         { path: 'storage', label: M.storage },
+        ...(account ? [{ path: 'upgrade', label: U.nav }] : []),
         ...(assistant ? [{ path: 'assistant', label: M.assistant }] : []),
       ],
     },
@@ -150,6 +153,16 @@ export function AdminScreen() {
               </Page>
             }
           />
+          {has('upgrade') && (
+            <Route
+              path="upgrade"
+              element={
+                <Page title={U.title}>
+                  <UpgradePanel />
+                </Page>
+              }
+            />
+          )}
           <Route
             path="line-keys"
             element={

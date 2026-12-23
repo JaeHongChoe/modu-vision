@@ -32,4 +32,8 @@ done < <(find .offline-weights -type f -print0)
 if [[ ${1:-} == --init-only ]]; then
     exec .team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"
 fi
+given=${MV_TIMEZONE:-}
+MV_TIMEZONE=$(deploy/site-zone)
+export MV_TIMEZONE
+[[ -n $given ]] || echo "현장 시간대는 $MV_TIMEZONE입니다. 시작할 때마다 묻지 않게 하려면 이 값을 MV_TIMEZONE에 지정하십시오."
 exec deploy/run "$@"

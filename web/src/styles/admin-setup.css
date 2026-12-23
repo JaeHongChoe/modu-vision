@@ -131,3 +131,42 @@
     grid-template-columns: 1fr;
   }
 }
+.care-form {
+  max-width: 40em;
+}
+.care-number {
+  max-width: 10em;
+  font-variant-numeric: tabular-nums;
+}
+.care-command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.care-command pre {
+  margin: 0;
+  padding: var(--s-3);
+  max-height: 24em;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  user-select: all;
+}
+.care-findings {
+  margin: 0;
+  padding-left: var(--s-4);
+  max-height: 24em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.care-form fieldset .radio-line,
+.care-form fieldset .check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0;
+}
+.copy-reports th {
+  width: 14em;
+}

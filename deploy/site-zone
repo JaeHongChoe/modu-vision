@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# The time zone of the site (MV_TIMEZONE). Runs in the installation checkout: its Python knows the names of the zones.
+#
+#   deploy/site-zone [ENVFILE]             prints the zone: the one the service environment file has, MV_TIMEZONE, the
+#                                          answer of a person at the terminal, or the zone of this machine.
+#                                          Exit status 2: none is known, or the name is unknown.
+#   deploy/site-zone --write ENVFILE ZONE  puts it into the service environment file
+#   deploy/site-zone --value ENVFILE       prints what the file has, nothing when it is empty
+#   deploy/site-zone --machine             prints the zone of this machine's clock, nothing when it has no known name
+#
+# A clock in UTC says nothing about the site: most rented and virtual servers run so. UTC counts only when a person gave
+# it (MV_TIMEZONE=UTC).
+set -euo pipefail
+
+known() { .team-backend/bin/python -c 'import sys, zoneinfo; zoneinfo.ZoneInfo(sys.argv[1])' "$1" 2>/dev/null; }
+unknown() { echo "알 수 없는 시간대 이름입니다: $1 (예: Asia/Seoul)" >&2; }
+
+value() { sed -n 's/^MV_TIMEZONE=//p' "$1" | tail -n 1 | tr -d "\"' \r"; }
+
+machine() {  # the rule of backend/api/v2/operation_time.py: TZ, then /etc/localtime
+    local name=${TZ-}
+    if [[ ! -v TZ ]]; then
+        name=$(readlink /etc/localtime || true)
+        [[ $name == */zoneinfo/* ]] || name=$(head -n 1 /etc/timezone 2>/dev/null || true)
+        [[ -n $name ]] || return 0
+    fi
+    name=${name#:}
+    name=${name##*/zoneinfo/}
+    case ${name#Etc/} in
+        ""|UTC|UTC0|UCT|Universal|Zulu|GMT|GMT0|GMT[+-]0|Greenwich) echo UTC;;
+        *) if known "$name"; then echo "$name"; fi;;
+    esac
+}
+
+case ${1:-} in
+    --machine) machine; exit;;
+    --value) value "$2"; exit;;
+    --write)
+        # The last line may lack its end.
+        { sed -e '/^MV_TIMEZONE=/d' -e '$a\' "$2"; echo "MV_TIMEZONE=$3"; } > "$2.tmp"
+        chmod 600 "$2.tmp"
+        mv -f -- "$2.tmp" "$2"
+        exit;;
+esac
+
+if [[ -f ${1:-} ]]; then
+    zone=$(value "$1")
+    if [[ -n $zone ]]; then
+        known "$zone" || { unknown "$zone"; echo "  서비스 환경 파일의 MV_TIMEZONE을 고친 뒤 다시 실행하십시오: $1" >&2; exit 2; }
+        echo "$zone"
+        exit
+    fi
+fi
+zone=${MV_TIMEZONE:-}
+if [[ -n $zone ]]; then
+    known "$zone" || { unknown "$zone"; exit 2; }
+    echo "$zone"
+    exit
+fi
+zone=$(machine)
+[[ $zone != UTC ]] || zone=
+if [[ -t 0 && -t 2 && ${MV_YES:-0} != 1 ]]; then
+    offered=${zone:-Asia/Seoul}
+    while :; do
+        read -r -p "현장 시간대를 입력하십시오. 화면, 보고서와 날짜별 집계가 이 시간대를 따릅니다. [$offered] " zone || {
+            echo >&2
+            echo "현장 시간대를 입력하지 않아 멈췄습니다." >&2
+            exit 2
+        }
+        zone=${zone:-$offered}
+        if known "$zone"; then break; fi
+        unknown "$zone"
+    done
+elif [[ -z $zone ]]; then
+    echo "현장 시간대가 정해지지 않아 멈췄습니다. 이 서버의 시계가 UTC이거나 시간대 이름을 알 수 없어 현장 시간대를 대신할 수 없습니다." >&2
+    echo "  화면, 보고서와 날짜별 집계가 따를 시간대를 MV_TIMEZONE에 지정하고 다시 실행하십시오. 예: MV_TIMEZONE=Asia/Seoul" >&2
+    echo "  현장에서 UTC를 쓰면 MV_TIMEZONE=UTC로 지정하십시오." >&2
+    exit 2
+fi
+echo "$zone"

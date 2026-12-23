@@ -6,7 +6,7 @@ if ! command -v docker >/dev/null || ! docker info --format '{{.ServerVersion}}'
     exit 0
 fi
 definition="$bundle/checkout/deploy/offline"
-docker compose -f "$definition/compose.yaml" config --quiet
+MV_TIMEZONE=Asia/Seoul docker compose -f "$definition/compose.yaml" config --quiet
 options=()
 [[ ! -s $bundle/profiles/enhancement.txt ]] || options+=(--enhancement)
 for device in cpu cuda; do

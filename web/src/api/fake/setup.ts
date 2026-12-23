@@ -2,12 +2,16 @@ import { ApiError } from '../types';
 import { pretrained as M } from '../../messages.adminSetup';
 import type {
   AdminSummary,
+  BackupControls,
   BackupOverview,
   BackupRecord,
+  CopyRetention,
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
   SetupApi,
+  UpgradeComparisons,
+  UpgradeReadiness,
 } from '../setup';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -35,6 +39,8 @@ export function createFakeSetup(opts: {
   noPretrained: boolean;
   diskFull: boolean;
   team: boolean;
+  upgradeBlocked?: boolean;
+  operating?: () => Array<{ projectId: string; projectName: string; modelId: string }>;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   const tomorrow3 = () => {
@@ -52,7 +58,8 @@ export function createFakeSetup(opts: {
   const approved = (recipe: string): Partial<PretrainedFile> => ({
     state: 'approved',
     sizeBytes: FAKE_PRETRAINED_CONTENT[recipe]!.length,
-    licenceNote: '게시자의 Apache-2.0 표기 확인. 사내 검사 용도로 사용 승인 (예시).',
+    licenceNote:
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인했습니다. 내부 시험용 기록입니다(예시).',
     approvedAt: at(30),
     approvedBy: '관리자',
     approvedVia: 'upload',
@@ -71,6 +78,7 @@ export function createFakeSetup(opts: {
       durationSeconds: 17.2,
       sizeBytes: 157 * MB,
       archive: '20261212T030000000000000Z.tar.gz',
+      archiveSha256: '4c1d0f5e'.repeat(8),
       projects: 4,
       photos: 2016,
       models: 6,
@@ -141,12 +149,198 @@ export function createFakeSetup(opts: {
     lastSuccessAt: history.find((h) => h.result === 'succeeded')?.finishedAt ?? null,
     schedule: opts.team ? 'active' : 'inactive',
     nextRunAt: opts.team ? tomorrow3() : null,
+    intervalSeconds: opts.team ? 86400 : null,
+    alertAfterSeconds: opts.team ? 93600 : 0,
     scheduledFailureAt: null,
     issues: [],
+    lastArchive: history[0]?.archive ?? null,
+    lastArchiveSha256: history[0]?.archiveSha256 ?? null,
+    sameFileSystem: true,
+    upgradeKeep: 3,
     history: opts.team ? history : [],
+    files: opts.team
+      ? {
+          count: history.length,
+          bytes: history.reduce((sum, h) => sum + (h.sizeBytes ?? 0), 0),
+          keptCount: history.filter((h) => h.kind === 'manual').length,
+          keptBytes: history.reduce(
+            (sum, h) => sum + (h.kind === 'manual' ? (h.sizeBytes ?? 0) : 0),
+            0,
+          ),
+          nextFits: !opts.diskFull,
+          upgradesToRemove: [],
+        }
+      : null,
+  });
+
+  // 업그레이드 대조: 서버처럼 막힌 보고서만 승인할 수 있고, 고정한 검사는 프로젝트마다 하나다.
+  const pins = new Map<string, { runId: string; pinnedAt: string }>();
+  let approval: { by: string; at: string; reason: string } | null = null;
+  const upgrades = (): UpgradeComparisons => {
+    const operating = opts.team ? (opts.operating?.() ?? []) : [];
+    const blocked = Boolean(opts.upgradeBlocked);
+    const target = operating[0];
+    return {
+      teamInstall: opts.team,
+      recentPhotos: 100,
+      notPassedPhotos: 100,
+      references: operating.map((row) => {
+        const pin = pins.get(row.projectId);
+        return pin ? { ...row, ...pin, photos: 40, pinnedBy: '관리자', readable: true } : row;
+      }),
+      reports: target
+        ? [
+            {
+              id: '20261220T010000000000Z-4f1c2ab09d3e',
+              release: '4f1c2ab09d3e5b7a4f1c2ab09d3e5b7a4f1c2ab0',
+              at: at(50),
+              result: blocked ? 'blocked' : 'passed',
+              outcome: blocked ? 'returned' : 'opened',
+              models: [
+                {
+                  ...target,
+                  basis: 'recent',
+                  photos: 120,
+                  notPassed: 31,
+                  judged: 120,
+                  unchanged: blocked ? 117 : 118,
+                  newPass: blocked ? 1 : 0,
+                  lostPass: 2,
+                  changed: 0,
+                  notCompared: 0,
+                  neitherJudged: 0,
+                  scoreMoved: 9,
+                  scoreMovedMost: 0.0132,
+                },
+              ],
+              findings: blocked
+                ? [
+                    {
+                      kind: 'new_pass',
+                      projectName: target.projectName,
+                      photoName: 'sample-0412.png',
+                      before: '불합격',
+                      after: '합격',
+                    },
+                  ]
+                : [],
+              findingsTotal: blocked ? 1 : 0,
+              photos: [
+                {
+                  kind: 'lost_pass',
+                  projectName: target.projectName,
+                  photoName: 'sample-0388.png',
+                  before: '합격',
+                  after: '재검',
+                  scoreBefore: 0.9612,
+                  scoreAfter: 0.9488,
+                },
+              ],
+              photosTotal: blocked ? 3 : 2,
+              approval,
+            },
+          ]
+        : [],
+      unreadable: 0,
+      kept:
+        opts.team && !blocked
+          ? {
+              previous: '9b07e1d4c2a69b07e1d4c2a69b07e1d4c2a69b07',
+              release: '4f1c2ab09d3e5b7a4f1c2ab09d3e5b7a4f1c2ab0',
+              keptAt: at(51),
+              openedAt: at(50),
+              expiresAt: at(50 - 14 * 24),
+              command:
+                'MV_DATA=/srv/modu/data /srv/modu/app/deploy/upgrade --return /srv/modu/app /srv/modu/app/deploy/teamctl',
+            }
+          : null,
+    };
+  };
+
+  // 서버 관리 작업. 가짜 서버의 비밀번호는 비어 있지 않으면 맞는 것으로 본다.
+  const confirmed = (password: string) => {
+    if (!password) throw fail('reauthentication_required', '비밀번호를 다시 입력하십시오.');
+  };
+  let keepSaved: { count: number; at: string } | null = null;
+  let daysSaved: { days: number; at: string; included: number | null } | null = null;
+  const EXISTING_COPIES = 1284;
+  let drill: BackupControls['drill'] = null;
+  let drillTimer: ReturnType<typeof setTimeout> | undefined;
+  let check: UpgradeReadiness['check'] = null;
+  const controls = (): BackupControls => ({
+    start: {
+      blockedBy: !opts.team ? 'no_team' : opts.diskFull ? 'disk_nearly_full' : null,
+      expectedBytes: history[0]?.sizeBytes ?? null,
+      expectedSeconds: history[0]?.durationSeconds ?? null,
+      runningWork: { training: 1, inspections: 0, other: 0 },
+    },
+    keep: {
+      count: keepSaved?.count ?? 7,
+      source: keepSaved ? 'saved' : 'environment',
+      environmentCount: 7,
+      savedAt: keepSaved?.at ?? null,
+      savedBy: keepSaved ? '관리자' : null,
+      changeable: opts.team,
+    },
+    drill,
+    scheduleCommands: [],
+  });
+  const copies = (): CopyRetention => ({
+    days: daysSaved?.days ?? 0,
+    source: daysSaved ? 'saved' : 'environment',
+    environmentDays: 0,
+    savedAt: daysSaved?.at ?? null,
+    savedBy: daysSaved ? '관리자' : null,
+    appliesAfter: daysSaved?.days && daysSaved.included === null ? daysSaved.at : null,
+    includedCopies: daysSaved?.included ?? null,
+    countedAt: at(0),
+    existingCopies: EXISTING_COPIES,
+    uncoveredCopies: daysSaved?.days && daysSaved.included !== null ? 0 : EXISTING_COPIES,
+  });
+  const readiness = (): UpgradeReadiness => ({
+    checkout: true,
+    folder: '/srv/modu/app',
+    dataFolder: '/srv/modu/data',
+    runningRevision: '0123456789abcdef0123456789abcdef01234567',
+    installedRevision: '0123456789abcdef0123456789abcdef01234567',
+    localChanges: 0,
+    freeBytes: (opts.diskFull ? 8 : 312) * GB,
+    minimumFreeBytes: 20 * GB,
+    lastBackupAt: history[0]?.finishedAt ?? null,
+    lastBackupBytes: history[0]?.sizeBytes ?? null,
+    runningWork: { training: 1, inspections: 0, other: 0 },
+    maintenanceRunning: false,
+    rollbackPrevious: null,
+    rollbackArchive: null,
+    check,
+    commands: {
+      pauseSchedule: 'systemctl --user stop modu-team-backup.timer',
+      resumeSchedule: 'systemctl --user start modu-team-backup.timer',
+      upgrade: 'cd /srv/modu/app\nexport MV_RELEASE=새_커밋_SHA\n',
+      rollback: null,
+      restore: 'cd /srv/modu/app\nexport MV_BACKUP_NAME=scheduled/예시.tar.gz\n',
+      bundleCheck: 'sha256sum modu-vision-*.tar.gz\n',
+    },
   });
 
   return {
+    async getUpgradeComparisons() {
+      await sleep(60 / opts.speedUp);
+      return upgrades();
+    },
+    async approveUpgradeComparison(_reportId, reason, password) {
+      await sleep(60 / opts.speedUp);
+      if (password === 'wrong')
+        throw fail('reauthentication_failed', '비밀번호가 맞지 않습니다. 다시 입력하십시오.');
+      approval = { by: '관리자', at: new Date().toISOString(), reason };
+      return upgrades();
+    },
+    async setUpgradeReference(projectId, runId) {
+      await sleep(60 / opts.speedUp);
+      if (runId) pins.set(projectId, { runId, pinnedAt: new Date().toISOString() });
+      else pins.delete(projectId);
+      return upgrades();
+    },
     async getPretrainedFiles() {
       await sleep(60 / opts.speedUp);
       return list();
@@ -270,6 +464,115 @@ export function createFakeSetup(opts: {
     async getBackups() {
       await sleep(60 / opts.speedUp);
       return backups();
+    },
+    async getBackupControls() {
+      await sleep(60 / opts.speedUp);
+      return controls();
+    },
+    async startBackup(password, acceptInterruption) {
+      await sleep(120 / opts.speedUp);
+      confirmed(password);
+      if (!acceptInterruption) throw fail('work_running', '실행 중인 학습이 있습니다.');
+      setTimeout(() => {
+        history.unshift({
+          ...history[0]!,
+          kind: 'scheduled',
+          startedAt: at(0.005),
+          finishedAt: at(0),
+          archive: '20261222T060000000000000Z.tar.gz',
+          requestedBy: '관리자',
+        });
+      }, 2500 / opts.speedUp);
+      return controls();
+    },
+    async setBackupKeep(password, count) {
+      await sleep(120 / opts.speedUp);
+      confirmed(password);
+      keepSaved = count === null ? null : { count, at: at(0) };
+      return controls();
+    },
+    async startBackupDrill(password) {
+      await sleep(120 / opts.speedUp);
+      confirmed(password);
+      const started = {
+        startedAt: at(0),
+        by: '관리자',
+        archive: history[0]!.archive!,
+        archiveBytes: history[0]!.sizeBytes ?? null,
+        latest: true,
+        backupAt: history[0]!.finishedAt ?? null,
+      };
+      drill = { ...started, state: 'running' };
+      drillTimer = setTimeout(() => {
+        drill = {
+          ...started,
+          state: 'succeeded',
+          finishedAt: at(0),
+          durationSeconds: 21.4,
+          projects: 4,
+          photos: 2016,
+          models: 6,
+          decisions: 350,
+          photosVerified: true,
+          decisionFilesVerified: true,
+          recordCompared: true,
+        };
+      }, 4000 / opts.speedUp);
+      return controls();
+    },
+    async cancelBackupDrill() {
+      await sleep(60 / opts.speedUp);
+      clearTimeout(drillTimer);
+      if (drill) drill = { ...drill, state: 'cancelled', finishedAt: at(0) };
+      return controls();
+    },
+    async getCopyRetention() {
+      await sleep(60 / opts.speedUp);
+      return copies();
+    },
+    async setCopyRetention(password, days, earlier) {
+      await sleep(120 / opts.speedUp);
+      confirmed(password);
+      const included = earlier.includeEarlier ? earlier.earlierCopies : null;
+      daysSaved = days === null ? null : { days, at: at(0), included };
+      return copies();
+    },
+    async getUpgradeReadiness() {
+      await sleep(60 / opts.speedUp);
+      return readiness();
+    },
+    async runUpgradeCheck() {
+      await sleep(120 / opts.speedUp);
+      check = {
+        state: 'succeeded',
+        startedAt: at(0),
+        finishedAt: at(0),
+        by: '관리자',
+        revision: '0123456789abcdef0123456789abcdef01234567',
+        needsAcknowledgement: false,
+        lines: [],
+        omitted: 0,
+      };
+      return readiness();
+    },
+    async getCopyReports() {
+      await sleep(60 / opts.speedUp);
+      return {
+        items: [
+          {
+            name: '검사 결과 보관',
+            output: '/srv/inspection/sorted',
+            checkedAt: Date.now() / 1000 - 1200,
+            days: 90,
+            removed: 0,
+            removedTotal: 0,
+            left: {},
+            unrecorded: 0,
+            unrecordedAt: Date.now() / 1000 - 1200,
+            unrecordedFolders: [],
+          },
+        ],
+      };
     },
   };
 }

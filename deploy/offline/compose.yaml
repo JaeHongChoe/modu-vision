@@ -4,6 +4,8 @@ x-team: &team
   stop_grace_period: 90s
   ports:
     - "${MV_PORT:-8443}:8443"
+  environment:
+    MV_TIMEZONE: "${MV_TIMEZONE:?현장 시간대를 지정하십시오. 예: MV_TIMEZONE=Asia/Seoul}"
   command:
     - --host
     - 0.0.0.0

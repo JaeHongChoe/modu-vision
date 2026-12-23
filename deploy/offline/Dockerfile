@@ -2,7 +2,7 @@
 ARG BASE_IMAGE=ubuntu:22.04
 FROM ${BASE_IMAGE} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates python3 libgl1 libglib2.0-0 libgomp1 && \
+    ca-certificates python3 libgl1 libglib2.0-0 libgomp1 tzdata && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 10001 modu && useradd --uid 10001 --gid 10001 --create-home modu && \
     install -d -o modu -g modu -m 0700 /data

@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
-import type { AdminSummary, PretrainedFile, UploadProgress } from './setup';
+import type { AdminSummary, EarlierCopies, PretrainedFile, UploadProgress } from './setup';
 import { approvalReceipt, currentApproval, type FileAction } from './pretrained';
 import { pretrained as M } from '../messages.adminSetup';
 
@@ -11,6 +11,11 @@ export const setupKeys = {
   pretrained: ['pretrainedFiles'] as const,
   summary: ['adminSummary'] as const,
   backups: ['serverBackups'] as const,
+  upgrades: ['upgradeComparisons'] as const,
+  controls: ['backupControls'] as const,
+  copies: ['copyRetention'] as const,
+  upgrade: ['upgradeReadiness'] as const,
+  copyReports: ['copyReports'] as const,
 };
 
 /** 검출·분할의 승인된 사전 학습 파일 상태. 서버가 제공하지 않으면(가짜 어댑터 밖의 옛 서버) 읽지 않는다. */
@@ -63,6 +68,7 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
     field:
       | 'retryingAlerts'
       | 'heldAlerts'
+      | 'heldNotices'
       | 'suspendedRejectProjects'
       | 'blockedMailProjects'
       | 'failedAlerts'
@@ -81,6 +87,7 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       failedAlerts: total('failedAlerts'),
       retryingAlerts: total('retryingAlerts'),
       heldAlerts: total('heldAlerts'),
+      heldNotices: total('heldNotices'),
       suspendedRejectProjects: total('suspendedRejectProjects'),
       blockedMailProjects: total('blockedMailProjects'),
       affectedProjects: list.flatMap((page) => page.affectedProjects ?? []),
@@ -101,6 +108,135 @@ export function useBackups() {
   return useQuery({
     queryKey: setupKeys.backups,
     queryFn: () => (site as NonNullable<typeof site>).getBackups(),
+    enabled: Boolean(site),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useUpgradeComparisons() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.upgrades,
+    queryFn: () => (site as NonNullable<typeof site>).getUpgradeComparisons(),
+    enabled: Boolean(site),
+  });
+}
+
+export type UpgradeChange =
+  | { kind: 'approve'; reportId: string; reason: string; password: string }
+  | { kind: 'reference'; projectId: string; runId: string | null };
+
+/** 승인과 기준 자료 고정. 서버가 돌려준 상태를 그대로 표시한다. */
+export function useUpgradeChange() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: (change: UpgradeChange) =>
+      change.kind === 'approve'
+        ? site.approveUpgradeComparison(change.reportId, change.reason, change.password)
+        : site.setUpgradeReference(change.projectId, change.runId),
+    onSuccess: (data) => qc.setQueryData(setupKeys.upgrades, data),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrades }),
+  });
+}
+
+/** 백업 시작 조건·보관 개수·복원 점검. ``fast``: 방금 시작한 백업이나 진행 중인 점검의 결과를 기다린다. */
+export function useBackupControls(fast: boolean) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.controls,
+    queryFn: () => (site as NonNullable<typeof site>).getBackupControls(),
+    enabled: Boolean(site),
+    refetchInterval: (query) =>
+      fast || query.state.data?.drill?.state === 'running' ? 3_000 : 60_000,
+  });
+}
+
+export type BackupAction =
+  | { kind: 'start'; password: string; accept: boolean }
+  | { kind: 'keep'; password: string; count: number | null }
+  | { kind: 'drill'; password: string }
+  | { kind: 'cancelDrill' };
+
+export function useBackupAction() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0, // 비밀번호를 요청이 끝난 뒤 남기지 않는다
+    retry: false,
+    mutationFn: (action: BackupAction) => {
+      if (action.kind === 'start') return site.startBackup(action.password, action.accept);
+      if (action.kind === 'keep') return site.setBackupKeep(action.password, action.count);
+      if (action.kind === 'drill') return site.startBackupDrill(action.password);
+      return site.cancelBackupDrill();
+    },
+    onSuccess: (controls) => qc.setQueryData(setupKeys.controls, controls),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.controls }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: setupKeys.backups }),
+  });
+}
+
+export function useCopyRetention() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.copies,
+    queryFn: () => (site as NonNullable<typeof site>).getCopyRetention(),
+    enabled: Boolean(site),
+  });
+}
+
+export function useSetCopyRetention() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: ({
+      password,
+      days,
+      earlier,
+    }: {
+      password: string;
+      days: number | null;
+      earlier: EarlierCopies;
+    }) => site.setCopyRetention(password, days, earlier),
+    onSuccess: (setting) => {
+      qc.setQueryData(setupKeys.copies, setting);
+      void qc.invalidateQueries({ queryKey: setupKeys.copyReports });
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copies }),
+  });
+}
+
+export function useUpgradeReadiness() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.upgrade,
+    queryFn: () => (site as NonNullable<typeof site>).getUpgradeReadiness(),
+    enabled: Boolean(site),
+    refetchInterval: (query) => (query.state.data?.check?.state === 'running' ? 2_000 : 60_000),
+  });
+}
+
+export function useUpgradeCheck() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: () => site.runUpgradeCheck(),
+    onSuccess: (view) => qc.setQueryData(setupKeys.upgrade, view),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrade }),
+  });
+}
+
+/** 서버는 한 시간마다 점검한다. */
+export function useCopyReports() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.copyReports,
+    queryFn: () => (site as NonNullable<typeof site>).getCopyReports(),
     enabled: Boolean(site),
     refetchInterval: 60_000,
   });

@@ -9,6 +9,7 @@ that the data folder takes a write and a path outside it does not.
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SANDBOX = ("NoNewPrivileges", "UMask", "ProtectSystem", "ReadWritePaths", "PrivateTmp", "ProtectKernelTunables",
            "ProtectKernelModules", "ProtectControlGroups", "RestrictSUIDSGID", "LockPersonality", "RestrictRealtime")
+
+
+@pytest.fixture(autouse=True)
+def site_zone(monkeypatch):
+    """Without a terminal and on a clock in UTC the installer stops until it is told the zone of the site."""
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
 
 
 def settings(text):
@@ -70,3 +77,18 @@ def test_a_service_started_with_the_rendered_sandbox_writes_its_data_folder_and_
     assert "data-ok" in done.stdout, (done.stdout, done.stderr)
     assert "outside-ok" not in done.stdout, (done.stdout, done.stderr)
     assert (data / "probe").exists() and not (outside / "probe").exists()
+
+
+def test_the_server_loads_when_its_install_folder_is_read_only(tmp_path):
+    """The service works in its checkout, which the sandbox makes read-only. A fresh one lacks the ignored folders."""
+    checkout = tmp_path / "read only"
+    checkout.mkdir()
+    checkout.chmod(0o500)
+    if os.access(checkout, os.W_OK):
+        pytest.skip("this account writes everywhere")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])),
+               PYTHONDONTWRITEBYTECODE="1", HOME=str(tmp_path), CUDA_VISIBLE_DEVICES="")
+    done = subprocess.run([sys.executable, "-c", "import backend.main"], cwd=checkout, env=env, capture_output=True,
+                          text=True, timeout=240)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert not list(checkout.iterdir())
