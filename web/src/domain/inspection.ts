@@ -511,7 +511,7 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row);
+  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {

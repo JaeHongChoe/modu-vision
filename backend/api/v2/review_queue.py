@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import json
+import logging
 import sqlite3
 from itertools import groupby, islice
 from typing import Literal
@@ -156,7 +157,9 @@ class RaisePreview(BaseModel):
     fallen: int       # the model's passes that lose their ground: catches of one person are no evidence while they wait
     ended: int        # turned on: the passes that become a re-check, ``waiting`` and ``fallen`` together
     standing: int     # turned off: the records that are a pass again
-    passFolder: int   # their files (a watch's copy, a per-verdict copy): moved out of the pass folder, or into it if off
+    # Their files (a watch's copy, a per-verdict copy) that move out of the pass folder, or into it if off. None: an output
+    # folder does not answer, and the number is not known.
+    passFolder: int | None
     copies: int       # always 0: no pass is carried (kept for clients that read it)
     lineAnswers: int  # always 0: no pass is carried (kept for clients that read it)
     notices: int      # notices the receiver gets: a correction of each pass it was told of, a pass when turned off
@@ -189,7 +192,8 @@ def identity(request):
 
 
 # The queue needs neither the model policy nor the potentially large region arrays.
-_QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction", "modelVerdict", "humanVerdict")
+_QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction", "modelVerdict", "humanVerdict",
+                 "source", "decisionSourceRun", "carriedDecision")
 
 
 # Which line records a person can decide is one rule (line_inference.confirmation_basis). With it: who
@@ -261,20 +265,27 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                     THEN coalesce(CASE WHEN json_extract(body,'$.overrideHistory[#-1].event') IN ('undo','disagreement') THEN (
                         -- After an undo or a disagreement, the decision it let stand (decision_records.checked_entry).
                         SELECT value FROM json_each(body,'$.overrideHistory')
-                        WHERE json_extract(value,'$.stands') ORDER BY key DESC LIMIT 1) END,
+                        WHERE CASE WHEN type='object' THEN json_extract(value,'$.stands') END ORDER BY key DESC LIMIT 1) END,
                         json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
                json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
                {_LINE_COLUMNS},
                json_extract(body,{paths}) AS summary,
-               -- A person's pass whose history holds a manager's settlement: checked by who stands behind it (J5).
-               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.humanVerdict')='OK' AND EXISTS (
-                    SELECT 1 FROM json_each(body,'$.overrideHistory')
-                    WHERE json_extract(value,'$.event')='settlement') THEN body END AS settled
+               -- A pass that is looked at with its whole record: one with an entry nobody can read
+               -- (decision_records.unmatched), whether the two-person check is on or off; with the check on, a person's
+               -- pass whose history holds a manager's settlement (checked by who stands behind it, J5) or ends in no
+               -- entry of a decision.
+               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.verdict')='합격' AND (
+                    {decision_records.ILLEGIBLE}
+                    OR ? AND json_extract(body,'$.humanVerdict')='OK' AND (
+                        json_type(body,'$.overrideHistory[#-1]') IS NOT 'object'
+                        OR EXISTS (SELECT 1 FROM json_each(body,'$.overrideHistory')
+                                   WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
+                    THEN body END AS whole
         FROM mes.decisions
         WHERE (source='api' AND basis IS NOT NULL AND json_extract(body,'$.verdict')='재검')
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
-               OR (? AND settled IS NOT NULL)))""", (second_checks, second_checks))
+               OR whole IS NOT NULL))""", (second_checks, second_checks))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -393,17 +404,17 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
             records = db.execute("""SELECT d.id, summary, latest,
                        CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
-                       d.settled
+                       d.whole
                 FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id WHERE d.source!='api'
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
-            for did, summary, latest, score, settled in records:
+            for did, summary, latest, score, whole in records:
                 d = dict(zip(_QUEUE_FIELDS, json.loads(summary)))
                 d["overrideHistory"] = [json.loads(latest)] if latest else []
                 run, pid = _run_photo(did)
                 if run in unavailable:
                     continue
                 root = inspection.home(project) / run
-                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"]):
+                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"] or whole):
                     continue
                 if run not in run_names:
                     path = root / "run.sqlite"
@@ -422,10 +433,16 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if run in sorting_runs and not d.get("sorting"):
                     decision_records.sorting_result(d)
-                if d["verdict"] != "재검" and settled is not None:
+                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid))
+                if decision_records.unmatched(record, state):
+                    # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
+                    # decide the photo (its first person too), and the reason says why.
+                    code = decision_records.record_recovery.UNMATCHED
+                    yield row("inspection", did, **fields, reason=code, reasonText=reason_message(code))
+                    continue
+                if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
                     # not of one whose good already stands on it.
-                    record = json.loads(settled)
                     if (decision_records.settled_check(record, state) in review_claims.UNCONFIRMED
                             and actor not in decision_records.settled_goods(record, state)):
                         yield row("inspection", did, **fields)
@@ -679,7 +696,11 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
     if changed:
         # Turned on: a pass one person gave is no pass from now on. Turned off: it stands. Its copies follow at once,
         # out of the pass folder or into it (``second_check_raise``).
-        second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        try:
+            second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        except Exception:
+            # The setting is stored, and with it what follows from it: the minute loop carries that out.
+            logging.getLogger(__name__).exception("The copies follow the change of the second check later")
     return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind)
 
 
@@ -720,26 +741,38 @@ def flag_expert(project_id:str, request:Request, body:Flag) -> dict:
 @router.get("/disagreements",openapi_extra=policy("read"))
 def disagreements(project_id:str, request:Request, limit: Limit = 100, offset: Offset = 0) -> dict:
     """Every photo on which people's opinions differ: what a second person said in a second check, and every other
-    difference that a manager has to settle, whichever screen it was recorded on (``open_differences``)."""
+    difference that a manager has to settle, whichever screen it was recorded on (``open_differences``). In the order in
+    which somebody differed; a photo stands in it once, and leaves with the settlement or with its inspection."""
     project = routes._project(request)
     state = store.metadata(project)[0]
-    said = [body for body in state.get("reviewResults", {}).values() if body.get("action") == "disagree"]
-    items = said + open_differences(project, state, {
-        (body.get("run"), str(body.get("photoId"))) for body in said if body.get("source") == "inspection"})
+    deleted, items, said = inspection.deleted_run_ids(state), [], {}
+    for body in state.get("reviewResults", {}).values():
+        if not isinstance(body, dict) or body.get("action") != "disagree":
+            continue
+        if body.get("source") != "inspection":
+            items.append(body)
+        elif body.get("run") not in deleted and not body.get("sorting"):
+            key = body.get("run"), str(body.get("photoId"))
+            if key not in said or str(body.get("at")) > str(said[key].get("at")):
+                said[key] = body
+    found, answered = open_differences(project, state, deleted, said)
+    items += [body for key, body in said.items() if key not in answered] + found
+    items.sort(key=lambda one: str(one.get("at") or ""))
     return {"items": items[offset:offset + limit]}
 
 
-def open_differences(project, state, listed):
+def open_differences(project, state, deleted, listed):
     """The records of the decision ledger on which people disagree and that no settlement has answered since
-    (``opinions.Reading.to_settle``), without the inspected photos in ``listed``. ``who`` said the later opinion, or
-    disputed the earlier one; ``firstReviewer`` said the one it differs from."""
+    (``opinions.Reading.to_settle``), without the inspected photos in ``listed``; and those of ``listed`` on which nothing
+    is open any more. ``who`` said the later opinion, or disputed the earlier one; ``firstReviewer`` said the one it
+    differs from."""
     ledger = store.v2_dir(project) / decision_records.FILE
+    found, answered = [], set()
     if not ledger.is_file():
-        return []
-    deleted, found = inspection.deleted_run_ids(state), []
+        return found, answered
     with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
         if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
-            return []
+            return found, answered
         # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
         rows = db.execute("""select id,body from (select id,at,case when json_valid(body) then body end as body from decisions)
                              where json_array_length(body,'$.overrideHistory')>1
@@ -752,9 +785,17 @@ def open_differences(project, state, listed):
             record = json.loads(body)
             run, _, pid = identifier.rpartition("-")
             photo = record.get("source") != "api"
-            if record.get("sorting") or photo and (run in deleted or (run, pid) in listed):
+            if record.get("sorting") or photo and run in deleted:
                 continue
-            said = opinions.reading(dict(record, decisionId=identifier), state)
+            try:
+                said = opinions.reading(dict(record, decisionId=identifier), state)
+            except decision_records.ODD:   # one record: what was said of it in a second check stays in the list
+                decision_records.uninterpreted(record)
+                continue
+            if photo and (run, pid) in listed:
+                if not said.to_settle:
+                    answered.add((run, pid))
+                continue
             if not said.to_settle:
                 continue
             stated = [o for o in said.opinions if o.opinion]
@@ -764,7 +805,7 @@ def open_differences(project, state, listed):
             found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
                               photoName=record.get("name"), firstReviewer=first and first.person, who=later.person,
                               note="", at=later.at, **(dict(run=run, photoId=pid) if photo else {})))
-    return sorted(found, key=lambda one: (one["at"] or "", one["item"]))
+    return found, answered
 
 
 def second_opinion(row, body, blind):
@@ -862,8 +903,8 @@ def second_in_review(request, project_id, jid, pid, body):
         state = store.metadata(project)[0]
         if not waits(state):
             return False
-        row = next((r for r in entries(project, state, request) if r["kind"] == "second" and r["source"] == "inspection"
-                    and (r["run"], r["photoId"]) == (jid, str(pid))), None)
+        row = next((r for r in entries(project, state, request, only_inspection=True) if r["kind"] == "second"
+                    and r["source"] == "inspection" and (r["run"], r["photoId"]) == (jid, str(pid))), None)
         if row is None or row.get("sorting"):
             return False
         with inspection.connection(root) as db:

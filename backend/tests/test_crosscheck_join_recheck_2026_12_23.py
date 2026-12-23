@@ -1,20 +1,19 @@
 """Checks adjacent to the joined verdict fixes. Only the final comparison can xfail."""
 from types import SimpleNamespace
 
-from backend.api.v2 import live_copies
+from backend.api.v2 import live_copies, store
 from backend.tests.test_carried_decisions import ledger, photo
 from backend.tests.test_copy_folders_follow_2026_12_23 import floor  # noqa: F401
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, first_pass, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, receipt
-from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, reviewers  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_notice_follow_2026_12_23 import drain
 from backend.tests.test_record_recovery_2026_12_23 import answer, key, lose, pair
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 
-@finding("JR1 원장과 색인과 추이에서 함께 빠진 불합격이 같은 사진의 합격을 막지 않습니다")
 def test_all_three_rows_absent(reviewers):
     api, _, base, project = reviewers
     first, second = pair(reviewers)
@@ -27,7 +26,6 @@ def test_all_three_rows_absent(reviewers):
     check("합격" not in current and "OK" not in current, current)
 
 
-@finding("JR5 삭제한 검사에서 이동한 사본이 예고 수에 없습니다")
 def test_deleted_run_in_preview(floor):
     part = floor.copied("sorted")
     floor.say(part, "OK")
@@ -42,7 +40,6 @@ def test_deleted_run_in_preview(floor):
     check(preview == 1, preview)
 
 
-@finding("JR4 검사 파일을 열 수 없게 된 뒤에도 원장 목록은 합격입니다")
 def test_missing_file_while_running(reviewers):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
@@ -59,7 +56,6 @@ def test_missing_file_while_running(reviewers):
     check(current != "합격", current)
 
 
-@finding("JR7 삭제한 검사에서 발송되는 정정 알림이 예고 수에 없습니다")
 def test_deleted_run_notice_preview(reviewers, monkeypatch):
     api, _, base, project = reviewers
     case = SimpleNamespace(receiver=Receiver(monkeypatch, project))
@@ -79,9 +75,8 @@ def test_deleted_run_notice_preview(reviewers, monkeypatch):
     check(preview["notices"] == 1 and actual == ["재검"], (preview, actual))
 
 
-@finding("JR3 원장만 과거로 돌아가면 재시작 전 사진은 불합격이고 목록은 합격입니다")
 def test_older_ledger_while_running(reviewers):
-    from backend.api.v2 import decision_records, store
+    from backend.api.v2 import decision_records
     from backend.tests.test_verdict_enumeration import _copy, _put_back
 
     api, _, base, project = reviewers
@@ -99,7 +94,6 @@ def test_older_ledger_while_running(reviewers):
     check(current != "합격", current)
 
 
-@finding("JR2 불합격 색인의 화소 값이 다르면 다른 검사에서 같은 사진이 합격입니다")
 def test_wrong_pixels_on_reject(reviewers):
     from backend.tests.test_record_recovery_2026_12_23 import book
 
@@ -115,7 +109,6 @@ def test_wrong_pixels_on_reject(reviewers):
     check("합격" not in current and "OK" not in current, current)
 
 
-@finding("JR6 이미 가져간 파일을 이동할 사본으로 셉니다")
 def test_no_file_left_to_move(floor):
     part = floor.copied("watch")
     floor.say(part, "OK")
@@ -127,3 +120,214 @@ def test_no_file_left_to_move(floor):
     live_copies.settle(floor.project, wait=None, join=True)
     assert not floor.files(part.run)
     check(count == 0, count)
+
+
+def test_closed_undo_history_for_inspector(reviewers):
+    from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
+
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run, summary = first_pass(api, base)
+    answer(api, run, "NG").raise_for_status()
+    undo(api, run, summary, 2).raise_for_status()
+    a, b = (ledger(client, base)[key(run)] for client in (api, other))
+    assert a["verdict"] == b["verdict"] == "재검"
+    assert a["recordedVerdict"] == "합격" and not a.get("secondCheck")
+    check(b.get("recordedVerdict") == a["recordedVerdict"], b.get("recordedVerdict"))
+
+
+def test_copy_after_receipt_goes_away(floor):
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, "합격")
+    path = receipt(floor.project, part.run)
+    saved = path.with_suffix(".saved")
+    path.rename(saved)
+    try:
+        assert ledger(floor.api, floor.base)[key(part.run)]["verdict"] == "재검"
+        live_copies._compare_at.pop(str(store.v2_dir(floor.project)), None)
+        live_copies.settle(floor.project, retry=True, wait=None)
+        folders = floor.files(part.run)
+    finally:
+        saved.rename(path)
+    check(folders == [(1, "재검")], folders)
+
+
+def check_missing_catalogue(project, run):
+    import json
+
+    from backend.api.v2 import decision_records, pass_stops
+
+    with decision_records.connection(store.v2_dir(project)) as db:
+        raw, = db.execute("select body from mes.decisions where id=?", (key(run),)).fetchone()
+        row = json.loads(raw)
+        why = pass_stops.Stops(project, {}, db).reason(row)
+        assert why == pass_stops.UNREADABLE
+        assert pass_stops.current(row["verdict"], why) == "재검"
+
+
+def test_missing_catalogue_after_restart(floor):
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    floor.check(part, "합격")
+    path = store.v2_dir(floor.project) / "catalog.sqlite"
+    saved = path.with_suffix(".saved")
+    path.rename(saved)
+    try:
+        _restart(floor.project)
+        check_missing_catalogue(floor.project, part.run)
+        live_copies.settle(floor.project, retry=True, wait=None, start=True)
+        folders = floor.files(part.run)
+    finally:
+        saved.rename(path)
+    check(folders == [(1, "재검")], folders)
+
+
+def test_notice_after_restart_with_no_receipt(reviewers, monkeypatch):
+    from backend.api.v2 import notice_follow
+
+    api, _, base, project = reviewers
+    case = SimpleNamespace(receiver=Receiver(monkeypatch, project))
+    run, _ = first_pass(api, base)
+    drain(case)
+    assert case.receiver.verdicts(run)[-1:] == ["합격"]
+    before = len(case.receiver.verdicts(run))
+    path = receipt(project, run)
+    saved = path.with_suffix(".saved")
+    path.rename(saved)
+    try:
+        _restart(project)
+        for _ in range(2):
+            notice_follow._seen.pop(str(store.v2_dir(project)), None)
+            drain(case)
+        assert ledger(api, base)[key(run)]["verdict"] == "재검"
+        received = case.receiver.verdicts(run)[before:]
+    finally:
+        saved.rename(path)
+    check(received == ["재검"], received)
+
+
+def test_reject_and_agreement_follow_after_restart(floor, monkeypatch):
+    case = SimpleNamespace(receiver=Receiver(monkeypatch, floor.project))
+    percent(floor.api, floor.base, 100)
+    part = floor.copied("watch")
+    floor.api.post(part.run + "/copy", json={"folder": "sorted"}).raise_for_status()
+    floor.say(part, "OK")
+    floor.second(part, "OK")
+    drain(case)
+    floor.check(part, "합격", copies=2)
+    assert case.receiver.verdicts(part.run)[-1:] == ["합격"]
+    before = len(case.receiver.verdicts(part.run))
+    floor.say(part, "NG")
+    _restart(floor.project)
+    drain(case)
+    floor.check(part, "불합격", copies=2)
+    received = case.receiver.verdicts(part.run)[before:]
+    check(received == ["불합격"], received)
+
+
+def test_notice_after_restart_with_no_catalogue(reviewers, monkeypatch):
+    from backend.api.v2 import notice_follow
+
+    api, _, base, project = reviewers
+    case = SimpleNamespace(receiver=Receiver(monkeypatch, project))
+    run, _ = first_pass(api, base)
+    drain(case)
+    assert case.receiver.verdicts(run)[-1:] == ["합격"]
+    before = len(case.receiver.verdicts(run))
+    path = store.v2_dir(project) / "catalog.sqlite"
+    saved = path.with_suffix(".saved")
+    path.rename(saved)
+    try:
+        _restart(project)
+        check_missing_catalogue(project, run)
+        for _ in range(2):
+            notice_follow._seen.pop(str(store.v2_dir(project)), None)
+            drain(case)
+        received = case.receiver.verdicts(run)[before:]
+    finally:
+        saved.rename(path)
+    check(received == ["재검"], received)
+
+
+def test_late_rename_after_a_reject(floor, monkeypatch):
+    """Use the real move time limit. Only the destination folder takes longer to answer."""
+    import threading
+
+    part, real = floor.copied("watch"), live_copies._into
+    entered, resume, finished = threading.Event(), threading.Event(), threading.Event()
+    replies = []
+
+    def slow(parent, name, places, target):
+        if target != "합격":
+            return real(parent, name, places, target)
+        entered.set()
+        try:
+            assert resume.wait(30)
+            return real(parent, name, places, target)
+        finally:
+            finished.set()
+
+    def reject():
+        floor.say(part, "NG", floor.other)
+        replies.append(True)
+
+    monkeypatch.setattr(live_copies, "_into", slow)
+    other = threading.Thread(target=reject)
+    try:
+        floor.say(part, "OK")
+        assert entered.wait(10)
+        other.start()
+        other.join(live_copies.LOCKED_SECONDS + 4)
+        saved_first = bool(replies)
+        if saved_first:
+            assert floor.said(part) == "불합격"
+            assert floor.files(part.run) == [(1, "재검")]
+    finally:
+        resume.set()
+        if other.ident is not None:
+            other.join(30)
+    assert finished.wait(10) and replies
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.said(part) == "불합격"
+    folders = floor.files(part.run)
+    check(folders == [(1, "불합격")], (saved_first, folders))
+
+
+@finding("JR13 (R16) 보고서 네 번째 쓰기 동안 라인 재요청이 기본 제한 시간을 넘깁니다")
+def test_line_waits_during_the_last_report_write(reviewers, line, monkeypatch):
+    """Pause at the fourth write for the default seven seconds of the gateway."""
+    import threading
+
+    from backend.api.v2 import report_files
+    from backend.tests.test_check_and_publication_2026_12_23 import finished
+
+    api, _, base, project = reviewers
+    _, resend = line
+    run, _ = first_pass(api, base)
+    write, writes, replies, waiting = report_files.write_xlsx, [], [], []
+    started = threading.Event()
+
+    def request():
+        started.set()
+        replies.append(resend().status_code)
+
+    caller = threading.Thread(target=request)
+
+    def written(*args):
+        writes.append(True)
+        if len(writes) < 4:
+            percent(api, base, 100 if len(writes) % 2 else 0)
+        elif len(writes) == 4:
+            caller.start()
+            assert started.wait(10)
+            caller.join(7.1)
+            waiting.append(caller.is_alive())
+        return write(*args)
+
+    monkeypatch.setattr(report_files, "write_xlsx", written)
+    job = finished(api, base, api.post(run + "/reports").raise_for_status().json())
+    if caller.ident is not None:
+        caller.join(30)
+    assert job["state"] == "completed" and replies == [200] and len(writes) == 4
+    check(waiting == [False], waiting)

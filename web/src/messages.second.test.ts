@@ -37,6 +37,9 @@ test('끄는 확인 창은 다시 합격이 되는 판정과 합격 폴더로 �
   ])
     expect(text).toContain(said);
   expect(lower({ ...off, passFolder: 0 })).not.toContain('폴더');
+  // 출력 폴더가 답하지 않으면 0건이라고 하지 않는다.
+  for (const text of [lower({ ...off, passFolder: null }), raise({ ...on, passFolder: null })])
+    expect(text).toContain('옮길 파일 수를 알 수 없습니다');
   expect(lower({ ...off, notices: 0 })).toContain('합격 통보는 없습니다');
   expect(lower({ standing: 0, passFolder: 0, notices: 0 })).toContain(
     '새로 합격이 되는 판정은 없습니다',

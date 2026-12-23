@@ -49,6 +49,29 @@ def queued_for(client, base, run):
                for item in items)
 
 
+def test_what_a_photo_had_been_is_the_same_for_every_reader_when_nobody_is_asked(reviewers):  # noqa: F811
+    """JR8, at the photo and in its CSV as in the list of decisions. While a second opinion is awaited it stays hidden."""
+    import csv
+    import io
+
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run = upload(api, base, ["part.png"])
+    summary = terminal(api, run)
+
+    def seen(client):
+        text = client.get(run + "/results.csv").raise_for_status().content.decode("utf-8-sig")
+        row, = csv.DictReader(io.StringIO(text))
+        return (photo(client, run).get("recordedVerdict"), row["당시 판정"],
+                ledger(client, base)[run_id(run) + "-1"].get("recordedVerdict"))
+    decide(api, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert seen(api) == ("OK", "합격", "합격") and not any(seen(other))
+    decide(api, run, summary, 1, "NG", 1, override=True, visibleMs=700).raise_for_status()
+    undo(api, run, summary, 2).raise_for_status()
+    assert verdict(api, base, run) == verdict(other, base, run) == "재검"
+    assert seen(api) == seen(other) == ("OK", "합격", "합격")
+
+
 def test_j5_the_settlement_of_the_rejects_author_is_one_good_and_the_record_waits(reviewers):  # noqa: F811
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -68,10 +91,63 @@ def test_j5_a_second_good_after_the_settlement_makes_it_a_pass(reviewers):  # no
     run, summary = disputed(api, other, base)
     settle(api, run, summary, "OK", 2).raise_for_status()
     assert verdict(api, base, run) == "재검"
-    decide(other, run, summary, 1, "OK", 3, override=True, visibleMs=700).raise_for_status()
+    decide(other, run, summary, 1, "OK", 3, visibleMs=700).raise_for_status()   # what the review screen sends
     assert verdict(api, base, run) == "합격"
     assert photo(api, run)["decision"] == "OK" and api.get(run).json()["counts"].get("OK", 0) == 1
     assert today(api, base)["passed"] == 1 and not queued_for(other, base, run)
+
+
+@pytest.mark.parametrize("answer", ["OK", "NG"])
+@pytest.mark.parametrize("who", ["hidden", "told", "manager"])
+def test_a_settled_pass_is_answered_from_the_review_screen(reviewers, team, who, answer):  # noqa: F811
+    """The person asked answers with the request the review screen sends for this photo, without ``override``: their
+    good makes it a pass, their reject a reject. ``hidden``: an inspector who is not told what was said; ``told``: one
+    of a project that shows it; ``manager``: a second manager. Nobody whose good stands is asked or let through."""
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    if who == "told":
+        api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
+    third = third_manager(team[0], api, base)
+    try:
+        run, summary = disputed(api, other, base)
+        settle(api, run, summary, "OK", 2).raise_for_status()
+        person = third if who == "manager" else other
+        shown = photo(person, run)
+        if who == "hidden":
+            assert (shown["decision"], shown["verdict"]) == (None, "REVIEW") and "settledPassAsks" not in shown, shown
+        else:
+            assert shown["decision"] == "REVIEW" and shown["settledPassAsks"] is True, shown
+        assert queued_for(person, base, run) and "settledPassAsks" not in photo(api, run)
+        for word in ("OK", "NG"):
+            refused = decide(api, run, summary, 1, word, 3, visibleMs=700)
+            assert (refused.status_code, refused.json()["code"]) == (409, "already_decided"), refused.text
+        stored = decide(person, run, summary, 1, answer, 3, visibleMs=700).raise_for_status().json()
+        assert stored["decision"] == answer and "settledPassAsks" not in stored, stored
+        assert verdict(api, base, run) == ("합격" if answer == "OK" else "불합격")
+        assert api.get(run).json()["counts"].get("OK", 0) == today(api, base)["passed"] == (1 if answer == "OK" else 0)
+        now = photo(api, run)
+        assert (now["decision"], now["settlement"]["toSettle"]) == (answer, answer == "NG"), now
+        history = ledger(api, base)[run_id(run) + "-1"]["overrideHistory"]
+        assert [(e["event"], e["decision"]) for e in history][2:] == [("settlement", "OK"), ("decision", answer)], history
+        # Answered: nobody is asked for this pass any more. A new reject is a confirmation of its own, which a second
+        # person may look at: their other word is a difference of opinion and never a pass.
+        again = decide(third if person is other else other, run, summary, 1, "OK", 4, visibleMs=700)
+        if answer == "OK":
+            assert (again.status_code, again.json()["code"]) == (409, "already_decided"), again.text
+        else:
+            assert again.status_code == 200 and verdict(api, base, run) == "재검", again.text
+    finally:
+        third.close()
+
+
+def test_a_settled_pass_asks_nobody_with_the_check_off(reviewers):  # noqa: F811
+    """With the check off the settlement is the pass: a request without ``override`` is refused as before."""
+    api, other, base, _ = reviewers
+    run, summary = disputed(api, other, base)
+    settle(api, run, summary, "OK", 2).raise_for_status()
+    assert verdict(api, base, run) == "합격" and "settledPassAsks" not in photo(other, run)
+    refused = decide(other, run, summary, 1, "NG", 3, visibleMs=700)
+    assert (refused.status_code, refused.json()["code"]) == (409, "already_decided"), refused.text
 
 
 def test_j5_a_second_good_before_the_settlement_counts_when_it_still_stands(reviewers):  # noqa: F811
