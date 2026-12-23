@@ -611,6 +611,152 @@ def test_a_damaged_record_never_opens_a_report_to_the_second_person(reviewers):
     assert asks() == (200, None)
 
 
+# ------------------------------------------------------------------ a row whose text is no UTF-8
+
+def spoil(project, identifier, *, cut=False, table="decisions", column="body", key="id"):
+    """One byte that no UTF-8 has, as a damaged page leaves it. In a name SQLite still reads the row as valid JSON
+    (``cut``: the text also ends there), and Python cannot read the column at all. Returns the bytes that are stored."""
+    path = store.v2_dir(project) / decision_records.FILE
+    db = sqlite3.connect(path)
+    with db:
+        if cut:
+            for name, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
+                                    "and sql like '%json%'").fetchall():
+                db.execute(f'drop index "{name}"')
+        raw, = db.execute(f"select cast({column} as blob) from {table} where {key}=?", (identifier,)).fetchone()
+        at = raw.index(b'"name": "') + len(b'"name": "')
+        spoiled = raw[:at] + b"\xff" + (b"" if cut else raw[at:])
+        db.execute(f"update {table} set {column}=cast(? as text) where {key}=?", (spoiled, identifier))
+        assert bool(db.execute(f"select json_valid({column}) from {table} where {key}=?", (identifier,)).fetchone()[0]) is not cut
+        with pytest.raises(sqlite3.OperationalError):
+            db.execute(f"select {column} from {table} where {key}=?", (identifier,)).fetchone()
+    db.close()
+    return spoiled
+
+
+def kept_bytes(project, identifier):
+    with book(project) as db:
+        return db.execute("select cast(body as blob) from mes.damaged_decisions where id=?", (identifier,)).fetchone()[0]
+
+
+def two_passes(reviewers):
+    """An inspection of two different pictures, both good by a person."""
+    api, _, base, _ = reviewers
+    run = upload(api, base, ["one.png", "two.png"])
+    for pid in (1, 2):
+        decide(api, run, terminal(api, run), pid, "OK", 0, visibleMs=700).raise_for_status()
+        is_pass(api, base, run, pid)
+    return run
+
+
+@pytest.mark.parametrize("cut", (False, True), ids=("in a name", "cut off"))
+def test_a_row_that_is_no_text_is_put_aside_and_stops_nothing_else(reviewers, cut):
+    api, _, base, project = reviewers
+    run = two_passes(reviewers)
+    elsewhere = api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
+    before = trends(api, base)
+    spoiled = spoil(project, key(run), cut=cut)
+    _restart(project)
+    assert carried.ready(project)
+    is_pass(api, base, run, 2)
+    is_pass(api, base, run)   # written again from its inspection, like every row that cannot be read
+    assert trends(api, base) == before and kept_bytes(project, key(run)) == spoiled
+    listed = api.get("/api/v2/projects").raise_for_status().json()["items"]
+    assert {base.rsplit("/", 1)[1], elsewhere} <= {item["id"] for item in listed}
+    _restart(project)         # what was kept is read by nobody as text
+    is_pass(api, base, run)
+
+
+@pytest.mark.parametrize("cut", (False, True), ids=("in a name", "cut off"))
+def test_a_row_that_is_no_text_and_whose_inspection_is_gone_is_no_pass(reviewers, cut):
+    api, _, base, project = reviewers
+    run = two_passes(reviewers)
+    other = later(api, base, "third.png")
+    with book(project) as db:   # its time too, as on one damaged page
+        db.execute("update mes.decisions set at=cast(x'32ff' as text) where id=?", (key(run),))
+    spoil(project, key(run), cut=cut)
+    path = receipt(project, run)
+    path.rename(path.with_name("saved.sqlite"))
+    _restart(project)
+    assert ledger(api, base)[key(run)]["verdict"] == "재검"
+    with book(project) as db:
+        assert db.execute("select count(*) from mes.decisions where at like '20__-__-__T%'").fetchone() == (3,)
+    assert photo(api, other)["id"]   # the project answers
+    path.with_name("saved.sqlite").rename(path)
+    _restart(project)
+    is_pass(api, base, run)
+
+
+def test_a_key_that_is_no_text(reviewers, line):
+    """The record knows its key. Where that is lost too, it stands as a re-check somebody can answer, and holds."""
+    api, _, base, project = reviewers
+    run = two_passes(reviewers)
+    with book(project) as db:
+        count, = db.execute("select count(*) from mes.decisions").fetchone()
+    for identifier, body in ((key(run), ""), ("line-pass", ",body=cast(substr(cast(body as blob),2)||x'ff' as text)")):
+        with book(project) as db:
+            for name, in db.execute("select name from mes.sqlite_master where type='index' and tbl_name='decisions' "
+                                    "and sql like '%json%'").fetchall():
+                db.execute(f'drop index mes."{name}"')
+            db.execute(f"update mes.decisions set id=cast(cast(id as blob)||x'ff' as text){body} where id=?", (identifier,))
+    _restart(project)
+    with book(project) as db:
+        records = {identifier: json.loads(body) for identifier, body in db.execute("select id,body from mes.decisions")}
+    assert len(records) == count and records[key(run, 2)]["verdict"] and records[key(run)]
+    odd, = (record for name, record in records.items() if name.startswith("unreadable-"))
+    assert odd["verdict"] == "재검"
+    is_recheck(api, base, run, "unlinked_reject", 2)
+
+
+def test_a_reject_that_is_no_text_keeps_its_weight(reviewers):
+    api, _, base, project = reviewers
+    first, second = pair(reviewers)
+    spoil(project, key(first))
+    _restart(project)
+    is_reject(api, base, first)
+    answer(api, second, "OK").raise_for_status()
+    assert photo(api, second)["decision"] == "REVIEW"
+
+
+def test_a_row_that_becomes_no_text_while_the_server_runs(reviewers):
+    """Whoever meets it first gets no pass from it, and the next request has the project compared again."""
+    api, _, base, project = reviewers
+    run = two_passes(reviewers)
+    totals = trends(api, base)
+    spoiled = spoil(project, key(run))
+    first = photo(api, run)
+    assert first["decision"] == "REVIEW" and first["handoutStop"]["code"] in ("record_behind", "record_unmatched"), first
+    assert photo(api, run, 2)["decision"] == "OK"
+    for path in ("/decisions?limit=1000", "/review", "/operations-status", "/operation-trends?days=2", "/decision-search?q=one"):
+        api.get(base + path).raise_for_status()
+    is_pass(api, base, run)
+    is_pass(api, base, run, 2)
+    assert trends(api, base) == totals and kept_bytes(project, key(run)) == spoiled
+
+
+def test_a_line_record_that_is_no_text_is_the_answer_kept_for_its_request(reviewers, line):
+    api, _, base, project = reviewers
+    spoil(project, "line-pass")
+    _restart(project)
+    assert ledger(api, base)["line-pass"]["verdict"] == "합격"
+    assert line[1]().raise_for_status().json()["verdict"] == "합격"
+
+
+def test_a_line_record_and_its_kept_answer_are_both_no_text(reviewers, line):
+    api, _, base, project = reviewers
+    spoil(project, "line-pass")
+    with book(project) as db:
+        (request,), = db.execute("select key from mes.line_requests").fetchall()
+    spoil(project, request, table="line_requests", column="decision", key="key")
+    _restart(project)
+    assert ledger(api, base)["line-pass"]["verdict"] == "재검"
+    try:
+        again = line[1]()
+    except ValueError:
+        return   # what the line was told cannot be read any more: the request fails, as with any such text
+    assert again.status_code != 200 or again.json()["verdict"] != "합격"
+
+
 def test_every_reason_of_this_module_says_what_a_person_can_do():
     for code in (record_recovery.BEHIND, record_recovery.DAMAGED, record_recovery.UNAVAILABLE, record_recovery.UNLINKED):
         assert MESSAGES[code].endswith(("하십시오.", "판정해야 합니다."))

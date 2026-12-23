@@ -860,6 +860,8 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 
 프로젝트 파일이나 설정을 읽을 수 없어 합격이 지금도 서는지 대조하지 못하면 그 통보는 보류합니다. 보내지도 고치지도 않으며 전송 실패와 같은 간격으로 다시 확인합니다. 서버를 시작할 때 설정을 읽지 못했거나 실행하는 동안 1분 간격으로 두 번 이어서 읽지 못했으면 보류를 끝내고 `재검`(이유 `pass_unconfirmed`)으로 보내며, 앞서 합격으로 보낸 기록도 `재검`으로 정정해 보냅니다. 설정을 다시 읽으면 합격인 기록을 합격으로 다시 보냅니다. `GET /projects/{p}/operations-status`의 `heldNotices`가 `{count,reason:"project_unreadable",message}`로 알려 주고, `GET /server/admin-summary`의 `alerts.heldNotices`는 목록에 나오지 않는 프로젝트 폴더까지 셉니다. 불합격과 재검 통보는 대조할 합격이 없으므로 보류하지 않습니다.
 
+합격으로 통보한 기록을 결정 기록에서 더 읽을 수 없으면 `재검`(이유 `record_damaged`)으로 한 번 정정해 보냅니다. 대기열에 있는 통보나 메일 자체를 읽을 수 없으면 원래 내용을 서버에 보관하고 대기열에서 뺀 뒤 다음 통보를 이어서 보냅니다. 그 통보가 어느 결정에 관한 것인지 확인되고 결정 기록을 읽을 수 있으면 현재 판정을 새 통보로 보내고, 최근 전송 시도의 `error`는 `notice_rewritten`입니다. 그렇지 않으면 `error`는 `notice_unreadable`이고 `GET /projects/{p}/operations-status`의 `unreadNotices`가 `{count,items:[{deliveryId,channel,type,decisionId,foundAt}]}`로 알립니다. `channel`은 `webhook` 또는 `mail`이며, `type`과 `decisionId`는 확인할 수 없으면 null입니다. 담당자나 서버 관리자가 `POST /projects/{p}/operations-status/upgrade-notices/acknowledge`로 확인하면 목록에서 빠집니다. 저장된 메일 받을 주소를 읽을 수 없으면 전송 시도의 `error`는 `recipients_unreadable`이고, 운영 알림은 주소를 다시 저장할 때까지 재전송 대상으로 남습니다.
+
 `POST /projects/{p}/decision-webhook/test`는 서명 본문 `{type:"test",project,time}`을 보내도록 접수하고 202와 `{deliveryId}`를 반환합니다. 통보를 껐다면 409 `webhook_disabled`입니다. 결정·수정과 시험 통보는 2초부터 최대 1시간까지 간격을 늘려 재시도합니다. 운영 알림은 한 차례에 최대 10회 시도합니다. 첫 실패부터 7일 동안 한 시간 간격으로 다시 접수할 수 있습니다. 새 회차에는 같은 전송 번호로 시도 횟수를 1부터 다시 셉니다. 실패 목록에서 수동으로 재전송을 요청하는 권한은 서버 관리자에게 있습니다.
 
 ### 운영 알림 전송 상태

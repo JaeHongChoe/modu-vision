@@ -182,8 +182,8 @@ export function StartScreen() {
         </p>
       ))}
       {queue.trainingDevice && <DeviceProblemNote device={queue.trainingDevice} />}
-      {queue.stoppedProjects?.map((stopped, index) => (
-        <StoppedNotice key={stopped.projectId ?? `unnamed-${index}`} stopped={stopped} named />
+      {queue.stoppedProjects?.map((stopped) => (
+        <StoppedNotice key={stopped.noticeKey} stopped={stopped} named />
       ))}
       {queue.storageWarning && (
         <div className="form-error" role="alert">

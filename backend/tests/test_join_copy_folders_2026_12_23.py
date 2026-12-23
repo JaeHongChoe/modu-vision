@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, live_copies, store
+from backend.api.v2 import decision_records, inspection, live_copies, pass_stops, store
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixture)
     KINDS, PASS, REJECT, REVIEW, floor, folders, team,
 )
@@ -525,3 +525,49 @@ def test_a_project_whose_folders_cannot_be_compared_stops_no_other_at_a_start(tm
         live_copies.settle(broken.project, retry=True, wait=None)
         assert (broken.share / "out" / REJECT / broken.name).is_file()
     assert not list(Path(broken.share / "out" / PASS).glob("*.png"))
+
+
+@pytest.mark.parametrize("how", ["a decision", "an undo", "a start"])
+def test_a_file_that_comes_back_after_its_report_was_acknowledged_leaves_the_pass_folder(floor, how):  # noqa: F811
+    """The part was taken as the pass it was, rejected, and reported. A person dealt with the report; then somebody puts the
+    file back. The acknowledgement was about the part, and does not keep the file of a reject in the pass folder."""
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    file, = floor.out.rglob("*.png")
+    taken = file.rename(floor.out.parent / file.name)
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    item, = floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]["items"]
+    assert item["state"] == "missing"
+    acknowledge(floor, item).raise_for_status()
+    taken.rename(file)
+    if how == "a start":
+        a_start(floor.project)
+    else:
+        floor.say(part, None if how == "an undo" else "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) == [REVIEW if how == "an undo" else REJECT]
+
+
+def test_a_start_that_begins_just_before_the_rename_keeps_the_pass_out_until_its_last_step(floor, monkeypatch):  # noqa: F811
+    """The question before the rename is asked again under the lock that holds until it is made (``_enter``)."""
+    part, key = floor.copied("watch"), str(store.v2_dir(floor.project))
+    begin = live_copies._begin
+
+    def a_start_begins(*args):
+        pass_stops.beginning(key)
+        return begin(*args)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(live_copies, "_begin", a_start_begins)
+            floor.say(part, "OK")
+            live_copies.settle(floor.project, wait=None, join=True)
+        assert pass_stops.starting(floor.project) and folders(floor) == [REVIEW]
+        a_round(floor.project)
+        assert folders(floor) == [REVIEW]
+    finally:
+        pass_stops.begun(key)
+    live_copies.begun(floor.project)
+    floor.check(part, PASS)
