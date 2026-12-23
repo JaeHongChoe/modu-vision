@@ -86,6 +86,9 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     const bar = page.getByRole('region', { name: '선택한 사진' });
     await expect(bar).toContainText('100장');
     await bar.getByRole('button', { name: '→ 정상' }).click();
+    // 10장보다 많이 옮기므로 먼저 묻는다.
+    await expect(dialog).toContainText("사진 100장을 '정상'으로 옮깁니다.");
+    await dialog.getByRole('button', { name: '옮기기', exact: true }).click();
   };
   await test.step('사진 화면에서 양품으로 옮기려 해도 요청 창이 열리고 한 장도 옮기지 않는다', async () => {
     const before = await counts();

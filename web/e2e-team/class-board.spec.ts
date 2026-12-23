@@ -88,7 +88,7 @@ for (const viewport of [
       const keys = { 긁힘: '1', 양품: '2', 이물: '3' };
       for (let i = 0; i < 30; i++) {
         if (i === 10)
-          expect((await send(second, `${path}/labels`, 'POST', { name: '기포' })).status).toBe(200);
+          expect((await send(second, `${path}/labels`, 'POST', { name: '기포' })).status).toBe(201);
         const kind = (['긁힘', '양품', '이물'] as const)[i % 3]!;
         await expect(key(kind)).toBeEnabled();
         await expect(key(kind).locator('kbd')).toHaveText(keys[kind]);

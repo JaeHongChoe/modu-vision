@@ -612,6 +612,16 @@
 .footdock > .selbar > * {
   flex: none;
 }
+.footdock > .selbar.undobar {
+  white-space: normal;
+}
+.footdock > .selbar.undobar > b {
+  flex: 0 1 auto;
+}
+/* 알림이 있는 동안 학습 안내는 자동 점검 아래에 보인다 */
+.footdock > .selbar.undobar + .footbar .why {
+  display: none;
+}
 .selection-sheet .btn.to {
   justify-content: flex-start;
   white-space: normal;

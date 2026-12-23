@@ -17,6 +17,7 @@ type Row = {
   split: string | null;
   reviewed?: boolean;
   pendingLabel?: string | null;
+  revision: number;
 };
 
 const rows = async (id: string) =>
@@ -237,7 +238,11 @@ for (const viewport of SIZES)
       const undo = page.getByRole('button', { name: '되돌리기' });
       await expect(undo).toBeVisible();
       const other = (await rows(id)).find((p) => p.name === title(5))!;
-      await api(`/projects/${id}/photos/move`, { ids: [other.id], label: '긁힘' });
+      await api(`/projects/${id}/photos/move`, {
+        ids: [other.id],
+        label: '긁힘',
+        revisions: { [other.id]: other.revision },
+      });
       await undo.click();
       await expect(
         page.getByRole('alert').filter({

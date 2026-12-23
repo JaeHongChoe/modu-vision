@@ -3,6 +3,16 @@ import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { useLabelOrder } from './useLabelOrder';
+import { useLabelWalk } from './useLabelWalk';
+import { useUndoLabels } from '../../api/labelUndo';
+import {
+  ASK_ABOVE,
+  differsFromImported,
+  moveQuestion,
+  pressDuringSave,
+} from '../../domain/labelWalk';
+import type { MoveQuestion } from '../../domain/labelWalk';
+import { classBoard as K } from '../../messages.classboard';
 import { ExpertFlag, PhotoClaimSlot } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
 import {
@@ -80,16 +90,6 @@ import { organize as O } from '../../messages.organize';
 import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
-import { useLabelWalk } from './useLabelWalk';
-import { useUndoLabels } from '../../api/labelUndo';
-import {
-  ASK_ABOVE,
-  differsFromImported,
-  moveQuestion,
-  pressDuringSave,
-} from '../../domain/labelWalk';
-import type { MoveQuestion } from '../../domain/labelWalk';
-import { classBoard as K } from '../../messages.classboard';
 import { useOrganizeContext } from './useOrganize';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
@@ -257,7 +257,7 @@ export function ClassificationBoard({
   /** 저장하고 있는 사진 (크게 보기가 아니면 빈 글자). 다시 그리기 전에 누른 키도 이것으로 가린다 */
   const inFlight = useRef<string | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const [refused, setRefused] = useState<{ file: string; text: string } | null>(null);
+  const [notApplied, setNotApplied] = useState<{ file: string; text: string } | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
   const [question, setQuestion] = useState<
     (MoveQuestion & { label: Label | undefined; file: string; go: () => void }) | null
@@ -338,7 +338,7 @@ export function ClassificationBoard({
     zoomOpen.current = Boolean(zoom);
     if (!zoom) {
       setZoomMessage(null);
-      setRefused(null);
+      setNotApplied(null);
     }
   }, [zoom]);
   const notifyPhoto = (id: string, text: string, failed = false) => {
@@ -591,7 +591,7 @@ export function ClassificationBoard({
     const entry = walk.last;
     if (!entry || inFlight.current !== null || undo.isPending) return;
     const { id } = entry.photo;
-    setRefused(null);
+    setNotApplied(null);
     undo.mutate(
       { [id]: entry.after },
       {
@@ -620,7 +620,7 @@ export function ClassificationBoard({
   /* 저장하는 동안 크게 보기에서 누른 키 하나: 앞 저장이 끝나면 그때 보던 사진에 쓴다. */
   const refuseWaiting = ({ photo, label }: Waiting, closing: boolean) => {
     setWaiting(null);
-    setRefused({ file: photo.file, text: K.notStored(label.name) });
+    setNotApplied({ file: photo.file, text: K.notStored(label.name) });
     if (closing || !zoomOpen.current) lastingToast(`${photo.file} · ${K.notStored(label.name)}`);
   };
   const stillWaiting = useRef<Waiting | null>(null);
@@ -656,7 +656,7 @@ export function ClassificationBoard({
       blocked: blocked || saving === '',
       question: differsFromImported(photo, label.name),
     });
-    setRefused(answer === 'refuse' ? { file: photo.file, text: refusal('disabled') } : null);
+    setNotApplied(answer === 'refuse' ? { file: photo.file, text: refusal('disabled') } : null);
     if (answer === 'keep') setWaiting({ photo, label });
     if (answer === 'give')
       moveTo([photo.id], label.id, label, { from: photo, to: walk.next(photo.id) });
@@ -808,7 +808,7 @@ export function ClassificationBoard({
         disabled: same || !free,
         onAction: () => pressLabel(p, l),
         onRefused: (why: 'disabled' | 'loading') => {
-          if (!same || !free) setRefused({ file: p.file, text: refusal(why) });
+          if (!same || !free) setNotApplied({ file: p.file, text: refusal(why) });
         },
       };
     }),
@@ -821,7 +821,7 @@ export function ClassificationBoard({
             anytime: true,
             disabled: busy,
             onAction: undoLast,
-            onRefused: () => setRefused({ file: p.file, text: refusal('disabled') }),
+            onRefused: () => setNotApplied({ file: p.file, text: refusal('disabled') }),
           },
         ]
       : []),
@@ -846,6 +846,9 @@ export function ClassificationBoard({
   const imported = Object.entries(full.importedLabels ?? {});
   const known = new Set(full.labels.map((l) => labelKey(l.name)));
   const missing = imported.map(([name]) => name).filter((name) => !known.has(labelKey(name)));
+
+  /** 많은 사진을 옮긴 알림. 스크롤한 자리에서도 보이게 선택 막대의 자리에 두고, 사진을 고르는 동안에는 비켜 준다 */
+  const notice = selected.size === 0 ? taken : null;
 
   const onlyLabel = full.labels.length === 1 ? full.labels[0] : undefined;
   const needsTarget =
@@ -969,26 +972,6 @@ export function ClassificationBoard({
               {data.dismissLabelMove}
             </Button>
           </div>
-        </div>
-      )}
-      {taken && (
-        <div
-          className={taken.partial ? 'upload warn' : 'upload'}
-          role={taken.partial ? 'alert' : 'status'}
-        >
-          <p>{taken.text}</p>
-          {taken.text !== K.undoing && (
-            <div className="acts">
-              {taken.left && (
-                <Button size="sm" disabled={busy} onClick={() => undoMove(taken.left!)}>
-                  {K.undo}
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => setTaken(null)}>
-                {K.close}
-              </Button>
-            </div>
-          )}
         </div>
       )}
       {imported.length > 0 && (
@@ -1326,12 +1309,32 @@ export function ClassificationBoard({
           ))}
           {!fixedRoles && <p className="small muted">{M.splitNote}</p>}
           <p className="small muted">{M.selectHelp}</p>
-          {selected.size > 0 && <div className="small">{readinessNote}</div>}
+          {(selected.size > 0 || notice) && <div className="small">{readinessNote}</div>}
         </aside>
       </div>
 
       {/* 사진을 고른 동안 학습 안내는 자동 점검에 두고 그 자리에 선택 동작을 보인다. */}
       <div className="footdock">
+        {notice && (
+          <div className="selbar undobar" role={notice.partial ? 'alert' : 'status'}>
+            <b>{notice.text}</b>
+            {notice.left && (
+              <Button
+                size="sm"
+                className="to"
+                disabled={busy}
+                onClick={() => undoMove(notice.left!)}
+              >
+                {K.undo}
+              </Button>
+            )}
+            {notice.text !== K.undoing && (
+              <Button size="sm" onClick={() => setTaken(null)}>
+                {K.close}
+              </Button>
+            )}
+          </div>
+        )}
         {selected.size > 0 && (
           <div className="selbar" role="region" aria-label={M.selectedBar}>
             {moving ? (
@@ -1532,13 +1535,13 @@ export function ClassificationBoard({
             const p = zoomPhotos[i];
             if (p) {
               setZoomMessage(null);
-              setRefused(null);
+              setNotApplied(null);
               setZoom({ bin: zoom.bin, id: p.id });
             }
           }}
           onClose={() => setZoom(null)}
           feedback={
-            (zoomMessage || refused || waiting || walk.newKind || stored) && (
+            (zoomMessage || notApplied || waiting || walk.newKind || stored) && (
               <>
                 {stored && !zoomMessage && (
                   <p className="small">
@@ -1563,9 +1566,9 @@ export function ClassificationBoard({
                     <bdi>{waiting.photo.file}</bdi> · <span>{K.waiting(waiting.label.name)}</span>
                   </p>
                 )}
-                {refused && (
+                {notApplied && (
                   <p className="form-error small" role="alert">
-                    <bdi>{refused.file}</bdi> · <span>{refused.text}</span>
+                    <bdi>{notApplied.file}</bdi> · <span>{notApplied.text}</span>
                   </p>
                 )}
                 {walk.newKind && (
