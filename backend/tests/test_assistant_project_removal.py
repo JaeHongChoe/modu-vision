@@ -121,9 +121,9 @@ def test_no_project_removal_after_a_concurrent_change(session, inspection_projec
     assert len(client.get(f"{API}/{pid}/decisions").json()["items"]) == 1
     item = client.get(path + "/photos").json()["items"][0]
     if change == "photo":
-        assert item["decision"] == "NG"
+        assert item["decision"] == "NG", item
     if change == "region":
-        assert item["regionDecisions"][0]["decision"] == "confirm"
+        assert item["regionDecisions"][0]["decision"] == "confirm", item
 
 
 @pytest.mark.parametrize("leftover", [False, True])
