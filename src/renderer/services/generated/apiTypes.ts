@@ -1211,6 +1211,8 @@ export type DesignationPreview = {
   candidateHeldOut?: HeldOutReplay | null;
   candidateReevaluation?: EvaluationRequired | null;
   currentReevaluation?: EvaluationRequired | null;
+  candidateTrainingOrientation?: TrainingOrientation | null;
+  currentTrainingOrientation?: TrainingOrientation | null;
   warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "evaluation_not_upright" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
@@ -1520,6 +1522,7 @@ export type EvaluationRequired = {
   photos: number;
   unread: number;
   canReevaluate: boolean;
+  checking?: boolean;
   evaluatedAt?: string | null;
   reevaluatedAt?: string | null;
 };
@@ -3937,6 +3940,7 @@ export type RoutingForecast = {
   regionEvaluation?: RegionEvaluation | null;
   regionHold?: "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   evaluationOrientation?: EvaluationRequired | null;
+  trainingOrientation?: TrainingOrientation | null;
   evaluation?: RoutedCounts | null;
   fieldBatch?: FieldBatch | null;
   daily?: DailyLoad | null;
@@ -4352,6 +4356,13 @@ export type TrainingFailure = {
 
 export type TrainingHistory = {
   items: Array<TrainingRun>;
+};
+
+export type TrainingOrientation = {
+  status: "affected" | "unknown";
+  photos: number;
+  unread: number;
+  checking?: boolean;
 };
 
 export type TrainingRun = {

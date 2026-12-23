@@ -81,7 +81,12 @@ describe('학습 사진만 다른 방향으로 읽은 모델', () => {
   });
 
   it('확인이 끝나지 않았으면 그렇게 말하고 다시 평가하라고 하지 않는다', () => {
-    const facts = { ...forecast.evaluationOrientation!, status: 'unknown', photos: 0, checking: true };
+    const facts = {
+      ...forecast.evaluationOrientation!,
+      status: 'unknown',
+      photos: 0,
+      checking: true,
+    };
     const html = show(
       <ForecastView
         forecast={{ ...forecast, evaluationOrientation: facts } as RoutingForecast}

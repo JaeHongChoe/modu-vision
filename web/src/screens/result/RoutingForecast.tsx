@@ -69,7 +69,9 @@ export function ReviewFigure({
         </span>
       ) : f?.evaluationOrientation ? (
         <>
-          <strong className="decision-num">{record.reevaluateFirst(f.evaluationOrientation)}</strong>
+          <strong className="decision-num">
+            {record.reevaluateFirst(f.evaluationOrientation)}
+          </strong>
           <span className="decision-sub">{record.reevaluateWhy(f.evaluationOrientation)}</span>
         </>
       ) : f?.holdReason === 'normal_label_changed' ||

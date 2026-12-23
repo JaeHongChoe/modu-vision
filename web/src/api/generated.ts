@@ -1083,6 +1083,8 @@ export type DesignationPreview = {
   candidateHeldOut?: HeldOutReplay | null;
   candidateReevaluation?: EvaluationRequired | null;
   currentReevaluation?: EvaluationRequired | null;
+  candidateTrainingOrientation?: TrainingOrientation | null;
+  currentTrainingOrientation?: TrainingOrientation | null;
   warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "evaluation_not_upright" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
@@ -1385,6 +1387,7 @@ export type EvaluationOrientation = {
   photos: number;
   unread: number;
   canReevaluate: boolean;
+  checking?: boolean;
   training?: TrainingOrientation | null;
 };
 
@@ -1401,6 +1404,7 @@ export type EvaluationRequired = {
   photos: number;
   unread: number;
   canReevaluate: boolean;
+  checking?: boolean;
   evaluatedAt?: string | null;
   reevaluatedAt?: string | null;
 };
@@ -2633,6 +2637,7 @@ export type ModelResponse = {
   inputFormatBlocked?: boolean;
   currentClassificationMode?: "sorting" | "inspection" | null;
   testPhotoUses?: Array<"comparison" | "enhancement"> | null;
+  evaluationRequired?: EvaluationRequired | null;
   recordedClassificationMode?: "sorting" | "inspection" | null;
   pretrainedWeights?: PretrainedWeights | null;
   canReevaluate?: boolean;
@@ -2668,6 +2673,7 @@ export type ModelResponse = {
 
 export type ModelResultsResponse = {
   evaluationOrientation?: EvaluationOrientation | null;
+  evaluationRequired?: EvaluationRequired | null;
   pretrainedRequired?: boolean;
   inputFormatBlocked?: boolean;
   currentLabels?: {
@@ -4288,6 +4294,7 @@ export type RoutingForecast = {
   regionEvaluation?: RegionEvaluation | null;
   regionHold?: "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   evaluationOrientation?: EvaluationRequired | null;
+  trainingOrientation?: TrainingOrientation | null;
   evaluation?: RoutedCounts | null;
   fieldBatch?: FieldBatch | null;
   daily?: DailyLoad | null;
@@ -4704,6 +4711,7 @@ export type TrainingOrientation = {
   status: "affected" | "unknown";
   photos: number;
   unread: number;
+  checking?: boolean;
 };
 
 export type TrainingPreflightResponse = {
