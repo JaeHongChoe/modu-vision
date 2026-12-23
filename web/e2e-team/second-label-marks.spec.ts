@@ -282,7 +282,7 @@ for (const size of SIZES) {
       await expect(told).toContainText(
         '먼저 확인한 사람이 찾은 불량이 내 표시에 없습니다. 사진을 다시 보십시오.',
       );
-      await expect(told).toContainText('먼저 확인한 이름표에 없는 불량');
+      await expect(told).toContainText('먼저 표시에 없는 불량이 1건 있습니다.');
       await expect(bar.getByRole('button', { name: '동의', exact: true })).toBeEnabled();
       await plain(bar.getByRole('button', { name: '동의', exact: true }));
       await capture(second, 'both-missed');
@@ -313,6 +313,7 @@ for (const size of SIZES) {
       const plateOf = await plateProject(page, userId, 'segmentation', [BOX], 100, {
         labels: ['긁힘', '찍힘'],
       });
+      const first = (await stored(page, plateOf)).defectPixels;
       await claim(second, plateOf.name, /^두 사람 확인/);
       await expect(second.getByRole('button', { name: '내 표시 제출' })).toBeEnabled();
       await second.getByRole('radio', { name: /찍힘/ }).check();
@@ -328,7 +329,7 @@ for (const size of SIZES) {
         '내 영역의 자리에 다른 종류의 영역이 있어 더할 수 없습니다.',
       );
       await capture(second, 'area-other-kind');
-      expect((await stored(page, plateOf)).defectPixels).toEqual({ 긁힘: 144 });
+      expect((await stored(page, plateOf)).defectPixels).toEqual(first);
       expect(errors).toEqual([]);
     } finally {
       await context.close();

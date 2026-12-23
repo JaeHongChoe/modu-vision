@@ -53,7 +53,11 @@ export async function plateProject(
     labels = ['긁힘'],
     spots = [],
     confirmed = true,
-  }: { labels?: string[]; spots?: Spot[]; /** false면 표시도 확인도 없는 사진 */ confirmed?: boolean } = {},
+  }: {
+    labels?: string[];
+    spots?: Spot[];
+    /** false면 표시도 확인도 없는 사진 */ confirmed?: boolean;
+  } = {},
 ) {
   const name = '작은 불량 ' + randomBytes(4).toString('hex');
   const created = await send(page, '/projects', 'POST', { name, task });
@@ -101,6 +105,20 @@ export type Plate = Awaited<ReturnType<typeof plateProject>>;
 export const stored = async (page: Page, plate: Plate) =>
   (await send(page, plate.project + '/photos')).value.items[0];
 
+/** 오늘의 목록을 끝까지 펼친다. 다른 시험이 남긴 일이 많으면 처음 다섯 줄에 들지 않는다 */
+async function wholeLists(page: Page) {
+  await expect(page.locator('.queue-row').first()).toBeVisible();
+  const more = page.getByRole('button', { name: /목록 모두 보기/ });
+  while (await more.count()) await more.first().click();
+}
+
+/** 오늘에서 그 프로젝트의 줄을 찾는다 */
+export async function todayRow(page: Page, section: string, name: string) {
+  await page.goto('/');
+  await wholeLists(page);
+  return page.locator(`section[aria-labelledby="${section}"] .queue-row`).filter({ hasText: name });
+}
+
 /** 오늘에서 그 프로젝트의 확인을 맡아 연다 */
 export async function claim(page: Page, name: string, kind: RegExp) {
   await page.goto('/');
@@ -108,6 +126,7 @@ export async function claim(page: Page, name: string, kind: RegExp) {
   const kinds = page.getByRole('radio', { name: kind });
   await expect(page.locator('.queue-row').first()).toBeVisible();
   if (await kinds.count()) await kinds.check({ force: true });
+  await wholeLists(page);
   await page
     .locator('.queue-row', { hasText: name })
     .getByRole('button', { name: /맡고 확인 시작/ })

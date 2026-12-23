@@ -28,7 +28,8 @@ export const ask = {
   unconfirmed: '아직 이름표를 확정하지 않은 사진입니다. 사진과 이름표에서 먼저 확정하십시오.',
   cancel: '취소',
   submit: '이름표 확인 요청',
-  sent: (n: number) => (n > 1 ? `사진 ${num(n)}장의 이름표 확인을 요청했습니다.` : '이름표 확인을 요청했습니다.'),
+  sent: (n: number) =>
+    n > 1 ? `사진 ${num(n)}장의 이름표 확인을 요청했습니다.` : '이름표 확인을 요청했습니다.',
   already: (n: number) => `이미 확인 대기인 사진 ${num(n)}장은 다시 요청하지 않습니다.`,
   restOnly: (n: number) => `나머지 사진 ${num(n)}장만 옮깁니다.`,
   moveRest: '나머지 사진 옮기기',

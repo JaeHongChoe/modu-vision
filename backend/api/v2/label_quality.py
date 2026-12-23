@@ -38,6 +38,8 @@ DEFAULT_THRESHOLD = 0.5
 MATCH_MIN = 0.1
 # Two areas of one class are the same defect when they share at least this part of the smaller one.
 SHARED_MIN = 0.1
+# Two marks of one small defect: up to this longest side a difference of the outline by a pixel or two decides the score.
+SMALL_MARK = 32
 KEEP = 5000
 Reason = Literal["missed_defect", "extra_label", "wrong_class", "inaccurate_region",
                  "definition_mismatch", "unclear_photo", "other"]
@@ -331,6 +333,35 @@ def separate_marks(pixels, regions):
     return total - 1 - len(seen), alone
 
 
+def outline_only(a, b):
+    """The pixels in which two masks differ only because two people outlined the same small defect.
+
+    Below about 30 pixels a hand cannot repeat an outline, and one pixel more on each side halves the overlap. An area
+    of ``a`` and an area of ``b`` that meet each other and nothing else count as the same mark when neither reaches
+    further than ``rim`` pixels outside the other: 2 for marks at least 4 pixels thick, 1 for marks at least 2 thick,
+    0 for a line of one pixel. What two people marked beside each other stays two marks: each would reach out by the
+    distance of the two defects. Larger areas are compared pixel by pixel as before."""
+    import cv2
+    total, areas, stats, _ = cv2.connectedComponentsWithStats((a | b).astype(np.uint8), connectivity=8)
+    same = 0
+    for area in range(1, total):
+        left, top, width, height = stats[area, :4]
+        if max(width, height) > SMALL_MARK + 4:
+            continue
+        here = (slice(top, top + height), slice(left, left + width))
+        inside = areas[here] == area
+        pair = [np.pad(mask[here] & inside, 4).astype(np.uint8) for mask in (a, b)]
+        shared = int((pair[0] & pair[1]).sum())
+        if any(cv2.connectedComponents(mark, connectivity=8)[0] != 2 or max(cv2.boundingRect(mark)[2:]) > SMALL_MARK
+               for mark in pair) or shared < SHARED_MIN * min(int(mark.sum()) for mark in pair):
+            continue
+        rim = next((r for r in (2, 1) if all(cv2.erode(mark, np.ones((2 * r, 2 * r), np.uint8)).any() for mark in pair)), 0)
+        wide = [cv2.dilate(mark, np.ones((2 * rim + 1, 2 * rim + 1), np.uint8)) for mark in pair]
+        if not ((pair[0] > wide[1]).any() or (pair[1] > wide[0]).any()):
+            same += int((pair[0] ^ pair[1]).sum())
+    return same
+
+
 def compare_mask(photo, regions):
     """The rows per class, and the positions of the regions the label lacks."""
     pixels, palette = first_mask(photo)
@@ -348,7 +379,7 @@ def compare_mask(photo, regions):
         missing, alone = separate_marks(a, [regions[index] for index in mine])
         only += [mine[index] for index in alone]
         rows.append(dict(cls=cls, unit="pixel", first=first, second=second, matched=inter,
-                         score=inter / union if union else 1.0,
+                         score=(inter + outline_only(a, b)) / union if union else 1.0,
                          # Counted per area: one that the other person left empty is a missed defect.
                          missedByFirst=len(alone), missedBySecond=missing))
     return rows, sorted(only)
@@ -710,14 +741,12 @@ def imported_label(photo):
     return bool(photo.get("labelSource")) and not photo.get("reviewedAt")
 
 
-def training_reviewers(photos):
-    """Who confirmed the labels a training used, and apart from them who only brought labels in from files. The model
-    keeps both, so its report never names an importer as a reviewer."""
-    reviewed, imported = set(), set()
-    for photo in photos:
-        if photo.get("split") and photo.get("reviewedBy"):
-            (imported if imported_label(photo) else reviewed).add(photo["reviewedBy"])
-    return dict(reviewedBy=sorted(reviewed), **({"importedBy": sorted(imported)} if imported else {}))
+def training_importers(photos):
+    """Who brought in labels that a training used and that nobody confirmed on the screen. The model keeps them apart
+    from its reviewers, so its report never names an importer as one."""
+    names = {photo["reviewedBy"] for photo in photos
+             if photo.get("split") and photo.get("reviewedBy") and imported_label(photo)}
+    return {"importedBy": sorted(names)} if names else {}
 
 
 @router.get("/label-quality/waiting", summary="두 사람 확인을 켤 때 기다릴 이름표 수", openapi_extra=policy("read"))

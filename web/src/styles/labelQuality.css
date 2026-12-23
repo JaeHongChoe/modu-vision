@@ -267,6 +267,9 @@ g.lq-mark {
   flex-direction: column;
   gap: var(--s-1);
 }
+.lq-extra legend {
+  padding: 0;
+}
 .lq-miss {
   color: var(--fail);
   font-weight: 600;

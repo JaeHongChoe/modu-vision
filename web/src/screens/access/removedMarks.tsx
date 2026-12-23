@@ -36,8 +36,10 @@ function frameOnScreen(
   const photo = stage?.querySelector<HTMLImageElement>('.zs-photo');
   if (!port || !content || !opened) return 'loading';
   const scale = Number(port.dataset.zoom ?? 0);
-  if (scale < opened * 0.9) return 'away';
   const view = port.getBoundingClientRect();
+  // 사진 칸이 낮아져 처음 배율로는 다 들어오지 않으면, 다 들어오는 배율까지 줄여 본 것도 본 것이다
+  const fits = Math.min(view.width / frame.width, view.height / frame.height);
+  if (scale < Math.min(opened, fits) * 0.9) return 'away';
   const left = Math.max(content.left, content.left + frame.x * scale);
   const top = Math.max(content.top, content.top + frame.y * scale);
   const right = Math.min(content.right, content.left + (frame.x + frame.width) * scale);
@@ -57,6 +59,19 @@ function frameOnScreen(
 /** 화면에 보이는지 살피는 간격 (ms) */
 const WATCH = 100;
 
+/** 연 뒤 이 횟수만큼(WATCH마다) 사진 칸이 낮아지는지 본다 */
+const FITTING = 15;
+
+/** 사진 보기가 자리를 열 때 그 자리로 채우는 비율 (domain/zoom.ts frameView) */
+const FILLED = 0.65;
+
+const widen = ({ x, y, width, height }: MarkRect, by: number): MarkRect => ({
+  x: x - (width * (by - 1)) / 2,
+  y: y - (height * (by - 1)) / 2,
+  width: width * by,
+  height: height * by,
+});
+
 /** 맡은 `불량 없음` 요청의 사진인지. 결정할 때까지 그 사진의 표시는 고칠 수 없다. */
 export function useMarksHeld(photoId: string | undefined) {
   const state = useLocation().state as { assignment?: QueueItem; photoId?: string } | null;
@@ -72,9 +87,7 @@ export function useMarksHeld(photoId: string | undefined) {
 /** 맡은 질문의 사진인지. 표시가 있으면 표시로 확대해 연다. */
 function useAskedPhoto(photoId: string | undefined) {
   const state = useLocation().state as { assignment?: QueueItem; photoId?: string } | null;
-  return (
-    state?.assignment?.kind === 'expert' && photoId !== undefined && state.photoId === photoId
-  );
+  return state?.assignment?.kind === 'expert' && photoId !== undefined && state.photoId === photoId;
 }
 
 /**
@@ -107,6 +120,29 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
   const away = useRef(false);
   const several = on && frames.length > 1;
   const frame = frames[at];
+  // 사진 칸은 연 직후 위의 막대에 밀려 낮아질 수 있다. 처음 배율로는 둘레가 잘리므로 다시 연다.
+  const [wider, setWider] = useState(1);
+  const refits = useRef(0);
+  const fitted = framed ? frame : undefined;
+  useEffect(() => {
+    if (!fitted) return;
+    let opened = 0;
+    let left = FITTING;
+    const timer = setInterval(() => {
+      const port = steps.current?.closest('.zs')?.querySelector<HTMLElement>('.zs-viewport');
+      opened ||= Number(port?.dataset.zoom ?? 0);
+      if (!port || !opened) return;
+      const fits = Math.min(port.clientWidth / fitted.width, port.clientHeight / fitted.height);
+      const cut = opened > fits && refits.current < 3;
+      if (cut) {
+        // 낮아진 칸을 재고 다시 열면 대개 맞는다. 열 때마다 낮아지면 그 비율만큼 넓게 연다.
+        if (refits.current++) setWider((w) => (w * opened) / (fits * FILLED));
+        setAgain((n) => n + 1);
+      }
+      if (cut || --left === 0) clearInterval(timer);
+    }, WATCH);
+    return () => clearInterval(timer);
+  }, [fitted, again]);
   const watched = several && !seen.has(at) ? frame : undefined;
   useEffect(() => {
     away.current = false;
@@ -153,10 +189,8 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
     /** 마스크의 윤곽이 있어야 자리를 정할 수 있다 */
     traced: on || asked,
     /** 사진 보기(ZoomStage)는 처음 열 때만 자리를 잡으므로, 자리가 정해지거나 바뀌면 새로 연다 */
-    stageKey: framed
-      ? `removed-${photoId}-${frames.length ? `${at}-${again}` : 'none'}`
-      : 'editor',
-    frame,
+    stageKey: framed ? `removed-${photoId}-${frames.length ? `${at}-${again}` : 'none'}` : 'editor',
+    frame: frame && widen(frame, wider),
     steps:
       frames.length > 1 ? (
         <span className="removal-steps" ref={steps}>
@@ -168,6 +202,8 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
             {M.next}
           </Button>
         </span>
+      ) : framed ? (
+        <span ref={steps} hidden />
       ) : null,
   };
 }

@@ -141,6 +141,12 @@ function Checker({
     onSuccess: (next) => cache.setQueryData(checkKey(projectId, view.item), next),
   });
   const result = view.result ?? null;
+  // 겹친 픽셀의 비율보다 점수가 높으면 작은 영역의 어긋난 윤곽을 같은 표시로 본 것이다
+  const forgiven = result?.classes.some(
+    (row) =>
+      row.unit === 'pixel' &&
+      row.score > row.matched / (row.first + row.second - row.matched) + 0.005,
+  );
   const width = view.photo.width ?? 1000;
   const height = view.photo.height ?? 750;
   const name = (cls: string) => className(view.task, cls);
@@ -347,6 +353,7 @@ function Checker({
                   ? M.leadLabel
                   : M.lead}
             </p>
+            {result && forgiven && <p className="small muted">{C.smallAreas}</p>}
           </div>
           {result ? (
             <ResultCard projectId={projectId} result={result} name={name} />
@@ -441,9 +448,11 @@ function Checker({
               {warned && !corners && (
                 <div className="lq-reduced" role="alert">
                   <p>{stage.scale < 1 ? reduced.small(stage.scale) : reduced.loading}</p>
-                  <Button size="sm" onClick={stage.showActual}>
-                    {reduced.actual}
-                  </Button>
+                  {stage.scale < 1 && (
+                    <Button size="sm" onClick={stage.showActual}>
+                      {reduced.actual}
+                    </Button>
+                  )}
                 </div>
               )}
               <Button

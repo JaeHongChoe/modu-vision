@@ -27,6 +27,8 @@ export const compare = {
   missedByMeTitle: '내 표시에 없는 불량이 있습니다',
   maskFailed:
     '먼저 확인한 사람의 영역을 불러오지 못했습니다. 비교 그림이 보여야 동의하거나 반려할 수 있습니다.',
+  smallAreas:
+    '긴 변이 32픽셀 이하인 작은 영역은 두 윤곽이 2픽셀 안에서만 어긋나 같은 표시로 보았습니다. 픽셀 수는 칠한 그대로입니다.',
   fill: '영역 채우기',
   outlines: '윤곽 보기',
   outlinesKey: '윤곽을 숨기거나 다시 표시합니다 (O)',
@@ -129,7 +131,8 @@ export const question = {
   wait: '답을 기다리기',
   confirmAnyway: '답 없이 확인',
   stays: '담당자의 답을 기다립니다. 이름표를 확정하지 않았습니다.',
-  savedOpen: (n: number) => `사진 ${num(n)}의 표시를 저장했습니다. 담당자의 답을 기다리므로 확인 전으로 둡니다.`,
+  savedOpen: (n: number) =>
+    `사진 ${num(n)}의 표시를 저장했습니다. 담당자의 답을 기다리므로 확인 전으로 둡니다.`,
 } as const;
 
 /** 담당자가 답하는 화면 */

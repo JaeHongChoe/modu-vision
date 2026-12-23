@@ -644,9 +644,11 @@ export function ReviewAssignment({
       {second.warned && !shortAnswer && (
         <div className="lq-reduced" role="alert">
           <p>{stage.scale < 1 ? EA.small(stage.scale) : EA.loading}</p>
-          <Button size="sm" onClick={stage.showActual}>
-            {reduced.actual}
-          </Button>
+          {stage.scale < 1 && (
+            <Button size="sm" onClick={stage.showActual}>
+              {reduced.actual}
+            </Button>
+          )}
         </div>
       )}
       {unexplained && shortNote && (
@@ -659,7 +661,7 @@ export function ReviewAssignment({
         </FormError>
       )}
       {stopped && marks && marks.unseen !== null && (
-        <p className="small lq-miss" role="alert">
+        <p className={marks.unseen ? 'small lq-miss' : 'small'} role="alert">
           {marks.unseen ? removal.unseen(marks.unseen, marks.total) : removal.allSeen}
         </p>
       )}

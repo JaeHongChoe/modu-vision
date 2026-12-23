@@ -66,7 +66,9 @@ for (const size of SIZES) {
       await expect(dialog(second)).toHaveCount(0);
       await second.waitForTimeout(1_000);
       expect((await stored(page, plate)).reviewed).toBeFalsy();
-      await expect(second.locator('.toast', { hasText: '불량 없음으로 표시했습니다' })).toHaveCount(0);
+      await expect(second.locator('.toast', { hasText: '불량 없음으로 표시했습니다' })).toHaveCount(
+        0,
+      );
 
       // 담당자: 물은 사람이 보이고, 표시가 없는 사진은 100%로 열린다. 원본이 오기 전에는 한 번에 답하지 못한다
       let pass = () => {};
@@ -166,6 +168,13 @@ for (const size of SIZES) {
       expect(kept.reviewed).toBeFalsy();
       expect(kept.revision).toBeGreaterThan(0);
 
+      // 답 없이 확인하기로 하면 확인된다
+      await second.getByRole('button', { name: '사진 확인 완료' }).click();
+      await expect(dialog(second)).toContainText(QUESTION);
+      await dialog(second).getByRole('button', { name: '답 없이 확인' }).click();
+      await expect.poll(async () => (await stored(page, plate)).reviewed).toBe(true);
+
+      // 확인한 뒤에도 질문은 남아 담당자가 답한다
       await claim(page, plate.name, /^전문가 확인/);
       const bar = page.locator('.claim-bar');
       await expect(bar).toContainText(username);
@@ -180,12 +189,6 @@ for (const size of SIZES) {
       expect(to.y).toBeLessThan(port.y + port.height);
       await expect(page.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
       await capture(page, 'answering-marked');
-
-      // 답 없이 확인하기로 하면 확인된다
-      await second.getByRole('button', { name: '사진 확인 완료' }).click();
-      await expect(dialog(second)).toContainText(QUESTION);
-      await dialog(second).getByRole('button', { name: '답 없이 확인' }).click();
-      await expect.poll(async () => (await stored(page, plate)).reviewed).toBe(true);
       expect(errors).toEqual([]);
     } finally {
       await context.close();
@@ -219,10 +222,11 @@ for (const size of SIZES) {
           form.append('relativePaths', path);
         }
         const at = `/api/v2/projects/${id}/label-imports`;
-        const seen = await fetch(
-          `${at}?options=${encodeURIComponent(JSON.stringify(options))}`,
-          { method: 'POST', headers, body: form },
-        );
+        const seen = await fetch(`${at}?options=${encodeURIComponent(JSON.stringify(options))}`, {
+          method: 'POST',
+          headers,
+          body: form,
+        });
         const { preview } = await seen.json();
         const done = await fetch(`${at}/apply`, {
           method: 'POST',
@@ -297,7 +301,9 @@ test('이름표 옮기기: 답을 기다리는 사진이 있으면 묻고, 기�
     await expect(dialog(second)).toContainText(QUESTION);
     await capture(second, 'question-viewer-asks');
     await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
-    await expect(second.getByText('담당자의 답을 기다립니다. 이름표를 확정하지 않았습니다.')).toBeVisible();
+    await expect(
+      second.getByText('담당자의 답을 기다립니다. 이름표를 확정하지 않았습니다.'),
+    ).toBeVisible();
     expect((await stored(page, plate)).label ?? null).toBe(photo.label ?? null);
     await lightbox.getByRole('button', { name: /^불량/ }).click();
     await dialog(second).getByRole('button', { name: '답 없이 확인' }).click();

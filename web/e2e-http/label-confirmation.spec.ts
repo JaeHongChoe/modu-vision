@@ -189,7 +189,9 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
       .locator('article.wrong')
       .filter({ has: page.locator(`[data-photo="${photoId}"]`) });
     await again.getByRole('button', { name: '요청 취소' }).click();
-    await expect(again.getByRole('button', { name: '이름표 확인 요청', exact: true })).toBeVisible();
+    await expect(
+      again.getByRole('button', { name: '이름표 확인 요청', exact: true }),
+    ).toBeVisible();
     await expect(again).toContainText('요청 취소');
   });
 });

@@ -158,7 +158,9 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
         .filter({ has: page.locator(`[data-photo="${changed.photoId}"]`) });
       await expect(done.locator('.label-request')).toContainText('변경 확정');
       await expect(done).toContainText(`확인: ${username}`);
-      await expect(done.getByRole('button', { name: '이름표 확인 요청', exact: true })).toHaveCount(0);
+      await expect(done.getByRole('button', { name: '이름표 확인 요청', exact: true })).toHaveCount(
+        0,
+      );
       await done.scrollIntoViewIfNeeded();
       await shot(page, 'team-result-decided');
       expect((await send(page, results)).value.mistakes).toEqual(recorded.mistakes);

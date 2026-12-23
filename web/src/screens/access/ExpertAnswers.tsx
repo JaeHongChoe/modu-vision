@@ -32,8 +32,7 @@ export function ExpertAnswers({ projects }: { projects: ProjectSummary[] }) {
           <li key={q.projectId + '/' + q.item}>
             <div>
               <p className="small muted">
-                <bdi>{q.projectName}</bdi> ·{' '}
-                <bdi className="mono">{q.photoName ?? M.photo}</bdi>
+                <bdi>{q.projectName}</bdi> · <bdi className="mono">{q.photoName ?? M.photo}</bdi>
               </p>
               <AnswerText q={q} />
               {!q.photoAvailable && <p className="small muted">{M.photoGone}</p>}

@@ -18,6 +18,7 @@ import {
   plain,
   twoPeople,
   submitEmpty,
+  todayRow,
 } from './small-defect';
 import { importPhotos, saveGoodLabel, send } from './two-people';
 
@@ -367,10 +368,7 @@ for (const size of SIZES) {
       expect(returned.label ?? null).toBeNull();
       expect(returned.reviewed ?? false).toBe(false);
 
-      await page.goto('/');
-      const row = page
-        .locator('section[aria-labelledby="home-labels"] .queue-row')
-        .filter({ hasText: name });
+      const row = await todayRow(page, 'home-labels', name);
       await expect(row).toContainText('반려 1건');
       await expect(row).toContainText('정의서 기준과 다름');
       await row.scrollIntoViewIfNeeded();

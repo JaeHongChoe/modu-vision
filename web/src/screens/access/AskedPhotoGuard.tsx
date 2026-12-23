@@ -1,6 +1,14 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, ApiProvider, keys, useApi, useCapabilities, type Box, type Dataset } from '../../api';
+import {
+  ApiError,
+  ApiProvider,
+  keys,
+  useApi,
+  useCapabilities,
+  type Box,
+  type Dataset,
+} from '../../api';
 import type { ExpertQuestion } from '../../api/labelQuality';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { withoutDirection } from '../../domain/boxEdit';
