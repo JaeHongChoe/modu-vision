@@ -108,11 +108,11 @@ describe('사진 위에 뜬 것을 찾는 점', () => {
   const turns = (vp: Size, from: number, n: number) =>
     Array.from({ length: n }, (_, i) => probePoints(whole(vp), from + i)).flat();
 
-  it('한 번에 100개를 넘지 않고 모두 드러난 부분 안에 있습니다', () => {
+  it('한 번에 80개를 넘지 않고 모두 드러난 부분 안에 있습니다', () => {
     for (const vp of [LOW, HIGH, { width: 7600, height: 4100 }, { width: 300, height: 40 }])
       for (let turn = 0; turn < 8; turn++) {
         const points = probePoints(whole(vp), turn);
-        expect(points.length).toBeLessThanOrEqual(100);
+        expect(points.length).toBeLessThanOrEqual(80);
         expect(points.every((p) => p.x > 0 && p.y > 0 && p.x < vp.width && p.y < vp.height)).toBe(
           true,
         );
@@ -255,7 +255,7 @@ describe('전체 사진 그림의 모서리', () => {
 
   it('작은 창에서는 창의 3분의 1을 넘지 않고, 길쭉한 사진에서도 24픽셀보다 얇지 않습니다', () => {
     const tiny = overviewSize(BIG, { width: 300, height: 198 });
-    expect(tiny.width).toBeLessThanOrEqual(100);
+    expect(tiny.width).toBeLessThanOrEqual(80);
     expect(tiny.height).toBeLessThanOrEqual(66);
     expect(overviewSize({ width: 8000, height: 200 }, HIGH).height).toBe(24);
   });

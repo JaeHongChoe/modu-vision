@@ -152,8 +152,8 @@ export function shareSeen(grid: SeenGrid, scale: number): number {
 /* ---------- 사진 위에 뜬 것을 찾는 점 ---------- */
 
 /** 안쪽 점과 가장자리 점의 수. 한 점을 묻는 데 0.01밀리초쯤 들므로 한 번에 1밀리초를 넘지 않게 정했다. */
-const PROBES_INSIDE = 64;
-const PROBES_EDGE = 20;
+const PROBES_INSIDE = 48;
+const PROBES_EDGE = 16;
 /** 점을 이보다 촘촘히 놓지 않는다 */
 const PROBE_MIN = 32;
 /** 가장자리 점은 끝에서 이만큼 안쪽이다: 둘레의 반올림을 가린 것으로 읽지 않는다 */
