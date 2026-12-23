@@ -1,11 +1,16 @@
 """Who is not shown what a first person said (``access.plain_reader``, ``access.blind_reader``), the fact stored with a
 second opinion (``access.unaware``), and that the verdict and every number stay the same for every reader."""
+import sqlite3
+
 import pytest
 
-from backend.api.v2 import access, live_copies, decision_records, store
+from backend.api.v2 import access, decision_records, field_learning, live_copies, store
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, project_of, terminal, upload
-from backend.tests.test_review_claude_guard_2026_12_22 import selected_run
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import receipt
+from backend.tests.test_record_recovery_2026_12_23 import damage_live
+from backend.tests.test_review_claude_guard_2026_12_22 import line_records, selected_run  # noqa: F401  (fixture)
+from backend.tests.test_review_pace_2026_12_20 import act, second_item
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -162,3 +167,40 @@ def test_a_page_of_decisions_reads_the_project_state_as_often_as_one_row_does(fi
         assert len(api.get(f"{base}/decisions?limit={limit}").raise_for_status().json()["items"]) == limit
         counts.append(len(calls))
     assert counts[0] == counts[1], counts
+
+
+def test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page(line_records):  # noqa: F811
+    """A manager holds the second check of a line pass whose record then cannot be read. What was said stays hidden
+    from them, their reports stay closed, and every list goes on answering."""
+    app, api, by, put, first_pass, _ = line_records
+    base, decision = put(True)
+    by("member")
+    first_pass(base, decision, True)
+    by("admin")
+    act(api, base, second_item(api, base), "claim").raise_for_status()
+    project = project_of(app.state.core, base.rsplit("/", 1)[1])
+    state = store.metadata(project)[0]
+    assert access.holds_second_check(project, state, "admin")
+    damage_live(project, decision)
+    assert access.holds_second_check(project, state, "admin")
+    for path in ("/decisions?reviewedOnly=true", "/review", "/operations-status", "/operation-trends?days=7"):
+        assert api.get(base + path).status_code == 200, path
+    assert api.get(base + "/decisions?reviewedOnly=true").json()["items"] == []
+    access.require_own_line_answer_first(project, state, decision, "admin")    # the route answers for the record itself
+    event = dict(decisionId=decision, reviewer="member", reviewedAt=AFTER, decision="OK")
+    shown, = field_learning._withheld(project, [event], state, "admin")
+    assert (shown["reviewer"], shown["reviewedAt"], shown["decision"]) == (None, None, None)
+
+
+def test_a_stored_answer_that_cannot_be_read_stops_neither_the_photos_nor_the_file(first_opinion):
+    app, api, base, run, by, give, _ = first_opinion
+    give()
+    project = project_of(app.state.core, base.rsplit("/", 1)[1])
+    with sqlite3.connect(receipt(project, run), isolation_level=None) as db:
+        assert db.execute("update decision_actions set body='{' where pid=1").rowcount == 1
+    for name in ("admin", "member"):
+        by(name)
+        row, = api.get(run + "/photos").raise_for_status().json()["items"]
+        assert row["verdict"] == "REVIEW"
+        assert api.get(run + "/results.csv").status_code == 200
+        assert api.get(base + "/decisions").status_code == 200

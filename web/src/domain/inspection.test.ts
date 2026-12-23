@@ -12,7 +12,6 @@ import {
   inspectionOutlines,
   attentionCount,
   availableReview,
-  openReviewCount,
   reviewQueue,
   reviewPrefetchCount,
   reviewRunStatus,

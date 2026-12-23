@@ -55,7 +55,7 @@ def vote(other, base, run, verdict, revision=1):
     (ruling of 2026-12-23): they open it and decide it; one that reads as a reject, by changing it."""
     row = photo(other, run)
     assert row["decisionRevision"] == revision, row
-    decide(other, run, terminal(other, run), 1, verdict, revision, override=row["verdict"] != "REVIEW",
+    decide(other, run, terminal(other, run), 1, verdict, revision, override=row["decision"] is None and row["verdict"] != "REVIEW",
            visibleMs=700).raise_for_status()
     return f"second/inspection/{run_id(run)}-1/{revision}"
 
@@ -789,8 +789,12 @@ def test_blind_assignee_with_management_access(reviewers):
     item, = api.get(base + "/review?kind=second").raise_for_status().json()["items"]
     assert item["blind"] and "decision" not in item
     api.post(base + "/review/actions", json=dict(action="claim", item=item["id"])).raise_for_status()
-    values = photo(api, run)["decision"], ledger(api, base)[run_id(run) + "-1"]["humanVerdict"]
-    check("NG" not in values, values)
+    # Adjusted by the worker (ruling of 08:14: a reject is everybody's verdict at once): the photo reads as a reject, and
+    # neither the photo nor the record says whose decision it is.
+    row, record = photo(api, run), ledger(api, base)[run_id(run) + "-1"]
+    assert (row["decision"], record["verdict"]) == ("NG", "불합격")
+    values = row["reviewer"], row["reviewedAt"], record["humanVerdict"], record["overrideHistory"]
+    check(values == (None, None, None, [{"revision": 1}]), values)
 
 
 def test_truncated_history_and_legacy_index_upgrade(reviewers):
@@ -840,9 +844,11 @@ def _under_both_first_votes(reviewers):
     for revision, pair in enumerate([("OK", "NG"), ("NG", "OK")]):
         for pid, verdict in enumerate(pair, 1):
             decide(api, run, summary, pid, verdict, revision, override=True, visibleMs=700).raise_for_status()
-        # No second item for an inspector (ruling of 2026-12-23): a photo that waits is an ordinary re-check, and one
-        # that a person rejected reads as a reject at once.
-        assert not other.get(base + "/review?kind=second").raise_for_status().json()["items"]
+        # A photo that waits is an ordinary re-check for an inspector (ruling of 2026-12-23). One that a person rejected
+        # reads as a reject at once and is listed for a second look, without who gave it.
+        asked, = other.get(base + "/review?kind=second").raise_for_status().json()["items"]
+        assert asked["photoId"] == str(pair.index("NG") + 1) and asked["blind"] and asked["confirmsReject"], asked
+        assert not {"decision", "firstReviewer", "at"} & set(asked), asked
         queue = other.get(base + "/review?kind=inspection").raise_for_status().json()["items"]
         assert [item["photoId"] for item in queue] == [str(pair.index("OK") + 1)]
         assert all(not item.get("blind") and not item.get("decision") and not item.get("secondCheck") for item in queue)

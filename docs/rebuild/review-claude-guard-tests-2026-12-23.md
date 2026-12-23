@@ -939,3 +939,36 @@
 - 두 사람 확인(첫 확인자의 이름과 의견 표시) | `A`, `D` | 첫 판정에 동의, 다른 의견.
 - `두 사람 확인`은 켜짐·꺼짐과 함께 첫 확인자의 이름과 의견을 표시할지도 확인합니다.
 - `두 사람 확인`을 저장하기 전에 다른 사람이 첫 확인자의 이름과 의견 표시를 바꾼 경우에도 저장을 중단합니다.
+
+## 5. `3b8020416`을 합치면서 바꾼 시험
+
+앞 절의 줄 번호는 합치기 전의 것입니다. 아래는 합치면서 이름이나 기대가 바뀐 시험입니다. 근거는 `verdictout-report-2026-12-23.md`의 절 번호 또는 “첫 불합격은 누구에게나 바로 불합격”(결정 A), “첫 의견을 표시하지 않는 사람에게는 보고서를 만들지 않음”(결정 B)입니다.
+
+| 파일 | 시험 | 바뀐 점 | 근거 |
+|---|---|---|---|
+| `test_first_opinion_unseen_2026_12_22.py` | `test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no_trace` | `…a_verdict_of…`에서 이름을 바꿈. 합격만 `no_decision` | A |
+| 같음 | `test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck` | 새로 추가 | A |
+| `test_review_security_third_rc_guard_1_2026_12_22.py` | `test_taking_back_a_hidden_decision_does_not_tell_what_it_was` | 뺌. 위의 두 시험이 대신함 | A |
+| `test_open_totals_2026_12_23.py` | `test_a_report_is_whole_or_refused` | `test_an_inspection_report_counts_the_same_for_every_reader`를 대신함 | B |
+| 같음 | `test_the_answers_on_areas_reach_a_report_whole_or_not_at_all` | `test_a_report_shows_only_the_answers_on_areas_that_were_the_readers_own`을 대신함 | B |
+| 같음 | `test_an_inspector_finds_a_waiting_pass_among_the_re_checks_only` | `…the_waiting_photos…`에서 이름을 바꿈. 첫 불합격은 두 번째 확인 1건으로 나옴 | A |
+| 같음 | `left`(도우미) | 홈 화면에 기다리는 수가 따로 없음을 확인 | 17절 |
+| `test_review_claude_guard_2026_12_22.py` | `test_a_total_is_the_same_whether_or_not_first_opinions_are_displayed` | 집계는 그대로 비교하고 보고서 5개 경로는 거절을 확인 | B |
+| 같음 | `test_the_second_person_is_blind_in_every_role`, `first_rejects`(도우미), `test_assistant_pass_does_not_replace_the_hidden_reject` | 결정 칸이 비어 있다는 단언이 “불합격이며 이름과 시각이 없음”으로 | A |
+| 같음 | `test_a_total_counts_a_waiting_line_pass_as_undecided` | 매개변수 `lowered-to-0`을 뺌. 확인을 꺼도 기다리던 합격은 풀리지 않음 | 두 사람 확인은 꺼짐 또는 모든 합격(C3) |
+| `test_crosscheck_guard_2026_12_22.py` | `waiting_photo`(도우미), `test_read_then_claim`, `test_pace_during_assignment`, `test_holding_other_blind_checks` | 결정 칸이 비어 있다는 단언이 “불합격이며 이름이 없음”으로 | A |
+| 같음 | `test_other_writes`, `test_no_total_is_refused_because_something_waits` | 기다리는 동안 보고서만 거절되는지 확인 | B |
+| `test_crosscheck_review_guard_2026_12_20.py` | `blind`(준비), `test_setting_change_during_claim_and_cached_agreement` | 첫 불합격은 이름 없는 두 번째 확인 항목으로 나옴 | A |
+| `test_crosscheck_verdict_round6_2026_12_22.py` | `_under_both_first_votes`(도우미), `vote`(도우미) | 첫 불합격은 이름 없는 두 번째 확인 항목으로 나옴. 결정이 저장된 사진에는 화면처럼 `override`를 보내지 않음 | A |
+| `test_first_opinion_reader_2026_12_23.py` | `test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page`, `test_a_stored_answer_that_cannot_be_read_stops_neither_the_photos_nor_the_file` | 새로 추가 | 읽을 수 없는 기록 하나가 화면을 닫지 않음 |
+| `first_said.py` | `only_what_was_said`(도우미) | 보고서 내려받기는 통째로 거절되는지 확인하고, 자기가 맡은 사진 표시는 비교에서 뺌 | B |
+| `test_review_claude_guard_2026_12_22.py` | `test_second_person_does_not_receive_the_first_region_answers` | 첫 불합격의 결정 칸은 불합격. 도우미는 영역 답의 승인 카드를 만들지 않고 두 사람 확인 화면을 안내 | A, 12절 |
+| `test_review_guard_carry_2026_12_22.py` | `not_told`(도우미) | 첫 불합격은 이름 없는 두 번째 확인 항목으로 나옴 | A |
+| `test_shown_photo_2026_12_22.py` | `test_a_manager_is_blind_only_while_holding_the_check` | 맡은 동안에도 불합격은 보이고 이름만 없음. 이름을 단언에 더함 | A |
+| `test_verdict_settlement_2026_12_20.py` | `settle`(도우미) | 양품으로 정하는 사람은 사진을 먼저 엶. 열지 않은 경우의 거절은 그대로 확인 | 10절 2 |
+| `test_one_verdict_at_every_exit.py` | `test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinion` | 합격을 보내기 전에 사진을 엶 | 10절 2 |
+| 같음 | `test_what_was_said_in_the_second_check_leaves_the_list_of_differences_like_all_others`, `test_a_difference_of_a_deleted_inspection_leaves_the_list` | 검사자는 기다리는 합격을 두 번째 확인 항목이 아니라 일반 재검에서 맡아 답함. 단언은 그대로 | 17절, 검사자에게 기다린다는 표시를 하지 않음 |
+| `test_crosscheck_verdict_round6_2026_12_22.py` | `test_blind_assignee_with_management_access` | 확인을 맡은 관리자에게도 불합격은 보이고, 이름과 시각과 이력의 내용은 없음 | A |
+| `test_crosscheck_join_2026_12_23.py` | `test_line_waiting_pass_after_undo` | 두 번째 사람이 라인 사진을 연 뒤 합격을 보냄. `settle`을 쓰는 시험은 도우미가 사진을 엶 | 10절 2 |
+| `test_record_recovery_2026_12_23.py` | `test_j11_a_reject_nobody_can_link_holds_every_pass_until_its_author_decides_again` | 원본이 없어 열 수 없는 사진의 합격은 부품을 직접 확인했다는 내용과 함께 보냄. 내용이 없으면 거절되는지도 확인 | 10절 2 |
+| `test_field_evidence.py` | `test_reviewer_revision_race` | 요청을 흉내 낸 계정에 실제 계정의 칸을 채움. 단언은 그대로 | 준비 |

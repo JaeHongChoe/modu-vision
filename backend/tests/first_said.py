@@ -25,6 +25,10 @@ TOTAL = re.compile(r"/(home|decision-summary|operation-trends|drift|reject-safet
 WAITING = re.compile(r"\.(unconfirmedPassCount|trialUnconfirmedPassCount|secondChecksPending|secondChecks?)\b|\{\}$")
 # Where this person's next work is: the photo is an ordinary re-check for one who is not told of the first opinion.
 WORK = re.compile(r"\.items\[\d+\]\.(nextAction|reviewRunId|reviewRun\b.*)$")
+# Which photos this person has taken: a manager's own second check is among them while the first opinion is not shown.
+TAKEN = re.compile(r"\.reviewClaims\.\d+$")
+# A report says who decided what: it is refused, whole, to who is not shown the first opinion.
+REPORT = re.compile(r"/report-jobs/[^/]+/[^/]+$")
 # The queue offers a second check only to who is shown that one waits; the setting is what the comparison switches.
 APART = re.compile(r"/review(\?|$|/)|awaitingSecond=true|/access")
 
@@ -104,6 +108,11 @@ def places(found):
 def only_what_was_said(found, *expected):
     """Every difference is a field of what was said, and it is empty for the person who is not shown it."""
     found = [entry for entry in found if not (entry[0] == "/api/v2/home" and WORK.search(entry[1]))]
+    found = [entry for entry in found if not (TAKEN.search(entry[1]) and entry[2] == "mine")]
+    refused = [entry for entry in found if REPORT.search(entry[0])]
+    assert not refused or {entry[1]: entry[2] for entry in refused}.items() >= {
+        "status": 403, ".code": "blind_second_check"}.items(), refused
+    found = [entry for entry in found if entry not in refused]
     other = [entry for entry in found if not (WAITING if TOTAL.search(entry[0]) else SAID).search(entry[1])]
     assert not other, other[:20]
     kept = [entry for entry in found if entry[2] not in (None, "", 0, "[]") and not re.search(r"\{\}$|\[\]$|\.reason|사유", entry[1])]

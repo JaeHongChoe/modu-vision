@@ -933,6 +933,7 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
     item = f"inspection/{run_id(case.run)}-10"
     second.post(act, json=dict(item=item, action="claim")).raise_for_status()
     policy = second.get(case.run).json()["policyRevision"]
+    stand.look(second, case.run, 10)
     answer = second.post(case.run + "/photos/10/decision", json=dict(decision="OK", revision=1, policyRevision=policy, visibleMs=700))
     assert answer.raise_for_status().json()["secondCheck"] == "agreed"
     assert second.get(case.run).json()["reviewClaims"] == {"9": "other"}
@@ -1001,10 +1002,11 @@ def test_what_was_said_in_the_second_check_leaves_the_list_of_differences_like_a
         return [(i["photoId"], i["kind"]) for i in items]
     _change(first, case.run, 1, "NG").raise_for_status()
     _change(second, case.run, 1).raise_for_status()   # in the ordinary review
+    # A waiting pass is an ordinary re-check in every list of an inspector (ADDITIONS, turn 12): taken and answered there.
     item = next(i["id"] for i in second.get(case.base + "/review").raise_for_status().json()["items"]
-                if i["kind"] == "second" and i["photoId"] == "9")
-    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
-        second.post(case.base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+                if i["kind"] == "inspection" and i["photoId"] == "9")
+    second.post(case.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    _change(second, case.run, 9, "NG").raise_for_status()
     assert listed() == [("1", "difference"), ("9", "second")]   # not the answers of the queue first
     _change(manager, case.run, 9, "NG", reason="긁힘이 맞습니다.").raise_for_status()
     assert listed() == [("1", "difference")]
@@ -1017,9 +1019,12 @@ def test_a_difference_of_a_deleted_inspection_leaves_the_list(reviewers, monkeyp
     api, other, base = case.api, case.other, case.base
     percent(api, base, 100)
     case.by_person()
-    item, = [i["id"] for i in other.get(base + "/review").raise_for_status().json()["items"] if i["kind"] == "second"]
-    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
-        other.post(base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+    waiting, = [row["id"] for row in api.get(case.run + "/photos").raise_for_status().json()["items"]
+                if row.get("secondCheck") == "pending"]
+    item, = [i["id"] for i in other.get(base + "/review").raise_for_status().json()["items"]
+             if i["kind"] == "inspection" and (i["run"], i["photoId"]) == (run_id(case.run), str(waiting))]
+    other.post(base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    _change(other, case.run, waiting, "NG").raise_for_status()
     listed = lambda: len(api.get(base + "/review/disagreements").raise_for_status().json()["items"])  # noqa: E731
     assert listed() == 1
     api.post(case.run + "/archive", json={}).raise_for_status()

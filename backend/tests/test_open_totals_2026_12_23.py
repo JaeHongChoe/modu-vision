@@ -1,12 +1,12 @@
-"""No total, file or list is closed because a photo waits for its second person (screen walk of 2026-12-23, 1-1 to 1-3).
+"""No total and no list is closed because a photo waits for its second person (screen walk of 2026-12-23, 1-1 to 1-3).
 
 Every reader gets the same verdict and the same totals: a reject counts at once, a waiting pass is a re-check. What the
-first person said is left out for whoever can still decide second. Each photo is once in what is left to do. A record
+first person said is left out for whoever can still decide second; a report, which says it, is
+refused to them. Each photo is once in what is left to do. A record
 without a model number does not close a list.
 """
 from contextlib import closing
 import csv
-import difflib
 import io
 import json
 import os
@@ -68,28 +68,41 @@ def report(api, base, run):
     return re.sub(r"RPT-\w+", "RPT", text)
 
 
-@pytest.mark.parametrize("role", ["inspector", "viewer", "labeller"])
-def test_an_inspection_report_counts_the_same_for_every_reader(three, role):
-    """Only the rows about what the first person said differ, and only for who can still decide second."""
+def refused_report(api, base, run, issued):
+    """No report is made for this person, and one that somebody else had made is not handed out to them either."""
+    for answer in (api.post(run + "/reports"), api.get(f"{base}/report-jobs/{issued}/html")):
+        assert (answer.status_code, answer.json()["code"]) == (403, "blind_second_check"), answer.text
+        assert "admin" not in answer.text
+
+
+@pytest.mark.parametrize("role", ["inspector", "viewer", "labeller", "manager"])
+def test_a_report_is_whole_or_refused(three, role):
+    """A report says who decided what and cannot be taken back: whoever is not shown what the first person said gets
+    none until nothing waits for them, and nobody gets one with rows left out. The figures stay open to everybody."""
     api, base, run, by, first, _ = three
     for pid, verdict in ((1, "NG"), (2, "OK"), (3, "NG")):
         first(pid, verdict)
     stored = report(api, base, run)
+    issued = api.post(run + "/reports").raise_for_status().json()["id"]
+    assert "admin" in stored and "두 사람 확인 대기" in stored
+    counts = api.get(run).json()["counts"]
     by("member", role)
-    mine = report(api, base, run)
-    if role != "inspector":
-        assert mine == stored
+    assert api.get(run).json()["counts"] == counts == {"NG": 2, "REVIEW": 1}
+    if role == "inspector":
+        refused_report(api, base, run, issued)
         return
-    lines = [[line.strip() for line in re.sub(r"<[^>]+>", "\n", text).splitlines() if line.strip()] for text in (stored, mine)]
-    changed = [line for line in difflib.ndiff(*lines) if line[0] in "+-"]
-    # Left out: who said what and when, the history, and that a second person is awaited. Nothing else is written.
-    assert {line[2:] for line in changed if line[0] == "+"} <= {
-        "—", "없음", "확정 대기", "1", "2", "3", "판정 변경 이력 · 영역 검토 · 영역 변경 이력 — 해당 기록이 없습니다."}
-    assert {"admin", "두 사람 확인 대기"} <= {line[2:] for line in changed if line[0] == "-"}
-    assert "admin" not in lines[1] and "두 사람 확인 대기" not in lines[1]
+    assert report(api, base, run) == stored
+    if role != "manager":
+        return
+    # A manager who holds a second check is not shown the first opinion until they decided or gave the photo back.
+    items = [item for item in api.get(base + "/review").json()["items"] if item["kind"] == "second"]
+    act(api, base, items[0], "claim").raise_for_status()
+    refused_report(api, base, run, issued)
+    act(api, base, items[0], "release").raise_for_status()
+    assert report(api, base, run) == stored
 
 
-def test_a_report_shows_only_the_answers_on_areas_that_were_the_readers_own(three):
+def test_the_answers_on_areas_reach_a_report_whole_or_not_at_all(three):
     api, base, run, by, first, project = three
     first(1, "NG")
     jid = run.rsplit("/", 1)[1]
@@ -98,10 +111,13 @@ def test_a_report_shows_only_the_answers_on_areas_that_were_the_readers_own(thre
         db.execute("create table if not exists region_decisions(id integer primary key,pid,evidenceHash,previous,decision,actor,at)")
         rows = [(1, "h", None, "confirm", "admin", "2026-12-22T01:00:00Z"), (1, "h", "confirm", "dismiss", "member", "2026-12-22T02:00:00Z")]
         db.executemany("insert into region_decisions(pid,evidenceHash,previous,decision,actor,at) values(?,?,?,?,?,?)", rows)
+    issued = api.post(run + "/reports").raise_for_status().json()["id"]
     by("member")
+    refused_report(api, base, run, issued)
+    by("member", "manager")
     text = report(api, base, run)
     lines = [line.strip() for line in re.sub(r"<[^>]+>", "\n", text).splitlines()]
-    assert "member" in lines and "admin" not in lines
+    assert "member" in lines and "admin" in lines
 
 
 @pytest.mark.parametrize("role", ["inspector", "viewer"])
@@ -176,7 +192,7 @@ def left(api, base, run):
     project = next(p for p in api.get("/api/v2/home").json()["items"] if base.endswith(p["projectId"]))
     # The start screen adds the same way, and its number is the inspection's own.
     assert project["awaitingReviewCount"] == row["reviewCount"]
-    assert (project.get("unconfirmedPassCount") or 0) == (row.get("unconfirmedPassCount") or 0)
+    assert "unconfirmedPassCount" not in project    # the start screen says the whole number to everybody and no part of it
     open_ = row["reviewCount"] - (row.get("unconfirmedPassCount") or 0)
     return open_, len(second)
 
@@ -200,13 +216,15 @@ def test_the_two_lines_of_what_is_left_add_up_to_the_photos(three, verdict):
     assert left(api, base, run) == (1, 1)
 
 
-def test_an_inspector_finds_the_waiting_photos_among_the_re_checks_only(three):
+def test_an_inspector_finds_a_waiting_pass_among_the_re_checks_only(three):
     api, base, run, by, first, _ = three
     first(1, "OK")
     first(2, "NG")
     counts = api.get(run).json()["counts"]
     by("member")
-    assert left(api, base, run) == (2, 0)     # the waiting pass is one of them, the reject is a reject
+    # The waiting pass is one of the re-checks and says no more. The reject counts as one and is listed for a second look.
+    assert left(api, base, run) == (2, 1)
+    assert second_item(api, base)["confirmsReject"] is True
     mine = api.get(run).json()
     assert mine["counts"] == counts == {"NG": 1, "REVIEW": 2}
     assert mine.get("unconfirmedPassCount") is None and mine.get("secondChecks") is None

@@ -6,7 +6,8 @@ from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.api.v2 import inspection, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
-from backend.tests.photo_shown import look
+from backend.tests.photo_shown import keep_line_photo, look, look_line
+from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, first_pass, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import vote, _restart
@@ -508,6 +509,8 @@ def test_line_waiting_pass_after_undo(reviewers, line):
     assert resend().raise_for_status().json()["verdict"] == "재검"
     api.put(url, json=dict(revision=4, verdict="OK", **STATED)).raise_for_status()
     assert ledger(api, base)["line-pass"]["secondCheck"] == "pending"
+    keep_line_photo(project, "line-pass", png(dot=0))
+    look_line(other, base, "line-pass")   # the second person's good rests on the photo
     other.put(url, json=dict(revision=5, verdict="OK", **STATED)).raise_for_status()
     assert resend().raise_for_status().json()["verdict"] == "합격"
     other.put(url, json=dict(revision=6, verdict=None)).raise_for_status()

@@ -58,13 +58,13 @@ def account(app, name):
 def waiting_photo(client, copy, pid=1):
     """The photo with its number as the inspector's list of photos gives it, whoever has decided it unseen by them."""
     row = next(r for r in client.get(copy.run + "/photos").raise_for_status().json()["items"] if r["id"] == pid)
-    assert row["decision"] is None and row["reviewer"] is None, row
+    assert row["decision"] in (None, "NG") and row["reviewer"] is None, row    # a reject is everybody's verdict
     return dict(id=f"inspection/{copy.names['jid']}-{pid}", photoId=str(pid), revision=row["decisionRevision"],
-                override=row["verdict"] != "REVIEW")
+                override=row["decision"] is None and row["verdict"] != "REVIEW")    # as the screen sends it
 
 
 def take(client, copy, item):
-    """Claim it where it is offered: a waiting pass is a re-check in the queue, a waiting reject is a reject and is not."""
+    """Claim it where it is offered: a waiting pass is a re-check in the queue."""
     if any(i["id"] == item["id"] for i in client.get(copy.base + "/review?kind=inspection").json()["items"]):
         act(client, copy.base, item, "claim").raise_for_status()
 
@@ -311,7 +311,11 @@ DIFFERENT_WRITES = [
 def test_other_writes(writes):
     assert all(answers.keys() == writes["empty"].keys() for answers in writes.values())
     for key in writes["empty"]:
-        if key[0] not in DIFFERENT_WRITES:
+        if key[0].endswith("/reports"):    # no report is made for a person while what was said is hidden from them
+            assert all((writes[world][key][0], json.loads(writes[world][key][2])["code"]) == (403, "blind_second_check")
+                       for world in ("OK", "NG")), key
+            assert len({arm[key] for world, arm in writes.items() if world not in ("OK", "NG")}) == 1, key
+        elif key[0] not in DIFFERENT_WRITES:
             assert len({arm[key] for arm in writes.values()}) == 1, key
 
 
@@ -347,7 +351,7 @@ def test_read_then_claim(copy, role):
     assert item["blind"]
     act(user, copy.base, item, "claim").raise_for_status()
     after = user.get(copy.run + "/photos").json()["items"][0]
-    assert after["decision"] is None
+    assert (after["decision"], after["reviewer"], after["reviewedAt"]) == ("NG", None, None)    # everybody's verdict, and nobody's name
     act(user, copy.base, item, "decide", verdict="NG").raise_for_status()
     assert before["decision"] == "NG"
     assert opinion(copy)["firstOpinionHidden"] is False
@@ -608,11 +612,14 @@ def test_other_reads(reads, copy):
 
 
 def test_no_total_is_refused_because_something_waits(reads):
-    """The end of the cross-check's ``test_other_reads``, which expected 403 here (G9, withdrawn)."""
+    """The end of the cross-check's ``test_other_reads``, which expected 403 here (G9, withdrawn). A report says who
+    decided what: it is the one file that is refused while something waits (section 12 of the joined branch)."""
     for path, status in (("/operation-trends", 200), ("/drift", 200), ("/decision-summary", 200),
                          ("/report-jobs/{job_id}/{format}", 200)):
         # A finished file opens too. Only the format this report does not have is not found.
-        assert {v[0] for (r, p, _), v in reads["empty"].items() if r == "inspector" and p == path} - {404} == {status}
+        for world in reads:
+            found = {v[0] for (r, p, _), v in reads[world].items() if r == "inspector" and p == path} - {404}
+            assert found == {403 if path.startswith("/report-jobs") and world in ("OK", "NG") else status}, (world, path)
 
 
 @pytest.mark.parametrize("path", DIFFERENT_READS)
@@ -654,7 +661,8 @@ def test_pace_during_assignment(copy, role):
     before = user.get(copy.base + "/review-pace", params=bounds).raise_for_status()
     decide(copy.author, copy.run, copy.summary, 1, "NG", 0, visibleMs=610).raise_for_status()
     after = user.get(copy.base + "/review-pace", params=bounds)
-    assert user.get(copy.run + "/photos").json()["items"][0]["decision"] is None
+    row = user.get(copy.run + "/photos").json()["items"][0]
+    assert (row["decision"], row["reviewer"]) == ("NG", None)
     require(response(before) == response(after), (before.json(), after.json()))
 
 
@@ -700,7 +708,7 @@ def test_holding_other_blind_checks(copy, tmp_path):
     for role in holders:
         for world in ("OK", "NG"):
             record = json.loads(arms[world][role, RUN + "/photos", ""][2])["items"][0]
-            assert record["decision"] is None and record["reviewer"] is None
+            assert record["decision"] == (None if world == "OK" else "NG") and record["reviewer"] is None
 
 
 @pytest.mark.parametrize("role", ["manager", "admin"])

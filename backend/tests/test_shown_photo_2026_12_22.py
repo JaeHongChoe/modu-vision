@@ -347,15 +347,15 @@ def test_a_manager_is_blind_only_while_holding_the_check(team, monkeypatch):  # 
     def told():
         row, = api.get(path + "/photos").json()["items"]
         record, = api.get(base + "/decisions").json()["items"]
-        return (row["decision"], record["verdict"], api.get(path).json()["counts"].get("NG", 0),
+        return (row["decision"], row["reviewer"], record["verdict"], api.get(path).json()["counts"].get("NG", 0),
                 api.get(base + "/operation-trends?days=7").status_code)
 
-    assert told() == ("NG", "불합격", 1, 200)
+    assert told() == ("NG", "member", "불합격", 1, 200)
     item = second_item(api, base)
     act(api, base, item, "claim").raise_for_status()
-    assert told() == (None, "불합격", 1, 200)    # one verdict and one count for everybody; the opinion is left out
+    assert told() == ("NG", None, "불합격", 1, 200)    # one verdict and one count for everybody; who gave it is left out
     act(api, base, item, "release").raise_for_status()
-    assert told() == ("NG", "불합격", 1, 200)
+    assert told() == ("NG", "member", "불합격", 1, 200)
     act(api, base, item, "claim").raise_for_status()
     act(api, base, item, "decide", verdict="NG").raise_for_status()
-    assert told() == ("NG", "불합격", 1, 200)
+    assert told() == ("NG", "member", "불합격", 1, 200)

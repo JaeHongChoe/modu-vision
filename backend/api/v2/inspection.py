@@ -1984,8 +1984,9 @@ def attach_second_checks(db, request, jid, items):
             # What was said is left out, the sign that somebody said something too; the verdict of now is the same for
             # every reader (``current_verdicts``).
             confirmed[pid].update(
-                previousDecision=None, reviewer=None, reviewedAt=None, settlement=None, partCheck=None, opinionHidden=True,
+                previousDecision=None, reviewer=None, reviewedAt=None, settlement=None, opinionHidden=True,
                 regionDecisions=decision_records.unanswered_regions(confirmed[pid].get("regionDecisions"), reader))
+            confirmed[pid].pop("partCheck", None)    # there only when somebody stated it: an empty one would tell so
 
 
 PASS_FACTS = """json_extract(e.details, '$.needsReview') as blocked, json_extract(e.details, '$.inputIssue') as issue,
@@ -2936,7 +2937,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             header += ["두 사람 확인", "첫 확인자의 이름과 의견 표시 여부"]
         has_actions = table_exists(db, "decision_actions")
         part_checked = has_actions and {row[0] for row in db.execute(
-            "select distinct pid from decision_actions where json_extract(body,'$.partChecked')")}
+            "select distinct pid from decision_actions where case when json_valid(body) then json_extract(body,'$.partChecked') end")}
         if part_checked and reader and show_checks and not sorting:
             # The column itself would tell that somebody passed the part.
             part_checked -= review_claims.hidden_checks(db, check_state, root.name, reader, list(part_checked))

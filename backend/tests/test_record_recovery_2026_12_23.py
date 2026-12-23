@@ -406,7 +406,9 @@ def test_j11_a_reject_nobody_can_link_holds_every_pass_until_its_author_decides_
     api, other, base, project = reviewers
     first, second = unlinked(reviewers)
     is_reject(api, base, first)
-    answer(other, first, "OK").raise_for_status()
+    # The photo is gone, so nobody can open it: this pass rests on the part itself (``shown.require``).
+    assert answer(other, first, "OK").json()["code"] == "photo_not_shown"
+    answer(other, first, "OK", partChecked=True, note="보관한 부품을 확인했습니다.").raise_for_status()
     assert api.get(base + "/operations-status").raise_for_status().json()["unlinkedRejects"] is None
     is_pass(api, base, second)
 

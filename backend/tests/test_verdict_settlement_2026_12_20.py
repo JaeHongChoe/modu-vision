@@ -21,7 +21,10 @@ from backend.tests.test_verdict_enumeration import STATED, _restart
 REASON = "부품을 다시 확인하였으며 표면 얼룩으로 판단합니다."
 
 
-def settle(api, run, summary, decision, revision, reason=REASON, pid=1):
+def settle(api, run, summary, decision, revision, reason=REASON, pid=1, seen=True):
+    """The settlement as the screen sends it: who settles as good has opened the photo (``seen=False``: has not)."""
+    if seen and decision == "OK":
+        look(api, run, pid)
     return api.post(f"{run}/photos/{pid}/settlement", json=dict(
         decision=decision, reason=reason, revision=revision, policyRevision=summary["policyRevision"]))
 
@@ -31,7 +34,7 @@ def test_a_photo_disagreement_waits_until_a_manager_settles_it_with_a_reason(rev
     run = upload(api, base, ["part.png"])
     summary = terminal(api, run)
     decide(other, run, summary, 1, "NG", 0).raise_for_status()
-    unseen = settle(api, run, summary, "OK", 1)   # good is a pass: the manager opens the photo first
+    unseen = settle(api, run, summary, "OK", 1, seen=False)   # good is a pass: the manager opens the photo first
     assert (unseen.status_code, unseen.json()["code"]) == (422, "photo_not_shown"), unseen.text
     look(api, run, 1)
     early = settle(api, run, summary, "OK", 1)

@@ -232,11 +232,13 @@ def holds_second_check(project, state, username):
     # tell them so: where the check is on, a record in re-check nobody decided counts the same.
     on = review_claims.checking(state)
     with decision_records.connection(store.v2_dir(project)) as db:
-        return any(first != username and (waits == "pending" or (on and verdict == "재검" and human is None))
+        # A record nobody can read may be one that waits.
+        return any(first != username and (waits == "pending" or (on and verdict in ("재검", None) and human is None))
                    for first, waits, verdict, human in db.execute(
             f"""select json_extract(body,'$.lineSecondCheck.first'), json_extract(body,'$.lineSecondCheck.state'),
                        json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict')
-                from mes.decisions where id in ({",".join("?" for _ in lines)})""", lines))
+                from (select id, case when json_valid(body) then body end as body from mes.decisions)
+                where id in ({",".join("?" for _ in lines)})""", lines))
 
 
 AWAITS_ANSWER = "두 사람 확인을 기다리는 사진입니다. 두 사람 확인을 마친 뒤 다시 진행하십시오."
@@ -247,7 +249,8 @@ def require_own_line_answer_first(project, state, decision_id, reader):
     from . import decision_records
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
-    if row and decision_records.hidden_review(json.loads(row[0]), state, reader):
+    record = decision_records.record_recovery.readable(row[0]) if row else None    # the route names an unreadable one
+    if record and decision_records.hidden_review(record, state, reader):
         raise ApiV2Error(409, "blind_second_check", AWAITS_ANSWER)
 
 

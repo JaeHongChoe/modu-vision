@@ -28,10 +28,13 @@ def selected_run(app, api, monkeypatch, name, photo="a.png", model=held_pass):
     return base, run, terminal(api, run)
 
 
-def not_told(api, base):
-    """The queue of the person who may be asked has no second check in it; the waiting photo is an ordinary one there."""
-    kinds = {item["kind"] for item in api.get(base + "/review").raise_for_status().json()["items"]}
-    assert "second" not in kinds, kinds
+def not_told(api, base, verdict):
+    """The queue of the person who may be asked: a waiting pass is an ordinary photo there. A reject is everybody's
+    verdict and is listed for a second look, without who gave it or when."""
+    second = [item for item in api.get(base + "/review").raise_for_status().json()["items"] if item["kind"] == "second"]
+    assert len(second) == (verdict == "NG"), second
+    for item in second:
+        assert item["blind"] and item["confirmsReject"] and not {"decision", "firstReviewer", "at"} & set(item), item
 
 
 def held_repeat(row):
@@ -53,7 +56,7 @@ def test_a_repeat_does_not_show_the_hidden_first_verdict(team, monkeypatch, path
     # ruling the repeat waits, for every reader.
     assert held_repeat(copied), copied
     api.headers.update(login(api, "member"))
-    not_told(api, base)
+    not_told(api, base, "NG")
     if path == "rows":
         row = api.get(again + "/photos").json()["items"][0]
         require(row["decision"] != "NG", (row["decision"], row.get("reviewer")))
@@ -81,7 +84,7 @@ def test_a_returned_photo_does_not_name_the_hidden_first_verdict(team, monkeypat
     again = upload(api, base, ["a.png"])
     terminal(api, again)
     api.headers.update(login(api, "member"))
-    not_told(api, base)
+    not_told(api, base, "NG")
     row = api.get(again + "/photos").json()["items"][0]
     assert row["decision"] is None and row["needsReview"]
     require((row["previousDecision"] or {}).get("decision") != "NG", row["previousDecision"])
@@ -116,8 +119,8 @@ def test_the_decision_is_carried_once_the_second_person_agreed(team, monkeypatch
         assert held_repeat(api.get(waited + "/photos").json()["items"][0])
     api.headers.update(login(api, "member"))
     # An inspector is not told that somebody decided: their ordinary answer is the second opinion (G7).
-    not_told(api, base)
-    decide(api, first, summary, 1, verdict, 1, visibleMs=700, override=verdict == "NG").raise_for_status()
+    not_told(api, base, verdict)
+    decide(api, first, summary, 1, verdict, 1, visibleMs=700).raise_for_status()
     api.headers.update(login(api, "admin"))
     assert api.get(first).json()["secondChecks"].get("pending", 0) == 0
     later = upload(api, base, ["a.png"])

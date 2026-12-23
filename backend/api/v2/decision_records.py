@@ -839,7 +839,8 @@ def decisions(project_id: str, request: Request,
         if reviewedOnly and (blind := getattr(request.state, "blind_reader", None)):
             # A list of what people decided would tell when somebody did.
             state = store.metadata(project)[0]
-            db.create_function("hidden_review", 1, lambda body: int(hidden_review(json.loads(body), state, blind)))
+            db.create_function("hidden_review", 1, lambda body: int(
+                (record := record_recovery.readable(body)) is None or hidden_review(record, state, blind)))
             filters.append("not hidden_review(body)")
         if after:
             cursor = db.execute(f"select {order},id from mes.decisions where id=?",(after,)).fetchone()
@@ -1201,7 +1202,8 @@ def photo_part_checks(db, photos):
     histories = {}
     for pid, actor, at, event, note in db.execute(f"""select d.pid, d.actor, d.at, d.event, json_extract(a.body,'$.note')
             from main.decision_actions a join main.decisions d on d.pid=a.pid and d.revision=a.revision
-            where a.pid in ({marks}) and json_extract(a.body,'$.partChecked') order by d.revision""", list(photos)):
+            where a.pid in ({marks}) and case when json_valid(a.body) then json_extract(a.body,'$.partChecked') end
+            order by d.revision""", list(photos)):
         histories.setdefault(pid, []).append(dict(actor=actor, at=at, event=event, partChecked=True, note=note))
     found = {pid: part_check(history, photos[pid]) for pid, history in histories.items()}
     return {pid: checked for pid, checked in found.items() if checked}
@@ -1304,12 +1306,12 @@ def decision_response(request, project, rows, limit, format):
                     event.pop("visibleMs", None)
         if blind and hidden_review(row, review_state, blind):
             # The verdict is the one every reader gets. What the first person said is left out, and so is the sign that
-            # they said something (only a pass waits): the reason is the one from before. The revision count stays for
-            # line confirmations.
+            # they said something (only a pass waits): the reason is the one from before, and the history is empty as on
+            # a record nobody decided (R6-29). A reject is everybody's verdict: its history says how many entries it has.
+            entries = row.get("overrideHistory") or []
+            row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                row["reasons"] = list(before)
-            row.update(humanVerdict=None, overrideHistory=[
-                {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
+                row.update(reasons=list(before), overrideHistory=[])
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             for key in SAID_FIRST:

@@ -479,7 +479,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       expect(pending).toHaveLength(3);
       for (const item of pending) {
         expect(item).toMatchObject({ blind: true, confirmsReject: true });
-        for (const said of ['decision', 'firstReviewer', 'at']) expect(item).not.toHaveProperty(said);
+        for (const said of ['decision', 'firstReviewer', 'at'])
+          expect(item).not.toHaveProperty(said);
       }
       expect((await send(second, run + '/photos?awaitingSecond=true')).status).toBe(403);
       const read = async (who: typeof page) =>

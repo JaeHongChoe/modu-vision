@@ -329,10 +329,11 @@ def _withheld(project, events, state, blind):
     if not blind:
         return events
     with decision_records.connection(store.v2_dir(project)) as db:
+        read = decision_records.record_recovery.readable    # a record nobody can read may be one that waits
         hidden = {did for did, body in db.execute(
             "select id,body from mes.decisions where id in (select value from json_each(?))",
             (json.dumps([event["decisionId"] for event in events]),))
-            if decision_records.hidden_review(json.loads(body), state, blind)}
+            if (record := read(body)) is None or decision_records.hidden_review(record, state, blind)}
     return [dict(event, reviewer=None, reviewedAt=None, decision=None) if event["decisionId"] in hidden else event
             for event in events]
 

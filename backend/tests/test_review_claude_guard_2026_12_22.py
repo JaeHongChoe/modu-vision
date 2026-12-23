@@ -172,7 +172,7 @@ def test_second_person_does_not_receive_the_first_region_answers(session, inspec
     assert waiting(app, client, run)["pending"] == 1
     if path == "rows":
         row = client.get(run + "/photos").json()["items"][0]
-        assert row["decision"] is None and row["reviewer"] is None  # the verdict itself is hidden
+        assert row["decision"] == "NG" and row["reviewer"] is None  # everybody's verdict, and nobody's name
         seen = row["regionDecisions"]
     elif path == "ledger":
         row = ledger_row(client, base)
@@ -185,9 +185,11 @@ def test_second_person_does_not_receive_the_first_region_answers(session, inspec
     else:
         target = approval_target("review_region", dict(args, index=0, body=dict(
             evidenceHash=region["evidenceHash"], decision="dismiss")))
-        view = decision_preview(app.state.core, user, "review_region", target)["review"]
-        assert view["previous"] is None and "admin" not in json.dumps(view)
-        seen = [dict(decision=view["region"]["previous"])]
+        # The assistant gives no card for an area of a photo that waits for this person: it names the screen instead.
+        with pytest.raises(HTTPException) as refused:
+            decision_preview(app.state.core, user, "review_region", target)
+        assert refused.value.status_code == 409 and "admin" not in str(refused.value.detail), refused.value.detail
+        seen = [dict(decision=word) for word in ("confirm", "불량 확인") if word in str(refused.value.detail)]
     leaked = [(r.get("decision"), r.get("reviewer")) for r in seen if r.get("decision") or r.get("reviewer")]
     require(not leaked, leaked)
 
@@ -335,7 +337,8 @@ def figures(api, base, run):
 
 @pytest.mark.parametrize("first", ["OK", "NG"])
 def test_a_total_is_the_same_whether_or_not_first_opinions_are_displayed(team, monkeypatch, first):
-    """A total or a finished file is one for all: the person who may be asked next gets the figures everybody gets."""
+    """A total is one for all: the person who may be asked next gets the figures everybody gets. A report, which says who
+    decided what, is refused to them as long as first opinions are hidden (section 12 of the joined branch)."""
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = selected_run(app, api, monkeypatch, "한 가지 집계")
@@ -344,11 +347,18 @@ def test_a_total_is_the_same_whether_or_not_first_opinions_are_displayed(team, m
     hidden = figures(api, base, run)
     opened = {path for path, (status, _) in hidden.items() if status in (200, 202)}
     assert opened >= {"/operation-trends?days=7", "/drift", "/field", "/reject-safety", "/models/model/calibration",
-                      "/inspections/{jid}/reports", *OPEN_TOTALS["decision_summary"]}, hidden
+                      *OPEN_TOTALS["decision_summary"]}, hidden
+    reports = {path for path in hidden if "report" in path}
+    refused = {path for path in reports if hidden[path][0] == 403 and "blind_second_check" in hidden[path][1]}
+    # A reject waits for a second person as well: what was said about it is as hidden as a pass.
+    assert refused == reports and len(reports) == 5, hidden
     # What is left is about the role or about a file that does not exist, never about a waiting photo.
     assert {status for path, (status, _) in hidden.items() if path not in opened} <= {403, 404}, hidden
     show_first_opinions(app, base, True)
-    require(figures(api, base, run) == hidden, hidden)
+    shown = figures(api, base, run)
+    require({path: shown[path] for path in shown if path not in reports} ==
+            {path: hidden[path] for path in hidden if path not in reports}, hidden)
+    assert shown["/inspections/{jid}/reports"][0] == 202 and "blind_second_check" not in str(shown), shown
 
 
 @pytest.mark.parametrize("role", ["inspector", "viewer", "labeller", "manager"])
@@ -530,7 +540,8 @@ def test_the_second_person_is_blind_in_every_role(team, monkeypatch):
     assert item["blind"] and "decision" not in item
     act(api, base, item, "claim").raise_for_status()
     row = api.get(run + "/photos").json()["items"][0]
-    require(row["decision"] is None and row["reviewer"] is None, (row["decision"], row["reviewer"]))
+    # A reject counts at once for every reader; who gave it, and when, is not told.
+    require(row["decision"] == "NG" and row["reviewer"] is None and row["reviewedAt"] is None and not row.get("secondCheck"), row)
 
 
 # ------------------------------------------------------------------ G8: other doors to the open defect B2
@@ -544,7 +555,7 @@ def first_rejects(app, api, monkeypatch, name):
     decide(api, run, summary, 1, "NG", 0, override=True, visibleMs=617).raise_for_status()
     api.headers.update(login(api, "member"))
     row, = api.get(run + "/photos").json()["items"]
-    assert row["verdict"] == "NG" and row["decision"] is None and not row.get("secondCheck") and row["decisionRevision"] == 1
+    assert row["decision"] == "NG" and row["reviewer"] is None and not row.get("secondCheck") and row["decisionRevision"] == 1
     return base, run, summary
 
 
@@ -591,7 +602,8 @@ def test_assistant_pass_does_not_replace_the_hidden_reject(session, monkeypatch)
     view = wait(client, rid, "approval", *DONE)
     if view["state"] == "approval":
         card = view["events"][-1]
-        assert card["target"]["review"]["previous"] is None  # the card does not say a verdict is being replaced
+        # The reject is everybody's verdict (ruling of 08:14): the card says that it is changed and not whose it was.
+        assert card["target"]["review"]["previous"] == "NG" and "admin" not in json.dumps(card["target"]["review"])
         look(client, run, 1)
         time.sleep(1)
         answer(client, rid, card, visibleMs=700).raise_for_status()

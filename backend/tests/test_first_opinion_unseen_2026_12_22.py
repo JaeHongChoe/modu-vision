@@ -1,5 +1,7 @@
 """A waiting first opinion: one verdict and one set of numbers for every reader, and what was said only for those who
 can no longer decide second on the record (``first_said`` compares every read route of a project)."""
+import time
+
 import pytest
 
 from backend.api.v2 import inspection, report_tables, routing_forecast, field_evidence
@@ -211,6 +213,7 @@ def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_pho
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = selected_run(app, api, monkeypatch, "불합격의 다른 의견")
+    time.sleep(1.1)    # the second of the first opinion is no other time of the inspection
     decide(api, run, summary, 1, "NG", 0, visibleMs=617).raise_for_status()
     record, = api.get(base + "/decisions").json()["items"]
     said = ("admin", record["overrideHistory"][0]["at"][:19], "617")

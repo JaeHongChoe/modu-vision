@@ -923,12 +923,12 @@ export type DecisionRecord = {
   time: string;
   project: string;
   source: "api" | "watch" | "run";
-  modelId: string;
-  modelVersion: string | null;
+  modelId?: string | null;
+  modelVersion?: string | null;
   modelDisplayName?: string | null;
-  policy: { [key: string]: unknown } | null;
-  policyVersion: string | null;
-  photoHash: string | null;
+  policy?: { [key: string]: unknown } | null;
+  policyVersion?: string | null;
+  photoHash?: string | null;
   reservedHoldout?: boolean | null;
   reservedTraining?: boolean | null;
   name: string;
@@ -938,6 +938,7 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
@@ -1947,6 +1948,7 @@ export type InspectionPhoto = {
   returnedForDisagreement?: boolean;
   returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   settledPassAsks?: boolean;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
@@ -1977,6 +1979,7 @@ export type InspectionPhoto = {
   reasonMessage?: string | null;
   processingError?: string | null;
   closureReason?: string | null;
+  partCheck?: PartStatement | null;
   boxes?: Array<{ [key: string]: unknown }> | null;
   regions?: Array<{ [key: string]: unknown }> | null;
   readings?: Array<{ [key: string]: unknown }> | null;
@@ -2404,6 +2407,37 @@ export type LineConfirmation = {
   partChecked?: boolean;
   note?: string;
   visibleMs?: number | null;
+};
+
+export type LineConfirmed = {
+  fieldAssignment?: { [key: string]: unknown } | null;
+  approximatePart?: boolean | null;
+  partId?: string | null;
+  commissioningRun?: string | null;
+  decisionId: string;
+  time: string;
+  project: string;
+  source: string;
+  name: string;
+  photoHash: string | null;
+  modelId: string;
+  modelVersion: string | null;
+  modelDisplayName?: string | null;
+  policyVersion: string | null;
+  policy: { [key: string]: unknown } | null;
+  verdict: string;
+  reasons: Array<string>;
+  reasonDetails?: Array<DecisionReason>;
+  regions: Array<{ [key: string]: unknown }>;
+  alignment?: { [key: string]: unknown } | null;
+  upright?: { [key: string]: unknown } | null;
+  overrideHistory: Array<{ [key: string]: unknown }>;
+  decisionSourceRun?: string | null;
+  carriedDecision?: CarriedDecision | null;
+  sourceDecisionChanged?: SourceDecisionChanged | null;
+  regionDecisions?: Array<{ [key: string]: unknown }>;
+  changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  revision: number;
 };
 
 export type LineDecision = {
@@ -2953,6 +2987,12 @@ export type ParetoItem = {
 };
 
 export type PartCheck = {
+  by?: string | null;
+  at?: string | null;
+  note: string;
+};
+
+export type PartStatement = {
   by?: string | null;
   at?: string | null;
   note: string;
@@ -4132,6 +4172,8 @@ export type Review = {
   revision?: number | null;
   policyRevision?: string | null;
   closureReason?: string | null;
+  partChecked?: boolean;
+  note?: string;
   visibleMs?: number | null;
 };
 
@@ -4214,6 +4256,7 @@ export type ReviewQueueView = {
 export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -4357,6 +4400,7 @@ export type ServerQueue = {
 export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
 };
 
 export type Settlement = {
@@ -4840,7 +4884,7 @@ export type ValidationRecall = {
 };
 
 export type WaitingForFieldReview = {
-  secondCheck?: boolean;
+  secondCheck?: boolean | null;
   runId?: string | null;
   rowId?: number | string | null;
   decisionId?: string | null;
@@ -4952,7 +4996,7 @@ export type WithdrawnLinePasses = {
 
 export type backend__api__v2__response_models__FieldEvidence = {
   deletedReview?: boolean;
-  secondChecksPending?: number;
+  secondChecksPending?: number | null;
   pendingDeadline?: number | null;
   waitingForReview?: WaitingForFieldReview | null;
   caught: number;
@@ -4976,6 +5020,7 @@ export type backend__api__v2__response_models__FieldEvidence = {
 export type backend__api__v2__review_queue__Settings = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
 };
 
 export type backend__api__v2__routing_forecast__FieldEvidence = {
@@ -6356,7 +6401,7 @@ export interface Operations {
     };
     body: LineConfirmation;
     responses: {
-      "200": LineDecision;
+      "200": LineConfirmed;
       "422": HTTPValidationError;
     };
   };

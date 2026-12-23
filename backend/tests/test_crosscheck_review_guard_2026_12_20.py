@@ -46,10 +46,12 @@ def blind(team, monkeypatch):
     decide(api, run, summary, photo, "NG", 0, visibleMs=617).raise_for_status()
     assert not api.get(base + "/review?kind=second").json()["items"]
     api.headers.update(login(api, "member"))
-    # An inspector is not told that a second opinion is wanted: the photo is one nobody decided.
-    assert not api.get(base + "/review?kind=second").json()["items"]
+    # A first reject is everybody's verdict; a second person is asked for it without being told who gave it or when.
     jid = run.rsplit("/", 1)[1]
-    item = dict(id=f"second/inspection/{jid}-{photo}/1", run=jid)
+    asked = second_item(api, base)
+    assert asked["id"] == f"second/inspection/{jid}-{photo}/1" and asked["blind"] and asked["confirmsReject"], asked
+    assert not {"decision", "firstReviewer", "at"} & set(asked) and "admin" not in json.dumps(asked), asked
+    item = dict(id=asked["id"], run=jid)
     return app.state.core, api, pid, base, run, summary, photo, item, user
 
 
@@ -156,12 +158,13 @@ def test_setting_change_during_claim_and_cached_agreement(blind):
             "secondCheckPercent": 100, "secondCheckBlind": enabled}).raise_for_status()
         api.headers.update(login(api, "member"))
         if enabled:
-            assert not api.get(base + "/review?kind=second").json()["items"]
+            hidden = second_item(api, base)
+            assert hidden["blind"] and not {"decision", "firstReviewer", "at"} & set(hidden), hidden
         else:
             refreshed = second_item(api, base)
             assert refreshed["id"] == item["id"] and refreshed["decision"] == "NG"
             act(api, base, item, "claim").raise_for_status()
-    assert act(api, base, item, "agree", visibleMs=800).status_code == 404
+    assert act(api, base, item, "agree", visibleMs=800).status_code == 409
     from backend.tests.test_crosscheck_verdict import project_of
     history = store.read_state(project_of(core, pid))["accessHistory"]
     assert [(e["previous"], e["current"]) for e in history if e["event"] == "second_check_blind"] == [

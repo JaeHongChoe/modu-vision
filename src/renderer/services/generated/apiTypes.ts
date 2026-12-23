@@ -2142,14 +2142,11 @@ export type HomeProject = {
   latestInputNotice?: InputStoppedNotice | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
-  unconfirmedPassCount?: number | null;
-  trialUnconfirmedPassCount?: number | null;
 };
 
 export type HomeRun = {
   id: string;
   reviewCount: number;
-  unconfirmedPassCount?: number | null;
   trial?: boolean;
   displayName: string;
   modelId: string;
