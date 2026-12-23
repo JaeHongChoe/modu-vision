@@ -156,6 +156,7 @@ class RaisePreview(BaseModel):
     waiting: int      # people's passes that start waiting for a second person
     fallen: int       # the model's passes that lose their ground: catches of one person are no evidence while they wait
     ended: int        # turned on: the passes that become a re-check, ``waiting`` and ``fallen`` together
+    deleted: int      # of ``ended``: in a deleted inspection, where nobody can confirm them
     standing: int     # turned off: the records that are a pass again
     # Their files (a watch's copy, a per-verdict copy) that move out of the pass folder, or into it if off. None: an output
     # folder does not answer, and the number is not known.

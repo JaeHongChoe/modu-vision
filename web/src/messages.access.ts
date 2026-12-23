@@ -6,6 +6,7 @@
 
 import { josa, particle } from './domain/josa';
 import { num } from './domain/num';
+import { deletedInspection } from './messages.deleted';
 
 /** 낱말 끝소리에 맞춘 조사 '으로/로'를 붙인다 (받침이 없거나 ㄹ이면 '로') */
 export function ro(word: string): string {
@@ -164,6 +165,7 @@ export const settings = {
       waiting: number;
       fallen: number;
       ended: number;
+      deleted?: number;
       passFolder: number | null;
       notices: number;
     }) =>
@@ -172,6 +174,7 @@ export const settings = {
         : [
             `합격 ${r.ended}건이 재검이 됩니다.`,
             r.waiting > 0 && `한 사람이 확정한 합격 ${r.waiting}건은 두 번째 확인을 기다립니다.`,
+            deletedInspection.beforeSwitch(r.ended, r.deleted ?? 0),
             r.fallen > 0 &&
               `모델의 합격 ${r.fallen}건은 한 사람만 확인한 불량이 자동 합격의 근거에서 빠져 재검이 됩니다.`,
             r.passFolder === null

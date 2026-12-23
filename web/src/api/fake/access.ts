@@ -180,6 +180,7 @@ export function fakeProjectAccess(
         waiting: 0,
         fallen: 0,
         ended: 0,
+        deleted: 0,
         standing: 0,
         passFolder: 0,
         copies: 0,

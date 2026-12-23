@@ -63,6 +63,7 @@ import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
 import { offersFirstInspection } from '../../domain/nextStep';
 import { evidence as E } from '../../messages.evidence';
+import { deletedInspection } from '../../messages.deleted';
 import { countScope } from '../../messages.counts';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
@@ -84,6 +85,7 @@ import { DeliveryFailures } from './DeliveryFailures';
 import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
+import { useOperatingModel } from './useOperatingModel';
 import { useOverviewTrends } from '../../api/trendsHooks';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
@@ -103,6 +105,7 @@ export function OperationOverview({ project }: { project: Project }) {
   const models = useModels(project.id);
   const items = models.data?.items ?? [];
   const activeId = models.data?.activeModelId ?? null;
+  const operating = useOperatingModel(project.id, activeId);
   const updates = useReviewUpdates(project.id, activeId !== null);
   const trends = useOverviewTrends(project.id);
   const uncertain =
@@ -160,6 +163,7 @@ export function OperationOverview({ project }: { project: Project }) {
         key={project.id}
         project={project}
         modelId={status.data.activeModelId}
+        operating={operating}
         criterion={status.data.passCriterion}
         revision={status.data.passCriterionRevision}
         stale={status.isError || updates.isError}
@@ -1031,7 +1035,9 @@ function Todo({
       </h2>
       {field?.deletedReview && (
         <p className="small" role="status">
-          {E.field.deletedReview}
+          {field.deletedSecondChecks
+            ? deletedInspection.secondChecks(field.deletedSecondChecks)
+            : E.field.deletedReview}
         </p>
       )}
       {runs.isError ? (

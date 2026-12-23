@@ -38,9 +38,11 @@ import {
 } from '../../domain/trends';
 import { area as A } from '../../messages.operation';
 import { countScope } from '../../messages.counts';
+import { designatedModel } from '../../messages.designated';
 import { trends as T, search as S } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
 import { operatePath } from './paths';
+import { useOperatingModel } from './useOperatingModel';
 
 const VOLUME: AxisSeries[] = [
   { key: 'passed', label: T.series.passed, tone: 'pass' },
@@ -696,6 +698,8 @@ function Hold({
 }) {
   const state = holdState(hold);
   const H = T.hold;
+  const operating = useOperatingModel(project.id, activeModelId);
+  const earlier = hold?.earlier;
   const since =
     !partial && hold && activeModelId && (hold.lastMissDay || state !== 'none') ? (
       <Since
@@ -723,6 +727,11 @@ function Hold({
           {H.policyLink}
         </Link>
       </p>
+      {earlier && (
+        <p className={earlier.confirmedFail > 0 ? 'small hold-line miss' : 'small hold-line'}>
+          {designatedModel.earlier(earlier)}
+        </p>
+      )}
       {!activeModelId || !hold ? (
         <p className="muted">{H.noOperating}</p>
       ) : hold.modelId !== activeModelId ? (
@@ -732,7 +741,11 @@ function Hold({
       ) : state === 'none' ? (
         <>
           <p className="muted">
-            {partial ? T.partial.hold : hold.basisUnknown > 0 ? H.noBasis : H.none(periodText)}
+            {partial
+              ? T.partial.hold
+              : hold.basisUnknown > 0
+                ? H.noBasis
+                : H.none(periodText, operating)}
           </p>
           {since}
         </>

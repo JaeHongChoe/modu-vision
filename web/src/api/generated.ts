@@ -1291,6 +1291,12 @@ export type DuplicateOriginal = {
   protected: boolean;
 };
 
+export type EarlierModels = {
+  models: number;
+  held: number;
+  confirmedFail: number;
+};
+
 export type EffectiveAccess = {
   role: "team" | "manager" | "labeller" | "inspector" | "viewer" | "admin";
   canDesignate?: boolean;
@@ -1806,6 +1812,7 @@ export type HoldComparison = {
   firstHeldDay: string | null;
   lastMissDay: string | null;
   misses: Array<MissEvidence>;
+  earlier?: EarlierModels | null;
 };
 
 export type HoldRelease = {
@@ -3833,6 +3840,7 @@ export type RaisePreview = {
   waiting: number;
   fallen: number;
   ended: number;
+  deleted: number;
   standing: number;
   passFolder: number | null;
   copies: number;
@@ -5254,6 +5262,7 @@ export type WithdrawnLinePasses = {
 
 export type backend__api__v2__response_models__FieldEvidence = {
   deletedReview?: boolean;
+  deletedSecondChecks?: number;
   secondChecksPending?: number;
   pendingDeadline?: number | null;
   waitingForReview?: WaitingForFieldReview | null;

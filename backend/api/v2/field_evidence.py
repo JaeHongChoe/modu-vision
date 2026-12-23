@@ -757,6 +757,23 @@ def _deleted_review(db, model, key, field, state):
     return False
 
 
+def _deleted_second_checks(db, model, state):
+    """How many photos of deleted inspections one person passed that wait for a second person now. Nobody can confirm
+    them there: with the two-person check on they are the cause the operation page names."""
+    from . import decision_records
+
+    runs = [run for run, entry in state.get("archivedInspections", {}).items() if entry.get("deletedAt")]
+    if not runs or not review_claims.checking(state):
+        return 0
+    rows = db.execute("""select d.body from json_each(?) as r cross join mes.decisions d
+                          on d.id>r.value||'-' and d.id<r.value||'.' where json_valid(d.body)
+                          and json_extract(d.body,'$.humanVerdict')='OK' and json_extract(d.body,'$.modelId')=?
+                          and coalesce(json_extract(d.body,'$.trial'),0)=0""", (json.dumps(runs), model))
+    items = (decision_records.record_recovery.readable(body) for body, in rows)
+    return sum(item is not None and decision_records.pass_held(item, state) == [decision_records.SECOND_CHECK_PENDING]
+               for item in items)
+
+
 def _counts_as_evidence(row):
     # A partial receipt cannot add a catch or a verified good part. Do not erase
     # a miss already charged to this rule when repairing its favorable counts.
@@ -1065,6 +1082,8 @@ def apply(project, model_id, state, facts):
         gate = permission(config, field)
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
+            if waiting := _deleted_second_checks(db, model_id, state):
+                field["deletedSecondChecks"] = waiting
         field.pop("_otherStops", None)
         if not previewing.get():   # the next ordinary read registers it
             register(db, config["key"], gate["verified"])

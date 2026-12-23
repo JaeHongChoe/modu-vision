@@ -312,6 +312,31 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
     assert api.get(f"/api/v2/projects/{pid}/operation-trends?days=367").status_code == 422
 
 
+def test_a_miss_of_the_model_before_stays_in_the_report_after_another_is_designated(server):
+    app, api = server
+    pid, _, directory, ledger = seed(app, api)
+    url = f"/api/v2/projects/{pid}/operation-trends?days=7"
+    records = [
+        decided(line("own", "합격", human="OK", when=at(1))),
+        decided(line("missed", "불합격", human="NG", when=at(1), model="before")),
+        decided(line("good", "합격", human="OK", when=at(1), model="before")),
+        line("open", "재검", when=at(1), model="before"),
+        # Neither held as good by its model, nor in the selected dates, nor of an inspection in operation.
+        decided(line("seen", "불합격", model_verdict="NG", human="NG", when=at(1), model="third")),
+        decided(line("past", "불합격", human="NG", when=at(40), model="before")),
+        decided(line("trial", "불합격", human="NG", when=at(1), model="other", trial=True)),
+    ]
+    with ledger.connection(directory) as db:
+        put(ledger, db, records[0])
+    assert api.get(url).json()["hold"]["earlier"] is None
+    with ledger.connection(directory) as db:
+        for item in records[1:]:
+            put(ledger, db, item)
+    hold = api.get(url).json()["hold"]
+    assert (hold["modelId"], hold["held"], hold["confirmedFail"], hold["misses"]) == ("active", 1, 0, [])
+    assert hold["earlier"] == dict(models=1, held=3, confirmedFail=1)
+
+
 @pytest.mark.parametrize("counted", ("held_ok", "held_ng"))
 def test_a_waiting_pass_leaves_the_passed_only_when_it_was_counted_there(server, monkeypatch, counted):
     """A held photo whose pass waits for a second person is open. A rule that already counts it as a miss (a defect

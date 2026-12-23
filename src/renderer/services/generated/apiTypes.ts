@@ -1415,6 +1415,12 @@ export type DuplicateFrames = {
   recentNames: Array<string>;
 };
 
+export type EarlierModels = {
+  models: number;
+  held: number;
+  confirmedFail: number;
+};
+
 export type EditRequest = {
   expected_revision: number;
   actor: string;
@@ -2156,6 +2162,7 @@ export type HoldComparison = {
   firstHeldDay: string | null;
   lastMissDay: string | null;
   misses: Array<MissEvidence>;
+  earlier?: EarlierModels | null;
 };
 
 export type HoldRelease = {
@@ -3563,6 +3570,7 @@ export type RaisePreview = {
   waiting: number;
   fallen: number;
   ended: number;
+  deleted: number;
   standing: number;
   passFolder: number | null;
   copies: number;

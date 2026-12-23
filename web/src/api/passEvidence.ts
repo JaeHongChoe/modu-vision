@@ -86,6 +86,8 @@ export interface PassEvidence {
 export interface FieldCounts {
   /** 삭제한 검사의 미확인 기록으로 근거를 모두 대조할 수 없다. */
   deletedReview?: boolean;
+  /** 삭제한 검사에서 한 사람이 합격으로 확정했으나 두 번째 확인을 받을 수 없는 사진 수 */
+  deletedSecondChecks?: number;
   /** 마지막 판정에 필요한 동의가 없어 막은 불량으로 셀 수 없는 사진 수 */
   secondChecksPending?: number;
   waitingForReview?: {
@@ -154,6 +156,7 @@ export function fieldCounts(v: unknown): FieldCounts | null {
   const waiting = f.waitingForReview as Record<string, unknown> | null | undefined;
   return {
     ...(f.deletedReview === true ? { deletedReview: true } : {}),
+    ...(int(f.deletedSecondChecks) > 0 ? { deletedSecondChecks: int(f.deletedSecondChecks) } : {}),
     ...(waiting && typeof waiting === 'object'
       ? {
           waitingForReview: {

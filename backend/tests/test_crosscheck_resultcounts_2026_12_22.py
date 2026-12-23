@@ -475,3 +475,37 @@ def test_unknown_truth_cannot_be_counted_as_reviewed_good():
         assert rows[0]["defective"] is None and rows[0]["verdict"] == "REVIEW"
         counts = review_counts.routed_counts(rows, True, 0)
         compare((counts["good"], counts["reviewGood"], counts["review"]), (0, 0, 1))
+
+
+def test_passes_of_a_deleted_inspection_that_wait_are_counted_and_named_before_the_switch(server, monkeypatch):
+    """S334. Turning the two-person check on makes re-checks of passes nobody can confirm: they lie in a deleted
+    inspection. The preview says how many, and the trends count them as waiting there by the rule of the totals."""
+    app, api = server
+    _, base, project = goodbad(app, api, "삭제한 검사의 합격")
+    stand_in(monkeypatch, held_pass)
+    gone, kept = upload(api, base, ["a.png", "b.png"]), upload(api, base, ["c.png"])
+    for run, photos in ((gone, (1, 2)), (kept, (1,))):
+        summary = terminal(api, run)
+        for photo in photos:
+            decide(api, run, summary, photo, "OK", 0).raise_for_status()
+    api.post(gone + "/archive").raise_for_status()
+    api.delete(gone).raise_for_status()
+
+    def switch(percent):
+        api.put(base + "/review/settings", json={"secondCheckPercent": percent}).raise_for_status()
+
+    def waits():
+        body = api.get(base + "/operation-trends").raise_for_status().json()
+        return body["totals"]["pending"], body["deletedPending"], body["openDeletedReviews"]
+
+    preview = api.get(base + "/review/settings/raise?percent=100").raise_for_status().json()
+    assert (preview["ended"], preview["deleted"]) == (3, 2)
+    assert waits() == (0, 0, 0)
+    switch(100)
+    assert waits() == (3, 2, 2)
+    # Seen from a year later they are outside the selected dates and still open.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.trend_facts set q='2020-01-01T00:00'")
+    assert waits()[1:] == (0, 2)
+    switch(0)
+    assert waits() == (0, 0, 0)

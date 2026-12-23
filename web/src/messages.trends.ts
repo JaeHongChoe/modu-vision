@@ -1,4 +1,5 @@
 import { num } from './domain/num';
+import { designatedModel, type OperatingModel } from './messages.designated';
 /**
  * 운영 추이(일별 수율·재검률, 불량 종류, 자동 합격 보류 기간의 모델 판단 대조)와 결정 기록 검색의 문구.
  * 용어는 messages.ts의 용어집을 따른다: 재검(사람에게 보낸 사진), 놓친 불량, 불량 종류, 운영 모델.
@@ -156,8 +157,8 @@ export const trends = {
       '이 대조는 판정 기록입니다. 자동 합격 기준을 바꾸지 않으며, 기준을 완화하는 근거가 되지 않습니다. 현재 적용 중인 기준과 예외 기록은 운영 현황에서 확인하십시오.',
     policyLink: '자동 합격 기준 보기',
     noOperating: '운영 모델을 지정하면 그 모델의 판단을 대조합니다.',
-    none: (period: string) =>
-      `최근 ${period} 동안 자동 합격을 보류한 상태에서 운영 모델이 합격으로 판단한 사진이 없습니다.`,
+    none: (period: string, model?: OperatingModel | null) =>
+      `최근 ${period} 동안 자동 합격을 보류한 상태에서 ${designatedModel.name(model)}이 합격으로 판단한 사진이 없습니다.${designatedModel.scope(model)}`,
     headline: {
       missed: (k: number) => `모델 판단대로였다면 놓쳤을 불량 ${n(k)}장`,
       agreed: (k: number) => `사람이 확정한 ${n(k)}장 중 불합격 0장`,

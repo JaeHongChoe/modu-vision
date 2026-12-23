@@ -84,16 +84,20 @@ def preview(project, percent):
     those of people that start waiting for a second person (``waiting``) and those of the model that lose their ground
     (``fallen``). Off: ``standing`` records are a pass again. ``passFolder``: their files (a watch's copy, each per-verdict
     copy's file) that leave the pass folder, or go into it when the check is switched off; None while a folder cannot be
-    asked. ``notices``: how many of them the receiver is told of. ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
+    asked. ``deleted``: how many of the ``ended`` lie in a deleted inspection, where nobody can confirm them. ``notices``: how many of them the receiver is told of. ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
+    from . import inspection
+
     state = store.metadata(project)[0]
     raised = dict(state, secondCheckPercent=percent)
-    found = dict(waiting=0, fallen=0, ended=0, standing=0, passFolder=0, copies=0, lineAnswers=0, notices=0)
+    found = dict(waiting=0, fallen=0, ended=0, standing=0, deleted=0, passFolder=0, copies=0, lineAnswers=0, notices=0)
     if review_claims.percent(raised) == review_claims.percent(state):
         return found
     changed, drawn = single_passes(project, state, raised)
     moved = notice_follow.expected(project, raised, changed)
     found.update(waiting=len(drawn), fallen=len(moved["ended"] - changed), ended=len(moved["ended"]),
                  standing=len(moved["standing"]), notices=moved["notices"])
+    gone = inspection.deleted_run_ids(state)
+    found["deleted"] = sum(identifier.rpartition("-")[0] in gone for identifier in moved["ended"])
     found["passFolder"] = live_copies.to_move(
         project, moved["ended"] | drawn if review_claims.checking(raised) else moved["standing"],
         into_pass_folder=not review_claims.checking(raised))

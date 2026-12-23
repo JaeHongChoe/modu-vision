@@ -517,6 +517,7 @@ class WaitingForFieldReview(BaseModel):
 
 class FieldEvidence(BaseModel):
     deletedReview: bool = False
+    deletedSecondChecks: int = 0   # passes in deleted inspections that wait for a second person, who cannot confirm them there
     secondChecksPending: int = 0
     pendingDeadline: float | None = None
     waitingForReview: WaitingForFieldReview | None = None

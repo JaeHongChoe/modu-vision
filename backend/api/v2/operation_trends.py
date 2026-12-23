@@ -389,6 +389,12 @@ class MissEvidence(BaseModel):
     inspectionDeleted: bool = False
 
 
+class EarlierModels(BaseModel):
+    models: int
+    held: int
+    confirmedFail: int
+
+
 class HoldComparison(BaseModel):
     """People's decisions on photos the operating model judged good while the pass was held."""
     modelId: str
@@ -401,6 +407,8 @@ class HoldComparison(BaseModel):
     firstHeldDay: date | None
     lastMissDay: date | None
     misses: list[MissEvidence]
+    # The same counts of the selected dates for the models that were in operation before. None: they judged nothing good.
+    earlier: EarlierModels | None = None
 
 
 class OperationTrends(BaseModel):
@@ -451,15 +459,40 @@ def evidence_url(project_id, body):
     return None
 
 
-def _deleted_reviews(db, deleted, lower, upper, model):
+def _waiting_passes(db, checks, where, args, runs=""):
+    """The people's passes that are none now (``decision_records.PASS_CONDITIONS``: a second person is missing, the photo
+    is not proven to show the part), as facts. They wait, like the photos nobody decided."""
+    for body, *fact in db.execute(
+            f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
+                from {runs} mes.trend_facts f join mes.decisions d on d.id=f.id
+               where {where} and f.final='P' and f.trial=0 and f.human='OK'
+               and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
+            (*args, review_claims.checking(checks))):
+        item = decision_records.record_recovery.readable(body)
+        if item is None or decision_records.pass_held(item, checks) is not None:
+            yield _row(fact)
+
+
+def _deleted_reviews(db, deleted, lower, upper, model, checks):
+    """What waits in deleted inspections and cannot be decided there: ``(all dates, selected dates, held photos of the
+    model in the selected dates)``. The passes that wait are counted by the rule of the totals."""
     if not deleted:
         return 0, 0, 0
-    return db.execute(
+    runs = json.dumps(sorted(deleted))
+    found = list(db.execute(
         """select coalesce(sum(pending), 0),
                   coalesce(sum(case when q>=? and q<? then pending end), 0),
                   coalesce(sum(case when q>=? and q<? and model=? then held_open end), 0)
            from json_each(?) as d cross join mes.trend_run_reviews as r where r.run=d.value""",
-        (lower, upper, lower, upper, model, json.dumps(sorted(deleted)))).fetchone()
+        (lower, upper, lower, upper, model, runs)).fetchone())
+    # The identifier of a photo's record is its inspection, "-" and its number ("." follows "-").
+    for fact in _waiting_passes(db, checks, "f.id>d0.value||'-' and f.id<d0.value||'.'", (runs,),
+                                "json_each(?) as d0 cross join"):
+        shown = lower <= fact["q"] < upper
+        found[0] += 1
+        found[1] += shown
+        found[2] += shown and held_as(fact) == "held_ok" and fact["model"] == model
+    return tuple(found)
 
 
 def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_open, waiting=0):
@@ -483,8 +516,20 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
                            inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item)))
     return dict(modelId=model, held=held, confirmedPass=ok - waiting, confirmedFail=ng, open=open_ + waiting,
                 basisUnknown=unknown,
+                earlier=_earlier_models(db, model, lower, upper),
                 deletedOpen=deleted_open, firstHeldDay=local_day(first, zone, cache) if first else None,
                 lastMissDay=local_day(quarter(last), zone, cache) if last else None, misses=misses)
+
+
+def _earlier_models(db, model, lower, upper):
+    """The columns of ``hold_comparison`` for every other model. Trial inspections are in no total, so each of them was
+    the operating model when it judged the photos."""
+    models, held, missed = db.execute(
+        """select count(*),coalesce(sum(held),0),coalesce(sum(held_ng),0) from (
+               select sum(held) as held,sum(held_ng) as held_ng from mes.trend_totals
+               where model<>? and model<>'' and q>=? and q<? group by model having sum(held)>0)""",
+        (model, lower, upper)).fetchone()
+    return dict(models=models, held=held, confirmedFail=missed) if models else None
 
 
 @router.get("/operation-trends", openapi_extra=policy("read"))
@@ -522,18 +567,7 @@ def operation_trends(project_id: str, request: Request,
                 totals[column] += value
         checks = store.metadata(project)[0]
         held_waiting = 0
-        # A person's pass that is none now (``decision_records.PASS_CONDITIONS``: a second person is missing, the
-        # photo is not proven to show the part) is counted as waiting, like the daily counts.
-        for body, *fact in db.execute(
-                f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
-                    from mes.trend_facts f join mes.decisions d on d.id=f.id
-                   where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
-                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
-                (lower, upper, review_claims.checking(checks))):
-            item = decision_records.record_recovery.readable(body)
-            if item is not None and decision_records.pass_held(item, checks) is None:
-                continue
-            fact = _row(fact)
+        for fact in _waiting_passes(db, checks, "f.q>=? and f.q<?", (lower, upper)):
             held_waiting += int(held_as(fact) == "held_ok" and fact["model"] == model)
             bucket = buckets.get(local_day(fact["q"], zone, cache))
             for values in (bucket, totals) if bucket is not None else ():
@@ -543,7 +577,7 @@ def operation_trends(project_id: str, request: Request,
                 "select type, sum(n) from mes.trend_types where q>=? and q<? group by type", (lower, upper)):
             if count > 0:
                 types[name or None] = count
-        all_deleted, deleted_pending, deleted_open = _deleted_reviews(db, deleted, lower, upper, model)
+        all_deleted, deleted_pending, deleted_open = _deleted_reviews(db, deleted, lower, upper, model, checks)
         hold = hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_open,
                                held_waiting) if model else None
         pending, unreadable = db.execute("select count(*),coalesce(sum(unreadable),0) from mes.trend_line_reviews").fetchone()

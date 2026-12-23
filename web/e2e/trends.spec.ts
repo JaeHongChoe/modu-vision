@@ -461,7 +461,9 @@ test('1년은 주마다 묶고, 기록이 없거나 서버가 응답하지 않�
   await page.goto('/p/recent-screw/operate/trends?fake=fast&field=empty');
   await expect(page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' })).toBeVisible();
   await expect(
-    page.getByText(/자동 합격을 보류한 상태에서 운영 모델이 합격으로 판단한 사진이 없습니다/),
+    page.getByText(
+      /자동 합격을 보류한 상태에서 현재 운영 모델.*이 합격으로 판단한 사진이 없습니다/,
+    ),
   ).toBeVisible();
   await page.goto('/p/recent-screw/operate/trends?fake=fast&field=error');
   await expect(page.getByRole('alert')).toContainText('서버에 연결하지 못했습니다');

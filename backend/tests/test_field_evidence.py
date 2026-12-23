@@ -101,6 +101,32 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
     assert not read()["fieldEvidence"].get("deletedReview")
 
 
+def test_a_deleted_run_whose_passes_wait_for_a_second_person_names_that_cause(tmp_path, monkeypatch):
+    """S334. The unconfirmed photos of the deleted inspection are passes that wait since the two-person check is on."""
+    from backend.api.v2 import store
+
+    monkeypatch.setattr(store, "v2_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
+    project = {"project_dir": str(tmp_path)}
+    facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
+                 reason="miss_bound_exceeded")
+    state = {"archivedInspections": {"run": {"at": "old", "deletedAt": "deleted"}}}
+    with ledger.connection(tmp_path) as db:
+        cfg = config()
+        for ident, person in (("run-1", "one"), ("run-2", None), ("other-1", "one")):
+            item = dict(inspect(db, cfg, ident, score=.9), source="run", runId=ident.partition("-")[0], rowId=int(ident[-1]),
+                        verdict="재검")
+            if person:
+                item.update(verdict="합격", humanVerdict="OK", overrideHistory=[
+                    dict(at=ident, event="decision", decision="OK", actor=person, revision=1, pid=int(ident[-1]))])
+            ledger.save(db, item)
+    monkeypatch.setattr(evidence, "_deleted_review", lambda *_: True)
+    read = lambda: evidence.apply(project, "m", state, facts)["fieldEvidence"]  # noqa: E731
+    assert "deletedSecondChecks" not in read()
+    state["secondCheckPercent"] = 100
+    assert read()["deletedSecondChecks"] == 1
+
+
 def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp_path, monkeypatch):
     from backend.api.v2 import store
 

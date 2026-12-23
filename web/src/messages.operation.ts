@@ -9,6 +9,7 @@ import type { FieldAssessment } from './api/generated';
 import { particle } from './domain/josa';
 import { formatShortId } from './domain/format';
 import { num } from './domain/num';
+import { designatedModel, type OperatingModel } from './messages.designated';
 import { classReview } from './messages.routing';
 
 const facts = (f: ValidationFacts) =>
@@ -597,10 +598,11 @@ export const overview = {
     differentArea: '학습 당시의 저장 평가는 현재 검사 영역의 자동 합격 근거로 쓸 수 없습니다.',
     reassessed:
       '다시 평가한 결과만으로는 자동 합격 기준에 필요한 불량 사진 수를 확인할 수 없습니다. 아래 시험 사진 수에는 양품도 포함됩니다.',
-    field: (n: number, misses: number) =>
-      n === 0
-        ? '현장에서 확인한 불량 부품이 아직 없습니다. 놓친 불량은 미측정입니다.'
-        : `현장에서 확인한 불량 부품 ${num(n)}개 중 놓친 불량은 ${num(misses)}개입니다.`,
+    field: (n: number, misses: number, model?: OperatingModel | null) =>
+      (n === 0
+        ? `${designatedModel.name(model)}에 대해 현장에서 확인한 불량 부품이 아직 없습니다. 놓친 불량은 미측정입니다.`
+        : `${designatedModel.name(model)}에 대해 현장에서 확인한 불량 부품 ${num(n)}개 중 놓친 불량은 ${num(misses)}개입니다.`) +
+      designatedModel.scope(model),
     fieldLabel: '저장 평가와 현장 확인이 모두 필요합니다.',
     located: (missed: number) => ` · 위치를 찾지 못한 불량 사진 ${num(missed)}장`,
     beforeModel: '아직 운영 모델이 없습니다.',
