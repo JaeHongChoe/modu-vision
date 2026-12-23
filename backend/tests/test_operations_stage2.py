@@ -934,7 +934,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         response.raise_for_status()
         exported, = list(csv.DictReader(StringIO(response.content.decode("utf-8-sig"))))
         assert exported["자동 합격 기준"] == "저장 평가 기준 충족"
-        assert exported["자동 합격 예외 사유"] == ""
+        assert exported["자동 합격 예외·보류 사유"] == ""
 
 
 @pytest.mark.parametrize("kind", [

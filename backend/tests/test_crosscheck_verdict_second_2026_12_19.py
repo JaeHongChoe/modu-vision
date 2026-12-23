@@ -212,7 +212,11 @@ def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch, 
     else:
         changed.raise_for_status()
     result = carried_line_pass(project, monkeypatch, run, png(dot=0), "pending-source")
-    check(result["verdict"] != "합격", (result["verdict"], result["reasons"]))
+    if later:
+        check(result["verdict"] != "합격", (result["verdict"], result["reasons"]))
+    # The helper writes the record as an earlier version did, which carried passes: whoever reads it now gets no pass.
+    listed = ledger(api, base)["pending-source"]
+    check(listed["verdict"] == "재검", (listed["verdict"], listed["reasons"]))
 
 
 def enable_scoring(monkeypatch, project):

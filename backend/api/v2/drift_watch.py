@@ -496,7 +496,10 @@ def ledger_schema(db):
     """Every ledger has an identity of its own from its first use on, so one put in its place is recognized."""
     db.execute("create table if not exists mes.ledger_identity(one integer primary key check(one=1), id text not null)")
     if not db.execute("select 1 from mes.ledger_identity").fetchone():
+        callers = db.in_transaction
         db.execute("insert or ignore into mes.ledger_identity(one,id) values(1,?)", (uuid.uuid4().hex,))
+        if db.in_transaction and not callers:
+            db.commit()   # the insert opened it: the caller begins its own
     # One row per execution of the bulk recall, written with the records it sent back (recheck).
     db.execute("""create table if not exists mes.drift_recalls(id text primary key, process text not null,
         hold text, model text, actor text, at text not null, sent integer not null default 0,

@@ -48,6 +48,8 @@ def text_width(value):
 
 
 def widths(table):
+    from .report_tables import CRITERION_REASON
+
     if table.columns == ("항목", "내용"):
         return [39, 64]
     # Size from an initial sample only. Outliers and later rows wrap within the same print width.
@@ -55,7 +57,7 @@ def widths(table):
     sizes = []
     for i, title in enumerate(table.columns):
         content = max((text_width(row[i]) for row in sample if row[i] is not None), default=0)
-        cap = 36 if title in ("사진", "이전 검사 ID", "영역 식별자", "자동 합격 예외 사유") else 24
+        cap = 36 if title in ("사진", "이전 검사 ID", "영역 식별자", CRITERION_REASON) else 24
         sizes.append(max(10, text_width(title) + 4, min(cap, content + 5)))
     return sizes
 

@@ -2804,7 +2804,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
     ]
     from .decision_reasons import reason_message
     from . import report_sorting
-    from .report_tables import (InspectionPeriods, PASS_RULE_LABELS, SPATIAL_COLUMNS, blind_sample,
+    from .report_tables import (CRITERION_REASON, InspectionPeriods, PASS_RULE_LABELS, SPATIAL_COLUMNS, blind_sample,
                                 inspection_prediction, label, local_timestamp, table_exists)
 
     writer = csv.writer(out)
@@ -2826,7 +2826,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             header.append("검사 구분")
         has_criterion = not sorting and db.execute("select 1 from photos where json_type(result, '$.passCriterion')='object' limit 1").fetchone()
         if has_criterion:
-            header += ["자동 합격 기준", "자동 합격 예외 사유"]
+            header += ["자동 합격 기준", CRITERION_REASON]
         show_checks = review_claims.checking(check_state)
         if show_checks:
             header.append("두 사람 확인")

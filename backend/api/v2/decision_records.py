@@ -1046,7 +1046,7 @@ def decision_response(request, project, rows, limit, format):
     columns = ("decisionId","time","project","source","modelDisplayName","modelNumber","modelVersion","policyVersion",
                "policy","photoHash","name","verdict","recordedVerdict","reasons","regions","overrideHistory","regionDecisions",
                "decisionSourceRun","publication","discovery","reasonDetails","passRule","exceptionReason","trial","secondCheck","handoutStop","partCheck","partId","modelId")
-    from .report_tables import PASS_RULE_LABELS, label, local_timestamp
+    from .report_tables import CRITERION_REASON, PASS_RULE_LABELS, label, local_timestamp
     from .display_names import zone_label
 
     writer = csv.writer(out)
@@ -1054,7 +1054,7 @@ def decision_response(request, project, rows, limit, format):
     writer.writerow(("판정 번호", f"시각({shown})", "프로젝트", "출처", "모델", "모델 번호", f"모델 생성 시각({shown})",
                      "판정 기준 버전", "판정 기준", "사진 해시", "사진", "판정", pass_stops.RECORDED_HEADING, "사유",
                      "영역", "판정 변경 이력", "영역 판정", "이전 검사 번호",
-                     "게시", "검사 설정", "사유 상세", "자동 합격 기준", "자동 합격 예외 사유", "검사 구분", "두 사람 확인", pass_stops.Stops(project, None, None).heading, "부품 직접 확인", "부품 번호", "모델 식별자(지원용)"))
+                     "게시", "검사 설정", "사유 상세", "자동 합격 기준", CRITERION_REASON, "검사 구분", "두 사람 확인", pass_stops.Stops(project, None, None).heading, "부품 직접 확인", "부품 번호", "모델 식별자(지원용)"))
     for row in rows:
         values = []
         for col in columns:

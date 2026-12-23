@@ -120,9 +120,25 @@ class Case:
 # ---------------------------------------------------------------- the states: name -> (how it comes about, expected)
 
 def released_hold(case):
-    """Held and released since the photo arrived: nothing holds now, but the photo came in during it."""
-    later = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
-    return case.settings(**{drift_watch.HISTORY: [dict(at=later, event="released", modelId="model")]})
+    """Held and released since the photo arrived: nothing holds now, but the photo came in before it."""
+    hold(case.project)
+    watch = case.base + "/drift/watch"
+    held = case.api.get(watch).raise_for_status().json()["hold"]
+    case.api.post(watch + "/release", json=dict(note="카메라와 조명을 점검했습니다.", holdId=held["holdId"])).raise_for_status()
+    assert not drift_watch.held(store.metadata(case.project)[0], "model")
+
+
+def no_reference(case):
+    """The watch has nothing to compare new photos of the operating model with."""
+    case.settings(**{drift_watch.REFERENCE: None})
+
+
+def without_arrival(case):
+    """A record of an earlier version does not say what the watch said when its photo came in."""
+    case.record(lambda row: row.pop("intake"))
+    with inspection.connection(case.root) as db:
+        db.execute("update photos set result=json_remove(result,'$.driftSeen')")
+        db.commit()
 
 
 def rejected_elsewhere(case):
@@ -166,7 +182,7 @@ def without_basis(case):
 def unreadable(case):
     def broken(*args):
         raise OSError("the store of the hold cannot be read")
-    case.monkeypatch.setattr(drift_watch, "overlaps", broken)
+    case.monkeypatch.setattr(drift_watch, "closed_since_intake", broken)
 
 
 def another_model(case):
@@ -255,6 +271,9 @@ STATES = {
     "the model's pass": (Case.automatic, None, (PASS, PASS, None)),
     "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (REVIEW, REVIEW, "drift_hold")),
     "held and released since it arrived": (Case.automatic, released_hold, (REVIEW, REVIEW, "drift_hold")),
+    "the drift watch has no reference": (Case.automatic, no_reference, (REVIEW, REVIEW, "drift_no_reference")),
+    "no arrival kept": (Case.automatic, without_arrival, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
+    "a person's pass, held and released since it arrived": (Case.by_person, released_hold, (PASS, PASS, None)),
     "another operating model": (Case.automatic, another_model, (REVIEW, REVIEW, "model_not_designated")),
     "another pass criterion": (Case.automatic, lambda case: case.settings(passRuleRevision=7), (REVIEW, REVIEW, "pass_rule_changed")),
     "another good label": (Case.automatic, lambda case: case.settings(normalRevision=99), (REVIEW, REVIEW, "normal_label_changed")),

@@ -25,6 +25,7 @@ METRICS = {"found":"검출", "missed":"찾지 못한 위치 수", "false":"잘�
            "predictedPixels":"예측 픽셀", "matchedRegions":"일치 영역"}
 
 
+CRITERION_REASON = "자동 합격 예외·보류 사유"   # the column of a photo's pass criterion: why it was allowed or held
 PASS_RULE_LABELS = {"stored_evaluation": "저장 평가 기준 충족", "manager_exception": "담당자 서면 예외 허용",
                     "legacy_allowance": "기존 명시적 허용 유지", "held": "기준 미충족 · 합격 후보 재검"}
 
@@ -101,7 +102,7 @@ def policy_rows(policy, person, task=None):
     if criterion.get("rule") in PASS_RULE_LABELS:
         rows.append(["자동 합격 기준", PASS_RULE_LABELS[criterion["rule"]]])
     if criterion.get("reason") and not policy.get("autoOkOverride"):
-        rows.append(["자동 합격 예외 사유", criterion["reason"]])
+        rows.append([f"자동 합격 {report_cover.reason_word(criterion)}", criterion["reason"]])
     if exception := policy.get("autoOkOverride"):
         rows.append(["자동 합격 예외 사유",exception.get("writtenReason") or exception.get("reason")])
         rows.append(["예외 승인자",person(exception.get("actor"))])
@@ -716,7 +717,7 @@ def make_inspection(request, project, root, generated, job_id=None):
         decisions = Table("사진별 판정", ("번호","사진",model_column,"자동 판정","현재 판정","수정 판정",
                                         "검토자","검토 시각","이전 검사 ID","변경 차수","처리 상태"))
         if not sorting:
-            decisions.columns += ("자동 합격 기준","자동 합격 예외 사유")
+            decisions.columns += ("자동 합격 기준", CRITERION_REASON)
         changes = Table("판정 변경 이력", ("사진 번호","차수","동작","이전 판정","변경 판정","작업자","시각"))
         region_changes = Table("영역 변경 이력", ("사진 번호","영역 식별자","이전 판정","변경 판정","작업자","시각"))
         regions = Table("영역 검토", ("사진 번호","영역 번호","영역 식별자","판정","검토자","시각","이전 검사 ID"))

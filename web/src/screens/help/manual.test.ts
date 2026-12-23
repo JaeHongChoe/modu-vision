@@ -1397,7 +1397,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(chapter).toContain(
       '화면을 다시 열면 `모델 결과 보고서` 또는 `현장 검사 보고서`를 누릅니다.',
     );
-    expect(chapter).toContain('자동 합격 기준과 예외 사유도 함께 나올 수 있습니다.');
+    expect(chapter).toContain('자동 합격 기준과 예외·보류 사유도 함께 나올 수 있습니다.');
     expect(chapter).toContain('0.95는 95%입니다.');
     expect(chapter).toContain('SSIM (×100)');
     expect(chapter).not.toContain('돌아와 `다시 만들기`');

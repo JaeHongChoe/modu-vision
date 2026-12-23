@@ -619,6 +619,17 @@ def test_long_reasons_are_clipped_on_the_signed_page_only(named):
     assert ["예외 사유", reason] in cover.rows()
 
 
+def test_the_reason_of_a_hold_is_not_called_an_exception(named):
+    """The signed page names why the automatic pass is held; an exception is only what a manager allowed in writing."""
+    held = dict(rule="held", reason="변화 감지로 자동 합격을 보류했습니다.", minimumDefects=30, facts=None)
+    assert rc.exception_rows({}, held, str) == [["보류 사유", held["reason"]]]
+    assert rc.exception_rows({}, held, str, held=[held["reason"]]) == []            # the page has said it already
+    allowed = dict(rule="manager_exception", reason="담당자가 승인했습니다.")
+    assert rc.exception_rows({}, allowed, str) == [["예외 사유", allowed["reason"]]]
+    names = [name for name, _ in report_tables.policy_rows(dict(passCriterion=held), str, "classification")]
+    assert "자동 합격 보류 사유" in names and "자동 합격 예외 사유" not in names
+
+
 def test_measure_cover_draws_two_before_after_charts(named):
     cover = rc.measure_cover(
         project=dict(name="문자", task="text_reading"), model_id="m", entry={}, generated="2026-12-12 10:00",

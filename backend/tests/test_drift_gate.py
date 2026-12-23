@@ -123,3 +123,20 @@ def test_a_recall_whose_process_ended_is_entered_as_interrupted_once(server):  #
     assert [(e["actor"], e["at"], e["photos"], e["unsent"], e["interrupted"], e["holdId"]) for e in entered] == [
         ("kim", "2026-12-01T00:00:00+00:00", 3, 1, True, "h")]
     assert [e["photos"] for e in watch.history(state) if e["event"] == "rechecked"] == [3]
+
+
+def test_opening_the_ledger_of_an_earlier_version_leaves_no_transaction_open(tmp_path):
+    """The ledger gets its identity with the first opening; whoever opened it begins a transaction of its own next."""
+    from contextlib import closing
+
+    with ledger.connection(tmp_path) as db:
+        db.execute("drop table mes.ledger_identity")
+    with closing(sqlite3.connect(tmp_path / "other.sqlite")) as db:
+        ledger.attach(db, tmp_path)
+        assert not db.in_transaction
+        db.execute("begin immediate")
+        identity, = db.execute("select id from mes.ledger_identity").fetchone()
+        db.rollback()
+    with closing(sqlite3.connect(tmp_path / "other.sqlite")) as db:   # and the identity was kept
+        ledger.attach(db, tmp_path)
+        assert db.execute("select id from mes.ledger_identity").fetchone() == (identity,)

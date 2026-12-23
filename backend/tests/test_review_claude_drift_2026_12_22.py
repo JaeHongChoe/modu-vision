@@ -458,9 +458,9 @@ def test_an_audited_part_keeps_its_audit_under_another_hold(tmp_path):
         require(field.route("NG", held)["verdict"] == "REVIEW", held["stream"])
 
 
-# ---------------------------------------------------------------- C9: carrying between parts (settlement worker)
+# ---------------------------------------------------------------- C9: carrying between parts
 
-@defect("C9: outside a drift hold a person's pass is given to another part whose photo is identical (settlement rules)")
+# Closed by the ruling that no pass is carried from one record to another (C1).
 def test_a_line_part_does_not_inherit_the_pass_of_another_part(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -478,6 +478,7 @@ def test_a_line_part_does_not_inherit_the_pass_of_another_part(team, monkeypatch
     assert reply.status_code == 200, reply.text
     assert not watch.held(store.read_state(project), "model")
     require(reply.json()["verdict"] != "합격", (reply.json()["verdict"], reply.json()["carriedDecision"]))
+    assert reply.json()["verdict"] == "재검" and not reply.json().get("carriedDecision")
 
 
 # ---------------------------------------------------------------- behaviour examined and found as stated

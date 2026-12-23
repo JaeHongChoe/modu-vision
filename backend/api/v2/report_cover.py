@@ -496,12 +496,19 @@ def stored_line(criterion):
     return line + need
 
 
-def exception_rows(policy, criterion, person):
+def reason_word(criterion):
+    """What the reason of a pass criterion is: a criterion that holds the automatic pass gives no exception."""
+    return "보류 사유" if (criterion or {}).get("rule") == "held" else "예외 사유"
+
+
+def exception_rows(policy, criterion, person, held=()):
+    """``held``: the reasons of a hold that the page has named already."""
     rows = []
     override = policy.get("autoOkOverride") or {}
-    reason = override.get("writtenReason") or override.get("reason") or (criterion or {}).get("reason")
-    if reason:
+    if reason := override.get("writtenReason") or override.get("reason"):
         rows.append(["예외 사유", reason])
+    elif (reason := (criterion or {}).get("reason")) and reason not in held:
+        rows.append([reason_word(criterion), reason])
     if override.get("actor"):
         rows.append(["예외 승인자", person(override.get("actor"))])
     return rows
@@ -921,7 +928,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
                                     evidence.get("reentryEvidence") or policy.get("reentryEvidence")) or (
             "저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다.")
         basis.append(["보류 사유", why])
-    basis.extend(exception_rows(policy, criterion if active else None, person))
+    basis.extend(exception_rows(policy, criterion if active else None, person,
+                                [value for name, value in basis if name == "보류 사유"]))
     bars = [verdict_bar("양품 사진", [r["verdict"] for r in goods], False),
             verdict_bar("불량 사진", [r["verdict"] for r in defects], True, limited=limited)]
     if defects or goods:
