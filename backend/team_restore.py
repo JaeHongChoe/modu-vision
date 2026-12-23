@@ -928,7 +928,10 @@ def _altered_store(root, manifest):
             raise ValueError("재확인 필요 · 백업에 있어야 할 기록 저장소 목록이 없습니다. 손상되었거나 바뀐 백업입니다.")
         return None
     actual = {}
-    for directory, _, files in os.walk(root, onerror=_scan_error):
+    for directory, folders, files in os.walk(root, onerror=_scan_error):
+        if Path(directory) == root:
+            # In a mounted data folder the data a return set aside lies beside what is restored. No archive holds it.
+            folders[:] = [name for name in folders if not beside_the_data(name)]
         for name in files:
             path = Path(directory, name)
             relative = str(path.relative_to(root))

@@ -229,7 +229,7 @@ def test_a_key_revoked_while_the_question_was_open_is_asked_about_again(site):
     rollback.script(site.checkout / "deploy/teamctl",
                     rollback.TEAMCTL.replace('echo "$1" >> "$SERVICE_LOG"\n', 'echo "$1" >> "$SERVICE_LOG"\n'
                                              f"if [[ $1 == stop ]]; then\n{revoke}fi\n"))
-    site.commit()
+    site.previous = site.commit()  # the backup is one of the release that returns; a newer one would be refused
     backup(site)
     release = site.head()
     refused = typed(site, "rollback\nno")
