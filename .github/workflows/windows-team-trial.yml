@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [real, import-1, import-2, stand-ins-1, stand-ins-2]
+        part: [real, segment, sso]
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
@@ -79,6 +79,14 @@ jobs:
       - name: Team browser specs, product as it is
         if: startsWith(matrix.part, 'plain-')
         run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}"
+      - name: Segmentation training, watched
+        if: matrix.part == 'segment'
+        run: |
+          python -m pip install --quiet py-spy
+          python scripts/research/windows-trial/native_trial.py segment
+      - name: Sign-in with a company account, only the photo import changed
+        if: matrix.part == 'sso'
+        run: python scripts/research/windows-trial/native_trial.py suite sso fsync --only sso.spec.ts
       - name: Team browser specs, only the photo import changed
         if: startsWith(matrix.part, 'import-')
         run: python scripts/research/windows-trial/native_trial.py suite "${{ matrix.part }}" fsync
@@ -115,4 +123,55 @@ jobs:
           npx playwright install chromium | tail -1
       - name: WSL2 and the Linux team server in it
         shell: pwsh
-        run: ./scripts/research/windows-trial/wsl_trial.ps1
+        run: |
+          python scripts/research/windows-trial/native_trial.py patient
+          ./scripts/research/windows-trial/wsl_trial.ps1
+
+  # Does the setting that WSL2 refuses also stop the service on plain Ubuntu?
+  unit:
+    name: service settings on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - name: Each protection setting alone, then with PrivateUsers
+        run: |
+          sudo loginctl enable-linger "$USER"; sleep 3
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --version | head -1; uname -r; systemctl --user is-system-running
+          for setting in ProtectSystem=strict PrivateTmp=yes ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes RestrictSUIDSGID=yes LockPersonality=yes RestrictRealtime=yes; do
+            alone=0; with=0
+            systemd-run --user --wait --quiet --collect -p "$setting" /bin/true || alone=$?
+            systemd-run --user --wait --quiet --collect -p "$setting" -p PrivateUsers=yes /bin/true || with=$?
+            echo "$setting: alone $alone, with PrivateUsers $with"
+          done
+
+  # The same installer, service and first use on plain Ubuntu 22.04: what WSL2 is compared with.
+  ubuntu:
+    name: the installer on plain Ubuntu 22.04
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Install, register, first use
+        run: |
+          sudo loginctl enable-linger "$USER"; sleep 3
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          bash scripts/research/windows-trial/wsl_install.sh "$GITHUB_WORKSPACE" || true
+          systemctl --user show modu-team -p ActiveState -p Result -p ExecMainStatus -p NRestarts
+          curl -skf https://localhost:8443/ > /dev/null || bash scripts/research/windows-trial/wsl_unit.sh
+          python3 scripts/research/windows-trial/native_trial.py patient
+          cd web && npm ci --no-audit --no-fund > /dev/null && npx playwright install --with-deps chromium | tail -1
+          export MV_TEAM_URL=https://localhost:8443 MV_TEAM_TEST_PASSWORD="$(cat ~/trial-word)"
+          started=$SECONDS
+          npx playwright test -c playwright.team.config.ts e2e-team/team.spec.ts --reporter=line | tail -30 || true
+          echo "first use took $((SECONDS - started)) s"
+          bash ../scripts/research/windows-trial/wsl_service_log.sh

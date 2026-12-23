@@ -8,6 +8,7 @@ Parts are switched on by name in MV_TRIAL_SHIM (comma separated), so that each r
   unix      the constant socket.AF_UNIX (bind then fails with OSError, which the product already accepts)
   dirfd     dir_fd=/folder descriptors for open, stat, mkdir, unlink, rename ..., os.fwalk, shutil.rmtree
   ids       os.geteuid()/getuid() return 0, the owner that os.stat() reports on Windows
+  share     a new temporary file may be deleted while it is open (as on Linux)
   fsync     fsync() of a file that was opened for reading only: the same file is opened again for writing first
 
 It is not a proposal for the product: it does not reproduce the protection against a folder that is swapped during use.
@@ -80,6 +81,11 @@ def open_(path, flags, mode=0o777, *, dir_fd=None):
         if not os.path.exists(place):
             raise FileNotFoundError(errno.ENOENT, "no such folder", str(place))
         raise NotADirectoryError(errno.ENOTDIR, "not a folder", str(place))
+    if "share" in active and flags & os.O_CREAT and flags & os.O_EXCL and flags & os.O_RDWR:
+        handle = k32.CreateFileW(os.path.abspath(place), 0xC0000000, 7, None, 1, 0x80, None)
+        if handle == INVALID:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
     # Without O_BINARY the C runtime changes line ends and stops at 0x1A.
     return real.open(place, flags & ~OURS | (0 if flags & 0x4000 else os.O_BINARY), mode)
 

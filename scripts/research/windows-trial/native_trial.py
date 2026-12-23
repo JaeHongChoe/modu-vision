@@ -28,7 +28,7 @@ REPO = HERE.parents[2]
 WEB = REPO / "web"
 WORK = Path(os.environ.get("RUNNER_TEMP") or os.environ.get("TEMP") or "/tmp") / "team-trial"
 ENGINE = REPO / ".team-engine" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-EVERY = "fcntl,flags,unix,dirfd,ids,fsync"
+EVERY = "fcntl,flags,unix,dirfd,ids,fsync,share"
 PASSWORD = "harbour lantern " + secrets.token_hex(6)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -289,8 +289,8 @@ def engine():
     run([ENGINE, "-c", "import torch, getitune, onnxruntime as o; print(torch.__version__, torch.cuda.is_available(), o.get_available_providers())"])
 
 
-def playwright(url, specs, junit, password, minutes=100):
-    env = dict(os.environ, MV_TEAM_URL=url, MV_TEAM_TEST_PASSWORD=password, PLAYWRIGHT_JUNIT_OUTPUT_NAME=str(junit), CI="1")
+def playwright(url, specs, junit, password, minutes=100, **more):
+    env = dict(os.environ, **more, MV_TEAM_URL=url, MV_TEAM_TEST_PASSWORD=password, PLAYWRIGHT_JUNIT_OUTPUT_NAME=str(junit), CI="1")
     try:
         done = subprocess.run(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.team.config.ts",
                                *specs, "--reporter=dot,junit"], cwd=WEB, env=env, timeout=minutes * 60,
@@ -355,7 +355,8 @@ def suite(name, parts, specs):
             return
         part = re.search(r"-([12])$", name)
         playwright("https://localhost:%d" % port, [*specs, *(["--shard=%s/2" % part[1]] if part else [])],
-                   folder / "junit.xml", "fixture-password-123", minutes=55)
+                   folder / "junit.xml", "fixture-password-123", minutes=55,
+                   **{name: env[name] for name in ("MODU_OIDC_ISSUER",) if name in env})
     finally:
         up.stop()
         provider.kill()
@@ -403,8 +404,60 @@ def alive(members):
     return left
 
 
+def segment():
+    """Segmentation training stayed at "preparing": is it slow or stuck, and in which call?"""
+    import threading
+    import psutil
+    spec = WEB / "e2e-team/photo-work.spec.ts"
+    text = spec.read_text(encoding="utf-8")
+    spec.write_text(text.replace("trainingMs = 170_000", "trainingMs = 900_000"), encoding="utf-8")
+    over = threading.Event()
+
+    def look():
+        begun = {}
+        while not over.wait(20):
+            for p in psutil.Process().children(recursive=True):
+                try:
+                    words = " ".join(p.cmdline())
+                    if "engine" not in words.replace("team-engine", "") or p.name().lower() != "python.exe":
+                        continue
+                    first = begun.setdefault(p.pid, time.monotonic())
+                    use = p.cpu_times()
+                    say("   [%3d s] %s: cpu %.0f s, %d MB, %d threads" % (time.monotonic() - first, " ".join(
+                        Path(w).name for w in p.cmdline()[-4:])[:90], use.user + use.system, p.memory_info().rss >> 20, p.num_threads()))
+                    if p.exe().lower().find("team-engine") >= 0 or ".team-engine" in words:
+                        done = subprocess.run(["py-spy", "dump", "--pid", str(p.pid)], capture_output=True, text=True,
+                                              encoding="utf-8", errors="replace", timeout=60)
+                        rows = [r for r in (done.stdout or done.stderr).splitlines() if r.strip()]
+                        for row in rows[3:15]:
+                            say("        " + row[:170])
+                except (psutil.Error, OSError, subprocess.SubprocessError) as exc:
+                    say("   look:", type(exc).__name__)
+    watcher = threading.Thread(target=look, daemon=True)
+    watcher.start()
+    suite("segment", "fsync", ["e2e-team/photo-work.spec.ts", "--grep", "보기 전용은 분할과"])
+    over.set()
+    spec.write_text(text, encoding="utf-8")
+
+
+def log_times(data):
+    """How long each training took, from the folder it wrote."""
+    for log in Path(data).glob("projects/*/models/*/local_worker.log"):
+        files = [f.stat().st_mtime for f in log.parent.rglob("*") if f.is_file()]
+        say("   training folder written over %.0f s; last lines: %s" % (max(files) - min(files), log.read_text(
+            encoding="utf-8", errors="replace")[-420:].replace("\n", " ")))
+
+
+def patient():
+    """The first-use spec waits 220 s for a training; a real install on two processors can need longer."""
+    for path, old, new in ((WEB / "e2e-team/team.spec.ts", "timeout: 220000", "timeout: 1500000"),
+                           (WEB / "playwright.team.config.ts", "timeout: 300_000", "timeout: 1_800_000")):
+        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
 def real():
     parts = EVERY
+    patient()
     server = [sys.executable, "-m", "backend.team_server"]
     base = WORK / "real"
     data = base / "data"
@@ -425,7 +478,8 @@ def real():
                   "--data", data], env=env, tail=4, timeout=60)
     run([sys.executable, "-m", "backend.team_restore", "backup", data, base / "early.tar.gz"], env=env, tail=4, timeout=120)
     head("first use in the browser on the real server: account, project, photos, training, one photo judged")
-    playwright(up_url := "https://localhost:%d" % port, ["e2e-team/team.spec.ts"], base / "junit.xml", PASSWORD, minutes=15)
+    playwright(up_url := "https://localhost:%d" % port, ["e2e-team/team.spec.ts"], base / "junit.xml", PASSWORD, minutes=32)
+    log_times(data)
     try:
         client = Client(port, PASSWORD)
         status, listed = client.ask("GET", "/projects")
@@ -507,4 +561,4 @@ if __name__ == "__main__":
         named = rest[:rest.index("--only")] if "--only" in rest else rest
         suite(named[0], EVERY if named[1:] == ["all"] else ",".join(named[1:]), ["e2e-team/" + spec for spec in only])
     else:
-        dict(facts=facts, chain=chain, engine=engine, real=real)[command]()
+        dict(facts=facts, chain=chain, engine=engine, real=real, segment=segment, patient=patient)[command]()

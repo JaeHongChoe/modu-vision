@@ -45,7 +45,7 @@ $inside = '/mnt/' + $drive + ($here.Substring(2) -replace '\\', '/')
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $repoInside = '/mnt/' + $repo.Substring(0, 1).ToLower() + ($repo.Substring(2) -replace '\\', '/')
 # The checkout on Windows may carry CRLF line ends: a script is copied without them before it runs.
-foreach ($file in 'wsl_root.sh', 'wsl_install.sh', 'wsl_unit.sh', 'wsl_after.sh') {
+foreach ($file in 'wsl_root.sh', 'wsl_install.sh', 'wsl_unit.sh', 'wsl_service_log.sh', 'wsl_after.sh') {
   wsl.exe -d $Name -u root -- bash -c "tr -d '\r' < '$inside/$file' > /opt/$file && chmod 755 /opt/$file"
 }
 Head 'preparing Ubuntu (systemd, a service account, tools)'
@@ -66,14 +66,6 @@ $own = (Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $route.InterfaceInd
 $guest = (wsl.exe -d $Name -u root -- hostname -I).Trim().Split(' ')[0]
 netsh interface portproxy add v4tov4 listenaddress=$own listenport=8443 connectaddress=$guest connectport=8443 | Out-Null
 "the same address after netsh portproxy: $(Answers $own)"
-
-Head 'first use from a browser on Windows against the server in WSL2'
-$env:MV_TEAM_URL = 'https://localhost:8443'
-$env:MV_TEAM_TEST_PASSWORD = (wsl.exe -d $Name -u inspector -- cat /home/inspector/trial-word).Trim()
-Push-Location web
-node node_modules/@playwright/test/cli.js test -c playwright.team.config.ts e2e-team/team.spec.ts --reporter=line
-"playwright exit $LASTEXITCODE"
-Pop-Location
 
 Head 'nobody holds a WSL window: is the server still there?'
 foreach ($wait in 20, 40, 60) {
@@ -100,19 +92,19 @@ for ($n = 0; $n -lt 20 -and (Answers 'localhost') -notlike 'answer 200*'; $n++) 
 Start-Sleep 60
 "60 s later: $(Answers 'localhost'); task: $((Get-ScheduledTask modu-trial).State), last result $((Get-ScheduledTaskInfo modu-trial).LastTaskResult)"
 
+Head 'first use from a browser on Windows against the server in WSL2, held by the task'
+$env:MV_TEAM_URL = 'https://localhost:8443'
+$env:MV_TEAM_TEST_PASSWORD = (wsl.exe -d $Name -u inspector -- cat /home/inspector/trial-word).Trim()
+Push-Location web
+$clock = [Diagnostics.Stopwatch]::StartNew()
+node node_modules/@playwright/test/cli.js test -c playwright.team.config.ts e2e-team/team.spec.ts --reporter=line
+"playwright exit $LASTEXITCODE after $([math]::Round($clock.Elapsed.TotalSeconds)) s"
+Pop-Location
+Bash inspector /opt/wsl_service_log.sh
+
 Head 'service, backup, stop during a training, restore'
 Bash inspector /opt/wsl_after.sh
 
-Head 'mirrored networking instead of forwarding'
-Stop-ScheduledTask -TaskName modu-trial; Unregister-ScheduledTask -TaskName modu-trial -Confirm:$false
-netsh interface portproxy delete v4tov4 listenaddress=$own listenport=8443 | Out-Null
-"[wsl2]`nnetworkingMode=mirrored`n" | Set-Content (Join-Path $env:USERPROFILE '.wslconfig')
-wsl.exe --shutdown
-Start-Sleep 9
-New-NetFirewallHyperVRule -Name ModuTrial -DisplayName ModuTrial -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 8443 | Out-Null
-$hold = Start-Process wsl.exe -ArgumentList '-d', $Name, '-u', 'root', '--exec', 'sleep', '300' -PassThru -WindowStyle Hidden
-"mode in use: $(wsl.exe -d $Name -u root -- wslinfo --networking-mode)"
-for ($n = 0; $n -lt 20 -and (Answers 'localhost') -notlike 'answer 200*'; $n++) { Start-Sleep 2 }
-"localhost: $(Answers 'localhost'); own network address: $(Answers $own)"
-Stop-Process -Id $hold.Id
+Stop-ScheduledTask -TaskName modu-trial
+Unregister-ScheduledTask -TaskName modu-trial -Confirm:$false
 exit 0
