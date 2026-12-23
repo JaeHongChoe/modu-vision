@@ -13,6 +13,9 @@ import {
 import { reviewFlow as RF } from '../../messages.review';
 import type { LastDecision } from './useDecisions';
 
+/** 한 번 더 누르라는 안내가 옆 칸의 아래로 밀려 있으면 나타날 때 한 번 보이는 곳까지 올린다. */
+export const intoView = (note: HTMLElement | null) => note?.scrollIntoView({ block: 'nearest' });
+
 /**
  * 한 장씩 확인에서 열린 사진과 이 창에서 판정한 순서 (domain/reviewSteps.ts의 규칙을 화면에 잇는다).
  * rows는 화면이 쓰는 목록이다: 기록 중인 사진은 답이 온 뒤의 자리에 있고, 이 창에서 판정하거나 되돌린 사진이 목록을 다시

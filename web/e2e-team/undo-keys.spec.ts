@@ -287,6 +287,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
 
     await test.step('이견으로 남는 되돌리기: 첫 누름은 그 사진을 열고 묻기만 하며, 본 뒤의 두 번째 누름만 보낸다', async () => {
       const decision = '**/photos/*/decision*';
+      await page.setViewportSize({ width: 1366, height: 768 });
       // 그사이 다른 사람의 확정이 된 사진: 서버는 이 되돌리기가 다른 의견으로 남는다고 답한다
       await page.route(decision, async (route) => {
         if (route.request().method() === 'DELETE')
@@ -313,6 +314,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await undoThenHammer(page, ['z', 'p', 'f']);
       await expect(number(page)).toHaveText(taken);
       await expect(armed).toContainText('기록하려면 한 번 더 누르십시오.');
+      await expect(armed).toBeInViewport({ ratio: 1 });
       expect(requests).toEqual([]);
       await look(page, '5-dispute-asked');
       await page.locator('.review[data-confirm-photo]').waitFor();

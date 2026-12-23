@@ -101,7 +101,7 @@ import {
   passConfirmation,
   type PassButton,
 } from '../../domain/reviewOpinion';
-import { useReviewSteps } from './useReviewSteps';
+import { intoView, useReviewSteps } from './useReviewSteps';
 import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
 import { reviewSteps as ST } from '../../messages.steps';
 
@@ -1275,7 +1275,7 @@ export function ReviewMode({
                       <kbd aria-hidden="true">Z</kbd>
                     </Button>
                     {disputeArmed === last.rowId && (
-                      <span className="decide-armed" id="dispute-armed-last">
+                      <span className="decide-armed" id="dispute-armed-last" ref={intoView}>
                         {M.undoDisagreementArmed}
                       </span>
                     )}
