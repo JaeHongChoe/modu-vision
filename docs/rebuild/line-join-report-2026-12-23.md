@@ -444,7 +444,7 @@ Set-up of four joined tests, no assertion changed: three cases of `test_deleted_
 (`line_passes`) and, for two of them, a record that names its line key. Before that the case "a reject holds the pass" passed for the wrong reason: nothing
 passed at all. `spoil` in `test_record_recovery_2026_12_23.py` also finds a name in the text that SQLite's `json_set` writes, which has no space.
 
-**Open, for a decision.** The author of a deleted inspection's reject passes the line record itself: the record stays a re-check, while the text shown says that
+**Open, for a decision (decided and built in section 22).** The author of a deleted inspection's reject passes the line record itself: the record stays a re-check, while the text shown says that
 the pass needs this person to judge the picture as good again. The rule of the joined branch counts only a word in a later inspection. That stricter rule is kept,
 and the line manual (6.4) says so. Either the author's word on a line record counts too, or line records get a text of their own.
 
@@ -469,3 +469,86 @@ The set ran in two parts at two commits; between them only tests and one manual 
 (51387378561): that machine was shut down after about 50 minutes and gave no result, so the part ran on the server.
 
 **Not run:** the rest of the backend suite, the team, http and browser specs after this merge, the Windows line-PC job, training journeys. No page was opened.
+
+## 22. A word on a line record ends its author's kept reject
+
+Decided after section 21: the sentence the page shows is the rule. `a37be099e`, on `3268eb156`.
+
+**Rule.** A reject of a deleted inspection stands until its author says something else of the same picture later, in an inspection or on a line
+record. Nobody else's word ends it. Where the author rejects again, that reject is asked instead.
+
+**Built**
+
+| Place | What |
+| --- | --- |
+| `carried.deleted_reject`, new helper `_said_on_the_line` | the words on the line records of the picture are compared like those of later inspections. These end nothing: a record that cannot be read, a word without its time, a trial, and a good on a photo that nothing proves to be this part's (the manual: such an opinion is not used for other records) |
+| `notice_follow._line_records`, called by `schema` and `_create` | two triggers: when a line record is written, its picture is noted in `notice_look` in the same transaction |
+| `line-connection.md` 6.4, `administrator.md` (deleting an inspection) | both sentences name the line record |
+
+**Why the triggers.** The kept reject is asked for every record of the picture, so a word on a line record also changes other records. A plain good
+leaves `line_words.word` empty before and after, so nothing told the notices to look; only their slow round found it (50 told records every 2 seconds,
+over an hour for 100,000). On the unsafe side: a line record that is later marked `capture=unproven` loses its word, the other photo is a re-check again,
+and the receiver still held a pass. There are two triggers, not one, because `decision_records.save` replaces the row, which SQLite
+reports as an insert, while the mark on a record that is no pass is an update in place.
+
+**The pass folder** needs no change: the round of the loop (once a minute) compares every file whose record says pass. After the unproven mark the
+copy of the other photo leaves at the next round, so within about a minute, longer when an output folder does not answer.
+
+**Tests** in `test_line_join_2026_12_23.py`, all new; no expectation of an existing test changed:
+
+| Case | Test |
+| --- | --- |
+| 1, check off: list, CSV and resend | `test_a_reject_of_a_deleted_inspection_ends_when_its_author_passes_the_line_record` |
+| 1, check on | `test_its_authors_pass_of_a_line_record_is_the_first_word_while_two_people_are_asked` |
+| 2: list, CSV and resend | `test_a_reject_of_a_deleted_inspection_holds_a_persons_pass_of_a_line_record` (section 21) |
+| 3 | `test_its_authors_reject_of_a_line_record_is_asked_instead` |
+| 4 | `test_its_authors_older_pass_of_a_line_record_ends_nothing`, `test_what_its_author_said_on_a_line_record_has_to_be_a_word_on_the_picture` |
+| 5 | the case of section 21, unchanged |
+| notices, both directions, slow round off, also with a ledger of before | `test_the_receiver_hears_what_a_word_on_a_line_record_changes_for_the_same_picture` |
+| pass folder, both directions | `test_a_copy_follows_what_a_word_on_a_line_record_changes_for_the_same_picture` |
+
+Taken out once each: the new reading (case 1 fails, both tests, and case 3), both triggers, and the insert trigger alone (the notice test fails).
+
+**Merge points for the next head of the joined branch**
+
+- `carried.deleted_reject`: one line, `words += _said_on_the_line(db, pixels, state or {})`, after the loop over the inspections and before the `return`; the helper stands above it.
+- `notice_follow.schema`: `_line_records(db)` before the early `return`, and as the last line of `_create`.
+- Run after that merge: `test_line_join_2026_12_23.py`, `test_deleted_reject_2026_12_23.py`, `test_notice_follow_2026_12_23.py`.
+
+**Seen, not changed**
+
+- When the author's older pass stands on a record that the model had passed, the resend names `conflicting_decisions` while the list names the kept reject. This is the row about the general reason.
+- The lookup by picture reads all of `line_words` (its index covers only rows with a word): 0.03 seconds for a million line records, measured in memory, and only for a picture with a kept reject.
+- A line record of an earlier version whose picture was never noted is not found by its picture: a good on it ends nothing.
+
+**Runs at `a37be099e`.** After it only this report changed.
+
+| Lane | Job | Passed | Failed | Errors | Expected failures | Skipped |
+|---|---|---|---|---|---|---|
+| hosted, whole backend set (51421446755) | shard 0 | 1234 | 0 | 0 | 0 | 20 |
+| | shard 1 | 1142 | 1 | 0 | 5 | 17 |
+| | shard 2 | 2512 | 0 | 0 | 2 | 2 |
+| | shard 3 | 1352 | 0 | 0 | 1 | 7 |
+| | shard 4 | 1539 | 1 | 0 | 27 | 24 |
+| | shard 5 | 1564 | 1 | 0 | 0 | 8 |
+| | shard 6 | 1301 | 0 | 0 | 1 | 13 |
+| | shard 7 | 1214 | 0 | 0 | 9 | 33 |
+| | all shards | 11858 | 3 | 0 | 45 | 124 |
+| hosted, line PC on Windows (51421446755) | the job | no counts | stops in the install step | | | |
+| hosted, team (51421370477) | all specs | 77 | 1 | 0 | 0 | 2 |
+| hosted, browser (51424190529) | four parts | 496 | 1 | 0 | 0 | 53 |
+| hosted, http (51427081449) | the whole folder, eight parts | 439 | 2 | 0 | 0 | 8 |
+| development server, `/tmp/fx-linehard-1/author/` | 11 files: the changed test file, notices, copy folders, three of the line, `test_waiting_pass_outputs`, `test_carried_decisions`, and the three `test_review_security_third*` that no hosted machine gets | 493 | 0 | 0 | 2 | 0 |
+
+| Failure | Known? |
+|---|---|
+| `test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair` | known hosted one |
+| `test_acceptance_service_sandbox.py::test_a_service_started_with_the_rendered_sandbox_writes_its_data_folder_and_nothing_else` | known hosted one |
+| `test_crosscheck_join_recheck_2_2026_12_23.py::test_older_ledger_rewritten_in_place` | **not in the list.** It is the marked limit J2-5; on the hosted machine the limit does not show, and the strict mark makes that a failure. The joined branch's own hosted run 51397482036 has the same. On the development server the limit shows at this head, three times of three. Why the machines differ was not looked into; the mark was not touched |
+| the Windows job: `InvalidCastException` in `install.ps1`, called by `windows_services.ps1` line 20 | known until the turn that repairs it; run 51305773834 stops at the same place |
+| `web/e2e-team/admin-setup.spec.ts`, the summary case | known hosted one (pretrained files switched off) |
+| `web/e2e/training-state.spec.ts` 158 | known hosted one (font) |
+| `web/e2e-http/journey.spec.ts`, the anomaly case | known hosted one (no anomaly engine) |
+| `web/e2e-http/oriented.spec.ts` 243 | known as intermittent, a row of its own; not run again here |
+
+**Not run at this head:** the hosted line and web lanes (they passed at section 21; since then only `carried.py`, `notice_follow.py`, one test file and two manual pages changed), training journeys. No page was opened.
