@@ -122,3 +122,93 @@
 - 51212854146은 기계가 스스로 꺼져 결과가 없다.
 - 51203562006(`498dcab02`)의 실패 37건 가운데 36건을 고쳤다. 20건은 평가 CSV의 이름을 불러오지 않은 내 잘못이었고, 나머지는 위의 표에 적은 기대와 표시다. 남은 1건은 위의 첫 줄이다.
 
+
+# 둘째 병합: 줄기의 마지막 상태 `3b8020416`
+
+`d55a1032b`에 `3b8020416`을 진짜 병합 커밋 `961e592c5`로 합쳤다(rebase 없음). 줄기의 보고서 `verdictout-report-2026-12-23.md`의 9~12, 16, 17, 19, 20절과 `553f8f880..3b8020416`의 커밋 설명을 따랐다. 줄기가 만든 블록은 그대로 두고 내 변경을 그 안에 넣었다. 형제 브랜치는 합치지 않았다.
+
+## 핵심 파일의 충돌, 덩어리마다
+
+| 파일, 덩어리 | 줄기 | 이 브랜치 | 남긴 것 | 규칙 |
+|---|---|---|---|---|
+| `pass_stops.py` 1 | `rejected`와, 합격만 돌려주는 `_given` | 많은 합격을 한꺼번에 내보내기 직전에 묻는 `watch_closed`, `_of_record`의 머리 | `watch_closed`를 줄기의 `rejected`, `_given` 앞에 둔다. `_of_record`는 없앤다 | 줄기의 블록이 남는다 |
+| `pass_stops.py` 2 (라인의 합격) | `return Pass(...)` | 접수 때의 상태 `intake` | 줄기의 `return Pass(...)`에 `intake`를 넣는다 | V8 |
+| `pass_stops.py` 3 (사진의 합격) | `return Pass(...)` | `_kept`가 `intake`도 돌려준다 | 줄기의 `return Pass(...)`에 `intake`를 넣는다 | V8 |
+| `decision_records.py` 1 | `record_recovery` | `opinions` | import 둘 다 | 없음 (더하기) |
+| `decision_records.py` 2 (`save`) | 이전 행을 `record_recovery.readable`로 읽는다 | 동의(`opinions.KEPT`)를 다음 기록으로 옮긴다 | 줄기의 읽기, 옮기는 키에 `opinions.KEPT` | 읽을 수 없는 기록이 다른 것을 막지 않는다 |
+| `decision_records.py` 3 (`SourceDecisionChanged.reason`) | `record_damaged` | `drift_recheck` | 둘 다 | 없음 (더하기) |
+| `decision_records.py` 4 (`OWN_FACTS`) | `modelReason` 등 | `intake`, `opinions.KEPT` | 합집합 | C5, V8 |
+| `field_evidence.py` 1 (`read`) | 설정을 바꾸면 어떻게 되는지 묻는 `supposed` | `would_pass_at`과 `read`의 설명 | `supposed`를 먼저 묻고 나머지는 내 것 | 통보 11절 |
+| `field_evidence.py` 2 (`apply`) | 미리 보기는 사진을 등록하지 않는다 | 저장하지 않는 `_otherMisses`를 먼저 뺀다 | 둘 다, 빼기가 먼저 | 16절 |
+| `inspection.py` 1 (`copy_watch_results`) | `_publish_watch_copy`: 저장된 목록 → 파일 → 게시 | 게시 직전에 변화 감지의 잠금 안에서 한 번 더 묻는다 | 프로젝트 잠금 → `drift_gate.commit` → 줄기의 `_publish_watch_copy(..., gate)`. 그 사이 찾은 변화는 이름을 바꾸기 직전에 `재검`으로 보낸다 | C5, V8 |
+| `inspection.py` 2 (`_publish_watch_copy`의 마지막 물음) | 현재 판정의 폴더를 다시 묻는다 | 사람이 판정하지 않은 사진만 변화 감지를 묻는다 | 줄기의 물음에 `gate`를 넘긴다 | 사람의 합격은 보류로 멈추지 않는다 |
+| `inspection.py` 3 (`recover_watches`) | 프로젝트마다 막고 이름을 남긴다 | 정지 신호 `stop` | 줄기의 블록에 `stop` | R7-3 |
+| `inspection.py` 4 (`sorted_copy`) | 목록에 적고, 확인하고, 이름을 바꾸고, 다시 비교한다 | 변화 감지의 잠금과 `watch_closed` | 줄기의 블록을 내 잠금이 감싸고, 조건에 `watch_closed`를 더한다 | C5 |
+
+나머지 충돌:
+
+| 파일 | 남긴 것 |
+|---|---|
+| `drift_watch.py` | 내 반복과 `tick`. 줄기의 생각(잠그기 전에 본다)은 `_take_up`을 복사본에 먼저 해 보는 것으로 옮겼다. 저장할 것도 알릴 것도 없으면 프로젝트를 잠그지 않는다 |
+| `field_reviews.py` | 라인이 아닌 기록을 모두 도는 내 반복에 줄기의 `json(body)` |
+| `operations_status.py` | 사유 둘 다 |
+| `docs/manual/auto-pass.md` | 줄기의 문장에, 사진마다 하는 무작위 추첨이라는 내 설명 |
+| `apiTypes.ts`, `generated.ts` | 줄기 쪽을 두고 스크립트로 다시 만들었다 |
+
+## 충돌하지 않았지만 고친 것
+
+| 파일 | 무엇을 왜 |
+|---|---|
+| `second_check_raise.py`, `notice_follow.py`, `home_summary.py`, `evaluation_charts.py`, `training_options.py`, `routes.py` | 설정의 단순 복사본(`dict(state, …)`)은 프로젝트의 폴더를 잃어 변화 감지의 기록을 찾지 못한다. 두 사람 확인을 바꾸기 전의 경고가 합격을 더 많이 세었고, 홈은 감시 중인 입력을 닫힌 것으로 읽었다. `state.extended(…)`로 바꿨다. 홈의 잘못은 첫 병합 전(`8837ca0d5`)부터 이 브랜치에 있었다 |
+| `photo_pages.metadata` | 객체가 아닌 설정(`[]`)을 이 브랜치의 `State`가 빈 설정으로 읽었다. 이제 오류이므로 줄기의 `unstarted`가 그 프로젝트를 이름과 함께 알린다 |
+| `live_copies.py`, `notice_follow.py`, `decision_records._published` | 변화 감지가 잠깐(60초까지) 답하지 못하면 새로 묻는 합격은 재검이다. 이미 준 파일과 통보는 그대로 두고, 60초가 넘으면 옮기고 정정한다(`drift_watch.momentary`). 설명서에 적었다 |
+| `drift.py` | 모양이 다른 기록 하나가 날짜별 집계 전체를 멈추지 않는다. 이름을 남기고 그날의 수에서 뺀다. 측정값만 읽을 수 없으면 세고, 그날은 `unknown`이다 |
+| `drift_watch.py` | 읽을 수 없는 기록은 이름을 남기고 판정 없는 사진으로 센다. 몇 장은 아무것도 바꾸지 않고, 많으면 그 입력은 닫힌다 |
+| `decision_records.uninterpreted` | 이름이 문자열이 아닌 기록도 이름을 남긴다 |
+| `field_evidence.defect_stands`, `field_reviews` | 해석할 수 없는 기록은 이름을 남기고 나머지를 계속한다 |
+
+## R7-3: 시작할 때 프로젝트마다 하는 일
+
+이 브랜치가 시작에 더하는 일은 변화 감지의 첫 확인 하나다. 프로젝트마다 자기 작업에서 돌고 시작은 30초까지만 기다린다. 오류가 난 프로젝트는 로그에 폴더 이름과 원인을 남기고, 그 입력만 닫힌다(모든 출구에서 재검). 다른 프로젝트는 열린다. 서버를 다시 시작하지 않아도 다음 회차에 다시 확인한다. 설정을 읽을 수 없는 프로젝트를 화면에 알리는 일은 줄기의 `unstarted`가 한다. 시험은 `test_drift_join_2026_12_23.py::test_a_project_that_raises_at_the_start_closes_only_its_own_inputs`이다. 두 프로젝트로 서버를 실제로 시작하고, 기록, 설정, 프로젝트 파일의 세 가지 오류를 본다.
+
+## 기대가 바뀐 시험
+
+| 시험 | 바뀐 기대 | 규칙 |
+|---|---|---|
+| `test_review_claude_drift_2026_12_22.py`: `a_live_pass_withheld…` | 사람이 합격으로 판정하면 파일이 `합격` 폴더로 가고, 되돌리면 `재검`으로 돌아온다. 전에는 `재검`에 남았다 | 복사 폴더는 사람의 합격도 따라간다 |
+| 같은 파일: `a_repeated_pass_withheld…` | 첫 파일은 사람의 합격을 따라 `합격`에 있다. 보류된 두 번째 파일은 전처럼 `재검`이다 | 같음 |
+| `test_field_misses.py`: `a_defect_opinion_counts…[history19]` | 놓침 → 놓침 아님. 이의를 되돌린 사람의 그 전 불합격도 지난 일이고, 다른 사람은 자기 불합격을 되돌렸다 | 10절 |
+
+준비 단계만 바뀌고 단언은 그대로이거나 늘어난 시험:
+
+| 시험 | 바뀐 준비 |
+|---|---|
+| `test_field_misses.py`: 동의를 쓰는 4건 | 동의에 그 사람의 판정(`verdict`)을 적는다(J2) |
+| `test_review_claude_drift_2026_12_22.py`: `a_project_that_does_not_answer…` | 저장할 것이 있는 확인으로 만들었다. 저장할 것이 없으면 잠긴 프로젝트도 계속 감시된다는 단언을 더했다 |
+| `test_crosscheck_drift_round2_2026_12_22.py`: `second_process_during_rename` | 게시하는 동안 아무도 기록을 쓸 수 없다는 단언을 더했다. 변화를 보여 주는 사진은 그 뒤에 기록한다 |
+| `test_crosscheck_drift_round3_2026_12_22.py`: `interrupted_upgrade_and_recount` | 업그레이드는 다른 프로세스이므로 열어 본 기억(`forget`)을 지운다 |
+| `test_one_verdict_at_every_exit.py`: `no arrival kept` | 손으로 바꾼 검사 파일을 원장이 따라온 것으로 한다(`followed`). 출구 표에 `live_copies._standing` 행을 더했다 |
+
+## 예상 실패 표시
+
+이 병합으로 없앤 표시는 없다. R11, T12, 철회한 추첨 두 건은 위의 첫 병합 표의 이유로 남긴다.
+
+## 덧붙인 지시의 줄마다 (`ADDITIONS-2026-12-23.md`)
+
+| 줄 | 처리 |
+|---|---|
+| 35 끝난 보류 중의 사진을 사람이 합격으로 판정 | 함. 합격은 서고 유리한 근거로 세지 않는다 |
+| 40 보류를 `pass_stops`로 | 함 (`change_watch`) |
+| 42 의견은 `opinions.py`로만 | 함 |
+| 61 V12, 사진을 열지 않고 정리하는 시험 | 해당 없음. 그 파일에 이 이유로 실패하는 시험이 없다 |
+| 144 현재 판정은 하나 | 함 |
+| 184, 339, 763, 773 | 알림. 할 일 없음 |
+| 271, 481, 679, 755, 806, 947, 1048 | 줄기를 만드는 사람의 줄. 679: 이 브랜치가 새로 저장하는 파일은 `drift-watch.sqlite`이며 백업 목록에 들어야 한다. 806: `copy_watch_results`에서 내 `drift_gate.commit`이 `staged.publish`를 감싸야 한다 |
+| 425 마지막 통보는 현재 판정과 같다 | 함. 보류, 비교 기준 없음, 접수 때의 상태 없음은 출구 표의 행이고 통보도 재검이다. 잠깐의 침묵에는 정정이 나가지 않고 60초 뒤에 나간다는 시험을 더했다. 이 브랜치의 다른 시험은 받는 쪽의 마지막 통보를 보지 않는다 |
+| 439 역할과 무관한 숫자 | 해당 없음. 역할마다 다른 수를 기대하는 시험이 없다 |
+| 999, 1112 기록 하나의 오류 | 함. 위의 `drift.py`, `drift_watch.py` |
+| 1016, 1044 점수와 판정 항목이 없는 비교 기준 | 남김. 글에 "아직 요청이 아니다"라고 적혀 있고 fx-evalinput-1의 차례에 속한다 |
+| 1114 R7-3 | 함. 위의 절 |
+| 1132 다시 평가 | 업그레이드 뒤의 해결책으로 권하는 문장은 없다. 가까운 문장은 `docs/manual/drift-watch.md`의 "평가 사진을 늘려 다시 평가하십시오"(비교할 항목이 하나도 없을 때) 하나이며 바꾸지 않았다. 다시 평가가 저장된 수치를 새로 만들지 않는다면 이 문장도 맞는지 정해야 한다 |
+| 모든 브랜치: `override=True`는 화면이 보낼 때만 | 확인함. 이 브랜치의 새 시험은 보내지 않는다. `test_crosscheck_verdict_second_2026_12_19.py`의 두 곳은 판정이 없고 모델이 판정한 사진이라 화면도 보낸다 |
+
