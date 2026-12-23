@@ -273,6 +273,18 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled)
 
 
+def settled_waiting_for(db, state, run_id, photo_ids, user):
+    """The photos whose settled pass waits for one more person's good, which ``user`` may give (J5): nobody whose good
+    stands on it already, as in their list (``review_queue.entries``)."""
+    if not checking(state) or not photo_ids:
+        return set()
+    tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+    if not {"status_items", "decisions"} <= tables:
+        return set()
+    return {pid for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids, user)
+            if outcome in UNCONFIRMED and not own}
+
+
 def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
     """``(pid, outcome, own)`` for every photo of the run that a person passed and whose history holds a settlement:
     the outcome of ``opinions.settled`` (None: no settlement stands; the exact check applies then). ``own``: the
@@ -294,11 +306,16 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
     if spec.get("mode") == "sorting":
         return
+    from .decision_records import ODD, uninterpreted
+
     for pid in pids:
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
-                                        tables=tables)
-        outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(history.actions(), run_id, pid,
-                                                                                      state)))
+        try:
+            history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
+                                            tables=tables)
+            outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(
+                history.actions(), run_id, pid, state)))
+        except ODD:   # one photo: its pass is held, as its record says (``decision_records.current_check``)
+            outcome, people = uninterpreted(dict(runId=run_id, rowId=pid)), set()
         yield pid, outcome, exclude_actor is not None and exclude_actor in people
 
 

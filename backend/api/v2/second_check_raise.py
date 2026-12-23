@@ -59,20 +59,24 @@ def _spec(db):
 
 def single_passes(project, state, other):
     """The people's passes whose waiting for a second person differs between the two states of the project's settings, and
-    those of them that wait with ``other``: two sets of record identifiers."""
-    changed, waiting = set(), set()
-    for root in _runs(project, state):
-        try:
-            with _read(root) as db:
-                spec = _spec(db)
-                if not spec or spec.get("mode") == "sorting":
-                    continue
-                now = review_claims.unconfirmed_passes(db, state, root.name)
-                then = review_claims.unconfirmed_passes(db, other, root.name)
-                changed |= {f"{root.name}-{pid}" for pid in now ^ then}
-                waiting |= {f"{root.name}-{pid}" for pid in then - now}
-        except sqlite3.Error:
-            logging.getLogger(__name__).exception("An inspection could not be read for a change of the two-person check")
+    those of them that wait with ``other``: two sets of record identifiers. Read from the ledger, which keeps the records
+    of deleted inspections too: their files and what was told of them follow the setting like all others."""
+    changed, waiting, modes, directory = set(), set(), {}, store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return changed, waiting
+    with decision_records.connection(directory) as db:
+        for identifier, body in db.execute("""select id,body from (select id,case when json_valid(body) then body end as body
+                                              from mes.decisions) where json_extract(body,'$.humanVerdict')='OK'
+                                              and json_extract(body,'$.source') in ('run','watch')"""):
+            row = json.loads(body)
+            decision_records.restore_sorting(row, directory, modes)
+            if row.get("sorting"):
+                continue
+            now, then = (decision_records.current_check(row, one) in review_claims.UNCONFIRMED for one in (state, other))
+            if now != then:
+                changed.add(identifier)
+                if then:
+                    waiting.add(identifier)
     return changed, waiting
 
 
@@ -80,32 +84,20 @@ def preview(project, percent):
     """What switching the check (``percent`` 100: on, 0: off) would reach now. On: ``ended`` passes become a re-check,
     those of people that start waiting for a second person (``waiting``) and those of the model that lose their ground
     (``fallen``). Off: ``standing`` records are a pass again. ``passFolder``: their files (a watch's copy, each per-verdict
-    copy's file) that leave the pass folder, or go into it when the check is switched off. ``notices``: how many of them
-    the receiver is told of. ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
+    copy's file) that leave the pass folder, or go into it when the check is switched off; None while a folder cannot be
+    asked. ``notices``: how many of them the receiver is told of. ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
     state = store.metadata(project)[0]
     raised = dict(state, secondCheckPercent=percent)
     found = dict(waiting=0, fallen=0, ended=0, standing=0, passFolder=0, copies=0, lineAnswers=0, notices=0)
     if review_claims.percent(raised) == review_claims.percent(state):
         return found
-    ledger = store.v2_dir(project) / decision_records.FILE
     changed, drawn = single_passes(project, state, raised)
     moved = notice_follow.expected(project, raised, changed)
     found.update(waiting=len(drawn), fallen=len(moved["ended"] - changed), ended=len(moved["ended"]),
                  standing=len(moved["standing"]), notices=moved["notices"])
-    photos = {}
-    for identifier in moved["ended"] | drawn if review_claims.checking(raised) else moved["standing"]:
-        run, _, pid = identifier.rpartition("-")
-        photos.setdefault(run, set()).add(int(pid) if pid.isdigit() else 0)
-    counted = live_copies.in_pass_folder if review_claims.checking(raised) else live_copies.outside_pass_folder
-    for root in _runs(project, state):
-        if root.name not in photos:
-            continue
-        try:
-            with _read(root) as db:
-                db.execute("attach database ? as mes", (ledger.resolve().as_uri() + "?mode=ro",))
-                found["passFolder"] += counted(db, root, sorted(photos[root.name] & live_copies.copied_photos(db, root.name)))
-        except sqlite3.Error:
-            logging.getLogger(__name__).exception("The copies of an inspection could not be read for the raise preview")
+    found["passFolder"] = live_copies.to_move(
+        project, moved["ended"] | drawn if review_claims.checking(raised) else moved["standing"],
+        into_pass_folder=not review_claims.checking(raised))
     return found
 
 
@@ -142,7 +134,7 @@ def follow(project, actor=None):
                     decision_records.begin_run_write(db, root)
                     for pid in candidates:
                         moved += bool(live_copies.take_back(project, db, root, pid, reason, actor, state=state))
-            except sqlite3.Error:
+            except (sqlite3.Error, OSError, *decision_records.ODD):
                 # The intent stays on record for this inspection: the retry and the next start carry it out.
                 unread += 1
                 logging.getLogger(__name__).exception("Copies could not be queued after the second check was changed")

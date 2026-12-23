@@ -975,6 +975,44 @@ def test_every_photo_on_which_opinions_differ_is_in_the_list(shift):
     assert listed() == [("9", "firsthand", "member")]
 
 
+def test_what_was_said_in_the_second_check_leaves_the_list_of_differences_like_all_others(shift):
+    """The answers of the queue of second checks (``reviewResults``) follow the same rules: a settled photo leaves, a
+    deleted inspection leaves, and the order is that of the time somebody differed."""
+    case, people = shift
+    manager, first, second = people["manager"], people["first inspector"], people["second inspector"]
+
+    def listed():
+        items = manager.get(case.base + "/review/disagreements").raise_for_status().json()["items"]
+        assert [i["at"] for i in items] == sorted(i["at"] for i in items)
+        return [(i["photoId"], i["kind"]) for i in items]
+    _change(first, case.run, 1, "NG").raise_for_status()
+    _change(second, case.run, 1).raise_for_status()   # in the ordinary review
+    item = next(i["id"] for i in second.get(case.base + "/review").raise_for_status().json()["items"]
+                if i["kind"] == "second" and i["photoId"] == "9")
+    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
+        second.post(case.base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+    assert listed() == [("1", "difference"), ("9", "second")]   # not the answers of the queue first
+    _change(manager, case.run, 9, "NG", reason="긁힘이 맞습니다.").raise_for_status()
+    assert listed() == [("1", "difference")]
+    _change(manager, case.run, 1, "NG", reason="긁힘이 맞습니다.").raise_for_status()
+    assert listed() == []
+
+
+def test_a_difference_of_a_deleted_inspection_leaves_the_list(reviewers, monkeypatch):
+    case = Case(reviewers, monkeypatch)
+    api, other, base = case.api, case.other, case.base
+    percent(api, base, 100)
+    case.by_person()
+    item, = [i["id"] for i in other.get(base + "/review").raise_for_status().json()["items"] if i["kind"] == "second"]
+    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
+        other.post(base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+    listed = lambda: len(api.get(base + "/review/disagreements").raise_for_status().json()["items"])  # noqa: E731
+    assert listed() == 1
+    api.post(case.run + "/archive", json={}).raise_for_status()
+    api.delete(case.run).raise_for_status()
+    assert listed() == 0
+
+
 def test_a_claim_ends_when_the_decision_it_was_taken_for_is_stored(shift):
     case, people = shift
     manager, first, second = people["manager"], people["first inspector"], people["second inspector"]

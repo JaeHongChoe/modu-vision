@@ -1926,6 +1926,9 @@ def attach_second_checks(db, request, jid, items):
     confirmed = {row["id"]: row for row in items if row.get("decision") and not row.get("needsReview")}
     for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(confirmed)):
         confirmed[pid]["secondCheck"] = outcome
+    waiting = [pid for pid, row in confirmed.items() if row.get("secondCheck") in review_claims.UNCONFIRMED]
+    for pid in review_claims.settled_waiting_for(db, state, jid, waiting, actor(request)):
+        confirmed[pid]["settledPassAsks"] = True
     reader = getattr(request.state, "blind_reader", None)
     if reader and confirmed and json.loads(db.execute("select spec from run").fetchone()[0])["mode"] != "sorting":
         for pid in review_claims.hidden_checks(db, state, jid, reader, list(confirmed)):
@@ -1984,6 +1987,7 @@ def current_verdicts(db, project, jid, items, *, reader=None, ledger=None, asked
             code = item.get("reason") or item.get("processingError")   # the model's, as ``inspection_reason`` gives it
             item.update(decision=None, verdict="REVIEW", undoRecords=None, reasonCode=code,
                         reasonMessage=reason_message(code, item.get("fieldAssignment")) if code else None)
+            item.pop("settledPassAsks", None)   # an ordinary re-check, whose buttons they have
         if not asked_for:
             item.pop("secondCheck")
     ended = {item["id"] for item in items if item.pop("saidPass", False) and not reader}
@@ -2574,8 +2578,11 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         editable = details and (details["needsReview"] or details["sourceRun"])
         if decision is not None:
             # A pass of the model that is re-check now is a photo a person has to confirm, like any other.
+            # So is a settled pass that waits for one more person's good, for everybody whose good is not in it (J5).
             if not editable and not override and (previous is not None or row["verdict"] != "REVIEW" and not (
-                    row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))):
+                    row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))) and not (
+                    previous == "OK" and review_claims.settled_waiting_for(
+                        db, store.metadata(project)[0], jid, [pid], user)):
                 raise ApiV2Error(409, "already_decided", "확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.")
             if closure_reason and (not failed(row) or decision != "NG" or override):
                 raise ApiV2Error(422, "invalid_closure", "처리하지 못한 사진만 사유를 남겨 불합격으로 마감할 수 있습니다.")

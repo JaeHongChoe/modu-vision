@@ -1945,6 +1945,7 @@ export type InspectionPhoto = {
   returnedForDisagreement?: boolean;
   returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  settledPassAsks?: boolean;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
@@ -2980,6 +2981,7 @@ export type PassCopyIssues = {
   waiting: number;
   moved?: number;
   acknowledged?: number;
+  settingsUnreadSince?: string | null;
   items: Array<PassCopyIssue>;
 };
 
@@ -3734,7 +3736,7 @@ export type RaisePreview = {
   fallen: number;
   ended: number;
   standing: number;
-  passFolder: number;
+  passFolder: number | null;
   copies: number;
   lineAnswers: number;
   notices: number;

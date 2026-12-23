@@ -12,8 +12,10 @@ under test. ``Floor.check`` waits for moves that are under way and never asks fo
 later start or the minute loop repaired something, unless it says so."""
 import hashlib
 import json
+import sqlite3
 import threading
 import time
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -271,6 +273,23 @@ def test_the_previewed_number_is_the_number_of_files_that_leave_the_pass_folder_
     raised(0)
 
 
+def test_the_dialog_does_not_know_the_number_while_the_folder_is_away(floor):
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    away = floor.out.with_name("away")
+    floor.out.rename(away)
+    assert floor.preview() is None
+    away.rename(floor.out)
+    assert floor.preview() == 1
+    percent(floor.api, floor.base, 100)
+    floor.check(part, REVIEW)
+    floor.out.rename(away)
+    assert floor.preview(0) is None
+    away.rename(floor.out)
+    assert floor.preview(0) == 1
+
+
 # ---------------------------------------------------------------- the same photo in another inspection
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -400,13 +419,8 @@ def test_an_agreement_that_was_not_saved_leaves_the_file_in_the_review_folder(fl
     floor.check(part, PASS)
 
 
-@pytest.mark.parametrize("word,expected", [("NG", REJECT), ("OK", PASS), (None, REVIEW)])
-@pytest.mark.parametrize("visible", [False, True], ids=["before the rename", "after the rename"])
-def test_a_stop_during_the_publication_of_a_copy(floor, monkeypatch, visible, word, expected):
-    """The per-verdict copy: what the server left is compared with the records of the next start."""
-    run, summary = floor.inspected("a.png")
-    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
-    floor.say(part, "OK")
+def a_stopped_copy(floor, monkeypatch, run, visible):
+    """The server ends at the rename that makes a per-verdict copy visible, before it or after it."""
     rename = inspection.os.rename
 
     def stopped(*args, **kwargs):
@@ -420,6 +434,16 @@ def test_a_stop_during_the_publication_of_a_copy(floor, monkeypatch, visible, wo
             floor.api.post(run + "/copy", json={"folder": "sorted"})
         except OSError:
             pass
+
+
+@pytest.mark.parametrize("word,expected", [("NG", REJECT), ("OK", PASS), (None, REVIEW)])
+@pytest.mark.parametrize("visible", [False, True], ids=["before the rename", "after the rename"])
+def test_a_stop_during_the_publication_of_a_copy(floor, monkeypatch, visible, word, expected):
+    """The per-verdict copy: what the server left is compared with the records of the next start."""
+    run, summary = floor.inspected("a.png")
+    part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(part, "OK")
+    a_stopped_copy(floor, monkeypatch, run, visible)
     assert floor.files(run) == ([(1, PASS)] if visible else [])
     if word != "OK":
         floor.say(part, word)
@@ -452,6 +476,52 @@ def test_a_reject_waits_for_a_file_on_its_way_into_the_pass_folder(floor, monkey
     assert rejected
     floor.check(part)
     assert floor.files(part.run) != [(part.pid, PASS)]
+
+
+@pytest.mark.parametrize("word,expected", [("NG", REJECT), (None, REVIEW), ("OK", PASS)])
+@pytest.mark.parametrize("slow", ["the folder", "the rename"])
+def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, monkeypatch, slow, word, expected):
+    """JR12. The locks are free again and a person changes the verdict. The file waits, and the status says so; when the
+    folder answers it goes where the record belongs, without the minute loop."""
+    part, answers, entered, replace_file = floor.copied("watch"), threading.Event(), threading.Event(), live_copies.os.replace
+    monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .3)
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
+    opened = live_copies._output
+
+    def waits():
+        if threading.current_thread().name == "PassCopyMove" and not entered.is_set():
+            entered.set()
+            assert answers.wait(30)
+
+    def output(project, folder):
+        lock = store.project_lock(project)
+        if lock.acquire(timeout=0):
+            lock.release()
+        else:
+            waits()   # another thread holds the project: this is the rename under the locks
+        return opened(project, folder)
+
+    def renamed(source, target, **kwargs):
+        if threading.current_thread().name == "PassCopyMove":
+            waits()
+        return replace_file(source, target, **kwargs)
+
+    if slow == "the folder":
+        monkeypatch.setattr(live_copies, "_output", output)
+    else:
+        monkeypatch.setattr(live_copies.os, "replace", renamed)
+    floor.say(part, "OK")
+    assert entered.wait(10)
+    until(lambda: floor.issues() is not None and live_copies._stuck, 10)
+    if word != "OK":
+        floor.say(part, word)
+    live_copies.settle(floor.project, wait=5)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    if expected != REVIEW:
+        assert floor.issues() == (0, 1, [("waiting", REVIEW, expected)])
+    answers.set()
+    until(lambda: floor.files(part.run) == [(part.pid, expected)] and floor.issues() is None, 20)
+    floor.check(part, expected)
 
 
 # ---------------------------------------------------------------- a folder that cannot be written
@@ -518,6 +588,39 @@ def test_an_output_folder_that_is_away_is_told_and_the_file_moves_when_it_is_bac
     floor.check(part, REJECT)
 
 
+def test_a_waiting_move_keeps_who_asked_for_it_and_why_and_when(floor):
+    """The comparison of the loop finds the same file again in every round. It is not the one who asked."""
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("insert into mes.hook(id,url) values(1,'http://127.0.0.1:9/')")
+    away = floor.out.with_name("away")
+    floor.out.rename(away)
+    floor.say(part, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+
+    def waiting(columns="reason,actor,at,target"):
+        with decision_records.connection(store.v2_dir(floor.project)) as db:
+            return db.execute(f"select {columns} from mes.live_copy_returns where run=?", (part.id,)).fetchone()
+    asked = waiting()
+    assert asked[1] not in (None, "server") and asked[3] == REJECT
+    for _ in range(3):
+        a_round_of_the_loop(floor.project)
+        live_copies.settle(floor.project, wait=None, join=True)
+    assert waiting() == asked and floor.issues() == (0, 1, [("waiting", PASS, REJECT)])
+    shown, = floor.api.get(floor.base + "/operations-status").json()["passCopyIssues"]["items"]
+    for file in away.rglob("*.png"):
+        file.unlink()   # the next process took it in the meantime
+    away.rename(floor.out)
+    a_round_of_the_loop(floor.project)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.issues() == (1, 0, [("missing", None, None)]) and waiting("reason,actor,at") == asked[:3]
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        told, = [json.loads(body) for body, in db.execute("select body from mes.outbox") if "pass_copy_missing" in body]
+    assert told["reason"] == asked[0] and shown["at"] == asked[2]
+
+
 # ---------------------------------------------------------------- a file that is no longer there
 
 def test_a_pass_that_was_taken_from_the_pass_folder_and_rejected_later_is_reported(floor):
@@ -531,6 +634,63 @@ def test_a_pass_that_was_taken_from_the_pass_folder_and_rejected_later_is_report
     floor.say(part, "NG")
     live_copies.settle(floor.project, wait=None, join=True)
     assert floor.issues() == (1, 0, [("missing", None, None)])
+
+
+def another_operating_model(floor):
+    with store.transaction(floor.project) as state:
+        store.add_job(state, "second", "training", last_state="done")
+    floor.api.put(floor.base + "/models/second/active", json=dict(reason="모델 교체")).raise_for_status()
+
+
+def a_drift_hold(floor):
+    from backend.tests.test_drift_hold_paths import hold
+
+    hold(floor.project)
+
+
+def rejects_the_photo(floor, part):
+    floor.say(part, "NG")
+
+
+def rejects_the_picture_elsewhere(floor, part):
+    run, summary = floor.inspected("again.png")
+    floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other)
+    assert carried.idle(30)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("held_by", [another_operating_model, a_drift_hold])
+@pytest.mark.parametrize("person", [rejects_the_photo, rejects_the_picture_elsewhere])
+def test_a_pass_file_that_was_taken_before_a_hold_is_reported_at_a_later_reject(floor, monkeypatch, kind, held_by, person):
+    """The hold is the project's: the file that was taken as a pass is no missing part because of it, and is not looked
+    for in every round. A person's reject afterwards is about the part."""
+    from backend.tests.test_crosscheck_paths import allow_exception
+
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("insert into mes.mail_route values(1,'[\"qa@example.invalid\"]','admin','now')")
+    part = floor.copied(kind)
+    assert floor.files(part.run) == [(part.pid, PASS)]
+    next(floor.out.rglob("*.png")).unlink()   # the next process took it, as it may
+    held_by(floor)
+    for _ in range(2):
+        a_round_of_the_loop(floor.project)
+        assert floor.said(part) == REVIEW and floor.issues() is None
+    looked = []
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_move", lambda *args: looked.append(args))
+        a_round_of_the_loop(floor.project)
+    assert not looked
+    person(floor, part)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.issues() == (1, 0, [("missing", None, None)])
+    item, = floor.api.get(floor.base + "/operations-status").json()["passCopyIssues"]["items"]
+    assert (item["run"], item["photoId"], item["name"], item["folder"]) == (part.id, part.pid, "a.png", "sorted")
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        told, = [body for body in map(json.loads, (row[0] for row in db.execute("select body from mes.mail_outbox")))
+                 if body["type"] == live_copies.ALERT]
+    assert (told["runId"], told["name"], told["folder"]) == (part.id, "a.png", "sorted") and PASS in told["message"]
 
 
 def test_a_file_that_was_removed_from_another_folder_is_no_missing_part(floor):
@@ -649,8 +809,44 @@ def test_the_loop_takes_a_persons_pass_out_when_something_else_ends_it(floor, ki
     assert floor.issues() is None
 
 
-@pytest.mark.parametrize("readable", [True, False], ids=["at the start", "the settings cannot be read at the start"])
-def test_the_copies_of_an_earlier_version_are_compared_like_the_others_after_the_first_start(floor, monkeypatch, readable):
+@pytest.mark.parametrize("visible", [False, True], ids=["before the rename", "after the rename"])
+def test_an_inspection_that_cannot_be_read_stops_no_other(floor, monkeypatch, visible):
+    """A stop during its copy, and then its file is damaged. The files of the others move in the loop's round, and what
+    is open of this one is told."""
+    held, failed = floor.copied("sorted", "held.png", 120), floor.copied("sorted", "failed.png", 150)
+    floor.say(held, "OK")
+    floor.check(held, PASS)
+    where, = [file.parent.parent for file in floor.out.rglob("*failed.png")]
+    (where / REJECT).write_bytes(b"")   # nothing can be moved there
+    floor.say(failed, "NG")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(failed.run) == [(failed.pid, REVIEW)]
+    run, summary = floor.inspected("damaged.png")
+    floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "OK")
+    a_stopped_copy(floor, monkeypatch, run, visible)
+    a_reject_nobody_can_link(floor, held)
+    root = inspection.home(floor.project) / run_id(run)
+    kept = {path: path.read_bytes() for path in root.glob("run.sqlite*")}
+    for path in kept:
+        path.write_bytes(b"damaged" * 1000)
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("update mes.copy_files set at='2026-12-23T00:00:00+00:00' where published=0")
+    (where / REJECT).unlink()
+    for _ in range(2):
+        a_round_of_the_loop(floor.project)
+        assert floor.files(failed.run) == [(failed.pid, REJECT)] and floor.files(held.run) == [(held.pid, REVIEW)]
+        assert floor.issues() == (0, 1, [("waiting", PASS, REVIEW)])
+    for path, body in kept.items():
+        path.write_bytes(body)   # what follows the test reads every inspection
+
+
+def breaks(*args, **kwargs):
+    raise sqlite3.OperationalError("database is locked")
+
+
+@pytest.mark.parametrize("start", [(), (pass_stops, "settings_read", lambda project: False), (live_copies, "_compare", breaks)],
+                         ids=["at the start", "the settings cannot be read at the start", "the comparison of the start breaks"])
+def test_the_copies_of_an_earlier_version_are_compared_like_the_others_after_the_first_start(floor, monkeypatch, start):
     """It did not mark the file of a person's pass as one to compare again."""
     part = floor.copied("sorted")
     floor.say(part, "OK")
@@ -659,17 +855,131 @@ def test_the_copies_of_an_earlier_version_are_compared_like_the_others_after_the
     with decision_records.connection(ledger_of) as db:
         db.execute("update mes.copy_files set depends=0")
     with monkeypatch.context() as patch:
-        if not readable:
-            patch.setattr(pass_stops, "settings_read", lambda project: False)
+        if start:
+            patch.setattr(*start)
         _restart(floor.project)
         live_copies.settle(floor.project, wait=None, join=True)
-    if not readable:
+        # The file of a start that cannot read the settings is no pass that stands (``settings_lost``).
+        assert floor.files(part.run) == [(part.pid, REVIEW if start[1:2] == ("settings_read",) else PASS)]
+    if start:
         a_round_of_the_loop(floor.project)
     with decision_records.connection(ledger_of) as db:
         assert db.execute("select label,depends from mes.copy_files").fetchall() == [(PASS, 1)]
     the_inspection_file_is_lost(floor, part)
     a_round_of_the_loop(floor.project)
     assert floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+# ---------------------------------------------------------------- the settings of the project cannot be read
+
+def unreadable(patch):
+    patch.setattr(pass_stops, "settings_read", lambda project: False)
+
+
+def test_nothing_the_model_passed_goes_into_the_pass_folder_while_the_settings_cannot_be_read(floor, monkeypatch):
+    """By a watch and by a copy made for a download. When they are read again the files follow their records."""
+    from backend.tests.test_crosscheck_paths import allow_exception
+
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    run, summary = floor.inspected()
+    sorted_copy = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        watched = floor.copied("watch", value=120)
+        floor.api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
+        for part in (watched, sorted_copy):
+            assert floor.files(part.run) == [(part.pid, REVIEW)]
+    a_round_of_the_loop(floor.project)
+    for part in (watched, sorted_copy):
+        floor.check(part)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_persons_pass_waits_and_their_reject_is_moved_while_the_settings_cannot_be_read(floor, monkeypatch, kind):
+    part, other = floor.copied(kind), floor.copied(kind, "other.png", 120)
+    floor.say(other, "OK")
+    floor.check(other, PASS)
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        floor.say(part, "OK")
+        floor.say(other, "NG")
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.files(part.run) == [(part.pid, REVIEW)]
+        assert floor.files(other.run) == [(other.pid, REJECT)]
+    a_round_of_the_loop(floor.project)
+    floor.check(part, PASS)
+    floor.check(other, REJECT)
+
+
+def told_unread(floor):
+    found = floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+    return found and (found["settingsUnreadSince"], found["missing"], found["waiting"], found["items"])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_pass_files_are_in_the_review_folder_from_the_second_round_without_settings(floor, monkeypatch, kind):
+    """One failed reading moves nothing. A file that was taken before is not reported for it, and a pass that something
+    else holds meanwhile does not come back when the settings do."""
+    parts = part, held, taken = [floor.copied(kind, f"{name}.png", value) for name, value in (("a", 90), ("b", 120), ("c", 150))]
+    for one in parts:
+        floor.say(one, "OK")
+        floor.check(one, PASS)
+    next(floor.out.rglob("*c.png")).unlink()
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        a_round_of_the_loop(floor.project)
+        assert told_unread(floor) is None
+        assert [floor.files(one.run) for one in (part, held)] == [[(1, PASS)], [(1, PASS)]]
+        a_round_of_the_loop(floor.project)
+        since = told_unread(floor)
+        assert since[0] and since[1:] == (0, 0, []), since
+        the_inspection_file_is_lost(floor, held)
+        for _ in range(2):
+            a_round_of_the_loop(floor.project)
+            assert told_unread(floor) == since
+            assert [floor.files(one.run) for one in parts] == [[(1, REVIEW)], [(1, REVIEW)], []]
+    a_round_of_the_loop(floor.project)
+    assert told_unread(floor) is None
+    assert [floor.files(one.run) for one in parts] == [[(1, PASS)], [(1, REVIEW)], []]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_start_without_settings_takes_the_passes_out_at_once_and_compares_when_they_are_read(floor, monkeypatch, kind):
+    part, key = floor.copied(kind), str(store.v2_dir(floor.project))
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        _restart(floor.project)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.files(part.run) == [(1, REVIEW)] and told_unread(floor)[0]
+        a_round_of_the_loop(floor.project)
+        assert key in live_copies._starting   # the comparison of the start is still to be made
+    a_round_of_the_loop(floor.project)
+    assert key not in live_copies._starting and told_unread(floor) is None
+    floor.check(part, PASS)
+
+
+def test_the_status_can_be_read_when_the_settings_are_really_lost(floor):
+    """The catalogue holds nothing, as after the first reading of a project whose file was lost."""
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    catalogue = store.v2_dir(floor.project) / "catalog.sqlite"
+    with closing(sqlite3.connect(catalogue)) as db:
+        db.execute("create table kept as select * from jobs")
+        db.execute("delete from jobs")
+        db.commit()
+    for _ in range(2):
+        a_round_of_the_loop(floor.project)
+    assert told_unread(floor)[0] and floor.files(part.run) == [(part.pid, REVIEW)]
+    with closing(sqlite3.connect(catalogue)) as db:
+        db.execute("insert into jobs select * from kept")
+        db.execute("drop table kept")
+        db.commit()
+    a_round_of_the_loop(floor.project)
+    assert told_unread(floor) is None and floor.files(part.run) == [(part.pid, PASS)]
 
 
 # ---------------------------------------------------------------- the ledger was lost, or an older one was put back

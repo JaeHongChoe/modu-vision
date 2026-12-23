@@ -164,7 +164,7 @@ export const settings = {
       waiting: number;
       fallen: number;
       ended: number;
-      passFolder: number;
+      passFolder: number | null;
       notices: number;
     }) =>
       r.waiting === 0 && r.ended === 0
@@ -174,8 +174,10 @@ export const settings = {
             r.waiting > 0 && `한 사람이 확정한 합격 ${r.waiting}건은 두 번째 확인을 기다립니다.`,
             r.fallen > 0 &&
               `모델의 합격 ${r.fallen}건은 한 사람만 확인한 불량이 자동 합격의 근거에서 빠져 재검이 됩니다.`,
-            r.passFolder > 0 &&
-              `합격 폴더에 있는 이 판정의 파일 ${r.passFolder}건은 재검 폴더로 옮깁니다.`,
+            r.passFolder === null
+              ? '출력 폴더를 지금 읽을 수 없어 옮길 파일 수를 알 수 없습니다. 합격 폴더에 있는 이 판정의 파일은 폴더를 다시 읽을 수 있을 때 재검 폴더로 옮깁니다.'
+              : r.passFolder > 0 &&
+                `합격 폴더에 있는 이 판정의 파일 ${r.passFolder}건은 재검 폴더로 옮깁니다.`,
             r.notices > 0
               ? `통보 주소에는 정정 통보 ${r.notices}건을 보냅니다.`
               : '통보 주소에 새로 보내는 정정 통보는 없습니다.',
@@ -184,12 +186,14 @@ export const settings = {
             .filter(Boolean)
             .join(' '),
     /** 끄기 전에 다시 합격이 되는 판정, 합격 폴더로 옮기는 파일, 새로 보내는 합격 통보의 건수 */
-    lower: (r: { standing: number; passFolder: number; notices: number }) =>
+    lower: (r: { standing: number; passFolder: number | null; notices: number }) =>
       r.standing === 0
         ? '꺼도 새로 합격이 되는 판정은 없습니다.'
         : [
             `재검 ${r.standing}건이 합격이 됩니다. 두 번째 확인을 기다리던 합격이 확정되고, 이 확인을 기다리느라 멈췄던 자동 합격의 근거도 다시 셉니다.`,
-            r.passFolder > 0 && `이 판정의 파일 ${r.passFolder}건은 합격 폴더로 옮깁니다.`,
+            r.passFolder === null
+              ? '출력 폴더를 지금 읽을 수 없어 옮길 파일 수를 알 수 없습니다. 이 판정의 파일은 폴더를 다시 읽을 수 있을 때 합격 폴더로 옮깁니다.'
+              : r.passFolder > 0 && `이 판정의 파일 ${r.passFolder}건은 합격 폴더로 옮깁니다.`,
             r.notices > 0
               ? `통보 주소에 합격 통보 ${r.notices}건을 보냅니다.`
               : '통보 주소에 새로 보내는 합격 통보는 없습니다.',

@@ -17,6 +17,10 @@ loses nothing and repeats nothing. What only time or a file changes is found by 
 ``STEP`` records are compared under the project's lock at a time. The receiver gets one notice for each record. People
 get one message for the whole change, with the number and the list (``_tell_people``).
 
+**The settings are lost** (``pass_stops.settings_lost``). No pass can be confirmed then, and what was told of one is
+corrected like after a change of a setting that holds every pass; they are told again when the settings are read again and
+the pass stands. While they cannot be read for a moment nothing is compared.
+
 **An upgrade** is counted, not told record by record: see ``CHANGES`` and ``first_start``."""
 from __future__ import annotations
 
@@ -47,6 +51,7 @@ ALERT = "passes_changed"
 # second person's answer queues its own notice (``decision_records.announce``).
 WORK = ("stateRevision", "reviewClaims", "reviewResults", "labelClaimsReconciled", "labelAgreements", "labelRejections",
         "expertFlags", "accessHistory", "photos")
+UNREAD = "unread"   # in the place of the settings' mark: they are lost (``pass_stops.settings_lost``)
 _seen = {}   # ledger -> the settings read last, and when the slow round went on
 
 
@@ -194,14 +199,15 @@ def follow(directory):
     from . import carried, decision_records
 
     project = dict(project_dir=str(directory.parent))
-    if not (directory / "catalog.sqlite").is_file() or carried.checking(project) or not carried.ready(project):
+    lost = _lost(directory)
+    if not lost and not (directory / "catalog.sqlite").is_file() or carried.checking(project) or not carried.ready(project):
         return
     for change in CHANGES:
         if not first_start(directory, change):
             return   # what the new version changed is told with its number; nothing else is compared before
     with decision_records.connection(directory) as db:
         place = _place(directory, db)
-        if place["change"] and not _evidence_follows(directory, db):
+        if place["change"] and not lost and not _evidence_follows(directory, db):
             return   # the evidence is counted with the settings of before: the passes that rest on it would be found late
         if not db.execute("select 1 from mes.hook").fetchone():
             if place["changed"]:
@@ -228,6 +234,12 @@ def follow(directory):
         place = dict(place, after="" if done else page[-1][0], done=done,
                      every=_changed(directory, place["change"]) if done else None)
     _queue(directory, looked, answered, {row[0] for row in page}, place)
+
+
+def _lost(directory):
+    from . import pass_stops
+
+    return pass_stops.settings_lost(dict(project_dir=str(directory.parent)))
 
 
 def _evidence_follows(directory, db):
@@ -289,6 +301,8 @@ def _changed(directory, change):
 
 def _mark(directory, db):
     """What can concern every record: the settings, and the models that were stopped."""
+    if _lost(directory):
+        return UNREAD + "/"
     seen = _seen.setdefault(str(directory), {})
     with closing(sqlite3.connect((directory / "catalog.sqlite").resolve().as_uri() + "?mode=ro", uri=True)) as catalogue:
         body, = catalogue.execute("select body from meta").fetchone()
@@ -314,18 +328,20 @@ def _differing(directory, db, rows):
 
     if not rows:
         return {}
-    try:
-        project = decision_records._manifest(directory)
-        state = store.metadata(project)[0]
-    except (decision_records.CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
-        return None
+    project = state = None
+    if not _lost(directory):
+        try:
+            project = decision_records._manifest(directory)
+            state = store.metadata(project)[0]
+        except (decision_records.CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
+            return None
     stops, modes, found = pass_stops.Stops(project, state, db), {}, {}
     for identifier, verdict, sure, oid, body in rows:
         if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
             continue   # the newest notice is on its way and will say what stands then
         try:
             passes = _passes(directory, json.loads(body), state, stops, modes) if body else None
-        except (ApiV2Error, sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+        except (ApiV2Error, sqlite3.Error, OSError, *decision_records.ODD):
             continue
         if passes is not None and (passes != (verdict in PASS) or not sure):
             found[identifier] = passes
@@ -334,13 +350,13 @@ def _differing(directory, db, rows):
 
 def _passes(directory, item, state, stops, modes):
     """Would a notice of this record say pass now (``decision_records._published``)? None: it cannot be told, or the
-    record says no verdict of the part."""
+    record says no verdict of the part. ``state`` None: the settings are lost, and none does."""
     from . import decision_records, pass_stops
 
     decision_records.restore_sorting(item, directory, modes)
     if item.get("sorting"):
         return None
-    if decision_records.show_verdict(item, state).get("verdict") not in PASS:
+    if state is None or decision_records.show_verdict(item, state).get("verdict") not in PASS:
         return False
     code = stops.reason(item)
     return None if code == pass_stops.UNREADABLE else not code
@@ -388,7 +404,7 @@ def _queue(directory, looked, identifiers, page, place):
                                (place["change"], identifier, before[identifier], "합격" if passes else "재검"))
             db.executemany("delete from mes.notice_look where pixels=?", ((pixels,) for pixels in looked))
             if place["change"] and place.get("done"):
-                _tell_people(directory, db, place["change"], place["every"])
+                _tell_people(directory, db, place["change"], place["every"], lost=place["mark"].startswith(UNREAD))
                 place = dict(place, change=None)
             _keep(db, place)
     except sqlite3.OperationalError:
@@ -471,7 +487,7 @@ def first_start(directory, change):
         lock.release()
 
 
-def _tell_people(directory, db, change, every):
+def _tell_people(directory, db, change, every, *, lost=False):
     """The end of a change of a setting: the receiver got its notices, the people of the project get one message. ``every``:
     all records that the change made begin or end being a pass (``_changed``); the notices are a part of them."""
     db.execute("insert or replace into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
@@ -482,10 +498,12 @@ def _tell_people(directory, db, change, every):
         db.executemany("insert or ignore into mes.notice_change_items values(?,?,?,?)", (
             (change, identifier, "재검" if passes else "합격", "합격" if passes else "재검")
             for identifier, passes in sorted(every.items())))
-    _finish(directory, db, change, to_receiver=False)
+    _finish(directory, db, change, to_receiver=False, cause=(
+        "프로젝트 설정을 읽을 수 없습니다." if lost else
+        "프로젝트 설정을 다시 읽었습니다." if change.endswith("-" + UNREAD) else "프로젝트 설정이 바뀌었습니다."))
 
 
-def _finish(directory, db, change, *, to_receiver):
+def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준으로 이전 판정을 다시 대조했습니다."):
     """Count, close and announce a change, in the transaction that ends it."""
     from . import alert_mail
 
@@ -512,8 +530,7 @@ def _finish(directory, db, change, *, to_receiver):
             f"이 가운데 {notices:,}건은 통보 주소에 보냅니다." if notices is not None else ""]
     body = dict(type=ALERT, time=at, project=project, change=change, cause=kind, ended=ended, standing=standing, lines=lines,
                 **(dict(notices=notices) if notices is not None else {}),
-                list=f"/api/v2/projects/{project}/decision-search?change={change}", message=" ".join(filter(None, (
-                    "새 버전의 기준으로 이전 판정을 다시 대조했습니다." if kind == UPGRADE else "프로젝트 설정이 바뀌었습니다.", *said))))
+                list=f"/api/v2/projects/{project}/decision-search?change={change}", message=" ".join(filter(None, (cause, *said))))
     if to_receiver:
         db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)",
                    (json.dumps(body, ensure_ascii=False),))

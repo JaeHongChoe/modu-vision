@@ -1,8 +1,10 @@
 """Read-level input activity and durable transitions into a stopped state."""
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
+import sqlite3
 import time
 from typing import Literal
 
@@ -155,6 +157,8 @@ class PassCopyIssues(BaseModel):
     moved: int = 0
     # Copies that were gone and that a manager or administrator has acknowledged with a note.
     acknowledged: int = 0
+    # The project's settings cannot be read since then: the files of every pass were moved to the review folder.
+    settingsUnreadSince: str | None = None
     items: list[PassCopyIssue]
 
 
@@ -367,34 +371,46 @@ def watch_sources(project, active, archives, default, *, now):
     for root in sorted(inspection.home(project).glob("[!.]*")):
         if root.name in archives or root.is_symlink() or not (root / "run.sqlite").is_file():
             continue
-        # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
-        # asked about it.
-        with inspection.connection(root) as db:
-            if not json.loads(db.execute("select spec from run").fetchone()[0]).get("watch"):
-                continue
         try:
-            state = inspection.registered_job(project, root.name)["state"]
-        except inspection.UnlinkedInspection:
+            item = _watch_source(project, root, active, default, now)
+        except (sqlite3.DatabaseError, OSError):
+            # One damaged inspection does not hide the inputs, the copied files and the alerts of all the others.
+            logging.getLogger(__name__).warning("The input of an inspection cannot be read", exc_info=True)
             continue
-        if state not in ("accepted", "running", "interrupted", "failed"):
-            continue
-        with inspection.connection(root) as db:  # read after the ledger state, as before
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
-            options = spec.get("watch")
-            error = inspection.watch_error(db)
-            paused = db.execute("select paused from watch_state").fetchone()[0]
-            duplicates = watch.duplicate_frames(db)
-            activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
-                        if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
-                        else None)
-        last, resumed = activity or (None, None)
-        created = datetime.fromisoformat(spec["createdAt"]).timestamp() if spec.get("createdAt") else None
-        watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
-        row = input_status(root.name, spec["modelId"], active, last, resumed or created,
-                           options.get("expectedIntervalSeconds") or default, watch_state, now=now)
-        items.append(dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
-                              canResume=bool(error), duplicateFrames=duplicates))
+        if item:
+            items.append(item)
     return items
+
+
+def _watch_source(project, root, active, default, now):
+    """The state of the watch of one inspection, None when it has none or it ended."""
+    # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
+    # asked about it.
+    with inspection.connection(root) as db:
+        if not json.loads(db.execute("select spec from run").fetchone()[0]).get("watch"):
+            return None
+    try:
+        state = inspection.registered_job(project, root.name)["state"]
+    except inspection.UnlinkedInspection:
+        return None
+    if state not in ("accepted", "running", "interrupted", "failed"):
+        return None
+    with inspection.connection(root) as db:  # read after the ledger state, as before
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        options = spec.get("watch")
+        error = inspection.watch_error(db)
+        paused = db.execute("select paused from watch_state").fetchone()[0]
+        duplicates = watch.duplicate_frames(db)
+        activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
+                    if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
+                    else None)
+    last, resumed = activity or (None, None)
+    created = datetime.fromisoformat(spec["createdAt"]).timestamp() if spec.get("createdAt") else None
+    watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
+    row = input_status(root.name, spec["modelId"], active, last, resumed or created,
+                       options.get("expectedIntervalSeconds") or default, watch_state, now=now)
+    return dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
+                canResume=bool(error), duplicateFrames=duplicates)
 
 
 def catalog_state(project):

@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import json
+import logging
 import sqlite3
 from itertools import groupby, islice
 from typing import Literal
@@ -156,7 +157,9 @@ class RaisePreview(BaseModel):
     fallen: int       # the model's passes that lose their ground: catches of one person are no evidence while they wait
     ended: int        # turned on: the passes that become a re-check, ``waiting`` and ``fallen`` together
     standing: int     # turned off: the records that are a pass again
-    passFolder: int   # their files (a watch's copy, a per-verdict copy): moved out of the pass folder, or into it if off
+    # Their files (a watch's copy, a per-verdict copy) that move out of the pass folder, or into it if off. None: an output
+    # folder does not answer, and the number is not known.
+    passFolder: int | None
     copies: int       # always 0: no pass is carried (kept for clients that read it)
     lineAnswers: int  # always 0: no pass is carried (kept for clients that read it)
     notices: int      # notices the receiver gets: a correction of each pass it was told of, a pass when turned off
@@ -679,7 +682,11 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
     if changed:
         # Turned on: a pass one person gave is no pass from now on. Turned off: it stands. Its copies follow at once,
         # out of the pass folder or into it (``second_check_raise``).
-        second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        try:
+            second_check_raise.follow(project, (getattr(request.state, "team_actor", None) or {}).get("username"))
+        except Exception:
+            # The setting is stored, and with it what follows from it: the minute loop carries that out.
+            logging.getLogger(__name__).exception("The copies follow the change of the second check later")
     return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind)
 
 
@@ -720,26 +727,38 @@ def flag_expert(project_id:str, request:Request, body:Flag) -> dict:
 @router.get("/disagreements",openapi_extra=policy("read"))
 def disagreements(project_id:str, request:Request, limit: Limit = 100, offset: Offset = 0) -> dict:
     """Every photo on which people's opinions differ: what a second person said in a second check, and every other
-    difference that a manager has to settle, whichever screen it was recorded on (``open_differences``)."""
+    difference that a manager has to settle, whichever screen it was recorded on (``open_differences``). In the order in
+    which somebody differed; a photo stands in it once, and leaves with the settlement or with its inspection."""
     project = routes._project(request)
     state = store.metadata(project)[0]
-    said = [body for body in state.get("reviewResults", {}).values() if body.get("action") == "disagree"]
-    items = said + open_differences(project, state, {
-        (body.get("run"), str(body.get("photoId"))) for body in said if body.get("source") == "inspection"})
+    deleted, items, said = inspection.deleted_run_ids(state), [], {}
+    for body in state.get("reviewResults", {}).values():
+        if not isinstance(body, dict) or body.get("action") != "disagree":
+            continue
+        if body.get("source") != "inspection":
+            items.append(body)
+        elif body.get("run") not in deleted and not body.get("sorting"):
+            key = body.get("run"), str(body.get("photoId"))
+            if key not in said or str(body.get("at")) > str(said[key].get("at")):
+                said[key] = body
+    found, answered = open_differences(project, state, deleted, said)
+    items += [body for key, body in said.items() if key not in answered] + found
+    items.sort(key=lambda one: str(one.get("at") or ""))
     return {"items": items[offset:offset + limit]}
 
 
-def open_differences(project, state, listed):
+def open_differences(project, state, deleted, listed):
     """The records of the decision ledger on which people disagree and that no settlement has answered since
-    (``opinions.Reading.to_settle``), without the inspected photos in ``listed``. ``who`` said the later opinion, or
-    disputed the earlier one; ``firstReviewer`` said the one it differs from."""
+    (``opinions.Reading.to_settle``), without the inspected photos in ``listed``; and those of ``listed`` on which nothing
+    is open any more. ``who`` said the later opinion, or disputed the earlier one; ``firstReviewer`` said the one it
+    differs from."""
     ledger = store.v2_dir(project) / decision_records.FILE
+    found, answered = [], set()
     if not ledger.is_file():
-        return []
-    deleted, found = inspection.deleted_run_ids(state), []
+        return found, answered
     with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
         if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
-            return []
+            return found, answered
         # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
         rows = db.execute("""select id,body from (select id,at,case when json_valid(body) then body end as body from decisions)
                              where json_array_length(body,'$.overrideHistory')>1
@@ -752,9 +771,17 @@ def open_differences(project, state, listed):
             record = json.loads(body)
             run, _, pid = identifier.rpartition("-")
             photo = record.get("source") != "api"
-            if record.get("sorting") or photo and (run in deleted or (run, pid) in listed):
+            if record.get("sorting") or photo and run in deleted:
                 continue
-            said = opinions.reading(dict(record, decisionId=identifier), state)
+            try:
+                said = opinions.reading(dict(record, decisionId=identifier), state)
+            except decision_records.ODD:   # one record: what was said of it in a second check stays in the list
+                decision_records.uninterpreted(record)
+                continue
+            if photo and (run, pid) in listed:
+                if not said.to_settle:
+                    answered.add((run, pid))
+                continue
             if not said.to_settle:
                 continue
             stated = [o for o in said.opinions if o.opinion]
@@ -764,7 +791,7 @@ def open_differences(project, state, listed):
             found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
                               photoName=record.get("name"), firstReviewer=first and first.person, who=later.person,
                               note="", at=later.at, **(dict(run=run, photoId=pid) if photo else {})))
-    return sorted(found, key=lambda one: (one["at"] or "", one["item"]))
+    return found, answered
 
 
 def second_opinion(row, body, blind):
@@ -862,8 +889,8 @@ def second_in_review(request, project_id, jid, pid, body):
         state = store.metadata(project)[0]
         if not waits(state):
             return False
-        row = next((r for r in entries(project, state, request) if r["kind"] == "second" and r["source"] == "inspection"
-                    and (r["run"], r["photoId"]) == (jid, str(pid))), None)
+        row = next((r for r in entries(project, state, request, only_inspection=True) if r["kind"] == "second"
+                    and r["source"] == "inspection" and (r["run"], r["photoId"]) == (jid, str(pid))), None)
         if row is None or row.get("sorting"):
             return False
         with inspection.connection(root) as db:

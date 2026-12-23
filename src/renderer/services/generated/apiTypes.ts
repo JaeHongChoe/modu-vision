@@ -3000,6 +3000,7 @@ export type PassCopyIssues = {
   waiting: number;
   moved?: number;
   acknowledged?: number;
+  settingsUnreadSince?: string | null;
   items: Array<PassCopyIssue>;
 };
 
@@ -3465,7 +3466,7 @@ export type RaisePreview = {
   fallen: number;
   ended: number;
   standing: number;
-  passFolder: number;
+  passFolder: number | null;
   copies: number;
   lineAnswers: number;
   notices: number;

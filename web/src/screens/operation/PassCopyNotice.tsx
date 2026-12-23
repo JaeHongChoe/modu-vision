@@ -73,10 +73,13 @@ export function PassCopyNotice({
   const changed =
     acknowledge.error instanceof ApiError && acknowledge.error.code === 'pass_copy_changed';
   const shown = issues.missing + issues.waiting;
-  const title = issues.missing > 0 ? M.title : M.titleWaiting;
+  const unread = issues.settingsUnreadSince;
+  const title =
+    issues.missing > 0 ? M.title : issues.waiting > 0 || !unread ? M.titleWaiting : M.titleUnread;
   return (
     <div className="warn" role="group" aria-label={title}>
       <b>{title}</b>
+      {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
       {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
       {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
@@ -84,7 +87,7 @@ export function PassCopyNotice({
         <p className="small">{M.acknowledged(issues.acknowledged ?? 0)}</p>
       )}
       <p className="small">{clock ? overview.today.zone(clock.timeZone, clock.legacy) : 'UTC'}</p>
-      <ul aria-label={M.listLabel}>
+      <ul aria-label={M.listLabel} hidden={issues.items.length === 0}>
         {issues.items.map((item, index) => (
           // 한 사진의 사본이 여럿일 수 있다 (실시간 검사의 사본과 판정별 복사)
           <li key={`${item.run}-${item.photoId}-${index}`}>

@@ -31,7 +31,7 @@ before it has been corrected.
 """
 import asyncio
 from collections import deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import json
 import logging
@@ -91,6 +91,7 @@ PHOTO_REPEAT = ("json_extract(body,'$.source') in ('run','watch') and json_extra
 SHOWN = 20
 REQUEST_SECONDS = 1   # how long a request waits for an inspection that is busy before leaving it queued
 RETRY_SECONDS = 5
+LOOK_SECONDS = .25    # how long a question waits for an inspection file that is being written
 _built = set()   # project stores whose index was read from the inspections by this process
 _empty = set()   # those of them that had no inspection and no ledger: there is nothing to write down (``born``)
 _stale = set()   # stores where an inspection disagreed with the index: it is read again before its next use
@@ -100,6 +101,7 @@ _unindexed = set()  # ledgers whose records could not be indexed for line repeat
 _guard = threading.Lock()
 _checking = {}   # project stores whose inspections are being read again right now: dict(done=, total=)
 _comparing = {}  # the one thread a store is compared on because a request needed it: (thread, when its wait ends)
+_behind = {}     # stores to compare again, because the ledger does not follow an inspection: {the differences that asked}
 _failed = {}     # stores whose last such comparison failed: (when it may be tried again, the exception)
 # How long the service start waits for one project's check. An ordinary start needs a few hundredths of a
 # second per project. The first start after an upgrade or a restore reads every inspection again, which
@@ -301,8 +303,9 @@ def sync(db, root, *, force=False):
         db.execute("update main.change_mark set began=mark where began is not mark")
 
 
-def _mark(root):
-    """The mark of a stored inspection, or None when it has none, not all of its triggers, or cannot be read."""
+def _mark(root, lacks=None):
+    """The mark of a stored inspection, or None when it has none, not all of its triggers, or cannot be read. ``lacks``:
+    a further question about the open file; None as well when it is answered with yes."""
     try:
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
             names = {row[0] for row in db.execute(
@@ -310,7 +313,7 @@ def _mark(root):
             if "change_mark" not in names or len(names - {"change_mark", "evidence"}) != (5 if "evidence" in names else 2):
                 return None
             row = db.execute("select mark from change_mark").fetchone()
-            return row[0] if row else None
+            return row[0] if row and not (lacks and lacks(db)) else None
     except sqlite3.Error:
         return None
 
@@ -1305,6 +1308,56 @@ def end_carried_passes(project, deleted=()):
     return list(dict.fromkeys(stricter))
 
 
+def follows(project, run, ledger, *, waits=()):
+    """Does the ledger follow this inspection (``sync``)? None: its change mark is the one the ledger noted. Otherwise
+    ``record_recovery.UNAVAILABLE``: the file cannot be read, or ``BEHIND``: one of the two is an older copy. The start's
+    comparison is asked for then (``ready``), which reads the inspections again whose marks differ.
+
+    Both files are written in one transaction, yet are read here one after the other: a decision between the two readings
+    looks like a difference. So a difference is looked at again after each of ``waits``. A file that is locked is being
+    written by this very server, and its writer will say what stands then. ``ledger``: a connection with the ledger
+    attached; when it is the one that writes the inspection, the mark from before its transaction counts as well."""
+    path = store.v2_dir(project) / "inspections" / run / "run.sqlite"
+    main = next((row[2] for row in ledger.execute("pragma database_list") if row[1] == "main"), "")
+    own = bool(main) and Path(main).resolve() == path.resolve()
+    if own and getattr(_mine, "reading", None) == run:
+        return None   # it is being compared right now
+    for wait in (0, *waits):
+        if wait:
+            time.sleep(wait)
+        try:
+            if own:
+                marks = _own_marks(ledger)
+                accepted = marks[:2] if marks and ledger.in_transaction else marks[:1] if marks else ()
+            else:
+                with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=LOOK_SECONDS)) as db:
+                    if not db.execute("select 1 from sqlite_master where name='photos'").fetchone():
+                        return record_recovery.UNAVAILABLE
+                    marks = _own_marks(db)
+                accepted = marks[:1] if marks else ()
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc) or "busy" in str(exc):
+                return None
+            return record_recovery.UNAVAILABLE
+        except (sqlite3.Error, OSError):
+            return record_recovery.UNAVAILABLE
+        noted = ledger.execute("select mark from mes.carry_runs where run=?", (run,)).fetchone()
+        noted = noted[0] if noted else None
+        if (noted or marks[2]) in accepted if marks else noted is None:
+            return None
+    with _guard:
+        asked = _behind.setdefault(_key(project), set())
+        if (found := (run, marks and marks[0], noted)) not in asked:   # once for each difference: it can stay
+            asked.add(found)
+            _built.discard(_key(project))
+    return record_recovery.BEHIND
+
+
+def _own_marks(db):
+    """``(mark, began, first)`` of an inspection file (``mark_schema``), or None when it has none."""
+    return tuple(db.execute("select mark,began,first from main.change_mark").fetchone()) if marked(db) else None
+
+
 def forget(project):
     """Have the index read again from the inspections before it is next used. Writes nothing."""
     with _guard:
@@ -1711,10 +1764,19 @@ def ensure(project, *, stop=None, announce=False):
     live_copies.settle(project, retry=True, wait=live_copies.START_SECONDS, start=True)
 
 
+def _lacks(ledger, name, db):
+    """Is there no ledger record of a photo that people decided in this inspection (JR1: its row can be gone from the
+    ledger, the index and the trends alike)? ``db``: the inspection file."""
+    return ledger.execute("""select 1 from json_each(?) p where not exists(
+        select 1 from mes.decisions d where d.id=?||'-'||p.value) limit 1""",
+                          (json.dumps(sorted(record_recovery.decided(db))), name)).fetchone() is not None
+
+
 def index_gaps(db, deleted=()):
     """R6-18, J9, J14. The inspections that have to be read again although nobody wrote to them, compared at each start:
     a person's decision that stands in the ledger is missing from the index of decisions (or stands there with another
-    word), or the index or the trends name a photo whose ledger record is gone; a ledger row that could not be read is
+    word), or the index or the trends name a photo whose ledger record is gone; the index and the ledger name different
+    pictures of a photo (JR2); a ledger row that could not be read is
     not written again yet, or a reject cannot be linked to its picture yet (``record_recovery``). One pass over the
     ledger. A record that cannot be read says nothing here: ``record_recovery.set_aside`` named its inspection."""
     found = {run for (run,) in db.execute("""
@@ -1727,6 +1789,10 @@ def index_gaps(db, deleted=()):
           and not exists (select 1 from mes.photo_decisions p
                           where p.run=json_extract(d.body,'$.runId') and p.pid=json_extract(d.body,'$.rowId')
                             and p.decision=json_extract(d.body,'$.humanVerdict'))""") if run}
+    found |= {run for run, in db.execute("""
+        select distinct p.run from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
+        where p.pid>0 and json_extract(case when json_valid(d.body) then d.body end,'$.pixels') is not p.pixels
+          and json_extract(case when json_valid(d.body) then d.body end,'$.pixels') is not null""")}
     for table in ("photo_decisions", "photo_copies"):
         found |= {run for run, in db.execute(f"""select distinct run from mes.{table} p where p.pid>0
             and not exists (select 1 from mes.decisions d where d.id=p.run||'-'||p.pid)""")}
@@ -1818,11 +1884,11 @@ def _records(project, db, root, state, again=()):
     stored = {row[0]: tuple(row)[1:] for row in db.execute(
         """select id,json_extract(body,'$.humanVerdict'),json_array_length(body,'$.overrideHistory'),
                   json_extract(body,'$.verdict'),json_extract(body,'$.decisionSourceRun'),
-                  coalesce(json_array_length(body,'$.regionHistory'),0)
+                  coalesce(json_array_length(body,'$.regionHistory'),0),json_extract(body,'$.pixels')
            from mes.decisions where id>=? and id<?""", (prefix, root.name + "."))}
     rows = db.execute(
         f"""select p.id,p.decision,
-                   {"coalesce(json_extract(e.details,'$.needsReview'),0),json_extract(e.details,'$.sourceRun')" if evidence else "0,null"},
+                   {"coalesce(json_extract(e.details,'$.needsReview'),0),json_extract(e.details,'$.sourceRun'),json_extract(e.details,'$.pixels')" if evidence else "0,null,null"},
                    {"(select count(*) from main.decisions d where d.pid=p.id)" if history else "0"},
                    {"(select count(*) from main.region_decisions r where r.pid=p.id)" if answered else "0"}
             from main.photos p {"left join main.evidence e on e.pid=p.id" if evidence else ""}
@@ -1830,7 +1896,7 @@ def _records(project, db, root, state, again=()):
     written = 0
     token = decision_records.check_before_save.set(None)  # these records are nobody's own request
     try:
-        for pid, decision, held, source, events, answers in rows:
+        for pid, decision, held, source, pixels, events, answers in rows:
             if pid in waiting:
                 continue
             found = stored.get(f"{prefix}{pid}")
@@ -1838,7 +1904,7 @@ def _records(project, db, root, state, again=()):
                 if found is None:
                     _place(db, project, f"{prefix}{pid}", (root.name, pid))
             elif (found is not None and found[0] == decision and (found[1] or 0) == events and found[3] == source
-                    and found[4] == answers
+                    and found[4] == answers and (None in (found[5], pixels) or found[5] == pixels)
                     and (not held or found[2] == "재검")):
                 continue
             # Looks different. Say exactly what the inspection gives, and write it only when it differs.
@@ -1846,6 +1912,7 @@ def _records(project, db, root, state, again=()):
             old = db.execute("select body from mes.decisions where id=?", (record["decisionId"],)).fetchone()
             body = json.loads(old[0]) if old else None
             if (pid not in again and body is not None and all(body.get(key) == record.get(key) for key in RECORD_KEYS)
+                    and (None in (body.get("pixels"), record.get("pixels")) or body["pixels"] == record["pixels"])
                     and len(body.get("overrideHistory") or []) == len(record["overrideHistory"])):
                 continue
             decision_records.save(db, record, field_state=state if record.get("fieldAssignment") else None)
@@ -1868,6 +1935,15 @@ def _place(db, project, identifier, key):
     db.execute("insert into mes.decisions values(?,?,?)", (identifier, item["time"], json.dumps(item, ensure_ascii=False)))
 
 
+@contextmanager
+def _reading(run):
+    _mine.reading = run
+    try:
+        yield
+    finally:
+        _mine.reading = None
+
+
 def _reread(project, root, state):
     """One inspection, in one transaction over its file and the ledger: its part of the index and its
     decision records are written from it where they differ, and the ledger follows its mark from here.
@@ -1880,7 +1956,7 @@ def _reread(project, root, state):
         return {row[0] for row in db.execute(
             "select name from main.sqlite_master where name='change_mark' or name like 'mark!_%' escape '!'")}
 
-    with closing(sqlite3.connect(root / "run.sqlite", timeout=30)) as db, db:
+    with _reading(root.name), closing(sqlite3.connect(root / "run.sqlite", timeout=30)) as db, db:
         # Both files are reserved for the whole reading; either is written only when it has to change.
         db.row_factory = sqlite3.Row
         decision_records.attach(db, root.parent.parent)
@@ -1987,7 +2063,8 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
 
     Derived: the index of standing decisions, disputes and repeats, the queue of repeats to return, the
     stored decision record of every inspected photo and, through the records, the trends and totals. An
-    inspection is read again when the ledger does not follow its mark, or when it is one of ``gaps`` (``index_gaps``);
+    inspection is read again when the ledger does not follow its mark, when a photo that people decided in it has no
+    ledger record (``_lacks``), or when it is one of ``gaps`` (``index_gaps``);
     ``full`` reads them all."""
     from . import inspection
 
@@ -2006,9 +2083,9 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
     with decision_records.connection(directory) as db:
         known = dict(db.execute("select run,mark from mes.carry_runs"))
         row = db.execute("select version from mes.carry_index where id=1").fetchone()
-    current = bool(row) and row[0] == VERSION
-    todo = [root for root in roots if full or not current or root.name in gaps or known.get(root.name) is None
-            or known[root.name] != _mark(root)]
+        current = bool(row) and row[0] == VERSION
+        todo = [root for root in roots if full or not current or root.name in gaps or known.get(root.name) is None
+                or known[root.name] != _mark(root, lambda run: _lacks(db, root.name, run))]
     gone = (set(known) | set(gaps)) - {root.name for root in roots}
     if todo or gone or not current:
         # An inspection the index knew that is no longer here, and that nobody deleted (its deletion would be on
@@ -2254,6 +2331,8 @@ def follow_up(app):
                 try:
                     manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                     project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
+                    if _behind.get(_key(project)) and not ready(project):
+                        compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:
                         _flush(project, timeout=RETRY_SECONDS)
                     live_copies.retry_waiting(project)

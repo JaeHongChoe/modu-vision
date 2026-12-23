@@ -122,8 +122,8 @@ export type RaisePreview = {
   ended: number;
   /** 끌 때 다시 합격이 되는 판정 */
   standing: number;
-  /** 이 판정들의 사본 중 옮기는 파일. 켜면 합격 폴더에서 재검 폴더로, 끄면 합격 폴더로 옮긴다 */
-  passFolder: number;
+  /** 이 판정들의 사본 중 옮기는 파일. 켜면 합격 폴더에서 재검 폴더로, 끄면 합격 폴더로 옮긴다. null: 출력 폴더를 지금 읽을 수 없다 */
+  passFolder: number | null;
   /** 그 판정을 이어받은 다른 검사의 사진 */
   copies: number;
   /** 그 판정을 이어받아 합격으로 답한 라인 기록 */

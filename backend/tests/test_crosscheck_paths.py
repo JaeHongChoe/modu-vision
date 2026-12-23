@@ -99,7 +99,7 @@ def test_watch_holds_a_model_pass_without_the_criterion_and_never_copies_it_as_a
 
 
 def test_watch_passes_only_under_the_exception_and_stops_when_it_is_withdrawn(watching):
-    api, base, _, start, drop, copies = watching
+    api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     run = start()
     drop("a.png", 200)
@@ -112,7 +112,13 @@ def test_watch_passes_only_under_the_exception_and_stops_when_it_is_withdrawn(wa
     until(lambda: api.get(run).json()["processed"] == 2)
     assert rows(api, run)["b.png"][0] == "REVIEW"
     until(lambda: sum(map(len, copies().values())) == 2)
-    assert copies() == {"합격": ["a.png"], "재검": ["b.png"]}
+    assert copies()["재검"][-1] == "b.png"
+    # The pass of the first photo rested on the exception as well: its file leaves in the server's next round.
+    from backend.api.v2 import live_copies
+    live_copies._retry_at.clear()
+    live_copies._compare_at.clear()
+    live_copies.retry_waiting(project)
+    assert copies() == {"재검": ["a.png", "b.png"]}
 
 
 def shade(value, note=None):
@@ -424,6 +430,9 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
     from backend.api.v2 import carried, copy_verdict, live_copies
     from backend.tests.test_carried_decisions import forget_index, legacy
     api, base, project, start, drop, copies = watching
+    # An earlier version did not compare the copied files with their records while it ran, and the first start of this one
+    # has to do it by itself: the loop of the test server takes no part.
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     first, summary = decided_before(api, base, 200)
     # C1 (adjusted by the worker): an earlier version carried the person's pass into the watch and copied it as a
     # pass (simulated by letting a pass be carried and by asking no stop for its copy); this version ends that carry
@@ -978,8 +987,10 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
     copy = again[chosen["name"]]
     others = [p for p in again.values() if p["name"] != chosen["name"]]
     assert all(p["decision"] is None and p["verdict"] in ("REVIEW", "NG") for p in others), others
-    # No pass is carried (C1): the same photo in the next inspection waits for a person again, on identical evidence too.
-    assert copy["decision"] is None and copy["verdict"] in ("REVIEW", "NG") and copy["decisionSourceRun"] is None, copy
+    # No pass is carried (C1, ruling of 2026-12-23): the same photo in the next inspection waits for a person again, on
+    # identical evidence too, for the reason the model gave the first time.
+    assert chosen["verdict"] == copy["verdict"] == "REVIEW" and copy.get("reason") == chosen.get("reason"), (chosen, copy)
+    assert copy["decision"] is None and copy["decisionSourceRun"] is None, copy
     assert after["counts"].get("OK", 0) == 0
     # The person rejects it after all: nothing becomes a pass, here or in the next inspection.
     assert decide(api, first, status, chosen["id"], "NG", 1, override=True).status_code == 200

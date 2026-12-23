@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import time
 
 import pytest
 
@@ -16,7 +17,7 @@ from backend.api.v2 import carried, decision_records, inspection, record_recover
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
-from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import first_pass
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import first_pass, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, later, receipt
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
 from backend.tests.test_one_verdict_at_every_exit import Case, region_confirmed
@@ -190,9 +191,10 @@ def test_j4_a_file_put_back_while_the_server_runs_lets_nothing_out_and_takes_no_
     row = photo(api, run)
     assert row["decision"] == "REVIEW" and row["handoutStop"]["code"] == "record_behind"
     refused = decide(api, run, summary, 1, "NG", 1, override=True)
-    assert refused.status_code == 503, refused.text
-    assert "다시 대조" in refused.json()["detail"]["message"] if isinstance(refused.json().get("detail"), dict) else True
+    # The reading above asked for the comparison: it is still running (503), or it is done and the photo has moved on (409).
+    assert refused.status_code in (503, 409), refused.text
     assert carried.idle(30)
+    is_reject(api, base, run)   # without a restart
     _restart(project)
     is_reject(api, base, run)
 
@@ -575,6 +577,34 @@ def test_j14_a_damaged_line_record_nothing_is_known_of_holds_until_the_ledger_is
     _put_back(kept, path)
     _restart(project)
     is_pass(api, base, run)
+
+
+def test_a_damaged_record_never_opens_a_report_to_the_second_person(reviewers):
+    """A report says who decided what: whoever may be the second person of a waiting pass does not get it. A row that
+    cannot be read may be such a pass."""
+    api, other, base, project = reviewers
+    run, _ = first_pass(api, base)
+    job = api.post(run + "/reports").raise_for_status().json()
+    for _ in range(600):
+        job = api.get(f"{base}/report-jobs/{job['id']}").raise_for_status().json()
+        if job["state"] == "completed":
+            break
+        time.sleep(.05)
+    url = job["downloadUrls"]["html"]
+
+    def asks():
+        assert api.get(url).status_code == 200   # the manager directs the work and is nobody's second person here
+        answer = other.get(url)
+        return answer.status_code, answer.json()["code"] if answer.status_code != 200 else None
+    assert asks() == (200, None)
+    percent(api, base, 100)
+    assert asks() == (403, "blind_second_check")
+    damage_live(project, key(run))
+    assert asks() == (403, "decision_unreadable")
+    percent(api, base, 0)
+    assert asks() == (403, "decision_unreadable")   # which kind of record it is cannot be told either
+    _restart(project)   # the start puts a readable row in its place
+    assert asks() == (200, None)
 
 
 def test_every_reason_of_this_module_says_what_a_person_can_do():

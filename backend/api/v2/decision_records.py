@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from typing import Callable, Literal
@@ -814,7 +815,57 @@ def decisions(project_id: str, request: Request,
     return decision_response(request, project, rows, limit, format)
 
 
+_uninterpreted = set()   # the records named in the log by this process
+NAMED = 100               # as many of them: an old project can hold thousands from before the check
+
+
+def uninterpreted(row):
+    """A record whose history cannot be interpreted: it is named once, its pass is held (``unmatched``, which every
+    screen shows as a check that could not be matched), and nothing else is stopped."""
+    name = row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}"
+    if name not in _uninterpreted and len(_uninterpreted) < NAMED:
+        _uninterpreted.add(name)
+        logging.getLogger(__name__).warning("The two-person check of the decision record %s cannot be interpreted; its pass "
+                                            "is held", name, exc_info=sys.exc_info()[0] is not None)
+    return "unmatched"
+
+
+ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)   # what a record of another form raises
+
+
 def current_check(row, state):
+    """The outcome of the two-person check of a person's decision that stands on an inspected photo (None: none is
+    asked). ``agreed`` has two origins: the exact agreement of a second person, which the catalogue keeps, and since J5
+    the goods of two people behind a settled pass, of which it knows nothing (``agreed_at``)."""
+    try:
+        outcome = _current_check(row, state)
+    except ODD:
+        outcome = uninterpreted(row)
+    return uninterpreted(row) if outcome == "unmatched" else outcome
+
+
+def agreed_at(row, state):
+    """When the second person agreed (``current_check``: agreed), as far as anybody noted it. Of a settled pass the moment
+    the second of the two people stated their own good; otherwise the time of the stored agreement."""
+    try:
+        if settled_check(row, state) is not None:
+            from . import opinions
+
+            people, said = settled_goods(row, state), set()
+            for good in opinions.reading(_whole(row), state).opinions:
+                if good.person in people:
+                    said.add(good.person)
+                    if len(said) == 2:
+                        return good.at
+            return None
+        event = checked_entry(row["overrideHistory"])
+        return state["reviewResults"][f"second/inspection/{row['runId']}-{event['pid']}/{event['revision']}"]["at"]
+    except ODD:
+        uninterpreted(row)
+        return None
+
+
+def _current_check(row, state):
     # Do not look up a newer run decision. An agreement on a different revision must
     # neither endorse this row nor reveal its prediction during independent review.
     if row.get("source") == "api" or not (row.get("source") in ("run", "watch") or row.get("runId")):
@@ -863,8 +914,14 @@ def _settled(row, state):
         return None, set()
     from . import opinions
 
-    record = dict(row, decisionId=row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
-    return opinions.settled_reading(record, state)
+    try:
+        return opinions.settled_reading(_whole(row), state)
+    except ODD:
+        return uninterpreted(row), set()
+
+
+def _whole(row):
+    return dict(row, decisionId=row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
 
 
 def checked_entry(history):
@@ -1015,15 +1072,18 @@ def hidden_review(row, state, reader):
 
 def require_unmasked_document(project, state, reader):
     """A report names who decided what and when, and cannot be redacted after it was issued. Figures are open to
-    every reader."""
+    every reader. A record that cannot be read may be one that waits: it is no reason to hand the report out."""
     directory = store.v2_dir(project)
     if not (directory / FILE).is_file():
         return
     with connection(directory) as db:
-        for (raw,) in db.execute("""select body from mes.decisions
-                where json_extract(body,'$.lineSecondCheck.state')='pending'
+        for (raw,) in db.execute("""select body from (select case when json_valid(body) then body end as body from mes.decisions)
+                where body is null or json_extract(body,'$.lineSecondCheck.state')='pending'
                 or (? and json_extract(body,'$.humanVerdict') is not null)""",
                 (review_claims.checking(state),)):
+            if raw is None:
+                raise ApiV2Error(403, "decision_unreadable", "읽을 수 없는 판정 기록이 있어 두 사람 확인을 기다리는 판정이 들어 "
+                                 "있는지 확인할 수 없습니다. 보고서는 프로젝트 담당자에게 요청하십시오.")
             if hidden_review(json.loads(raw), state, reader):
                 raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다.")
 
@@ -1076,7 +1136,7 @@ def decision_response(request, project, rows, limit, format):
         if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
             review_state = store.metadata(project)[0]
         show_verdict(row, review_state)
-        if ended and row.get("verdict") == "재검" and not blind:
+        if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
         for key in ("partCheck", *OWN_FACTS):
@@ -1651,10 +1711,12 @@ def _published(directory, notice):
     (``show_verdict``). The queued body is never sent as it was stored: the person's pass in it can wait for a
     second person, or have been changed since. Returns None while the record or the project is being changed (the
     notice is asked again in a moment), and False when the record is gone and the queued body is no reject or
-    review. ``CannotTell`` when the project cannot be read."""
+    review. ``CannotTell`` when the project cannot be read; where its settings are lost (``pass_stops.settings_lost``) a
+    pass is told as the re-check it is."""
     from . import carried, pass_stops
 
     project = dict(project_dir=str(directory.parent))
+    lost = pass_stops.settings_lost(project)
     # A second person's agreement queues its notice before the catalogue commit that records it, under this
     # lock: the state read here is the one from after that commit.
     lock = store.project_lock(project)
@@ -1669,7 +1731,7 @@ def _published(directory, notice):
             logging.warning("The records of a project are not compared with its inspections yet (%s)", type(exc).__name__)
     try:
         # Without the lock: a first use of the project waits for work of other threads that take it.
-        answer = _answered(directory, notice)
+        answer = None if lost else _answered(directory, notice)
     except ApiV2Error:
         return None   # the pass was taken back just now: that queued its own notice, which replaces this one
     except (sqlite3.Error, OSError, ValueError) as exc:
@@ -1687,13 +1749,15 @@ def _published(directory, notice):
         item = json.loads(row[0])
         restore_sorting(item, directory, {})
         stored = item.get("verdict")   # a very old record can have none
-        if stored in ("합격", "OK"):
+        if stored in ("합격", "OK") and not lost:
             project = _manifest(directory)   # no pass leaves while its project cannot be read
             if not carried.ready(project):
                 raise CannotTell("unchecked")
-        held = show_verdict(item, lambda: store.metadata(project)[0]).get("verdict") != stored
+        held = show_verdict(item, lambda: {} if lost else store.metadata(project)[0]).get("verdict") != stored
         stopped = None
-        if item.get("verdict") in ("합격", "OK"):
+        if item.get("verdict") in ("합격", "OK") and lost:
+            stopped = pass_stops.UNREADABLE
+        elif item.get("verdict") in ("합격", "OK"):
             with connection(directory) as db:
                 stopped = pass_stops.Stops(project, store.metadata(project)[0], db).reason(item)
     except (ApiV2Error, sqlite3.Error, OSError, ValueError) as exc:
@@ -1703,7 +1767,7 @@ def _published(directory, notice):
     if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
         item.update(verdict=answer["verdict"], reasons=answer.get("reasons") or [], humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
-    if stopped == pass_stops.UNREADABLE:
+    if stopped == pass_stops.UNREADABLE and not lost:
         raise CannotTell(stopped)
     if stopped and item.get("verdict") == "합격":
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.
@@ -1770,7 +1834,7 @@ def _still_newest(directory, oid, attempts, notice, settings):
                             and not pass_stops.Stops(project, now, db).reason(item)):
                         notice_follow.sending(db, oid, notice, json.loads(row[0]))
                         return True
-                except (CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
+                except (CannotTell, ApiV2Error, sqlite3.Error, OSError, *ODD):
                     pass   # asked again from the start, which holds a notice that cannot be compared
             db.execute("update mes.outbox set due=0 where id=?", (oid,))
             return False
@@ -1806,7 +1870,7 @@ def _deliver_one(directory):
         try:
             settings = _settings(directory)   # before the verdict is read: a change in between is seen
             published = _published(directory, notice)
-        except CannotTell as exc:
+        except (CannotTell, *ODD) as exc:   # one record: its notice waits, the others go on
             logging.warning("A queued pass cannot be compared with its project (%s); its notice is held", exc)
             with connection(directory) as db:
                 db.execute("begin immediate")
