@@ -21,6 +21,7 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { formatRunName } from '../../domain/format';
 import { inspection as I } from '../../messages';
+import { serverFolders as F } from '../../messages.inspect';
 import { line as L } from '../../messages.line';
 import { operation as O } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
@@ -337,7 +338,7 @@ export function WatchStartView({ project }: { project: Project }) {
                     ))}
                   </FolderSelect>
                   <span className="hint">
-                    {sorting ? L.watch.categoryFolders : L.watch.sortHint}
+                    {sorting ? L.watch.categoryFolders : L.watch.sortHint} {F.notSignal}
                   </span>
                 </div>
               )}

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import { api, call, trainFast, until, upload } from './site-helpers';
+import { confirmKey } from '../e2e/confirm';
 
 test('오늘은 장수와 먼저 열 사진을 한 번에 읽고, 그 사진부터 확인한다', async ({ page }) => {
   const name = '교대 전 확인 ' + Date.now().toString(36);
@@ -82,7 +83,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
       'false',
     );
     if (!(await row.isVisible())) {
-      // 이전 검사로 다섯 줄이 찼으면 시험 검사는 '모두 보기' 안에 있다.
+      // 이전 검사로 다섯 줄이 찼으면 비운영 검사는 '모두 보기' 안에 있다.
       const more = queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ });
       await expect(more).toHaveAttribute('aria-expanded', 'false');
       await more.click();
@@ -92,7 +93,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
       );
     }
     await expect(row).toContainText(`${total}장`);
-    await expect(row).toContainText('시험 검사 · 현장 판정 아님');
+    await expect(row).toContainText('비운영 검사 · 현장 판정 아님');
   };
   await openToday();
   await expect(row).toBeVisible();
@@ -139,18 +140,18 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     const first = await number.innerText();
     try {
       for (let left = done.reviewCount; left > 0; left--) {
-        await expect(count).toHaveText(`남은 재검 ${left}장`);
+        await expect(count).toHaveText(`확인 대기 ${left}장`);
         await expect(reject).toBeEnabled();
-        await page.keyboard.press('f');
+        await confirmKey(page, 'f');
       }
       await expect.poll(pending).toBe(1);
       await expect(review.getByText('판정 1장 저장 중')).toBeVisible();
-      await expect(review).not.toContainText('남은 재검 없음');
+      await expect(review).not.toContainText('확인 대기 없음');
       await expect(finish).toHaveCount(0);
     } finally {
       release();
     }
-    await expect(count).toHaveText('남은 재검 1장');
+    await expect(count).toHaveText('확인 대기 1장');
     const failure = page.locator('.toast').filter({ hasText: first });
     await expect(failure).toContainText('서버에 연결하지 못했습니다');
     await expect(finish).toHaveCount(0);
@@ -160,10 +161,10 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     }
     await expect(number).toHaveText(first);
     await expect(reject).toBeEnabled();
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(review.locator('.review-last')).toContainText(`${first} · 불합격으로 확정`);
     expect(await failure.count()).toBe(0);
-    await expect(count).toHaveText('남은 재검 없음');
+    await expect(count).toHaveText('확인 대기 없음');
     await expect(finish).toContainText('재검 사진을 모두 확정했습니다');
     expect(await pending()).toBe(0);
 
@@ -181,12 +182,12 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     try {
       await page.keyboard.press('z');
       await expect(review.getByText('확정을 되돌리는 중입니다.')).toBeVisible();
-      await expect(review).not.toContainText('남은 재검 없음');
+      await expect(review).not.toContainText('확인 대기 없음');
       await expect(finish).toHaveCount(0);
     } finally {
       release();
     }
-    await expect(count).toHaveText('남은 재검 1장');
+    await expect(count).toHaveText('확인 대기 1장');
     expect(await pending()).toBe(1);
   });
 
@@ -212,11 +213,11 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     const retry = page.getByRole('button', { name: '오늘 요약 다시 불러오기' });
     await expect(retry).toBeVisible();
     await expect(pass).toHaveCount(0);
-    await page.unroute(summary);
+    await page.unrouteAll({ behavior: 'wait' });
     await retry.click();
     await expect(retry).toHaveCount(0);
     await expect(resume).toHaveAttribute('aria-busy', 'false');
-    await expect(pass.filter({ hasText: /재검 (?:[2-9]|\d{2,})장/ })).toHaveCount(0);
+    await expect(pass.filter({ hasText: /확인 대기 (?:[2-9]|\d{2,})장/ })).toHaveCount(0);
   });
 
   await test.step('프로젝트 한 곳을 늦게 읽거나 읽지 못하면 일부만 읽은 사실과 다시 시도를 알린다', async () => {
@@ -249,7 +250,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     await expect(queue.getByRole('radio', { name: /^전체/ })).toHaveCount(0);
     await expect(queue.getByRole('alert')).toContainText(stallName);
     await expect(queue.getByRole('alert')).toContainText(stall.id.slice(0, 6));
-    await page.unroute(path);
+    await page.unrouteAll({ behavior: 'wait' });
     await queue.getByRole('button', { name: '다시 시도', exact: true }).click();
     await expect(queue).toHaveAttribute('aria-busy', 'false');
     await expect(queue.getByRole('alert')).toHaveCount(0);
@@ -286,6 +287,6 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     expect([start.body.id, another.body.id]).toContain(opened);
     const here = opened === start.body.id ? 1 : second.reviewCount;
     expect(label).toContain(`이 중 ${here}장이 있는 검사부터 확인 (번호 ${opened.slice(0, 6)})`);
-    await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${here}장`);
+    await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${here}장`);
   });
 });

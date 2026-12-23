@@ -274,7 +274,7 @@ def measure(request: Request, project: dict, model_id: str, *, actor: str | None
         raise ApiV2Error(409, "model_not_ready", "이 모델의 학습 결과 파일을 찾을 수 없습니다.")
     photos = _photos(project)
     if not photos:
-        raise ApiV2Error(409, "timing_no_photos", "처리 시간을 잴 사진이 없습니다. 사진을 가져온 뒤 다시 측정하십시오.")
+        raise ApiV2Error(409, "timing_no_photos", "처리 시간을 측정할 사진이 없습니다. 사진을 가져온 뒤 다시 측정하십시오.")
     loaded = []
     for photo in photos:
         data = model_manifests.object_path(project, photo["sha256"]).read_bytes()
@@ -282,7 +282,7 @@ def measure(request: Request, project: dict, model_id: str, *, actor: str | None
         if size:
             loaded.append((photo, data, size))
     if not loaded:
-        raise ApiV2Error(409, "timing_no_photos", "처리 시간을 잴 수 있는 사진이 없습니다.")
+        raise ApiV2Error(409, "timing_no_photos", "처리 시간을 측정할 수 있는 사진이 없습니다.")
     key = (str(project.get("project_dir")), model_id)
     if not _measuring.acquire(timeout=90):
         raise ApiV2Error(409, "timing_busy", "다른 처리 시간 측정이 진행 중입니다. 잠시 뒤 다시 측정하십시오.")

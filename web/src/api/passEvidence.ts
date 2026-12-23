@@ -30,18 +30,16 @@ export type HoldReason =
   | (string & {});
 
 export interface PassEvidence {
-  /** 허용 창을 열 때 확인한 정책·판정 이력·현장 근거의 버전입니다. */
+  /** 정책·판정 이력·현장 근거의 버전입니다. 보고서가 어느 근거로 만들어졌는지 비교합니다. */
   releaseRevision?: string;
   regionRevision?: number;
   passCriterion?: Pick<PassCriterion, 'rule'> & Partial<PassCriterion>;
-  /** 근거를 계산한 모델. 조기 허용은 이 모델(가장 최근 모델)에만 보낸다. */
+  /** 근거를 계산한 모델 */
   modelId: string | null;
-  /** 자동 합격 판단에 쓴 합격 기준 (0~1). 조기 허용 요청에 그대로 보낸다. */
+  /** 자동 합격 판단에 쓴 합격 기준 (0~1) */
   threshold: number | null;
   /** 보류 이유. null이면 자동 합격이 열려 있다. */
   reason: HoldReason | null;
-  /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (감사 기록). 기준·근거가 바뀌면 서버가 지운다. */
-  override: { actor: string; at: number; writtenReason?: string } | null;
   /** 보류 사유를 확인할 수 없거나 전수 재검과 모순되어 허용으로 단정할 수 없는 정책 */
   incompleteOpenPolicy?: true;
   /** 프로젝트의 목표 미검률 (0~1) */
@@ -75,8 +73,8 @@ export interface PassEvidence {
   verified?: boolean | null;
   /** 다시 닫힌 이유 (confirmed_pass_miss, field_pass_miss, field_gate_closed). 닫히지 않았으면 null */
   closedAgainReason?: string | null;
-  /** 이 프로젝트에 등록된 모델·합격선 단위 수와 그중 현장 검증으로 열린 수 (registeredUnits·verifiedOpenedUnits). 이전 서버는 없음 */
-  units?: { registered: number; opened: number } | null;
+  /** 이 프로젝트에 등록된 모델·합격선 단위 수와 그중 현장 검증으로 열린 수 (registeredUnits·verifiedOpenedUnits). 이전 서버는 없음. 열린 수를 모르면 null */
+  units?: { registered: number; opened: number | null } | null;
 }
 
 /**
@@ -110,6 +108,8 @@ export interface FieldCounts {
   auditMissed: number;
   auditGood: number;
   auditPending: number;
+  /** 표본의 수를 하나라도 읽지 못했다. 뽑은 사진이 없다고 단정하지 않는다. */
+  auditUnknown?: true;
   /** 표본 대기는 사진 수가 아닌 묶음 수다. 값이 손상되거나 없으면 비어 있다고 단정하지 않는다. */
   auditPendingKnown?: boolean;
   /** 프로젝트 상세의 대기 표본 중 가장 이른 기한(Unix 초). 추첨 뒤 설정을 바꿔도 유지된다. */
@@ -176,6 +176,11 @@ export function fieldCounts(v: unknown): FieldCounts | null {
     missed: int(f.missed),
     confirmedGood: int(f.confirmedGood),
     approximateUnits: f.approximateUnits === true,
+    ...([f.auditBundles, f.auditCaught, f.auditMissed, f.auditGood].every(
+      (v) => Number.isSafeInteger(v) && (v as number) >= 0,
+    )
+      ? {}
+      : { auditUnknown: true as const }),
     auditBundles: int(f.auditBundles),
     auditCaught: int(f.auditCaught),
     auditEligibleCaught: int(f.auditEligibleCaught),
@@ -256,7 +261,7 @@ function fieldParts(p: Record<string, unknown>): Partial<PassEvidence> {
   if ('closedAgainReason' in p)
     out.closedAgainReason = typeof p.closedAgainReason === 'string' ? p.closedAgainReason : null;
   const registered = num(p.registeredUnits);
-  if (registered !== null) out.units = { registered, opened: num(p.verifiedOpenedUnits) ?? 0 };
+  if (registered !== null) out.units = { registered, opened: num(p.verifiedOpenedUnits) };
   return out;
 }
 
@@ -276,23 +281,11 @@ export function passEvidenceFromPolicy(
   const expectsReviewFlag = 'reviewAllNormal' in policy || 'fieldEvidence' in policy;
   const incompleteOpenPolicy =
     !reason && (policy.reason !== null || (expectsReviewFlag && policy.reviewAllNormal !== false));
-  const rawOverride = policy.autoOkOverride as Record<string, unknown> | null | undefined;
-  const override =
-    rawOverride && rawOverride.enabled !== false && typeof rawOverride.actor === 'string'
-      ? {
-          actor: rawOverride.actor,
-          at: num(rawOverride.at) ?? 0,
-          ...(typeof rawOverride.writtenReason === 'string'
-            ? { writtenReason: rawOverride.writtenReason }
-            : {}),
-        }
-      : null;
   return {
     modelId: typeof policy.modelId === 'string' ? policy.modelId : modelId,
     // 분류는 effectiveThreshold, 이상 영역은 threshold(= 합격 기준)
     threshold: num(policy.effectiveThreshold) ?? num(policy.threshold),
     reason,
-    override,
     ...(incompleteOpenPolicy ? { incompleteOpenPolicy: true as const } : {}),
     missRateTarget: target ?? 0.05,
     missRateTargetKnown: target !== null,
@@ -320,13 +313,11 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
     {
       modelId: o.modelId,
       threshold: o.threshold,
-      // 담당자 허용은 사유를 남긴 채 열린다 (사유 + 허용 기록 = 담당자 허용)
       reason:
         o.reason ??
         (o.status === 'open' || o.status === 'unverified_pass' ? null : 'miss_bound_exceeded'),
       // 운영 근거는 프로젝트의 전수 재검 필드 대신 status로 허용 여부를 보낸다.
       reviewAllNormal: o.status !== 'open' && o.status !== 'unverified_pass',
-      autoOkOverride: o.autoOkOverride,
       missRateTarget: o.missRateTarget,
       independentDefects: o.independentDefects,
       independentMisses: o.independentMisses,

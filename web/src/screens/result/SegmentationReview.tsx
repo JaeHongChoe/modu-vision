@@ -58,7 +58,7 @@ import { ApplyBar } from './ApplyBar';
 import { DecisionStrip, partBound, denseMissedFigure, missedFigure } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
-import { evidenceState } from '../../domain/passEvidence';
+import { folderPassHeld } from '../../domain/passEvidence';
 
 const PHOTO_PAGE = 24;
 
@@ -84,7 +84,7 @@ export function SegmentationReview({
     [dataset.data, facts.perClass, facts.manifestDigest],
   );
   const pass = evidence ?? project.passEvidence ?? null;
-  const held = !!pass && evidenceState(pass) === 'held';
+  const held = folderPassHeld(pass);
   const { reading } = segmentationReading(facts, pass?.reason);
   const forbidden = inspectionBlock(reading) !== null || pretrainedForbids(reading);
   const maskClasses = (p: SegmentationPhoto): string[] =>
@@ -860,7 +860,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
   const manage = project.access?.actions.includes('manage') ?? true;
   const busy = !manage || save.isPending || project.status === 'training';
   const wider = reviewFloor(t) > reviewFloor(current);
-  const revokes = project.passEvidence?.passCriterion?.exceptionEnabled;
   const submit = () => {
     if (busy || !changed) return;
     save.mutate(t, {
@@ -904,11 +903,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           : M.policyPreviewNone}
         {c.missedDefects > 0 && <strong> {M.policyRisk}</strong>}
       </p>
-      {changed && revokes && (
-        <p className="small" role="note">
-          {common.revokePassException}
-        </p>
-      )}
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -918,7 +912,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           c.missedDefects > 0
             ? M.policyPreview(c.split, c.defects, c.missedDefects, c.good, c.flaggedGood)
             : '',
-          revokes ? common.revokePassException : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -931,7 +924,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           size="sm"
           variant="primary"
           disabled={!changed || busy}
-          onClick={() => (wider || c.missedDefects > 0 || revokes ? setConfirm(true) : submit())}
+          onClick={() => (wider || c.missedDefects > 0 ? setConfirm(true) : submit())}
         >
           {M.policySave}
         </Button>

@@ -11,7 +11,7 @@ def test_old_field_evidence_cannot_open_a_redesignated_model():
     old = field_evidence.empty() | dict(caught=200, confirmedGood=100)
     gate = field_evidence.permission(config, old)
     assert gate["reason"] == "redesignation_confirmation_required"
-    assert "불량을 놓치지 않으면서 놓침 상한이 목표 이내" in decision_reasons.MESSAGES[gate["reason"]]
+    assert "불량을 놓치지 않으면서 놓칠 수 있는 비율(95% 신뢰)이 목표 이내" in decision_reasons.MESSAGES[gate["reason"]]
     assert gate["independentDefects"] == 200
     assert gate["reviewAllNormal"]
 
@@ -59,6 +59,12 @@ def test_reentry_counts_only_new_confirmed_bundles(tmp_path):
         miss = inspect(db, cfg, "new-miss", group="new-miss", passed=True)
         confirm(db, miss, "NG")
         assert field_evidence.permission(cfg, field_evidence.read(db, cfg["key"]))["reviewAllNormal"]
+
+
+@pytest.fixture(scope="module")
+def camera_root(tmp_path_factory):
+    # One migrated registration for the module-scoped server.
+    return tmp_path_factory.mktemp("camera")
 
 
 @pytest.mark.parametrize("source", ["folder", "watch", "line"])
@@ -621,6 +627,21 @@ for _ in range(5):
             with decision_records.connection(directory) as db:
                 assert db.execute("select count(*) from mes.failed_alerts where id=202").fetchone() == (1,)
                 assert db.execute("select count(*) from mes.outbox where id=202").fetchone() == (0,)
+                # The duplicate is not a verdict delivery. Only the third consecutive
+                # frame queues an alert, without the file or registered folder name.
+                spec = dict(projectId=project_id, modelId=model, folder="입력 폴더", watch=dict(publication="settled"))
+                for i in (2, 3, 4):
+                    decision_records.skipped_frame(db, root / "watch", spec, i, "반복.png", "a" * 64,
+                                                   operations_status.timestamp(tick), i == 3)
+                assert db.execute("select count(*) from mes.outbox").fetchone() == (1,)
+            for attempt in (0., 3600.):
+                clock.time = lambda: tick + attempt
+                decision_records.deliver(directory)
+            assert types[("frozen_camera", "watch")] == 2
+            assert payloads[-1] == payloads[-2] == dict(
+                type="frozen_camera", time=operations_status.timestamp(tick), project=project_id,
+                inputId="watch", modelId=model, inputType="watch", consecutive=3, message=decision_records.FROZEN_CAMERA)
+            assert api.get(api_path + "/decision-webhook").json()["pendingCount"] == 0
         finally:
             receiver.shutdown()
             thread.join()
@@ -791,9 +812,8 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
     assert publish()["verdict"] == "재검"
     with store.transaction(project) as state:
         state["autoPassException"] = {"modelId": "current", "enabled": True, "reason": "복수 확인 기록을 검토했습니다."}
-    published = publish()
-    assert published["verdict"] == "합격"
-    assert published["policy"]["passCriterion"]["reason"] == "복수 확인 기록을 검토했습니다."
+    # An exception stored by an earlier version is a record only: no task type passes on it.
+    assert publish()["verdict"] == "재검"
 
 
 @pytest.mark.parametrize("source", ["upload", "folder", "watch", "line"])
@@ -802,7 +822,8 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
     ("model", "OK", "재검"), ("model", "NG", "불합격"),
     ("rule", "OK", "재검"), ("rule", "NG", "불합격"),
 ])
-def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, change, model_call, expected):
+def test_current_controls_at_publication(server, camera_root, monkeypatch, source, change, model_call, expected):
+    tmp_path = camera_root
     import json
     import time
     from io import BytesIO
@@ -841,13 +862,6 @@ def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, 
             response.raise_for_status()
         elif change == "rule":
             api.patch(base, json={"reviewThreshold": .8}).raise_for_status()
-            revision = store.metadata(project)[0].get("passRuleRevision", 0)
-            payload = dict(expectedModelId=model, reason="새 기준만 허용", allowException=True,
-                           expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
-                           confirmation="자동 합격 허용")
-            if revision:
-                payload["expectedRuleRevision"] = revision
-            api.put(base + "/pass-criterion", json=payload).raise_for_status()
         elif change == "evaluation":
             with store.edit_job(project, model) as entry:
                 entry["resultSummary"]["photosWithMatchedDefect"] = 29
@@ -884,11 +898,12 @@ def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, 
     else:
         monkeypatch.setattr(inspection.routes, "_predict", predict)
         camera = tmp_path / "input"
-        camera.mkdir()
+        camera.mkdir(exist_ok=True)
         (camera / "part.png").write_bytes(png())
         folders = tmp_path / "folders.json"
         folders.write_text(json.dumps({"input": {"camera": str(camera)}}))
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(folders))
+        monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
         post = base + f"/models/{model}/inspections/{source}"
         if source == "upload":
             response = api.post(post, files={"files": ("part.png", png())})
@@ -921,11 +936,13 @@ def test_current_controls_at_publication(server, tmp_path, monkeypatch, source, 
         assert exported["자동 합격 예외 사유"] == ""
 
 
-@pytest.mark.parametrize("kind", ["reject_suspended", "drift_alert"])
+@pytest.mark.parametrize("kind", [
+    "reject_suspended", "drift_alert", "frozen_camera", "pass_copy_missing", "line_pass_withdrawn",
+])
 def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server, monkeypatch, kind):
     import json
 
-    from backend.api.v2 import decision_records, store
+    from backend.api.v2 import decision_records, notice_body, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -933,7 +950,12 @@ def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server,
     pid = create(api)
     directory = store.v2_dir(_project(app, pid))
     base = f"/api/v2/projects/{pid}/operations-status"
-    body = json.dumps(dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오."))
+    # The fields this kind of notice is made with (``notice_body.ALERTS``).
+    fields = dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오.")
+    body = json.dumps({key: value for key, value in fields.items() if key in notice_body.ALERTS[kind]})
+    if kind == "frozen_camera":
+        body = json.dumps(dict(type=kind, project=pid, modelId="active", message=decision_records.FROZEN_CAMERA,
+                               inputType="watch", consecutive=3), ensure_ascii=False)
     sent = []
 
     def receive(_url, payload, headers):
@@ -1005,7 +1027,8 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
     with records.connection(directory) as db:
         payloads = [
             ({"decisionId": "synthetic", "overrideHistory": []}, "decision"),
-            ({"decisionId": "synthetic", "overrideHistory": [{}]}, "decision"),
+            # Another decision: of two notices about one decision only the newer one is sent.
+            ({"decisionId": "synthetic-2", "overrideHistory": [{}]}, "decision"),
             ({"type": "not-a-known-kind"}, None),
             ({}, None),
             *[({"type": kind}, kind) for kind in sorted(records.RETRYABLE_ALERTS)],
@@ -1016,7 +1039,8 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
     for _ in expected:
         records.deliver(directory)
     assert [key for key, _ in received] == list(expected)
-    assert received[1][1] == payloads[0][0] and received[2][1] == payloads[1][0]
+    for (_, sent), (stored, _) in zip(received[1:3], payloads):
+        assert type(sent.pop("noticeRevision")) is int and sent == stored
     attempts = api.get(path).json()["attempts"]
     assert len(attempts) == len(expected) + 1
     assert attempts[-1] == row

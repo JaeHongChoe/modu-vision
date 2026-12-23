@@ -20,9 +20,9 @@ export const regionReasons = {
 export const regionHold = {
   inspection_region_changed: '현재 검사 영역으로 평가하기 전에는 합격 후보도 사람이 확인합니다.',
   inspection_region_normal_changed:
-    '영역 평가 이후 정상 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
+    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
   inspection_region_incomplete:
-    '현재 검사 영역에서 시험 사진 전체의 놓침 여부를 확인하지 못해 자동 합격을 보류합니다.',
+    '현재 검사 영역에서 시험 사진 전체의 놓친 불량 여부를 확인하지 못해 자동 합격을 보류합니다.',
   inspection_region_missed:
     '현재 검사 영역에서 불량을 놓쳐 자동 합격을 보류합니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오.',
 } as const;
@@ -89,7 +89,7 @@ export const region = {
       !forecast.regionMismatch
         ? '학습 당시 이름표'
         : '학습 당시 검사 영역',
-    normalChanged: '검사 영역을 평가한 뒤 양품 기준을 변경했습니다.',
+    normalChanged: '검사 영역을 평가한 뒤 양품 이름표를 변경했습니다.',
     checkReassessment: '다시 평가한 시험 사진과 이름표를 확인하십시오.',
     currentShort: '현재 영역',
     currentMiss: '현재 검사 영역에서 놓친 불량',
@@ -125,9 +125,6 @@ export const region = {
     checkPass: '자동 합격 여부는 운영 현황에서 확인하십시오.',
     evaluatedLabels: '평가 당시의 이름표로 계산했습니다. 이름표를 고쳤다면 다시 평가하십시오.',
     operations: '자동 합격 상태 확인',
-    exceptionBlocked: '이 상태에서는 자동 합격 예외를 허용할 수 없습니다.',
-    areaOfApproval: (revision: number) =>
-      `검사 영역 판 ${n(revision)}에만 적용합니다. 검사 영역을 바꾸면 예외가 해제됩니다.`,
     evaluatedTitle: '운영 모델이 지금 검사 영역으로 평가되었습니다',
     incompleteTitle: '자동 합격 보류 중 · 평가 기록을 확인하십시오',
     checkDefects,
@@ -242,9 +239,9 @@ export const region = {
   leaveBody:
     '지금 이동하면 그리던 도형과 변경 내용이 사라집니다. 보관하려면 이 화면에서 검사 영역을 저장하십시오.',
   saveEffectSorting:
-    '실시간 검사는 다음 사진 묶음부터 새 영역을 씁니다. 새 영역에서 종류가 맞게 분류되는지 확인하십시오. 이전 자동 합격 예외는 해제됩니다.',
+    '실시간 검사는 다음 사진부터 새 영역을 씁니다. 새 영역에서 종류가 맞게 분류되는지 확인하십시오.',
   saveEffect:
-    '검사 영역의 모양이나 처리 방식을 바꾸면 자동 합격 예외가 해제됩니다. 현장 근거는 영역별로 따로 셉니다. 새 영역으로 평가할 때까지 자동 합격을 보류합니다. 실시간 검사는 다음 사진 묶음부터 새 영역을 씁니다.',
+    '검사 영역의 모양이나 처리 방식을 바꾸면 이전 평가와 현장 근거를 쓸 수 없습니다. 현장 근거는 영역별로 따로 셉니다. 새 영역으로 평가할 때까지 자동 합격을 보류합니다. 실시간 검사는 다음 사진부터 새 영역을 씁니다.',
   confirmMaskTitle: '가린 곳의 불량은 검사하지 않습니다',
   confirmMaskBody: (count: number) =>
     `가리는 곳이 ${n(count)}곳 있습니다. 그곳에 생긴 불량은 모델이 볼 수 없어 합격으로 판정될 수 있습니다. 사유를 확인하고 저장하십시오.`,
@@ -252,7 +249,7 @@ export const region = {
   confirmMaskKeep: '돌아가 고치기',
   conflictTitle: '가린 곳과 겹치는 불량 표시가 있습니다',
   conflictBody: (count: number) =>
-    `불량을 표시한 사진 ${n(count)}장이 가린 곳과 겹칩니다. 그곳을 재검으로 바꾸거나 표시를 고치십시오. 가린 곳의 불량으로 학습하면 모델이 회색을 불량으로 배웁니다.`,
+    `불량을 표시한 사진 ${n(count)}장이 가린 곳과 겹칩니다. 그곳을 재검으로 바꾸거나 표시를 고치십시오. 가린 곳의 표시로 학습하면 모델이 회색을 불량으로 판정할 수 있습니다.`,
   conflictMore: (more: number) => `외 ${n(more)}장`,
   polygonOpen: '그리던 다각형을 닫거나 취소한 뒤 저장하십시오.',
   tooMany: '검사 영역과 제외 영역은 각각 16곳까지 그릴 수 있습니다.',

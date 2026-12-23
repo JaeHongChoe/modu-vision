@@ -80,9 +80,9 @@ const STATES: State[] = [
     ready: h1('프로젝트 설정'),
     prep: async (p) => {
       await open('두 사람 확인')(p);
-      await p.getByLabel('다시 확인할 비율').fill('30');
-      await p.getByRole('button', { name: '비율 적용' }).click();
-      await expect(p.getByText(/30%로 적용했습니다/)).toBeVisible();
+      await p.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+      await p.getByRole('button', { name: '설정 적용' }).click();
+      await expect(p.getByText(/두 사람 확인을 켰습니다/)).toBeVisible();
       await expect(p.getByText(/판정이 갈린 사진이 없습니다/)).toBeVisible();
     },
   },
@@ -101,7 +101,7 @@ const STATES: State[] = [
       await p.getByLabel(/^의견/).fill('이름표를 다시 확인합니다.');
       await p.getByRole('button', { name: '반려 확정' }).click();
       await h1('오늘')(p);
-      await p.getByRole('button', { name: "'" + name + "' 관리", exact: true }).click();
+      await p.getByRole('button', { name: "'" + name + "' 더보기", exact: true }).click();
       await p.getByRole('menuitem', { name: '프로젝트 설정' }).click();
       await open('두 사람 확인')(p);
       await expect(p.getByRole('row', { name: /이름표를 다시 확인합니다/ })).toBeVisible();
@@ -256,26 +256,26 @@ const STATES: State[] = [
     path: field('error'),
     ready: (p) => expect(p.getByRole('alert')).toBeVisible(),
   },
-  { dir: 'field', name: 'drift-7', path: drift(), ready: h1('변화 감지') },
+  { dir: 'field', name: 'drift-7', path: drift(), ready: h1('날짜별 판정 변화') },
   {
     dir: 'field',
     name: 'drift-30',
     path: drift(),
-    ready: h1('변화 감지'),
+    ready: h1('날짜별 판정 변화'),
     prep: async (p) => {
       await p.getByRole('radio', { name: '최근 30일' }).check({ force: true });
       await expect(p.locator('.trend-bars g[data-total]')).toHaveCount(30);
     },
   },
-  { dir: 'field', name: 'drift-quiet', path: drift('quiet'), ready: h1('변화 감지') },
-  { dir: 'field', name: 'drift-short', path: drift('short'), ready: h1('변화 감지') },
-  { dir: 'field', name: 'drift-empty', path: drift('empty'), ready: h1('변화 감지') },
-  { dir: 'field', name: 'drift-none', path: drift('none'), ready: h1('변화 감지') },
+  { dir: 'field', name: 'drift-quiet', path: drift('quiet'), ready: h1('날짜별 판정 변화') },
+  { dir: 'field', name: 'drift-short', path: drift('short'), ready: h1('날짜별 판정 변화') },
+  { dir: 'field', name: 'drift-empty', path: drift('empty'), ready: h1('날짜별 판정 변화') },
+  { dir: 'field', name: 'drift-none', path: drift('none'), ready: h1('날짜별 판정 변화') },
   {
     dir: 'field',
     name: 'drift-limits',
     path: drift(),
-    ready: h1('변화 감지'),
+    ready: h1('날짜별 판정 변화'),
     prep: async (p) => {
       await open('허용 범위')(p);
       await p.getByLabel('재검률', { exact: true }).fill('30');
@@ -287,7 +287,7 @@ const STATES: State[] = [
     dir: 'field',
     name: 'drift-viewer',
     path: drift('', 'viewer'),
-    ready: h1('변화 감지'),
+    ready: h1('날짜별 판정 변화'),
     prep: open('사진 특성'),
   },
   {

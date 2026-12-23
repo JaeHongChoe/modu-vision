@@ -107,6 +107,26 @@
   width: 100%;
   height: 100%;
 }
+.wrong-copy {
+  min-width: 0;
+}
+.wrong-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  max-width: 100%;
+  margin-bottom: var(--s-1);
+  text-align: left;
+}
+.wrong-file span:first-child {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wrong-file span:last-child {
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
 .wrong .vs {
   display: flex;
   align-items: center;
@@ -862,11 +882,6 @@ button.ph-zoom:focus-visible {
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
-.release-box {
-  margin-top: var(--s-2);
-  padding-top: var(--s-3);
-  border-top: 1px solid var(--line);
-}
 #pass-targets {
   scroll-margin-top: calc(var(--header-h) + var(--s-4));
 }
@@ -1063,6 +1078,10 @@ button.ph-zoom:focus-visible {
 .decision-card[data-figure='review'] {
   min-height: 146px;
 }
+/* 분류의 오분류 수와 저장 기준의 놓친 불량을 두 줄로 보이는 결과에서도, 재검 예상량을 읽는 동안과 읽은 뒤의 높이를 같게 둔다. */
+.decision-cards.has-classification .decision-card[data-figure='miss'] {
+  min-height: 168px;
+}
 .decision-card.is-ok {
   border-left-color: var(--pass);
 }
@@ -1095,6 +1114,22 @@ button.ph-zoom:focus-visible {
 }
 .decision-card[data-figure='miss'].is-bad .decision-num {
   color: var(--fail);
+}
+.decision-classification {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline;
+  gap: 2px var(--s-2);
+  font-size: var(--fs-sm);
+}
+.decision-classification strong {
+  text-align: right;
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#wrong-good {
+  scroll-margin-block-start: calc(var(--header-h) + var(--s-4));
 }
 .decision-sub {
   font-size: var(--fs-sm);
@@ -1255,6 +1290,14 @@ button.ph-zoom:focus-visible {
   margin-top: var(--s-3);
 }
 
+.tp-tiles > .tp-raw {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.tp-effects:empty {
+  display: none;
+}
+
 /* ===== 넓은 화면의 결과 확인: 1,600px 이상에서 본문을 넓혀 길이를 줄인다 ===== */
 @media (min-width: 1600px) {
   main:has(> .result-page) {
@@ -1285,9 +1328,7 @@ button.ph-zoom:focus-visible {
     grid-area: tiles;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .result-page .threshold-preview > .tp-unmeasured,
-  .result-page .threshold-preview > .tp-cost,
-  .result-page .threshold-preview > .tp-clear {
+  .result-page .threshold-preview > .tp-effects {
     grid-area: cost;
   }
   .result-page .threshold-preview > .tp-chart {
@@ -1521,4 +1562,24 @@ button.ph-zoom:focus-visible {
 .patch-controls {
   gap: var(--s-2);
   overflow-wrap: anywhere;
+}
+/* 모델이 본 곳 (분류): 목록 칸의 작은 사진 위에 겹친다 */
+.wrong .ph {
+  position: relative;
+}
+.explanation-list-toggle {
+  gap: var(--s-2) var(--s-4);
+  flex-wrap: wrap;
+  margin-block: var(--s-2) var(--s-3);
+}
+.explanation-controls {
+  gap: var(--s-2);
+}
+.explanation-layer {
+  object-fit: fill;
+}
+.wrong .ph img.explanation-thumb {
+  background: transparent;
+  object-fit: cover;
+  opacity: 0.8;
 }

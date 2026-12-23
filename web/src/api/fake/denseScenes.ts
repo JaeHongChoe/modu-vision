@@ -195,7 +195,6 @@ export function denseEvidence(
     modelId,
     threshold: 0.5,
     reason,
-    override: null,
     missRateTarget: target,
     defects: 0,
     misses: 0,

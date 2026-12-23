@@ -1,4 +1,6 @@
 """운영 → 기록: 프로젝트의 결정 기록은 그 프로젝트의 역할로 읽고 내려받는다. 역할이 없는 프로젝트의 기록은 읽지 못한다."""
+import re
+
 import pytest
 
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
@@ -28,7 +30,8 @@ def test_project_roles_read_and_export_their_own_decision_records_only(team, rol
     assert exported.status_code == 200 and exported.headers["content-type"].startswith("text/csv")
     header = exported.content.decode("utf-8-sig").splitlines()[0]
     # 사람이 읽는 모델 이름과 짧은 번호가 앞에, 지원 문의용 전체 식별자는 맨 끝에 있다
-    assert header.startswith("판정 번호,시각,프로젝트,출처,모델,모델 번호,")
+    # 시각 열 제목은 표시 시간대를 적는다 (저장은 UTC)
+    assert re.match(r"판정 번호,시각\([^)]+\),프로젝트,출처,모델,모델 번호,모델 생성 시각\([^)]+\),", header)
     assert header.endswith(",모델 식별자(지원용)")
     # 다른 프로젝트의 기록은 그 프로젝트가 있다는 것도 알리지 않는다
     assert client.get(other + "/decisions").status_code == 404

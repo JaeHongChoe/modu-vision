@@ -11,6 +11,7 @@ export const pages = [
   { slug: 'data-organize', title: '자료 정리: 사진 찾기, 태그, 촬영 정보, 스냅샷' },
   { slug: 'inspector', title: '검사 작업자 안내' },
   { slug: 'auto-pass', title: '자동 합격이 열리기까지' },
+  { slug: 'drift-watch', title: '변화 감지와 자동 합격 보류' },
   { slug: 'reports', title: '보고서와 서명' },
   { slug: 'administrator', title: '관리자 안내' },
   { slug: 'limits', title: '가능한 범위와 한계' },
@@ -19,7 +20,9 @@ export const pages = [
   { slug: 'labelling-guide', title: '이름표 기준 안내' },
   { slug: 'glossary', title: '용어집' },
   { slug: 'line-connection', title: '라인 연결' },
+  { slug: 'commissioning', title: '라인 시운전 기록' },
   { slug: 'references', title: '설치와 평가 참고 자료' },
+  { slug: 'where-the-model-looked', title: '모델이 본 곳' },
 ] as const;
 export type ManualSlug = (typeof pages)[number]['slug'];
 
@@ -62,7 +65,7 @@ export const help = {
   pan: '확대한 그림은 스크롤하거나 그림을 선택한 뒤 방향키로 움직이십시오.',
   close: '닫기',
   offline: '설명서는 이 서버에 함께 설치되어 있어 인터넷 연결 없이 열립니다.',
-  forScreen: (page: string) => `지금 화면의 설명: ${page}`,
+  forScreen: (page: string) => `현재 화면의 설명: ${page}`,
 } as const;
 
 /** 처음 로그인한 사용자에게 한 번 보이는 역할별 세 줄 안내 */
@@ -73,8 +76,10 @@ export const firstGuide = {
   title: (role: string) => `처음 오셨습니다 · ${role} 안내`,
   open: '설명서 열기',
   dismiss: '확인했습니다',
-  note: 'F1을 누르면 지금 화면의 설명서가 열립니다. 닫은 안내는 도움말에서 ‘처음 안내 다시 보기’로 다시 열 수 있습니다.',
+  note: 'F1을 누르면 현재 화면의 설명서가 열립니다. 닫은 안내는 도움말에서 ‘처음 안내 다시 보기’로 다시 열 수 있습니다.',
   manageUsers: '사용자 관리 열기',
+  /** 업무용 프로젝트가 아직 없는 관리자: 아래의 검사 유형으로 옮겨 간다 */
+  startFirst: '첫 모델 만들기',
   /** 도움말 화면의 단추: 닫은 안내를 오늘 화면에 다시 보인다 */
   reopen: '처음 안내 다시 보기',
   roles: {
@@ -85,6 +90,15 @@ export const firstGuide = {
         '관리 → 저장 공간에서 예약 백업과 남은 공간을 날마다 확인합니다.',
       ],
       page: 'administrator',
+    },
+    /** 관리자이지만 업무용 프로젝트가 아직 없을 때. 첫 모델을 먼저, 팀을 여는 일은 그다음에 안내한다. */
+    adminFirst: {
+      lines: [
+        '아래에서 검사 유형을 골라 첫 모델을 만듭니다. ‘샘플로 시작’이 보이면 준비된 사진으로 먼저 연습할 수 있습니다.',
+        '결과 확인에서 놓친 불량을 먼저 보고 폴더 검사를 해 봅니다. 운영 모델을 지정하기 전에는 합격 후보도 모두 사람이 확인합니다.',
+        '팀이 쓰기 전에 관리 → 사용자 관리에서 계정을 만들고, 관리 → 서버 폴더에서 검사할 폴더를 등록하고, 관리 → 저장 공간에서 예약 백업을 확인합니다.',
+      ],
+      page: 'quick-start',
     },
     manager: {
       lines: [
@@ -104,7 +118,7 @@ export const firstGuide = {
     },
     labeller: {
       lines: [
-        '오늘의 이름표 확인에서 맡을 사진을 엽니다.',
+        '‘이름표 확인’이 보이면 ‘맡고 확인 시작’을 누릅니다. 목록이 없으면 ‘이어하기’에서 작업할 프로젝트를 엽니다.',
         '불량 정의서의 기준대로 이름표를 붙이고 박스·영역을 그립니다.',
         '제안 확인과 전문가 확인 요청이 오면 같은 기준으로 처리합니다.',
       ],
@@ -112,7 +126,7 @@ export const firstGuide = {
     },
     inspector: {
       lines: [
-        '오늘의 재검 확인에서 맡고 확인 시작을 누릅니다.',
+        '‘재검 확인’이 보이면 ‘맡고 확인 시작’이나 ‘계속 확인’을 누릅니다. 검사 기록이 생기면 프로젝트의 ‘운영’에서 봅니다.',
         '한 장씩 확인에서 F는 불합격, P는 합격으로 확정하고, Z로 방금 선택을 되돌립니다.',
         '표본 확인 사진은 기한 안에 확정합니다. 기한을 넘기면 자동 합격이 보류됩니다.',
       ],
@@ -120,7 +134,7 @@ export const firstGuide = {
     },
     viewer: {
       lines: [
-        '오늘에서 프로젝트를 열어 결과와 검사 기록을 봅니다.',
+        '‘이어하기’에서 프로젝트를 엽니다. 학습을 마치기 전에도 사진과 이름표를 볼 수 있습니다.',
         '결과 확인과 운영 → 검사에서 보고서를 만들고 인쇄하거나 PDF로 저장합니다.',
         '판정이나 설정을 바꿔야 하면 프로젝트 담당자에게 역할 변경을 요청합니다.',
       ],
@@ -145,7 +159,7 @@ export const firstGuide = {
       page: 'quick-start',
     },
   } satisfies Record<
-    RoleKey | 'sample',
+    RoleKey | 'sample' | 'adminFirst',
     { name?: string; anchor?: string; lines: readonly string[]; page: ManualSlug }
   >,
 } as const;

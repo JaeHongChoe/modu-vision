@@ -76,7 +76,7 @@ class RtspServer:
             "rtsp: true\nrtspTransports: [tcp]\nrtspEncryption: \"no\"\n"
             f"rtspAddress: 127.0.0.1:{self.port}\n"
             "rtmp: false\nhls: false\nwebrtc: false\nsrt: false\nmoq: false\n"
-            "paths:\n  cam:\n    source: publisher\n")
+            "paths:\n  cam:\n    source: publisher\n", encoding="utf-8")
 
     def start(self):
         log = (self.folder / "mediamtx.log").open("ab")
@@ -101,7 +101,7 @@ class Publisher:
     def made(self):
         times = {}
         try:
-            for line in self.log.read_text().splitlines():
+            for line in self.log.read_text(encoding="utf-8").splitlines():
                 index, at = line.split()
                 times[int(index)] = float(at)
         except FileNotFoundError:
@@ -178,7 +178,7 @@ class Line:
 
     def _publish(self, payload):
         temporary = self.folder / ".armed.json.tmp"
-        temporary.write_text(json.dumps(payload))
+        temporary.write_text(json.dumps(payload), encoding="utf-8")
         os.replace(temporary, self.folder / "armed.json")
 
     def part(self, hold=2.5):

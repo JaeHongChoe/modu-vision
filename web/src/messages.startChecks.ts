@@ -1,0 +1,35 @@
+/** 학습 시작 전 점검이 알리는 세 가지: 중복 사진의 이름표 충돌, 운영에 지정할 수 없는 시작, 큰 사진의 소요 시간. 합니다체. */
+import { num } from './domain/num';
+
+const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
+
+export const startChecks = {
+  duplicates: {
+    title: '같은 사진이 서로 다른 이름표로 들어 있습니다',
+    body: (count: number) =>
+      `같은 사진 ${num(count)}건이 서로 다른 이름표를 갖고 있어 학습을 시작할 수 없습니다. 어느 이름표가 맞는지 정하지 않으면 불량이 양품으로 학습될 수 있습니다.`,
+    item: (photos: string[], labels: string[]) => `${photos.join(', ')} → ${labels.join(' / ')}`,
+    more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
+    link: '중복 사진 화면에서 정리',
+  },
+  blocker: {
+    title: '이 학습은 운영에 지정할 수 없는 모델이 됩니다',
+    confirm: '운영에 지정할 수 없는 모델임을 알고 학습을 시작합니다.',
+  },
+  large: {
+    title: '사진이 커서 학습과 검사가 오래 걸립니다',
+    figures: {
+      tiles: '사진 한 장의 조각 수',
+      tilesValue: (n: number) => `${num(n)}개`,
+      size: '중앙값 크기',
+      sizeValue: (w: number, h: number) => `${num(w)}×${num(h)}`,
+      training: '학습 예상 시간',
+      range: (low: number, high: number) => `${minutes(low)} ~ ${minutes(high)}`,
+      inspection: '검사 시간 (사진 한 장)',
+      seconds: (low: number, high: number) =>
+        `${num(Math.round(low))}초 ~ ${num(Math.round(high))}초`,
+    },
+    basis:
+      '비슷한 조건에서 측정한 시간을 바탕으로 추정한 범위입니다. 다른 작업과 서버를 함께 사용하면 더 길어집니다. 이상 탐지 학습은 시작된 뒤에도 남은 시간을 추정하지 않고 지난 시간만 표시합니다.',
+  },
+};

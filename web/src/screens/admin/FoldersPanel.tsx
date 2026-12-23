@@ -25,6 +25,7 @@ import { LoadingBlock } from '../../components/StateMessage';
 import { ActionMessage, ReadFailure } from '../StorageReadNotice';
 import { actionProblem } from '../../api/storageWarning';
 import { folderList, checkReceipt, type Receipt } from './folderList';
+import { AllowedFolders } from './AllowedFolders';
 import {
   folderDestination,
   folderNameKey,
@@ -602,6 +603,8 @@ export function FoldersPanel() {
         )}
       </Card>
 
+      <AllowedFolders locked={busy || !!edit} />
+
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
@@ -683,7 +686,7 @@ function FolderPathField({
       )}
       {!source && (
         <span className="hint" id="folder-output-hint">
-          {M.outputHint}
+          {M.outputHint} {F.notSignal}
         </span>
       )}
     </div>

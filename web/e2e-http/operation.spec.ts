@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { grayTiff, partImage, png } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import { api, call, confirmScratchStart, trainFast, until, upload } from './site-helpers';
 import { expectNoRawIds } from '../e2e/rawIds';
+import { confirmKey } from '../e2e/confirm';
+import type { InspectionPage } from '../src/api/generated';
 
-/**
- * 진짜 백엔드의 운영 모델 계약: 학습을 마쳐도 운영 모델은 저절로 정해지지 않고, 지정하지 않은 모델로는
- * 실시간 검사를 시작할 수 없으며(화면과 서버 모두), 경고가 있는 모델은 사유를 적어야 지정되고 그 기록이 이력에 남는다.
- * 사진은 모두 시험이 만든 합성 PNG다. 이름표를 정상 이름 없이 두어 비교할 검증 불량이 없는 경고를 늘 만든다.
- */
+// 진짜 백엔드에서 학습 직후에는 운영 모델이 없고 화면과 서버 모두 실시간 검사를 막는다.
+// 경고가 있는 모델은 사유를 적어야 지정되고 그 기록이 이력에 남는다.
+// 합성 PNG에 정상 이름을 두지 않아 비교할 검증 불량이 없는 경고를 늘 만든다.
 test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경고를 보고 사유와 함께 지정하면 이력에 남는다', async ({
   page,
 }) => {
@@ -15,8 +15,10 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
+  // 반복 실행은 같은 서버를 쓰므로 이어하기에서 이번 프로젝트만 찾는다.
+  const projectName = `e2e 운영 모델 (${test.info().repeatEachIndex + 1})`;
   const { id } = await api<{ id: string }>('/projects', {
-    name: 'e2e 운영 모델',
+    name: projectName,
     task: 'classification',
   });
   await upload(
@@ -55,7 +57,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   // 화면: 실시간 검사 시작 화면이 이유와 할 일을 말하고 시작 단추를 막는다
   await page.goto(`/p/${id}/operate/inspect`);
   const main = page.locator('#main');
-  await expect(page.getByRole('heading', { name: /시험 검사 모델/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /비운영 검사 모델/ })).toBeVisible();
   await expect(main).toContainText(
     '사진을 종류별로 분류합니다. 합격과 불합격은 판정하지 않습니다.',
   );
@@ -74,7 +76,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const note = page.locator('.usebar .model-note');
   await expect(note).toContainText('운영 모델을 지정하지 않았습니다.');
   await expect(note).toContainText('실시간 검사에는 운영 모델이 필요합니다.');
-  await expect(main).toContainText('종류 분류 · e2e 운영 모델');
+  await expect(main).toContainText(`종류 분류 · ${projectName}`);
   // 긴 사진의 양쪽 끝도 판독 대상이다. 축소한 전체와 100% 원본을 같은 위치에서 확인한다.
   const choose = page.waitForEvent('filechooser');
   await main.getByRole('button', { name: '사진 선택', exact: true }).click();
@@ -158,7 +160,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('heading', { name: '운영 모델 지정' })).toBeVisible();
   // 숫자 먼저: 바뀌는 모델 한 줄, 검증 결과 표, 판단 한 줄(경고 제목), 사유. 설명 전문은 자세히 안에 있다
-  await expect(dialog.getByText('지금 운영 모델').first()).toBeVisible();
+  await expect(dialog.getByText('현재 운영 모델').first()).toBeVisible();
   await expect(dialog.getByRole('rowheader', { name: '놓친 불량' })).toHaveCount(0);
   await expect(dialog).not.toContainText('비교할 검증 불량이 없습니다');
   const validation = dialog.getByRole('row', { name: /^검증 사진/ });
@@ -218,7 +220,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   });
   expect(noReason.status).toBe(422);
   expect(noReason.body.code).toBe('reason_required');
-  await dialog.getByLabel('지정 사유 (필수)').fill('정상 이름표를 정하기 전 시험 운영');
+  await dialog.getByLabel('지정 사유 (필수)').fill('양품 이름표를 정하기 전 시험 운영');
   await confirm.click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('운영 모델을 지정했습니다.', { exact: false })).toBeVisible();
@@ -230,7 +232,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
     await activeFile
   ).setFiles({ name: '확인.png', mimeType: 'image/png', buffer: partImage(504, false) });
   await expect(judged).toContainText('이 판정은 검사 기록에 남지 않습니다.');
-  await expect(judged).not.toContainText(/시험 검사|재검/);
+  await expect(judged).not.toContainText(/비운영 검사|재검/);
   await expect(
     judged.getByRole('link', { name: '기록을 남기려면 폴더 검사를 시작하십시오.' }),
   ).toHaveAttribute('href', `/p/${id}/operate/inspect`);
@@ -241,7 +243,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const row = history.locator('tbody tr');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('지정');
-  await expect(row).toContainText('정상 이름표를 정하기 전 시험 운영');
+  await expect(row).toContainText('양품 이름표를 정하기 전 시험 운영');
   await expect(row).toContainText('경고');
   await expect(row).toContainText('종류 분류');
   await expect(row).not.toContainText(/합격 후보 재검|기준 미충족/);
@@ -260,7 +262,9 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect((await downloading).suggestedFilename()).toMatch(/\.csv$/i);
   await expect(report).toContainText('CSV 파일을 내려받았습니다.');
   await note.getByRole('button', { name: '검사 영향 확인' }).click();
-  await expect(page.getByText(/보정 전후의 놓친 불량과 과검출을 비교할 수 없습니다/)).toBeVisible();
+  await expect(
+    page.getByText(/보정 전후의 불량 오분류와 과검출을 비교할 수 없습니다/),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '검사 영향 확인 실행' })).toHaveCount(0);
 
   await page.goto(`/p/${id}/operate/model`);
@@ -277,7 +281,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect(record.items).toEqual([
     expect.objectContaining({
       modelId: model,
-      reason: '정상 이름표를 정하기 전 시험 운영',
+      reason: '양품 이름표를 정하기 전 시험 운영',
       warning: 'no_defect_comparison',
     }),
   ]);
@@ -285,11 +289,11 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.goto('/');
   const home = page.getByRole('region', { name: '이어하기' });
   await expect(home).toHaveAttribute('aria-busy', 'false');
-  const sorting = home.locator('.recent-row').filter({ hasText: 'e2e 운영 모델' });
+  const sorting = home.locator('.recent-row').filter({ hasText: projectName });
   if (!(await sorting.count())) await home.getByRole('button', { name: /모두 보기/ }).click();
   await expect(sorting).toContainText('종류 분류');
   await expect(sorting).not.toContainText('자동 합격');
-  await expect(page.locator('.pass-line').filter({ hasText: 'e2e 운영 모델' })).toHaveCount(0);
+  await expect(page.locator('.pass-line').filter({ hasText: projectName })).toHaveCount(0);
 
   await page.goto(`/p/${id}/settings`);
   await expect(page.locator('.page-head .lead')).toHaveText(
@@ -307,7 +311,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   // 지정한 뒤에는 실시간 검사 시작 화면이 막지 않는다
   await page.goto(`/p/${id}/operate/inspect`);
   await expect(page.getByRole('heading', { name: /운영 모델/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /시험 검사 모델/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /비운영 검사 모델/ })).toHaveCount(0);
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByText('운영 모델을 먼저 지정하십시오')).toHaveCount(0);
   await expect(startWatch).toBeEnabled();
@@ -346,80 +350,12 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(criterion).toHaveCount(0);
   await expect(headings).toHaveText(overview);
   await expect(page.getByRole('region', { name: '상태' })).toContainText('지정 이력 보기');
-  const safety = `**/projects/${id}/reject-safety`;
-  const stamped = '2026-05-01T04:05:09.111000+00:00';
-  const stopped = { suspended: true, since: 0, limit: 0.05, suspendedAt: stamped };
-  const operation = `**/projects/${id}/operations-status`;
-  let mode = 'matched';
-  await page.route(operation, async (route) => {
-    const response = await route.fetch();
-    const activeRejectStop = {
-      modelId: mode === 'other' ? 'job_01234567' : model,
-      suspendedAt: mode === 'time' ? stamped.replace('.111000', '.222000') : stamped,
-      samples: mode === 'legacy' ? null : 2,
-      overturned: mode === 'legacy' ? null : 2,
-    };
-    await route.fulfill({ response, json: { ...(await response.json()), activeRejectStop } });
-  });
-  await page.route(safety, (route) =>
-    mode === 'down'
-      ? route.abort('connectionreset')
-      : route.fulfill({
-          json: {
-            items: [
-              { ...stopped, modelId: 'job_01234567', samples: 0, overturned: 0 },
-              { ...stopped, modelId: model, samples: 4, overturned: 4 },
-            ],
-          },
-        }),
-  );
-  await page.reload();
-  const notice = page.getByTestId('reject-safety-notice');
-  await expect(notice).toContainText('운영 모델 아님');
-  await expect(notice).not.toContainText('운영 모델 · 모델');
-  await expect(notice).toContainText('자동 불합격 중지 · 운영 모델 ');
-  await expect(notice).toContainText('표본 기록이 없습니다');
-  await expect(notice.getByRole('link', { name: '기준 다시 맞추기' })).toHaveCount(1);
-  await expect(
-    notice.locator('.warn').filter({ hasText: '운영 모델 아님' }).getByRole('link'),
-  ).toHaveCount(0);
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const when = notice
-    .locator('.warn')
-    .filter({ has: page.getByRole('link', { name: '기준 다시 맞추기' }) });
-  await expect(when).toContainText('자동 불합격 중지 · 운영 모델 ');
-  await expect(when).toContainText(/중지 시각 .*\d\d:\d\d:09/);
-  await expect(when).toContainText(zone);
-  const triggered = '중지 당시 불합격 표본 2장 중 2장이 양품이었습니다.';
-  await expect(when).toContainText(triggered);
-  await expect(when).toContainText('현재까지 확인한 불합격 표본 4장 중 4장이 양품이었습니다.');
-  await expect(notice.locator('.warn').filter({ hasText: '운영 모델 아님' })).not.toContainText(
-    triggered,
-  );
-  for (const next of ['time', 'other', 'legacy']) {
-    mode = next;
-    await page.reload();
-    await expect(when).toContainText('현재까지 확인한 불합격 표본 4장');
-    await expect(notice).not.toContainText(triggered);
-    if (next !== 'other')
-      await expect(when).toContainText('중지 당시의 표본 수와 양품 수는 확인할 수 없습니다.');
-  }
-  mode = 'down';
-  await page.reload();
-  await expect(notice).toContainText('자동 불합격 중지 여부를 확인하지 못했습니다.');
-  await expect(notice).toContainText('운영 현황에 중지 기록이 있습니다.');
-  await expect(notice).not.toContainText(/현재까지 확인한|표본 0장/);
-  mode = 'matched';
-  await notice.getByRole('button', { name: '다시 시도' }).click();
-  await expect(when).toContainText(triggered);
-  await expect(notice).not.toContainText('운영 현황에 중지 기록이 있습니다.');
-  await page.unroute(operation);
-  await page.unroute(safety);
+  // 자동 불합격 중지 알림은 서버가 남긴 중지 기록으로 reject-stop.spec.ts에서 확인한다.
   const list = `**/projects/${id}/inspections?archive=*`;
   await page.route(list, (route) => route.abort('connectionreset'));
   await page.reload();
   await expect(page.getByRole('region', { name: '지금 할 일' })).toContainText(
-    '남은 재검과 실시간 검사 상태를 확인할 수 없습니다',
+    '확인 대기 사진과 실시간 검사 상태를 확인할 수 없습니다',
   );
   await expect(page.getByRole('region', { name: '입력' })).toContainText(
     '실시간 검사가 실행 중인지 확인할 수 없습니다.',
@@ -432,7 +368,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const today = page.getByRole('region', { name: '오늘 검사' });
   await expect(today.locator('.op-stats > div').first()).toContainText('3장');
   await expect(page.getByText(/종류 분류에는 자동 합격 기준을 적용하지 않습니다/)).toBeVisible();
-  // 지금 할 일은 서버의 남은 재검 수와 같다 (정상 이름표가 없는 이 프로젝트는 종류 분류라 재검이 없을 수 있다)
+  // 지금 할 일은 서버의 확인 대기 장수와 같다 (양품 이름표가 없는 이 프로젝트는 종류 분류라 재검이 없을 수 있다)
   const done = await api<{ reviewCount: number }>(`/projects/${id}/inspections/${started.body.id}`);
   const tally = today.locator('.op-stats > div');
   await expect(tally.filter({ hasText: '재검 판정' })).toContainText(`${done.reviewCount}장`);
@@ -477,7 +413,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await sections.getByRole('link', { name: '현황' }).click();
   const todo = page.getByRole('region', { name: '지금 할 일' });
   if (done.reviewCount > 0) {
-    await expect(todo).toContainText(`재검 ${done.reviewCount}장`);
+    await expect(todo).toContainText(`확인 대기 ${done.reviewCount}장`);
     await todo.getByRole('button', { name: /확인 시작/ }).click();
     await expect(page).toHaveURL(new RegExp(`/operate/inspect/${started.body.id}$`));
   } else await expect(todo).toContainText('확인할 사진이 없습니다.');
@@ -537,7 +473,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect(failed.status).toBe(202);
   await page.goto(`/p/${id}/operate/inspect/${failed.body.id}`);
   await expect(
-    page.getByText(/재검 1장을 사람이 모두 확인해야 최종 판정이 끝납니다/),
+    page.getByText(/확인 대기 1장을 사람이 모두 확인해야 최종 판정이 끝납니다/),
   ).toBeVisible();
   await expect(page.locator('.review-start')).toContainText('사유를 적어 불합격으로만 마감');
   await page.getByRole('button', { name: '확인 시작', exact: true }).click();
@@ -584,8 +520,27 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
     body: wide,
   });
   expect(wideRun.status).toBe(202);
+  await page.clock.install();
   await page.goto(`/p/${id}/operate/inspect/${wideRun.body.id}`);
+  // 바탕 사진이 열리기 직전에 시계를 멈추고 두 번의 화면 갱신 직후에 누른다.
+  await page.route(
+    '**/view/base.jpg*',
+    async (route) => {
+      await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000));
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.getByText('넓은.png', { exact: true }).click();
+  await expect(review.locator('.review-image')).toHaveAttribute('aria-busy', 'false');
+  await page.clock.runFor(32);
+  await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toBeDisabled();
+  await page.keyboard.press('1');
+  await expect(review.locator('.decide-status')).toContainText(
+    '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
+  );
+  await expect(review.locator('.decide-saved')).toHaveCount(0);
+  await page.clock.resume();
   await expect(review.getByText(/원본은 4,096 × 256픽셀입니다/)).toBeVisible();
   const preview = review.getByRole('link', {
     name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
@@ -613,13 +568,16 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await review.locator('.zs-nav').hover();
   await expect(pixel).toHaveAttribute('data-state', 'off');
   await expect(coords).toHaveText('X — · Y —');
-  await expect(review.locator('.review-verdict')).toHaveText(/^분류 · (갑|을)$/);
+  const verdict = review.locator('.review-verdict');
+  await expect(verdict).toHaveText(/^분류 · (갑|을)$/);
+  const otherPrediction = (await verdict.innerText()).includes('갑') ? '을' : '갑';
   await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toContainText('분류 · 갑');
   await expect(review.getByText(/1–2 종류로 확정/)).toBeVisible();
   await expect(review.getByText(/100%여도 틀릴 수 있습니다/)).toBeVisible();
-  await page.keyboard.press('1');
+  // 원본 픽셀 확인과 사진 이동을 마쳐도 아직 확정 가능 시간이 되지 않았을 수 있다.
+  await confirmKey(page, '1');
   await expect(review.locator('.decide-saved')).toContainText('분류 · 갑');
-  await expect(review.locator('.review-verdict')).toHaveText('분류 · 갑');
+  await expect(verdict).toHaveText('분류 · 갑');
   await expect(review.getByText(/종류를 선택하여|1–2 종류로 확정/)).toHaveCount(0);
   await page.keyboard.press('?');
   const shortcuts = page.getByRole('region', { name: '이 화면 · 한 장씩 확인' });
@@ -673,6 +631,23 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('.drift-facts')).toContainText('불합격');
   await page.locator('summary').filter({ hasText: '종류별 결과' }).click();
   await expect(page.locator('.drift-categories')).toContainText('갑');
+
+  // 넓은 사진에서 실제로 나온 예측의 반대쪽도 확인한다. 앞서 검사한 한 장의 표시용 예측만
+  // 바꾼다. 예측이 갑이든 을이든 1을 한 번 누르면 서버에 갑으로 기록되어야 한다.
+  await page.route(`**/inspections/${started.body.id}/photos?*`, async (route) => {
+    const response = await route.fetch();
+    const rows: InspectionPage = await response.json();
+    for (const item of rows.items) {
+      if (item.name === '운영0.png') item.prediction = otherPrediction;
+    }
+    await route.fulfill({ response, json: rows });
+  });
+  await page.goto(`/p/${id}/operate/inspect/${started.body.id}`);
+  await page.getByText('운영0.png', { exact: true }).click();
+  await expect(verdict).toHaveText(`분류 · ${otherPrediction}`);
+  await confirmKey(page, '1');
+  await expect(review.locator('.decide-saved')).toContainText('분류 · 갑');
+  await expect(verdict).toHaveText('분류 · 갑');
   expect(errors).toEqual([]);
 });
 
@@ -706,7 +681,7 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   const verdict = dialog.locator('.dd-verdict');
   await expect(dialog).toContainText('재검 예상량을 계산하지 못했습니다');
   await expect(verdict).toContainText('다시 지정한 뒤 새 부품의 양품·불량 판정을 확인');
-  await expect(verdict).toContainText('불량을 놓치지 않으면서 놓침 상한이 목표 이내');
+  await expect(verdict).toContainText('불량을 놓치지 않으면서 놓칠 수 있는 비율이 목표 이내');
   await expect(verdict).not.toContainText('평가에서 놓친 불량이 없습니다');
   const failures = dialog.getByRole('cell', { name: '검사 영역 확인 실패' });
   await expect(failures).toHaveCount(2);
@@ -725,20 +700,20 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   await page.getByRole('button', { name: '이전 모델로 되돌리기…' }).click();
   await expect(failures).toHaveCount(1);
   await page.unroute(activeOnly);
-  await dialog.getByRole('button', { name: '지금 운영 모델의 검사 영역 다시 확인' }).click();
+  await dialog.getByRole('button', { name: '현재 운영 모델의 검사 영역 다시 확인' }).click();
   await expect(dialog.getByTestId('designation-region')).toHaveCount(0);
   await dialog.getByRole('button', { name: '취소' }).click();
   expect((await api<{ activeModelId: string }>(`/projects/${id}`)).activeModelId).toBe(second);
 
-  // 다른 담당자가 정상 이름표를 바꾸면 먼저 열어 둔 되돌리기 창으로는 승인하지 않는다.
+  // 다른 담당자가 양품 이름표를 바꾸면 먼저 열어 둔 되돌리기 창으로는 승인하지 않는다.
   const reopen = page.getByRole('button', { name: '이전 모델로 되돌리기…' });
   const restore = dialog.getByRole('button', { name: '이전 모델로 되돌리기', exact: true });
   await reopen.click();
-  await dialog.getByRole('textbox').fill('이전 정상 이름표로 확인');
+  await dialog.getByRole('textbox').fill('이전 양품 이름표로 확인');
   await api(`/projects/${id}`, { normalLabel: '불량' }, 'PATCH');
   await restore.click();
   await expect(dialog.getByRole('alert')).toContainText(
-    '확인하는 동안 정상 이름표가 바뀌었습니다.',
+    '확인하는 동안 양품 이름표가 바뀌었습니다.',
   );
   await expect(restore).toBeDisabled();
   await expect(dialog.getByLabel('지정 사유', { exact: true })).toBeDisabled();
@@ -753,8 +728,8 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   await page.goto(`/p/${id}/result`);
   const evidence = page.locator('#pass-evidence');
   await evidence.getByRole('button', { name: /근거 보기/ }).click();
-  await expect(evidence).toContainText('정상 이름표가 달라 자동 합격을 보류합니다');
-  await expect(evidence).toContainText('이전 평가에서 센 불량 수와 놓침 비율');
+  await expect(evidence).toContainText('양품 이름표가 달라 자동 합격을 보류합니다');
+  await expect(evidence).toContainText('이전 평가의 불량 수와 놓친 비율');
   await expect(evidence).not.toContainText(/가장 빠른 방법|목표 충족까지|평가 근거는 갖추었습니다/);
   await expect(page.locator('[data-figure="review"]')).toContainText('예측 보류');
 
@@ -764,9 +739,9 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   await expect(dialog.getByRole('textbox')).toHaveValue('');
   const recorded = dialog.getByTestId('designation-training');
   await expect(recorded).toContainText('학습 당시');
-  await expect(recorded).toContainText('정상 ‘정상’');
+  await expect(recorded).toContainText('양품 이름표 ‘정상’');
   await expect(dialog).toContainText('현재 기준');
-  await expect(dialog).toContainText('정상 ‘불량’');
+  await expect(dialog).toContainText('양품 이름표 ‘불량’');
   const { candidateTraining, candidate, reasonRequired } = await api<{
     candidateTraining: { evaluation: { missed: number } };
     candidate: { missed: number };
@@ -808,17 +783,17 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   expect(history.items).toHaveLength(2);
   await dialog.getByRole('button', { name: '취소' }).click();
   await reopen.click();
-  await dialog.getByRole('textbox').fill('정상 이름표 변경 전후를 별도로 검토함');
+  await dialog.getByRole('textbox').fill('양품 이름표 변경 전후를 별도로 검토함');
   await restore.click();
   await expect(dialog).toHaveCount(0);
   const saved = page
     .getByRole('table', { name: /운영 모델 지정 이력/ })
     .getByRole('row')
     .nth(1);
-  await expect(saved).toContainText('학습 당시 · 정상 ‘정상’');
+  await expect(saved).toContainText('학습 당시 · 양품 이름표 ‘정상’');
   await expect(saved).toContainText(`놓친 불량 ${candidateTraining.evaluation.missed}장`);
-  await expect(saved).toContainText('지정 당시 · 정상 ‘불량’');
-  await expect(saved).toContainText('정상 이름표 변경 전후를 별도로 검토함');
+  await expect(saved).toContainText('지정 당시 · 양품 이름표 ‘불량’');
+  await expect(saved).toContainText('양품 이름표 변경 전후를 별도로 검토함');
 });
 
 test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 전에 알리고 취소할 수 있다', async ({
@@ -839,6 +814,7 @@ test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 
   );
   const base = '/projects/' + id;
   await page.goto('/p/' + id + '/train');
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
@@ -1010,7 +986,7 @@ test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지�
   await expect(models.getByText('비교 묶음이 다른 모델은 함께 비교할 수 없습니다.')).toBeVisible();
   await models.getByRole('button', { name: '운영 모델로 지정…' }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.getByRole('columnheader', { name: '지금 운영 모델' })).toBeVisible();
+  await expect(dialog.getByRole('columnheader', { name: '현재 운영 모델' })).toBeVisible();
   await expect(
     dialog.getByText('비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.'),
   ).toBeVisible();

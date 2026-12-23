@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { hasTrainedModel, inspectionTask, supportsCalibration, trainingTask } from './tasks';
-import type { CandidateValidation } from '../api/training';
+import type { CandidateValidation, SearchJob } from '../api/training';
 import {
   bestMarks,
   nextSearchChoice,
+  repeatedSearchSeconds,
   sameSearchChoice,
   searchScores,
   searchProgress,
@@ -112,7 +113,7 @@ it('시험 후보는 훈련할 수 있는 일반 모델을 고르고 같은 기�
   expect(nextSearchChoice([base], [first, second])).toEqual(first);
   expect(nextSearchChoice([{ ...base, model: 'patch_only' }], []).model).toBe('patch_only');
 });
-it('분류를 처음 고른 방법과 관계없이 지금의 정상 이름표가 다음 학습 방식을 정한다', () => {
+it('분류를 처음 고른 방법과 관계없이 지금의 양품 이름표가 다음 학습 방식을 정한다', () => {
   for (const task of ['kinds', 'goodbad'] as const) {
     expect(trainingTask({ task, normalLabel: null })).toBe('kinds');
     expect(trainingTask({ task, normalLabel: null, legacyNormalLabels: ['정상'] })).toBe('goodbad');
@@ -413,7 +414,7 @@ describe('비교', () => {
     ]);
     expect(rows.map((r) => r.modelId)).toEqual(['c', 'd', 'b', 'a']);
   });
-  it('정상 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
+  it('양품 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
     expect(
       sortComparison([m('a', null, 0, 0, 4), m('b', null, 0, 0, 1)]).map((r) => r.modelId),
     ).toEqual(['b', 'a']);
@@ -549,6 +550,20 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     expect(metricLine('val', { total: null })).toBeNull();
   });
 
+  it('다시 계산하지 못한 시험 사진 기록은 저장된 놓친 불량을 그대로 두고 그 사실을 붙인다', async () => {
+    const { metricLine } = await import('./training');
+    const line = metricLine('test', { total: 4, missed: 2, wrong: 2, notRecomputed: 1 });
+    expect(line).toBe(
+      '시험 4장: 놓친 불량 2장 · 오분류 2장 · 저장된 기록(사진 1장을 대조하지 못해 다시 계산하지 못함)',
+    );
+    expect(line).not.toContain('미측정');
+    const { operation } = await import('../messages.operation');
+    // 서버가 지정을 거절할 때 쓰는 문장과 같다 (backend/tests/test_held_out_replay_fallback.py).
+    expect(operation.dialog.heldOutNotRecomputed(4, 1)).toBe(
+      '시험 사진 4장 중 1장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.',
+    );
+  });
+
   it('위치를 찾지 못한 불량 사진은 미검과 다른 이름으로 따로 센다 (검출·분할)', async () => {
     const { metricLine } = await import('./training');
     const line = metricLine('val', {
@@ -663,4 +678,46 @@ it('짧은 학습은 분으로 올리지 않고 후보별 초를 더한 뒤 표�
   expect(training.budgetTotal(20.6)).toContain('약 21초');
   expect(totalSeconds([1, 0])).toBeNull();
   expect(totalSeconds([1, NaN])).toBeNull();
+});
+
+describe('자동 학습의 예상 시간', () => {
+  const candidate = (jobId: string, elapsedSeconds: number | null, state = 'done') =>
+    ({
+      jobId,
+      state,
+      options: {},
+      progress: { elapsedSeconds },
+    }) as unknown as SearchJob['candidates'][number];
+  const search = {
+    automatic: true,
+    state: 'done' as SearchJob['state'],
+    maxRuns: 2,
+    candidates: [candidate('a', 34.8), candidate('b', 754.4)],
+  };
+  const same = { estimatedSeconds: 34.8, basis: { samples: [{ jobId: 'a', seconds: 34.8 }] } };
+
+  it('같은 조건으로 끝난 지난 자동 학습의 모든 후보를 더한다', () => {
+    expect(repeatedSearchSeconds(search, same, 2)).toBeCloseTo(789.2);
+  });
+
+  it('조건이 다르거나 첫 후보의 기록만 있으면 말하지 않는다', () => {
+    const none = { estimatedSeconds: null, basis: null };
+    // 사진 수가 달라졌다, 아직 읽지 못했다, 다른 프로젝트의 기록이다
+    expect(repeatedSearchSeconds(search, none, 2)).toBeNull();
+    expect(repeatedSearchSeconds(search, undefined, 2)).toBeNull();
+    const other = { estimatedSeconds: 34.8, basis: { samples: [{ jobId: null, seconds: 34.8 }] } };
+    expect(repeatedSearchSeconds(search, other, 2)).toBeNull();
+    expect(repeatedSearchSeconds(undefined, same, 2)).toBeNull();
+    // 후보 수가 다르거나 직접 고른 후보 시험이다
+    expect(repeatedSearchSeconds(search, same, 4)).toBeNull();
+    expect(repeatedSearchSeconds({ ...search, automatic: false }, same, 2)).toBeNull();
+  });
+
+  it('끝까지 학습하지 못한 후보가 있으면 짧은 합계를 보이지 않는다', () => {
+    for (const second of [candidate('b', 3, 'failed'), candidate('b', null)])
+      expect(
+        repeatedSearchSeconds({ ...search, candidates: [candidate('a', 34.8), second] }, same, 2),
+      ).toBeNull();
+    expect(repeatedSearchSeconds({ ...search, state: 'stopped' }, same, 2)).toBeNull();
+  });
 });

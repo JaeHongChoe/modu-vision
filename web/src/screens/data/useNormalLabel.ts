@@ -60,5 +60,7 @@ export function useNormalLabel(
         declineNormal(projectId, value === '' && saved.normalLabelCleared === undefined),
     });
   };
-  return { setNormal, saveNormal };
+  /** 담당자가 `지정 안 함`이나 `종류만 분류`를 이미 골랐다 */
+  const declined = project?.normalLabelCleared ?? declinedNormal(projectId);
+  return { setNormal, saveNormal, declined };
 }

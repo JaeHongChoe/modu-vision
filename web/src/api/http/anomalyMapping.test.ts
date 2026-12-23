@@ -10,6 +10,7 @@ import {
   missStatement,
   previewAnomalyCounts,
   scoreDigits,
+  scoreRelation,
   thresholdRange,
   moveThreshold,
   thresholdFormatter,
@@ -150,7 +151,7 @@ test('states what the sample can show instead of a raw upper bound', () => {
   const caught = missStatement(parts(16, 0, 0.17075));
   expect(caught).toEqual({ kind: 'caught', parts: 16, upper: 17.1 });
   expect(M.missCaught(16, 17.1)).toBe(
-    '시험한 불량 부품 16개를 모두 찾았습니다. 시험한 부품 수를 고려한 놓침 비율의 95% 상한은 17.1%입니다. 실제 불량을 모두 찾는다는 뜻은 아닙니다.',
+    '시험한 불량 부품 16개를 모두 찾았습니다. 시험한 부품 수를 고려하면 놓칠 수 있는 비율은 17.1% 이하입니다(95% 신뢰). 실제 불량을 모두 찾는다는 뜻은 아닙니다.',
   );
   expect(missStatement(parts(24, 0, 1 - Math.pow(0.05, 1 / 24)))).toEqual({
     kind: 'caught',
@@ -174,6 +175,31 @@ test('rounds scores to the digits that separate photos and narrows the slider to
   expect(range.max).toBe(1);
   expect(range.step).toBe(0.0001);
   expect(thresholdRange([], 0.5)).toEqual({ min: 0.498, max: 0.502, step: 0.0001 });
+});
+
+test('이상 점수가 넓게 퍼져도 기준을 넘나드는 사진을 같은 점수로 표시하지 않는다', () => {
+  const score = 0.9065356254577637;
+  const boundary = 0.9066165089607239;
+  const wide = [score, boundary, 0.3, 0.99];
+  const digits = scoreDigits(wide, [boundary]);
+  expect(wide.slice(0, 2).map((s) => formatScore(s, digits))).toEqual(['0.9065', '0.9066']);
+  expect(scoreDigits([0.1, 0.8, 0.8001], [0.2, null, 0.8])).toBe(4);
+  expect(scoreDigits([0.1, 0.8, 0.8], [0.2, 0.8])).toBe(3);
+});
+
+test('넷째 자리까지 같아도 실제 기준과 같은지, 더 낮은지, 더 높은지 밝힌다', () => {
+  const fmt = (x: number) => formatScore(x, 4);
+  expect(scoreRelation(0.90001, 0.90002, fmt)).toBe('반올림 전 기준 미만');
+  expect(scoreRelation(0.90003, 0.90002, fmt)).toBe('반올림 전 기준 초과');
+  expect(scoreRelation(0.90002, 0.90002, fmt)).toBe('기준과 같음');
+  expect(scoreRelation(0.899, 0.90002, fmt)).toBe('');
+  expect(scoreRelation(null, 0.90002, fmt)).toBe('');
+});
+
+test('대량의 점수도 작은 묶음과 같은 자릿수와 막대 범위를 쓴다', () => {
+  const many = [...Array<number>(200_000).fill(0.55), 0.8];
+  expect(scoreDigits(many)).toBe(scoreDigits([0.55, 0.8]));
+  expect(thresholdRange(many, 0.66)).toEqual(thresholdRange([0.55, 0.8], 0.66));
 });
 
 test('한 칸씩 올렸다 내리면 직접 입력한 기준의 마지막 자리와 시험 판정까지 되돌린다', () => {
