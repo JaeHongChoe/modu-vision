@@ -59,13 +59,15 @@ test('자동 불합격 중지 알림은 서버의 중지 당시 표본과 지금
   await expect(notice).toContainText('표본 기록이 없습니다');
   // 기준을 다시 맞추기까지 모자란 두 수: 서버의 현재 수로 말하고, 다 차기 전에는 맞출 수 있다고 하지 않는다
   const calibration = await api<{
+    available: boolean;
     ready: boolean;
     confirmed: number;
     minimumPhotos: number;
     confirmedRejectCandidates: number;
     minimumRejectCandidates: number;
   }>(`/projects/${project}/models/${model}/calibration`);
-  expect(calibration.ready).toBe(false);
+  expect(calibration).toMatchObject({ available: true, ready: false, confirmed: 4 });
+  expect(calibration.confirmedRejectCandidates).toBe(4);
   const needs = notice.getByTestId('reject-refit-needs');
   await expect(needs).toHaveCount(1);
   await expect(needs).toContainText(

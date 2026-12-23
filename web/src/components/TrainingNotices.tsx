@@ -235,11 +235,12 @@ export function LocationNotice({ counts }: { counts?: { label: string; count: nu
   const shortKinds = short.length;
   const shortLine = short.map(({ label, count }) => S.location.count(label, count)).join(' · ');
   const file = usePretrainedOnServer('detection');
+  const lacksFile = file !== null && file !== 'approved';
   return (
     <div className="warn info location-notice" role="note">
       <b>{S.location.title}</b>
       <dl className="notice-figures">
-        <div className={file && file !== 'approved' ? 'is-short' : undefined}>
+        <div className={lacksFile ? 'is-short' : undefined}>
           <dt>{L.figurePretrained}</dt>
           <dd>
             {L.figurePretrainedValue}

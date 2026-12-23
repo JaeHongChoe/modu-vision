@@ -176,10 +176,10 @@ test('학습 시작 화면은 승인된 파일이 필요하다는 것과 이 서
 
   // 영역 분할: 파일이 있으면 같은 안내가, 없으면 까닭과 할 일을 말하는 경고가 보인다
   const segmentation = main.getByTestId('segmentation-pretrained');
-  await page.goto('/p/sample-segmentation/train?fake=fast');
+  await page.goto('/p/sample-segmentation/train?fake=fast&record=dense-moderate');
   await expect(segmentation).toContainText('운영 검사에는 승인된 사전 학습 파일이 필요합니다');
   await expect(segmentation).toContainText('이 서버의 영역 분할용 파일: 승인된 파일 있음');
-  await page.goto('/p/sample-segmentation/train?fake=fast,no-pretrained');
+  await page.goto('/p/sample-segmentation/train?fake=fast,no-pretrained&record=dense-moderate');
   await expect(main.getByText('사전 학습 없이 처음부터 학습합니다')).toBeVisible();
   await expect(segmentation).toHaveCount(0);
 });
