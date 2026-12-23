@@ -85,6 +85,8 @@ export function ReviewAssignment({
   const [tried, setTried] = useState(false);
   // 내 표시에만 있는 불량을 이름표에 더할지 묻는 중
   const [asking, setAsking] = useState(false);
+  // 사유 없이 누른 단추 (이름표 변경 확인)
+  const [unexplained, setUnexplained] = useState<'keep' | 'remove' | null>(null);
   const toast = useToast();
   // 이름표의 두 사람 확인: 독립 표시를 내야 결정할 수 있고, 일치 점수를 여기서 본다.
   const labelCheck = useLabelCheck(projectId, item);
@@ -252,8 +254,8 @@ export function ReviewAssignment({
   );
   const shortNote = note.trim().length < AM.minReason;
   const confirmChange = () => {
-    setTried(true);
-    if (!deletes || !shortNote) save.mutate({ action: 'agree' });
+    if (deletes && shortNote) return setUnexplained('remove');
+    save.mutate({ action: 'agree' });
   };
   const reject = () => {
     if (!canDecide) return;
@@ -262,8 +264,8 @@ export function ReviewAssignment({
     save.mutate({ action: 'disagree' });
   };
   const keepOriginal = () => {
-    setTried(true);
-    if (!shortNote) save.mutate({ action: 'disagree' });
+    if (shortNote) return setUnexplained('keep');
+    save.mutate({ action: 'disagree' });
   };
   const rejection = item.kind === 'photo' ? claim.data?.rejection : null;
   return place(
@@ -407,7 +409,9 @@ export function ReviewAssignment({
             value={note}
             maxLength={1000}
             required={noteNeeded || deletes}
-            aria-invalid={tried && ((noteNeeded && !note.trim()) || (deletes && shortNote))}
+            aria-invalid={
+              (tried && noteNeeded && !note.trim()) || Boolean(unexplained && shortNote)
+            }
             aria-describedby={noteId + '-hint'}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -508,7 +512,11 @@ export function ReviewAssignment({
             </>
           ) : (
             <>
-              <Button variant={below ? 'default' : 'primary'} disabled={!canDecide} onClick={agree}>
+              <Button
+                variant={result && !below ? 'primary' : 'default'}
+                disabled={!canDecide}
+                onClick={agree}
+              >
                 {D.agree}
               </Button>
               {/* 두 표시가 다르면 어느 쪽도 권하지 않는다 */}
@@ -531,8 +539,8 @@ export function ReviewAssignment({
         )}
       </div>
       {tried && noteNeeded && !note.trim() && <FormError>{D.needNote}</FormError>}
-      {correction && tried && shortNote && (
-        <FormError>{deletes ? removal.needNote : RD.needNote}</FormError>
+      {unexplained && shortNote && (
+        <FormError>{unexplained === 'remove' ? removal.needNote : RD.needNote}</FormError>
       )}
       {save.error && <FormError>{save.error.message}</FormError>}
     </Card>,

@@ -59,17 +59,19 @@ def agree(client, path, item, answer, **extra):
 # ---------------------------------------------------------------- a rejected label (S284)
 
 
-def test_a_rejected_label_of_a_photo_from_a_server_folder_returns_to_its_first_person(team, tmp_path, monkeypatch):
+def test_a_rejected_label_of_a_photo_from_a_server_folder_returns_to_its_first_person(team, tmp_path_factory, monkeypatch):
     app, client = team
     path, _ = setup(app, client, "classification", size=(64, 64))
     admin = login(client, "admin")
     member = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     client.put(path + "/access/assignment", headers=admin, json={"userId": member, "role": "manager"}).raise_for_status()
-    received = tmp_path / "files" / "received"
+    # Outside the data folder of the server: a folder that overlaps with it is refused.
+    files = tmp_path_factory.mktemp("files")
+    received = files / "received"
     source = received / "scratch"
     source.mkdir(parents=True)
     (source / "sorted.png").write_bytes(photo_bytes(72, 72))
-    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path / "files"))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(files))
     added = client.post("/api/v2/server/inspection-folders", headers=admin, json={"name": "입고", "input": str(received)})
     assert added.status_code == 201, added.text
     headers = login(client, "member")

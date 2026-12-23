@@ -16,7 +16,7 @@ export function OutsideOutline({
   color,
   gap = OUTLINE_GAP,
   dashed = false,
-  className,
+  testId,
 }: {
   path: string;
   /** 경로를 모두 감싸는 사각형 */
@@ -26,7 +26,7 @@ export function OutsideOutline({
   color: string;
   gap?: number;
   dashed?: boolean;
-  className?: string;
+  testId?: string;
 }) {
   const id = 'ring' + useId().replace(/:/g, '');
   const px = 1 / Math.max(scale, 1e-6);
@@ -39,7 +39,7 @@ export function OutsideOutline({
   };
   const shape = { d: path, fillRule: 'evenodd' as const, strokeLinejoin: 'round' as const };
   return (
-    <g className={className}>
+    <g data-testid={testId}>
       <mask id={id} maskUnits="userSpaceOnUse" {...area}>
         <path
           {...shape}

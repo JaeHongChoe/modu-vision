@@ -294,6 +294,8 @@ function Checker({
                 stable
                 fill
                 {...image.stage}
+                // 비교 그림은 사진 전체를 맞춤으로 열어 두 사람의 윤곽이 모두 보이게 한다
+                resetKey={image.stage.resetKey + (result ? '-compare' : '')}
                 notice={
                   image.notice ??
                   (firstMask.failed ? (

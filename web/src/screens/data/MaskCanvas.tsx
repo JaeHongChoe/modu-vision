@@ -165,7 +165,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     info,
     classes,
     activeClass,
-    disabled,
+    disabled: held,
     showMask,
     onShowMask,
     onState,
@@ -218,17 +218,19 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const brush = useRef<{ points: [number, number][]; cls: string | null } | null>(null);
   const frame = useRef(0);
 
-  const renditions = photoRenditions(photo);
-  const image = useStagePhoto(photo.id, renditions.base);
-  const ready = image.ready && load.state === 'ready' && load.revision === info.revision;
-  const restored = useRef<MaskStroke[] | null>(null);
   // 이 사진의 불량 표시를 지우는 요청을 맡았으면 지울 영역으로 확대하고, 칠 대신 바깥 윤곽만 그린다.
   const [outline, setOutline] = useState<MaskOutline | null>(null);
   const removed = useRemovedMarks(photo.id, outline && outline.areas);
+  const disabled = held || removed.on;
   const claimed = useRef(removed.on);
   claimed.current = removed.on;
   const outlined = removed.on && strokes.length === 0 && draft.length === 0;
   const outlineBounds = outline && unionRect(outline.areas);
+
+  const renditions = photoRenditions(photo);
+  const image = useStagePhoto(photo.id, renditions.base);
+  const ready = image.ready && load.state === 'ready' && load.revision === info.revision;
+  const restored = useRef<MaskStroke[] | null>(null);
 
   /* ---------- 서버 마스크 읽기 ---------- */
   const [reload, setReload] = useState(0);
@@ -790,7 +792,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
           >
             {outlined && showMask && outline && outlineBounds && (
               <OutsideOutline
-                className="removed-marks"
+                testId="removed-marks"
                 path={outline.path}
                 bounds={outlineBounds}
                 scale={scale}

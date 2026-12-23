@@ -49,6 +49,8 @@ describe('표시를 보여 줄 자리', () => {
       { x: 10, y: 10, width: 102, height: 52 },
     ]);
     expect(markFrames([at(10, 10), at(4000, 3000)])).toHaveLength(2);
+    // 작은 표시 하나는 둘레를 함께 보여 준다
+    expect(markFrames([at(100, 100)])).toEqual([{ x: 74, y: 86, width: 64, height: 40 }]);
     // 큰 표시 하나는 나누지 않는다
     expect(markFrames([{ x: 0, y: 0, width: 4000, height: 3000 }])).toHaveLength(1);
   });

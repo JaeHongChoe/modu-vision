@@ -94,11 +94,19 @@ export function unionRect(rects: readonly MarkRect[]): MarkRect | null {
 /** 이 안에 다 들어오면 100% 이상으로 한 번에 볼 수 있다 (가장 작은 지원 화면의 사진 칸보다 작게) */
 const TOGETHER = { width: 640, height: 320 };
 
+/** 작은 표시는 둘레도 함께 보여야 반사나 무늬와 구별할 수 있다 (원본 픽셀) */
+const AROUND = { width: 64, height: 40 };
+
+function withSurroundings({ x, y, width, height }: MarkRect): MarkRect {
+  const w = Math.max(width, AROUND.width);
+  const h = Math.max(height, AROUND.height);
+  return { x: x - (w - width) / 2, y: y - (h - height) / 2, width: w, height: h };
+}
+
 /** 표시를 보여 줄 자리. 멀리 떨어진 표시를 한 화면에 담으면 작은 불량이 보이지 않으므로 하나씩 보여 준다. */
 export function markFrames(rects: readonly MarkRect[]): MarkRect[] {
   const all = unionRect(rects);
   if (!all) return [];
-  return rects.length > 1 && (all.width > TOGETHER.width || all.height > TOGETHER.height)
-    ? [...rects]
-    : [all];
+  const apart = rects.length > 1 && (all.width > TOGETHER.width || all.height > TOGETHER.height);
+  return (apart ? rects : [all]).map(withSurroundings);
 }

@@ -126,6 +126,7 @@ async function defectPixels(page: Page) {
 
 /** 불량 자리로 확대한다: 포인터 자리를 중심으로 휠을 굴린다 */
 async function zoomToDefect(page: Page, atLeast: number) {
+  await page.getByRole('button', { name: '맞춤', exact: true }).click();
   for (let i = 0; i < 40 && (await zoom(page)) < atLeast; i++) {
     const at = await onScreen(page, DEFECT.x + 6, DEFECT.y + 6);
     await page.mouse.move(at.x, at.y);
@@ -252,16 +253,23 @@ for (const size of SIZES) {
         await plain(agree);
         await plain(reject);
         await expect(bar.locator('.btn.primary')).toHaveCount(0);
-        await zoomToDefect(second, 4);
+        // 비교 그림은 맞춤으로 열려 먼저 표시의 윤곽이 바로 보인다
+        await expect(second.getByRole('button', { name: '맞춤', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
         await expect(second.locator('.lq-mark.first')).toHaveCount(1);
+        await expect(second.locator('.lq-mark.first')).toBeInViewport();
         await capture(second, 'box-3-missed-by-me');
+        await zoomToDefect(second, 4);
+        await capture(second, 'box-3-missed-by-me-close');
         const covered = await defectPixels(second);
         await second.keyboard.press('o');
         await expect(second.locator('.lq-mark')).toHaveCount(0);
         expect((await defectPixels(second)).equals(covered)).toBe(true);
         await second.keyboard.press('o');
         await reject.click();
-        await bar.getByRole('checkbox', { name: '위치·크기 부정확' }).or(bar.getByRole('checkbox').first()).first().check();
+        await bar.getByRole('checkbox', { name: '위치·크기 부정확' }).check();
         await bar.getByRole('button', { name: '반려 확정' }).click();
         await expect(second.locator('.toast')).toHaveText(/^plate\.png: 이름표를 반려했습니다\./);
         await expect(second.locator('#main h1')).toHaveText('오늘');
@@ -292,11 +300,7 @@ for (const size of SIZES) {
           await expect(second.getByRole('button', { name: '내 표시 제출' })).toBeEnabled();
           await zoomToDefect(second, 6);
           await expect(second.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
-          await drag(
-            second,
-            [DEFECT.x, DEFECT.y],
-            [DEFECT.x + DEFECT.w, DEFECT.y + DEFECT.h],
-          );
+          await drag(second, [DEFECT.x, DEFECT.y], [DEFECT.x + DEFECT.w, DEFECT.y + DEFECT.h]);
           await expect(second.getByText('내 표시 1개')).toBeVisible();
           if (answer === 'add') await capture(second, 'box-4-drawn');
           await second.getByRole('button', { name: '내 표시 제출' }).click();
@@ -399,14 +403,16 @@ for (const size of SIZES) {
         await expect(confirm).toBeEnabled();
         await expect(bar).toContainText('윤곽 안의 불량 표시를 지우는 요청입니다.');
         const outline =
-          task === 'detection' ? second.locator('.box[data-box-id]') : second.locator('.removed-marks');
+          task === 'detection'
+            ? second.locator('.box[data-box-id]')
+            : second.getByTestId('removed-marks');
         await expect(outline).toBeVisible();
 
         // 불량이 사진 칸 안에 크게 보인다
         const from = await onScreen(second, DEFECT.x, DEFECT.y);
         const to = await onScreen(second, DEFECT.x + DEFECT.w, DEFECT.y + DEFECT.h);
         const frame = (await viewport(second).boundingBox())!;
-        expect(to.x - from.x).toBeGreaterThan(100);
+        expect(to.x - from.x).toBeGreaterThan(48);
         expect(from.x).toBeGreaterThan(frame.x);
         expect(from.y).toBeGreaterThan(frame.y);
         expect(to.x).toBeLessThan(frame.x + frame.width);
@@ -430,6 +436,22 @@ for (const size of SIZES) {
         await capture(second, `remove-${task}-2-hidden`);
         await second.keyboard.press('o');
         await expect(outline).toBeVisible();
+
+        // 맡은 동안 편집기의 키는 요청을 정하지도, 표시를 바꾸지도 않는다
+        const middle = await onScreen(second, DEFECT.x + 6, DEFECT.y + 6);
+        await second.mouse.click(middle.x, middle.y);
+        for (const key of ['c', '1', 'ArrowRight', 'Shift+ArrowDown', 'Delete', ' ', 'Shift+N']) {
+          await second.keyboard.press(key);
+          await expect(confirm).toBeEnabled();
+        }
+        await drag(second, [DEFECT.x + 2, DEFECT.y + 2], [DEFECT.x + 20, DEFECT.y + 8]);
+        // 박스는 잠시 모았다가 저장하므로 저장할 시간을 준 뒤 서버에서 읽는다
+        await second.waitForTimeout(2_000);
+        await expect(outline).toBeVisible();
+        expect((await stored(page, plate)).revision).toBe(before.revision);
+        const open = (await send(page, plate.project + '/label-requests')).value.items;
+        expect(open).toHaveLength(1);
+        expect(open[0].state).toBe('open');
 
         await plain(confirm);
         await expect(bar.locator('.btn.primary')).toHaveCount(0);
@@ -468,13 +490,20 @@ for (const size of SIZES) {
       const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
       const id: string = created.value.id;
       const project = '/projects/' + id;
-      await send(page, project + '/labels', 'POST', { name: '정상' });
-      await importPhotos(page, id, [{ name: 'sorted.png', data: plate() }], '긁힘');
+      for (const label of ['정상', '긁힘'])
+        expect(
+          (await send(page, project + '/labels', 'POST', { name: label })).status,
+        ).toBeLessThan(300);
+      await importPhotos(page, id, [{ name: 'sorted.png', data: plate() }]);
       expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
       await send(page, project + '/access/assignment', 'PUT', { userId, role: 'labeller' });
       await send(page, project + '/review/settings', 'PUT', { secondCheckPercent: 100 });
       const [photo] = (await send(page, project + '/photos')).value.items;
-      expect(photo.label).toBe('긁힘');
+      const labelled = await send(page, `${project}/photos/${photo.id}`, 'PATCH', {
+        label: '긁힘',
+        revision: photo.revision ?? 0,
+      });
+      expect(labelled.status, JSON.stringify(labelled.value)).toBeLessThan(300);
 
       await claim(second, name, /^두 사람 확인/);
       await second.getByRole('radio', { name: '정상', exact: true }).check();
