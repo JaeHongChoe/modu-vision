@@ -11,15 +11,21 @@ export function outFolder(...parts: string[]) {
   return folder;
 }
 
-export async function signIn(page: Page, username: string, password: string) {
-  await page.goto('/');
+export async function signIn(page: Page, username: string, password: string, address = '/') {
+  await page.goto(address);
   await page.getByLabel('로그인 아이디').fill(username);
   await page.getByLabel('비밀번호', { exact: true }).fill(password);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
 }
 
-export async function signInAsAdmin(page: Page) {
-  await signIn(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+/** 관리자가 서버에 정한 두 주소: 서버의 이름, 서버의 IP 주소 */
+export const BY_NAME = process.env.MV_TEAM_URL!;
+export const BY_NUMBER = `https://${process.env.MV_WINCLIENT_ADDRESS}:${new URL(BY_NAME).port}`;
+/** 같은 서버를 가리키지만 서버에도 인증서에도 정하지 않은 이름 */
+export const NOT_GIVEN = `https://other.example.internal:${new URL(BY_NAME).port}`;
+
+export async function signInAsAdmin(page: Page, address = '/') {
+  await signIn(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!, address);
   await expect(page.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
 }
 
@@ -69,6 +75,20 @@ export async function fitWindow(page: Page, width: number, height: number) {
     expect(Math.max(Math.abs(left.width), Math.abs(left.height))).toBeLessThanOrEqual(2);
   }).toPass({ timeout: 15_000 });
   await session.detach();
+}
+
+/** CSV의 줄을 제목으로 읽는다. 따옴표 안의 쉼표와 줄바꿈은 값의 일부다. */
+export function csvRows(text: string): Record<string, string>[] {
+  const rows: string[][] = [[]];
+  for (const [, quoted, plain, end] of text.matchAll(
+    /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r?\n|$)/g,
+  )) {
+    rows.at(-1)!.push(quoted === undefined ? plain! : quoted.replaceAll('""', '"'));
+    if (end === '') break;
+    if (end !== ',') rows.push([]);
+  }
+  const [heads, ...lines] = rows.filter((row) => row.some((cell) => cell));
+  return lines.map((row) => Object.fromEntries(heads!.map((head, i) => [head, row[i] ?? ''])));
 }
 
 /** 접힌 결과 저장·보관·보고서를 펼친다 */

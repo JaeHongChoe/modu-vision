@@ -25,9 +25,12 @@ git checkout --detach "$MV_RELEASE"
 git rev-parse HEAD
 export MV_DATA="$HOME/.local/share/modu-team"
 export MV_ADMIN=admin
+export MV_ADDRESSES="vision.example.internal 192.0.2.10"
 deploy/check-prerequisites
 deploy/install
 ```
+
+`MV_ADDRESSES`에는 사용자가 브라우저에 입력할 서버의 주소를 모두 적습니다. 서버 이름과 IP 주소를 `https://`와 포트 없이 빈칸이나 쉼표로 나눕니다. **적지 않은 주소로는 로그인할 수 없습니다.** 지정하지 않으면 터미널에서 실행한 처음 설치가 묻습니다. 설치가 끝나면 이 주소로 서비스를 등록하는 명령을 출력합니다. 주소는 나중에도 더하거나 바꿀 수 있습니다. [접속 주소를 더하거나 바꾸기](#접속-주소를-더하거나-바꾸기)
 
 최초 설치에서는 터미널에서 첫 관리자 비밀번호를 두 번 입력합니다. 두 입력이 같아야 계정이 만들어집니다. 비밀번호는 12자 이상이며 같은 글자의 반복, `1234`·`abcd`·`qwerty` 같은 연속, 관리자 로그인 아이디가 들어간 것, 저장소에 들어 있는 흔한 비밀번호 목록(`backend/common_passwords.txt`)에 있거나 그 단어에 숫자·기호만 붙인 것은 거절합니다. 거절되면 까닭을 보이고 다시 묻습니다(세 번까지). 설치하는 관리자가 직접 정한 비밀번호이므로 첫 로그인 때 바꾸라고 요구하지 않습니다. 비밀번호는 명령 인수, 환경 변수, 배포 파일, 이력이나 로그에 남기지 마십시오. 설치의 마지막 단계(`backend.team_server init`)에서 비밀번호를 입력합니다. 원격 접속을 `ssh -t`로 열면 터미널이 있으므로 그대로 입력하면 됩니다. 설치기는 Python 3.13 백엔드와 GetiTune 환경을 별도로 구성하고 웹을 HTTP API 및 팀 로그인 모드로 빌드합니다. 같은 데이터의 계정 DB에 계정이 있으면 관리자 생성 절차가 생략됩니다.
 
@@ -47,7 +50,7 @@ shred -u "$HOME/.mv-admin-pw" || rm -f -- "$HOME/.mv-admin-pw"
 
 **같은 서버의 다른 설치.** 설치는 내려받기 전에 같은 서버의 다른 설치를 확인합니다(`deploy/check-other-installation`). 같은 데이터 폴더(`MV_DATA`)를 쓰는 서버가 실행 중이면 멈추고, 먼저 서버를 멈추거나(`systemctl --user stop modu-team`, 업그레이드는 `deploy/upgrade`가 멈춤) 다른 `MV_DATA`를 지정하라고 안내합니다. 다른 데이터 폴더의 설치가 실행 중이면 `[another_installation]` 경고와 함께 바꿀 것(다른 `MV_DATA`, 다른 `--port`와 `--origin`의 포트, 상시 서비스는 계정마다 하나)을 보이고 계속합니다. 이 계정에 다른 체크아웃의 서비스가 이미 등록되어 있으면 알립니다. [서버당 설치 하나](#서버당-설치-하나)
 
-**HTTPS 인증서.** 서버는 인증서 없이 시작하지 않습니다. 설치 끝에 `$MV_DATA/tls/server.crt`가 없으면, 터미널에서 실행한 처음 설치는 시험·시연용 자체 서명 인증서를 지금 만들지 묻습니다. 자동 설치에서는 `MV_TLS=self-signed`(이름은 `MV_TLS_NAME`, 기본은 서버 이름)를 지정하면 같은 일을 합니다. 지정하지 않으면 인증서를 준비하는 방법만 출력합니다. 이미 있는 인증서는 바꾸지 않습니다. 운영 인증서와 바꾸는 방법은 [2절](#2-https-및-브라우저-접속)을 따르십시오.
+**HTTPS 인증서.** 서버는 인증서 없이 시작하지 않습니다. 설치 끝에 `$MV_DATA/tls/server.crt`가 없으면, 터미널에서 실행한 처음 설치는 시험·시연용 자체 서명 인증서를 지금 만들지 묻습니다. 자동 설치에서는 `MV_TLS=self-signed`를 지정하면 같은 일을 합니다. 인증서에는 `MV_ADDRESSES`의 이름과 IP 주소가 모두 들어갑니다(지정하지 않으면 서버 이름). 지정하지 않으면 인증서를 준비하는 방법만 출력합니다. 이미 있는 인증서는 바꾸지 않습니다. 이전 판의 자체 서명 인증서만 예외입니다([이전 판의 자체 서명 인증서](#이전-판의-자체-서명-인증서)). 운영 인증서와 바꾸는 방법은 [2절](#2-https-및-브라우저-접속)을 따르십시오.
 
 ### GPU와 선택 엔진을 포함한 설치
 
@@ -205,11 +208,7 @@ deploy/run --host 0.0.0.0 --port 8443 --origin https://vision.factory:8443 \
 아래 시험 예는 학습과 검사 판정을 모두 CPU에서 실행합니다. `MV_DEVICE=cpu`만 지정하면 검사 판정에서 GPU를 쓸 수 있으므로 `CUDA_VISIBLE_DEVICES=`와 `MV_INSPECTION_DEVICE=cpu`를 함께 지정합니다. 시험에서만 localhost SAN을 가진 자체 서명 인증서를 사용할 수 있습니다. 루프백으로 바인딩하고, `curl --cacert "$MV_DATA/tls/server.crt" https://localhost:8443/`처럼 시험 인증서를 지정하십시오. 운영 브라우저에서는 경고 없이 공식 주소로 접속하는지 확인하십시오.
 
 ```bash
-umask 077
-install -d -m 700 "$MV_DATA/tls"
-openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj '/CN=localhost' \
-  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
-  -keyout "$MV_DATA/tls/server.key" -out "$MV_DATA/tls/server.crt"
+deploy/self-signed-cert --name localhost --days 30
 CUDA_VISIBLE_DEVICES= MV_INSPECTION_DEVICE=cpu MV_DEVICE=cpu \
   deploy/run --host 127.0.0.1 --port 8443 --origin https://localhost:8443 \
   --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key"
@@ -217,22 +216,31 @@ CUDA_VISIBLE_DEVICES= MV_INSPECTION_DEVICE=cpu MV_DEVICE=cpu \
 
 ### 자체 서명 인증서 바로 만들기
 
-인증서가 아직 없는 시범·시연 서버는 `deploy/self-signed-cert --name vision.example.internal`로 `$MV_DATA/tls/server.crt`와 `server.key`(권한 600)를 만들 수 있습니다. 이름(SAN)에는 지정한 이름과 `localhost`, `127.0.0.1`이 들어가고 유효 기간은 기본 365일(`--days`)입니다. 상시 서비스를 등록할 때 `deploy/install-service --self-signed --origin https://vision.example.internal:8443`을 쓰면 `--origin`의 이름으로 같은 인증서를 만듭니다. 두 경우 모두 이미 있는 파일은 바꾸지 않습니다.
+인증서가 아직 없는 시범·시연 서버는 `deploy/self-signed-cert --name vision.example.internal --name 192.0.2.10`으로 `$MV_DATA/tls/server.crt`와 `server.key`(권한 600)를 만들 수 있습니다. 사용자가 입력하는 주소마다 `--name`을 적습니다. 인증서의 이름(SAN)에는 지정한 이름과 IP 주소, `localhost`, `127.0.0.1`이 들어가고 유효 기간은 기본 365일(`--days`)입니다. 상시 서비스를 등록할 때 `deploy/install-service --self-signed`를 쓰면 모든 `--origin`의 이름으로 같은 인증서를 만듭니다.
 
-자체 서명 인증서는 어느 인증 기관도 보증하지 않으므로 브라우저가 "안전하지 않음" 경고를 보입니다. 경고를 없애려면 팀 PC마다 공개 인증서 `server.crt`를 신뢰하도록 설치해야 하고, 그 전에 출력된 SHA-256 지문을 별도 경로로 대조하십시오. 운영 전에는 사내 인증 기관이나 공인 인증 기관에서 접속 주소가 들어간 인증서를 받아 같은 경로의 두 파일을 덮어쓰고(개인 키는 권한 600) `systemctl --user restart modu-team`으로 다시 시작하십시오.
+이 인증서는 서버 자신의 이름만 증명하며 다른 인증서에 서명할 수 없습니다(`CA:FALSE`, 서버 인증 전용). 이 인증서를 신뢰한 PC가 신뢰하는 것은 이 서버의 주소뿐입니다.
+
+자체 서명 인증서는 어느 인증 기관도 보증하지 않으므로 브라우저가 "안전하지 않음" 경고를 보입니다. 경고를 없애려면 팀 PC마다 공개 인증서 `server.crt`를 신뢰하도록 설치해야 하고, 그 전에 출력된 SHA-256 지문을 별도 경로로 대조하십시오. Windows PC의 절차는 [Windows PC에서 접속하기](manual/windows-clients.md#3-인증서)에 있습니다. 운영 전에는 사내 인증 기관이나 공인 인증 기관에서 접속 주소가 들어간 인증서를 받아 같은 경로의 두 파일을 덮어쓰고(개인 키는 권한 600) `systemctl --user restart modu-team`으로 다시 시작하십시오.
+
+만료되기 전에 같은 이름으로 새로 만들려면 `deploy/self-signed-cert --renew`를 실행하고 서비스를 다시 시작합니다. 이 명령으로 만든 인증서만 바꾸며, 이전 인증서는 `server.crt.<시각>`으로 남기고 이전 개인 키는 삭제합니다. 새 인증서는 PC마다 다시 신뢰하게 해야 합니다.
+
+### 이전 판의 자체 서명 인증서
+
+이전 판의 `deploy/self-signed-cert`가 만든 인증서는 다른 사이트의 인증서에도 서명할 수 있었습니다. 이 인증서를 신뢰한 PC는 서버의 개인 키로 서명한 모든 사이트를 신뢰합니다. 업그레이드는 이 인증서를 같은 이름의 새 인증서로 바꿉니다. 업그레이드 사전 점검이 서비스를 멈추기 전에 `자체 서명 인증서 교체 예정`이라고 알립니다. 업그레이드가 끝나면 이전 인증서를 신뢰하던 모든 PC와 라인 PC에서 다음 두 가지를 진행하십시오.
+
+1. 새 `server.crt`를 신뢰하도록 설치합니다. 라인 PC는 `certificate`에 적은 파일도 바꿉니다.
+2. 이전 인증서를 제거합니다. 설치 출력에 Windows PC에서 실행할 제거 명령이 나옵니다. 출력을 놓쳤으면 `openssl x509 -in "$HOME/.local/share/modu-team/tls/server.crt.<시각>" -noout -fingerprint -sha1`로 이전 인증서의 지문을 확인하십시오.
+
+직접 만들었거나 발급받은 인증서는 바꾸지 않습니다. 그 인증서가 다른 인증서에 서명할 수 있으면 설치가 경고합니다.
 
 ### 내부 시연 예시
 
 사무실에서 접근하는 내부 시연에는 접근을 허용한 사내망에서 1년짜리 자체 서명 인증서를 사용할 수 있습니다. 아래 주소는 시연 서버 예시입니다. 인증서의 SHA-256 지문을 별도 경로로 대조한 후 공개 인증서 `server.crt`를 시연 PC에 설치하여 신뢰를 설정하십시오. 개인 키는 서버에 보관하십시오.
 
 ```bash
-umask 077
-install -d -m 700 "$MV_DATA/tls"
-openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=vision.example.internal' \
-  -addext 'subjectAltName=DNS:vision.example.internal' \
-  -keyout "$MV_DATA/tls/server.key" -out "$MV_DATA/tls/server.crt"
-openssl x509 -in "$MV_DATA/tls/server.crt" -noout -fingerprint -sha256
+deploy/self-signed-cert --name vision.example.internal --name 192.0.2.10
 deploy/run --host 0.0.0.0 --port 8443 --origin https://vision.example.internal:8443 \
+  --origin https://192.0.2.10:8443 \
   --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key"
 # 시연 PC에서 공개 인증서를 지정하여 접속을 확인합니다.
 curl --cacert server.crt https://vision.example.internal:8443/
@@ -269,14 +277,14 @@ location / {
 
 ```bash
 deploy/install-service --host 0.0.0.0 --port 8443 --origin https://vision.example.internal:8443 \
-  --cert /absolute/path/to/server.crt --key /absolute/path/to/server.key
+  --origin https://192.0.2.10:8443 --cert /absolute/path/to/server.crt --key /absolute/path/to/server.key
 ```
 
 한글이나 공백이 있는 경로는 셸에서 따옴표로 묶으십시오. 재등록할 때 기존 환경 파일의 `MV_DATA`와 지정한 데이터 폴더가 다르면 등록을 중단합니다. 먼저 기존 서버의 데이터를 백업하고 사용할 데이터 폴더와 가중치 저장 위치, 인증서 경로를 대조하십시오. `MODU_INSPECTION_ROOTS`를 명시하면 서비스 환경 파일과 쓰기 허용 목록을 함께 갱신합니다. 지정하지 않으면 기존 값을 유지합니다. 고정 경로를 모두 해제하려면 빈 값으로 지정하십시오.
 
 `--no-start`를 주면 파일만 쓰고 켜지 않습니다. 인증서가 없으면 멈추고 `--cert`·`--key` 또는 `--self-signed`(2절 [자체 서명 인증서](#자체-서명-인증서-바로-만들기))를 안내합니다. 아무것도 쓰기 전에 두 가지를 확인합니다. `--port`를 이 서버의 다른 프로그램이 쓰고 있으면 멈추고 빈 포트를 고르라고 안내합니다(`--port`와 `--origin`의 포트를 함께 바꿉니다). 이 계정에 다른 체크아웃의 서비스가 등록되어 있으면 서비스 이름(`modu-team`)이 같아 덮어쓰게 되므로 멈춥니다. 그 설치를 그만 쓰기로 했으면 그 체크아웃에서 `deploy/uninstall`을 실행하거나, 이 체크아웃으로 바꾼다는 뜻으로 `--replace`를 붙이십시오. `deploy/run`도 시작하기 전에 `--port`가 비어 있는지 확인합니다. 직접 등록하려면 아래 절차를 따르십시오.
 
-서비스용 환경 설정은 `~/.config/modu-team/env`에 두고 권한을 600으로 설정하십시오. `install -d -m 700 ~/.config/modu-team`으로 폴더를 준비하십시오. 그 안에 환경 파일을 작성하고 `chmod 600 ~/.config/modu-team/env`를 실행하십시오. 아래 값을 설치 경로로 바꾸십시오. 환경 파일은 셸 변수 확장 없이 읽히므로 `$HOME` 대신 실제 절대 경로를 입력하십시오. 아래 항목은 절대 경로를 사용하십시오. 예제 유닛은 기본 체크아웃과 데이터 경로 및 localhost 시험 인증서를 사용합니다. 체크아웃, `MV_DATA`, 인증서가 다르면 유닛의 `WorkingDirectory`, `ExecStart`, `ExecStopPost`를 함께 수정하십시오. 팀 PC에 공개할 때는 `ExecStart`에 접속 허용 인터페이스의 `--host`와 실제 `--origin`을 지정하십시오. 예시의 `--origin`을 그대로 두어 브라우저의 HTTPS 주소나 포트와 다르면 로그인 요청이 HTTP 403으로 거부됩니다. 앞 절에서 수동으로 시험 기동했다면 먼저 그 프로세스를 종료하십시오.
+서비스용 환경 설정은 `~/.config/modu-team/env`에 두고 권한을 600으로 설정하십시오. `install -d -m 700 ~/.config/modu-team`으로 폴더를 준비하십시오. 그 안에 환경 파일을 작성하고 `chmod 600 ~/.config/modu-team/env`를 실행하십시오. 아래 값을 설치 경로로 바꾸십시오. 환경 파일은 셸 변수 확장 없이 읽히므로 `$HOME` 대신 실제 절대 경로를 입력하십시오. 아래 항목은 절대 경로를 사용하십시오. 예제 유닛은 기본 체크아웃과 데이터 경로 및 localhost 시험 인증서를 사용합니다. 체크아웃, `MV_DATA`, 인증서가 다르면 유닛의 `WorkingDirectory`, `ExecStart`, `ExecStopPost`를 함께 수정하십시오. 팀 PC에 공개할 때는 `ExecStart`에 접속 허용 인터페이스의 `--host`와 실제 `--origin`을 지정하십시오. 예시의 `--origin`을 그대로 두어 브라우저의 HTTPS 주소나 포트와 다르면 로그인 요청이 HTTP 403으로 거부되고, 로그인 화면이 접속할 주소를 알려 줍니다. 앞 절에서 수동으로 시험 기동했다면 먼저 그 프로세스를 종료하십시오.
 
 ```ini
 MV_DATA=/absolute/path/to/team-data
@@ -303,6 +311,22 @@ journalctl --user -u modu-team -n 100 --no-pager
 ```
 
 한 데이터 디렉터리에 한 서비스 프로세스와 한 Uvicorn 워커를 사용하십시오. 사용자 서비스 관리자 상태는 `systemctl --user is-system-running`으로 확인하십시오. 설치 스크립트는 사용자 유닛을 등록하지 않습니다. 위 명령으로 유닛을 활성화해도 linger가 꺼져 있으면 사용자 관리자는 일반적으로 첫 로그인 때 시작합니다. 로그인 전부터 검사하려면 시스템 관리자가 서비스 계정 이름으로 `sudo loginctl enable-linger <서비스계정>`을 실행해야 합니다. 서비스 계정에서 `loginctl show-user "$USER" -p Linger`로 설정을 확인하고, `Linger=yes`인지 확인하십시오. 예약 백업도 사용자 서비스 관리자가 동작하는 동안 실행됩니다.
+
+### 접속 주소를 더하거나 바꾸기
+
+서버는 `--origin`에 적은 주소에서 온 로그인과 변경 요청만 받습니다. 주소는 `--origin`을 되풀이하여 여러 개를 적으며, 첫 주소는 알림 메일의 링크와 사내 계정 로그인의 돌아오는 주소로도 씁니다. 다시 설치하지 않고 다음 순서로 바꿉니다.
+
+1. 진행 중인 검사와 학습이 없을 때 서비스를 멈춥니다: `systemctl --user stop modu-team`
+2. 계속 쓸 주소와 새 주소를 **모두** 적어 다시 등록합니다. 서비스가 새 설정으로 시작됩니다.
+
+   ```bash
+   deploy/install-service --host 0.0.0.0 --port 8443 --self-signed \
+     --origin https://vision.example.internal:8443 --origin https://192.0.2.10:8443
+   ```
+
+3. `--self-signed`를 붙이면 `deploy/self-signed-cert`로 만든 인증서에 새 주소가 없을 때 모든 주소가 들어간 새 인증서로 바꿉니다. 이때 PC마다 새 인증서를 신뢰하도록 다시 설치하고 이전 인증서를 제거하십시오. 발급받은 인증서는 바꾸지 않습니다. 주소가 빠져 있으면 경고가 나오므로, 그 주소가 들어간 인증서를 발급받아 교체하십시오.
+
+이전에 `--cert`와 `--key`를 지정했다면 다시 등록할 때도 함께 지정하십시오.
 
 ### 서버당 설치 하나
 

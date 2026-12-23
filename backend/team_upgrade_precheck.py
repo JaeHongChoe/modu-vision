@@ -289,11 +289,30 @@ def single_person_line_passes(project_dir):
         return 0  # An unreadable ledger is reported by the upgrade itself, never guessed at here.
 
 
+def signing_certificate(data):
+    """The certificate of an earlier deploy/self-signed-cert, which could sign for other sites: the upgrade replaces it.
+    The same conditions as ``--signs-others`` there; a certificate that cannot be read is left to the installer."""
+    try:
+        from cryptography import x509
+        certificate = x509.load_pem_x509_certificate((data / "tls/server.crt").read_bytes())
+        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        return (certificate.subject == certificate.issuer
+                and certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+                and [str(name.value) for name in names][-2:] == ["localhost", "127.0.0.1"])
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
     data = Path(sys.argv[1])
     cache = Path(os.environ.get("PRETRAINED_WEIGHTS_CACHE_DIR") or data / "state/getitune-weights")
     normal_checks = []
     rows = list(affected(data, cache, normal_checks=normal_checks))
+    if signing_certificate(data):
+        print("업그레이드 시 자체 서명 인증서 교체 예정 | 이전 판이 만든 인증서는 다른 사이트의 인증서에도 서명할 수 있습니다. "
+              "새 인증서로 바뀌면 이 서버에 접속하는 PC와 라인 PC마다 새 인증서를 신뢰하도록 설치하고 이전 인증서를 "
+              "제거해야 합니다. 라인 PC는 새 인증서를 받을 때까지 서버에 연결하지 못해 부품을 재검으로 보냅니다.",
+              file=sys.stderr)
     for directory in normal_checks:
         print(f"업그레이드 시 양품 이름표 확인 예정 | {directory.name} | "
               "기존 이름에서 하나로 정해지면 기록합니다. 그 외에는 라인 검사를 중지하고 사진을 재검으로 보냅니다.",

@@ -194,6 +194,12 @@ export class SessionError extends Error {
 export const USERNAME_PATTERN = '[A-Za-z0-9_.@\\-]{3,80}';
 export const validUsername = (name: string): boolean => /^[A-Za-z0-9_.@-]{3,80}$/.test(name);
 
+/** 관리자가 정한 접속 주소. 주소가 아닌 값은 화면에 옮기지 않는다. */
+const addressesOf = (err: SessionError): string[] =>
+  (Array.isArray(err.details.addresses) ? err.details.addresses : []).filter(
+    (address): address is string => typeof address === 'string' && /^https:\/\/\S+$/.test(address),
+  );
+
 /**
  * 계정 서버의 거절을 문장으로. 지금 서버는 {code, message, details}의 code로 정한다 (team_server.account_error).
  * code가 없는 이전 서버만 영어 설명(detail)으로 짐작한다.
@@ -216,6 +222,10 @@ export function accountError(err: unknown, action?: 'login'): string {
       return M.accountInvalid;
     case 'invalid_display_name':
       return M.displayNameInvalid;
+    case 'address_not_allowed':
+      return M.addressNotAllowed(addressesOf(err));
+    case 'address_unconfirmed':
+      return M.addressUnconfirmed;
     case 'forbidden':
       return M.forbidden;
     case 'last_administrator':

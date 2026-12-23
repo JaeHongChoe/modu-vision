@@ -18,7 +18,7 @@ wsl.exe --import $Distro (Join-Path $work 'disk') $image --version 2
 Check 'wsl --import'
 $here = Inside $PSScriptRoot
 $repo = Inside (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-foreach ($file in 'linux_root.sh', 'linux_server.sh', 'linux_screens.sh') {
+foreach ($file in 'linux_root.sh', 'linux_server.sh', 'linux_screens.sh', 'linux_forged.sh') {
   # The checkout on Windows may carry CRLF line ends.
   wsl.exe -d $Distro -u root -- bash -c "tr -d '\r' < '$here/$file' > /opt/$file && chmod 755 /opt/$file"
   Check "copying $file"
@@ -33,8 +33,9 @@ Start-Sleep 5
 wsl.exe -d $Distro -u inspector -- bash /opt/linux_server.sh $repo $Name $Port
 Check 'the server'
 
+# The name of the server, and a name that was given neither to the server nor to its certificate.
 $guest = (wsl.exe -d $Distro -u root -- hostname -I).Trim().Split(' ')[0]
-Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n$guest $Name"
+Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n$guest $Name`r`n$guest other.example.internal"
 $certificate = Join-Path $work 'server.crt'
 wsl.exe -d $Distro -u inspector -- cat /home/inspector/.local/share/modu-team/tls/server.crt | Set-Content -Encoding ascii $certificate
 $word = (wsl.exe -d $Distro -u inspector -- cat /home/inspector/first-word).Trim()

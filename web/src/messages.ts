@@ -1269,6 +1269,12 @@ export const accounts = {
   stateDisabled: '사용 중지됨',
   resetAria: (name: string) => `${name}의 새 비밀번호`,
   forbidden: '관리자만 볼 수 있는 화면입니다.',
+  addressNotAllowed: (addresses: readonly string[]) =>
+    addresses.length
+      ? `이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ${addresses.join(', ')}`
+      : '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오.',
+  addressUnconfirmed:
+    '서버가 접속 주소를 확인하지 못했습니다. 서버 관리자에게 HTTPS와 프록시 설정 확인을 요청하십시오.',
   creator: (name: string) => `처음 만든 사람 ${name}`,
   jobCreator: (name: string) => `학습 요청자 ${name}`,
   trainer: (name: string) => `최근 학습 요청자 ${name}`,

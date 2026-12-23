@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { bytesOnReload, connection, signIn, signInAsAdmin } from './steps';
+import {
+  BY_NAME,
+  BY_NUMBER,
+  bytesOnReload,
+  connection,
+  NOT_GIVEN,
+  signIn,
+  signInAsAdmin,
+} from './steps';
 
 /**
  * 서버의 자체 서명 인증서를 Windows가 아직 신뢰하지 않을 때 사람이 보는 것과, 그대로 계속했을 때 되는 것.
@@ -35,31 +43,29 @@ test('신뢰하기 전에는 브라우저가 경고로 막고, 계속하면 화�
   console.log(`program files fetched again on a reload: ${again} bytes`);
 });
 
-test('인증서에 없는 주소와 서버에 정한 것과 다른 주소로 열면 어떻게 되는가', async ({
+test('정하지 않은 주소에서는 로그인할 수 없고, 로그인 화면이 접속할 주소를 알려 준다', async ({
   browser,
 }) => {
-  const port = new URL(process.env.MV_TEAM_URL!).port;
-  // 번호 주소: 인증서의 이름과 다르다
   const strict = await browser.newPage();
-  const failed = await strict.goto(`https://${process.env.MV_WINCLIENT_ADDRESS}:${port}/`).then(
+  const failed = await strict.goto(NOT_GIVEN).then(
     () => 'opened',
-    (error: Error) => error.message.split('\n')[0]!,
+    (error: Error) => error.message,
   );
-  console.log(`by its number: ${failed.replace(/https?:\S+/g, '<address>')}`);
   expect(failed).toMatch(/ERR_CERT_(AUTHORITY|COMMON_NAME)_INVALID/);
   await strict.close();
 
-  // 경고를 지나가도 서버는 정한 주소가 아닌 곳의 로그인을 받지 않는다
-  const context = await browser.newContext({
-    baseURL: `https://${process.env.MV_WINCLIENT_ADDRESS}:${port}`,
-    ignoreHTTPSErrors: true,
-  });
+  // 경고를 지나가도 서버는 관리자가 정한 주소가 아닌 곳의 로그인을 받지 않는다
+  const context = await browser.newContext({ baseURL: NOT_GIVEN, ignoreHTTPSErrors: true });
   const page = await context.newPage();
   const answer = page.waitForResponse('**/api/session/login');
   await signIn(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   expect((await answer).status()).toBe(403);
-  const alert = page.getByRole('alert').first();
-  await expect(alert).toBeVisible();
-  console.log(`signing in at another address: ${await alert.innerText()}`);
+  await expect(page.getByRole('alert').first()).toHaveText(
+    '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ' +
+      `${BY_NAME}, ${BY_NUMBER}`,
+  );
+  expect(await context.cookies()).not.toContainEqual(
+    expect.objectContaining({ name: '__Host-mv-session' }),
+  );
   await context.close();
 });

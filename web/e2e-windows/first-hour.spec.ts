@@ -10,21 +10,58 @@ import { resultInspection } from '../e2e/result-actions';
 import { partImage, writeFolder } from '../e2e-http/images';
 import {
   ask,
+  BY_NAME,
+  BY_NUMBER,
   bytesOnReload,
   connection,
+  csvRows,
+  NOT_GIVEN,
   openRunFolds,
   outFolder,
   signIn,
   signInAsAdmin,
 } from './steps';
 
-test('신뢰한 뒤에도 서버의 번호 주소로 열면 이름이 다르다는 경고로 막힌다', async ({ page }) => {
-  const { port } = new URL(process.env.MV_TEAM_URL!);
-  const failed = await page.goto(`https://${process.env.MV_WINCLIENT_ADDRESS}:${port}/`).then(
+for (const [what, address] of [
+  ['이름', BY_NAME],
+  ['IP 주소', BY_NUMBER],
+] as const)
+  test(`신뢰한 뒤에는 서버의 ${what}로 열어도 안전한 연결이고 로그인하여 저장할 수 있다`, async ({
+    page,
+  }) => {
+    await page.goto(address);
+    await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
+    expect(await connection(page)).toEqual({
+      securityState: 'secure',
+      certificateError: undefined,
+    });
+    await signInAsAdmin(page, address);
+    expect(new URL(page.url()).origin).toBe(address);
+    // 로그인만이 아니라 바꾸는 요청도 이 주소에서 받는다
+    const made = await ask(page, '/projects', 'POST', {
+      name: `${what}로 접속 ` + randomBytes(3).toString('hex'),
+      task: 'classification',
+    });
+    expect(made.status).toBeLessThan(300);
+  });
+
+test('신뢰한 인증서에 없는 이름으로 열면 이름이 다르다는 경고로 막힌다', async ({ page }) => {
+  const failed = await page.goto(NOT_GIVEN).then(
     () => 'opened',
     (error: Error) => error.message,
   );
   expect(/ERR_\w+/.exec(failed)?.[0]).toBe('ERR_CERT_COMMON_NAME_INVALID');
+});
+
+test('서버의 개인 키로 서명한 다른 사이트의 인증서는 신뢰하지 않는다', async ({ page }) => {
+  // scripts/ci/windows-client/linux_forged.sh가 이 이름의 인증서를 서버의 키로 서명해 열어 두었다
+  const failed = await page.goto('https://other.example.internal:8444/').then(
+    () => 'opened',
+    (error: Error) => error.message,
+  );
+  const reason = /ERR_\w+/.exec(failed)?.[0];
+  console.log(`a site signed with the server's key: ${reason}`);
+  expect(reason).toMatch(/^ERR_CERT_(AUTHORITY_INVALID|INVALID)$/);
 });
 
 /**
@@ -49,12 +86,13 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
     console.log(`saved: ${file.suggestedFilename()}`);
     return { path, bytes: readFileSync(path) };
   };
-  const csv = async (download: Promise<Download>, ...words: string[]) => {
+  const csv = async (download: Promise<Download>) => {
     const { bytes } = await keep(download);
     // 바이트 순서 표시(BOM)가 있어야 Windows의 표 계산 프로그램이 UTF-8로 읽는다
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    for (const word of words) expect(text).toContain(word);
+    expect(text).toContain('\r\n');
+    return csvRows(text.slice(1));
   };
   try {
     await test.step('신뢰한 인증서: 경고 없이 열리고 안전한 연결이다', async () => {
@@ -162,6 +200,7 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       await expect(rows.filter({ hasText: '부품 1 앞면.png' })).toBeVisible();
     });
 
+    let photo = '';
     await test.step('한 장씩 확인: 사진을 보고 F 키로 한 장을 불합격으로 확정한다', async () => {
       await page.getByRole('button', { name: '확인 시작' }).click();
       const review = page.getByLabel('한 장씩 확인');
@@ -173,6 +212,8 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         await ask(page, `/projects/${id}/inspections/${run}/photos?limit=100`)
       ).value.items.find((row: { id: number }) => row.id === shown);
       expect(decided).toMatchObject({ decision: 'NG', decisionRevision: 1 });
+      photo = decided.name;
+      console.log(`decided by a person: ${photo}`);
     });
 
     await test.step('운영 화면: 남은 재검이 보인다', async () => {
@@ -180,16 +221,31 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       await expect(page.getByRole('region', { name: '지금 할 일' })).toContainText('재검 5장');
     });
 
-    await test.step('검사 결과와 결정 기록을 CSV로 내려받는다', async () => {
+    await test.step('검사 결과와 결정 기록을 CSV로 내려받는다: 확정한 사진의 줄에 불합격과 사람이 있다', async () => {
       await page.goto(`/p/${id}/operate/inspect/${run}`);
       await openRunFolds(page);
       let file = page.waitForEvent('download');
       await page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click();
-      await csv(file, '사진', '부품 1 앞면.png', '불합격', '\r\n');
+      const results = await csv(file);
+      expect(results).toHaveLength(6);
+      expect(results.filter((row) => row['검토자']).map((row) => row['사진'])).toEqual([photo]);
+      const result = results.find((row) => row['사진'] === photo)!;
+      expect(result).toMatchObject({ '수정 판정': '불합격', '현재 판정': '불합격' });
+      expect(result['검토자']).toContain('admin');
       await page.goto(`/p/${id}/operate/records`);
       file = page.waitForEvent('download');
       await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-      await csv(file, '부품 1 앞면.png', '\r\n');
+      const records = await csv(file);
+      const record = records.filter((row) => row['사진'] === photo);
+      expect(record.map((row) => row['판정'])).toEqual(['불합격']);
+      expect(JSON.parse(record[0]!['판정 변경 이력']!).at(-1)).toMatchObject({
+        event: 'decision',
+        decision: 'NG',
+        actor: 'admin',
+      });
+      // 확정하지 않은 사진에는 사람의 판정이 없다
+      for (const row of records.filter((row) => row['사진'] !== photo))
+        expect([row['판정'], row['판정 변경 이력']]).toEqual(['재검', '[]']);
     });
 
     await test.step('보고서를 만들어 열고, 내려받은 파일을 PC에서 연다', async () => {
@@ -217,7 +273,20 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       const local = await context.newPage();
       await local.goto(pathToFileURL(saved.path).href);
       await expect(local.getByRole('heading', { level: 1 })).toContainText('현장 검사 보고서');
-      await expect(local.locator('main.detail')).toContainText('부품 1 앞면.png');
+      // 사진별 판정 표에서 확정한 사진의 줄: 사람의 판정과 그 사람이 있다
+      const table = local
+        .locator('main.detail')
+        .getByRole('table')
+        .filter({ has: local.getByRole('columnheader', { name: '수정 판정', exact: true }) });
+      const heads = await table.getByRole('columnheader').allInnerTexts();
+      const line = table.getByRole('row').filter({
+        has: local.getByRole('cell', { name: photo, exact: true }),
+      });
+      await expect(line).toHaveCount(1);
+      const cells = await line.getByRole('cell').allInnerTexts();
+      const cell = (head: string) => cells[heads.findIndex((text) => text.trim() === head)];
+      expect([cell('현재 판정'), cell('수정 판정')]).toEqual(['불합격', '불합격']);
+      expect(cell('검토자')).toContain('admin');
       await local.close();
     });
 

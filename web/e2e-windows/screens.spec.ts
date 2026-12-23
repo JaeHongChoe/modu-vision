@@ -104,6 +104,31 @@ test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ pa
   }
 });
 
+/**
+ * S170: 한 장씩 확인을 열면 스크롤하지 않아도 확정 단추가 온전히 보여야 한다. 작은 화면에서 배율을 올리면 아직 그렇지
+ * 않다. 고치면 이 시험이 "실패해야 하는데 통과했다"로 멈추므로 그때 표시를 지운다.
+ * 값은 위 시험이 잰 것을 읽는다: 여기서 실패할 수 있는 것은 단추가 보이는지뿐이다.
+ */
+test('S170 한 장씩 확인을 열면 확정 단추가 모두 온전히 보인다', () => {
+  const info = test.info();
+  const { height, scale } = info.project.metadata as { height: number; scale: number };
+  const { screens } = JSON.parse(
+    readFileSync(join(outFolder('screens'), `${info.project.name}.json`), 'utf8'),
+  );
+  // "합격 P: 35%"
+  const buttons = Object.fromEntries(
+    (screens['한 장씩 확인'].confirm.buttons as string[]).map((text) => [
+      /^(합격|불합격|.*?(?=:))/.exec(text)![0],
+      Number(/(\d+)%$/.exec(text)![1]),
+    ]),
+  );
+  if (Object.keys(buttons).sort().join() !== '불합격,합격')
+    throw new Error('확정 단추를 찾지 못했습니다: ' + JSON.stringify(buttons));
+  console.log(`${info.project.name}: ${JSON.stringify(buttons)}`);
+  test.fail(height === 768 && scale > 1, 'S170');
+  expect(buttons).toEqual({ 합격: 100, 불합격: 100 });
+});
+
 /** 확인 화면을 연 그대로에서 사진과 확정 단추가 창 안에 얼마나 보이는가 */
 async function confirmControls(page: Page) {
   return page.evaluate(() => {

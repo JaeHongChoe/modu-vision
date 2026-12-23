@@ -12,3 +12,12 @@ if ($LASTEXITCODE -ne 0) { throw 'the certificate was not imported' }
 # A program of Windows that uses the same store reaches the server without any switch.
 curl.exe --ssl-no-revoke -sS -o NUL -w 'curl.exe of Windows: %{http_code}\n' "$env:MV_TEAM_URL/health"
 if ($LASTEXITCODE -ne 0) { throw 'Windows does not trust the certificate' }
+# What this trust must not reach: a certificate for another site, signed with the server's own key. The browsers look at
+# the same listener in first-hour.spec.ts.
+wsl.exe -d team -u root -- bash /opt/linux_forged.sh other.example.internal 8444
+if ($LASTEXITCODE -ne 0) { throw 'the listener with the forged certificate did not start' }
+curl.exe --ssl-no-revoke -sS -o NUL 'https://other.example.internal:8444/'
+"curl.exe of Windows at the site with the forged certificate: exit $LASTEXITCODE"
+# 60: the peer's certificate cannot be authenticated
+if ($LASTEXITCODE -ne 60) { throw 'the forged certificate was not refused' }
+exit 0
