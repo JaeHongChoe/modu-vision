@@ -2,7 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { measure, type Measure } from './measure';
-import { openRunFolds, outFolder, signInAsAdmin } from './steps';
+import { fitWindow, openRunFolds, outFolder, signInAsAdmin } from './steps';
+
+/** 최대화한 창에서 화면이 쓰지 못하는 높이: Windows 작업 표시줄, 브라우저의 탭과 주소 표시줄 */
+const TASKBAR = 48;
+const TOOLBARS = 87;
 
 /**
  * 처음 한 시간에 지나는 화면마다: 한글을 그린 글꼴과 글의 너비, 잘린 글, 창 밖의 단추.
@@ -54,10 +58,15 @@ async function settled(page: Page) {
 
 test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ page }, info) => {
   const { project, run } = JSON.parse(readFileSync(join(outFolder(), 'place.json'), 'utf8'));
-  const { width, scale } = info.project.metadata as { width: number; scale: number };
+  const { width, height, scale } = info.project.metadata as Record<
+    'width' | 'height' | 'scale',
+    number
+  >;
+  const wide = Math.floor(width / scale);
   const screens: Record<string, Measure & { confirm?: object }> = {};
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
+  await fitWindow(page, wide, Math.floor(height / scale) - TASKBAR - TOOLBARS);
   screens['로그인'] = await measure(page);
   await signInAsAdmin(page);
   for (const [name, open] of SCREENS) {
@@ -74,7 +83,7 @@ test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ pa
   const windows = info.project.name.startsWith('screens-');
   for (const [name, seen] of Object.entries(screens)) {
     expect(seen.window.scale, name).toBe(scale);
-    expect(seen.window.width, name).toBe(Math.floor(width / scale));
+    expect(Math.abs(seen.window.width - wide), name).toBeLessThanOrEqual(2);
     expect.soft(seen.overflow, `${name}: 화면이 창보다 넓다`).toBe(0);
     expect.soft(seen.outside, `${name}: 창 밖의 단추`).toEqual([]);
     expect
@@ -83,8 +92,15 @@ test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ pa
         `${name}: 끝까지 읽을 길이 없는 글`,
       )
       .toEqual([]);
-    if (windows)
-      expect.soft(Object.keys(seen.fonts), `${name}: 한글 글꼴`).toContain('Malgun Gothic');
+    if (!windows) continue;
+    expect.soft(Object.keys(seen.fonts), `${name}: 한글 글꼴`).toContain('Malgun Gothic');
+    // 고정폭 글꼴에 한글이 없으면 Windows는 옛 비트맵 글꼴(굴림체)로 그린다
+    expect
+      .soft(
+        Object.keys(seen.fonts).filter((font) => /gulim|dotum|batang/i.test(font)),
+        `${name}: 옛 글꼴로 그린 글`,
+      )
+      .toEqual([]);
   }
 });
 

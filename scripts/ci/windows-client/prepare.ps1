@@ -39,6 +39,7 @@ $certificate = Join-Path $work 'server.crt'
 wsl.exe -d $Distro -u inspector -- cat /home/inspector/.local/share/modu-team/tls/server.crt | Set-Content -Encoding ascii $certificate
 $word = (wsl.exe -d $Distro -u inspector -- cat /home/inspector/first-word).Trim()
 "::add-mask::$word"
+"::add-mask::$guest"
 @("MV_TEAM_URL=https://${Name}:$Port", "MV_TEAM_TEST_PASSWORD=$word", "MV_WINCLIENT_CERT=$certificate",
   "MV_WINCLIENT_ADDRESS=$guest", "MV_WINCLIENT_OUT=$(Join-Path $env:RUNNER_TEMP 'windows-client')") |
   Add-Content -Path $env:GITHUB_ENV

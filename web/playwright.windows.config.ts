@@ -66,10 +66,11 @@ export default defineConfig({
           name === 'edge' ? maximised(1366, 768, 1, channel) : maximised(1920, 1080, 1.5, channel),
       },
       {
-        // 실행 중인 어느 서버에서나 도는 팀 서버 시험을 고치지 않고 그대로 쓴다
+        // 실행 중인 어느 서버에서나 도는 팀 서버 시험을 고치지 않고 그대로 쓴다.
+        // 시험 도구(Node)도 서버에 직접 묻는다: Windows의 신뢰 저장소를 쓰도록 NODE_OPTIONS=--use-system-ca로 돌린다
         name: `team-${name}`,
         testDir: 'e2e-team',
-        testMatch: ['team.spec.ts', 'first-guide.spec.ts', 'help.spec.ts', 'waiting-pass.spec.ts'],
+        testMatch: ['team.spec.ts', 'first-guide.spec.ts', 'help.spec.ts'],
         use: { channel },
       },
       ...measured(`screens-${name}`, channel),

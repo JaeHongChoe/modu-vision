@@ -18,6 +18,15 @@ import {
   signInAsAdmin,
 } from './steps';
 
+test('신뢰한 뒤에도 서버의 번호 주소로 열면 이름이 다르다는 경고로 막힌다', async ({ page }) => {
+  const { port } = new URL(process.env.MV_TEAM_URL!);
+  const failed = await page.goto(`https://${process.env.MV_WINCLIENT_ADDRESS}:${port}/`).then(
+    () => 'opened',
+    (error: Error) => error.message,
+  );
+  expect(/ERR_\w+/.exec(failed)?.[0]).toBe('ERR_CERT_COMMON_NAME_INVALID');
+});
+
 /**
  * Windows PC에서 보내는 처음 한 시간: 첫 계정, 프로젝트, 사진, 학습, 검사, 한 장의 판정, 운영 화면, 기록과 보고서.
  * 인증서를 신뢰한 뒤에 돈다. 사진은 모두 시험이 만든 합성 PNG이고, 파일과 폴더 이름에는 한글과 빈칸이 있다.

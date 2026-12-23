@@ -42,6 +42,35 @@ export async function ask(page: Page, path: string, method = 'GET', body?: objec
   );
 }
 
+/**
+ * 최대화한 창에서 화면이 쓰는 자리로 창을 맞춘다. 시험 도구의 창에는 최대화하면 없어질 테두리가 있고
+ * 그 두께가 브라우저와 운영 체제마다 다르다. 같은 자리라야 Windows와 Linux의 줄바꿈을 견줄 수 있다.
+ */
+export async function fitWindow(page: Page, width: number, height: number) {
+  const session = await page.context().newCDPSession(page);
+  const { windowId } = await session.send('Browser.getWindowForTarget');
+  const missing = () =>
+    page.evaluate(
+      ([w, h]) => ({ width: w! - innerWidth, height: h! - innerHeight }),
+      [width, height],
+    );
+  await expect(async () => {
+    const short = await missing();
+    if (Math.abs(short.width) > 1 || Math.abs(short.height) > 1) {
+      const { bounds } = await session.send('Browser.getWindowBounds', { windowId });
+      await session.send('Browser.setWindowBounds', {
+        windowId,
+        bounds: { width: bounds.width! + short.width, height: bounds.height! + short.height },
+      });
+      await page.waitForTimeout(300);
+    }
+    const left = await missing();
+    // 배율 때문에 한 칸쯤은 반올림된다
+    expect(Math.max(Math.abs(left.width), Math.abs(left.height))).toBeLessThanOrEqual(2);
+  }).toPass({ timeout: 15_000 });
+  await session.detach();
+}
+
 /** 접힌 결과 저장·보관·보고서를 펼친다 */
 export async function openRunFolds(page: Page) {
   await page.locator('details.run-fold').first().waitFor({ state: 'attached' });

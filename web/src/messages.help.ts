@@ -23,6 +23,7 @@ export const pages = [
   { slug: 'commissioning', title: '라인 시운전 기록' },
   { slug: 'references', title: '설치와 평가 참고 자료' },
   { slug: 'where-the-model-looked', title: '모델이 본 곳' },
+  { slug: 'windows-clients', title: 'Windows PC에서 접속하기' },
 ] as const;
 export type ManualSlug = (typeof pages)[number]['slug'];
 
