@@ -189,6 +189,8 @@ TITLES = dict(
     flag_expert="전문가 검토 요청",
     disagreements="교차 검토 불일치 조회",
     review_action="검토 대기열 항목 처리",
+    ask_label_confirmation="이름표 확인 요청",
+    list_label_requests="이름표 확인 요청 목록",
     result_heatmap="모델 판정 근거 이미지 확인",
     label_queue="라벨링 우선순위 조회",
     photo_search="조건으로 사진 찾기",
@@ -1283,6 +1285,15 @@ class Runtime:
                 ]
                 if "counts" in raw:
                     result["counts"] = raw["counts"]
+            if name in {"ask_label_confirmation", "list_label_requests"}:
+                # The reason, the people and the photo names stay on the server.
+                result["items"] = [
+                    {**self.compact(r, item), "missed": item["missed"], "mine": item["mine"],
+                     "proposal": self.compact(r, item["proposal"])}
+                    for item in raw["items"][:collection_pages.SIZE]
+                ]
+                if "totals" in raw:
+                    result["totals"] = raw["totals"]
             collection_pages.check(name, args, raw, result, r.get("project"))
             if name == "review_action":
                 result = {"item": raw["item"], "claimed": bool(raw["claimedBy"])}
@@ -1493,6 +1504,8 @@ class Runtime:
             return task_preview.reader_change(r, project, args["body"])
         if name in write_preview.WRITES:
             return await self.write_target(r, name, args)
+        if name == "review_action" and photo_edits.decides_label_request(args.get("body")):
+            reject(403, photo_edits.LABEL_REQUEST_DECISION)
         if name in photo_edits.CLASS_CHANGES:
             return await asyncio.to_thread(r["check_class_change"], name, args)
         if name == "cancel_job":
@@ -1755,8 +1768,6 @@ class Runtime:
             title = label_folder_title(target) if name == "import_labels_folder" else self.entries[name]["title"]
             if name == "watch_control":
                 title = "실시간 검사 일시 정지" if target["action"] == "pause" else "실시간 검사 다시 시작"
-            if (target.get("classChange") or {}).get("reasonRequired"):
-                reject(422, "놓친 불량을 양품으로 바꾸는 사유를 두 글자 이상 적으십시오.")
             approved = await self.pause(
                 r,
                 "approval",

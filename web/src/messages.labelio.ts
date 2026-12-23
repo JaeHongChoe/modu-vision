@@ -68,7 +68,10 @@ export const labelIo = {
     not_yours: '사진을 추가한 사람이나 프로젝트 관리자만 넣을 수 있습니다.',
     claimed: '다른 사람이 작업하고 있습니다.',
     unreadable: '저장된 원본을 읽을 수 없습니다.',
-    missed_defect: '모델이 놓친 불량입니다. 이 사진에서 이유를 적고 직접 바꾸십시오.',
+    label_request:
+      '이름표 확인 요청이 확인 대기입니다. 확정되거나 요청을 취소한 뒤에 가져오십시오.',
+    missed_defect:
+      '모델이 찾지 못한 불량이어서 가져오기로 바꾸지 않습니다. ‘결과 확인’의 이 사진에서 ‘확인 요청’에 사유를 적으십시오. 다른 사람이 확정하면 바뀝니다.',
   } as Record<string, string>,
   replacedDone: (count: number, confirmed: number) =>
     `이름표를 바꾼 사진 ${n(count)}장 (그중 확인한 사진 ${n(confirmed)}장)`,

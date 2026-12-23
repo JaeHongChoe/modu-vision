@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from backend.api.v2 import label_pairing, model_manifests, review_claims, store
+from backend.api.v2 import label_pairing, missed_evidence, model_manifests, review_claims, store
 from backend.team_server import make_app
 from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
@@ -512,6 +512,108 @@ def test_a_protected_photo_keeps_its_label_with_every_choice_on(team, reason):
     assert after[free]["label"] == "좋음" if task == "classification" else len(after[free]["boxes"]) == 1
 
 
+def missed_or_asked(core, browser, project, task, why, name):
+    """A confirmed defect photo that a model passed, or one whose label waits for a second person."""
+    where, pid = record(core, project), pid_of(core, project, name)
+    row = dict(photoId=pid, name=name)
+    if why == "missed_defect":
+        result = dict(
+            classification=dict(mistakes=[dict(row, truth="긁힘", prediction="좋음")]),
+            detection=dict(mistakes=[dict(row, missed=[dict(x=4, y=5, w=20, h=11)], false=[])]),
+            segmentation=dict(photos=[dict(row, defective=True, verdictAtThreshold="OK", verdict="REVIEW")]))[task]
+        with store.transaction(where) as state:
+            store.add_job(state, "model", "training", last_state="done", frozenResults=result)
+    else:
+        proposal = dict(kind="label", label="좋음") if task == "classification" else dict(kind="no_defect")
+        asked = browser.post(f"/api/v2/projects/{project}/label-requests", json=dict(
+            photos=[dict(photoId=pid, revision=items(browser, project)[name]["revision"])], proposal=proposal,
+            reason="확대해 보니 반사광입니다."))
+        assert asked.status_code == 201, asked.text
+
+    def evidence():
+        state = store.read_state(where)
+        miss = missed_evidence.load(where, state).of(pid, state["photos"][pid])
+        return miss and miss.last["model"], state.get("labelRequests")
+    assert any(evidence())
+    return evidence
+
+
+@pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
+@pytest.mark.parametrize("why", ["missed_defect", "label_request"])
+def test_no_import_passes_by_the_second_person(team, server, task, why):  # noqa: F811
+    core, browser = team
+    owner = browser("labeller-a")
+    project = team_project(owner, f"두 번째 사람 {task} {why}", task)
+    closed, free = "불량.png", "다른 불량.png"
+    photos = [(closed, png(dot=180)), (free, png(dot=181))]
+    if task == "classification":
+        add_photos(owner, project, [(f"긁힘/{name}", data) for name, data in photos])
+        with store.transaction(record(core, project)) as state:
+            state.update(normal_label="좋음", labels=["좋음", "긁힘"])
+        entries, shown = [(f"좋음/{name}", data) for name, data in photos], "좋음/"
+        formats = dict(format="folders")
+    else:
+        bring_in(owner, project, [*photos, coco({name: [(0, [4, 5, 20, 11])] for name, _ in photos})],
+                 format="coco", reviewed=False)
+        for photo in items(owner, project).values():
+            if task == "detection":
+                draw(owner, project, photo, [dict(cls="긁힘", x=4, y=5, w=20, h=11)])
+            else:
+                answer = owner.put(f"/api/v2/projects/{project}/photos/{photo['id']}/mask", json=dict(
+                    revision=photo["revision"], reviewed=True, base="empty",
+                    strokes=[dict(kind="rectangle", cls="긁힘", points=[[4, 5], [24, 16]])]))
+                assert answer.status_code == 200, answer.text
+        # Our own export of another project says of both photos: confirmed without a defect.
+        entries, shown = [*photos, *confirmed_without_a_defect(server[1], f"불량 없음 {why}", photos)], ""
+        formats = dict(format="coco")
+    evidence = missed_or_asked(core, owner, project, task, why, closed)
+    before, facts = saved(core, project), evidence()
+    assert not review_claims.needs_label(before[closed])
+    # Taken as unconfirmed, the label "good" would still take the defect from the photo.
+    if task == "classification":
+        report = preview(owner, project, entries, **dict(ALL_CHOICES, reviewed=False, reviewEmpty=False), **formats)
+        assert report["protectedPhotos"] == {shown + closed: why}
+    report, _ = bring_in(owner, project, entries, **ALL_CHOICES, **formats)
+    assert report["protectedPhotos"] == {shown + closed: why}
+    assert report["replacedPhotos"] == [shown + free] and report["attachedPhotos"] == report["reviewedPhotos"] == 1
+    # The photo is in no other number of the preview: neither as cleared nor as confirmed without a defect.
+    bare = [] if task == "classification" else [free]
+    assert report["clearedPhotos"] == report["confirmedEmpty"] == report["emptyLabels"] == bare
+    after = saved(core, project)
+    assert after[closed] == before[closed] and evidence() == facts
+    if task == "classification":
+        assert after[free]["label"] == "좋음"
+    else:
+        assert after[free]["reviewed"] and not (after[free].get("boxes") or after[free].get("defectPixels"))
+
+
+def test_a_miss_stays_when_its_marks_are_gone_or_the_file_has_them_elsewhere(server):  # noqa: F811
+    app, api = server
+    project, name = create(api, "놓친 불량의 자리", "detection"), "놓친 불량.png"
+    photo = (name, png(dot=182))
+    add_photos(api, project, [photo])
+    place = dict(cls="긁힘", x=4, y=5, w=20, h=11)
+    draw(api, project, items(api, project)[name], [place])
+    evidence = missed_or_asked(app, api, project, "detection", "missed_defect", name)
+    facts = evidence()
+
+    def tried(marks):
+        report = preview(api, project, [photo, coco({name: marks})], format="coco", **ALL_CHOICES)
+        return report["protectedPhotos"], report["attachedPhotos"], report["emptyRecords"], report["labelsPerClass"]
+    refused = {name: "missed_defect"}, 0, [], {}
+    assert tried([(0, [40, 40, 9, 9])]) == refused
+    # At its place the defect may be drawn anew, as by hand.
+    assert tried([(0, [5, 5, 20, 11])]) == ({}, 1, [], {"긁힘": 1})
+    # One person may take the marks off and leave the photo open. The tick of an import does not finish that.
+    draw(api, project, items(api, project)[name], [], reviewed=False)
+    before = saved(app, project)
+    assert tried([]) == refused
+    options = dict(ALL_CHOICES, format="coco")
+    report = preview(api, project, [photo, coco({name: []})], **options)
+    assert apply(api, project, options, report).json()["code"] == "duplicates_only"
+    assert saved(app, project) == before and evidence() == facts
+
+
 def test_two_records_for_one_photo_label_nothing_and_are_listed(server):  # noqa: F811
     app, api = server
     source, target = create(api, "같은 사진 두 장", "detection"), create(api, "한 장만 있는 쪽", "detection")
@@ -550,7 +652,7 @@ def test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files
                                         "같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오.")
     view = api.get(f"/api/v2/projects/{project}/jobs/{job}").json()
     assert (view["state"], view["import"], view["error"]) == (
-        "done", {"added": 2, "skipped": [{"name": "있던 사진.png", "reason": "labels_not_stored"}]},
+        "done", {"added": 2, "skipped": [{"name": "있던 사진.png", "reason": "labels_not_stored"}], "recordedDefects": 0},
         failed.json()["message"])
     halfway = saved(app, project)
     assert sorted(halfway) == sorted(names) and not halfway["있던 사진.png"]["boxes"]

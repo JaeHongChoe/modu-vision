@@ -1,6 +1,6 @@
 # Report: labels out of the product and back in (branch `fx-labelio-1`, 2026-12-24)
 
-Base: `d07536ddf`. This report is written for somebody who did not follow the work. It covers the import half of S252, and S262, S263, S264, S265, S276, S280 and S282. The whole backend suite was not run; section 9 lists what ran.
+Base: `d07536ddf`. This report is written for somebody who did not follow the work. It covers the import half of S252, and S262, S263, S264, S265, S276, S280 and S282. The whole backend suite was not run; section 9 lists what ran. **Section 11 is the second round**, after the examiner's return; sections 1, 3, 4, 5 and 8 are corrected where it changed them.
 
 The new code is in two files: `backend/api/v2/label_pairing.py` (what an export says about its photos, how an import pairs with them, who labelled, which photos of the project may be labelled) and `web/src/screens/data/LabelImportReport.tsx` (the parts of the preview). The new sentences are in `web/src/messages.labelio.ts`. Test names without a file are in `backend/tests/test_v2_label_io_round_trip.py`.
 
@@ -35,7 +35,9 @@ By the rule the product already has for duplicates (`duplicate_labels`): equal f
 - **The default of the interface changed** from `add` (a copy of every photo) to `attach`. A program that relied on copies must send `duplicatePolicy: "add"`.
 - **Unknown names are asked only when the project has kinds.** In a project without any kind every name is new, and there is nothing to compare with.
 - **A label file that cannot be read keeps its photo out as well.** Otherwise the photo would arrive as if nobody had labelled it.
-- **A record without a mark never removes a label**, also with both replace choices, unless it is a confirmation of "불량 없음" that the person imports as confirmed.
+- **A record without a mark takes a mark away in one case only:** when our own export says that the photo was confirmed as "불량 없음" (`confirmedEmpty`), the person imports as confirmed, and has chosen to replace labels (with the second choice where the label is confirmed). The preview gives these photos a line and a list of their own (`clearedPhotos`). An empty record of another tool never removes a mark, whatever is ticked. The first version of this report claimed this for every record; the code did not keep it.
+- **What counts as a mark.** Boxes, mask pixels and the label of a classified photo; also a name that waits for an answer (`pendingLabel`, `importedImageLabels`), in every task, and a label that a second person sent back. Such photos are kept and counted as unconfirmed until the replace choice.
+- **The tick "이 사진 n장을 모두 확인했으며 불량이 없습니다."** covers only files of other tools. A photo that our own export calls unconfirmed is not in the tick or its number; the preview says that it stays unconfirmed (`unconfirmedEmpty`).
 - **What was unconfirmed in the export stays unconfirmed**, also with "as confirmed labels" (`sourceUnconfirmed` in the preview).
 - **Who may label an existing photo through an import** did not change: the person who added it, a manager or an administrator. Photos under another person's review, proposals that wait for an answer, photos held for the field check, photos waiting for an expert, and a defect that a model missed and that would become good are not touched. The preview lists them with the reason.
 - **An imported confirmation has no time.** `reviewedBy` names the person who imported "as confirmed", because the two-person check needs a first person. `reviewedAt` stays empty, and that is how a reader can tell the two apart.
@@ -51,7 +53,7 @@ By the rule the product already has for duplicates (`duplicate_labels`): equal f
 | `review_queue.py` 312 and `second` (two-person check) | The importer is the first person of an imported confirmation. The check is offered to another person and never to the importer. This is wanted: somebody other than the importer looks at it. |
 | `field_learning.py` 363 (confirmed field photos since the last training) | Only photos that came from the field are counted. An imported confirmation has no time, so it is not "after" the last training and is not counted. In a project without a trained model there is no such time, and it counts as confirmed. |
 | `photo_tags.py` (filter and numbers) | Changed here, see section 1. |
-| `routes.py` 2184 and `report_tables.py` 127 ("학습 데이터 검토자") | Names the importer among the reviewers of the training data. That person did vouch for the labels. Whether the report should say "가져온 이름표" instead is left for later. |
+| `routes.py` 2184 and `report_tables.py` 127 ("학습 데이터 검토자" of the model report) | **Still counts the importer** as a reviewer of the training data. It needs the same rule as `label_quality.py` 499: skip a photo that has `labelSource` and no `reviewedAt`. Not changed here. |
 | `prelabel.py`, `smartlabel.py`, `label_drafts.py`, `segmentation.py` | Only write or clear the fields. |
 
 The waiting branch `ft-labelask-1` brings further readers (`label_requests.py`, `missed_evidence.py`). They need the same rule.
@@ -67,7 +69,11 @@ I tried the merge with sixteen waiting branches, without writing anything. **Onl
 | `backend/api/v2/label_export.py` | 17 (import), 96 (record) | `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1` |
 | `backend/api/v2/photo_tags.py` | after 242; 252; 534; 556 | `rc-astra-1` (690, 943) |
 | `backend/assistant/approval_labels.py` | two lines after 33 | `rc-astra-1`, `rc-guard-1`, `fx-secondcheck-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1` |
-| `backend/assistant/label_preview.py` | 66 | nobody |
+| `backend/assistant/label_preview.py` | 66; 73–93 (the numbers) | nobody |
+| `backend/api/v2/routes.py` | two lines after 2404 (`_job_state_view`) | nearest: 2330 (`ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1`) and 2497 (`rc-astra-1`; the coordinator's note says 2470) |
+| `web/src/assistant/approvalPreview.ts` | 373 | `rc-astra-1` (346) |
+| `web/src/assistant/describe.ts` | 342 | `rc-astra-1` (303, 401), `au-copy-1` (247) |
+| `web/src/assistant/labelPreview.ts` and its test, `backend/tests/test_assistant_data_boundary.py` | several places | nobody |
 | `backend/tests/test_api_v2_label_exchange.py` | 70 | `rc-admin-1` (at the end) |
 | `backend/tests/test_v2_label_import_duplicates.py` | expectations changed by the decisions | nobody |
 | `docs/rebuild/api-v2.md` | 723, 727, 729, 731, 733 | many, none of these lines |
@@ -79,7 +85,15 @@ I tried the merge with sixteen waiting branches, without writing anything. **Onl
 | `web/e2e-http/photo-import-checks.spec.ts` | 473–491, 583–588 | `au-copy-1` (298, 350, 580) |
 | `web/src/api/siteHooks.ts`, `web/src/domain/exchange.ts` and its test, `web/src/api/fake/exchange.ts`, `web/src/api/http/exchangeHttp.test.ts`, `web/e2e/exchange.spec.ts` | several places | nobody |
 
-One seam to look at: `fx-startfolders-1` adds its line at the end of a successful import. An import into existing photos ends in the same place, so the line also runs when no photo was added. The sentences `duplicate*`, `attached` and `appliedAgain` of `web/src/messages.site.ts` are partly unused now; that file was closed to me.
+Not visible as a conflict, but to be read together:
+
+- **`fx-startfolders-1`, `inspection_folders.record_import`** returns at once for the policy `attach`. Here `attach` is the default and also adds new photos, so a folder imported with the default would not be recorded as a folder of training photos. It has to ask whether photos were added (`import.added` above 0). That worker has this point. One case more: after an import that stopped half way (section 11, point 5) the photos of the first half are added but the answer is an error, and the repeated import adds none; the folder would be recorded by neither.
+- **The sentence "가져온 사람이 표시하거나 확인한 작업으로는 세지 않습니다."** (drawer, guide, section 6) is true only when `label_quality.py` 499 and `routes.py` 2184 skip an imported confirmation. Both go to the second half of `fx-secondlabel-1` (S193). **Ship the three together.**
+- **An export without account names** is a row of its own (S315, second half).
+- **A refused import card still draws its approve button, greyed out.** `RunTimeline.tsx` does this for every request that cannot be approved, and three waiting branches change that file. To remove the button there: draw it only when `!warning`.
+- **When an import started by the assistant stops half way,** its page shows only a general sentence; the full one is in the job. `RunTimeline.tsx` would need a line for `label_import_incomplete`.
+
+The sentences `duplicate*`, `attached` and `appliedAgain` of `web/src/messages.site.ts` are partly unused now; that file was closed to me.
 
 ## 6. For the update notes
 
@@ -139,4 +153,70 @@ On the development server, with the real backend and drawn test pictures, at 136
 - the progress line at the lower edge of the drawer;
 - a classification import that moves existing photos to their kinds, and the list of registered folders.
 
-I corrected four things after looking: a photo confirmed without a defect was also listed as a photo without a label; the result was shown before the names were answered; the sentence about joining kinds appeared for equal names; the number column wrapped. I did not take pictures again after these last corrections; the browser specs ran again on them. The segmentation import was tested but not looked at.
+I corrected four things after looking: a photo confirmed without a defect was also listed as a photo without a label; the result was shown before the names were answered; the sentence about joining kinds appeared for equal names; the number column wrapped. I did not take pictures again after these last corrections; the browser specs ran again on them. The segmentation import was tested but not looked at (looked at in the second round, section 11).
+
+## 11. Second round
+
+The examiner returned `884f26abb`. The direction: an import must never take a defect away from a photo, or confirm a photo as 불량 없음, without a person having chosen exactly that. The code commits are `7679fe2e5` (server, points 1, 2, 3, 5, 6), `bdab21aa8` (assistant, point 4) and `c963bceb5` (drawer, points 2, 5, 7). Test names without a file are in `test_v2_label_io_round_trip.py`.
+
+| Point | What the product does now | Commit | Proved by |
+| --- | --- | --- | --- |
+| **1. A waiting name is a mark** | `has_marks` counts `pendingLabel` and `importedImageLabels` in every task. The photo is kept, counted under 미확인, and changed only by the replace choice. I added one case of the same kind: a label that a second person sent back also counts. | `7679fe2e5` | `test_a_waiting_name_is_a_mark_until_a_person_chooses_to_replace_it` (six cases, through the route; brings the removed assertion back), `test_an_own_confirmation_leaves_a_waiting_name_and_a_label_sent_back` |
+| **2a. Our own "not confirmed"** | Stays unconfirmed, is outside the tick and its number, and the preview says "내보낼 때 확인하지 않았던 사진이어서 미확인으로 둡니다." | `7679fe2e5`, `c963bceb5` | `test_the_tick_confirms_no_photo_that_our_export_says_nobody_confirmed`; `web/e2e-http/label-io.spec.ts`, sixth test |
+| **2b. An empty record of another tool** | Deletes no mark, with every choice on. | `7679fe2e5` | `test_another_tools_empty_record_deletes_no_mark_whatever_is_ticked` |
+| **2c. Our own "불량 없음"** | Replaces marks only by the replace choice, and the second choice for a confirmed label. The preview and the result say for how many photos the marks go. | `7679fe2e5`, `c963bceb5` | `test_an_own_confirmation_deletes_marks_only_by_choice_and_the_preview_counts_it`; the same browser test |
+| **3. Protections through the route** | No change in the product. | `7679fe2e5` | `test_a_protected_photo_keeps_its_label_with_every_choice_on` (`claimed`, `not_yours`, `proposal`, `holdout`, `expert`, `missed_defect`), `test_two_records_for_one_photo_label_nothing_and_are_listed` (`ambiguousPhotos`) |
+| **4. The assistant** | Card and receipt give the photos that get labels, new, kept, replaced, replaced although confirmed, and those whose marks are deleted. Unknown names and faulty lines are **refused on the card** with the sentence that sends the person to 이름표 가져오기; I did not rebuild the questions in the card. The same holds when there is nothing to import. | `bdab21aa8` | `test_assistant_data_boundary.py::test_card_and_receipt_count_the_photos_that_were_there`; `web/src/assistant/labelPreview.test.ts` (one case for names, one for faulty lines, three for the numbers) |
+| **5. A failure between the two halves** | The answer (500 `label_import_incomplete`) and the job (`error`) say the same sentence: "새 사진 n장은 추가했지만 이미 있는 사진 m장의 이름표는 저장하지 못했으니, 같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오." The job also lists the photos (`import.skipped`, reason `labels_not_stored`), so the drawer says it even when the connection was cut. | `7679fe2e5`, `c963bceb5` | `test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it` (answer, `GET jobs/{id}`, the repeated import, no photo twice, the numbers of the second preview); browser spec, last two cases |
+| **6. Evaluation photos** | No change in the product; see below. | `7679fe2e5` | `test_an_import_onto_an_evaluation_photo_outdates_the_evaluation_as_a_change_by_hand` |
+| **7. The names table** | The first column is as wide as its longest word, up to 15rem. Only a single word longer than that is divided. | `c963bceb5` | the look |
+
+**Why not one commit for both halves (point 5).** The photos are stored by `routes._import`, which commits by itself and which many waiting branches change; for classification, attaching also moves files with a journal. One commit would mean rebuilding both. One gap stays: if the server stops in the moment between the commit of the photos and the note in the job, the job does not say what is missing. The repeated import finishes it all the same.
+
+**The three small edits** in `routes.py`, `approvalPreview.ts` and `describe.ts` were allowed by the coordinator. One condition is met only in effect: the refused card "has no approve button". The button is drawn greyed out and cannot be pressed (the tests check this); see section 5.
+
+### Changed expectations, old and new
+
+| Test | Old | New | Decision |
+| --- | --- | --- | --- |
+| `test_v2_label_import_duplicates.py`, protections | `assert not targets(dict(photo, pendingLabel="scratch"))` | first round: removed, **without a word in this report**. Now: the photo is in `keptUnconfirmed` and unchanged, through the route | point 1 |
+| the same test | `assert not targets(dict(photo, split="test"))` | `assert refusal(dict(photo, split="test")) is None`: an import may label a photo of the test part, as a person can by hand | S264; next section |
+| the same file, the same files imported again | 409 at the preview | a preview with 0 attached, 0 new, 2 `keptConfirmed`; 409 `duplicates_only` when applied | S264, S265 |
+| the same file, four cases of files that match several photos or none | 409 | counts of attached, new and repeated photos: (1,0,0), (2,0,0), (1,0,1), (1,1,0) | S264 |
+| the same file, first test | `not report["canAttach"]` | `report["canAttach"]`: one of the photos is in the project without a label | S264 |
+| the same file, protections | `attachment_targets` returned no photo | `refusal` returns the reason (`not_yours`, `proposal`, `expert`, `holdout`, `claimed`, `unreadable`); equally strict | S264 |
+| `test_api_v2_label_exchange.py` 70 | no policy sent | sends `duplicatePolicy="add"` | S265, new default |
+| `web/e2e-http/photo-import-checks.spec.ts` | 12장 | 9장: three records without a mark change nothing | S263 |
+| `web/e2e/exchange.spec.ts` | default "중복 사진 건너뛰기"; 7장/1장 | default "이미 있는 사진에 이름표 넣기"; 1장/7장 | S265 |
+| `test_v2_label_io_round_trip.py`, round trip (second round) | the photo exported as unconfirmed is in `emptyRecords` | it is in `unconfirmedEmpty`, and `emptyRecords` is empty | point 2a |
+| `test_assistant_data_boundary.py`, three tests (second round) | the exact set of eight numbers | the same eight and the new ones | point 4 |
+| `web/src/assistant/labelPreview.test.ts` (second round) | `missingPreview` compared as a constant | compared with the same sentence written out | point 4; the text did not change |
+
+### An evaluation photo that gets another label
+
+The product learns it from the photos, not from the import. `model_manifests.changes` compares every stored photo with the inputs that were frozen when the model was trained and measured. The project page, the answer of each edit and the answer of an import show the result (`inputChanges`), and the model report says "학습 뒤 자료 변경 있음". For models without frozen inputs the revision of the photo decides; an import raises it by one, as an edit by hand does. The test changes the label of a test photo once by hand and once by an import, and finds the same photo, the same kind of change and the same count in both.
+
+### What ran in the second round
+
+Everything below ran on `c963bceb5`, the last commit with code; this report is the only thing after it. The whole backend suite was not run. Nothing was run on the Mac.
+
+| What | Where | Result |
+| --- | --- | --- |
+| 34 backend test files: the 28 of section 9, every other file that names the import or export of labels, and the files for frozen model inputs, training options, label quality, field learning, the job routes and the review guard | hosted run 51437364974 | 1,951 passed, 11 skipped, 1 expected failure, **1 failed**: `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`, which fails on hosted machines for every branch (section 9) |
+| Type check, lint, all web unit tests, build | hosted run 51440553626 | passed |
+| `label-io`, `exchange`, `photo-import-checks` against the real backend | hosted run 51441053366 | 31 passed |
+| `exchange`, `oriented`, `editor-input`, `today`, `help-report`, `assistant-local`, `crosscheck-review-guard` with the fake backend | hosted run 51442106565 | 70 passed |
+| `label-quality`, `photo-work` against a team server | hosted run 51442814634 | 10 passed |
+
+Before the commits, on the development server with the same code: `test_v2_label_io_round_trip.py` 47 passed, `label-io.spec.ts` 8 passed, both generators current with `--check`.
+
+The trial merge was repeated with the sixteen branches of section 5 and with `main`. The three small edits and the other changes of this round add no conflict: in the files of this branch only the two generated files conflict.
+
+### What I looked at in the second round
+
+On the development server, with the real backend and drawn pictures, at 1366x768 and 1920x1080, after the last change to the code:
+
+- a segmentation import from another tool: names to choose, answered names, the result, the board; one name of 22 characters without a space stays in one piece;
+- the own segmentation export back: labels kept, then both replace choices, the line and the list of the photo whose marks are deleted, the line of the photos that were not confirmed when exported, and the result;
+- a classified project whose photos wait for an answer: four kept, the import button off;
+- the assistant's card that can be approved, the refused one and the receipt. These three were drawn with made-up numbers, not by a run of the assistant.

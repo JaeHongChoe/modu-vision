@@ -1,4 +1,4 @@
-import { RelabelGoodDialog } from '../result/RelabelGoodDialog';
+import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
@@ -430,18 +430,9 @@ export function ClassificationBoard({
     },
   };
 
-  const [correction, setCorrection] = useState<{
-    count: number;
-    label: string;
-    submit: (reason: string) => void;
-  } | null>(null);
-  const moveTo = (
-    ids: string[],
-    target: string,
-    label?: Label,
-    advance?: Advance,
-    reason?: string,
-  ) => {
+  /** 놓친 불량을 양품으로 옮기려다 거절된 사진: 확인을 요청하고, 나머지는 그다음에 옮긴다 */
+  const [asking, setAsking] = useState<(AskBatch & { moveRest: () => void }) | null>(null);
+  const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
     if (moving || binLoading || work?.busy) return;
     const real = ids.filter((id) => binOf.get(id) !== target);
     setRetryMove(null);
@@ -457,7 +448,6 @@ export function ClassificationBoard({
     move.mutate(
       {
         ids: real,
-        reason,
         target,
         revisions: revisions && Object.keys(revisions).length ? revisions : undefined,
         onProgress: (done, total) => setMoving({ done, total, advance }),
@@ -471,11 +461,17 @@ export function ClassificationBoard({
           if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
         },
         onError: (err) => {
-          if (err instanceof ApiError && err.code === 'correction_reason_required') {
-            setCorrection({
-              count: real.length,
-              label: label?.name ?? project.normalLabel ?? '양품',
-              submit: (text) => moveTo(real, target, label, advance, text),
+          const missed =
+            err instanceof ApiError && err.code === 'label_confirmation_required'
+              ? real.filter((id) => err.details?.includes(id) && revisions[id] !== undefined)
+              : [];
+          if (missed.length && label) {
+            const rest = real.filter((id) => !missed.includes(id));
+            setAsking({
+              photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
+              label: label.name,
+              rest: rest.length,
+              moveRest: () => rest.length > 0 && moveTo(rest, target, label),
             });
           } else if (isRevisionConflict(err)) {
             setZoom(null);
@@ -723,16 +719,14 @@ export function ClassificationBoard({
 
   return (
     <>
-      <RelabelGoodDialog
-        photo={correction}
-        normalLabel={correction?.label ?? ''}
-        busy={Boolean(moving)}
-        onCancel={() => setCorrection(null)}
-        onConfirm={(text) => {
-          setCorrection(null);
-          correction?.submit(text);
-        }}
-      />
+      {asking && (
+        <AskLabelDialog
+          projectId={project.id}
+          batch={asking}
+          onClose={() => setAsking(null)}
+          onSent={asking.moveRest}
+        />
+      )}
       {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">

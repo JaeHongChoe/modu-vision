@@ -58,6 +58,8 @@ def check_photo_claim(request, state, photo_id):
     actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
     items = {f"photo/{photo_id}", f"proposal/{photo_id}", f"expert/{photo_id}"}
     items.update(review_claims.expert_requests(state, photo_id))
+    from .label_requests import claim_items
+    items.update(claim_items(state, photo_id))
     if any(review_claims.active_claim(state, item).get("owner") not in (None, actor) for item in items):
         raise ApiV2Error(409, "claimed", "다른 사람이 검토 중입니다.")
 

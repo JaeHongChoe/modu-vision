@@ -140,5 +140,7 @@ def archive(state, task, format):
             responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
 def export_labels(project_id: str, format: Literal["coco","yolo","yolo_obb","dota","labelme"], request: Request):
     project = routes._project(request)
-    return Response(archive(store.read_state(project), project["task"], format), media_type="application/zip",
+    # Unconfirmed marks and changed labels of a recorded miss are not handed on as truth.
+    from .missed_evidence import overlay
+    return Response(archive(overlay(project, store.read_state(project)), project["task"], format), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="labels-{format}.zip"'})

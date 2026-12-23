@@ -496,6 +496,8 @@ export function wrongFromMistake(
     confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
     // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
     reason: m.summary,
+    ...(m.kind ? { kind: m.kind } : {}),
+    ...(current && !current.predictionAvailable ? { predictionGone: true } : {}),
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],
   };
   if (current === null) {

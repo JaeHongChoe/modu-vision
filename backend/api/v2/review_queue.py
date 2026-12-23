@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
+from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
 from . import live_copies, second_check_raise
 from .decision_reasons import reason_message
 from .errors import ApiV2Error
@@ -24,7 +24,7 @@ from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
 
 router = APIRouter(prefix="/projects/{project_id}/review")
-KINDS = {"photo":"label", "proposal":"label", "inspection":"inspect", "blocked":"inspect",
+KINDS = {"photo":"label", "proposal":"label", "correction":"label", "inspection":"inspect", "blocked":"inspect",
          "expert":"manage", "line":"inspect"}
 LINE_WITHOUT_PHOTO = "lineWithoutPhoto"  # the key of ``counts`` for line records whose photo was not kept
 
@@ -52,13 +52,21 @@ class ReviewGroup(BaseModel):
     runCount: int | None = None
 
 
-ReviewKind = Literal["line", "photo", "proposal", "inspection", "blocked", "expert", "second"]
+ReviewKind = Literal["line", "photo", "proposal", "inspection", "blocked", "expert", "second", "correction"]
 
 
 class LineSender(BaseModel):
     """The line key a record arrived with: its number and the equipment name it had then."""
     id: str
     name: str | None = None
+
+
+class LabelCorrection(BaseModel):
+    """A label change somebody asked another person to confirm. The photo still has the original label."""
+    original: label_requests.OriginalLabel
+    proposal: label_requests.LabelProposal
+    missed: bool
+    evaluatedLabel: str | None = None
 
 
 class Disagreement(BaseModel):
@@ -106,6 +114,7 @@ class ReviewItem(ClaimView):
     flaggedBy: str | None = None
     at: str | None = None
     rejection: LabelRejection | None = None
+    correction: LabelCorrection | None = None
 
 
 class ReviewQueueView(BaseModel):
@@ -330,7 +339,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
     def second(kind, identifier, first, value, revision, at=None, **fields):
         # With the check on every person's decision waits for a second person (review_claims.percent).
-        if not first or first == actor or not percent:
+        if not percent or not review_claims.may_confirm(first, actor):
             return
         key = review_claims.second_key(kind, identifier, revision, percent)
         if key is None:
@@ -471,6 +480,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         yield from inspections()
         if only_line or only_inspection:
             return
+        corrections = label_requests.by_photo(state)
         for pid,p in (state["photos"].items() if photos is None else photos):
             # Keep unreadable originals available for correction, not as impossible assignments.
             if p.get("inputIssue"):
@@ -481,6 +491,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 yield row("photo", pid, **fields, **({"rejection": rejection} if rejection else {}))
             else:
                 yield from second("photo",pid,p.get("reviewedBy"),p.get("label") or "confirmed",p.get("revision",0), **fields)
+            for item in label_requests.queue_items(corrections.get(pid, ()), p, actor):
+                yield dict(item, **fields)
             for item_id, question in review_claims.expert_requests(state, pid).items():
                 yield dict(id=item_id, kind="expert", **fields, **question)
         # The GET already has the photo catalogue open. Projects without a pre-label
@@ -971,6 +983,9 @@ def _act(project_id, request, body, *, take=False):
                 claims[body.item] = {"owner": user, "at": at.isoformat()}
             elif body.action=="claim":
                 claims[body.item] = claim or {"owner": user, "at": at.isoformat()}
+            elif owner == user and row["kind"] == "correction" and body.action in ("agree", "disagree"):
+                label_requests.decide(request, project, state, body.item, body.action, body.note, user)
+                del claims[body.item]
             elif owner==user and ((row["kind"]=="second" and body.action in ("agree","disagree"))
                                     or (row["kind"]=="expert" and body.action=="resolve")):
                 if row["kind"] == "second" and row.get("source") == "photo":

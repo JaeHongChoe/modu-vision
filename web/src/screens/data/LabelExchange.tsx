@@ -39,6 +39,7 @@ import { server, upload } from '../../messages';
 import { selectedFolder } from '../../domain/uploadPlan';
 import { formatBytes } from '../../domain/format';
 import { exchange as M } from '../../messages.site';
+import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork } from '../../messages.photowork';
 import { matchLevel } from '../../domain/labelMatch';
 import { labelIo as O } from '../../messages.labelio';
@@ -851,6 +852,9 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </div>
               )}
               {skippedDuplicates > 0 && <p>{M.duplicateSkipped(skippedDuplicates)}</p>}
+              {!!applied.value.recordedDefects && (
+                <p>{recordedMiss.imported(applied.value.recordedDefects)}</p>
+              )}
               <p className="small">{M.appliedWhere(applyTask(task))}</p>
               {report && Object.keys(report.preview.labelsPerClass).length > 0 && (
                 <div>

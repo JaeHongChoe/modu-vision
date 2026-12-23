@@ -203,7 +203,13 @@ function GenericDataScreen() {
     const l = state.labelId ? labelsRef.current.find((x) => x.id === state.labelId) : undefined;
     if (r.added > 0 && !r.failed?.length)
       toast(l ? U.doneLabel(l.name, r.added, r.skipped) : U.done(r.added, r.skipped, r.unlabeled));
-    if (!r.failed?.length && !r.skippedLines?.length && r.loneFolder?.asLabel !== false) dismiss();
+    if (
+      !r.failed?.length &&
+      !r.skippedLines?.length &&
+      !r.recordedDefects &&
+      r.loneFolder?.asLabel !== false
+    )
+      dismiss();
   }, [state, toast, dismiss]);
 
   if (project.isError || dataset.isError)

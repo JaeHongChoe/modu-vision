@@ -346,6 +346,35 @@ def refusal(request, project, state, pid):
 REPLACED = ("reviewedBy", "reviewedAt", "pendingLabel", "importedImageLabels", "labelmeShapes", "importOrigin")
 
 
+def takes_a_miss_away(project, state, payload, targets):
+    """The files whose labels would no longer show a defect that a model missed on that photo. One person may not do
+    that, by hand or with a file (``label_requests.refuse_missed_to_good``). The labels are read as if they were
+    confirmed: imported as unconfirmed they would take the defect from the photo as well."""
+    from .label_requests import refuse_missed_to_good
+
+    paths = {pid: path for path, pid in targets.items()}
+    before, after = {pid: state["photos"][pid] for pid in paths}, {}
+    for pid, path in paths.items():
+        photo = {key: value for key, value in before[pid].items() if key not in REPLACED} | payload[path]
+        if project["task"] == "classification":
+            photo["label"] = payload[path].get("label") or payload[path].get("pendingLabel")
+        else:
+            photo["reviewed"] = True
+        after[pid] = photo
+    found = set()
+    while after:
+        try:
+            refuse_missed_to_good(project, state, before, after)
+            break
+        except ApiV2Error as exc:
+            if exc.code != "label_confirmation_required":
+                raise
+            # It names the photos that would become good, and only without any the ones whose marks leave the place.
+            found.update(exc.details["photoIds"])
+            after = {pid: photo for pid, photo in after.items() if pid not in found}
+    return {paths[pid] for pid in found}
+
+
 def attach(request, project, state, payload, targets):
     """Put the labels on the photos in ``state`` and commit it. The caller holds the project lock and has made every
     check. An import never confirms at a time: that a person looked at the photo here is not known."""

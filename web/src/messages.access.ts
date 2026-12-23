@@ -343,6 +343,7 @@ export const queue = {
     blocked: '다시 확인',
     expert: '전문가 확인',
     second: '두 사람 확인',
+    correction: '이름표 변경 확인',
   },
   /** 사진을 보관하지 않은 라인 기록의 묶음. 사진이 있는 라인 재검과 따로 센다. */
   lineNoPhoto: '사진 없는 라인 재검',

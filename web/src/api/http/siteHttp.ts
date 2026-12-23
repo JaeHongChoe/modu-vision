@@ -34,7 +34,11 @@ interface ServerImportJob {
   id: string;
   state: string;
   stage?: string;
-  import?: { added: number; skipped: { name: string; reason: string }[] };
+  import?: {
+    added: number;
+    skipped: { name: string; reason: string }[];
+    recordedDefects?: number;
+  };
 }
 
 interface ImportResponse {
@@ -145,6 +149,9 @@ export function createHttpExchange(http: Http): ExchangeApi {
               state: job.state,
               added: job.import?.added ?? 0,
               skipped: job.import?.skipped ?? [],
+              ...(job.import?.recordedDefects
+                ? { recordedDefects: job.import.recordedDefects }
+                : {}),
             };
           }
           if (job.stage === 'waiting' && i >= 4) throw unknown();

@@ -32,6 +32,15 @@ def expert_requests(state, photo_id):
     return {f"expert/{photo_id}": saved}
 
 
+def may_confirm(first, actor):
+    """The person who made a decision, or asked for one, never confirms it. An unknown first person cannot be
+    told apart from the second, so nobody confirms that either. One rule for every two-person check, read as the
+    settlement reads it (``verdicts.two_people``)."""
+    from .verdicts import two_people
+
+    return two_people(first, actor)
+
+
 def needs_label(photo):
     """Same completion rule for the queue and its exclusive editing claim."""
     return not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))

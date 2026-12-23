@@ -16,6 +16,7 @@ import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
 import { projectAccessHttp } from '../projectAccess';
 import { labelQualityHttp } from '../labelQuality';
+import { labelRequestsHttp } from '../labelRequests';
 import {
   ApiError,
   type Api,
@@ -555,6 +556,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   const api: Api = {
     projectAccess: projectAccessHttp(http),
     labelQuality: labelQualityHttp(http),
+    labelRequests: labelRequestsHttp(http),
     capabilities: {
       teamSettings: import.meta.env.VITE_TEAM_AUTH === '1',
       readFiles: true,
@@ -766,6 +768,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       let done = 0;
       let bytesDone = 0;
       let added = 0;
+      let recordedDefects = 0;
       let lastError: ApiError | null = null;
       let failCode = 'import-failed';
       const receivedPaths: string[] = [];
@@ -879,6 +882,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         }
         if (job && job.state === 'done') {
           added += job.import?.added ?? 0;
+          recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
@@ -949,13 +953,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         skipped: skippedAll.length,
         skippedLines: skippedLines(skippedAll),
         ...(plan.loneFolder ? { loneFolder: plan.loneFolder } : {}),
+        ...(recordedDefects ? { recordedDefects } : {}),
         failed,
         cancelled,
         ...(interrupted ? { interrupted, receivedPaths, retryOriginal } : {}),
       };
     },
 
-    async movePhotos(projectId, photoIds, target, onProgress, revisions, reason) {
+    async movePhotos(projectId, photoIds, target, onProgress, revisions) {
       const label = target === UNLABELED ? null : labelNameOf(target);
       // 서버가 한 번에 옮긴다: 모두 옮기거나, 오류가 나면 한 장도 옮기지 않는다.
       onProgress?.(0, photoIds.length);
@@ -965,7 +970,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             ids: photoIds,
             label,
             revisions,
-            reason,
           }),
         );
       onProgress?.(photoIds.length, photoIds.length);
@@ -1544,14 +1548,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async resolveWrongPhoto(projectId, wrongIdValue, action, correction, reason) {
+    async resolveWrongPhoto(projectId, wrongIdValue, action, correction) {
       if (action !== 'relabel') throw notReady(M.soonNames.thisAction);
       // Saving the newest revision fetched on click would overwrite an edit made after the page was displayed.
       if (!correction)
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       await http.patch(`/projects/${projectId}/photos/${encodeURIComponent(wrongIdValue)}`, {
         ...correction,
-        reason,
         existingLabelOnly: true,
       });
       return api.getResults(projectId);

@@ -2162,6 +2162,25 @@ export type LabelAgreementView = {
   bookVersion?: number;
 };
 
+export type LabelChangePerson = {
+  changedBy: string | null;
+  confirmedBy: string | null;
+  count: number;
+};
+
+export type LabelChanges = {
+  since: "training" | "evaluation";
+  sinceEvaluationId?: string | null;
+  compared: number;
+  returned?: number;
+  changed: number;
+  toGood: number | null;
+  toDefect: number | null;
+  renamed: number;
+  people: Array<LabelChangePerson>;
+  openRequests: number;
+};
+
 export type LabelCheckPhoto = {
   id: string;
   name: string | null;
@@ -2220,6 +2239,13 @@ export type LabelComparison = {
 export type LabelConflict = {
   photoId: string;
   name: string;
+};
+
+export type LabelCorrection = {
+  original: OriginalLabel;
+  proposal: LabelProposal;
+  missed: boolean;
+  evaluatedLabel?: string | null;
 };
 
 export type LabelDraft = {
@@ -2334,6 +2360,11 @@ export type LabelPreview = {
   faultyFiles?: number;
 };
 
+export type LabelProposal = {
+  kind: "label" | "no_defect" | "revise";
+  label?: string | null;
+};
+
 export type LabelQualitySettings = {
   agreementThreshold: number;
 };
@@ -2368,6 +2399,74 @@ export type LabelRejection = {
   at: string;
   firstReviewer?: string | null;
   previousLabel?: string | null;
+};
+
+export type LabelRequestDetail = {
+  id: string;
+  photoId: string;
+  photoName: string;
+  photoAvailable: boolean;
+  revision: number;
+  original: OriginalLabel;
+  proposal: LabelProposal;
+  reason: string;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  state: "open" | "confirmed" | "kept" | "withdrawn" | "outdated";
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  note?: string | null;
+  mine: boolean;
+  canWithdraw: boolean;
+  originalRecord: { [key: string]: unknown };
+};
+
+export type LabelRequestInput = {
+  photos: Array<RequestedPhoto>;
+  proposal: LabelProposal;
+  reason: string;
+};
+
+export type LabelRequestPage = {
+  items: Array<LabelRequestView>;
+  unreadable: Array<UnreadableRequest>;
+  total: number;
+  totals: LabelRequestTotals;
+};
+
+export type LabelRequestTotals = {
+  open: number;
+  confirmed: number;
+  kept: number;
+  withdrawn: number;
+  outdated: number;
+};
+
+export type LabelRequestView = {
+  id: string;
+  photoId: string;
+  photoName: string;
+  photoAvailable: boolean;
+  revision: number;
+  original: OriginalLabel;
+  proposal: LabelProposal;
+  reason: string;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  state: "open" | "confirmed" | "kept" | "withdrawn" | "outdated";
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  note?: string | null;
+  mine: boolean;
+  canWithdraw: boolean;
+};
+
+export type LabelRequestsCreated = {
+  items: Array<LabelRequestView>;
 };
 
 export type LabellerStat = {
@@ -2549,6 +2648,8 @@ export type ManifestEvaluation = {
   partial: boolean;
   rankingAllowed: boolean;
   metrics: ComparedModel | null;
+  labelChanges?: LabelChanges | null;
+  recordedMisses?: RecordedMisses | null;
 };
 
 export type MaskChanged = {
@@ -2679,6 +2780,7 @@ export type ModelResponse = {
   } | null;
   searchId: string | null;
   validationOnly: boolean;
+  recordedMissesLeftOut?: number | null;
   metrics: {
     [key: string]: ModelMetric | null;
   };
@@ -2951,6 +3053,15 @@ export type OrientedMetrics = {
   photos: number;
   truthBoxes: number;
   budgets: Array<OrientedBudget>;
+};
+
+export type OriginalLabel = {
+  label?: string | null;
+  reviewed?: boolean;
+  classes?: {
+    [key: string]: number;
+  };
+  reviewedBy?: string | null;
 };
 
 export type OriginalTransferRow = {
@@ -3258,6 +3369,18 @@ export type PhotoInfoCsvResult = {
 export type PhotoInfoField = {
   mode?: "keep" | "set" | "clear";
   value?: string | null;
+};
+
+export type PhotoLabelCheck = {
+  photoId: string;
+  photoName: string;
+  revision: number;
+  current: OriginalLabel;
+  missed: boolean;
+  evaluatedLabel?: string | null;
+  unconfirmed: boolean;
+  proposals: Array<LabelProposal>;
+  request?: LabelRequestView | null;
 };
 
 export type PhotoPageResponse = {
@@ -3880,6 +4003,20 @@ export type RecallFirstSorting = {
   goodSaved: number;
 };
 
+export type RecordedMissPhoto = {
+  id: string;
+  name: string;
+  reason?: "removed" | "unlabelled" | "good" | "moved" | null;
+  unreadable?: boolean;
+};
+
+export type RecordedMisses = {
+  total: number;
+  unreadable: number;
+  photos: Array<RecordedMissPhoto>;
+  unreadModels?: number | null;
+};
+
 export type ReentryEvidence = {
   since: number;
   caught: number;
@@ -4037,6 +4174,11 @@ export type ReportStatus = {
     [key: string]: string;
   } | null;
   error?: string | null;
+};
+
+export type RequestedPhoto = {
+  photoId: string;
+  revision: number;
 };
 
 export type ResolvedEnhancementRecipe = {
@@ -4203,7 +4345,7 @@ export type ReviewItem = {
   claimedAt: string | null;
   claimExpiresAt: string | null;
   id: string;
-  kind: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second";
+  kind: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second" | "correction";
   group?: ReviewGroup | null;
   photoId?: string | null;
   photoName?: string | null;
@@ -4231,6 +4373,7 @@ export type ReviewItem = {
   flaggedBy?: string | null;
   at?: string | null;
   rejection?: LabelRejection | null;
+  correction?: LabelCorrection | null;
 };
 
 export type ReviewPace = {
@@ -4840,6 +4983,12 @@ export type UnreadNotices = {
   items: Array<UnreadNotice>;
 };
 
+export type UnreadableRequest = {
+  id: string;
+  photoId?: string | null;
+  photoName?: string | null;
+};
+
 export type UpgradeNoticesAcknowledged = {
   acknowledged: number;
 };
@@ -4999,6 +5148,10 @@ export type Window = {
 export type WindowRequest = {
   run: string;
   seconds: number;
+};
+
+export type WithdrawInput = {
+  note?: string;
 };
 
 export type WithdrawnLinePass = {
@@ -6351,6 +6504,62 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/label-requests": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      limit?: number;
+      offset?: number;
+      state?: "open" | "decided" | "all";
+      photoId?: string | null;
+    };
+    responses: {
+      "200": LabelRequestPage;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/label-requests": {
+    path: {
+      project_id: string;
+    };
+    body: LabelRequestInput;
+    responses: {
+      "201": LabelRequestsCreated;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}": {
+    path: {
+      project_id: string;
+      photo_id: string;
+    };
+    responses: {
+      "200": PhotoLabelCheck;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/label-requests/{request_id}": {
+    path: {
+      project_id: string;
+      request_id: string;
+    };
+    responses: {
+      "200": LabelRequestDetail;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw": {
+    path: {
+      project_id: string;
+      request_id: string;
+    };
+    body: WithdrawInput;
+    responses: {
+      "200": LabelRequestView;
+      "422": HTTPValidationError;
+    };
+  };
   "DELETE /api/v2/projects/{project_id}/labels": {
     path: {
       project_id: string;
@@ -7690,7 +7899,7 @@ export interface Operations {
       includeClaimed?: boolean;
       claimedOnly?: boolean;
       summary?: boolean;
-      kind?: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second" | null;
+      kind?: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second" | "correction" | null;
       focus?: string | null;
       source?: "photo" | "inspection" | null;
       includeOtherProjects?: boolean;

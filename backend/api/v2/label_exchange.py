@@ -33,7 +33,7 @@ from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
 from .errors import ApiV2Error
 from .original_input import require_original
 from .response_models import JobResponse
-from . import duplicate_labels, label_pairing, label_quality, review_claims
+from . import duplicate_labels, label_pairing, label_quality, label_requests, review_claims
 
 router = APIRouter(prefix="/projects/{project_id}")
 Format = Literal["coco", "yolo", "voc", "folders", "labelme", "dota", "yolo_obb"]
@@ -866,6 +866,9 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
 
     for path in [p for p in targets if p in doubtful | repeated | faulty_photos or p not in rows]:
         del targets[path]
+    # Somebody asked a second person about these labels. An import neither answers a request nor makes it outdated.
+    asked = {pid for pid, requests in label_requests.by_photo(state).items() if pid in state["photos"]
+             and any(not label_requests.outdated(request, state["photos"][pid]) for _, request in requests)}
     for path, pid in list(targets.items()):
         checkpoint()
         photo = state["photos"][pid]
@@ -892,7 +895,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                 listed.append(str(path))
             del targets[path]
             continue
-        if reason := label_pairing.refusal(request, project, state, pid):
+        if reason := "label_request" if pid in asked else label_pairing.refusal(request, project, state, pid):
             protected[str(path)] = reason
             replaced.discard(path)
             del targets[path]
@@ -925,6 +928,24 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             if becomes is not None and path not in ignored:
                 becomes = becomes if source not in options.mapping else store.clean_label(becomes)
                 spellings.setdefault(comparable_label(becomes), set()).add(becomes)
+    added = {}  # What each photo of the project adds to the numbers below.
+
+    def leave(path):
+        """The photo stays as it is after all: take back what its file added to the preview."""
+        nonlocal authors_kept
+        marks, people = added[path]
+        totals.subtract(marks)
+        authors_kept -= people
+        name = str(path)
+        for listed in (empty_records, confirmed_empty, unconfirmed_empty, omitted_photos, source_unconfirmed, empty):
+            if name in listed:
+                listed.remove(name)
+        outside.pop(name, None)
+        clipped_files.pop(name, None)
+        replaced.discard(path)
+        cleared.discard(path)
+        del targets[path], payload[path]
+
     for path, size in images.items():
         checkpoint()
         # Repeated input bytes can have contradictory annotations. Do not silently choose the first file.
@@ -1017,7 +1038,9 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             complete = False  # The export says that nobody had confirmed these labels.
         reviewed = options.reviewed and complete and path in rows and str(path) not in outside
         origin = label_pairing.origin(record, known_accounts, actor, now, jid, options.format)
-        authors_kept += sum(author is not None for author in authors)
+        people = sum(author is not None for author in authors)
+        authors_kept += people
+        added[path] = [cls for cls, *_ in mapped], people
         try:
             payload[path] = photo_labels(task, size, mapped, reviewed, options.format, actor,
                                          options.firstCornerAtHead and state.get("directionEnabled", False),
@@ -1031,20 +1054,12 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False), origin=origin)
         if path in replaced and path not in cleared and not label_pairing.has_marks(payload[path], task):
             # The marks of the file are too small to leave a pixel: they take the place of nothing.
-            totals.subtract(cls for cls, *_ in mapped)
             (unconfirmed if review_claims.needs_label(state["photos"][targets[path]]) else kept).add(path)
-            replaced.discard(path)
-            del targets[path], payload[path]
-    if task == "classification" and targets:
-        # A defect that a model missed becomes good only with a written reason, one photo at a time.
-        for label in {payload[p].get("label") for p in targets} - {None}:
-            ids = {targets[p]: p for p in targets if payload[p].get("label") == label}
-            for pid in routes.missed_corrections(project, state, list(ids), label):
-                path = ids[pid]
-                protected[str(path)] = "missed_defect"
-                replaced.discard(path)
-                totals[label] -= 1
-                del targets[path], payload[path]
+            leave(path)
+    # A defect that a model missed is taken away only by two people, whatever is ticked here.
+    for path in label_pairing.takes_a_miss_away(project, state, payload, targets):
+        protected[str(path)] = "missed_defect"
+        leave(path)
     fingerprint = hashlib.sha256(json.dumps(sorted((str(p), hashes[p]) for p in indexed)).encode()).hexdigest()
     token = hashlib.sha256(json.dumps({
         "projectId": project["id"],
