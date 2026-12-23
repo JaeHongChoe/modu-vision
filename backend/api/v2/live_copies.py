@@ -1657,7 +1657,8 @@ def _move(project, row, known_pass):
 
     ``row["passes"]``: the record says pass. A file in another folder than the list says is not moved then (``ELSEWHERE``),
     unless it leaves the pass folder, is where it was to go, or lies where an earlier move put it that the drive has not
-    confirmed (``NOT_FLUSHED``)."""
+    confirmed (``NOT_FLUSHED``). That is an answer only in the output folder the file was put in. In one that is not that, or
+    cannot be shown to be, the move stays due."""
     name, target = row["name"], row.get("target")
     if not plain(name) or row.get("snapshot") and not plain(row["snapshot"]):
         return FAILED, "invalid_name", None
@@ -1699,11 +1700,15 @@ def _move(project, row, known_pass):
                     if risky and not row.get("inside"):
                         return FAILED, unsure, None   # its pass folder can be a drive of its own
                     return MISSING, "not_in_pass_folder" if risky else "not_in_any_folder", None
-                if (row.get("passes") and row.get("label") and not {PASS, target, row["label"]}.intersection(places)
-                        and row.get("detail") != NOT_FLUSHED + places[0]):
-                    if original:
+                if row.get("passes") and row.get("label") and not {PASS, target, row["label"]}.intersection(places):
+                    if original and row.get("detail") != NOT_FLUSHED + places[0]:
                         _seen(row, output, places[0])
-                    return ELSEWHERE, None, places[0]
+                        return ELSEWHERE, None, places[0]
+                    # Only in the folder it was put in does that say anything about this file. Else the move stays due.
+                    if not original and target in (None, PASS):
+                        return FAILED, PLACE_CHANGED if original is False else NOT_SHOWN, None
+                    if original is None:
+                        return FAILED, unsure, None
                 if target in (None, PASS) and places[0] == PASS and (len(places) > 1 or row.get("label") in (REVIEW, REJECT)):
                     # The list has the copy elsewhere. A file of its name in the pass folder is it only with its bytes.
                     if why := _unfit(project, row, fd, PASS, name):
@@ -2462,6 +2467,16 @@ def closed(project, folder, why):
         logging.getLogger(__name__).warning("Project %s: no copy is put into the folder %s now (%s)", project["id"], folder, why)
 
 
+def confirmed(folders):
+    """An administrator has confirmed these output folders. A watch that was stopped before does not say it any more."""
+    with _guard:
+        for key, mine in list(_closed.items()):
+            for folder in folders:
+                mine.pop(folder, None)
+            if not mine:
+                del _closed[key]
+
+
 def open_questions(project):
     """What could not be read, looked into or compared yet, and is asked again in every round: ``dict(since=, folders=
     [dict(folder=, reason=)], inspections=)``, or None."""
@@ -2642,7 +2657,8 @@ def _lying(project, first, copies, runs, away, known):
                 if here == copy["label"] and _key(copy) not in away or copy["label"] is None and here != PASS:
                     continue
                 changes.append((copy, dict(copy, name=name, label=here, output=identity(output),
-                                           inside=inside[copy["snapshot"]][here]), here))
+                                           inside=inside[copy["snapshot"]][here],
+                                           ours=_original(copy, opened, output, _inside(output, copy))), here))
             if runs:
                 if PASS not in kept[""] or any(_same_folder(recorded, output) == "other" for recorded in runs.values()):
                     doubtful.add("")
@@ -2833,6 +2849,8 @@ def _correct(project, directory, state, changes):
             elsewhere = passes and was is not None and here != PASS
             if elsewhere:
                 told += _lies_elsewhere(db, copy, was, here, now)
+                if not copy["ours"]:
+                    continue   # a person sees it; the list goes on saying where the file is due
             _put(db, copy, here, Now(REVIEW, None, depends=not record or record.get("verdict") == PASS,
                                      pixels=(record or {}).get("pixels")))
             # A row that says that the file was taken, or moved, is not true any more; a report that a person has to see stays.

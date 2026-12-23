@@ -37,6 +37,7 @@ from backend.tests.test_pass_copy_place_2026_12_22 import (  # noqa: F401  (no_r
     alerts, listen, no_round_by_itself, receipt, shown,
 )
 from backend.tests.test_pass_copy_publications_2026_12_22 import record, unclear  # noqa: F401  (fixture)
+from backend.tests.test_review_claude_allowed_folders_2026_12_22 import replace_folder
 from backend.tests.test_verdict_enumeration import _copy, _put_back
 
 
@@ -745,3 +746,74 @@ def test_a_change_of_the_second_check_follows_no_file_that_list_and_receipt_plac
         live_copies.settle(floor.project, wait=None, join=True)
         assert folders(floor) == [REJECT]
     stays_until_a_person_confirms(floor, part, REJECT)
+
+
+def on_the_list(floor):
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        return [row[0] for row in db.execute("select label from mes.copy_files")]
+
+
+@pytest.mark.parametrize("held_by", ["the project", "the second check"])
+def test_a_file_of_that_name_in_another_folder_says_nothing_about_the_copy(floor, monkeypatch, held_by):  # noqa: F811
+    """Another folder is connected at the path of the registered one and has a file of the copy's name in 불합격, while the
+    pass is held. The copy still lies in 합격 of the real folder: its move stays due until that is back."""
+    if held_by == "the project":
+        a_pass_of_the_model(floor, monkeypatch)
+    else:
+        part = floor.copied("watch")
+        floor.say(part, "OK")
+        floor.check(part, PASS)
+    file, = floor.out.rglob("*.png")
+    away, back = replace_folder(floor.out)
+    (floor.out / REJECT).mkdir()
+    (floor.out / REJECT / file.name).write_bytes((away / PASS / file.name).read_bytes())
+    a_hold(floor) if held_by == "the project" else percent(floor.api, floor.base, 100)
+    live_copies._compare_at.clear()
+    a_round(floor.project)
+    assert waiting(floor) == [(REVIEW,)] and on_the_list(floor) == [PASS] and not findings(floor)
+    assert folders(floor) == [REJECT] and (away / PASS / file.name).is_file()
+    if held_by == "the project":
+        back()
+        a_round(floor.project)
+        assert folders(floor) == [REVIEW] and on_the_list(floor) == [REVIEW] and floor.issues() is None
+    else:
+        (away / PASS / file.name).unlink()   # the part went on with its file
+        back()
+        a_round(floor.project)
+        assert floor.issues() == (1, 0, [("missing", None, None)])
+
+
+def test_a_file_elsewhere_in_a_folder_that_was_never_recorded_is_not_followed_out_of_the_pass_folder(  # noqa: F811
+        floor, monkeypatch):
+    """An earlier version did not write down which folder it was. The file is not moved and the list not changed; a person
+    is told that the server cannot say where the copy is."""
+    a_pass_of_the_model(floor, monkeypatch)
+    file, = floor.out.rglob("*.png")
+    (there := file.parent.with_name(REJECT)).mkdir(exist_ok=True)
+    file.rename(there / file.name)
+    listed(floor.project, output=None, inside=None)
+    a_hold(floor)
+    live_copies._compare_at.clear()
+    for _ in range(2):
+        a_round(floor.project)
+        assert waiting(floor) == [(REVIEW,)] and on_the_list(floor) == [PASS] and folders(floor) == [REJECT]
+        assert status_of_copy(floor.project) == ("failed", live_copies.PLACE_UNKNOWN)
+        assert floor.issues()[2] == [("unconfirmed", None, None)]
+
+
+def test_a_file_elsewhere_in_a_folder_that_was_never_recorded_is_not_followed_into_the_pass_folder(  # noqa: F811
+        floor, monkeypatch):
+    part = floor.copied("watch")
+    floor.say(part, "NG")
+    floor.check(part, REJECT)
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        floor.say(part, "OK")
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("delete from mes.live_copy_returns")
+        db.execute("update mes.copy_files set label=?,output=null,inside=null,depends=1", (REVIEW,))
+    live_copies._compare_at.clear()
+    for _ in range(2):
+        a_round(floor.project)
+        assert waiting(floor) == [(PASS,)] and on_the_list(floor) == [REVIEW] and folders(floor) == [REJECT]
+        assert status_of_copy(floor.project) == ("failed", live_copies.NOT_SHOWN)

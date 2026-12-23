@@ -100,6 +100,17 @@ def test_an_empty_folder_of_an_earlier_version_waits_for_an_administrator(line):
     assert due(api, run) is None and mark_of(share)
 
 
+def test_a_confirmation_after_the_watch_was_stopped_ends_the_notice(line):  # noqa: F811
+    """Only a running watch says that its folder can be used again."""
+    api, project, run, share, _, registration = line
+    earlier_version(project)
+    until(lambda: due(api, run) == {"검사": "unconfirmed"})
+    stop(api, run)
+    assert due(api, run) == {"검사": "unconfirmed"}
+    assert api.post(registration + "/confirm-output").status_code == 200
+    assert due(api, run) is None
+
+
 def test_two_registrations_of_one_output_folder_share_its_id(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, _ = sorted_pass
     first = mark_of(share)

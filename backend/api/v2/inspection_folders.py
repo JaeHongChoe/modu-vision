@@ -1117,6 +1117,8 @@ def _rename(identifier, request, body):
 def confirm_output_folder(identifier: str, request: Request) -> RegisteredFolder:
     """An administrator says that the folder under the output path is the registered one: it gets its mark, or the one on
     record back. A folder with the mark of another one is not confirmed, that is another registration."""
+    from . import live_copies
+
     with ExitStack() as looks:
         with registry(request) as db:
             row = _row(db, identifier)
@@ -1141,6 +1143,8 @@ def confirm_output_folder(identifier: str, request: Request) -> RegisteredFolder
         if before != CONFIRMED or marks[0] is None:
             db.execute("insert or ignore into output_marks values(?, ?)", (identifier, mark))
             audit(db, actor(request), "confirm", identifier, row, dict(row, outputMark=before))
+        same = [name for name, in db.execute("select name from folders where output=?", (row["output"],))]
+    live_copies.confirmed(same)
     return dict(row, revision=_registration_revision(row), outputMark=CONFIRMED)
 
 
