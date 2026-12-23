@@ -463,8 +463,8 @@ def test_only_the_summary_says_how_many_photos_wait(server, monkeypatch):
     assert (middle["reviewCount"], end["reviewCount"]) == (1, 0)
     assert first["decisionRevision"] == last["decisionRevision"] == 1
     assert middle["decisionVersion"] < end["decisionVersion"]
-    # C9: a response cannot be ordered against a summary (both carry revision 1), so the screen takes the count from
-    # the newest summary alone (web/src/screens/inspection/useDecisions.ts) and adjusts nothing.
+    # C9: a response cannot be ordered against a summary (both carry revision 1), so the screen subtracts only what it
+    # sent after the newest summary arrived (web/src/screens/inspection/useDecisions.ts, useDecisions.crosscheck.test.ts).
 
 
 def test_unknown_truth_cannot_be_counted_as_reviewed_good():

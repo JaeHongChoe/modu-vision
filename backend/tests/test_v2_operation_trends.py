@@ -96,6 +96,24 @@ def seed(app, api):
     return pid, project, store.v2_dir(project), decision_records
 
 
+@pytest.mark.parametrize("odd", ([1], "held", dict(config=1), dict(key="no model")))
+@pytest.mark.parametrize("source", ("run", "watch"))
+def test_a_reject_with_an_odd_sample_assignment_stays_in_the_failed_count(server, source, odd):
+    """An assignment nobody can interpret is no evidence, and no reason to leave a person's reject out of the yield."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    reject = decided(dict(line("run-1", "불합격", human="NG"), source=source, fieldAssignment=odd))
+    passed = decided(dict(line("run-2", "합격", human="OK"), source=source, fieldAssignment=dict(automaticPass=False)))
+    assert trends.fact(reject)["final"] == "F" and trends.fact(reject)["routed"] == 1
+    with ledger.connection(directory) as db:
+        for item in (reject, passed):
+            put(ledger, db, item)
+        rows = db.execute("select id, final from mes.trend_facts order by id").fetchall()
+        failed, good = db.execute("select sum(fail), sum(pass) from mes.trend_totals").fetchone()
+    assert [tuple(row) for row in rows] == [("run-1", "F"), ("run-2", "P")]
+    assert (failed, good) == (1, 1)
+
+
 def test_daily_review_workload_uses_local_operating_days_and_excludes_trials(server):
     from backend.api.v2.routing_forecast import daily_volume
 
