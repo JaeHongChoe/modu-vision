@@ -331,10 +331,11 @@ for (const size of SIZES) {
           await expect(second.locator('#main h1')).toHaveText('오늘');
           if (answer === 'add') await capture(second, 'box-6-today');
 
-          const { boxes, reviewedBy } = await stored(page, plate);
+          const { boxes, boxAuthors, reviewedBy } = await stored(page, plate);
           if (answer === 'add') {
             expect(boxes).toHaveLength(1);
-            expect(boxes[0]).toMatchObject({ cls: '긁힘', createdBy: username });
+            expect(boxes[0].cls).toBe('긁힘');
+            expect(boxAuthors[boxes[0].id].createdBy).toBe(username);
             expect(Math.abs(boxes[0].x - DEFECT.x)).toBeLessThan(1.5);
             expect(Math.abs(boxes[0].w - DEFECT.w)).toBeLessThan(2);
             expect(reviewedBy).toBe(username);
