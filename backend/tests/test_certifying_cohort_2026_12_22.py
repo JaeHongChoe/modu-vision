@@ -93,7 +93,8 @@ def test_detection_and_classification_follow_the_same_rule(tmp_path, monkeypatch
     boxes = dict(split=split, usedForSelection=split == "val", defectivePhotos=60, photosWithMatchedDefect=60, totalPhotos=80,
                  passEvidence=dict(falsePasses=0), validationPolicy=dict(counts=dict(rejected=0, total=80)),
                  perClass={"pit": dict(found=60, missed=0, false=0)})
-    names = dict(split=split, usedForSelection=split == "val", confusion=dict(labels=["OK", "NG"], cells=[[20, 0], [0, 60]]))
+    names = dict(split=split, usedForSelection=split == "val", readUpright=True,
+                 confusion=dict(labels=["OK", "NG"], cells=[[20, 0], [0, 60]]))
     for task, result in (("detection", boxes), ("classification", names)):
         criterion = stored(tmp_path, monkeypatch, task, result)
         assert criterion["rule"] == rule, task
@@ -207,7 +208,8 @@ def detector(tmp_path, with_test, missed=1, score=.9):
         recipe["heldOutRows"] = [r for r in rows if r[2] == "test"]
     (root / "getitune-input.json").write_text(json.dumps(recipe), encoding="utf-8")
     made = object.__new__(Detector)
-    made.project, made.root, made.meta = {"project_dir": tmp_path}, root, {"classes": ["pit"], "confidence": .5}
+    made.project = dict(id="p", task="detection", project_dir=tmp_path, models_dir=root.parent)
+    made.root, made.meta = root, {"classes": ["pit"], "confidence": .5}
 
     def predict(image):
         shade, index, _ = image.convert("RGB").getpixel((0, 0))

@@ -14,7 +14,7 @@ from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_certifying_cohort_2026_12_22 import detector
 from backend.tests.test_operating_model import _project
 
-MODEL = "model"
+MODEL = "job_measured"
 
 
 @pytest.fixture
@@ -22,6 +22,7 @@ def project(server, monkeypatch):
     app, api = server
     project = _project(app, create(api, "기준별 측정", "detection"))
     made = detector(Path(project["project_dir"]), True, missed=0, score=.7)
+    made.root = made.root.rename(made.root.with_name(MODEL))
     (made.root / "detector.onnx").write_bytes(b"fixture")
     (made.root / "model_meta.json").write_text(json.dumps(made.meta))
     monkeypatch.setattr(Detector, "predict", lambda self, image, minimum_score=0: made.predict(image))
