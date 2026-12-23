@@ -14,7 +14,6 @@ import { ErrorBlock } from '../../components/StateMessage';
 import { metricLine } from '../../domain/training';
 import { trainingRunNumber } from '../../domain/modelNames';
 import { common as actions, training } from '../../messages';
-import { foundText } from '../../domain/resultDecision';
 import { scorePercentText } from '../../domain/thresholdText';
 import { Card } from '../../components/Card';
 import { TrainingPages } from '../../components/TrainingPages';
@@ -25,6 +24,7 @@ import {
   type CurveTone,
 } from '../../components/CurveChart';
 import { formatDateTime } from '../../domain/format';
+import { foundText } from '../../domain/resultDecision';
 import { curves as M, type ScoreKey } from '../../messages.trainingCurves';
 import { trainingState as S } from '../../messages.trainingState';
 import '../../styles/curves.css';
