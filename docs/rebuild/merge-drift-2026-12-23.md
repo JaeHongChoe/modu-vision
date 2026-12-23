@@ -212,3 +212,24 @@
 | 1132 다시 평가 | 업그레이드 뒤의 해결책으로 권하는 문장은 없다. 가까운 문장은 `docs/manual/drift-watch.md`의 "평가 사진을 늘려 다시 평가하십시오"(비교할 항목이 하나도 없을 때) 하나이며 바꾸지 않았다. 다시 평가가 저장된 수치를 새로 만들지 않는다면 이 문장도 맞는지 정해야 한다 |
 | 모든 브랜치: `override=True`는 화면이 보낼 때만 | 확인함. 이 브랜치의 새 시험은 보내지 않는다. `test_crosscheck_verdict_second_2026_12_19.py`의 두 곳은 판정이 없고 모델이 판정한 사진이라 화면도 보낸다 |
 
+## 시험 결과 (둘째 병합)
+
+제품 코드와 시험은 `01c9461c1`이 마지막이다. 그 뒤의 커밋은 이 보고서만 바꾼다. **전체 백엔드 시험은 돌리지 않았다.** 이 Mac에서는 아무 시험도 돌리지 않았다.
+
+| 레인과 실행 | 코드 | 범위 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---|---|---|---|---|---|
+| mvg pytest 51308098460 | `36cc81e3c` | 이 브랜치, 줄기, 이번 차례에 바뀐 시험 파일 | 2,319 | 25 | 41 | 12 |
+| mvg pytest 51325266923 | `01c9461c1` | 바뀐 코드를 읽는 나머지 파일, 위에서 실패한 파일 전부, 고친 코드를 읽는 파일: 75개 | 3,131 | 1 | 39 | 11 |
+| mvg engine 51338039958 | `9dfd98bf5` | 실제로 학습하는 파일 5개 | 136 | 0 | 0 | 2 |
+| mvg web 51340644294 | `9dfd98bf5` | 형 검사, 문법 검사, 단위 시험, 묶음 | 성공 | 0 | | |
+| mvg browser 51341277163 | `9dfd98bf5` | `drift-watch`, `operation`, `review-state`, `line`, `field` | 41 | 0 | 0 | 0 |
+| mvg http 51341823182 | `9dfd98bf5` | `apply`, `review-state`, `line-review`, `line`, `viewer`, `field`, `operation`, `crosscheck-drift` | 24 | 0 | 0 | 0 |
+| mvg team TEAMRUN | `9dfd98bf5` | `waiting-pass`, `second-check` | TEAMPASS | TEAMFAIL | 0 | 0 |
+| mvr | `9dfd98bf5` | 공개 레인이 받지 않는 파일 2개와 `test_drift_join_2026_12_23.py` | 20 | 0 | 1 | 0 |
+
+- 첫 실행의 실패 25건은 모두 고쳤고 둘째 실행에서 통과했다. 원인: 폴더를 잃은 설정 복사본 9건, 빈 설정으로 읽힌 `[]` 1건, 줄기의 규칙이 바꾼 기대나 준비 11건, 출구 표에 없던 행 1건, 새 시험의 준비 3건.
+- 둘째 실행의 실패 1건은 `test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`이며 공개 레인의 알려진 실패 목록에 있다.
+- 첫 실행에만 있던 파일은 `36cc81e3c`에서 통과했고 마지막 코드에서 다시 돌리지 않았다. 그 뒤의 제품 변경은 설정의 복사본, `metadata`의 확인, 날짜별 집계, `uninterpreted`이며 이를 읽는 파일은 둘째 실행에 들어 있다.
+- 첫 병합의 실패 13건은 모두 사라졌다.
+- 병합 뒤 통과할 것으로 적혀 있던 화면 시험(`waiting-pass`, `review-state`, `apply`, `viewer`의 20 MP, `line-review`, `line`의 기간)은 위의 두 레인에 들어 있다. `waiting-pass.spec.ts`는 `web/e2e-http`가 아니라 `web/e2e-team`에 있다. `oriented.spec.ts`는 돌리지 않았다.
+- 서버의 출력 파일은 `/tmp/rc-drift-1/`에 있다: `test_review_security_third_c_fx_verdictout_1_2026_12_23.txt`, `test_review_security_third_fx_verdictout_1_2026_12_22.txt`, `test_drift_join_2026_12_23.txt`, `drift_gate.txt`, `quiet_ledger_2026_12_23.txt`, `test_v2_drift.txt`, `test_unproven_photo.txt`, `test_settled_agreement_2026_12_23.txt`, 고친 시험의 `fix1.txt`~`fix8.txt`. 같은 폴더의 `drift_join_2026_12_23.txt`와 `drift_join_records.txt`는 고치기 전의 실패를 담고 있다.
