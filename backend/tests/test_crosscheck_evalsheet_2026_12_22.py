@@ -3,7 +3,8 @@
 The findings are fixed and their expected-failure marks removed. Four probes were re-specified with the fix, by the
 rulings on the review: a save sends back everything its preview was computed from (``request_of``), every picture is
 compared from what was stored with it (the two pixel probes), and the blind second check compares a record nobody
-judged with one the first person passed.
+judged with one the first person passed. Since the ruling of 2026-12-23 that no figure is refused because something
+waits, a person who may still answer second reads every figure and is refused only the document.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -30,11 +31,6 @@ from backend.tests.test_evaluation_sheets import (
 )
 from backend.tests.test_field_evidence import config
 from backend.tests.test_team_server import login, team  # noqa: F401
-
-
-def defect(reason):
-    # A broken setup must fail the test instead of being mistaken for the reviewed behaviour.
-    return pytest.mark.xfail(strict=True, raises=Mismatch, reason=reason)
 
 
 class Mismatch(AssertionError):
@@ -378,7 +374,7 @@ def blind_project(team):  # noqa: F811
     project = _load_project_unfenced(next(Path(app.state.core.state.project_dir).glob(f"*-{pid}")))
     uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     base = "/api/v2/projects/" + pid
-    assert api.put(base + "/access/assignment", headers=admin, json=dict(userId=uid, role="viewer")).is_success
+    assert api.put(base + "/access/assignment", headers=admin, json=dict(userId=uid, role="inspector")).is_success
     with store.transaction(project) as state:
         state.update(secondCheckPercent=100, secondCheckBlind=True)
     member = login(api, "member")
@@ -388,7 +384,9 @@ def blind_project(team):  # noqa: F811
     return api, project, pid, base, member
 
 
-def test_a_blind_reader_is_refused_alike_by_every_route(team):  # noqa: F811
+def test_a_second_person_reads_every_figure_and_gets_no_document(team):  # noqa: F811
+    """Ruling of 2026-12-23: the figures are open to every reader; a document, which cannot be redacted after it was
+    issued, waits until the second person has answered."""
     api, project, pid, base, member = blind_project(team)
     run, at = "a" * 32, datetime.now(timezone.utc).isoformat()
     with ledger.connection(store.v2_dir(project)) as db:
@@ -398,17 +396,25 @@ def test_a_blind_reader_is_refused_alike_by_every_route(team):  # noqa: F811
             reasons=["low_confidence"], regions=[], overrideHistory=[
                 dict(pid=1, revision=1, event="decision", decision="OK", actor="first", at=at)]))
     missing = "/evaluation-sheets/" + "0" * 32
-    for path in ("/evaluation-sheets", "/evaluation-sheet-preview", missing, "/report-jobs/unknown/html",
-                 "/report-jobs/unknown/xlsx", "/report-jobs/unknown/csv"):
-        refused = api.get(base + path)
-        assert refused.status_code == 403 and refused.json()["code"] == "blind_second_check", path
+    figures = ("/evaluation-sheets", "/evaluation-sheet-preview", missing)
+    documents = ("/report-jobs/unknown/html", "/report-jobs/unknown/xlsx", "/report-jobs/unknown/csv")
+
+    def answers(paths):
+        return [(answer.status_code, answer.json()) for answer in (api.get(base + path) for path in paths)]
+
+    for path, (status, body) in zip(documents, answers(documents)):
+        assert (status, body["code"]) == (403, "blind_second_check"), path
     assert api.post(base + missing + "/reports", headers=member).json()["code"] == "blind_second_check"
+    read = answers(figures)
+    assert [status for status, _ in read] == [200, 409, 404]  # no operating model yet, no such sheet; never a refusal
+    assert read[0][1].pop("canManage") is False
+    login(api, "admin")
+    whole = answers(figures)
+    assert whole[0][1].pop("canManage") is True
+    assert read == whole
 
 
-@defect("Part B (C4): decision_records.require_unmasked_summary still refuses for a waiting line pass. Ruling G9: a "
-        "live total for a hidden reader counts a waiting first opinion as undecided and is not refused. The guard branch "
-        "(rc-guard-1) brings that; remove this mark at its turn")
-def test_blind_refusal_is_independent_of_first_answer(team):  # noqa: F811
+def test_blind_reader_gets_the_figures_whatever_the_first_answer(team):  # noqa: F811
     api, project, pid, base, _ = blind_project(team)
     row = dict(decisionId="b" * 32, time=datetime.now(timezone.utc).isoformat(), name="test.png",
                photoHash="c" * 64, project=pid, source="api", modelId="model", modelVerdict="REVIEW",
@@ -419,6 +425,7 @@ def test_blind_refusal_is_independent_of_first_answer(team):  # noqa: F811
     action(project, row, "first", "OK")
     assert row["lineSecondCheck"]["state"] == "pending"
     check(api.get(base + "/evaluation-sheets").status_code, undecided)
+    assert undecided == 200
 
 
 def test_gate_credits_loose_and_pixel_copy(item, monkeypatch):

@@ -88,7 +88,7 @@ MAX_RECORDS = 100_000
 HoldCode = Literal[
     "no_photos", "missed_defects", "missed_elsewhere", "inputs_unverified", "unconfirmed", "conflicting",
     "undetermined", "insufficient_defects", "safety_stop", "limit_unset", "load_unobserved", "load_over_limit",
-    "unresolved_risk", "uncompared_defects", "comparing", "restore_unconfirmed"]
+    "unresolved_risk", "uncompared_defects", "comparing", "restore_unconfirmed", "unreadable_records"]
 Category = Literal["defect", "good", "unconfirmed", "conflicting", "unjudged", "undetermined",
                    "training", "before_fixed", "repeated", "ineligible", "linked", "missed_part", "opposed", "unidentified"]
 FixedBy = Literal["designation", "threshold", "normal_label", "region", "enhancement", "criterion_change", "unknown"]
@@ -411,8 +411,8 @@ def peak_load(times, hours):
 def review_time(rows, state):
     """Seconds the re-checked photos were on a reviewer's screen, over the records where every action measured it.
 
-    Only a completed verdict counts: that somebody looked at a photo which still waits is for the second person not to
-    learn (decision_records.require_unmasked_summary)."""
+    Only a completed verdict counts: that somebody looked at a photo which still waits is what a first person did, and
+    that is not told to the second one."""
     results = state.get("reviewResults") or {}
     seconds = []
     reviewed = 0
@@ -487,7 +487,7 @@ def fixed_at(state, model, criterion, records, now):
 
 def figures(project, state, first=None, last=None, *, now=None):
     """The sheet as the stored records support it now, one row per photo of the selection, and one row per photo outside
-    its counts that holds it (a miss or an open risk) or that could not be judged again."""
+    its counts that holds it (a miss, an open risk, a record nobody can read) or that could not be judged again."""
     from . import display_names, drift_watch, evaluation_newness
     from .operation_time import zone_name
     now = now or datetime.now(timezone.utc)
@@ -497,8 +497,8 @@ def figures(project, state, first=None, last=None, *, now=None):
     directory = store.v2_dir(project)
 
     with decision_records.connection(directory) as db:
-        links = []
-        records = read_records(db, project, state, model, links)
+        links, unread = [], []
+        records = read_records(db, project, state, model, links, unread)
     fixed, fixed_by, designated = fixed_at(state, model, criterion, records, now)
     known = known and designated
     start, end, zone = _bounds(first, last, fixed, now)
@@ -591,6 +591,7 @@ def figures(project, state, first=None, last=None, *, now=None):
     hold("missed_defects", missed_parts, len(missed_parts))
     hold("missed_elsewhere", counts["miss"], counts["miss"])
     hold("unresolved_risk", counts["risk"], counts["risk"])
+    hold("unreadable_records", unread, len(unread))
     hold("no_photos", not chosen)
     hold("inputs_unverified", not known or tally["unidentified"], tally["unidentified"] or None)
     hold("comparing", newness["unread"], newness["unread"])
@@ -639,7 +640,8 @@ def figures(project, state, first=None, last=None, *, now=None):
         conclusion="hold" if holds else "expandable", waitingPhotos=waiting,
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
-    return SheetFigures(**sheet), rows, sorted(others.values(), key=lambda row: (row["kind"], row["time"]))
+    return SheetFigures(**sheet), rows, sorted(
+        [*others.values(), *unread], key=lambda row: (row["kind"], row["time"] or "", row["decisionId"]))
 
 
 def classify(chosen, before, hashes, groups, copies=None, same=None, known=None):
@@ -734,6 +736,9 @@ def classify(chosen, before, hashes, groups, copies=None, same=None, known=None)
 
 # ---------------------------------------------------------------- one computation at a time
 
+OLDEST = 60
+"""Seconds after which a kept preview is computed again. Some stops of a pass change none of the files below: a model
+or an inspection file damaged on disk, settings that cannot be read."""
 SHARED = 8
 """Results that are kept, over all projects. Only the figures: a sheet that is stored is always counted anew."""
 TICK = .05
@@ -781,7 +786,8 @@ def computed(project, first=None, last=None):
         stamp, settled = _stamp(project)
         with _guard:
             kept = _shared.get(key)
-        if kept and (kept[0] is not None and kept[0] == stamp or kept[1] >= asked):
+        fresh = kept and time.monotonic() - kept[1] < OLDEST
+        if kept and (fresh and kept[0] is not None and kept[0] == stamp or kept[1] >= asked):
             return kept[2]
         began = time.monotonic()
         found = figures(project, store.read_state(project), first, last)[0]
@@ -872,17 +878,11 @@ def _entry(sheet):
 
 # ---------------------------------------------------------------- routes
 
-def _reader(request, project, state):
-    """A person who must still give an independent second opinion may not learn the first one from a total."""
-    if reader := getattr(request.state, "blind_reader", None):
-        decision_records.require_unmasked_summary(project, state, reader)
-
-
 def _open(project_id, request):
+    """The figures are the same for every reader, also while a first opinion waits for its second person. Only the
+    document of a sheet follows the rule of the other reports (``access.enforce``)."""
     project = routes._project(request)
-    state = store.read_state(project)
-    _reader(request, project, state)
-    return project, state
+    return project, store.read_state(project)
 
 
 @router.get("/evaluation-sheets", openapi_extra=policy("read"))

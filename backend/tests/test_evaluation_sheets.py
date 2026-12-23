@@ -876,16 +876,29 @@ def test_only_a_manager_makes_a_sheet_sets_the_limit_or_states_one_photo_per_par
         assert (setting["onePhotoPerPart"], setting["by"]) == ((True, "member") if manager else (False, None))
 
 
-def test_a_reviewer_who_still_owes_a_blind_second_opinion_cannot_read_the_totals(item, monkeypatch):
-    from types import SimpleNamespace
-    from backend.api.v2.errors import ApiV2Error
+def test_a_reviewer_who_still_owes_a_second_opinion_reads_the_same_figures(item, monkeypatch):
+    """No figure is refused because something waits, and none tells what a first person said (ruling of 2026-12-23)."""
+    from backend.api.v2 import routes
     item.add("NG", overrideHistory=[dict(at=item.clock.isoformat(), actor="first", decision="NG", revision=1)],
              lineSecondCheck=dict(state="pending", decision="NG", first="first"))
+    item.add(None)
     with store.transaction(item.project) as state:
         state["secondCheckPercent"] = 100
-    state = store.read_state(item.project)
-    monkeypatch.setattr(ledger, "hidden_review", lambda record, state, reader: reader == "second")
-    with pytest.raises(ApiV2Error) as refused:
-        sheets._reader(SimpleNamespace(state=SimpleNamespace(blind_reader="second")), item.project, state)
-    assert refused.value.code == "blind_second_check"
-    sheets._reader(SimpleNamespace(state=SimpleNamespace(blind_reader="first")), item.project, state)
+    made = item.create()
+    paths = [item.base + path for path in ("/evaluation-sheets", "/evaluation-sheets/" + made["id"], "/evaluation-sheet-preview")]
+    everybody = [item.api.get(path).json() for path in paths]
+    asked, original = [], routes._project
+
+    def second_person(request):
+        request.state.blind_reader = "second"
+        asked.append(request.url.path)
+        return original(request)
+
+    monkeypatch.setattr(routes, "_project", second_person)
+    answers = [item.api.get(path) for path in paths]
+    assert [answer.status_code for answer in answers] == [200] * 3 and asked == paths
+    for answer in (everybody[2], shown := answers[2].json()):
+        answer["selection"].pop("end")  # the moment of the request
+    assert [answers[0].json(), answers[1].json(), shown] == everybody
+    # The photo a first person answered and the one nobody answered are the same to the reader.
+    assert "unconfirmed" in codes(shown) and shown["waitingPhotos"] == 2

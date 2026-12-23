@@ -172,7 +172,11 @@ def _catch_up(project, items, extra):
             runs.setdefault(roots[run], []).append(item)
     shown = {}
     for root, rows in runs.items():
-        shown.update(_run_pixels(root, rows))
+        try:
+            shown.update(_run_pixels(root, rows))
+        except (sqlite3.Error, *decision_records.ODD):
+            # Its photos stay without this value, which is never favourable; the other inspections are still read.
+            logging.warning("The inspection %s could not be read for the evaluation sheet", root.name, exc_info=True)
 
     def work(entry, kept):
         digest, item = entry

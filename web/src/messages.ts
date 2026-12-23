@@ -51,6 +51,7 @@ import { formatModelSize } from './domain/format';
 import { josa, particle } from './domain/josa';
 import { inspectionNeedsPretrained } from './messages.weak';
 import { ro } from './messages.access';
+import { recheckPart } from './messages.inspect';
 import { allowance, durationText, record } from './messages.record';
 import { regionReasons } from './messages.region';
 import { routingErrors, routingReasons } from './messages.routing';
@@ -1652,7 +1653,7 @@ export const assistant = {
     inspectionCancel:
       '진행 중인 검사를 중지합니다. 처리한 사진의 결과는 남고, 나머지 사진은 판정되지 않습니다.',
     inspectionCopy:
-      '검사 결과를 판정별 폴더로 복사합니다. 요청마다 새 하위 폴더를 만들고 이전 사본은 그대로 둡니다.',
+      '검사 결과를 판정별 폴더로 복사합니다. 요청마다 새 하위 폴더를 만들고, 나중에 판정이 바뀌면 사본도 현재 판정의 폴더로 옮깁니다.',
     projectDelete: (photos: number | null, models: number | null) =>
       `프로젝트 전체를 삭제합니다. 사진 ${photos ?? '?'}장과 모델 ${models ?? '?'}개가 함께 사라집니다.`,
     photosDelete: (n: number, total: number | null) =>
@@ -2770,11 +2771,12 @@ export const inspection = {
       '화면을 닫아도 서버에서 검사는 계속됩니다. 처리한 사진부터 아래에서 확인할 수 있습니다.',
     stopping: '진행 중인 사진 한 장까지 기록한 뒤 멈춥니다.',
     done: '모든 사진을 처리했고 재검으로 남은 사진이 없습니다.',
-    secondCheck: '두 사람 확인 대상은 프로젝트에서 정한 비율로 뽑습니다.',
-    attentionWithSecond: (n: number) =>
-      `아래 ‘확인 시작’을 눌러 재검 ${num(n)}장을 먼저 판정하십시오. 확정한 사진은 설정한 비율에 따라 두 사람 확인 대상이 됩니다.`,
-    attention: (n: number) =>
-      `자동 검사는 끝났습니다. 재검 ${num(n)}장을 사람이 모두 확인해야 최종 판정이 끝납니다. 아래 ‘확인 시작’을 눌러 한 장씩 판정을 기록하십시오.`,
+    secondCheck:
+      '두 사람 확인을 사용합니다. 사람이 합격으로 확정한 사진은 모두 다른 사람이 한 번 더 확인할 때까지 재검으로 남습니다.',
+    attentionWithSecond: (n: number, total = n) =>
+      `아래 ‘확인 시작’을 눌러 ${recheckPart(n, total)}을 먼저 판정하십시오. 합격으로 확정한 사진은 모두 다른 사람이 한 번 더 확인할 때까지 재검으로 남습니다.`,
+    attention: (n: number, total = n) =>
+      `자동 검사는 끝났습니다. ${recheckPart(n, total)}을 사람이 모두 확인해야 최종 판정이 끝납니다. 아래 ‘확인 시작’을 눌러 한 장씩 판정을 기록하십시오.`,
     watching:
       '화면을 닫아도 서버가 폴더를 계속 지켜봅니다. 불합격과 재검은 아래에서 바로 확인하십시오.',
     paused: '일시 정지를 풀기 전에는 새 사진을 판정하지 않습니다.',
@@ -2782,8 +2784,8 @@ export const inspection = {
       `이전 검사에서 이어받은 판정 중 ${num(n)}장은 판정의 근거가 바뀌었습니다. 사람이 이 사진을 모두 다시 확인해야 최종 판정이 끝납니다.`,
     aborted:
       '처리한 사진의 결과는 그대로 볼 수 있습니다. 처리하지 못한 사진은 판정되지 않았습니다.',
-    abortedAttention: (n: number) =>
-      `처리하지 못한 사진은 판정되지 않았고, 재검 ${num(n)}장은 아직 확인되지 않았습니다.`,
+    abortedAttention: (n: number, total = n) =>
+      `처리하지 못한 사진은 판정되지 않았고, ${recheckPart(n, total)}은 아직 확인되지 않았습니다.`,
     failed:
       '처리한 사진의 결과만 남아 있습니다. 아래 합격 수를 전체 검사 결과로 사용하지 마십시오.',
   },
@@ -3002,6 +3004,9 @@ export const inspection = {
   /** 방금 확정한 사진의 번호를 앞에 둔다: 다음 사진으로 넘어간 뒤에도 어느 사진의 확정인지 보인다. */
   lastRecorded: (photo: string, decision: string) =>
     `${photo} · ${decision}으로 확정해 서버에 기록했습니다.`,
+  /** 합격을 기록했으나 지금 판정은 재검인 사진 (두 번째 확인을 기다리거나 지금 내보낼 수 없는 합격) */
+  lastWaiting: (photo: string, decision: string) =>
+    `${photo} · ${decision} 판정을 서버에 기록했습니다. 지금 판정은 재검입니다.`,
   undo: '확정 되돌리기',
   /** 다른 사람이 확정한 판정에서 되돌리기 대신 보이는 단추. 되돌리지 않고 다른 의견으로 기록한다. */
   undoAsDisagreement: '다른 의견으로 기록',
@@ -3015,6 +3020,12 @@ export const inspection = {
   /** 다른 사람의 불합격이 남아 있는 사진에 합격을 누르면 확정이 아니라 다른 의견으로 기록된다. */
   decidedAsDisagreement:
     '다른 사람의 불합격 판정이 남아 있어 합격을 확정하지 않고 다른 의견으로 기록했습니다. 그 판정을 한 사람이 바꾸거나 담당자가 이견을 정리할 때까지 이 사진은 재검 대기입니다.',
+  /** 다른 사람의 합격을 기다리던 사진에 불합격을 누르면 두 번째 확인의 다른 의견으로 기록된다. */
+  rejectedAsDisagreement:
+    '다른 사람의 합격 판정과 달라 다른 의견으로 기록했습니다. 그 판정을 한 사람이 바꾸거나 담당자가 이견을 정리할 때까지 이 사진은 재검 대기입니다.',
+  /** 기록했지만 다른 까닭으로 사진이 재검에 남은 경우 */
+  decidedStaysReview:
+    '판정을 기록했으나 확정되지 않았습니다. 이 사진은 재검 대기입니다. 화면에 표시된 이유를 확인하십시오.',
   /** 담당자의 이견 정리 (서로 다른 두 판정 중 남길 판정과 사유를 기록한다) */
   settle: {
     title: '이견 정리',
@@ -3029,6 +3040,9 @@ export const inspection = {
     saving: '기록하는 중…',
     done: (decision: string) =>
       `이견을 정리했습니다. ${decision} 판정과 사유를 판정 이력에 기록했습니다.`,
+    /** 두 사람 확인 중 양품 정리는 담당자 한 사람의 양품 의견이다 (서버의 second_check_pending). */
+    waiting:
+      '이견 정리(양품)를 저장했습니다. 두 사람 확인 대상이어서 정리한 담당자가 아닌 다른 한 사람이 양품으로 확인할 때까지 재검으로 남습니다.',
     nothing: '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
     lastTitle: '마지막 이견 정리',
     last: (decision: string, who: string | null, at: string | null) =>
@@ -3095,7 +3109,7 @@ export const inspection = {
   copySorted:
     '검사가 끝나거나 중지된 뒤 사진을 종류별로 복사합니다. 처리하지 못해 불합격으로 마감한 사진은 ‘불합격 마감’ 폴더에, 재검 대기 중인 사진은 ‘재검’ 폴더에 담습니다. 복사할 때마다 새 하위 폴더를 만듭니다.',
   copyNote:
-    '검사가 끝나거나 중지된 뒤, 현재 판정대로 사진을 합격·불합격·재검 폴더로 복사합니다. 요청마다 새 하위 폴더를 만들고 이전 사본은 그대로 둡니다.',
+    '검사가 끝나거나 중지된 뒤, 현재 판정대로 사진을 합격·불합격·재검 폴더로 복사합니다. 요청마다 새 하위 폴더를 만들고, 나중에 판정이 바뀌면 사본도 현재 판정의 폴더로 옮깁니다.',
   copyFolderLabel: '판정별 복사 폴더',
   copyNone: '등록된 판정별 복사 폴더가 없습니다. 관리자에게 서버 폴더 등록을 요청하십시오.',
   copyNoneAdmin: '등록된 판정별 복사 폴더가 없습니다.',

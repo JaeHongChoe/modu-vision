@@ -210,10 +210,8 @@ MISSED, WAITS, CLEAR = ("hold", 1), ("hold", 0), ("expandable", 0)
     ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
       said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("c", "OK", 4)], MISSED),
     # An undo restores nothing, also as an opinion: only b said good after c's reject.
-    pytest.param([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
-                  said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], MISSED,
-                 marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-                     "open, exits join (fx-verdictout-1): an undo returns an earlier good as an opinion")))],
+    ([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
+      said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], MISSED)],
     ids=["one-passes", "confirmed", "one-passes-a-dispute", "one-good-came-before", "two-pass-and-nobody-settles",
          "one-settles", "two-settle", "taken-back", "own-correction",
          "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass", "the-one-user-corrects",
@@ -532,6 +530,24 @@ def test_under_a_line_that_never_stops_writing_those_who_waited_share_one_more_c
     assert len(runs) == 2
 
 
+def test_a_kept_preview_is_computed_again_after_a_minute(item, monkeypatch):
+    """Some stops of a pass change no file that the kept result is compared by."""
+    item.add("NG")
+    settle_files()
+    runs, original = [], sheets.figures
+    monkeypatch.setattr(sheets, "figures", lambda *args, **kw: runs.append(1) or original(*args, **kw))
+    item.preview(), item.preview()
+    assert len(runs) == 1
+    for seconds, expected in ((sheets.OLDEST - 30, 1), (sheets.OLDEST + 1, 2)):
+        with sheets._guard:
+            (key, (stamp, _, kept)), = [(k, v) for k, v in sheets._shared.items()
+                                        if k[0] == str(store.v2_dir(item.project))]
+            assert stamp is not None
+            sheets._shared[key] = stamp, time.monotonic() - seconds, kept
+        item.preview()
+        assert len(runs) == expected, seconds
+
+
 def test_a_failed_computation_is_not_kept(item, monkeypatch):
     item.add("NG")
     settle_files()
@@ -541,3 +557,97 @@ def test_a_failed_computation_is_not_kept(item, monkeypatch):
         sheets.computed(item.project)
     monkeypatch.setattr(sheets, "figures", original)
     assert item.preview()["photos"]["total"] == 1
+
+
+# ---------------------------------------------------------------- records that cannot be read
+
+def rewrite(item, record, body):
+    with ledger.connection(store.v2_dir(item.project)) as db:
+        assert db.execute("update mes.decisions set body=? where id=?", (body, record["decisionId"])).rowcount == 1
+
+
+@pytest.mark.parametrize("damage", [
+    lambda record: json.dumps(record)[:-1],                                      # cut off
+    lambda record: "[1]",                                                        # no record
+    lambda record: json.dumps(dict(record, time="yesterday")),
+    lambda record: json.dumps(dict(record, receivedAt=1e300)),
+    lambda record: json.dumps(dict(record, overrideHistory=dict(decision="OK"))),
+    lambda record: json.dumps(dict(record, fieldAssignment="line")),
+    lambda record: json.dumps(dict(record, photoHash=["a"])),
+    lambda record: json.dumps(dict(record, initialReasons=["record_damaged"], modelId="unknown", humanVerdict=None,
+                                   verdict="재검", overrideHistory=[]))],        # what the server put in its place
+    ids=["cut-off", "no-record", "no-time", "no-arrival", "no-history", "no-assignment", "no-photo", "replaced"])
+def test_a_record_that_cannot_be_read_holds_the_sheet_by_name_and_everything_else_is_counted(item, damage):
+    """It could be a missed defect of this model. No period leaves it out, and the page and the document still come."""
+    ready(item)
+    before = item.preview()
+    assert before["conclusion"] == "expandable"
+    record, = item.add("OK", candidate=True, name="odd.png")
+    rewrite(item, record, damage(record))
+    sheet = item.preview()
+    assert sheet["holds"] == [dict(code="unreadable_records", count=1)] and sheet["conclusion"] == "hold"
+    assert (sheet["photos"], sheet["misses"], sheet["load"]) == (before["photos"], before["misses"], before["load"])
+    today = datetime.now(timezone.utc).astimezone().date().isoformat()
+    assert "unreadable_records" in codes(item.preview(firstDay=today, lastDay=today))
+    made = item.create()
+    _, _, outside = sheets.load(item.project, store.read_state(item.project), made["id"])
+    row, = outside
+    assert (row["kind"], row["decisionId"]) == ("unreadable", record["decisionId"])
+    html, _, xml = files(item.api, item.api.post(f"{item.base}/evaluation-sheets/{made['id']}/reports"))
+    assert row["name"] in ("odd.png", record["decisionId"]) and row["name"] in html and row["name"] in xml
+
+
+def test_a_damaged_record_that_was_decided_again_is_no_evidence_and_not_passed_over(item):
+    """Nobody knows what the model had said: a reject is named as one that cannot be judged again."""
+    ready(item)
+    record, = item.add("NG", modelId="unknown", initialReasons=["record_damaged"], modelVerdict=None, modelWouldPass=None,
+                       score=None, prediction=None, policy=None)
+    sheet = item.preview()
+    assert codes(sheet) == [] and sheet["photos"]["unjudged"] == 1
+    assert (sheet["misses"]["unanswered"], sheet["misses"]["defectiveParts"]) == (1, 97)
+
+
+def test_a_number_that_json_does_not_know_is_no_damage(item):
+    ready(item)
+    record, = item.add("NG", candidate=True, name="odd.png", inputStats=dict(mean=float("nan")))
+    sheet = item.preview()
+    assert codes(sheet) == ["missed_defects"] and sheet["misses"]["missedParts"] == 1
+
+
+@pytest.mark.parametrize("truth,group", [("NG", "ineligible"), ("OK", "unconfirmed")])
+def test_a_history_with_an_entry_nobody_can_read_is_no_favourable_evidence(item, truth, group):
+    """The entry could have been anything. The pass is none at any exit, so somebody has to decide it again."""
+    ready(item)
+    before = item.preview()["photos"]
+    run = "e" * 32
+    entry = dict(at=item.clock.isoformat(), actor="inspector", decision=truth, revision=1, pid=1,
+                 act=dict(kind="decide", verdict=truth))
+    item.add(truth, source="run", runId=run, rowId=1, decisionId=run + "-1", overrideHistory=["?", entry])
+    after = item.preview()
+    assert after["photos"] == dict(before, total=before["total"] + 1, **{group: before[group] + 1})
+    assert codes(after) == ([] if truth == "NG" else ["unconfirmed"])
+
+
+def test_an_inspection_that_cannot_be_opened_does_not_stop_the_reading_of_the_others(item, monkeypatch):
+    import sqlite3
+    from backend.api.v2 import inspection
+    wanted = []
+
+    def folder(project, entry):
+        path = inspection.home(project) / entry["runId"]
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def pixels(root, rows):
+        wanted.append(root.name)
+        if root.name == "a" * 32:
+            raise sqlite3.DatabaseError("file is not a database")
+        return {row["photoHash"]: "shown:" + row["photoHash"] for row in rows}
+
+    monkeypatch.setattr(evaluation_newness, "_run_folder", folder)
+    monkeypatch.setattr(evaluation_newness, "_run_pixels", pixels)
+    entries = [dict(runId=run * 32, rowId=1, photoHash=run * 64) for run in "ab"]
+    evaluation_newness._catch_up(item.project, entries, {})
+    stored = evaluation_newness.stored(item.project)
+    assert wanted == ["a" * 32, "b" * 32]
+    assert (stored["a" * 64], stored["b" * 64]) == ((None, None), (None, "shown:" + "b" * 64))

@@ -58,6 +58,7 @@ export function holdText(hold: SheetHold, sheet: SheetFigures): string {
     missed_elsewhere: `위 집계 밖의 기록에서도 모델이 합격 후보로 본 불량 사진 ${n}장을 확인했습니다.`,
     unresolved_risk: `불합격 의견이 있었지만 확정되지 않은 합격 후보 사진이 ${n}장 있습니다.`,
     restore_unconfirmed: '백업에서 복원한 상태를 프로젝트 담당자가 아직 확인하지 않았습니다.',
+    unreadable_records: `내용을 읽을 수 없는 판정 기록이 ${n}건 있습니다. 놓친 불량이 들어 있을 수 있습니다.`,
     comparing: `보관한 사진 ${n}장을 아직 대조하지 못했습니다.`,
     uncompared_defects: `사진을 대조할 수 없는 불량 부품을 빼면 근거가 부족합니다. 불량 부품 ${n}개를 더 확인하고 하나도 놓치지 않아야 합니다.`,
     no_photos: '모델과 기준을 고정한 뒤 검사한 사진이 없습니다.',
@@ -86,6 +87,11 @@ export const holdAction: Record<SheetHold['code'], Action> = {
   },
   unresolved_risk: {
     text: '두 사람의 의견이 다르거나 불합격 판정을 되돌린 뒤 아무도 확정하지 않은 사진입니다. 기간을 바꿔도 없어지지 않습니다. 부품을 확인해 판정을 확정하십시오. 사진 이름은 평가표를 만들어 보고서에서 확인합니다.',
+    to: 'records',
+    link: '결정 기록 보기',
+  },
+  unreadable_records: {
+    text: '어느 모델의 어떤 판정인지 확인할 때까지 확대를 보류합니다. 기간을 바꿔도 없어지지 않습니다. 평가표를 만들면 보고서에 기록 이름이 나옵니다. 관리자에게 알려 기록 점검을 요청하고, 재검으로 표시된 기록은 부품을 확인해 판정을 확정하십시오.',
     to: 'records',
     link: '결정 기록 보기',
   },
