@@ -13,14 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  http-browser:
-    name: browser specs against a real backend core ${{ matrix.shard }}/4
+  team-browser:
+    name: browser specs against a real backend
     runs-on: ubuntu-24.04
     timeout-minutes: 170
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -62,21 +58,21 @@ jobs:
           test -n "$sha" && test -n "$url"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
           echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Browser specs against a real backend core
+      - name: Browser specs against a real backend
         working-directory: web
         env:
           MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_GETITUNE_PRETRAINED: '0'
           MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.http.config.ts 'e2e-http/apply.spec.ts' 'e2e-http/calibration.spec.ts' 'e2e-http/contracts.spec.ts' 'e2e-http/criterion-restriction.spec.ts' 'e2e-http/data-readiness.spec.ts' 'e2e-http/designate-field-comparison.spec.ts' 'e2e-http/enhancement.spec.ts' 'e2e-http/explanation.spec.ts' 'e2e-http/field.spec.ts' 'e2e-http/input-upgrade.spec.ts' 'e2e-http/journey.spec.ts' 'e2e-http/model-description.spec.ts' 'e2e-http/model-selection.spec.ts' 'e2e-http/operation-reentry.spec.ts' 'e2e-http/operation-review-order.spec.ts' 'e2e-http/operation-samples.spec.ts' 'e2e-http/operation-unprocessed.spec.ts' 'e2e-http/operation.spec.ts' 'e2e-http/patch.spec.ts' 'e2e-http/progress-time.spec.ts' 'e2e-http/region.spec.ts' 'e2e-http/report-cover.spec.ts' 'e2e-http/result-correction.spec.ts' 'e2e-http/review-state.spec.ts' 'e2e-http/status-reads.spec.ts' 'e2e-http/synthetic.spec.ts' 'e2e-http/today-single.spec.ts' 'e2e-http/training-curves.spec.ts' 'e2e-http/training-failure.spec.ts' 'e2e-http/training-retry.spec.ts' 'e2e-http/training-rounds.spec.ts' 'e2e-http/training.spec.ts' 'e2e-http/trends.spec.ts' 'e2e-http/watch-markers.spec.ts' --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh 'e2e-team/line-resume.spec.ts' 'e2e-team/line-review.spec.ts' 'e2e-team/photo-work.spec.ts' 'e2e-team/rehearsal.spec.ts' 'e2e-team/review-claude-guard.spec.ts' 'e2e-team/second-check.spec.ts' 'e2e-team/team.spec.ts' 'e2e-team/waiting-pass.spec.ts' --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-http-browser-${{ matrix.shard }}
-          path: web/junit-http-browser-${{ matrix.shard }}.xml
+          name: junit-team-browser
+          path: web/junit-team-browser.xml
           retention-days: 7
           if-no-files-found: ignore
 

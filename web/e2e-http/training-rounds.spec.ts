@@ -100,7 +100,8 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
   const second = await train(id, { ...learned, seed: 8 });
   expect([first.state, second.state]).toEqual(['done', 'done']);
 
-  // 이제 학습은 이런 모델을 남기지 않는다. 이전 서버가 만든 모델처럼, 진짜 비교 응답에서 첫 모델의 답만 바꾼다.
+  // 이제 학습은 이런 모델을 남기지 않는다. 진짜 비교 응답에서 답만 바꾼다: 첫 모델은 모두 불량, 둘째 모델은 모두 정답.
+  // 작은 모델의 실제 답은 장비마다 조금씩 달라 표시까지 미리 정할 수 없다.
   let answer: ModelComparison | undefined;
   await page.route('**/models/compare', async (route) => {
     const response = await route.fetch({ timeout: 600_000 });
@@ -108,27 +109,30 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
     if (response.status() === 200) {
       const good = new Set(body.photos?.filter((p) => !p.defective).map((p) => p.id));
       const goods = good.size;
-      const names = body.photos?.find((p) => p.defective)?.truth ?? [];
-      body.models = body.models.map((m) =>
-        m.modelId !== first.id
-          ? m
-          : {
-              ...m,
-              missed: 0,
-              misclassifiedDefects: 0,
-              falseRejects: goods,
-              review: 0,
-              wrong: goods,
-              photos: m.photos?.map((c) => ({
-                ...c,
-                prediction: names[0],
-                verdict: 'NG',
-                modelVerdict: 'NG',
-                missed: false,
-                misclassifiedDefect: false,
-              })),
-            },
-      ) as ModelComparison['models'];
+      const kinds = new Map(body.photos?.map((p) => [p.id, p.truth?.[0]]));
+      const defect = body.photos?.find((p) => p.defective)?.truth?.[0];
+      body.models = body.models.map((m) => {
+        const useless = m.modelId === first.id;
+        return {
+          ...m,
+          missed: 0,
+          misclassifiedDefects: 0,
+          falseRejects: useless ? goods : 0,
+          review: 0,
+          wrong: useless ? goods : 0,
+          photos: m.photos?.map((c) => {
+            const verdict = useless || !good.has(c.photoId) ? 'NG' : 'OK';
+            return {
+              ...c,
+              prediction: useless ? defect : kinds.get(c.photoId),
+              verdict,
+              modelVerdict: verdict,
+              missed: false,
+              misclassifiedDefect: false,
+            };
+          }),
+        };
+      }) as ModelComparison['models'];
       answer = body;
     }
     await route.fulfill({ response, json: body });

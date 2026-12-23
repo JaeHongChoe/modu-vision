@@ -45,7 +45,7 @@ def test_a_round_with_a_missed_defect_beats_the_round_that_rejects_everything(tm
     photos = ([(GOOD, "OK", "train")] * 12 + [(DEFECT, "NG", "train")] * 12
               + [(GOOD, "OK", "val")] * 4 + [(DEFECT, "NG", "val")] * 3 + [(GOOD, "NG", "val")])
     run, rounds = fit(tmp_path, photos, epochs=30,
-                      advanced=dict(seed=7, inputSize=64, batchSize=4, learningRate=.01, classWeights={"NG": 3, "OK": 1}))
+                      advanced=dict(seed=7, inputSize=64, batchSize=4, learningRate=.01, classWeights={"NG": 3.0, "OK": 1.0}))
     assert run.returncode == 0, (run.stdout + run.stderr)[-3000:]
     before = min(rounds, key=lambda row: (row["missed"], row["rejected"]))
     assert (before["missed"], before["rejected"]) == (0, 4), rounds  # what the earlier order kept

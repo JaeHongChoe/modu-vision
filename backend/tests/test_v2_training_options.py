@@ -163,7 +163,7 @@ def test_advanced_journey(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported_learnable(api, project)
+        imported_learnable(api, project, per_label=32)
         base = f"/api/v2/projects/{project}"
         catalogue = api.get(base + "/training/catalogue").json()
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"

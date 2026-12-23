@@ -12,7 +12,7 @@ import psutil
 import pytest
 import requests
 
-from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
+from backend.tests.learnable_photos import SMALL_RECIPE, coloured, imported_learnable
 from backend.tests.test_api_v2 import create, imported, png, wait
 
 ENGINE = os.environ.get("MODU_GETITUNE_PYTHON")
@@ -299,7 +299,7 @@ routes._predict = predict
 
         def photo(name, color):
             stage = folder / "photo.tmp"
-            stage.write_bytes(png(color))
+            stage.write_bytes(coloured("OK", 100 + color))  # good parts the training never saw
             stage.rename(folder / name)
 
         first, second = train_candidate(), train_candidate()
