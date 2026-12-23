@@ -18,6 +18,58 @@ async function openTool(page: Page, tool: string) {
 
 type Listed = { items: { id: string; name: string; label: string | null }[] };
 
+test('사진 칸은 첫 두 줄을 가리지 않고 더 보기와 검색에서도 파일 이름순을 유지한다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '사진 순서',
+    task: 'classification',
+    variant: 'goodbad',
+  });
+  const names = Array.from({ length: 70 }, (_, i) => `외관-${String(i).padStart(2, '0')}.png`);
+  await upload(id, [
+    ...names
+      .map((name, i) => ({ name, path: `양품/${name}`, buffer: blobPhoto(i).buffer }))
+      .reverse(),
+    ...Array.from({ length: 30 }, (_, i) => ({
+      name: `흠집-${i}.png`,
+      path: `불량/흠집-${i}.png`,
+      buffer: blobPhoto(i + 70).buffer,
+    })),
+  ]);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(`/p/${id}/data`);
+  const photos = thumbs(page).and(page.locator('[title^="외관-"]'));
+  const shown = () => photos.evaluateAll((cells) => cells.map((c) => c.getAttribute('title')));
+  await expect(photos).toHaveCount(60);
+  expect(await shown()).toEqual(names.slice(0, 60));
+  await expect(page.getByRole('combobox', { name: '양품 이름표', exact: true })).toBeEnabled();
+  // 칸 순서와 관계없이 화면 맨 위 칸에서 한 장을 선택한다.
+  const topPhoto = thumbs(page).first();
+  await topPhoto.click();
+  await expect(topPhoto).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.selbar')).toBeVisible();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const rows = await thumbs(page).evaluateAll((cells) => {
+      const top = document.querySelector('.footdock')!.getBoundingClientRect().top;
+      const visible = cells
+        .map((cell) => cell.getBoundingClientRect())
+        .filter((box) => box.top > 0 && box.bottom <= Math.min(innerHeight, top));
+      return new Set(visible.map((box) => box.top)).size;
+    });
+    expect(rows).toBeGreaterThanOrEqual(2);
+  }
+  await topPhoto.click();
+  await page.getByRole('button', { name: '10장 더 보기', exact: true }).click();
+  await expect(photos).toHaveCount(names.length);
+  expect(await shown()).toEqual(names);
+  await bar(page).getByLabel('사진 이름 검색').fill('외관-6');
+  await expect(photos).toHaveCount(10);
+  expect(await shown()).toEqual(names.slice(60));
+});
+
 test('사진 일괄 작업은 새 목록을 받기까지 진행 상태를 알리고 다른 변경을 막는다', async ({
   page,
 }) => {
@@ -227,7 +279,7 @@ test('스냅샷을 다시 비교하다 연결이 끊기면 지난 수를 숨기�
   await expect(panel.getByRole('alert')).toHaveText('지금 사진과 비교하지 못했습니다.');
   await expect(count).toHaveCount(0);
   await expect(panel.getByRole('button', { name: '추가된 사진 보기' })).toHaveCount(0);
-  await page.unroute(endpoint);
+  await page.unrouteAll({ behavior: 'wait' });
   await panel.getByRole('button', { name: '다시 시도' }).click();
   await expect(count).toContainText('1장');
   await panel.getByRole('button', { name: '추가된 사진 보기' }).click();

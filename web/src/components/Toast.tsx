@@ -41,6 +41,102 @@ export function toastBottom(height = 0): number {
   return Math.ceil(bottom);
 }
 
+/* ---------- 알림의 자리: 사진 위에 놓지 않는다 ---------- */
+
+/** 사진이 놓이는 상자. 알림은 이 위에 뜨지 않는다. */
+const PHOTOS = '.zs-viewport, [data-photo-box]';
+/** 사진을 피해 옮길 때 함께 비켜 가는 것: 확정 단추와 그 안내 */
+const KEEP_CLEAR = '.decide-buttons, .decide-status, [data-keep-clear]';
+/** 사진 옆 칸이 이보다 좁으면 알림을 두지 않는다 */
+const MIN_STRIP = 240;
+
+export interface NoticeBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+/** 화면 끝에서의 간격 (CSS left, right, bottom) */
+export interface NoticeSpot {
+  left: number;
+  right: number;
+  bottom: number;
+}
+
+const overlap = (a: NoticeBox, b: NoticeBox) =>
+  Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+  Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+
+/**
+ * 알림을 둘 자리. 늘 쓰던 오른쪽 아래가 사진과 겹치지 않으면 그대로 두고, 겹치면 사진의 오른쪽, 왼쪽, 위, 아래 차례로
+ * 사진과 확정 단추를 모두 피하는 첫 자리를 고른다. measure는 그 너비로 그렸을 때의 알림 크기, base는 높이에 따른
+ * 아래 여백(아래 막대를 피한 값)이다. 피할 곳이 없으면 사진을 가장 적게 가리는 자리를 쓴다.
+ */
+export function noticeSpot(
+  win: { width: number; height: number },
+  measure: (width: number) => { width: number; height: number },
+  photos: readonly NoticeBox[],
+  clear: readonly NoticeBox[],
+  base: (height: number) => number,
+): NoticeSpot {
+  const usual = { left: BASE_GAP, right: BASE_GAP };
+  const place = (side: { left: number; right: number }, at: (height: number) => number) => {
+    const size = measure(win.width - side.left - side.right);
+    const bottom = at(size.height);
+    const right = win.width - side.right;
+    const foot = win.height - bottom;
+    const box = { left: right - size.width, right, top: foot - size.height, bottom: foot };
+    return { spot: { ...side, bottom }, box };
+  };
+  const first = place(usual, base);
+  const covered = (box: NoticeBox) => photos.reduce((sum, p) => sum + overlap(box, p), 0);
+  const inside = (box: NoticeBox) => box.top >= BAR_GAP && box.bottom <= win.height - BAR_GAP;
+  if (!photos.length || (covered(first.box) === 0 && !clear.some((c) => overlap(first.box, c))))
+    return first.spot;
+  const photo = photos.reduce((a, b) => ({
+    left: Math.min(a.left, b.left),
+    top: Math.min(a.top, b.top),
+    right: Math.max(a.right, b.right),
+    bottom: Math.max(a.bottom, b.bottom),
+  }));
+  const tries = [first];
+  for (const side of [
+    { left: photo.right + BAR_GAP, right: BASE_GAP },
+    { left: BASE_GAP, right: win.width - photo.left + BAR_GAP },
+  ]) {
+    if (win.width - side.left - side.right < MIN_STRIP) continue;
+    tries.push(place(side, base));
+    // 그 칸의 아래쪽에 확정 단추가 있으면 단추 바로 위
+    const above = Math.min(...clear.map((c) => c.top));
+    if (Number.isFinite(above)) tries.push(place(side, () => win.height - above + BAR_GAP));
+  }
+  tries.push(place(usual, () => win.height - photo.top + BAR_GAP));
+  tries.push(place(usual, (height) => win.height - photo.bottom - BAR_GAP - height));
+  const apart = tries.filter((t) => covered(t.box) === 0 && inside(t.box));
+  return (
+    apart.find((t) => !clear.some((c) => overlap(t.box, c))) ??
+    apart[0] ??
+    tries.reduce((a, b) => (inside(b.box) && covered(b.box) < covered(a.box) ? b : a))
+  ).spot;
+}
+
+/** 지금 창 안에 보이는 상자들. 위에 뜨는 창(dialog) 안의 사진은 알림보다 위에 있으므로 세지 않는다. */
+function visibleBoxes(selector: string): NoticeBox[] {
+  const out: NoticeBox[] = [];
+  for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+    if (el.closest('[role="dialog"], [role="alertdialog"]')) continue;
+    const r = el.getBoundingClientRect();
+    const box = {
+      left: Math.max(0, r.left),
+      top: Math.max(0, r.top),
+      right: Math.min(document.documentElement.clientWidth, r.right),
+      bottom: Math.min(window.innerHeight, r.bottom),
+    };
+    if (box.right > box.left && box.bottom > box.top) out.push(box);
+  }
+  return out;
+}
+
 type ShowDismissibleToast = (...args: Parameters<ShowToast>) => () => void;
 const ToastContext = createContext<ShowDismissibleToast>(() => () => undefined);
 
@@ -98,21 +194,46 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     if (!toast || toast.announce || !node) return;
     // 가져오기 알림 뒤에 다음 단계 막대가 생겨도 첫 화면부터 단추를 가리지 않는다.
     // 위치만 바뀌므로 다시 렌더링을 기다리지 않고 그리기 전에 맞춘다.
+    const watched = new Set<Element>();
+    const size = new ResizeObserver(() => place());
     const place = () => {
-      node.style.bottom = `${toastBottom(node.offsetHeight)}px`;
+      const measure = (width: number) => {
+        node.style.left = 'auto';
+        node.style.right = '0';
+        node.style.width = `${width}px`;
+        const r = (node.firstElementChild ?? node).getBoundingClientRect();
+        return { width: r.width, height: r.height };
+      };
+      const spot = noticeSpot(
+        { width: document.documentElement.clientWidth, height: window.innerHeight },
+        measure,
+        visibleBoxes(PHOTOS),
+        visibleBoxes(KEEP_CLEAR),
+        toastBottom,
+      );
+      node.style.width = 'auto';
+      node.style.left = `${spot.left}px`;
+      node.style.right = `${spot.right}px`;
+      node.style.bottom = `${spot.bottom}px`;
+      // 사진 칸의 크기만 바뀌어도 자리를 다시 고른다
+      for (const el of document.querySelectorAll(PHOTOS))
+        if (!watched.has(el)) {
+          watched.add(el);
+          size.observe(el);
+        }
     };
     place();
     const content = new MutationObserver(place);
     content.observe(document.body, { childList: true, subtree: true });
-    const size = new ResizeObserver(place);
     size.observe(document.body);
     size.observe(node);
-    window.addEventListener('scroll', place, { passive: true });
+    // 옆 칸처럼 안쪽에서 스크롤되는 곳도 확정 단추를 옮긴다
+    window.addEventListener('scroll', place, { passive: true, capture: true });
     window.addEventListener('resize', place);
     return () => {
       content.disconnect();
       size.disconnect();
-      window.removeEventListener('scroll', place);
+      window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
   }, [toast]);

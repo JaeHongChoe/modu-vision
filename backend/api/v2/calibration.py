@@ -41,7 +41,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, store
+from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -150,6 +150,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
     was trained or evaluated on (``fieldAssignment.excluded``)."""
+    from . import field_evidence
     from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
@@ -162,7 +163,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             order by at,id""", (model_id,)):
         item = json.loads(body)
-        assignment = item.get("fieldAssignment") or {}
+        assignment = field_evidence.assigned(item)
         prediction, score = item.get("prediction"), item.get("score")
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
@@ -318,8 +319,8 @@ def schema(db):
 
 
 def safety_row(db, model_id):
-    schema(db)
-    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone()
+    made = db.execute("select 1 from mes.sqlite_master where name='reject_safety'").fetchone()
+    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone() if made else None
     return json.loads(row[0]) if row else dict(since=0., suspended=False)
 
 
@@ -361,7 +362,9 @@ def safety_view(row, n, k):
 
 def refresh_safety(db, item):
     """Re-evaluate reject safety after a decision on a sampled reject; suspend once and raise an alert."""
-    assignment = item.get("fieldAssignment") or {}
+    from . import field_evidence
+
+    assignment = field_evidence.assigned(item)
     model_id = item.get("modelId")
     if not model_id or not assignment.get("rejected") or not (assignment.get("sampled") or assignment.get("stream") == "audit"):
         return None
@@ -388,6 +391,7 @@ def refresh_model_safety(db, model_id, item):
     at = datetime.now(timezone.utc).isoformat()
     row = dict(row, suspended=True, suspendedAt=at, samples=n, overturned=k,
                pendingAtStop=pending, overturnLower95=bound)
+    schema(db)
     db.execute("insert or replace into mes.reject_safety values(?,?)", (model_id, json.dumps(row)))
     sample = (f"두 사람 확인을 마치지 않은 {pending}장을 포함한 불합격 표본 {n}장 중 {k}장에 양품 판정이 있습니다."
               if pending else f"확인한 불합격 표본 {n}장 중 {k}장이 양품이었습니다.")
@@ -428,9 +432,7 @@ def reject_hold(db, state, model_id):
     saved = (state.get(STATE) or {}).get(model_id) or {}
     if saved.get("automaticReject") is False:
         return "calibration"
-    schema(db)
-    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone()
-    return "reject_safety" if row and json.loads(row[0]).get("suspended") else None
+    return "reject_safety" if safety_row(db, model_id).get("suspended") else None
 
 
 def project_reject_hold(project, state, model_id):
@@ -673,7 +675,7 @@ def proposal(project, model_id, state, *, actor=None):
     if not facts or "effectiveThreshold" not in facts or facts.get("reason") in NO_VALID_CUTOFF:
         return dict(out, unavailableReason="no_pass_gate")
     normal = project_normal_classes(model.metadata["classes"], state)
-    percent = max(state.get("fieldAuditPercent", 5), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
     held = bool(facts.get("reviewAllNormal", True))

@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addLook,
+  cellSize,
+  isEnlarged,
+  overviewBox,
+  overviewCorner,
+  overviewSize,
+  placeOf,
+  seenGrid,
+  shareSeen,
+  stageValues,
+  tourStops,
+  viewAtPlace,
+  viewAtScale,
+} from './stageView';
+import { clampView, fitScale, fitView, NEUTRAL, toImage, type Size, type View } from './zoom';
+
+/** 1366×768과 1920×1080에서 잰 사진 자리 */
+const LOW: Size = { width: 952, height: 466 };
+const HIGH: Size = { width: 1506, height: 778 };
+const BIG: Size = { width: 5000, height: 4000 };
+const SMALL: Size = { width: 1600, height: 1200 };
+
+const corner = (image: Size, vp: Size, scale: number, right: boolean, bottom: boolean): View =>
+  clampView({ scale, x: right ? -1e9 : 1e9, y: bottom ? -1e9 : 1e9 }, image, vp);
+
+describe('본 자리의 비율', () => {
+  it('칸은 긴 변을 200으로 나눈 원본 픽셀 정수이고 1픽셀보다 작지 않습니다', () => {
+    expect(cellSize(BIG)).toBe(25);
+    expect(cellSize(SMALL)).toBe(8);
+    expect(cellSize({ width: 96, height: 40 })).toBe(1);
+  });
+
+  it('0.4초가 되기 전에는 세지 않고, 나누어 본 시간은 더합니다', () => {
+    const g = seenGrid(BIG);
+    const v = fitView(BIG, LOW);
+    addLook(g, v, LOW, 399);
+    expect(shareSeen(g, v.scale)).toBe(0);
+    addLook(g, v, LOW, 1);
+    expect(shareSeen(g, v.scale)).toBe(1);
+  });
+
+  it('더 크게 본 시간은 작은 배율에도 들고, 작게 본 시간은 큰 배율에 들지 않습니다', () => {
+    const g = seenGrid(BIG);
+    addLook(g, fitView(BIG, LOW), LOW, 1000);
+    expect(shareSeen(g, 1)).toBe(0);
+    addLook(g, corner(BIG, LOW, 1, false, false), LOW, 200);
+    addLook(g, corner(BIG, LOW, 2, false, false), LOW, 200);
+    // 두 배율에서 모두 보인 것은 200%에서 보인 476×233픽셀뿐이다
+    expect(shareSeen(g, 1)).toBeCloseTo((475 * 225) / (5000 * 4000), 6);
+    expect(shareSeen(g, 2)).toBe(0);
+    expect(shareSeen(g, fitScale(BIG, LOW))).toBe(1);
+  });
+
+  it('한 모서리만 보면 그 모서리의 비율이고, 가려진 자리와 창 밖의 자리는 빠집니다', () => {
+    const v = corner(BIG, LOW, 1, true, true);
+    const whole = seenGrid(BIG);
+    addLook(whole, v, LOW, 400);
+    expect(shareSeen(whole, 1)).toBeCloseTo((950 * 450) / (5000 * 4000), 6);
+    const covered = seenGrid(BIG);
+    addLook(covered, v, LOW, 400, undefined, [{ x: 0, y: 0, w: 952, h: 233 }]);
+    expect(shareSeen(covered, 1)).toBeCloseTo((950 * 225) / (5000 * 4000), 6);
+    const half = seenGrid(BIG);
+    addLook(half, v, LOW, 400, { x: 0, y: 233, w: 952, h: 233 });
+    expect(shareSeen(half, 1)).toBeCloseTo((950 * 225) / (5000 * 4000), 6);
+  });
+
+  it('크기가 없는 안내 칸은 아무것도 가리지 않습니다', () => {
+    const g = seenGrid(SMALL);
+    addLook(g, fitView(SMALL, LOW), LOW, 400, undefined, [{ x: 400, y: 200, w: 0, h: 0 }]);
+    expect(shareSeen(g, 0.1)).toBe(1);
+  });
+});
+
+describe('다음 부분', () => {
+  const photos: Size[] = [
+    BIG,
+    SMALL,
+    { width: 1404, height: 1070 },
+    { width: 512, height: 512 },
+    { width: 900, height: 4000 },
+    { width: 6000, height: 700 },
+  ];
+  for (const vp of [LOW, HIGH, { width: 640, height: 360 }])
+    for (const image of photos)
+      for (const k of [1.05, 1.4, 2, 3.3, 6]) {
+        const scale = fitScale(image, vp) * k;
+        it(`${image.width}×${image.height}를 ${vp.width}×${vp.height}에서 맞춤의 ${k}배로 모두 훑습니다`, () => {
+          const stops = tourStops(image, vp, scale);
+          expect(stops.length).toBeGreaterThan(1);
+          const g = seenGrid(image);
+          const nav = overviewSize(image, vp);
+          for (const s of stops) {
+            expect(s.view.scale).toBeCloseTo(scale, 9);
+            addLook(g, s.view, vp, 400, undefined, [overviewBox(s.corner, nav, vp)]);
+          }
+          // 전체 사진 그림에 가린 자리까지 이웃한 자리에서 보인다
+          expect(shareSeen(g, scale)).toBe(1);
+          // 읽는 순서: 왼쪽에서 오른쪽, 위에서 아래
+          stops.slice(1).forEach(({ view }, i) => {
+            const before = stops[i]!.view;
+            expect(view.y < before.y - 1e-6 || view.x < before.x - 1e-6).toBe(true);
+          });
+        });
+      }
+
+  it('맞춤에서는 나눌 부분이 없습니다', () => {
+    expect(tourStops(BIG, LOW, fitScale(BIG, LOW))).toEqual([]);
+  });
+
+  it('겹침이 작아 화면 수가 크게 늘지 않습니다', () => {
+    // 100%에서 겹치지 않고 나누면 6 × 9 = 54곳이다
+    expect(tourStops(BIG, LOW, 1).length).toBeLessThanOrEqual(70);
+  });
+});
+
+describe('전체 사진 그림의 모서리', () => {
+  const nav = overviewSize(BIG, LOW);
+
+  it('보는 자리가 닿은 모서리에서 비키고, 닿지 않은 동안에는 제자리에 있습니다', () => {
+    const at = (right: boolean, bottom: boolean) => corner(BIG, LOW, 1, right, bottom);
+    const middle = viewAtScale(1, null, BIG, LOW);
+    expect(overviewCorner(middle, BIG, LOW, nav, 'bottom-right')).toBe('bottom-right');
+    const moved = overviewCorner(at(true, true), BIG, LOW, nav, 'bottom-right');
+    expect(moved).not.toBe('bottom-right');
+    // 비킨 뒤에는 그 자리가 막힐 때까지 돌아오지 않는다
+    expect(overviewCorner(middle, BIG, LOW, nav, moved)).toBe(moved);
+    expect(overviewCorner(at(false, true), BIG, LOW, nav, 'bottom-left')).not.toBe('bottom-left');
+    expect(overviewCorner(at(false, false), BIG, LOW, nav, 'top-left')).not.toBe('top-left');
+    expect(overviewCorner(at(true, false), BIG, LOW, nav, 'top-right')).not.toBe('top-right');
+  });
+
+  it('사진의 어느 자리도 모든 보기에서 그림에 가리지는 않습니다', () => {
+    for (const k of [1.03, 1.2, 2, 5]) {
+      const scale = fitScale(SMALL, LOW) * k;
+      const size = overviewSize(SMALL, LOW);
+      const g = seenGrid(SMALL);
+      let at = 'bottom-right' as ReturnType<typeof overviewCorner>;
+      const w = SMALL.width * scale - LOW.width;
+      const h = SMALL.height * scale - LOW.height;
+      for (let y = 0; y <= 12; y++)
+        for (let x = 0; x <= 12; x++) {
+          const v = clampView({ scale, x: (-w * x) / 12, y: (-h * y) / 12 }, SMALL, LOW);
+          at = overviewCorner(v, SMALL, LOW, size, at);
+          addLook(g, v, LOW, 400, undefined, [overviewBox(at, size, LOW)]);
+        }
+      expect(shareSeen(g, scale)).toBe(1);
+    }
+  });
+
+  it('안내가 놓인 모서리는 다른 자리가 있는 한 쓰지 않습니다', () => {
+    const end = corner(BIG, LOW, 1, true, true);
+    expect(overviewCorner(end, BIG, LOW, nav, 'bottom-right', ['bottom-left'])).toBe('top-right');
+  });
+
+  it('작은 창에서는 창의 3분의 1을 넘지 않고, 길쭉한 사진에서도 24픽셀보다 얇지 않습니다', () => {
+    const tiny = overviewSize(BIG, { width: 300, height: 198 });
+    expect(tiny.width).toBeLessThanOrEqual(100);
+    expect(tiny.height).toBeLessThanOrEqual(66);
+    expect(overviewSize({ width: 8000, height: 200 }, HIGH).height).toBe(24);
+  });
+});
+
+describe('배율과 자리', () => {
+  it('마지막 자리는 같은 크기의 사진에서 그대로, 다른 크기에서는 같은 비율의 자리로 돌아옵니다', () => {
+    const v = clampView({ scale: 1, x: -1200, y: -900 }, BIG, LOW);
+    const back = viewAtPlace(placeOf(v, BIG, LOW), BIG, LOW);
+    expect(back.scale).toBe(1);
+    expect(back.x).toBeCloseTo(-1200, 6);
+    expect(back.y).toBeCloseTo(-900, 6);
+    const other = viewAtPlace({ scale: 1, cx: 0.5, cy: 0.5 }, SMALL, LOW);
+    expect(toImage(other, { x: 476, y: 233 })).toEqual({ x: 800, y: 600 });
+  });
+
+  it('필요한 배율로 표시한 자리를 가운데에 놓고, 맞춤보다 작게 줄이지 않습니다', () => {
+    const v = viewAtScale(2, { x: 3000, y: 2000, w: 40, h: 20 }, BIG, LOW);
+    expect(v.scale).toBe(2);
+    expect(toImage(v, { x: 476, y: 233 })).toEqual({ x: 3020, y: 2010 });
+    expect(viewAtScale(0.01, null, BIG, LOW).scale).toBeCloseTo(fitScale(BIG, LOW), 9);
+  });
+});
+
+describe('화면에 내주는 값', () => {
+  const now = {
+    view: fitView(BIG, LOW),
+    image: BIG,
+    viewport: LOW,
+    originalSizeKnown: true,
+    largestScale: 0,
+    grid: seenGrid(BIG),
+    askedScale: 2.4,
+    adjust: NEUTRAL,
+    originalNotSeen: null,
+    window: { width: 1366, height: 768 },
+  };
+
+  it('맞춤에서는 확대가 아니고, 못 본 부분을 묻지 않습니다', () => {
+    const v = stageValues(now);
+    expect(v.fittedScaleBrowserPixels).toBeCloseTo(0.1165, 4);
+    expect(v.timesFitted).toBeCloseTo(1, 9);
+    expect(v.enlarged).toBe(false);
+    expect(v.partNeverSeenAtThisScale).toBe(false);
+    expect(v.shareSeenAtAskedScale).toEqual({ scale: 2.4, share: 0 });
+    expect(v.adjusted).toBe(false);
+  });
+
+  it('확대한 채 일부만 보았으면 그렇다고 말하고, 가장 크게 본 배율과 조정을 함께 줍니다', () => {
+    const view = corner(BIG, LOW, 1, true, true);
+    const grid = seenGrid(BIG);
+    addLook(grid, view, LOW, 400);
+    const v = stageValues({
+      ...now,
+      view,
+      grid,
+      largestScale: 3,
+      adjust: { brightness: 300, contrast: 100 },
+    });
+    expect(isEnlarged(view, BIG, LOW)).toBe(true);
+    expect(v.enlarged).toBe(true);
+    expect(v.partNeverSeenAtThisScale).toBe(true);
+    expect(v.shareSeenAtThisScale).toBeCloseTo(0.0214, 4);
+    expect(v.largestScaleBrowserPixels).toBe(3);
+    expect(v.adjusted).toBe(true);
+  });
+
+  it('원본 크기를 모르면 배율을 원본의 것으로 내주지 않습니다', () => {
+    const v = stageValues({ ...now, originalSizeKnown: false, originalNotSeen: 'size-unknown' });
+    expect(v.fittedScaleBrowserPixels).toBeNull();
+    expect(v.scaleBrowserPixels).toBeNull();
+    expect(v.largestScaleBrowserPixels).toBeNull();
+    expect(v.shareSeenAtAskedScale).toBeNull();
+    expect(v.timesFitted).toBeCloseTo(1, 9);
+    expect(v.originalNotSeen).toBe('size-unknown');
+  });
+});

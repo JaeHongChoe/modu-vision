@@ -81,6 +81,18 @@
 .zs-status.warn {
   color: var(--review);
 }
+/* 원본 크기를 아직 묻는 짧은 동안에는 번쩍이지 않게 하고, 답이 없으면 보인다 */
+.zs-status.original-not-seen {
+  animation: zs-appear 0s linear 0.5s both;
+}
+@keyframes zs-appear {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
 .zs-coord {
   font-family: var(--mono);
   font-size: var(--fs-xs);
@@ -101,6 +113,11 @@
 }
 .zs-pixel[data-state='off'] {
   visibility: hidden;
+}
+/* 좁은 도구 막대에서는 이 값이 둘째 줄로 내려간다. 비어 있을 때도 글자 한 줄의 높이를 차지해야,
+   포인터를 사진에 올리는 순간 도구 막대가 한 줄 늘어 사진이 줄어들지 않는다. */
+.zs-pixel::before {
+  content: '\200b';
 }
 
 /* 밝기·대비 (보기 전용) */
@@ -129,6 +146,8 @@
 }
 .zs-range input {
   width: 140px;
+  /* 누르는 자리는 어느 조절 단추나 24픽셀 이상 */
+  min-height: 24px;
   accent-color: var(--accent);
 }
 .zs-range output {
@@ -209,6 +228,22 @@
 .zs-overlay {
   position: absolute;
   inset: 0;
+}
+/* 새 사진이 그려질 때까지 그대로 두는 앞 사진. 그 위에 새 사진의 표시는 겹치지 않는다
+   (숨기면 초점을 잃는 편집 무대가 있으므로 투명하게만 한다). */
+.zs .zs-held {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  max-width: none;
+  object-fit: fill;
+  filter: var(--zs-filter, none);
+  pointer-events: none;
+  user-select: none;
+}
+.zs-content.behind .zs-overlay {
+  opacity: 0;
 }
 /* 사진 위 표시 (크게 보기의 결과 표시) */
 .zs-overlay > .photo-marks {
@@ -304,10 +339,11 @@
 }
 
 /* 미니맵 */
+/* 자리와 크기는 domain/stageView.ts가 정한다 (보는 자리가 그 모서리에 닿으면 비킨다) */
 .zs-nav {
   position: absolute;
-  right: var(--s-2);
-  bottom: var(--s-2);
+  box-sizing: border-box;
+  overflow: hidden;
   border: 1px solid var(--stage-text);
   background: var(--stage);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
@@ -321,6 +357,16 @@
   height: 100%;
   object-fit: fill;
   opacity: 0.85;
+  pointer-events: none;
+}
+/* 이 크기로 화면에 나온 부분: 밝은 사진과 어두운 사진 양쪽에서 옅게 구별되는 청회색 */
+.zs-nav canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: color-mix(in srgb, var(--mark-blue) 45%, var(--stage-text));
+  opacity: 0.4;
+  image-rendering: pixelated;
   pointer-events: none;
 }
 .zs-nav i {
@@ -337,9 +383,6 @@
   }
   .zs-range input {
     width: 110px;
-  }
-  .zs-nav {
-    display: none;
   }
 }
 
