@@ -21,7 +21,7 @@ from backend import team_restore
 from backend.api.v2 import decision_records, notice_follow, restored_passes
 from backend.team_server import make_app
 from backend.tests import test_crosscheck_verdict as stand
-from backend.tests.test_crosscheck_verdict import model_pass, stand_in, stored_evaluation_pass, terminal  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stand_in, stored_evaluation_pass, terminal  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_notice_follow_2026_12_23 import announced, drain, told
@@ -235,13 +235,19 @@ def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
     terminal(case.api, case.run)
     case.record_id = case.id
     drain(case)
-    assert told(case) == [PASS]
-    percent(case.api, case.base, 100)
+    assert told(case) == [PASS], "the model's own"
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    stand_in(case.monkeypatch, held_pass)
+    case.run = other_photo(case.api, case.base, 6)
+    terminal(case.api, case.run)
+    case.record_id = case.id
+    said_by_a_person(case, PASS)
     drain(case)
-    first = told(case)
-    percent(case.api, case.base, 0)
-    drain(case)
-    assert told(case) == [PASS, REVIEW, PASS] and first == [PASS, REVIEW]
+    first = len(told(case))
+    for value in (100, 0):   # it ends and stands again without a person, like the one of the backup
+        percent(case.api, case.base, value)
+        drain(case)
+    assert told(case)[-1:] + told(case)[first:] == [PASS, REVIEW, PASS]
     assert [item["decisionId"] for item in held(case)["items"]] == [of_the_backup]
 
 
