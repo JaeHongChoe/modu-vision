@@ -143,13 +143,14 @@ test('첫 판정을 볼 수 있던 관리자의 의견은 그 조건으로 기�
     const item = (await send(page, project + '/review?kind=second&source=inspection')).value
       .items[0];
     expect(item.blind).toBe(true);
-    // 관리자는 맡기 전에 첫 판정을 볼 수 있었습니다. 맡은 뒤의 응답에는 판정이 없지만, 의견은 가려진 상태에서 낸
-    // 것으로 기록하지 않습니다.
+    // 관리자는 맡기 전에 첫 판정을 볼 수 있었습니다. 맡은 뒤에도 불합격은 누구에게나 불합격이고 누가 언제 확정했는지만
+    // 빠지지만, 의견은 첫 의견을 표시하지 않은 상태에서 낸 것으로 기록하지 않습니다.
     const act = (body: object) =>
       send(page, project + '/review/actions', 'POST', { item: item.id, ...body });
     expect((await act({ action: 'claim' })).status).toBe(200);
     const fresh = (await send(page, run + '/photos?awaitingSecond=true')).value.items[0];
-    expect(fresh.decision).toBeNull();
+    expect(fresh).toMatchObject({ decision: 'NG', reviewer: null, reviewedAt: null });
+    expect(JSON.stringify(fresh)).not.toContain(username);
     const stored = await page.evaluate(
       (person) => ({
         url: location.href.includes(person),

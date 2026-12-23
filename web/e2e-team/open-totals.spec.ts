@@ -106,7 +106,9 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
       revision: held[0].decisionRevision,
       policyRevision: summary.policyRevision,
     });
-    const open = held.length - 1;
+    // 기다리는 합격은 누구에게나 재검이다. 재검 수는 모든 역할에 같고, 나눈 수는 담당자와 보기 전용에게만 보인다.
+    const all = `재검 ${held.length}장`;
+    const split = `첫 판정이 필요한 사진 ${held.length - 1}장, 두 번째 확인을 기다리는 사진 1장`;
 
     for (const role of ['manager', 'inspector', 'viewer'] as const) {
       const username = `${role}-${randomBytes(4).toString('hex')}`;
@@ -139,7 +141,8 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
       if (role === 'manager') {
         // 두 사람 확인을 맡은 채로 다른 화면을 연다.
         await theirs.goto(`/p/${id}/operate`);
-        await expect(todo).toContainText(`재검 ${open}장`);
+        await expect(todo).toContainText(all);
+        await expect(todo).toContainText(split);
         await expect(todo).toContainText('두 사람 확인 1장');
         await todo.getByRole('button', { name: '두 사람 확인 1장 시작' }).click();
         await expect(theirs).toHaveURL(/\/operate\/inspect\//);
@@ -163,14 +166,11 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
           await theirs.waitForLoadState('networkidle');
           await expect(theirs.locator('main')).not.toContainText(CLOSED);
           if (screen !== 'operate') return;
-          if (role === 'manager') {
-            await expect(todo).toContainText(`재검 ${open}장`);
-            await expect(todo).toContainText('두 사람 확인 1장');
-          } else {
-            // 검사자에게 기다리는 사진은 일반 재검이고, 보기 전용에는 첫 판정이 필요한 사진만 센다.
-            await expect(todo).toContainText(`재검 ${role === 'inspector' ? open + 1 : open}장`);
-            await expect(todo).not.toContainText('두 사람 확인');
-          }
+          await expect(todo).toContainText(all);
+          if (role === 'inspector') await expect(todo).not.toContainText('두 번째 확인');
+          else await expect(todo).toContainText(split);
+          if (role === 'manager') await expect(todo).toContainText('두 사람 확인 1장');
+          else await expect(todo).not.toContainText('두 사람 확인');
         });
       }
       // 보고서에는 누가 무엇을 판정했는지 적힌다. 첫 의견을 표시하지 않는 사람(검사자, 두 번째 확인을 맡은 담당자)에게는
