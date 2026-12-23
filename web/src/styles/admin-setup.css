@@ -160,3 +160,13 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.care-form fieldset .radio-line,
+.care-form fieldset .check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0;
+}
+.copy-reports th {
+  width: 14em;
+}

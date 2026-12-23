@@ -67,7 +67,7 @@ function OutputReport({ report }: { report: CopyReport }) {
       {waiting.length > 0 && (
         <div role="status" className="prelabel-note warn stack-sm">
           <p>{M.waitingNote}</p>
-          <ul>
+          <ul className="care-findings small">
             {waiting.map(([name, path]) => (
               <li key={name}>
                 <bdi className="mono small">{name}</bdi> · {M.waitingPath(path)}
@@ -91,7 +91,7 @@ export function CopyReportCard() {
   const reports = useCopyReports();
   const items = reports.isSuccess ? reports.data.items : null;
   return (
-    <section aria-labelledby="copy-reports-title" className="stack">
+    <section aria-labelledby="copy-reports-title" className="stack copy-reports">
       <h2 id="copy-reports-title" className="h3">
         {M.title}
       </h2>

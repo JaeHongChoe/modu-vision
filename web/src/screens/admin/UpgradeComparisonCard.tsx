@@ -71,7 +71,7 @@ function ReportFacts({ report }: { report: Report }) {
       {report.findings.length > 0 && (
         <>
           <h4 className="h4">{M.findingsTitle}</h4>
-          <ul className="small">
+          <ul className="care-findings small">
             {report.findings.map((item, index) => (
               <li key={index}>
                 {M.finding[item.kind]} · {item.projectName}
@@ -133,7 +133,12 @@ function Approval({ report }: { report: Report }) {
   const [reason, setReason] = useState('');
   const [password, setPassword] = useState('');
   const id = useId();
-  if (!open) return <Button onClick={() => setOpen(true)}>{M.approve}</Button>;
+  if (!open)
+    return (
+      <div>
+        <Button onClick={() => setOpen(true)}>{M.approve}</Button>
+      </div>
+    );
   const ready = reason.trim().length >= 10 && password !== '' && !change.isPending;
   return (
     <form
