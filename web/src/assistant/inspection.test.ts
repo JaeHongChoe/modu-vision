@@ -639,7 +639,11 @@ it.each([
 });
 
 it.each([
-  [{ needsReview: true, passEnded: true }, '합격이 끝나 재검 대기가 되었습니다', '바뀌지 않았습니다'],
+  [
+    { needsReview: true, passEnded: true },
+    '합격이 끝나 재검 대기가 되었습니다',
+    '바뀌지 않았습니다',
+  ],
   [{ needsReview: true }, '사진 전체의 판정은 바뀌지 않았습니다', '합격이 끝나'],
   [{ verdict: 'NG' }, '사진 전체의 판정은 바뀌지 않았습니다', '합격이 끝나'],
 ] as const)('영역을 기록한 뒤 사진의 합격이 끝났는지 구분합니다 (%j)', (result, said, not) => {
