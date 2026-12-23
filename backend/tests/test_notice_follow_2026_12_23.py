@@ -721,7 +721,7 @@ def test_who_works_on_what_compares_nothing_again(reviewers, line, monkeypatch):
     with store.transaction(case.project) as state:
         state["reviewClaims"] = {}
         state["accessHistory"] = [dict(at="2026-01-01T00:00:00+00:00", event="opened")]
-    monkeypatch.setattr(notice_follow, "_differing", lambda directory, db, rows: pytest.fail("compared") if rows else {})
+    monkeypatch.setattr(notice_follow, "_differing", lambda directory, db, rows: pytest.fail("compared") if rows else ({}, set()))
     notice_follow.follow(case.receiver.directory)
     assert run_id(case.run) in case.record_id
 

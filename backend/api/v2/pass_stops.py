@@ -189,6 +189,13 @@ class Stops:
         """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
         return self._asked(lambda: _rejected(self, self._given(record))) == verdicts.CONFLICT
 
+    def momentary(self, record, why):
+        """Is ``why`` only the drift watch without an answer for a moment, so that what was given of this pass stays
+        (``drift_watch.momentary``)? Not where a person rejected the picture elsewhere: ``CONDITIONS`` names the watch
+        first, and a person's reject never waits for it. Not for a record that is no pass, whatever its reason was."""
+        return (record.get("verdict") == verdicts.LABEL["OK"] and drift_watch.momentary(self.state, why)
+                and (record.get("source") == "api" or not self.rejected(record)))   # asked of photos (``CONDITIONS``)
+
     def _given(self, record):
         """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more,
         is shown as re-check before (``decision_records.show_verdict``) and does not get here."""

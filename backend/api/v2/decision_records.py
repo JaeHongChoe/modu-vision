@@ -1801,7 +1801,7 @@ def _published(directory, notice):
     notice is asked again in a moment), and False when the record is gone and the queued body is no reject or
     review. ``CannotTell`` when the project cannot be read; where its settings are lost (``pass_stops.settings_lost``) a
     pass is told as the re-check it is."""
-    from . import carried, drift_watch, pass_stops
+    from . import carried, pass_stops
 
     project = dict(project_dir=str(directory.parent))
     lost = pass_stops.settings_lost(project)
@@ -1842,13 +1842,14 @@ def _published(directory, notice):
             if not carried.ready(project):
                 raise CannotTell("unchecked")
         held = show_verdict(item, lambda: {} if lost else store.metadata(project)[0]).get("verdict") != stored
-        stopped, settings = None, {}
+        stopped, moment = None, False
         if item.get("verdict") in ("합격", "OK") and lost:
             stopped = pass_stops.UNREADABLE
         elif item.get("verdict") in ("합격", "OK"):
             with connection(directory) as db:
-                settings = store.metadata(project)[0]
-                stopped = pass_stops.Stops(project, settings, db).reason(item)
+                stops = pass_stops.Stops(project, store.metadata(project)[0], db)
+                stopped = stops.reason(item)
+                moment = stops.momentary(item, stopped)
     except (ApiV2Error, sqlite3.Error, OSError, ValueError) as exc:
         raise CannotTell(type(exc).__name__) from exc
     finally:
@@ -1856,7 +1857,7 @@ def _published(directory, notice):
     if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
         item.update(verdict=answer["verdict"], reasons=answer.get("reasons") or [], humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
-    if (stopped == pass_stops.UNREADABLE or drift_watch.momentary(settings, stopped)) and not lost:
+    if (stopped == pass_stops.UNREADABLE or moment) and not lost:
         raise CannotTell(stopped)
     if stopped and item.get("verdict") == "합격":
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.

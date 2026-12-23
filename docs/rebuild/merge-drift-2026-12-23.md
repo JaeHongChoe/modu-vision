@@ -161,7 +161,7 @@
 |---|---|
 | `second_check_raise.py`, `notice_follow.py`, `home_summary.py`, `evaluation_charts.py`, `training_options.py`, `routes.py` | 설정의 단순 복사본(`dict(state, …)`)은 프로젝트의 폴더를 잃어 변화 감지의 기록을 찾지 못한다. 두 사람 확인을 바꾸기 전의 경고가 합격을 더 많이 세었고, 홈은 감시 중인 입력을 닫힌 것으로 읽었다. `state.extended(…)`로 바꿨다. 홈의 잘못은 첫 병합 전(`8837ca0d5`)부터 이 브랜치에 있었다 |
 | `photo_pages.metadata` | 객체가 아닌 설정(`[]`)을 이 브랜치의 `State`가 빈 설정으로 읽었다. 이제 오류이므로 줄기의 `unstarted`가 그 프로젝트를 이름과 함께 알린다 |
-| `live_copies.py`, `notice_follow.py`, `decision_records._published` | 변화 감지가 잠깐(60초까지) 답하지 못하면 새로 묻는 합격은 재검이다. 이미 준 파일과 통보는 그대로 두고, 60초가 넘으면 옮기고 정정한다(`drift_watch.momentary`). 설명서에 적었다 |
+| `live_copies.py`, `notice_follow.py`, `decision_records._published` | 변화 감지가 잠깐 답하지 못하면 새로 묻는 합격은 재검이다. 이미 준 파일과 통보는 그대로 두고, 1분 간격의 확인에서 두 번 이어서 답이 없으면 옮기고 정정한다(`drift_watch.silence_round`, 설정을 읽지 못할 때의 `pass_stops.settings_round`와 같은 규칙). 사람의 불합격은 기다리지 않는다(`Stops.momentary`). 설명서에 적었다 |
 | `drift.py` | 모양이 다른 기록 하나가 날짜별 집계 전체를 멈추지 않는다. 이름을 남기고 그날의 수에서 뺀다. 측정값만 읽을 수 없으면 세고, 그날은 `unknown`이다 |
 | `drift_watch.py` | 읽을 수 없는 기록은 이름을 남기고 판정 없는 사진으로 센다. 몇 장은 아무것도 바꾸지 않고, 많으면 그 입력은 닫힌다 |
 | `decision_records.uninterpreted` | 이름이 문자열이 아닌 기록도 이름을 남긴다 |
@@ -204,7 +204,7 @@
 | 144 현재 판정은 하나 | 함 |
 | 184, 339, 763, 773 | 알림. 할 일 없음 |
 | 271, 481, 679, 755, 806, 947, 1048 | 줄기를 만드는 사람의 줄. 679: 이 브랜치가 새로 저장하는 파일은 `drift-watch.sqlite`이며 백업 목록에 들어야 한다. 806: `copy_watch_results`에서 내 `drift_gate.commit`이 `staged.publish`를 감싸야 한다 |
-| 425 마지막 통보는 현재 판정과 같다 | 함. 보류, 비교 기준 없음, 접수 때의 상태 없음은 출구 표의 행이고 통보도 재검이다. 잠깐의 침묵에는 정정이 나가지 않고 60초 뒤에 나간다는 시험을 더했다. 이 브랜치의 다른 시험은 받는 쪽의 마지막 통보를 보지 않는다 |
+| 425 마지막 통보는 현재 판정과 같다 | 함. 보류, 비교 기준 없음, 접수 때의 상태 없음은 출구 표의 행이고 통보도 재검이다. 잠깐의 침묵에는 정정이 나가지 않고 두 번째 확인부터 나간다는 시험을 더했다. 이 브랜치의 다른 시험은 받는 쪽의 마지막 통보를 보지 않는다 |
 | 439 역할과 무관한 숫자 | 해당 없음. 역할마다 다른 수를 기대하는 시험이 없다 |
 | 999, 1112 기록 하나의 오류 | 함. 위의 `drift.py`, `drift_watch.py` |
 | 1016, 1044 점수와 판정 항목이 없는 비교 기준 | 남김. 글에 "아직 요청이 아니다"라고 적혀 있고 fx-evalinput-1의 차례에 속한다 |
@@ -224,12 +224,13 @@
 | mvg web 51340644294 | `9dfd98bf5` | 형 검사, 문법 검사, 단위 시험, 묶음 | 성공 | 0 | | |
 | mvg browser 51341277163 | `9dfd98bf5` | `drift-watch`, `operation`, `review-state`, `line`, `field` | 41 | 0 | 0 | 0 |
 | mvg http 51341823182 | `9dfd98bf5` | `apply`, `review-state`, `line-review`, `line`, `viewer`, `field`, `operation`, `crosscheck-drift` | 24 | 0 | 0 | 0 |
-| mvg team TEAMRUN | `9dfd98bf5` | `waiting-pass`, `second-check` | TEAMPASS | TEAMFAIL | 0 | 0 |
+| mvg pytest 51350518824 | `c63b40a4f` | 첫 실행에만 있던 파일 39개를 마지막 코드에서 다시 | 1,130 | 0 | 3 | 12 |
+| mvg team 51349245497 | `9dfd98bf5` | `waiting-pass`, `second-check` | 4 | 0 | 0 | 0 |
 | mvr | `9dfd98bf5` | 공개 레인이 받지 않는 파일 2개와 `test_drift_join_2026_12_23.py` | 20 | 0 | 1 | 0 |
 
 - 첫 실행의 실패 25건은 모두 고쳤고 둘째 실행에서 통과했다. 원인: 폴더를 잃은 설정 복사본 9건, 빈 설정으로 읽힌 `[]` 1건, 줄기의 규칙이 바꾼 기대나 준비 11건, 출구 표에 없던 행 1건, 새 시험의 준비 3건.
 - 둘째 실행의 실패 1건은 `test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`이며 공개 레인의 알려진 실패 목록에 있다.
-- 첫 실행에만 있던 파일은 `36cc81e3c`에서 통과했고 마지막 코드에서 다시 돌리지 않았다. 그 뒤의 제품 변경은 설정의 복사본, `metadata`의 확인, 날짜별 집계, `uninterpreted`이며 이를 읽는 파일은 둘째 실행에 들어 있다.
+- 둘째 실행과 셋째 실행(51350518824)을 합하면, 이번 차례에 고른 백엔드 시험 파일이 모두 마지막 제품 코드에서 돌았다.
 - 첫 병합의 실패 13건은 모두 사라졌다.
 - 병합 뒤 통과할 것으로 적혀 있던 화면 시험(`waiting-pass`, `review-state`, `apply`, `viewer`의 20 MP, `line-review`, `line`의 기간)은 위의 두 레인에 들어 있다. `waiting-pass.spec.ts`는 `web/e2e-http`가 아니라 `web/e2e-team`에 있다. `oriented.spec.ts`는 돌리지 않았다.
 - 서버의 출력 파일은 `/tmp/rc-drift-1/`에 있다: `test_review_security_third_c_fx_verdictout_1_2026_12_23.txt`, `test_review_security_third_fx_verdictout_1_2026_12_22.txt`, `test_drift_join_2026_12_23.txt`, `drift_gate.txt`, `quiet_ledger_2026_12_23.txt`, `test_v2_drift.txt`, `test_unproven_photo.txt`, `test_settled_agreement_2026_12_23.txt`, 고친 시험의 `fix1.txt`~`fix8.txt`. 같은 폴더의 `drift_join_2026_12_23.txt`와 `drift_join_records.txt`는 고치기 전의 실패를 담고 있다.

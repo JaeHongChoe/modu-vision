@@ -420,6 +420,14 @@ def _rejected_since(body, stops):
         return False
 
 
+def _only_a_moment(body, why, stops):
+    """Nothing ends this pass but that the drift watch cannot answer for a moment (``pass_stops.Stops.momentary``)."""
+    try:
+        return stops.momentary(json.loads(body), why)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return False
+
+
 def _standing(project, db, root, state, run, pid, gate=None):
     """The same for one photo, where its inspection is there to be asked as well: a file goes into the pass folder, or
     stays in it, only while the inspection and the ledger both say pass. ``gate``: the open store of the drift watch at the
@@ -653,7 +661,7 @@ def compare(project, where="1", values=(), *, again=False):
 def _compare(project, state, where, values=(), *, again=False, listed=()):
     """``compare`` with the settings that were read. None: nothing was compared, because they cannot be read now.
     ``listed``: the files this start has just put into the list."""
-    from . import drift_watch, pass_stops
+    from . import pass_stops
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
@@ -676,7 +684,7 @@ def _compare(project, state, where, values=(), *, again=False, listed=()):
         for row in rows:
             copy = dict(zip(_FILE, row))
             now = verdict_now(project, db, state, copy["run"], copy["pid"], stops=stops, body=row[-1])
-            if state is not None and drift_watch.momentary(state, now.why) and _key(copy) not in listed:
+            if state is not None and _key(copy) not in listed and _only_a_moment(row[-1], now.why, stops):
                 continue   # the drift watch says nothing for a moment: what lies in the pass folder stays until it does
             if now.quiet and row[-2] == now.label and not again and not _rejected_since(row[-1], stops):
                 continue   # taken from the pass folder, and looked for since the project holds it
@@ -1421,10 +1429,12 @@ def retry_waiting(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return 0
-    from . import pass_stops, second_check_raise
+    from . import drift_watch, pass_stops, second_check_raise
 
-    if pass_stops.settings_round(project):
-        _compare_at.pop(key, None)   # every pass file leaves the pass folder in this round, or can return to it
+    # Both are counted in every round. When one begins or ends, the files are compared in this round: they leave the pass
+    # folder, or can return to it.
+    if any([pass_stops.settings_round(project), drift_watch.silence_round(project)]):
+        _compare_at.pop(key, None)
     second_check_raise.resume(project)   # settle below does it too; this one runs when the queue is empty
     with decision_records.connection(directory) as db:
         if not (key in _starting

@@ -304,25 +304,42 @@ def _failed(facts):
     return bool(((facts or {}).get("look") or {}).get("failed"))
 
 
-LASTS = 60.             # a watch that says nothing for longer than this is no moment any more (``momentary``)
-_STARTED = time.monotonic()
-_SILENT = {}            # project folder -> since when every look at it raises (monotonic)
+_silent = {}   # project folder -> how many rounds of the follow-up loop in a row found the watch without an answer
+
+
+def _folder_key(directory):
+    """One name of a project's folder, also where the data folder is reached through a link: SQLite names the store of
+    a project by its real path, and the service by the path it was given."""
+    return str(Path(directory).resolve())
+
+
+def silence_round(project):
+    """One look in each round of the follow-up loop (``live_copies.retry_waiting``), beside that of the settings
+    (``pass_stops.settings_round``) and by the same rule: what one round finds can be a moment, and holds what is asked
+    just then; from the second round in a row the watch is lost. True: that begins or ends now."""
+    from . import store
+
+    directory = store.v2_dir(project)
+    key = _folder_key(directory)
+    try:
+        speaks = drift_gate.looking(drift_gate.read(directory))
+    except sqlite3.Error:
+        speaks = False
+    before = _silent.pop(key, 0)
+    if not speaks:
+        _silent[key] = before + 1
+    return (before < 2) == (_silent.get(key, 0) > 1)
 
 
 def momentary(state, code):
     """Is ``code``, why a pass is a re-check now, only that the watch cannot say anything at this moment: its first look
-    of this run is not done, the last one is a little too old, or it raised once? Every question asked now is answered on
-    the strict side then, but what was given stays as it is (no file leaves its folder, no receiver gets a correction),
-    like for settings that cannot be read for one round (``pass_stops.settings_round``). After ``LASTS`` seconds the watch
-    is lost, and every exit follows."""
+    of this run is not done, the last one is a little too old, or it raised? Every question asked now is answered on the
+    strict side then, but what was given stays as it is (no file leaves its folder, no receiver gets a correction), like
+    for settings that cannot be read for one round. From the second round on the watch is lost, and every exit follows
+    (``silence_round``). Ask ``pass_stops.Stops.momentary``, which also knows what else ends the pass."""
     if code != FAILED or _ENDED.is_set() or holds(state) is None or getattr(state, "directory", None) is None:
         return False
-    try:
-        look = (_facts(state) or {}).get("look")
-    except sqlite3.Error:
-        look = None
-    seen = look["at"] if look and look["run"] == drift_gate.RUN else _STARTED
-    return time.monotonic() - min(seen, _SILENT.get(str(state.directory), seen)) < LASTS
+    return _silent.get(_folder_key(state.directory), 0) < 2
 
 
 def blind(state, model_id):
@@ -1049,7 +1066,6 @@ def tick(directory, *, force=False, stop=None):
     except Exception:
         with _SEEN_LOCK:
             _SEEN.pop(key, None)
-            _SILENT.setdefault(key, begun)
         try:
             drift_gate.fail(directory, look or drift_gate.number(directory), state.get("activeModelId"))
         except sqlite3.Error:
@@ -1091,7 +1107,6 @@ def tick(directory, *, force=False, stop=None):
     drift_gate.finish(directory, look, model, begun, ledger=here, basis=basis, confirmed=clear, at=now_iso())
     with _SEEN_LOCK:
         _TOLD.pop(key, None)
-        _SILENT.pop(key, None)
         _SEEN[key] = (None if any(map(issues, results.values())) else signature, begun)
     _flush(directory, project, notices)
     return headline(results, state)
@@ -1136,8 +1151,7 @@ def dispatch(app):
     Every project is looked at by itself: one that is slow or does not answer keeps its own worker, never another
     project. Returns an event that is set when every project had its first look, successful or not."""
     from . import decision_records
-    global _STARTED
-    _STARTED = time.monotonic()
+    _silent.clear()
     stop, failing, busy, guard = app.state.inspection_shutdown, set(), set(), threading.Lock()
     looked, waiting, first = threading.Event(), set(), None   # the projects of the first round without a look yet
     _ENDED.clear()

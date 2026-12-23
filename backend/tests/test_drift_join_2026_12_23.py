@@ -5,19 +5,29 @@ import sqlite3
 import time
 from contextlib import closing
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies, pass_stops, store
+from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies
+from backend.api.v2 import notice_follow, store
 from backend.tests import drift_seed
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
+from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW, a_round_of_the_loop, floor  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, model_pass, stand_in, stored_evaluation_pass,
 )
 from backend.tests.test_drift_gate import reason, watched
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
+from backend.tests.test_notice_follow_2026_12_23 import (  # noqa: F401  (line: fixture)
+    OWN, a_defect_was_missed, announced, drain, line, many, rejected_elsewhere, told,
+)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture of ``floor``)
+
+TICK = watch.tick   # the shipped one: ``model_copy`` puts it out of work
 
 
 # ---------------------------------------------------------------- the start, and every round after it
@@ -219,37 +229,70 @@ def model_copy(floor, monkeypatch):  # noqa: F811
     return part
 
 
-def test_a_silent_watch_moves_no_file_for_a_moment_and_every_file_when_it_lasts(floor, model_copy, monkeypatch):  # noqa: F811
+def test_a_silent_watch_moves_no_file_for_a_moment_and_every_file_when_it_lasts(floor, model_copy):  # noqa: F811
+    """The rule of settings that cannot be read: one round can be a moment, from the second in a row it is none."""
     part, project = model_copy, floor.project
-    monkeypatch.setattr(watch, "_STARTED", time.monotonic() - 2 * watch.LASTS)
     _age(project, drift_gate.STALL + 5)
     assert floor.said(part) == REVIEW       # whoever asks now gets the strict answer
     a_round_of_the_loop(project)
     assert floor.files(part.run) == [(part.pid, PASS)]
-    _age(project, watch.LASTS + 5)
     a_round_of_the_loop(project)
     assert floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
     _age(project, -3600)
     a_round_of_the_loop(project)
     assert floor.said(part) == PASS and floor.files(part.run) == [(part.pid, PASS)]
+    _age(project, drift_gate.STALL + 5)     # another moment is counted from its own beginning
+    a_round_of_the_loop(project)
+    assert floor.files(part.run) == [(part.pid, PASS)]
 
 
-def test_a_look_that_keeps_raising_is_no_moment(floor, model_copy, monkeypatch):  # noqa: F811
-    """Every failed look notes its own time: since when they fail counts."""
-    project = floor.project
-    directory = store.v2_dir(project)
-    drift_gate.fail(directory, drift_gate.number(directory), "model")
-    state = store.metadata(project)[0]
-    assert watch.momentary(state, watch.FAILED) and not watch.momentary(state, watch.COLLECTING)
-    monkeypatch.setitem(watch._SILENT, str(directory), time.monotonic() - watch.LASTS - 1)
-    assert not watch.momentary(state, watch.FAILED)
+def test_a_look_that_keeps_raising_is_no_moment_behind_a_link_either(floor, model_copy, monkeypatch, tmp_path):  # noqa: F811
+    """Every failed look notes a new time of its own, and the store of a project is known by its real path while the
+    service was started with a data folder that is a link."""
+    part = model_copy
+    link = tmp_path / "data"
+    link.symlink_to(Path(floor.project["project_dir"]).parent, target_is_directory=True)
+    project = dict(floor.project, project_dir=str(link / Path(floor.project["project_dir"]).name))
+    directory = Path(project["project_dir"]) / "v2"     # as the service lists it (``watch.dispatch``)
+    assert directory != directory.resolve() == store.v2_dir(project)
+
+    def raises(*args):
+        raise RuntimeError("something nobody thought of")
+
+    monkeypatch.setattr(watch, "evaluate_inputs", raises)
+
+    def look_and_round():
+        with pytest.raises(RuntimeError):
+            TICK(directory, force=True)
+        state = store.metadata(project)[0]
+        assert watch.unwatched(state, "model", "run") == watch.FAILED
+        a_round_of_the_loop(project)
+        return watch.momentary(state, watch.FAILED)
+
+    assert look_and_round() and floor.files(part.run) == [(part.pid, PASS)]
+    assert not look_and_round() and floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+def test_a_silent_watch_does_not_keep_a_file_that_a_person_rejected_elsewhere(floor, model_copy, monkeypatch):  # noqa: F811
+    part, project = model_copy, floor.project
+    run, summary = floor.inspected("again.png")
+    _age(project, drift_gate.STALL + 5)
+    with monkeypatch.context() as patch:    # the loop alone finds it, as for a reject that queued no move
+        patch.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other)
+        assert carried.idle(30)
+    assert floor.files(part.run) == [(part.pid, PASS)]
+    _age(project, drift_gate.STALL + 5)
+    a_round_of_the_loop(project)            # the first round of the silence
+    assert watch.momentary(store.metadata(project)[0], watch.FAILED)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
 
 
 def test_a_change_found_at_the_last_moment_keeps_the_file_out_of_the_pass_folder(floor, model_copy, monkeypatch):  # noqa: F811
     """The file was moved out for a while and could return: the watch stores what it found right before the rename."""
     part, project = model_copy, floor.project
-    monkeypatch.setattr(watch, "_STARTED", time.monotonic() - 2 * watch.LASTS)
-    _age(project, watch.LASTS + 5)
+    _age(project, drift_gate.STALL + 5)
+    a_round_of_the_loop(project)
     a_round_of_the_loop(project)
     assert floor.files(part.run) == [(part.pid, REVIEW)]
     _age(project, -3600)
@@ -287,22 +330,85 @@ def test_a_live_copy_whose_input_closes_at_the_last_check_goes_to_the_review_fol
     assert silent and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
 
 
-def test_the_receiver_is_told_of_a_silent_watch_only_when_it_lasts(floor, model_copy, monkeypatch):  # noqa: F811
-    from backend.api.v2 import notice_follow
+def silent(case, *, answers=False):
+    """The watch of the case says nothing, or answers again. No look but this one is made."""
+    case.monkeypatch.setattr(watch, "tick", lambda *args, **kwargs: None)
+    _age(case.project, -3600 if answers else drift_gate.STALL + 5)
 
-    project = floor.project
-    directory = store.v2_dir(project)
-    monkeypatch.setattr(watch, "_STARTED", time.monotonic() - 2 * watch.LASTS)
-    with ledger.connection(directory) as db:
-        body, = db.execute("select body from mes.decisions").fetchone()
 
-    def passes():
-        state = store.metadata(project)[0]
-        with ledger.connection(directory) as db:
-            return notice_follow._passes(directory, json.loads(body), state, pass_stops.Stops(project, state, db), {})
+def no_slow_round(case):
+    """Only what was noted, and the comparison of a change, can find a record (``notice_follow.follow``)."""
+    case.monkeypatch.setattr(notice_follow, "ROLL", 0)
 
-    assert passes() is True
-    _age(project, drift_gate.STALL + 5)
-    assert passes() is None     # nothing is said: what was told stays, and a new pass waits
-    _age(project, watch.LASTS + 5)
-    assert passes() is False
+
+def test_the_receiver_is_told_of_a_silent_watch_only_when_it_lasts(reviewers, line, monkeypatch):  # noqa: F811
+    case = OWN(reviewers, line, monkeypatch)
+    before = announced(case)
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    silent(case)
+    drain(case)
+    watch.silence_round(case.project)
+    drain(case)
+    assert told(case, before) == []
+    watch.silence_round(case.project)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+    silent(case, answers=True)
+    watch.silence_round(case.project)
+    drain(case)
+    assert told(case, before) == [REVIEW, PASS]
+
+
+def test_a_silent_watch_does_not_hide_a_persons_reject_from_the_receiver(reviewers, line, monkeypatch):  # noqa: F811
+    case = OWN(reviewers, line, monkeypatch)
+    before = announced(case)
+    no_slow_round(case)
+    silent(case)
+    rejected_elsewhere(case)
+    silent(case)
+    assert watch.momentary(store.metadata(case.project)[0], watch.FAILED)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+
+
+def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewers, line, monkeypatch):  # noqa: F811
+    """A changed setting and a noted picture stay to be compared: nothing but the watch could be asked meanwhile."""
+    case = OWN(reviewers, line, monkeypatch)
+    before = announced(case)
+    no_slow_round(case)
+    silent(case)
+    a_defect_was_missed(case)
+    case.settings(autoPassMinimumDefects=40)
+
+    def kept():
+        with ledger.connection(case.receiver.directory) as db:
+            return (db.execute("select count(*) from mes.notice_look").fetchone()[0],
+                    db.execute("select change from mes.notice_place").fetchone()[0])
+
+    with ledger.connection(case.receiver.directory) as db:
+        db.execute("insert or ignore into mes.notice_look select pixels from mes.notice_told where id=?", (case.record_id,))
+    for _ in range(3):
+        drain(case)
+    assert told(case, before) == [] and kept()[0] == 1 and kept()[1]
+    silent(case, answers=True)
+    drain(case)
+    assert told(case, before) == [REVIEW] and kept() == (0, None)
+
+
+def test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited(reviewers, line, monkeypatch):  # noqa: F811
+    """Several steps of records: those of a person are told at once, and the change ends with the whole number."""
+    case = OWN(reviewers, line, monkeypatch)
+    announced(case)
+    ids = many(case, 9)
+    no_slow_round(case)
+    monkeypatch.setattr(notice_follow, "STEP", 2)
+    silent(case)
+    a_defect_was_missed(case)
+    case.settings(autoPassMinimumDefects=40)
+    start = len(case.receiver.sent)
+    drain(case)
+    assert not case.receiver.sent[start:]
+    silent(case, answers=True)
+    drain(case)
+    said = [notice["decisionId"] for notice in case.receiver.sent[start:] if notice.get("decisionId")]
+    assert sorted(said) == sorted(ids)
