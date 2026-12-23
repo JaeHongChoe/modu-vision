@@ -385,6 +385,11 @@ export function UpgradeComparisonCard() {
               {M.unreadable(data.unreadable ?? 0)}
             </p>
           )}
+          {(data.unreadableProjects ?? []).length > 0 && (
+            <p role="alert" className="prelabel-note warn">
+              {M.unreadableProjects(data.unreadableProjects ?? [])}
+            </p>
+          )}
           <h3 className="h4">{M.latest}</h3>
           {latest ? (
             <ReportFacts report={latest} />

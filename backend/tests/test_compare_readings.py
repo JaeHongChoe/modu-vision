@@ -115,6 +115,39 @@ def test_reread_detects_text_and_keeps_the_stored_decision(tmp_path):
     assert ledger.read_bytes() == before
 
 
+def test_a_damaged_record_is_named_and_the_others_are_read_again(tmp_path):
+    good = '{"verdict":"OK"}'
+
+    def ledger(letter, spec, *rows):
+        run = tmp_path / "v2" / "inspections" / (letter * 32)
+        run.mkdir(parents=True)
+        with sqlite3.connect(run / "run.sqlite") as db:
+            db.execute("create table run(spec text)")
+            db.execute("insert into run values(?)", (spec,))
+            db.execute("create table photos(id integer primary key,name text,result text,decision text)")
+            db.executemany("insert into photos values(?,?,cast(? as text),null)", rows)
+        for row in rows:
+            (run / str(row[0])).write_bytes(b"synthetic")
+        return run
+
+    ledger("a", "{}", (1, "1.png", "{"), (2, "2.png", good), (3, "3.png", b'{"verdict":"\xff"}'), (4, "4.png", good))
+    ledger("b", "{", (1, "b.png", good))
+    (ledger("c", "{}", (1, "c.png", good)) / "run.sqlite").write_bytes(b"no database at all" * 100)
+    ledger("d", "{}", (1, "d.png", good))
+    with sqlite3.connect(tmp_path / "v2" / "line-decisions.sqlite") as db:
+        db.execute("create table decisions(id text primary key, at text, body text)")
+        db.executemany("insert into decisions values(?,?,?)", [
+            ("line-1", "1", "{"),
+            ("line-2", "2", '{"decisionId":"line-2","name":"line.png","modelVerdict":"OK"}')])
+    reports, seen = [], []
+    counts = replay(tmp_path, "current", lambda name, _: seen.append(name) or {"verdict": "OK"}, reports.append)
+    assert seen == ["2.png", "4.png", "d.png"]
+    assert [(row["record"], row["unavailable"]) for row in reports] == [
+        ("a" * 32 + "/1", "record_unreadable"), ("a" * 32 + "/3", "record_unreadable"), ("b" * 32, "record_unreadable"),
+        ("c" * 32, "record_unreadable"), ("line-1", "record_unreadable"), ("line-2", "original_unavailable")]
+    assert counts == {"compared": 3, "changed": 0, "unavailable": 6}
+
+
 def test_large_replay_reads_one_photo_at_a_time(tmp_path):
     import tracemalloc
 

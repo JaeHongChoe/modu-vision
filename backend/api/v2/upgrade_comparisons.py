@@ -112,6 +112,8 @@ class UpgradeComparisons(BaseModel):
     recentPhotos: int
     notPassedPhotos: int
     references: list[UpgradeReference]
+    unreadableProjects: list[str] = Field(
+        default_factory=list, description="Folders of the projects whose settings or reference could not be read.")
     reports: list[UpgradeReport]
     unreadable: int = Field(default=0, description="Reports that could not be read.")
     kept: UpgradeKeptCopy | None = None
@@ -193,7 +195,8 @@ def overview(request):
         return UpgradeComparisons(teamInstall=False, recentPhotos=comparison.RECENT, notPassedPhotos=comparison.NOT_PASSED,
                                    references=[], reports=[])
     try:
-        pins, targets = comparison.references(root), comparison.in_use(root)
+        unread = []
+        pins, targets = comparison.references(root), comparison.in_use(root, unread)
         reports = []
         for facts in comparison.recent(root):
             try:
@@ -205,15 +208,19 @@ def overview(request):
         rows = []
         for target in targets:
             pin = pins.get(target["project"])
-            rows.append(UpgradeReference(
-                projectId=target["project"], projectName=target["name"], modelId=target["model"],
-                **(dict(runId=pin["runId"], photos=pin["photos"], pinnedAt=pin["pinnedAt"], pinnedBy=pin["pinnedBy"],
-                        readable=comparison.pinned_size(target, pin["runId"]) == pin["photos"]) if pin else {})))
+            try:
+                rows.append(UpgradeReference(
+                    projectId=target["project"], projectName=target["name"], modelId=target["model"],
+                    **(dict(runId=pin["runId"], photos=pin["photos"], pinnedAt=pin["pinnedAt"], pinnedBy=pin["pinnedBy"],
+                            readable=comparison.pinned_size(target, pin["runId"]) == pin["photos"]) if pin else {})))
+            except comparison.DAMAGED:
+                unread.append(target["folder"].name)
     except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
         raise ApiV2Error(503, "upgrade_comparisons_unreadable",
                          "업그레이드 대조 기록을 읽지 못했습니다. 서버의 데이터 폴더를 확인하십시오.") from exc
     return UpgradeComparisons(teamInstall=True, recentPhotos=comparison.RECENT, notPassedPhotos=comparison.NOT_PASSED,
-                               references=rows, reports=reports, unreadable=unreadable, kept=kept)
+                               references=rows, unreadableProjects=unread, reports=reports, unreadable=unreadable,
+                               kept=kept)
 
 
 @router.get("/server/upgrade-comparisons", openapi_extra=policy("direct", role="admin"))
@@ -248,7 +255,11 @@ def set_upgrade_reference(project_id: str, body: UpgradeReferenceChange, request
     root = data_root(request)
     if not _team(request):
         raise ApiV2Error(409, "team_install_required", "업그레이드 전후 대조는 팀 서버 설치에서 사용합니다.")
-    target = next((row for row in comparison.in_use(root) if row["project"] == project_id), None)
+    unread = []
+    target = next((row for row in comparison.in_use(root, unread) if row["project"] == project_id), None)
+    if target is None and any(name.endswith(f"-{project_id}") for name in unread):
+        raise ApiV2Error(503, "upgrade_comparisons_unreadable",
+                         "프로젝트 설정을 읽지 못했습니다. 서버의 데이터 폴더를 확인하십시오.")
     if target is None:
         raise ApiV2Error(409, "no_operating_model", "운영 모델을 지정한 프로젝트에만 기준 자료를 고정할 수 있습니다.")
     actor = (getattr(request.state, "team_actor", None) or {}).get("username") or "process-token"

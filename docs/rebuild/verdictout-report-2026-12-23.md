@@ -1,5 +1,7 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
+**Head of the code: `6d146b756`**, the round of section 22 on top of `c5cbb08de`. What ran on it is in section 22; section 8 is about `c5cbb08de`.
+
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
 ## 1. Items and commits
@@ -55,7 +57,7 @@ No call to `restore_held` is left. `supported`, `after_undo`, `adopt_lines` and 
 
 ## 5. The join with the finished cut
 
-Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb22b4286`. `carried.VERSION` is 6 (5 in the cut), so the first start runs both steps once: every record is derived from its history again, and every pass taken over from another record becomes a re-check.
+Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb22b4286`. `carried.VERSION` was 6 there (5 in the cut) and is 8 now, after the merges, so the first start runs both steps once: every record is derived from its history again, and every pass taken over from another record becomes a re-check.
 
 | Conflict | Kept | Rule that decides |
 | --- | --- | --- |
@@ -71,6 +73,15 @@ Joined with `6b866d3bd` in `6fcee57b0` and with its follow-up `141e49779` in `eb
 | `inspection.copy_watch_results` (follow-up) | this branch: every folder, not only 합격, is chosen in the same step as the file becomes visible; from the cut: the caller's own writes are committed before that step | C5; the wider lock is the stricter one |
 | `test_crosscheck_paths.py` (follow-up) | both assert the same outcome; the reject arrives while the bytes are written | C5 |
 | `web/src/domain/inspection.ts`, `generated.ts` | both; the types are generated again | - |
+
+The three merges after it:
+
+| Merge | Conflict | Kept | Rule that decides |
+| --- | --- | --- | --- |
+| `fx-carried-1` `c2b3d3403` | `test_one_verdict_at_every_exit.py::WAYS_OUT` | the rows of this branch, which are the same rows | none needed |
+| `fx-copies-1` `698297244` | `live_copies.py`; the two sections of `crosscheck-join-2026-12-23.md` | the merged branch's file; both sections | the folder of a copy follows the current verdict, and that branch is its owner (J7, J8) |
+| `fx-verdict-6` `3bceb371d` | `inspection.py`, the row of a photo | both: `shown_photo` of this branch, and in it the merged branch's reading of the check at this moment (`checks_now`), so every caller of the row has it | J1: an answer reads the setting inside the change it answers |
+| the same | `test_round6_cut_2026_12_23.py`, a pass undone after a reject | the same expectation on both sides, 재검 | the undo rule, section 10 |
 
 Added in the join: the ledger names what sent a photo back (`reasons` holds the code after `changed_evidence`, `reasonDetails` shows only that sentence); `recordedVerdict` is also given for a pass that was taken back or that an undo does not bring back (`saidPass` in the evidence of a photo, `pass_stops.ended` for the ledger), never to a person who has to decide without knowing it; the report names the reason of a photo sent back to a person.
 
@@ -151,29 +162,99 @@ Changed in the join:
 | `test_review_verdict_fixes_2026_12_18.py::test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_earlier_version` | the list says pass before the start converts the record | re-check, the pass in `recordedVerdict` | the ruling, with C1's `not_repeated` |
 | `test_crosscheck_paths.py`, the list of one person's line passes (V10) | a drawn pass stayed listed with the share at 0 | nothing listed while the check is off, all while it is on | C3 |
 
+Changed after the reviewer's check of the join:
+
+| Test | Before | Now | Rule |
+| --- | --- | --- | --- |
+| `test_opinions_2026_12_22.py`, `test_verdict_enumeration.py`, `test_undo_recorded_as_disagreement.py` | a person's statement before the one they took back counted again | it is history; they state it again | undo rule of 2026-12-23 |
+| `test_crosscheck_verdict_second_2026_12_19.py` (approval card of an undo), `test_crosscheck_paths.py::test_an_undo_never_...`, `test_crosscheck_verdict_round5_2026_12_22.py::test_disabled_reviewer_reject_manager_settlement_and_undo`, `test_waiting_pass_outputs_2026_12_22.py`, round 6 `line_to_folder[undone]` | the earlier good returned or waited | re-check until it is stated again | the same |
+| `test_crosscheck_review_guard_2026_12_20.py`, `test_review_pace_2026_12_20.py`, `test_verdict_merge_2026_12_22.py` | another verdict, lower counts or 403 for the person who can decide second | the verdict and counts of everybody; only what was said and the sign of the waiting check are absent | reader's role |
+| `test_crosscheck_resultcounts_2026_12_22.py::test_blind_repeat[NG]`, `::test_blind_archived_summary` (C10), `::test_blind_field_miss` (C8, skipped here) | the second person must not see that a reject exists | the reject counts as a reject for everybody; the marks of C8 and C10 are removed | reader's role |
+| `test_crosscheck_verdict_round6_2026_12_22.py`: `test_blind_review_count` (R6-14), `test_queue_order_claims_and_history_under_both_first_votes`, `test_other_undo_names_the_blind_decision[NG]`, `test_line_undo_names_the_blind_decision[NG]`, and one line of preparation in the two C4 cases R6-22 and R6-30, whose marks and assertions stay | the second person sees no reject | they see 불합격 without the name, time or history | reader's role |
+| `test_crosscheck_resultcounts_2026_12_22.py::test_raise_during_read` (C6) | strict expected failure | passes, mark removed, assertion untouched | ruling on the three older tests |
+| `test_inspection_carry.py::test_running_inspection_uses_new_target_on_next_photo` | the first photo reads pass after the target was changed | re-check `pass_rule_changed`, the pass in `recordedVerdict` | the ruling |
+| same file, `test_worker_carry_block_and_resolution` | a photo that waits shows the model's pass; a pass over a standing reject of the same picture is a pass | re-check in both, the pass in `recordedVerdict` and `당시 판정` | the ruling, `rejected_elsewhere` |
+| `test_operations_stage2.py`, `test_alert_mail.py`, the lists of alert types | without `passes_changed` | with it | correction notices |
+| `test_notice_follow_2026_12_23.py::test_another_receiver_was_told_nothing`, now `test_another_address_is_told_what_became_of_the_passes` | nothing was told after a change of the address | the re-check goes to the address of now | N1 |
+| `web/e2e/line.spec.ts`, the test of `결정 기록` | the cell of a held pass reads 합격, with a sentence that it does not leave | 재검, with `당시 판정 합격` and the reason once each, in the list and in the dialog; the screen was right since `0923b99a9` | the ruling |
+| `web/e2e-team/waiting-pass.spec.ts` | a second person's reject elsewhere gives the reason `conflicting_decisions` in `reasonCode` | in `returnedFor`; the photo is returned (`changed_evidence`) | names of the code |
+| `web/e2e-team/review-claude-guard.spec.ts` | trained up to three times until the model rejected a photo | takes the first photo when the model rejects none; the reject it is about is a person's | a small model is not the same every time |
+| `test_one_verdict_at_every_exit.py::WAYS_OUT` | `report_tables.make_inspection` | `report_tables._standing`, and three functions of the notices | names of the code |
+
+Changed after the three merges and by the ruling "one label, one value":
+
+| Test | Before | Now | Rule |
+| --- | --- | --- | --- |
+| `test_round6_cut_2026_12_23.py:42`, a person's own reject, then good, then the undo of the good | 불합격, the person's own earlier reject stands again | re-check | the undo rule of 2026-12-23, 07:43 (section 10): one's own earlier word does not come back, only another person's reject stands |
+| `web/e2e-http/review-state.spec.ts`, two tests, about 190 lines (`e5d2b5a8b`, `78216cb4b`) | `같은 사진 두 장을 키보드로 연달아 확정하면…`: the second key on a carried pass is refused with 409, the message appears, the card comes back, the summary counts four returned photos. `원래 검사에서 판정이 바뀌거나…`: the reasons of returned carried passes in the list and one by one, and judging them again | these steps are removed | C1: no pass is carried. The message `이어받은 판정이 바뀌어 기록하지 않았습니다` has no browser check left; `useDecisions.test.ts:104` holds the sentence |
+| `test_crosscheck_paths.py`, the three cases with a real model | the carried copy is 합격; in my first correction 재검 or 불합격 | exactly the word and the reason the model gave in the first inspection; 재검 in the anomaly case | C1 (section 22, point 5) |
+| `test_crosscheck_resultcounts_2026_12_22.py::test_blind_repeat` | the reader of the test gets `secondChecks` | an administrator reads the number; the reader's answer has no such field | section 17 |
+| `test_v2_photo_organize.py::test_today_reads_pending_work_without_initializing_unused_stores` | the first reading makes a ledger | it makes none | a first reading with nothing to store makes no ledger (section 16) |
+| `test_verdict_enumeration.py`, the two tests on the real stack | the person who can decide second sees no verdict | they see the current verdict without name and time | reader's role, section 12 |
+| `test_crosscheck_review_guard_2026_12_20.py`, the counts of an inspection | the inspector gets `secondChecks` | the field is absent for an inspector, whether or not the first opinion is hidden | section 17 |
+| `test_notice_follow_2026_12_23.py::test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches`, the last line | reads `recordedVerdict` from the row of the photo | reads it from the decision record | the test writes the model's part into the ledger only |
+| `test_verdict_enumeration.py`, the photo the model passed, on the real stack | a pass that waits is asked of somebody as a second check | a pass that a manager settled is asked of everybody whose own good does not stand on it, as a re-check | J5 (`9b39f43d5`) |
+| `web/src/domain/inspection.test.ts` | the re-check number of a manager is without the waiting passes | the whole number, the waiting part apart | section 17 |
+| `web/e2e-team/waiting-pass.spec.ts` | `verdict` of an agreed photo is `OK`; a stored different opinion reads as a confirmed reject with an undo | the person's `decision` is `OK`, because `verdict` is the model's own word and that varies; neither the sentence nor the button is there | section 17 |
+| `web/e2e-team/second-check.spec.ts` | the inspector reads the number of second checks in `지금 할 일` and on the result screen | the inspector reads the re-check number and no word of the second check there; the failure of the list and its retry are checked with the manager | section 17 |
+| the same file, a reject that waits for its second person | an item among the re-checks of `오늘` | the list `불합격 두 번째 확인` of its own | section 19, point 5 |
+| `web/e2e-http/apply.spec.ts`, the header of the result file | `검사 구분` follows the verdict | `당시 판정` stands before it, and `지금 합격으로 내보내지 않는 이유` is the last column | section 9 |
+| `web/e2e-http/apply.spec.ts` and `review-state.spec.ts`, the button of a region | `영역 1 확인` | `영역 1 불량 확인` | the button says what it stores |
+| `test_notice_follow_2026_12_23.py`, the numbers of the follow-up message | `ended` and `standing` are the notices sent | they are the records that changed; `notices` is the number told | section 11 |
+
+Only the setup changed in `test_inspection_carry.py::test_held_model_carries_identical_decision_without_new_evidence`: it waits for the copies to rest before its last read. The product shows nobody two numbers that disagree: the record and the numbers of the field evidence are saved in one transaction (`decision_records.save` with `field_evidence.refresh`), and `return_to_review` is one transaction too. The test read twice, once before and once after the return.
+
+Only the setup changed in `test_inspection_carry.py::test_review_can_confirm_or_overturn_an_automatic_detection_reject` (its project had no model in the catalogue, which reads as settings that are lost), in `field_numbers` of the same file (two reads in one snapshot) and in `test_crosscheck_followup_2026_12_19.py::test_a_long_check_at_start_...` (the second project is made before the wait is shortened to 0.2 s, which a busy disk exceeds).
+
+`test_crosscheck_paths.py` lines 1264 to 1269 assert that a resend after the check was switched on is answered with the earlier pass. They stay as they are and change with the line-contract build (R14).
+
 Only the setup changed in `test_v2_operation_trends.py::test_trends_days_pareto_and_hold`, `test_waiting_pass_outputs_2026_12_22.py::test_webhook_retry_after_reject` and `::test_the_folder_of_a_copy_is_one_decision_that_takes_further_conditions`, and in `test_nothing_reads_a_line_record_before_it_is_compared[the check failed]`, which waits for the next try. Web: the settlement case of `e2e/adopt.spec.ts`, `reviewOpinion.test.ts`, `RunTimeline.test.ts`, `inspection.test.ts`.
 
 ## 8. What was run
 
-Product code last changed at `88f74f950`; later commits are documents only.
+**On the final head `c5cbb08de`**, all on the development server without a GPU:
+
+| What | Result |
+| --- | --- |
+| `test_one_verdict_at_every_exit.py`, whole, in two parts | 177 passed, 27 expected failures |
+| `test_notice_follow_2026_12_23.py` | 129 passed |
+| `test_copy_folders_follow_2026_12_23.py` | 82 passed |
+| `test_record_recovery_2026_12_23.py` | 47 passed |
+| `test_crosscheck_paths.py`, with its real-model cases | 40 passed |
+| `test_inspection_runs.py` | 37 passed |
+| `test_round6_cut_2026_12_23.py` | 9 passed |
+| `test_quiet_ledger_2026_12_23.py`, `test_interrupted_copies_2026_12_23.py` | 7 and 7 passed |
+| `test_check_and_publication_2026_12_23.py` | 4 passed |
+| `test_crosscheck_join_2026_12_23.py` | 29 passed, 2 expected failures (J6, J6b) |
+| `test_label_quality.py` | 15 passed |
+| the two security files of this branch, which the hosted lane leaves out | 5 passed; 1 passed and 1 expected failure |
+| the three fault tests, in their present limits | 1 passed each: import 356 s, label 746 s, exclude 932 s |
+| statements of an import and an exclusion, counted twice against `b7b1ccc33` | 172 = 172 and 331 = 331, both times |
+
+**Not finished on the final head by me:** web (types, lint, unit tests, build), the browser specs of `web/e2e`, `web/e2e-team` and `web/e2e-http`, and the rest of the three backend lists below. My hosted chain was stopped before its first step ended (run 51247699298, cancelled, no result). The whole set runs for this head as run 51261894121, started and read by the coordinator; its result was not there when this was written.
+
+**On earlier heads of the same day.** What changed in the product after `67e888fac` is the order of `/review/disagreements` and one condition at the start of a project without a ledger (`live_copies.settle`); after `369be2611` also everything in section 19.
 
 | Lane | Head | What | Result |
 | --- | --- | --- | --- |
-| `mvg` run 51119857300 | `c48bf8ac9` | 88 backend files | 3,223 passed, 1 failed, 10 expected failures, 19 skipped |
-| `mvg` run 51144450023 | `5baf90bfa` | 12 backend files | 485 passed, 0 failed, 9 expected failures, 15 skipped |
-| `mvg` run 51142328937 | `88f74f950` | web: typecheck, lint, 2,027 unit tests, build | passed |
-| `mvg` run 51142887011 | `88f74f950` | team browser: `waiting-pass`, `second-check`, `line-review` | 5 passed |
-| `mvl` | `88f74f950` to `f96de3cbb` | 90 backend files, one call per file, the enumeration in parts | 3,230 passed, 4 failed, 10 expected failures, 30 skipped |
-| `mvr` | `88f74f950` | http browser: `line-review`, `review-state` | 9 passed |
-| `mvr` | `88f74f950` | `test_one_verdict_at_every_exit.py` | 99 passed, 4 expected failures |
-| `mvr` | `88f74f950` | `test_review_security_third_c_fx_verdictout_1_2026_12_23.py` | 5 passed |
-| `mvr` | `88f74f950` | `test_review_security_third_fx_verdictout_1_2026_12_22.py` | 1 passed, 1 expected failure, 0 failed, 0 skipped |
-| `mvr` | `88f74f950` | the three training cases of `test_crosscheck_paths.py` | 3 passed |
-| `mvr` | `59674d8dc` | browser with the fake backend, 10 spec names | 88 passed |
+| `mvg` 51241062683 | `67e888fac` | web | passed |
+| `mvg` 51242130026 | `67e888fac` | `web/e2e-http`: `apply`, `review-state`, `line-review` | 8 passed, 3 failed; section 21 |
+| `mvg` 51236208389 | `369be2611` | team browser: `waiting-pass`, `second-check`, `line-review`, `review-claude-guard` | 6 passed. `second-check.spec.ts` was changed after it and has not run since |
+| `mvg` 51237645990 | `369be2611` | all of `web/e2e` | 496 passed, 1 failed, 53 skipped: `training-state.spec.ts:158`, which fails on other branches too |
+| `mvr` | `382c92515` | `test_assistant_project_removal.py`, `test_second_opinion_in_review_2026_12_23.py`, `test_review_guard_carry_2026_12_22.py`, `test_crosscheck_join_2026_12_23.py` | 14, 11 and 10 passed; 29 passed and 2 expected failures |
+| `mvr` | `67e888fac` | `test_review_claims.py`, `test_label_quality.py`, `test_crosscheck_review_guard_2026_12_20.py`, `test_verdict_settlement_2026_12_20.py`, `test_alert_mail.py` | 10, 15, 23, 7 and 50 passed |
+| `mvr` | `369be2611` | list C below | every file passed |
+| `mvr` | `fa1b6a7b5`, `dbc26b8e0` | the enumeration, once after the three merges | 164 of 164; one test was corrected between the two, section 7 |
 
-The one hosted failure is `test_tls_and_supplied_pair`, which fails there on the base as well. The four `mvl` failures pass hosted and come from the Mac: `test_api_v2.py::test_same_class_across_korean_folder_spellings_keeps_its_first_name[NFC]` and `[NFD]`, `test_crosscheck_allowed_folders_2026_12_20.py::test_exact_filesystem_names`, `test_inspection_runs.py::test_inspection_upload_limit_counts_photo_bytes_and_bounds_multipart`.
+`verdicts.py`, `opinions.py` and the fold did not change after the enumeration.
 
-Not run: the whole backend suite, the other browser specs, anything on a GPU, and the join with the finished cut.
+**The three backend lists**, meant to run with one process on one machine. Whatever fails in the coordinator's run with three processes and is named here is run once more alone. The two enumeration parts on the real stack take about 11 minutes each.
+
+- A: `acceptance_clock` `acceptance_secrets` `api_v2` `api_v2_lifecycle` `api_v2_reports` `assistant_collection_pages` `assistant_decision_preview` `assistant_product_journeys` `assistant_reading_preview` `assistant_task_preview` `assistant_trends` `carried_decisions` `crosscheck_allowed_folders_2026_12_20` `crosscheck_drift_2026_12_20` `crosscheck_existing_verdictout_2026_12_22` `crosscheck_fixes` `crosscheck_join_2026_12_23` `crosscheck_paths` `crosscheck_resultcounts_2026_12_22` `crosscheck_verdict` `crosscheck_verdict_round6_2026_12_22` `decision_store_creation` `drift_hold_paths` `factory_webhook` `hold_reasons_across_paths` `inspection_runs` `label_quality` `legacy_model_inputs` `line_inference` `line_prerequisites_2026_12_22` `model_comparisons` `notice_follow_2026_12_23` `operating_model` `operations_criterion` `opinions_2026_12_22` `project_roles` `review_claims` `review_pace_2026_12_20` `review_security_fixes_2026_12_17` `review_verdict_fixes_2026_12_18` `review_verdict_fourth_fixes_2026_12_20` `round6_cut_2026_12_23` `service_e05` `team_restore_decisions` `v2_drift` `v2_photo_organize` `verdict_legacy_upgrade` `verdict_round5_fixes_2026_12_22` `waiting_pass_outputs_2026_12_22`
+- B: `acceptance_outbound` `alert_mail` `api_v2_audit_contract` `api_v2_report_cover` `api_v2_upload_controls` `assistant_comparison_preview` `assistant_operation_preview` `assistant_project_removal` `assistant_settings_preview` `assistant_tool_disclosure` `camera_preview_upgrade` `check_and_publication_2026_12_23` `crosscheck_astra_fix_2026_12_20` `crosscheck_existing_verdict_2026_12_22` `crosscheck_explain_2026_12_20` `crosscheck_followup_2026_12_19` `crosscheck_mutation_2026_12_17` `crosscheck_perf_2026_12_20` `crosscheck_review_guard_2026_12_20` `crosscheck_verdict_round5_2026_12_22` `crosscheck_verdict_second_2026_12_19` `decision_summary` `drift_watch` `field_evidence` `inspection_carry` `interrupted_copies_2026_12_23` `legacy_decision_projection` `line_commissioning` `line_key_review` `member_allowances` `notice_fields_2026_12_23` `one_verdict_at_every_exit` `operation_download_capability_scope` `operations_stage2` `project_decision_access` `review_astra_walk_2026_12_19` `review_guard_carry_2026_12_22` `review_realdata_fixes_2026_12_18` `review_upgrade` `review_verdict_fourth_2026_12_19` `review_verdict_third_2026_12_19` `second_check_draw_2026_12_22` `team_operational_storage` `undo_recorded_as_disagreement` `v2_operation_trends` `verdict_enumeration` `verdict_merge_2026_12_22` `verdict_settlement_2026_12_20`
+- C: `acceptance_backup` `acceptance_inspection_policy` `acceptance_kill_operation` `acceptance_load` `acceptance_object_ids` `api_v2_detection` `api_v2_home_operations` `api_v2_patchcore` `api_v2_segmentation` `assistant_subscription_sandbox` `audit_decision_threshold` `calibration_evidence` `copy_folders_follow_2026_12_23` `data_workbench_readonly_storage` `day_one_calibration` `day_one_routing` `home_retrain` `inspection_history` `inspection_ledger_contention` `inspection_region` `join_fixes_2026_12_23` `ocr_family` `patch_classification` `photo_input_safety` `polish_safety` `product_data_workbench` `quality_review_share` `quiet_ledger_2026_12_23` `record_recovery_2026_12_23` `registered_folder_intake` `review_confirm_binding_2026_12_19` `second_opinion_in_review_2026_12_23` `server_setup` `service_s6_07` `team_relocation` `v2_evaluation_charts` `v2_field_learning` `v2_hardening_contract` `v2_label_import_matching` `v2_training_failures` `watch_intake`
+
+**Not part of my runs:** the 500 backend test files outside the lists, the line PC on Windows, anything on a GPU.
 
 ## 9. One current verdict at every exit
 
@@ -203,3 +284,728 @@ For a photo both `verdict` and a person's `decision` become `REVIEW`; `decision`
 - New: the answer to a change, the approval card, an issued report, the direct confirmation of a held pass.
 
 **The list of the review.** `review_counts.py` does not exist at `59674d8dc` or here. `report_files.py:36-57` writes the evaluation file of a model report, which holds no verdict of an inspected photo. The other places were as described.
+
+## 10. An undo leaves its author no earlier statement
+
+Commit `8860755ba`. What a person said on a photo or a line record before the action they took back is history. There is no undo of an undo: pressed again, the button finds no action of the person that stands. The readers of the history through `opinions.read` and `opinions.reading`:
+
+| Reader | What changes |
+| --- | --- |
+| `verdicts.fold`, rule 12 (`opinions.defects_that_count`) | the author's earlier good no longer lifts a reject of someone else, and their earlier reject no longer holds the photo |
+| `verdicts.unsettled` (may a manager settle) | no disagreement is left when its one side was taken back with everything before it |
+| the settlement shown with a photo (`inspection.attach_settlements`) and with a line item (`review_queue`) | the same reading, so the button and the server agree |
+| agreement of the second person (`opinions.with_agreements`) | an agreement with a statement that is history is none; the photo waits again after the pass is stated again |
+| lists of what to confirm, counts, trends | the photo is a re-check until a new statement; no number is added for the earlier one |
+| `defect_counts` of the settlement author's sheet | not on this branch; after that merge it reads the same function |
+
+## 11. Correction notices
+
+`backend/api/v2/notice_follow.py`. The last notice a receiver holds says the current verdict. The three bounds:
+
+1. **Stored first, sent after.** What has to be compared is stored in the same step as the change: a person's word on a picture notes that picture by a trigger in the same transaction (`notice_look`), and a changed setting is its own note, because the ledger keeps the settings up to which every record was compared (`notice_place`). The notice rows themselves are not written inside the request of the change: catalogue and ledger are two files, and comparing 5,000 records would hold the project's lock. They are queued by the sender in steps of 200, each stored together with how far it came, and transported outside every lock. The tests stop the sender before it looked, after it queued, during the transport and after it sent, for every condition.
+2. **Many at once.** Measured on a workstation with a receiver that answers at once:
+
+| | 1 pass | 5,000 passes |
+| --- | --- | --- |
+| notices to the machine receiver | 1 | 5,000, one for each record |
+| messages to people | 1 mail | 1 mail with the number and the 20 newest, and the link to the whole list |
+| the request that changes the setting | 0.03 s | 0.02 to 0.04 s |
+| counting them for the warning | 0.004 s | 0.16 s |
+| longest hold of the project's lock by one step | 0.01 s | 0.03 to 0.04 s, 26 steps |
+| all notices queued after | 0.02 s | 0.6 to 0.9 s |
+
+   A receiver gets the corrections one at a time: 200 took 5.5 to 7.6 s, so 5,000 take about three minutes with a receiver that answers at once, and longer with a slower one. New verdicts take turns with them (`_next_notice`), so neither holds the other back for longer than one notice. Among the corrections the one due longest goes first. The transport has no batches; none were added.
+3. **The upgrade.** `notice_follow.first_start(directory, change)` compares every record once at the first start of a version and tells each receiver one `passes_changed` with `ended`, `standing` and the address of the list. The manager sees the number and the list under operation. It works without a receiver as well. For the locks series: add the name of the change to `notice_follow.CHANGES`; nothing else is needed. Until the count is done, rejects are sent and no other notice of a record still to be compared.
+
+The warning before the setting is changed says its numbers in both directions (`second_check_raise.preview`, `92fc06b2b`):
+
+| Direction | Fields | What the dialog says |
+| --- | --- | --- |
+| on | `waiting`, `fallen`, together `ended` | the passes that become a re-check: those that wait for their second person, and those of the model that fall because the gate closes |
+| on | `passFolder` | the files of these passes in the pass folders, which move to the re-check folder; no number when a folder does not answer (section 22, JR5 to JR7) |
+| off | `standing` | the records that are a pass again |
+| off | `passFolder` | the files that move back to the pass folder |
+| both | `notices` | the notices that go out |
+
+After the change the follow-up message says the same numbers as the dialog before it: `ended` and `standing` are all records that changed, `notices` is how many of them a receiver had been told and is corrected now. For a change of another setting than the second check nobody counted the records before, so `notices` is null and the text speaks of the records a receiver had been told a pass of (`합격으로 통보한 기록`). The number of a change is kept with its name, `setting-<time>-<percent before>`, so a restart counts it the same (`test_one_change_has_one_number`, `test_a_change_of_another_setting_counts_what_was_told_and_says_so`). A project without a receiver still gets no such message.
+
+The numbers are counted with the evidence as the setting would leave it. `copies` and `lineAnswers` are always 0: no pass is carried. Tests: `test_notice_follow_2026_12_23.py`, `test_copy_folders_follow_2026_12_23.py` (the files leave the pass folder and come back), `messages.second.test.ts`.
+
+**The model's passes that fall with the setting.** With the check on, a catch that one person confirmed is no evidence until its second person agrees; too few of them close the automatic pass, and what the model passed under it is a re-check. `expected()` had asked only the passes that wait for their own second person. It asks now with the evidence as the setting would leave it (`field_reviews.supposed`, counted in a transaction that is taken back) about the passes of the model as well and about passes of the same picture (`test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches`). Switching the check off goes the other way by the same rule: the catches count again, the gate opens, the pass is one again and its notice is sent; the dialog says that number too. The follow-up compared the passes with the evidence of before when it looked between the two commits of the change; it waits for the count now (`test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it`).
+
+**A change of the notice address (N1).** What was told stays noted, and whoever is the receiver now is told what became of it. The queue is not forwarded, as before; a correction that waited there is found again by the round and written anew. A refused notice (any answer outside 200 to 299, so 4xx too) stays in the queue and is tried again after 2 s, then after twice as long each time, at most every hour, without an end. It does not keep the others waiting: a correction that was never tried goes before every one that is tried again, and new verdicts take turns with both (`test_notices_that_are_refused_do_not_keep_the_others_waiting`).
+
+**While a record or its project cannot be read (Q1).** From the second round in a row without the settings, and at a start at once, every pass that was told is corrected with one number (section 22, JR11). Before that the correction is delayed and not lost: `_passes` and `_differing` give no answer, nothing is written, and the round compares the record again when it can be read. This is so for a pass that ended by a setting or a model. A reject or a re-check that is in the record itself needs no project and leaves at once also then, for example after a reject of the same picture (`test_a_correction_waits_while_the_project_cannot_be_read_and_is_not_lost`; for a pass still in the queue `test_a_notice_waits_while_its_pass_cannot_be_compared_with_the_project`). Nobody is told by mail, after any time. A notice that is already in the queue is counted as `heldNotices` under operation and in the administrator's summary. A correction that could not be queued yet is counted nowhere. Both are for the line-contract build.
+
+Limits. The addresses and what was told to them are in the ledger. After a lost ledger both are lost with it: a receiver keeps the pass it was told, and nobody says so. What was told is known only where a notice address exists; a project with mail alone gets no message about a change of the setting. A pass sent before this version kept its notes can get one 재검 the receiver does not need. Naming another operating model corrects every automatic pass that was told. A pass of one person on the line with the check on is J6 and gets no notice before R14.
+
+## 12. The reader's role
+
+The current verdict and every count are the same for every reader. Kept from a person who can still decide second on a record: the first person's name, opinion, time, reasons and history, `recordedVerdict` and `당시 판정`, and the sign that a second person is awaited (`secondCheck`, the reason `second_check_pending`, the number of unconfirmed passes, the column `두 사람 확인`). A viewer, the first person, a manager and an administrator see all of it. Once nobody is asked any more, for example after an undo that left nothing waiting, the ledger gives the earlier verdict to every reader (section 22, JR8).
+
+| Place | Before | Now |
+| --- | --- | --- |
+| home summary, trends, drift, field summary, calibration, reject safety, freeze, copy | 403 for the second person | open, the same numbers |
+| inspection counts, photo list and its filters, CSV, search | verdict and number of a waiting photo differed | the same |
+| list of records, JSON, CSV, JSONL | the same | the same, without what was said |
+| reports for signature (made and downloaded) | 403 `blind_second_check` while a check is open | unchanged: a report names who said what |
+| review queue asked for one project: kind `second`, list `awaitingSecond` | a person's own work | unchanged, for `rc-guard-1` |
+| `오늘`, `secondChecks`, `unconfirmedPassCount` | a person's own work, with the sign of the second check | section 17 |
+| approval cards of the assistant | verdict differed | the same verdict, without what was said |
+
+The help of the setting `앞선 판정을 가리고 확인` ended with "다른 화면에서는 첫 판정을 짐작할 수 있으므로 첫 판정을 모르는 확인을 보장하지는 않습니다." It now says: "두 번째로 확인할 수 있는 사람에게는 검사 결과와 판정 기록에서도 먼저 확인한 사람의 이름, 의견, 시각, 이력을 표시하지 않습니다. 현재 판정과 건수는 모든 사람에게 같습니다. 불합격은 바로 불합격으로, 합격은 두 번째 확인을 마칠 때까지 재검으로 표시하므로 첫 판정을 알 수 있습니다."
+
+## 13. The findings J1 to J14 of the reviewer's check of the join
+
+| Finding | State | Commit | Test (`test_crosscheck_join_2026_12_23.py` unless named) |
+| --- | --- | --- | --- |
+| J3 | closed, mark removed, assertion untouched | `0df736e21` | `test_raise_before_claim`; `test_check_and_publication_2026_12_23.py` |
+| J7 | closed by the merge of `fx-copies-1` (`7e89825d5`) | see section "사본 폴더" of `crosscheck-join-2026-12-23.md` | `test_copy_folders_follow_2026_12_23.py` |
+| J8 | closed | `6c5c3898b`, then `fx-copies-1` | `test_restart_between_rename_and_receipt`; `test_interrupted_copies_2026_12_23.py`, `test_copy_folders_follow_2026_12_23.py` |
+| J12 | closed | `3b861dce8` | `test_reject_before_report_issue`; `test_check_and_publication_2026_12_23.py` |
+| J13 | closed | `0df736e21` | `test_undo_before_transport`; `test_check_and_publication_2026_12_23.py` |
+| J6, J6b | open, line-contract build R14 | mark names it | `test_line_single_good_after_raise`, `test_line_wait_after_switch_off` |
+| J1 | closed by the merge of `fx-verdict-6` | `edd22e0e5` | `test_switch_before_first_decision`; `test_join_fixes_2026_12_23.py` |
+| J2 | closed by the same merge | `118fc10ac` | `test_absent_second_verdict`; `test_opinions_2026_12_22.py` |
+| J5 | closed by the same merge | `9b39f43d5`, `285f64f28`, `3fe815be9` | `test_one_good_in_settlement`; `test_join_fixes_2026_12_23.py` |
+| J4, J9, J10, J11, J14 | closed by the merge of `fx-carried-1` (`f359e583b`) | the five commits are named in `crosscheck-join-2026-12-23.md` | `test_record_recovery_2026_12_23.py` |
+
+The case of a stale repeat and its copy shows rule C1: the first start ends the carried pass and moves its copy to the re-check folder with the reason `carried_pass_ended`.
+
+One defect found on the way: the first look at a newly trained model through the assistant failed, because the preview reads the ledger without the right to write and the field evidence registered its unit there (`test_assistant_product_journeys.py::test_draft_boxes_wait_for_human_then_train`; passes at `9e123be01`, failed here until `6aeba70e0`).
+
+A second one, found by the exits table: with a lost catalogue, a pass in the queue made the sender raise `KeyError: 'task'` in `decision_records._settings`; a project dictionary with a task would have left empty settings behind there. It reads them through `_manifest` now, and the notice is held (`bc985a14e`, row `every_way_out`).
+
+## 14. Tests other branches asked about
+
+| Test | Cause | Closed by |
+| --- | --- | --- |
+| `test_overlapping_review_commits...[False]`, `[True]` | the test: the first opening of the catalogue fell between the two threads | `64400bd89`, the catalogue is opened before the barrier |
+| `test_grouped_rejection...` | the test: the same | `64400bd89` |
+| `test_the_upgrade_follows...` | the test | `b8455eb20` |
+| `test_raise_during_read` | the product was right, the mark was left | `c71b0a261`, mark removed |
+| three of `test_inspection_carry.py` | the tests: expectations from before the ruling | `ea299c781`, section 7 |
+| `test_concurrent_settings_and_decision` | the test expected a pass in one order of the two writers | `2729db7f5`; the project lock decides the order and both orders are asserted; 8 of 8 runs |
+| `test_settlement_and_dispute_same_revision` | the same | `2729db7f5`; 8 of 8 runs |
+
+No step holds a run or the ledger and then waits for the project lock: the project lock is taken first, then the run and the ledger, then the catalogue. This was read in the code, not provoked in a test.
+
+## 15. The screen walk of group 1
+
+The walk was made at `23ca2eaa8`. Points 2 to 4 of what it asks of this head:
+
+**The places where the role changed a verdict or a number (its section 4).**
+
+- The assistant's answer: it reads the same requests as the screens, so every reader gets the same words and numbers (`test_a_reject_is_a_reject_and_a_waiting_pass_a_re_check_for_every_reader`, rows `assistant, photos` and `assistant, records`).
+- `지금 할 일`: at `e3d81ffb6` a manager and a viewer read 8 and the inspectors 17 at the same moment. Section 17 says what each role reads now.
+- What was refused: nothing the operation shows is refused to any reader (`test_no_reader_is_refused_what_the_operation_shows`). Two things stay closed. The report for signature is refused to a person who can still decide second, with the reason, because it names who said what and cannot be redacted once issued; a viewer can make it now. The copy by verdict needs the right to operate, which inspectors and viewers do not have; it has nothing to do with the second check.
+
+**A decision in the ordinary review (its J9).** It was still refused here with `already_decided`. `a50035c11` records it as that person's second opinion, exactly as from the list: the same word agrees, another one is a difference of opinion (`review_queue.second_in_review`; `test_second_opinion_in_review_2026_12_23.py`, which compares both ways for the four pairs of words; browser: the last step of `waiting-pass.spec.ts`). Two people cannot be the same person, a claim of a colleague is kept, and a decision on an older revision or policy is refused. The assistant's card for such a photo is the card of any re-check. The test found one more sign of the first opinion: the photo's reason read "작업자가 확인한 판정을 적용했습니다." and the record's reason was empty. Both give the reason from before anybody decided.
+
+**The dialog of the setting (its J2).** It gives the number of notices in both directions, says so when there is none, and says what stays true: "라인 장비가 이미 받은 답은 바뀌지 않으며, 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다." (`messages.second.test.ts`).
+
+## 16. A call with nothing to store
+
+Built in `d68397f26` and `92fc06b2b`.
+
+1. **No ledger without something to write.** The five loops (verdict notices, alert mail, live copies, drift watch, the comparison of the start) and every reader of the ledger (`decision_records.reading`) go on when a project has none. The comparison of a project without an inspection and without a ledger writes nothing down; the ledger that is made later is marked as made by this version in the step that creates it (`carried.born`), so it is not compared for nothing.
+2. **No schema statement on a ledger this process has made sure of.** An opening compares the device, the file number and SQLite's own count of table changes (`pragma schema_version`) with what it saw when it last made sure (`decision_records._shape`). Equal: no schema statement and no write lock. Different, for example after a restore put another file there: the tables are made sure of again. The memory is written only outside a transaction, so tables that are rolled back are not remembered.
+3. **The loops look before they lock.** `_anything_due` for the notices and the mail, `alert_mail.changed` and `_stopped` for the queue of alerts, and the drift watch works on a copy of its state and stores only what differs.
+
+Tests: `test_quiet_ledger_2026_12_23.py`. The fault tests and their limits are unchanged.
+
+## 17. One label, one value
+
+The number under the plain label `재검` is the number of photos whose current verdict is 재검, for every reader, on the cards, the tabs, the search, `지금 할 일` and in `/home`. Its two parts, the photos that need a first decision and the passes that wait for their second person, go to a manager, an administrator and a viewer. An inspector gets them nowhere, also when the project does not hide the first opinion.
+
+**Where "7 and 1" came from.** `오늘` groups its list by kind. At that step of the walk the list of both inspectors had 7 photos of the kind `재검` and 1 of the kind `다시 확인`; the 9 waiting passes were a third kind, `두 사람 확인`, in the list of the second inspector only. `지금 할 일` said 17 (8 + 9) to the inspectors and took the 9 out for a manager and a viewer.
+
+| Reader at that step | `오늘` | `지금 할 일` |
+| --- | --- | --- |
+| manager, administrator | 재검 7, 다시 확인 1, 두 사람 확인 9 passes and 3 rejects | 재검 17, of these 8 need a first decision and 9 wait for their second person |
+| first inspector, who passed the 9 | 재검 7, 다시 확인 1 | 재검 17 |
+| second inspector | 재검 16, 다시 확인 1, 불합격 두 번째 확인 3 | 재검 17 |
+| viewer | no list of work | 재검 17, of these 8 and 9 |
+
+These rows are derived from the rule and from `test_every_page_says_one_re_check_number_and_the_parts_only_to_who_does_not_decide` and `test_today_holds_what_the_person_can_decide`, which build a shift of 17 photos of the same kinds. The 3 rejects of that step are 불합격 for everybody and are in no number under the label `재검` (section 19, point 5). I did not repeat the walk itself.
+
+**What changed.**
+
+| Place | Before | Now |
+| --- | --- | --- |
+| `/home`: `awaitingReviewCount`, `reviewCount`, `trialReviewCount`, and `reviewCount` of `latestRun` and `reviewRun` | without the waiting passes for a manager, with them for the others | with them for every reader. **These fields changed their meaning for a manager.** |
+| `/home`: `reviewRunId`, `reviewRun` | the newest inspection with a re-check | an inspection with photos that need a first decision goes first, the same for every reader |
+| inspection counts: `unconfirmedPassCount`, `secondChecks` | absent only for a person from whom the first opinion is hidden | absent for every inspector; present and equal for manager, administrator and viewer (`access.enforce` sets `tell_waiting`) |
+| `오늘` | a waiting pass is an item `두 사람 확인` | for an inspector from whom the first opinion is hidden it is an item `재검` like any other, without name, opinion, time or source. Taking it takes the second check itself, so two people cannot take it under two names |
+| the overview | one number, reduced for a manager | the whole number, and under it the two parts for those who get them; the button opens an inspection with first decisions; when all wait, there is no button for a first decision |
+| the lead of an inspection and the start of the one-by-one review | the number of first decisions under the label `재검` | `재검 17장 가운데 첫 판정이 필요한 8장` where the two differ |
+| the sentence after a press in the one-by-one review, and the name of its undo | what the person pressed, for example "불합격으로 확정해 서버에 기록했습니다" for a second opinion that differs | what the server stored, in both directions (section 19, point 1) |
+
+For `rc-astra-1` and the assistant: `awaitingReviewCount` includes the waiting passes for everybody; `unconfirmedPassCount` is a part of it and is missing for an inspector. Nobody subtracts it or adds it. `tool_help.py` says so; `runtime.py` passes both fields on unchanged.
+
+Not changed: the answer of the review queue of one project (`/projects/{id}/review`), which is the turn of `rc-guard-1`; its `blind_reader` stays the one source. The report for signature stays refused to a person who can still decide second.
+
+Three limits. A photo that a manager settled as good and that waits for another person's good is in `오늘` as a re-check for everybody who can give it, also for another manager, while the overview counts it with the photos that wait for their second person; when only such photos are left, the overview has no button for them and `오늘` has. The one-by-one review shows the server's number of re-checks until all pages of the list are loaded, so for a moment `남은 재검` can be higher than the person's own list. The evidence card of the pass rule still names how many catches wait for a second person; that is evidence and not the number of waiting photos.
+
+## 18. Exits owned elsewhere
+
+`field_learning.record()` asks no stop for an inspected photo. A model's pass that reads 재검 can therefore become (1) a label candidate `양품` through `send_candidate` and (2) a frozen good truth of the evaluation through `freeze_holdout`. Neither has a row in the exits table yet. Owner: `ft-lineorig-1`. Nothing of it was changed here.
+
+## 19. The five points of the repeated walk
+
+Built in `67e888fac`; the order of the list in point 2 in `382c92515`.
+
+| Point | Now | Test |
+| --- | --- | --- |
+| 1. The sentence after a press and the name of its undo | they say what the server answered: decided, waits for a second person, a different opinion, or still a re-check (`storedAs` in `useDecisions.ts`) | one unit test for each direction; `second-check.spec.ts` |
+| 2. `판정이 갈린 사진` and `/review/disagreements` | every photo and line record with differing opinions, also when the difference came from the ordinary review; a settled one leaves. Sorted by when somebody differed. Deleted inspections and sorting runs are left out. This held for one half of the list only; it holds for what was said in a second check since `110a80028` (section 22, point 10) | `test_every_photo_on_which_opinions_differ_is_in_the_list`, `test_what_was_said_in_the_second_check_leaves_the_list_of_differences_like_all_others`, `test_a_difference_of_a_deleted_inspection_leaves_the_list` |
+| 3. One change, one number | the dialog before and the message after say the number of records that changed, and the notices sent beside it | section 11 |
+| 4. A claim | ends when the decision it was taken for is stored, also a settlement; an undo does not end one. A claim of a line record is ended by `line_inference.py` as before, and not by a settlement | `test_a_claim_ends_when_the_decision_it_was_taken_for_is_stored` |
+| 5. A photo that is 불합격 for everybody | is in no number under `재검`. For a person who can confirm it, `오늘` has a list of its own, `불합격 두 번째 확인`; a waiting pass is in the one re-check list without a sign that somebody was first | `test_a_reject_to_confirm_is_a_list_of_its_own_and_no_re_check` |
+
+Seen on the walk and not changed here, for the screens: `오늘` does not say that opinions differ and opens the first photo of the group; a disputed photo has no reason of its own; the reason of a pass held by the setting does not name the setting; the button on a disputed photo still says `합격으로 확정`. The walk also named R3: a person cannot take their own pass back in the one-by-one review and has only `다른 의견`. It has no owner yet.
+
+## 20. What the counts, the filters and the list of what to confirm follow today
+
+**Places and columns.** The strict columns are `COUNTS` in the exits table.
+
+| Place | Column |
+| --- | --- |
+| the counts of an inspection | `summary_count` |
+| the verdict tabs and their filter | `pass_filter` |
+| the verdict filter of the record search | `search_filter` |
+| the trends | `day_count` |
+| the list of what to confirm (`/review` of one project) | `to_confirm` |
+| today's inspections (`/decision-summary`, `/operation-day`) | none |
+| `지금 할 일` (`/home`) | none |
+| `오늘` (`/review?summary=true&includeOtherProjects=true`) | none |
+| the list of inspections with its counts | none |
+| the totals the assistant gets (`inspection_status`, `operation_trends`, `operation_day`, `drift_report`) | none; its rows have `assistant_photos` and `assistant_records` |
+| the change watch | none |
+
+The places without a column read the same stored words as the ones with a column. `/home`, `오늘` and today's inspections were measured with the table below. The list of inspections, the assistant's totals and the change watch were not measured for a stop.
+
+**Conditions that can stop a pass a person confirmed.** The sentence that every stored pass without a person's confirmation is held covers the passes of the model alone. It does not cover these. Measured on the development server at `382c92515`, one inspected photo that a person passed for each row; the lists, photo rows and files said 재검 in all of them.
+
+| Entry of `CONDITIONS` | Counts, tabs, filters | List of what to confirm, `오늘`, `지금 할 일` |
+| --- | --- | --- |
+| `second_person` | follow: 재검 everywhere | in the list of the other person and in `오늘` |
+| `rejected_elsewhere`, the reject came after the pass | follow: the reject sends the photo back in the record itself | in all three |
+| `rejected_elsewhere`, the person passed the photo again knowing the reject | do not follow: 합격 | **in none** |
+| `rejected_elsewhere`, the photo kept no identity of its picture | do not follow: 합격 | in none |
+| `unlinked_reject` | do not follow: 합격 | in none; the project names the record that cannot be linked |
+| `inspection_there` | do not follow: 합격, as long as the inspection answers at all. When the file is there and only the photo is missing, the comparison of the start stores 재검 and everything follows | in none |
+| `ledger_agrees`, the ledger says 재검 and the inspection 합격 | in parts: the trends, today's inspections and the search say 재검; the counts of the inspection and its tabs 합격. The next start stores the return and all follow | in the list and in `오늘` as `blocked`; `지금 할 일` says 0 |
+| `not_repeated` (it repeats a person's pass from an earlier inspection) | do not follow until the comparison of the first start stores 재검, then all do | in none until then |
+
+`Stops.unread` is no entry of the list and stops a person's pass as well: while the settings cannot be read the lists say 재검 and every count 합격. No other entry is asked of a person's own pass on a photo: `NOT_ASKED` gives the reason for each. For a line record it is only `unlinked_reject`, and `not_repeated` for one that repeats.
+
+So one SQL condition on "no person confirmed it" is not enough for (d). A person's pass needs three facts beside it: a standing reject of the same picture, a row in `unlinked_words`, and a row in `unread_runs` or a difference between the inspection and the ledger. The last two are tables or rows of the ledger already. The state that matters most to people is the third row: such a photo reads 재검 on every list and nobody has it as work. The rows of the exits table for a person's pass cover `unlinked_reject`, the second and the third case of `rejected_elsewhere` and `not_repeated` with strict marks. A person's pass under `inspection_there` and `ledger_agrees` has no state in the table yet.
+
+## 21. Failures reported for `eb22b4286`, and what the last runs found
+
+| Reported | State |
+| --- | --- |
+| 7. `apply.spec.ts`, the header of the result file | the product was right, the test was old. My first correction at `67e888fac` missed the last column and failed again; corrected in `c5cbb08de`. **Not run since**: it is in run 51261894121 |
+| 8. `apply.spec.ts`, `영역 분할`, the button `영역 1 확인` | passes at `67e888fac` (run 51242130026); the test and what it uses were not touched after it |
+| 9. `test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic[False]` and `[True]` | pass at `c5cbb08de` |
+| the two cases of `review-state.spec.ts` | the whole file passes at `67e888fac` |
+
+Two more were found by these runs and corrected in `c5cbb08de`:
+
+- **A defect of this branch.** `test_crosscheck_paths.py::test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can` failed every time from `92fc06b2b` on and passes at `41cd014ec` and at `3bceb371d`. Since `d68397f26` a project without a ledger is not given one at its start, so the mark "compare the whole list of copies once" was left behind and was used by the first retry, long after. That comparison wrote its own reason and `server` over the reason and the person of a move that was still waiting. The file moved to the right folder in every case. The mark is set only when there is a ledger. The earlier full runs of this file were before `92fc06b2b`; I had not repeated it at the later heads.
+- **A test setup.** `line-review.spec.ts`, two cases: their project had line records and no model in its catalogue, which reads as settings that are lost, so a confirmed pass reads 재검. The fixture names the model now. **Not run since**: it is in run 51261894121.
+
+One thing of the same kind was left here and is solved by point 7 of section 22: at a real restart while an output folder cannot be reached, the comparison of the whole list wrote its reason and `server` over a move that is waiting. The file went to the right folder; the list of moved files then did not name the person whose decision moved it.
+
+**Tests that were to be closed or explained.** The twelve and the eleven named after the merges pass at the heads where they last ran (section 8). `test_no_project_removal_after_a_concurrent_change[waiting-photo]` passes too. `test_every_way_out_has_a_row` passes: `report_tables._standing`, `decision_records._still_newest`, `notice_follow._differing` and `notice_follow.expected` have their rows.
+
+**Marks left** (`count-marks.py` at `c5cbb08de`: 28 `xfail`, 11 `skip`, 6 calls; one call is new, `test_record_recovery_2026_12_23.py:74`, which skips where SQLite is older than 3.42; section 22 adds the case JR13):
+
+| File | Marks | Waits for |
+| --- | --- | --- |
+| `test_one_verdict_at_every_exit.py` | 27 cases: the counts of each state with a stop and the five columns one by one; two about `field_evidence`; `line_answer`, `line_resend` | the locks series (d); rc-line-1; fx-linehard-1 |
+| `test_crosscheck_join_2026_12_23.py` | J6, J6b | the line-contract build R14 |
+| `test_crosscheck_verdict_round6_2026_12_22.py` | the four `Part B (C4):` cases | they stay as they are |
+| `test_crosscheck_resultcounts_2026_12_22.py` | C9 and C13; ten more are skipped with one unmarked test, because `pass_progress` and `review_counts` are not here | the branch that brings those modules |
+| `test_review_security_third_fx_verdictout_1_2026_12_22.py` | V7 | the trunk, after group 3 |
+
+**Lines of the walk that are left:** the group of (d) (section 20), the four of the screen list and R3 (section 19), and the texts and explanations that belong to au-copy-1 and rc-explain-1. F1 is gone. The comparison of the walk was not run by me on this head.
+
+**Copies of a pass.** For a pass the rule of rc-admin-1 stands (it is not copied a second time) and comes with the merge of that branch; for 재검 and 불합격 the rule here stands. Nothing was changed for it here, and no test fixes the second copy of a pass.
+
+## 22. The round after the examination of the join
+
+The two repairs of the copies, points 3 to 13, the re-check JR1 to JR13, the error that stopped the server, six failures of the hosted run of `d5f283f2a`, R6-A1 to R6-B4 of the second examination, R7-1 to R7-3, eight cases of the hosted run of `553f8f880`, the points A to D and J2-1 to J2-12, a ledger row whose text is no UTF-8, one notice for one stopped project, notices and mails that cannot be read, and two tests that depended on timing. Test names without a file are in `test_copy_folders_follow_2026_12_23.py`; "re-check" is `test_crosscheck_join_recheck_2026_12_23.py`, merged with `0a60c1258` and unchanged in its assertions.
+
+### Every point
+
+Where a row does not say more, its tests ran again on the last head of the product. The numbers and the exact heads are under "What ran".
+
+| Point | Commit | What holds now | Tests |
+| --- | --- | --- | --- |
+| 1, JR9 | `a1a36d852` | below | below; re-check `test_copy_after_receipt_goes_away` |
+| 2 | `2f695459d` | below | below |
+| 3 | `99f318881` | A pass file that was taken before a hold stays in the list. A later reject reports it with its name and place. While the project holds the pass it is looked for once, not in every round. What the first start of this version changes goes to a receiver under one number, and a file it finds missing is in the status without a message of its own | `test_a_pass_file_that_was_taken_before_a_hold_is_reported_at_a_later_reject`; `test_pass_files_that_were_taken_long_ago_are_told_in_the_status_and_not_one_by_one` |
+| 4 | `0f0d7730d`, `96cbef941` | Each open publication and the comparison are carried out by themselves; what stays open is told as waiting. The operations status shows the other inspections too | `test_an_inspection_that_cannot_be_read_stops_no_other`, `test_a_stop_during_the_publication_of_a_copy` |
+| 5 | `45b309050`, `553f8f880` | The next inspection says the same word for the same reason as the first. In the anomaly case that is 재검. The segmentation model rejects the photo by itself, so its word is 불합격 | `test_crosscheck_paths.py::test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision` |
+| 6, JR12 | `066b2e2db`, `1bd9167ce` | A rename into the pass folder that lands late asks the verdict again in its own thread, under the locks, and takes the file out at once. No request waits longer for a folder than before | re-check `test_late_rename_after_a_reject`; `test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again` |
+| 7 | `ef42a914d` | A waiting move keeps its person, reason and time; the comparison changes only its target, and adds a row where none waits | `test_a_waiting_move_keeps_who_asked_for_it_and_why_and_when` |
+| 8, JR10, JR11 | `34d60e73c` | below | re-check `test_missing_catalogue_after_restart`, `test_notice_after_restart_with_no_catalogue`; the tests below |
+| 9 | `b77aa85fd`, `a11a59f7a` | A settled pass that waits for one more person is answered by the ordinary buttons, without `override`: 합격 adds that person's good, 불합격 is their reject. Not for the manager who settled, nor for anybody whose good stands. A second manager has the buttons | `test_join_fixes_2026_12_23.py::test_a_settled_pass_is_answered_from_the_review_screen` (inspector and second manager, both answers), `..._asks_nobody_with_the_check_off`; the enumeration sends what the screen sends; `web/e2e-team/waiting-pass.spec.ts` clicks it |
+| 10 | `110a80028` | What was said in a second check leaves `판정이 갈린 사진` with the settlement or with its inspection, and stands in the one order of time | the two tests named in section 19, point 2 |
+| 11 | `9a01b8560` | A damaged record is read past. While one is there, whoever may be the second person of a waiting pass gets 403 `decision_unreadable` with a sentence instead of an error; a manager gets the report. A start restores the row where its inspection still has it | `test_record_recovery_2026_12_23.py::test_a_damaged_record_never_opens_a_report_to_the_second_person` |
+| 12 | `795bcaa64` | The two sentences say that every pass a person confirms waits for a second person. A third one spoke of a share on the page of label quality and was corrected | `messages.second.test.ts` and the web lane |
+| 13 | this document | sections 7, 11, 12, 19 and 21 are corrected | |
+| JR1, JR2 | `55dfdc616` | below | re-check `test_all_three_rows_absent`, `test_wrong_pixels_on_reject`; `test_ledger_follows_2026_12_23.py::test_the_start_reads_only_the_inspection_that_differs` |
+| JR3, JR4 | `a5baf263f` | below | re-check `test_older_ledger_while_running`, `test_missing_file_while_running`; the other four tests of `test_ledger_follows_2026_12_23.py` |
+| JR5, JR6, JR7 | `65308443e` | The dialog counts from the ledger, the list of copied files and the record of what was told, deleted inspections included. The folder itself is asked, so a file that was taken is not counted. When a folder does not answer, `passFolder` is empty and the dialog says that the number is not known | re-check `test_deleted_run_in_preview`, `test_no_file_left_to_move`, `test_deleted_run_notice_preview`; `test_the_dialog_does_not_know_the_number_while_the_folder_is_away` |
+| JR8 | `af126dd62`, `49caa6d6d` | The ledger gives the earlier verdict to every reader when nobody is asked any more. The photo list and the CSV of an inspection followed with R6-B3 | re-check `test_closed_undo_history_for_inspector` |
+| JR13 | `66b60ce2c` | **Open**: it belongs to the line-contract build, row R16. The line route is shut in the first candidate | its case keeps the strict mark, with R16 in the reason |
+| F-1 | `b77aa85fd`, `a11a59f7a` | the same as point 9 | as point 9 |
+| F-2 | `110a80028` | the same as point 10 | as point 10 |
+| F-3 | `9a01b8560` | the same as point 11 | as point 11 |
+| the stopper | `6a2aef2e5` | below | `test_settled_agreement_2026_12_23.py` |
+| hosted 1 to 6 | in their table | below | in their table |
+| R6-A1 | `f629af73e` | below | `test_a_picture_rejected_before_the_ledger_went_is_no_new_pass`, `test_a_watch_that_runs_while_the_ledger_goes_passes_no_rejected_picture`, `test_a_move_into_the_pass_folder_waits_for_the_comparison_with_the_new_ledger` |
+| R6-A2 | `71e26d50c` | below | the seven tests in its part below |
+| R6-A3 | `f7dfc0d7d` | A damaged settings file is treated like a missing one: from the second round, and at a start at once, the pass files leave and the corrections are sent. The comparison of that start is made without the settings and once more when they are read. A file that is only locked is tried again | `test_a_start_with_damaged_settings_takes_the_passes_out_at_once`; `test_notice_follow_2026_12_23.py::test_a_damaged_settings_file_ends_what_was_told_like_a_missing_one` |
+| R6-A4 | `cdb123a84` | The comparison reads all its rows and asks afterwards, so a decision can be stored meanwhile | `test_a_decision_is_stored_while_the_files_are_compared` |
+| R6-A5 | `600e440ea` | Settings that hold NaN or Infinity are not lost: SQLite says that such a text is no JSON, and the reader of the product decides | `test_settings_that_hold_a_number_sqlite_refuses_are_read` |
+| R6-A6 | `486e7ba9d` | The test of J4 takes 503 with `records_differ` or `upgrade_check_running` and its sentence, or 409 `revision_conflict`, and nothing else | `test_record_recovery_2026_12_23.py::test_j4_a_file_put_back_while_the_server_runs_lets_nothing_out_and_takes_no_answer` |
+| R6-B1 | `ef4eb1f09` | Only the test changed (hosted failure 6) | `web/e2e-team/second-check.spec.ts:412` |
+| R6-B2 | `adabcf816` | What follows from an approved change is carried out without the check of the approval. No stored intent stays, nothing is logged as an error, and the copies move in the request | `test_what_follows_an_approved_change_of_the_check_is_carried_out_in_its_request` (on and off); `test_assistant_settings_preview.py` for the approval itself |
+| R6-B3 | `49caa6d6d` | At the photo and in the CSV the earlier verdict is the same for every reader. It is left out only for a photo that waits for a second person who the reader may be. Both descriptions in the code say so | `test_join_fixes_2026_12_23.py::test_what_a_photo_had_been_is_the_same_for_every_reader_when_nobody_is_asked` |
+| R6-B4 | this document | this section | |
+| R7-1 | `449f4a8c8` | Evidence of a photo that lacks `pixels` reads as "not known". Evidence that cannot be interpreted holds its name, and its picture where that is known; it gives no pass and no dismissed region, stops no inspection, and the log names inspection and photo once | `test_unreadable_evidence_2026_12_23.py` |
+| R7-2 | `f193c1987` | A pass whose record cannot be interpreted is 재검 at every exit, with the check on and off, and somebody is asked | `test_unmatched_records_2026_12_23.py`; `test_decision_summary.py`; `web/e2e-http/operation.spec.ts` |
+| R7-3 | `3b8020416` | One project, or one inspection, that cannot be read stops no other, at a start and while the server runs; its passes are held and its pass files leave; the reason can be read | `test_one_project_stops_no_start_2026_12_23.py`; `StoppedNotice.test.tsx` |
+| hosted case 5 | `43749f128` | An inspection whose photos an upgrade step holds is compared before the next request is answered | `test_legacy_model_inputs.py::test_upgrade_holds_old_model_even_after_the_bad_photo_was_excluded` |
+
+### The error that stopped the server (`6a2aef2e5`)
+
+Since J5 the outcome `agreed` has two origins: the stored answer of a second person, and the goods of two people behind a settled pass. The evidence took its time from the stored answer only. It takes it now from `decision_records.agreed_at`: for a settled pass the moment the second of the two people stated their own good.
+
+- **Sequence 1.** `PUT /review/settings` answers 200, as do both lists of projects, the project and the settings. The photo reads what J5 says for the goods that stand: the manager and the second inspector are two people, so it is 합격.
+- **Sequence 2.** After the settlement the photo reads 재검, because the reject ended the first person's earlier good and only the manager stands behind the pass. The first person's new good is stored (200) and the photo reads 합격: the manager and the first person both said good after the reject. The time of the evidence is that of the new good.
+- **A restart** in that state and **the first start of this version** on such an installation come up and answer the same; `test_the_check_can_be_switched_on_over_a_settled_pass_of_two_people` is asked once for each beginning.
+- **The correction** of a pass that was told is sent within one round of the sender.
+- **One record that cannot be interpreted** holds its own pass as a re-check, is no evidence, is named in the log (each record once, at most 100 in one process) and stops nothing else. This is so for a damaged time, history or stored answer and for a row that is no JSON any more. `GET decision-summary` was an exception here until R7-2: it answers now, and what it still refuses is said there.
+- **A request that answers an error has changed nothing**: the evidence is counted before the setting is stored. Copies that cannot follow at once do not make the request fail; the round carries them out.
+
+Tests: `test_settled_agreement_2026_12_23.py`, 16 cases.
+
+Every place that reads `reviewResults` by the key of an agreement, and what it does for a settled one, which has no such entry:
+
+| Place | For the settled agreement |
+| --- | --- |
+| `field_reviews._check` | the fault; takes the time from `agreed_at` now |
+| `field_reviews`, the answer to a new check (188) | reads the answer that was stored just before; a settlement does not come here |
+| `decision_records.agreed_at` | asks for a settlement first, and reads the entry only otherwise |
+| `decision_records`, the pace of the review (1456) | counts stored answers; a settlement is none and is counted as the decision it is |
+| `review_claims.inspection_check_outcome` (182) | knows only the exact answer; it is asked after `settled_check` |
+| `review_claims` (472), the version of the reports | counts entries; a settlement changes the record, which is counted there as well |
+| `review_queue.entries` (339) | a settled pass is a kind of its own and is asked by `settled_check` (446) before |
+| `review_queue`, the list of differences (749) | an entry leaves with the settlement (point 10) |
+| `review_queue` (986 to 1007) | writes only |
+| `opinions` (210, 284) | a missing entry adds no opinion; the goods of a settled pass are read from the history of the record |
+| `access` (126), the photo of an inspection | looks for a stored different opinion only; nothing for a settled agreement |
+| `report_tables` (567), the history of the second checks | one row for each stored answer. A settled agreement has no row there; it is in the history of the decision |
+| `label_quality` (342, 488), `review_queue` (309) | labels only |
+| `approval_revision` (61), `notice_follow` (52) | the name of the field, not its entries |
+
+### Settings that cannot be read (point 8, JR10, JR11)
+
+A file in the pass folder is a pass that stands, so it leaves when nothing can say that it does. One failed reading while the server runs moves nothing. From the second round in a row, and at a start at once, every file whose record says pass goes to 재검, without a warning for each file. The status of the copies says it once, with the time since when. Every pass that was told is corrected under one number. When the settings are read again, the next round compares every pass, returns those that stand, tells them again and ends the status. The mark of the comparison after a start stays until it has run once with settings that were read. Nothing goes into a pass folder meanwhile, by a watch, by a copy for a download or by a person's pass; a person's reject still moves its file at once.
+
+Tests: `test_nothing_the_model_passed_goes_into_the_pass_folder_while_the_settings_cannot_be_read`, `test_a_persons_pass_waits_and_their_reject_is_moved_while_the_settings_cannot_be_read`, `test_the_pass_files_are_in_the_review_folder_from_the_second_round_without_settings`, `test_a_start_without_settings_takes_the_passes_out_at_once_and_compares_when_they_are_read`, `test_the_status_can_be_read_when_the_settings_are_really_lost`, `test_notice_follow_2026_12_23.py::test_lost_settings_end_what_was_told_with_one_number_until_they_are_read_again`, `PassCopyNotice.test.tsx`.
+
+Limit: while the server runs, the round passes by a project whose `project.json` is missing or broken, because no project can be made of its folder. At the next start its files leave the pass folder and the first page names it (R7-3).
+
+### The ledger and the inspections (JR1 to JR4)
+
+**While the server runs.** A pass stands only while the ledger follows the file of its inspection. The file is opened and its change mark compared with the one the ledger noted, once for each inspection in one question. A file that cannot be read gives `UNAVAILABLE`, another mark `BEHIND`: 재검 in both cases, and the comparison of the start is asked for, which reads the inspection again without a restart.
+
+**How it stays quiet in ordinary work.** The two files are written in one transaction and read one after the other, so a decision between the two readings looks like a difference. A difference is therefore looked at again after 0.02 s and after 0.1 s; when many inspections differ, only the first waits. A file that is locked is being written by this server and is no difference. A connection that writes the inspection accepts the mark from before its own transaction. A comparison is asked for once for each difference, so one that stays does not start it again and again. The first opening of an inspection after an upgrade changes its mark only when it held a photo.
+
+One expectation changed with it: `test_j4_a_file_put_back_while_the_server_runs_lets_nothing_out_and_takes_no_answer` wanted 503 for an answer sent then. The reading before it asks for the comparison now, so the answer may meet a photo that has already moved on: 409 `revision_conflict`. The test names both answers with their codes (R6-A6). Nothing is stored either way, and the reject stands without a restart now.
+
+**At a start.** Every photo that people decided in an inspection must have its record in the ledger, and the index must name the same pixels as the ledger. An inspection that differs is read again, and only that one. No request is answered with a pass before the comparison is done (section 2).
+
+**The ledger itself goes while the server runs (R6-A1).** The process notes for each ledger it has made sure of the file (device and file number), SQLite's own count of the changes of its tables, and the names of its tables and indexes. When the file is gone, when another one is in its place, or when that count differs, no pass of the project is answered, told or copied before the comparison of a start was made again; the loop asks for it when no request does. A photo a watch judges meanwhile goes to 재검. One difference is no exchange: the count grew and there are more names than before with none missing, which is a table that this version itself added later. A backup that is restored into the same file raises the count too, with the same names, and is seen by that. **The limit that stays:** an older ledger that is written over the file in place byte by byte, with the same file number and the same count, is not seen by this. What holds then: every inspection that was decided after that older ledger was made has another change mark than the ledger notes. As soon as its photos are read in a list, its pass is 재검 and the comparison runs, which finds its rejects too. Until something reads that inspection, or the server starts, a new pass of a picture that was rejected there can stand.
+
+**The lock.** A change that needs a recount of the evidence is counted before it is stored (`field_reviews.transaction`). The write lock of the ledger is therefore held while the settings are written: another writer of the ledger, for example a line answer or a person's decision, waits for that write.
+
+**Cost**, measured on the development server while other tests ran on it:
+
+| | Without the new comparison | With it |
+| --- | --- | --- |
+| `/decisions?limit=500`, one record in each of 500 inspections, so 500 files are opened | 0.38 s | 0.56 s |
+| `/decision-search?limit=200`, 200 inspections | 0.15 s | 0.24 s |
+| The comparison of a start in which nothing differs, 100 inspections | 0.045 to 0.053 s | 0.056 to 0.067 s |
+
+So a list costs about 0.4 ms more for each inspection it names. The comparison of a start with 500 inspections took 0.275 s (R6-A2 below); comparing the index with the ledger took 0.02 s with 500. An inspection that differs costs its reading again on top.
+
+### Files that only a receipt knows (R6-A2)
+
+An earlier version kept no list of the files it copied, and a lost ledger takes the list along. The round of the server compares the list, so it did not know a pass file that only the receipt in the inspection names. At a start such files are put into the list now, for both kinds of copy, and the comparison of that start and every round after it read them like all others.
+
+- **When.** After the conversion of the settings, when they were read. While they cannot be read nothing is listed, no file whose record is a pass moves in an ordinary upgrade, and the mark of the start stays, so that the next round does it.
+- **Only out of the pass folder.** A file goes into a pass folder, or between 불합격 and 재검, only after somebody acts on its photo in this version. No start and no round moves it for its receipt.
+- **How the list tells an earlier version's file from one of this version.** A file of this version is in the list from the moment before it is visible, with its folder, and its receipt names the folder too. So a receipt without a row in the list is a file of an earlier version, or one whose list was lost. Of these only two kinds are listed: a receipt that names 합격, and one that names no folder. For the second the file is looked for once: in 합격 it is treated like the first; in another folder it stays there, its receipt gets the name of the folder, and it leaves the list again. A receipt that names 불합격 or 재검 is not listed. A stored move says where the file went after the receipt was written: an earlier version moved only to 재검, and a move of this version names its folder.
+- **The notices.** What the first start changes goes to each receiver under the one number of the upgrade. A file that is not there any more is counted in the status of the copies, and nobody gets a message for each one.
+
+| Test | Cases |
+| --- | --- |
+| `test_the_loop_takes_out_a_persons_pass_that_only_its_receipt_knew` | 4: after an upgrade and after a lost ledger, both kinds; the inspection file is lost |
+| `test_the_loop_takes_out_a_pass_of_the_model_that_only_its_receipt_knew` | 8: the same four; a hold of the model, and a reject of the picture elsewhere |
+| `test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start` | 4 |
+| `test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_now` | 1 |
+| `test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_decides` | 6: the record is a pass or a reject; the receipt names the folder, names none, or is that of a copy for a download; then a decision in each direction |
+| `test_a_first_start_that_cannot_read_the_settings_yet_moves_no_pass` | 2: both kinds |
+| `test_pass_files_that_were_taken_long_ago_are_told_in_the_status_and_not_one_by_one` | 1 |
+
+**Cost** of the list with many copies, on the development server while other tests ran on it (load 23 to 31):
+
+| | Measured |
+| --- | --- |
+| A round of the loop with 10,000 files in the list | 1.18 to 1.40 s at load 29 (processor 1.11 to 1.18 s); 0.6 s in an earlier reading at a lower load |
+| The first start without a list: 10,000 receipts are put into it | 3.4 to 3.8 s; the comparison of the copies after it 0.76 to 0.91 s |
+| That whole first start | 27.7 to 30.4 s (processor 25 to 27 s), nearly all of it the reading of the 10,000 decided photos that every upgrade makes |
+| An ordinary start with 10,000 files in the list | 1.45 s; nothing is left to list, which takes 0.011 s |
+| An ordinary start with 500 inspections, files included | 1.12 to 1.18 s; the comparison of the inspections alone 0.275 s |
+| The first start of this version with 500 inspections | 19.2 s (processor 4.7 s, the rest is the disk) |
+
+### Evidence and records that cannot be interpreted (R7-1, R7-2)
+
+**R7-1.** `inspection_evidence.interpreted` is the one place that reads stored evidence. What is missing or of another kind makes the photo wait for a person (`needsReview`), without a fingerprint, so nothing of it is copied. Every reader of `evidence.details`, and of the copy of it in the ledger, on a path that every inspection, every line answer or every page takes:
+
+| Reader | For a record that lacks the key |
+| --- | --- |
+| `inspection_evidence.history` (every new inspection, every line answer) | was the fault. Reads `pixels` as not known; anything else holds the name, and the picture where it is known |
+| `inspection_evidence.inherit` | gets only what `history` has interpreted |
+| `inspection_evidence.read` and `stored`, used by `inspection`, `decision_records.derive`, `pass_stops`, `report_tables`, `review_claims`, `explanations`, `photo_tiles`, `decision_preview`, `field_learning`, `record_recovery` | the interpreted form, with every key present |
+| `carried._scan` (a start, and an inspection that differs) | changed: reads every photo whose evidence is not whole, writes the hold, and lists it |
+| `carried.source_facts`, `carried._original` | changed: an original that cannot be interpreted supports no repeat |
+| `carried._records` and `record_recovery`, which read `pixels` in the ledger's copy | a missing key compares as "not known"; the record is derived again only when both sides know a picture and they differ |
+| `live_copies.held_by_upgrade`, `preview_repair.receipts`, `inspection_counts._hold` | changed: read the interpreted form |
+| SQL with `json_extract` (`PASS_FACTS`, the counts of `inspection_counts` and `review_queue`, `carried._records`) | a missing key is null, which is no pass and no hold; the photo is written once by the next comparison, and then these counts say 재검 |
+
+**R7-2.** `decision_records.unmatched` is the one question: an entry of the history that cannot be read, or a second word that cannot be matched with the decision. `pass_stops` asks it as a condition of every pass. The reason is `record_unmatched`.
+
+- **Who ends it, and how.** Anybody who may decide the photo, its first person too, by a new decision with the ordinary buttons (no `override`). The new record is written from the history of the inspection, which is readable. The odd entry is kept in the history and shown as `{"event": "unreadable"}`. When the record has more entries than the inspection, the first answer is refused with 503 `records_differ` while the inspection is compared again, and the next one is taken. With the check on, the new pass waits for its second person like any other. With the check off the photo stays 재검 until somebody decides, also after a restart.
+- **`/decision-summary`.** Built: the day answers. The record is counted as waiting, never as passed, and its number is in `unreadable` (at most 100). The operation page says how many there are and links up to five of them. A record that gives no countable word at all (no source, no time, a line record with an odd history) is still refused with 409 `decision_summary_unavailable`; the message and `details.decisionId` name it.
+- **Line records** with an odd entry are held by the line's own reading of the history (`verdicts.line`) and are listed after the next start.
+
+Readers checked, each with the check on and off and after a restart: the photo rows of an inspection, the opened photo, `current_verdicts`, `change_decision`, the CSV, `/decisions`, `/decision-search`, `/decision-summary`, the outcomes of `review_claims`, the review list, the counts of today and of the first page, `operation_trends`, `report_tables`, and the notices and copies through `pass_stops`.
+
+### A start that one project does not stop (R7-3)
+
+The steps of a start that run for each project, in their order, and what each does when a project raises:
+
+| Step | When one project raises |
+| --- | --- |
+| `search_jobs.recover` | logged, next project |
+| `prelabel.recover` | logged, next project |
+| `designation.migrate_all` | logged, next project; the project is read again by the next step |
+| `inspection.recover_watches` (`start_project`: the project file, the settings, unfinished uploads, the inspections that resume) | the project is marked as not started, logged once with its name, and the next project starts. Its passes are held and its pass files leave the pass folder |
+| in it, `resume_inspections` | for each inspection: one that raises is named, and the others resume |
+| in it, `carried.start_check` (own thread) | logged; tried again at the next use and by the loop. No pass of the project is answered before it succeeds |
+| `StartCheckFollowUp` (a comparison that takes longer than the start waits) | as `recover_watches` |
+| `inspection_retention.start`, `decision_records.dispatch`, `carried.follow_up`, `duplicate_labels.start_filling` (threads) | each guards every project in each of its rounds: logged, next project |
+| `recover_imports_at_startup` | guarded as a whole and not for each project: an error there is logged, unfinished imports stay unfinished, and the start goes on |
+
+- **What can be read.** `operations-status` of the project answers with `stopped` (project, since when, reason, sentence), and `/home` with `stoppedProjects`. A reader of whom nobody can say whether they work in the project gets the sentence without its name. Every other address of the project answers 503 with that sentence and `project_settings_unreadable` or `project_not_started`.
+- **No restart is needed.** The loop starts the project as soon as it can be read, and compares it; its files go back where their passes stand.
+- **While the server runs** the same holds from the first request that finds the settings unreadable.
+- **An inspection whose file is damaged** stops only itself. New inspections, the line and the other watches of the project go on: what that inspection holds against a picture or a name is read from the project's decision records, where every photo that is no pass holds. None of its passes is repeated. When its file is back, it is compared and resumes without a restart.
+
+### Expectations changed with R7-1 to R7-3, to accept or refuse
+
+| Test | Before | Now | Rule |
+| --- | --- | --- | --- |
+| `test_copy_folders_follow_2026_12_23.py::test_an_inspection_that_cannot_be_read_stops_no_other[after the rename]` | the file of the damaged inspection stays in the pass folder and is told as waiting | it is in the re-check folder and nothing waits | ruling 8: a file leaves the pass folder when nothing can say that its pass stands |
+| `test_settled_agreement_2026_12_23.py`, one record that cannot be interpreted | the sums of the day are refused | the day answers | R7-2 |
+| `test_decision_summary.py`, three expected answers | no field `unreadable` | `unreadable: []` | R7-2: the day names the record |
+| `web/e2e-http/operation.spec.ts`, the refused sum | the general sentence | the sentence of the server with the number of the record | R7-2: the refusal names the record |
+| `test_verdict_legacy_upgrade.py`, `test_verdict_enumeration.py::test_real_stack_every_sequence_after_an_earlier_versions_history` | the state "as an earlier version left it" is made without `needsReview` | it is made with `needsReview: false`; the expected verdicts are the same | every version wrote that field; evidence without it cannot be interpreted (R7-1) |
+
+
+### The two repairs of the copies
+
+Both faults left a file in the pass folder for a part that is no pass. Neither copied a new pass.
+
+**1. The server's own round compares the file of a person's pass as well (`a1a36d852`).** Something outside its record can end every pass. Three conditions do it without any action on the photo: `unlinked_reject`, `inspection_there`, and `rejected_elsewhere` by a line reject after the inspection of the pass was deleted. Only the passes of the model were marked for the round (`depends`), so the file of a person's pass stayed in 합격 until the next start. Every file whose record says pass is marked now. The comparison of the first start marks the files listed before; when the settings cannot be read at that moment, the comparison is kept for the first round that can read them.
+
+| Test | Cases |
+| --- | --- |
+| `test_the_loop_takes_a_persons_pass_out_when_something_else_ends_it` | 6: the three conditions, a watch and a per-verdict copy. It calls the round and not the comparison |
+| `test_the_copies_of_an_earlier_version_are_compared_like_the_others_after_the_first_start` | the settings can be read at the start, and not |
+| `test_one_verdict_at_every_exit.py`, the column `followed_copy` | goes the way of the round when the record says pass. On the code before the repair four rows of a person's pass fail that way |
+
+Cost, measured on the development server with 10,000 files of a person's passes from one inspection: 0.6 s for a round, nearly all of it processor time, and 0.8 s for the first start that marks them. An ordinary round only reads and holds no lock.
+
+How long a file can stay: the round comes every 60 s and is looked for every 5 s, so about 65 s plus the round. A comparison takes at most a twentieth of the time; with 10,000 files that asks for 12 s between two of them and does not matter, and above about 50,000 files it would make the time between rounds longer than 60 s. An output folder that does not answer adds up to 20 s for each file in it, also for the projects behind it in the round. Moving many files at once was not measured.
+
+**2. The inspection says by itself where the files of a per-verdict copy were put (`2f695459d`).** The receipt is written again in the transaction of the publication. It has a row for every file and not only for those in 합격, with the folder the file lies in, and it follows every later move, so a photo that was passed after the copy is known to lie in 합격. A publication that a stop interrupted gets its receipt at the next start. Where the list and a receipt name different folders, one of them is an older copy, and the file is looked for in all three; this holds for the receipt of a watch too.
+
+| Test in `test_copy_folders_follow_2026_12_23.py` | Cases |
+| --- | --- |
+| `test_a_copy_made_for_a_download_is_found_by_its_receipt` | 4: the ledger is lost, an older one is put back; the photo is rejected, the pass is taken back |
+| `test_a_file_that_was_moved_into_the_pass_folder_is_found_there` | 4: the same two, a watch and a per-verdict copy |
+| `test_a_file_that_was_taken_from_the_pass_folder_is_told_after_the_ledger_was_lost` | 1: a person is told of the missing part |
+| `test_a_publication_the_server_did_not_finish_gets_its_receipt_at_the_start` | 1 |
+
+On the code before the repairs the 8 cases of the first repair fail, and 7 of the 10 cases of the second; the other three hold there already.
+
+### The six failures of the hosted run of `d5f283f2a` (51261894121)
+
+| Failure | Cause | Changed |
+| --- | --- | --- |
+| 1. `test_blind_repeat[OK]`, `[NG]` | the reader's role took `secondChecks` from the answer of that reader; the test had not followed | the test (`f48f2cf75`) |
+| 2. `test_upgrade_recounts_stored_evidence_and_closes_a_gate_that_no_longer_holds` | The product counts again. A process that made sure of a ledger does not do it again while the tables are the same (section 16), and the test played the upgrade inside one process. A real upgrade is a new process, and there the evidence is counted and the gate closes | the test (`f48f2cf75`): it forgets what the process had made sure of, as a new one does |
+| 3. `test_approval_binds_current_settings_and_effective_defaults[approved-review_settings]` | An approval compares every write of its request with the settings that were approved. The change of the second check was stored, and the second write, which ends its follow-up, found other settings: 412 `assistant_settings_changed` for a change that had been made. `6a2aef2e5` kept the answer right and only logged the error | the product (`adabcf816`, R6-B2) |
+| 4. `test_read_across_raise_and_decision` | the test recognised the request it holds by an argument that is no longer passed; the function was entered, and the test did not see it | the test (`f48f2cf75`) |
+| 5. `test_today_reads_pending_work_without_initializing_unused_stores` | a first reading with nothing to store makes no ledger any more (section 16) | the test (`f48f2cf75`) |
+| 6. `second-check.spec.ts:412` | The walk over the rejects looks for its next photo in the list of today since `67e888fac`, by the same request as the start page. The test held that request back to see the start page while it loads, and so held back the walk itself. It failed again alone at `45b309050` (run 51274342802) | the test (`ef4eb1f09`): it holds back only what is asked after the return to the start page |
+
+None of them came from the order of the tests or from the hosted machine: each fails alone as well (1 to 5 on the development server at `d5f283f2a`, 6 in the hosted run named above).
+
+### The eight cases of the hosted run of `553f8f880` (51275293168)
+
+Each was run alone at `3b8020416`, on the development server unless the row says otherwise.
+
+| Case | Result alone | Cause and repair |
+| --- | --- | --- |
+| 1. `test_every_exit_says_the_same[no basis kept]` | 1 passed | mine: `a5baf263f` (JR3, JR4) holds a pass whose inspection file differs from the ledger, and the state is made by changing that file by hand. Repaired in the test by `83e9b8e1e`: the ledger follows the file as it is made |
+| 2. the same, `[a person's pass, no identity of the picture, then rejected]` | 1 passed | as case 1 |
+| 3. `test_every_count_and_filter_says_the_same[a person's pass, no identity of the picture, then rejected]` | 1 expected failure | as case 1. The case has carried the strict mark "the counts, filters and the queue read the stored word" since before this round. In the hosted run it failed for another reason than the mark says; now it fails again for the reason of the mark |
+| 4. `test_every_way_out_has_a_row` | 1 passed | mine: two functions of the copies were new or renamed (`_compare`, `_record`). Repaired by `83e9b8e1e`, which puts them into the table |
+| 5. `test_upgrade_holds_old_model_even_after_the_bad_photo_was_excluded[True]` | 2 passed (both parameters) | mine: `a5baf263f`. The upgrade step that runs when an inspection is opened wrote its hold into the inspection and left the ledger behind it, so the first person's pass was answered 재검 until the comparison ran. Repaired in the product by `43749f128`; the expectation is unchanged |
+| 6. `web/e2e-http/oriented.spec.ts:243` | passed, with a GPU, at `3b8020416` (3.9 min) and at `d5f283f2a` (4.6 min) | not reproduced on the server on either head. The line compares the position of a count with the bottom of the zone names in the chart after a training. This round changed nothing in that page. I did not look for the property of the hosted machine that makes it fail |
+| 7. `test_crosscheck_join_2026_12_23.py::test_raise_preview_after_a_move` | 1 passed | mine: `65308443e`; repaired by `65d19deb8` |
+| 8. `web/e2e-team/second-check.spec.ts`, the keyboard case | passed in the hosted run 51361704216 (`6d146b756`) | the test held back a request that the walk itself needs since `67e888fac`; repaired in the test by `ef4eb1f09` |
+
+No expectation of these eight was changed.
+
+### Two cases of the hosted whole set of `3b8020416` (51305773834)
+
+Each was run alone three times on the development server at `2de11d21c`, whose web code is that of the final head (output folder `two`). Neither test was changed.
+
+- `web/e2e-http/photo-import-checks.spec.ts:121` (fails at line 186): 3 of 3 passed. Not mine as far as I can see: `553f8f880..3b8020416` changes nothing in the photo import; what it shares with that page is the check of the settings before every request (`access.enforce`). The test depends on timing at line 186: after the lost answer the page reads the job record and shows the notice only then, and the test waits the general 5 seconds for it. I did not see the trace of the hosted run, so that this limit was the cause there is an inference.
+- `web/e2e-http/admin-setup.spec.ts:124` (fails at line 140): 3 of 3 passed. Not mine: that range changes nothing in the upload of pretrained files. The test depends on timing between lines 135 and 136: it presses 멈춤 as soon as the page shows `받음 (n%)`, and the page shows 0% before the first piece of 8 MiB is sent (`setupHttp.ts`, `uploadPretrained`, the first `onProgress`). When the press comes before the first piece is answered, the server holds 0 bytes, and line 140 asks for more than 0.
+
+### The points of 19:36 and the GPT check of `3b8020416` (A to D, J2-1 to J2-12)
+
+| Point | Commit | What holds now | Tests |
+| --- | --- | --- | --- |
+| A | `fc12293e8` | The first page keeps the notices of the projects that stopped, from every page of the answer. The client put the pages together and lost the field | `collectionPages.test.ts` (3); `web/e2e-http/today-single.spec.ts` (1). On the old code 3 of 3 and 1 of 1 fail |
+| B | `5e7861b75` | A project that is not started is left out before the page is cut, so it takes the place of no other | `test_one_project_stops_no_start_2026_12_23.py::test_a_project_that_did_not_start_takes_no_other_off_the_first_page` (start, settings); on the old code the case of the start fails |
+| C | `4cdfb55ba` | A project counts as started after the last step of its start. Until then no file of it goes into a pass folder and no receiver is told 합격, in any round | same file, `test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start`; on the old code the file and the notice went back and forth in every round |
+| D | `9d5495945` | What a loop meets again in every round is in the log once for each project and state, and again after it has worked: the change watch, the sender, the mail, the inspection input, the follow-up of decisions, the follow-up of the second check, the comparison and the queue of the copies | same file, `test_what_a_loop_meets_again_in_every_round_is_in_the_log_once` (settings that are no JSON, and an array): it counts the lines over at least 12 rounds, twice. It found the last four places |
+| J2-1 | `9d5495945` | below | re-check 2 `test_deleted_inspection_with_a_reject`; `test_deleted_reject_2026_12_23.py` |
+| J2-2 | `9d5495945` | A decision that stands and names nobody, or has no time or revision, is no pass, with the check on and off. It waits until a person states it again (`record_unmatched`) | re-check 2 `test_no_actor_in_the_last_opinion` |
+| J2-3 | `9d5495945` | A claim without a time, or with one that cannot be read, goes back to be assigned again. The log names it once | re-check 2 `test_claim_with_no_time`, `test_one_odd_claim_during_first_start` |
+| J2-4 | `9d5495945` | Settings that are JSON and no object are unreadable settings while the server runs too. `settings_kept` is the one answer for the copies and the notices | re-check 2 `test_live_settings_that_are_not_an_object`, `test_a_notice_when_settings_become_an_array` |
+| J2-5 | `0284a34a0` | **Known limit**, below | its strict mark names the limit |
+| J2-6 | `9d5495945` | A pass that was told and whose ledger row is gone is corrected to 재검. The receipt keeps its key at the second look | re-check 2 `test_correction_for_a_lost_record_before_restart` |
+| J2-7 | `0284a34a0` | **Known limit**, below | its strict mark names the limit |
+| J2-8 | `9d5495945` | A copy an earlier version left in 재검 stays there until its photo is judged in this version. A change of settings moves such a copy only out of a pass folder | re-check 2 `test_an_earlier_copy_with_unknown_folder_during_two_settings_changes` |
+| J2-9 | `9d5495945` | `needsReview` counts only as true or false; a number makes the evidence unreadable, in Python and in SQL | re-check 2 `test_a_number_in_place_of_the_evidence_flag` |
+| J2-10, J2-12 | `9d5495945` | A field assignment, or its key, of a wrong shape is no evidence of its record; the record reads unconfirmed, and lists, sums and the change of the settings answer | re-check 2 `test_change_the_setting_over_one_unknown_field_key`, `test_one_field_assignment_that_is_not_an_object`, `test_one_assignment_with_a_damaged_key`, `test_due_field_recount_with_an_unreadable_key` |
+| J2-11 | `9d5495945` | A request that stores a verdict asks again when its writing connection is open, and answers 503 `upgrade_check_running` when the comparison is owed. The line does the same for a pass | re-check 2 `test_ledger_replaced_just_before_a_new_answer_is_saved`; `test_deleted_reject_2026_12_23.py::test_a_line_pass_is_not_stored_in_a_ledger_that_was_just_exchanged` |
+| A ledger row whose text is no UTF-8 (21:17) | `58fa6c981` | below | `test_record_recovery_2026_12_23.py`, 9 cases named `…no_text…` |
+| One stopped project, one notice (21:39) | `965de13f3`, `6d146b756` | below | `test_one_project_stops_no_start_2026_12_23.py::test_a_stopped_project_is_one_notice_for_every_reader_on_every_page`; `collectionPages.test.ts` |
+| A told pass whose record cannot be read | `83aaaa34b` | below | `test_unread_notices_2026_12_23.py`: `test_a_told_pass_whose_record_is_damaged_…` (3), `…_is_no_text_…`, `test_a_note_of_what_was_told_…`, `test_a_change_of_the_setting_ends_…` |
+| A queued notice or mail that cannot be read | `83aaaa34b` | below | same file: `test_a_damaged_notice_…` (7), `test_a_damaged_alert_…` (5), `test_a_damaged_mail_…` (4), `test_addresses_that_cannot_be_read_…`; `UpgradeNotices.test.tsx` |
+| A copy test that depended on timing | `83aaaa34b` | below | `test_crosscheck_paths.py::test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder` |
+| A test of J2-1 that depended on timing (hosted run 51327362240) | `83aaaa34b` | below | `test_deleted_reject_2026_12_23.py::test_the_first_start_of_this_version_takes_back_a_pass_given_after_the_deletion` |
+
+"Re-check 2" is `test_crosscheck_join_recheck_2_2026_12_23.py`, merged with `36dc66f14`. No assertion and no preparation of it was changed. Twelve marks are gone; the marks of J2-5 and J2-7 stay, and only their reason was changed: it names the known limit.
+
+**A fault of my own in J2-2, found by the hosted run and repaired in `ea0554e4c`.** The query that finds a record nobody can read named a column of the outer query in the ORDER BY of a subquery. SQLite 3.54 of the development server allows that; SQLite 3.45 answers `no such column: body`. The review queue, the sums and the trends then failed with an error; no verdict was given wrongly. The hosted run of `0284a34a0` (51318841602) shows it. The entry is found by its key now. I reproduced the refusal and the repair on SQLite 3.45.3, and on 60,000 made-up histories the old and the new query give the same answer (SQLite 3.54.0). The error was never outside this branch.
+
+**A second fault of my own in J2-2, repaired in `634673be7`.** An inspection that only sorts can have a category called OK. Such a record of an earlier version, whose history names nobody, was listed by the sums of the day as one nobody can read. A sorted photo is no good that somebody has to sign, so it is not listed any more (`test_decision_summary.py::test_summary_counts_current_direct_decisions_and_frozen_categories`, unchanged).
+
+### A ledger row whose text is no UTF-8
+
+**What the old code did** (`ea0554e4c`, folder `u8`, 8 of 8 cases fail): the start of the project ended with `Could not decode to UTF-8` in the first reading of the ledger, so the project did not start again until the row was gone, whether SQLite still called the row JSON or not. While the server ran, the pass of that photo was held, and the list of the decisions raised the same error for the whole project. So the project did stop. No verdict was given wrongly.
+
+- **What holds now.** Every connection that reads the ledger takes such a text as one that is no JSON (`record_recovery.as_text`), so its record is one that cannot be read, and no other row is touched. The start finds it although SQLite calls it valid JSON, keeps its bytes (a blob in `damaged_decisions`, which every later reading can take), and goes on as for any row that cannot be read: a re-check stands there, and the record is written again from its inspection when that shows the latest word. No rule of verdicts is new.
+- **While the server runs.** Whoever meets such a row gets no pass from it, and the next request, or the follow-up loop, has the project compared again, which sets the row aside. Each such text asks for that once.
+- **Its key or its time.** A key that is no UTF-8 is taken from the record. When the record is lost too, the row gets a key that begins with `unreadable-`, stands as a re-check a person can answer, and holds the passes of the project until then, like every record of which nothing is known. A time that is no UTF-8 is taken from the record or the trends.
+- **Cost.** The start looks at each row once more: 73 ms for 50,000 rows on this work computer.
+- **Not changed.** The answer kept for a request of the line (`line_requests`), when it is no UTF-8: the request that is sent again fails, as with any such text that is no JSON, and gives no pass; the code that reads it belongs to another build. The restore tool (`team_restore.py`) reads the ledger by itself, as text (`_decision_times`), so by the code it raises at such a row. I did not change it and did not run it with one: you decide.
+
+### One stopped project is one notice
+
+- **The cause** was as the walk read it, and there was a second one: a page that ends before the project's place had not read its settings, so it gave the general reason (`project_not_started`), and it did not know who works in the project either.
+- **One reason.** `unstarted.listed` reads the settings of each project whose start raised, on every page of the answer. The reason is the exact one everywhere: `project_settings_unreadable` when the settings cannot be read, else `project_not_started`.
+- **One notice.** Each notice has a `noticeKey`, and the screen keeps one for each key. The key is drawn at random (8 bytes) when the project is first told of after a start of the service, and is kept in memory only. It is made of nothing of the project, so it tells a reader only that two notices are about the same project, not which one. Number and name stay hidden from a reader of whom nobody can say whether they work there.
+- **The test** has 106 projects and reads the answer in pages of 100 as an administrator, a manager, two inspectors and a viewer: two stopped (one on each page) give exactly two notices for each of the five; one stopped on the second page gives one, with lost settings and with a start that raises; none after they are back, and every project once.
+- **While a project comes back** (`6d146b756`). The answer is read in pages. A stopped project that starts again between two of them moves the later ones on by one place, so one project came twice, on the screen until its next reading. The hosted run and the server run of `83aaaa34b` met it in this test. The screen counts each project once now (`collectionPages.test.ts`). In the opposite case, a project that stops between two pages, one project can be missing until the next reading; that is so for every list read in pages, and I did not change it.
+
+### One damaged byte and the notices behind it
+
+**A told pass whose record cannot be read** (`notice_follow.follow`, `decision_records._published`). Each told pass is compared on its own. A record that cannot be read as one, or of which a field is damaged so that nobody can say what it is, is no pass any more: its receiver is told 재검 (`record_damaged`) once, the log names the record once, and the others are compared as before. Before, such a record was passed over in silence, and a queued notice of it, a reject too, came back in every round without leaving. When the text is no UTF-8 the project is compared again, which sets the row aside; when the inspection still shows the pass, the receiver goes on holding 합격, because that is what stands. The same reading was at three more places in `notice_follow`, and they are repaired too: the warning before the two-person check is changed, the count that closes a change (one damaged record kept the change open, and nothing after it was compared), and the noted verdict itself (`notice_told`): when that is damaged, the verdict of now is told again.
+
+**A queued notice that cannot be read** (`unread_notices.py`). It is taken out of the queue in the same transaction that looks for the next one, and the next one leaves in the same round. Its bytes stay in a table of their own under its delivery number, and the delivery record names it. What it was about is found from the text, when that part is whole, else from the note of what was told and from the revision number of the notice (two decisions of the same millisecond share one; then both are told again, which changes nothing for the receiver).
+- The decision can be read in the ledger: its verdict of now is queued again under a new revision (`notice_rewritten`: `보내지 않음: 저장된 통보를 읽을 수 없어 현재 판정을 새 통보로 보냅니다`).
+- It cannot, or the entry was an operating alert: the operation overview names it with number, channel, time and what is known (`읽을 수 없는 통보가 있어 보내지 못했습니다`, field `unreadNotices`), until a manager or administrator presses the same button that closes the notices of an upgrade. The bytes stay after that.
+- A damaged notice that a newer one of the same decision had replaced is only taken out.
+- An entry that names nothing and was numbered for no decision (an empty object) is sent as ever: an existing test asks for it, and my first form of the repair had set it aside (`6d146b756`).
+
+**A queued mail that cannot be read.** The same: taken out, bytes kept, named in the mail's own delivery record and in the overview, and the next mail leaves in the same round. Mails are about no single decision. **The list of addresses** when it cannot be read: before, no mail of the project left, the delivery record said nothing of it, and the page of the mail settings answered with an error. Now the page answers and offers to save the addresses again, the delivery record says why, and an alert is kept and tried again as after any failure.
+
+**Other readers of the four tables** (all that name `mes.outbox`, `mes.notice_told`, `mes.mail_outbox` or `mes.hook`):
+
+| Reader | Read a damaged body the same way? |
+| --- | --- |
+| `readmit_alerts`, `alert_mail.readmit` (the hour's round, the end of the retry window) | Yes: one damaged alert ended every round of its queue. Repaired |
+| `alert_retries` (held and waiting alerts, in the operation overview and the summary for administrators) | Yes: one damaged alert that had failed once, or that waited while the receiver is switched off, ended the whole overview with an error. Repaired: the kind is unknown |
+| `configure` (another address for the receiver) | Yes: the address could not be saved. Repaired: such entries are set aside first; a decision is dropped as before, an alert is named |
+| `_still_newest` (the last look before a notice leaves; it reads the ledger) | Yes: a reject whose ledger row was damaged raised before each sending. Repaired |
+| `_claim`, `queue_state`, `held_notices`, `server_setup._unlisted_notices` | No: numbers only |
+| The manual retry of an alert or a mail | No: it moves the body unread; the next round judges it |
+| `mes.hook`: address and signing key | They are read as text and not taken apart. A damaged address is refused and a damaged key gives a signature the receiver refuses: both are failed deliveries in the record, tried again, and nothing leaves the queue |
+| `drift`, `drift_watch`, `calibration`, `carried`, `live_copies`, `field_evidence`, `operations_status` | No: they only add entries, or ask whether there is a receiver |
+
+**A limit.** A byte that turns one number into another valid one, in a notice or in a record, is seen by nobody: there is no checksum over them.
+
+### Two tests that depended on timing
+
+**The copy of a rejected photo in the pass folder** (`test_crosscheck_paths.py`, seen by the author of the deployment branch). The test looked too early; the product was right. It plays an earlier version, which left the copy of a reject in the pass folder, by switching off the move of this version while the reject is stored. The follow-up loop of the server found that copy by itself, as it should, and moved it to 불합격 before the test looked for it in 합격. In the product a reject notes the move in the transaction that stores it and makes it right after the commit, in the same request (`test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass`); the loop is the second net for a folder that did not answer. So there is no time in which a photo that reads 불합격 stays in the pass folder unless the folder itself cannot be reached. The loop takes no part in that test now, so nothing is left to wait for, and the test still shows that the request alone moves the copy. With 12 seconds of pause in the preparation the earlier form fails with the reported assertion and the new form passes. No assertion was changed. The other tests that play the earlier version in this way hold the loop still already.
+
+**The first start after the deletion of a reject.** On the busy hosted machine the notice of the pass was held for its five seconds, because the lock of the project was taken, and the test stopped sending before it left. It goes on sending now until the pass was told (at most 20 rounds of a second). No assertion was changed.
+
+**One expectation changed with J2-2, to accept or refuse.** `test_settled_agreement_2026_12_23.py::test_one_record_that_cannot_be_interpreted_stops_nothing_else[settled-odd_actor]`: a settlement whose entry names nobody read 재검 with `pending`. It reads 재검 with `unmatched` now, because a good that nobody signed is no pass with the check on or off (`5dfb55610`).
+
+**One preparation changed with J2-11, to accept or refuse.** `test_operations_stage2.py::test_line_publication_checks_the_current_stored_evaluation_minimum` calls the function that stores a line record and passes by the route, which compares the project first. A pass is refused there now while the comparison is owed (503), so the case makes the comparison before (`2de11d21c`). None of its assertions changed.
+
+**A line of `line_inference.py`.** That file belongs to another build and was not changed. The question of J2-11 is therefore asked in `carried` where every line pass comes by: `line_pixels`, `store_line` and `settle_line`.
+
+**C, one thing to know.** In the first start of this version the files that stand in the pass folder already stay there while the start is under way. They leave when it fails.
+
+**B, what I was asked to look at.** `summarize` answers None only by a race: `visible` has asked the same role with the same settings just before. The other users of `project_page`: `routes.list_projects` skips a project after the cut only by the same race, and lists the projects that are held; `lifecycle.server_original_transfers` skips nothing; `server_setup` counts missing folders as entries; three lists in `access` and the one in `review_queue` have no limit. So no other page loses a project. Not changed: a comparison that fails while the server runs makes `/home` answer 503 with its progress, for every project.
+
+### A reject of an inspection that was deleted (J2-1)
+
+A person's reject that nobody withdrew goes on stopping a pass of the same picture after its inspection was deleted. The later photo reads 재검 with the reason `deleted_inspection_reject`; there is no link, because the inspection is gone.
+
+- **What ends it.** The person who gave the reject decides the same picture again in a later inspection, or agrees with a pass there as its second person. From then on the ordinary rules apply to the newer word. Nobody else's pass ends it. When they undo the newer word, the reject stands again. When that person is gone, the photo stays 재검 until it is rejected; a manager's settlement for that case is not built (a row for later, as you wrote).
+- **Kept apart.** `carried.keep_words` writes what each person says about each known picture of the inspection into a table of its own (`deleted_words`), read from the ledger by the one reading of opinions (`opinions.reading`), at the deletion and at the first comparison of an inspection that was deleted before. Only `carried.deleted_reject` reads it, and only to stop a pass. No verdict of a deleted inspection, 합격 or 불합격, is repeated.
+- **Which words count.** A reject its author took back, or one that two other people answered with good, holds nothing. A newer good counts also when its own inspection is deleted later: it had replaced the reject. A pass in a trial ends nothing. A reject whose record cannot be read, but which the index knows, holds and is nobody's.
+- **A picture nobody knows.** A reject whose picture is lost holds every pass of the project as before, and archiving and deleting its inspection stays the way out (your answer of today). At the first start of this version an older deleted inspection whose record kept no picture adds no hold.
+- **The line.** A new line pass, and one that is sent again, is held as well. The line names its general reason (`changed_evidence`, `conflicting_decisions`), because its code belongs to another build.
+
+**For the update notes:** `이 버전을 처음 시작하면, 검사를 삭제하기 전에 사람이 불합격으로 판정한 사진과 같은 사진에 나중에 내린 합격이 재검으로 바뀝니다. 사본은 합격 폴더에서 나가고 수신 시스템에는 정정이 한 번 전송됩니다. 불합격을 판정한 사람이 그 사진을 다시 판정하면 끝납니다.`
+
+**Expectations changed with J2-1: none.** Your message named two tests. `test_record_recovery_2026_12_23.py:425` stays by your answer. `test_carried_decisions.py:361` stays as well: it is about another picture with the same file name (pixels `e` and `d`), not about the same picture, and you asked to be told in that case. A name holds only while its inspection is there.
+
+**The two things to look at.** The deletion is recorded with who and when: `delete_inspection` with the account, the time, the inspection and its model, in the access history of the project. The record does not say that the deletion ended a hold. **The confirmation before the deletion does not say it either**: `messages.lifecycle.ts`, `deleteRunBody`, speaks of the photos, the verdict files and the records that stay. The operation page names the deletion as one way out, without saying what it means for the part. The manual says both halves now (administrator, section 7, step 4).
+
+### The two known limits
+
+- **J2-5, an older ledger written over the file in place.** Sentences: administrator, "백업과 다른 경로·서버로 복구" (`프로젝트 폴더의 파일을 직접 바꾸지 마십시오.` and what follows), and `limits.md`, section 3, item 4. What an administrator does then: stop the service and start it again. **There is no command that makes a start read every inspection.** It is not needed for this case: each inspection carries a change mark, and a start reads again every one whose mark the ledger does not follow, which is every inspection that was decided after the older ledger was saved (`test_deleted_reject_2026_12_23.py::test_a_restart_compares_a_ledger_that_was_written_back_in_place`). Line answers have no second store: what the older ledger lacks of them is lost. You decide whether a command is wanted.
+- **J2-7, a late move that can be seen until it is corrected.** The page on the copy folders did not say it. Added: administrator, "판정을 바꾼 뒤 서버가 하는 일", at `판정이 바뀌면 사본도 옮깁니다.`, and `limits.md`, section 3, item 5: a program that reads a copy folder follows the moves, and the notices carry the corrections.
+
+### What ran
+
+Everything below ran on `6d146b756`, the last change of the product and of the tests; the commit after it adds this section only. "Server" is the development server, without a GPU; the output of each file is there under `/tmp/fx-verdictout-1/`, in the folder named.
+
+**Server: every test file that names what this round's last part touched** (73 files, 2,505 passed, 0 failed).
+
+| File | Result | Folder |
+| --- | --- | --- |
+| `test_acceptance_admission` | 7 passed | `y3c` |
+| `test_acceptance_clock` | 4 passed | `y3a` |
+| `test_acceptance_outbound` | 20 passed | `y3b` |
+| `test_alert_mail` | 50 passed | `y3c` |
+| `test_api_v2` | 34 passed | `y3a` |
+| `test_api_v2_home_operations` | 3 passed | `y3b` |
+| `test_api_v2_lifecycle` | 12 passed | `y3c` |
+| `test_api_v2_prelabel` | 10 passed | `y3a` |
+| `test_assistant_decision_preview` | 33 passed | `y3b` |
+| `test_assistant_operation_preview` | 37 passed | `y3c` |
+| `test_assistant_product_journeys` | 22 passed | `y3a` |
+| `test_assistant_project_removal` | 14 passed | `y3b` |
+| `test_assistant_trends` | 5 passed | `y3c` |
+| `test_calibration_evidence` | 77 passed | `y3a` |
+| `test_camera_preview_upgrade` | 8 passed | `y3b` |
+| `test_carried_decisions` | 9 passed | `y3c` |
+| `test_check_and_publication_2026_12_23` | 4 passed | `y3a` |
+| `test_copy_folders_follow_2026_12_23` | 166 passed | `y3a` |
+| `test_crosscheck_drift_2026_12_20` | 39 passed | `y3b` |
+| `test_crosscheck_existing_verdictout_2026_12_22` | 3 passed | `y3c` |
+| `test_crosscheck_explain_2026_12_20` | 24 passed | `y3a` |
+| `test_crosscheck_join_2026_12_23` | 29 passed, 2 expected failures | `y3b` |
+| `test_crosscheck_join_recheck_2026_12_23` | 14 passed, 1 expected failure | `y3c` |
+| `test_crosscheck_join_recheck_2_2026_12_23` | 28 passed, 2 expected failures | `y3a` |
+| `test_crosscheck_mutation_2026_12_17` | 61 passed | `y3b` |
+| `test_crosscheck_paths` | 37 passed, 3 deselected (without the three cases with a real model) | `y3c` |
+| `test_crosscheck_review_guard_2026_12_20` | 23 passed | `y3a` |
+| `test_crosscheck_verdict_round6_2026_12_22` | 57 passed, 4 expected failures | `y3b` |
+| `test_day_one_calibration` | 54 passed | `y3b` |
+| `test_day_one_routing` | 41 passed | `y3c` |
+| `test_decision_store_creation` | 3 passed | `y3a` |
+| `test_decision_summary` | 22 passed | `y3b` |
+| `test_deleted_reject_2026_12_23` | 17 passed | `y3c` |
+| `test_drift_hold_paths` | 4 passed | `y3a` |
+| `test_drift_watch` | 26 passed | `y3b` |
+| `test_evaluation_calibration_source` | 11 passed | `y3c` |
+| `test_field_evidence` | 35 passed | `y3a` |
+| `test_hold_reasons_across_paths` | 22 passed | `y3b` |
+| `test_inspection_carry` | 36 passed | `y3c` |
+| `test_inspection_runs` | 37 passed | `y3a` |
+| `test_interrupted_copies_2026_12_23` | 7 passed | `y3b` |
+| `test_join_fixes_2026_12_23` | 22 passed | `y3c` |
+| `test_ledger_follows_2026_12_23` | 6 passed | `y3a` |
+| `test_legacy_decision_projection` | 4 passed | `y3b` |
+| `test_line_inference` | 14 passed | `y3c` |
+| `test_normal_label_upgrade` | 10 passed | `y3a` |
+| `test_notice_fields_2026_12_23` | 20 passed | `y3b` |
+| `test_notice_follow_2026_12_23` | 133 passed | `y3a` |
+| `test_one_project_stops_no_start_2026_12_23` | 18 passed | `y3c` |
+| `test_one_verdict_at_every_exit` | 179 passed, 27 expected failures | `y3b` |
+| `test_operating_model` | 92 passed | `y3a` |
+| `test_operations_stage2` | 63 passed | `y3b` |
+| `test_opinions_2026_12_22` | 163 passed | `y3a` |
+| `test_quiet_ledger_2026_12_23` | 7 passed | `y3c` |
+| `test_record_recovery_2026_12_23` | 57 passed | `y3b` |
+| `test_review_claims` | 10 passed | `y3a` |
+| `test_review_security_third_c_fx_verdictout_1_2026_12_23` | 5 passed | `y3b` |
+| `test_review_security_third_fx_verdictout_1_2026_12_22` | 1 passed, 1 expected failure | `y3c` |
+| `test_review_verdict_fixes_2026_12_18` | 38 passed | `y3a` |
+| `test_second_opinion_in_review_2026_12_23` | 11 passed | `y3b` |
+| `test_server_setup` | 56 passed | `y3c` |
+| `test_settled_agreement_2026_12_23` | 16 passed | `y3a` |
+| `test_team_assistant` | 46 passed, 1 skipped | `y3b` |
+| `test_unmatched_records_2026_12_23` | 15 passed | `y3c` |
+| `test_unread_notices_2026_12_23` | 23 passed | `y3a` |
+| `test_unreadable_evidence_2026_12_23` | 39 passed | `y3c` |
+| `test_v2_drift` | 5 passed | `y3b` |
+| `test_v2_explanations` | 14 passed | `y3c` |
+| `test_v2_model_kinds` | 23 passed | `y3a` |
+| `test_v2_operation_trends` | 53 passed | `y3b` |
+| `test_v2_oriented` | 21 passed, 1 skipped | `y3c` |
+| `test_verdict_enumeration` | 164 passed | `y3c` |
+| `test_waiting_pass_outputs_2026_12_22` | 32 passed | `y3a` |
+| `test_crosscheck_paths`, the cases with a real model, on the CPU | 3 passed, 37 deselected | `y4` |
+
+**Server, the web:** the generators, type check without a message and vitest 2,049 passed (206 files), at the tree of `6d146b756` (its web files are the same).
+
+**Hosted, one after the other:**
+
+| Lane and run | What | Result |
+| --- | --- | --- |
+| `pytest` 51350065717 | 58 test files, the first half (SQLite of the hosted machine) | 2,339 passed, 0 failed, 2 expected failures, 4 skipped |
+| `web` 51356066478 | type check, lint, unit tests, build | passed |
+| `http` 51356835585 | `operation.spec.ts`, `review-state.spec.ts` and the two specs of the 오늘 page, `today-single.spec.ts` and `today-aggregate.spec.ts` | 14 passed |
+| `team` 51361704216 | `second-check.spec.ts`, `waiting-pass.spec.ts` | 4 passed |
+| `pytest` 51362997255 | 57 test files, the second half | 1,327 passed, 0 failed, 2 expected failures, 21 skipped |
+
+**Not run on this head:** the whole hosted set (you start it), the other browser specs, the cases with a real model on a GPU, and the Windows job.
+
+**Old code.** The tests of the notices ran against the product of `965de13f3` (folder `u9`): 22 of 23 fail. The one that passes is the told pass whose text is no UTF-8, which `58fa6c981` had repaired already. The tests of a row that is no text ran against `ea0554e4c` (folder `u8`): 8 of 8 failed; a ninth case was added later. On `3b8020416` the tests of A fail (3 of 3 in vitest, 1 of 1 in the browser), the test of C fails, and of the two cases of B `[start]` fails and `[settings]` passes. The count of D was not run on the old code; it failed at four places while D was being written, and those were repaired. The test of one notice for one stopped project was not run on the old code: the walk had shown the three notices there.
+
+**Runs of earlier heads that found something:** hosted 51318841602 (`0284a34a0`: the query of J2-2 on SQLite 3.45); hosted 51327362240 (`ea0554e4c`: 2,336 passed, 2 failed, both named above); hosted 51344241879 (2,337 passed, 2 failed) and the server run of the same files as below (folders `y1a`, `y1b`, `y1c`) at `83aaaa34b`: the same two failures in both, the empty notice and the project that came twice, repaired in `6d146b756`.

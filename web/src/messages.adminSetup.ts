@@ -469,6 +469,8 @@ export const upgradeComparison = {
   failed: '업그레이드 대조 기록을 읽지 못했습니다.',
   unreadable: (n: number) =>
     `읽지 못한 대조 보고서가 ${ko(n)}건 있습니다. 서버의 backups/upgrades 폴더를 확인하십시오.`,
+  unreadableProjects: (folders: string[]) =>
+    `설정이나 기준 자료의 기록을 읽지 못한 프로젝트가 ${ko(folders.length)}개 있습니다(${folders.join(', ')}). 서버의 projects 폴더에서 해당 프로젝트를 확인하십시오. 설정을 읽지 못하면 다음 업그레이드도 진행되지 않습니다.`,
   empty: '아직 업그레이드 전후를 대조한 기록이 없습니다.',
   latest: '마지막 대조',
   earlier: '이전 대조',

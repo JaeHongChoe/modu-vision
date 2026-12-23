@@ -361,31 +361,84 @@ def test_another_folder_at_the_same_path_is_left_alone(live):
     assert len(files(output)) == len(files(away)) == 2
 
 
-@pytest.mark.parametrize("snapshot", [None, "예시_복사 2026-12-22_090000"], ids=["live", "per-verdict"])
-def test_a_copy_the_server_moved_to_review_still_expires(tmp_path, snapshot):
-    installation = Installation(tmp_path / "data" / "projects")
-    project = installation.data / "projects" / "example"
-    project.mkdir(parents=True)
-    output = tmp_path / "output"
-    folder, within = output / (snapshot or "."), f"{snapshot}/" if snapshot else ""
-    (folder / "합격").mkdir(parents=True)
-    installation.register("보관함", output=output)
-    source = tmp_path / "source"
-    source.write_bytes(b"photo")
-    name = f"{RUN}-1-사진.jpg"
-    with opened(output) as fd, opened(folder / "합격") as dest:
-        installation.records("보관함", fd).wrote([(f"{within}합격/{name}", inspection.copy_file(source, dest, name))])
-    row = dict(folder="보관함", name=name, run=RUN, pid=1, snapshot=snapshot)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(live_copies, "_output", lambda *_: _nested(output))
-        assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, None)
-        # A move that ran out of time and is found done by the retry names the same two places.
-        placed = row.pop("placed")
-        assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, "already_in_review_folder")
-        assert row["placed"] == placed
-    copy_records.moved(installation.data, *placed)
-    assert files(output) == installation.recorded() == [f"{within}재검/{name}"]
-    assert installation.sweep().removed == 1 and not files(output)
+FOLDERS = "합격", "불합격", "재검"
+SNAPSHOT = "예시_복사 2026-12-22_090000"
+
+
+class Copied:
+    """One recorded copy of a watch, or of a per-verdict copy, and the mover of ``live_copies``."""
+
+    def __init__(self, folder, snapshot, before):
+        self.installation = Installation(folder / "data" / "projects")
+        self.project = self.installation.data / "projects" / "example"
+        self.project.mkdir(parents=True)
+        self.output, self.within, self.snapshot = folder / "output", f"{snapshot}/" if snapshot else "", snapshot
+        (self.output / self.within / before).mkdir(parents=True)
+        self.installation.register("보관함", output=self.output)
+        self.source, self.name = folder / "source", f"{RUN}-1-사진.jpg"
+        self.source.write_bytes(b"photo")
+        own = [(snapshot, (self.output / snapshot).stat().st_ino),
+               (f"{snapshot}/{before}", (self.output / snapshot / before).stat().st_ino)] if snapshot else []
+        with opened(self.output) as fd, opened(self.output / self.within / before) as dest:
+            self.installation.records("보관함", fd).wrote(
+                [(self.path(before), inspection.copy_file(self.source, dest, self.name))], own)
+
+    def path(self, folder):
+        return f"{self.within}{folder}/{self.name}"
+
+    def move(self, target, **row):
+        row = dict(folder="보관함", name=self.name, run=RUN, pid=1, snapshot=self.snapshot, target=target, **row)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(live_copies, "_output", lambda *_: _nested(self.output))
+            moved = live_copies._move(dict(project_dir=str(self.project)), row, True)
+        live_copies._recorder.submit(lambda: None).result(30)
+        return moved
+
+
+@pytest.mark.parametrize("snapshot", ["", SNAPSHOT], ids=["live", "per-verdict"])
+@pytest.mark.parametrize("before, after", [(a, b) for a in FOLDERS for b in FOLDERS if a != b])
+def test_a_copy_the_server_moved_still_expires_at_its_new_place(tmp_path, snapshot, before, after):
+    """Every direction. The period deletes the moved file and nothing else, and a folder of the server's own goes whole."""
+    copied = Copied(tmp_path, snapshot, before)
+    neighbour = copied.output / copied.within / "사람이 넣은 파일.jpg"
+    neighbour.write_bytes(b"photo")
+    assert copied.move(after) == (live_copies.MOVED, None, after)
+    assert copied.installation.recorded() == [copied.path(after)]
+    assert files(copied.output) == sorted([copied.path(after), f"{copied.within}{neighbour.name}"])
+    assert copied.installation.sweep().removed == 1 and files(copied.output) == [f"{copied.within}{neighbour.name}"]
+    neighbour.unlink()
+    copied.installation.sweep()
+    assert [path.name for path in copied.output.iterdir()] == ([] if snapshot else sorted({before, after}))
+
+
+@pytest.mark.parametrize("snapshot", ["", SNAPSHOT], ids=["live", "per-verdict"])
+@pytest.mark.parametrize("after, asked", [("재검", "재검"), ("불합격", "불합격"), ("합격", None)])
+def test_a_move_that_was_cut_before_its_record_is_told_by_the_next_look(tmp_path, monkeypatch, snapshot, after, asked):
+    """The file lies where it belongs already; a file whose record passes is only looked for (``target`` None)."""
+    copied = Copied(tmp_path, snapshot, before := "재검" if after == "합격" else "합격")
+    with monkeypatch.context() as patch:
+        patch.setattr(copy_records, "moved", lambda *_: None)
+        copied.move(after)
+    assert copied.installation.recorded() == [copied.path(before)]
+    assert copied.move(asked)[2] == after
+    assert copied.installation.recorded() == [copied.path(after)] and copied.installation.sweep().removed == 1
+
+
+def test_a_reject_that_can_only_reach_the_review_folder_is_recorded_there(tmp_path):
+    copied = Copied(tmp_path, "", "합격")
+    (copied.output / "불합격").write_bytes(b"in the place of the folder")
+    state, _, place = copied.move("불합격")
+    assert (state, place) == (live_copies.FAILED, "재검") and copied.installation.recorded() == [copied.path("재검")]
+
+
+def test_a_copy_that_is_only_found_elsewhere_keeps_its_record(tmp_path):
+    """A person moved it. The server did not, and its period does not follow the file."""
+    copied = Copied(tmp_path, "", "합격")
+    (copied.output / "불합격").mkdir()
+    (copied.output / copied.path("합격")).rename(copied.output / copied.path("불합격"))
+    assert copied.move(None) == (live_copies.FOUND, None, "불합격")
+    assert copied.installation.recorded() == [copied.path("합격")]
+    assert not copied.installation.sweep().removed and files(copied.output) == [copied.path("불합격")]
 
 
 @contextmanager
@@ -425,34 +478,22 @@ def test_the_hourly_check_writes_nothing_where_no_folder_is_registered(tmp_path,
     assert [path.name for path in (tmp_path / "data").iterdir()] == ["projects"]
 
 
-def test_a_withdrawn_pass_is_settled_before_its_copy_record_is_written(tmp_path, monkeypatch):
-    """The record serves the clean-up weeks later. A store that is busy must not keep the move from being recorded."""
+def test_a_move_does_not_wait_for_the_record_of_its_copy(tmp_path, monkeypatch):
+    """The record serves the clean-up weeks later. A store that is busy must not hold up the move of a rejected part."""
     import threading
 
-    from backend.api.v2 import decision_records, store
-
-    project = dict(id="example", task="classification", project_dir=str(tmp_path / "projects/example"))
-    store.v2_dir(project).mkdir(parents=True)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("insert into mes.live_copy_returns(run,pid,name,photo,folder,state,at) "
-                   "values(?,1,'name','photo','보관함','pending','2026-12-22')", (RUN,))
     busy, written = threading.Event(), []
-
-    def move(project, row, known):
-        row["placed"] = "output", "합격/name", "재검/name"
-        return live_copies.MOVED, None
-
-    monkeypatch.setattr(live_copies, "_known_pass", lambda *_: (True, True))
-    monkeypatch.setattr(live_copies, "_move", move)
-    monkeypatch.setattr(copy_records, "moved", lambda *placed: (busy.wait(30), written.append(placed)))
-    try:
-        assert live_copies.settle(project, retry=True, wait=20) == 1
-        with decision_records.connection(store.v2_dir(project)) as db:
-            assert db.execute("select state from mes.live_copy_returns").fetchone()[0] == "moved" and not written
-    finally:
-        busy.set()
+    monkeypatch.setattr(copy_records, "moved", lambda *told: (busy.wait(30), written.append(told)))
+    copied = Copied(tmp_path, "", "합격")
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_output", lambda *_: _nested(copied.output))
+        row = dict(folder="보관함", name=copied.name, run=RUN, pid=1, snapshot="", target="불합격")
+        try:
+            assert live_copies._move(dict(project_dir=str(copied.project)), row, True)[0] == live_copies.MOVED and not written
+        finally:
+            busy.set()
     live_copies._recorder.submit(lambda: None).result(30)
-    assert written == [(tmp_path.resolve(), "output", "합격/name", "재검/name")]
+    assert written == [(copied.installation.data, str(copied.output), [(copied.path("합격"), copied.path("불합격"))], [], [])]
 
 
 @pytest.mark.parametrize("days", ["2", "0"])

@@ -109,25 +109,44 @@ def tables(db):
 
 # ---------- which photos ----------
 
-def in_use(data):
-    """[{project, name, folder, task, model, state}] of every project with an operating model."""
+# What reading one damaged record or settings file can raise.
+DAMAGED = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError)
+
+
+def _operating(folder):
+    """The project of this folder when it has an operating model, or None."""
+    catalogue, legacy = folder / "v2" / "catalog.sqlite", folder / "v2" / "state.json"
+    if folder.is_symlink() or not (folder / "project.json").is_file() or not legacy.is_file():
+        return None
+    project = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+    state = None
+    if catalogue.is_file():
+        with readonly(catalogue) as db:
+            row = db.execute("select body from meta where id=1").fetchone() if "meta" in tables(db) else None
+            state = json.loads(row[0]) if row else None
+    if state is None:
+        state = json.loads(legacy.read_text(encoding="utf-8"))
+    return dict(project=project["id"], name=project.get("name") or project["id"], folder=folder, task=project.get("task"),
+                model=state["activeModelId"], state=state) if state.get("activeModelId") else None
+
+
+def in_use(data, unread=None):
+    """[{project, name, folder, task, model, state}] of every project with an operating model.
+
+    A project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it, or
+    in the ValueError that stops a comparison, which must not leave out a model in use."""
     found = []
     projects = data / "projects"
     for folder in sorted(projects.iterdir()) if projects.is_dir() else ():
-        catalogue, legacy = folder / "v2" / "catalog.sqlite", folder / "v2" / "state.json"
-        if folder.is_symlink() or not (folder / "project.json").is_file() or not legacy.is_file():
+        try:
+            target = _operating(folder)
+        except DAMAGED as exc:
+            if unread is None:
+                raise ValueError(f"프로젝트 폴더 {folder.name}의 설정을 읽지 못했습니다({type(exc).__name__}).") from exc
+            unread.append(folder.name)
             continue
-        project = json.loads((folder / "project.json").read_text(encoding="utf-8"))
-        state = None
-        if catalogue.is_file():
-            with readonly(catalogue) as db:
-                row = db.execute("select body from meta where id=1").fetchone() if "meta" in tables(db) else None
-                state = json.loads(row[0]) if row else None
-        if state is None:
-            state = json.loads(legacy.read_text(encoding="utf-8"))
-        if state.get("activeModelId"):
-            found.append(dict(project=project["id"], name=project.get("name") or project["id"], folder=folder,
-                              task=project.get("task"), model=state["activeModelId"], state=state))
+        if target:
+            found.append(target)
     return found
 
 
@@ -168,6 +187,19 @@ def _stored(body):
                 model=body.get("modelVerdict"), at=body.get("time"), **({"waiting": True} if waiting else {}))
 
 
+def _each(target, rows, read):
+    """What ``read`` makes of every record. One that cannot be read is left out and named in ``target``."""
+    for identifier, body in rows:
+        try:
+            found = read(json.loads(body))
+        except DAMAGED:
+            target.setdefault("unread", set()).add(
+                identifier.decode("utf-8", "replace") if isinstance(identifier, bytes) else str(identifier))
+            continue
+        if found:
+            yield found
+
+
 def judged(target, model):
     """Records with a kept original, newest first: (source, name, digest, stored answer)."""
     path = target["folder"] / "v2" / "line-decisions.sqlite"
@@ -178,22 +210,30 @@ def judged(target, model):
         known = tables(db)
         if "decisions" not in known:
             return
-        where, values = ("where json_extract(body,'$.modelId')=?", (model,)) if model else ("", ())
-        for body, in db.execute(f"select body from decisions {where} order by at desc,id desc", values):
-            item = json.loads(body)
+
+        def read(item):
             digest, run = item.get("photoHash"), item.get("runId")
-            if not digest or item.get("verdict") == "건너뜀" or run in deleted:
-                continue
+            if model and item.get("modelId") != model or not digest or item.get("verdict") == "건너뜀" or run in deleted:
+                return None
+            if not isinstance(digest, str):
+                raise TypeError("photoHash")
             if run:
                 row = item.get("rowId") or item["decisionId"].rsplit("-", 1)[-1]
                 source = ["run", run, str(row)]
                 if not (target["folder"] / "v2" / "inspections" / run / str(row)).is_file():
-                    continue
+                    return None
             elif "field_images" in known and db.execute("select 1 from field_images where digest=?", (digest,)).fetchone():
                 source = ["line", digest]
             else:
-                continue
-            yield source, item.get("name") or "photo", digest, _stored(item)
+                return None
+            return source, item.get("name") or "photo", digest, _stored(item)
+
+        # A record that is no JSON has no model to ask for, and one that is no text ends the whole reading: both are
+        # taken as they are and come to ``read``.
+        db.text_factory = bytes
+        where, values = (("where case when json_valid(body) then coalesce(json_extract(body,'$.modelId')=?, 1) else 1 end",
+                          (model,)) if model else ("", ()))
+        yield from _each(target, db.execute(f"select id,body from decisions {where} order by at desc,id desc", values), read)
 
 
 def registered(target):
@@ -201,12 +241,16 @@ def registered(target):
     path = target["folder"] / "v2" / "catalog.sqlite"
     if not path.is_file():
         return
+
+    def read(photo):
+        digest = photo.get("sha256") or ""
+        if (target["folder"] / "v2" / "originals" / digest[:2] / digest).is_file() and digest:
+            return ["photo", digest], photo.get("file") or "photo", digest, None
+
     with readonly(path) as db:
-        for body, in db.execute("select body from photos order by added desc,id desc") if "photos" in tables(db) else ():
-            photo = json.loads(body)
-            digest = photo.get("sha256") or ""
-            if (target["folder"] / "v2" / "originals" / digest[:2] / digest).is_file() and digest:
-                yield ["photo", digest], photo.get("file") or "photo", digest, None
+        if "photos" in tables(db):
+            db.text_factory = bytes
+            yield from _each(target, db.execute("select id,body from photos order by added desc,id desc"), read)
 
 
 def _take(rows, recent, held):
@@ -237,12 +281,15 @@ def _pinned_run(target, run):
 
 
 def pinned_size(target, run):
-    """Photos of the inspection, 0 when the run is gone or one of its originals is."""
+    """Photos of the inspection, 0 when the run is gone, cannot be read, or one of its originals is gone."""
     folder = _pinned_run(target, run)
     if folder is None:
         return 0
-    with readonly(folder / "run.sqlite") as db:
-        photos = [str(pid) for pid, in db.execute("select id from photos")]
+    try:
+        with readonly(folder / "run.sqlite") as db:
+            photos = [str(pid) for pid, in db.execute("select id from photos")]
+    except sqlite3.Error:
+        return 0
     return len(photos) if all((folder / pid).is_file() and not (folder / pid).is_symlink() for pid in photos) else 0
 
 
@@ -295,7 +342,7 @@ def select(data):
             project=target["project"], name=target["name"], task=target["task"], model=target["model"],
             folder=target["folder"].name, basis=basis, photos=photos,
             notPassed=sum(row.get("recordedVerdict") in ("NG", "REVIEW") for row in stored),
-            waiting=sum(bool(row.get("waiting")) for row in stored)))
+            waiting=sum(bool(row.get("waiting")) for row in stored), unread=sorted(target.get("unread", ()))))
     return chosen, blocks
 
 
@@ -517,7 +564,7 @@ def compare(data, before):
                                           "criterion")},
             photos=len(target["photos"]), judged=judged_both, unchanged=counts["same"], newPass=counts["new_pass"],
             lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
-            neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
+            unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
             modelFilesChanged=files_digest(folder / "models" / target["model"]) != target["modelSha256"],
             criterionChanged=bool(active) and criterion(active["state"]) != target["criterion"],
             undesignated=active is None))
@@ -568,7 +615,10 @@ def finish(data, following, facts):
 def basis_text(model):
     text = {"pinned": "고정한 기준 자료", "recent": "최근 판정한 사진", "other_model": "다른 모델로 최근 판정한 사진",
             "registered": "프로젝트에 등록한 사진"}[model["basis"]]
-    return f"{text} {model['photos']}장(당시 판정이 불합격·재검인 사진 {model['notPassed']}장)"
+    unread = model.get("unread") or []
+    return f"{text} {model['photos']}장(당시 판정이 불합격·재검인 사진 {model['notPassed']}장)" + (
+        f" · 읽을 수 없어 제외한 기록 {len(unread)}건({', '.join(unread[:3])}{' …' if len(unread) > 3 else ''})"
+        if unread else "")
 
 
 def summary(report):
@@ -746,16 +796,17 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     data, rest = args.data.resolve(), args.rest
-    if args.action in ("capture", "compare") and "MODU_UPGRADE_COMPARISON" not in os.environ and in_use(data):
-        # The library path only counts when a process starts.
-        os.execve(sys.executable, [sys.executable, *sys.argv], environment(data, Path.cwd()))
     try:
+        if args.action in ("capture", "compare") and "MODU_UPGRADE_COMPARISON" not in os.environ and in_use(data):
+            # The library path only counts when a process starts.
+            os.execve(sys.executable, [sys.executable, *sys.argv], environment(data, Path.cwd()))
         if args.action == "check":
             chosen, blocks = select(data)
+            for target in chosen:
+                if target["unread"] or not blocks:
+                    print(f"대조할 사진 · {target['name']} · {basis_text(dict(target, photos=len(target['photos'])))}")
             if blocks:
                 return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0))
-            for target in chosen:
-                print(f"대조할 사진 · {target['name']} · {basis_text(dict(target, photos=len(target['photos'])))}")
         elif args.action == "capture":
             write_json(Path(rest[1]), capture(data, rest[0]))
         elif args.action == "compare":

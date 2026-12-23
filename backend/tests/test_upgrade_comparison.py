@@ -1,6 +1,8 @@
 """The rules of the comparison before and after an upgrade, its approval, and the administrator's screen for it."""
+from contextlib import closing
 import hashlib
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -197,6 +199,80 @@ def test_the_photo_of_a_line_record_is_found_with_its_bytes(judged):
     assert not blocks and len(chosen["photos"]) == 3
     assert (photo["name"], photo["stored"]["recordedVerdict"]) == ("line.png", "REVIEW")
     assert comparison.photo_bytes(data / "projects" / chosen["folder"], photo["source"]) == picture
+
+
+def check(data):
+    """As deploy/upgrade asks before anything stops."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.argv", ["upgrade_comparison.py", "check", str(data), NEXT])
+        patch.setattr(comparison.os, "umask", lambda _: None)
+        return comparison.main()
+
+
+def ledger(data):
+    path, = data.glob("projects/*/v2/line-decisions.sqlite")
+    return closing(sqlite3.connect(path, isolation_level=None))
+
+
+@pytest.mark.parametrize("body", ["{", b'{"modelId":"MODEL","name":"\xff"}', "[]", None,
+                                  '{"modelId":"MODEL","photoHash":["a"],"runId":"b"}',
+                                  '{"modelId":"MODEL","photoHash":"a","runId":"b"}'],
+                         ids=["no json", "no text", "no record", "nothing", "a wrong hash", "no photo number"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["recent", "pinned"])
+def test_a_damaged_record_is_named_and_the_other_photos_are_compared(judged, capsys, body, pinned):
+    app, client, _, base, run = judged
+    data = data_of(app)
+    if pinned:
+        assert client.put(base + "/upgrade-reference", json={"runId": run}).status_code == 200
+    model = comparison.in_use(data)[0]["model"]
+    if body:
+        body = body.replace("MODEL", model) if isinstance(body, str) else body.replace(b"MODEL", model.encode())
+    with ledger(data) as db:
+        db.execute("insert into decisions(id,at,body) values('damaged-1','9999',cast(? as text))", (body,))
+    (chosen,), blocks = comparison.select(data)
+    assert not blocks and {photo["name"] for photo in chosen["photos"]} == {"a.png", "ng.png"}
+    assert chosen["unread"] == ["damaged-1"]
+    assert check(data) == 0
+    assert "읽을 수 없어 제외한 기록 1건(damaged-1)" in capsys.readouterr().out
+
+
+def test_a_project_that_cannot_be_read_is_named_and_the_page_still_answers(judged, capsys):
+    app, client, pid, base, _ = judged
+    data = data_of(app)
+    broken = data / "projects" / "line-b-0badc0de"
+    (broken / "v2").mkdir(parents=True)
+    (broken / "project.json").write_text('{"id":"0badc0de","name":"B"}')
+    (broken / "v2" / "state.json").write_text("{")
+    shown = client.get("/api/v2/server/upgrade-comparisons")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["unreadableProjects"] == ["line-b-0badc0de"]
+    assert [row["projectId"] for row in shown.json()["references"]] == [pid]
+    assert client.put(base + "/upgrade-reference", json={"runId": None}).status_code == 200
+    # The comparison itself stops: it must not go on without a model that may be in use.
+    assert check(data) == 1
+    assert "line-b-0badc0de" in capsys.readouterr().err
+
+
+def test_a_pinned_inspection_with_a_damaged_ledger_is_a_missing_reference(judged):
+    app, client, _, base, run = judged
+    data = data_of(app)
+    assert client.put(base + "/upgrade-reference", json={"runId": run}).status_code == 200
+    path, = data.glob(f"projects/*/v2/inspections/{run}/run.sqlite")
+    for rest in path.parent.glob("run.sqlite-*"):
+        rest.unlink()
+    path.write_bytes(b"no database at all" * 100)
+    row, = client.get("/api/v2/server/upgrade-comparisons").json()["references"]
+    assert row["readable"] is False
+    assert [item["kind"] for item in comparison.select(data)[1]] == ["reference_missing"]
+
+
+def test_a_damaged_pin_is_named_and_the_page_still_answers(judged):
+    app, client, pid, *_ = judged
+    data = data_of(app)
+    comparison.write_json(data / comparison.REFERENCES, dict(version=1, references={pid: {"runId": "a" * 32}}))
+    shown = client.get("/api/v2/server/upgrade-comparisons")
+    assert shown.status_code == 200 and shown.json()["references"] == []
+    assert [name.rsplit("-", 1)[-1] for name in shown.json()["unreadableProjects"]] == [pid]
 
 
 def test_the_override_needs_the_password_and_a_reason_and_is_recorded(judged):

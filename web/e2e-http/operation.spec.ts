@@ -394,11 +394,18 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.unroute(summary);
   await page.route(
     summary,
-    (route) => route.fulfill({ status: 409, json: { code: 'decision_summary_unavailable' } }),
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: 'decision_summary_unavailable',
+          message: '결정 기록 part-7의 내용을 확인할 수 없어 이 날의 판정을 집계하지 못했습니다.',
+        },
+      }),
     { times: 1 },
   );
   await today.getByRole('button', { name: '다시 시도' }).click();
-  await expect(today.getByRole('alert')).toContainText('오늘 합계를 표시하지 않습니다');
+  await expect(today.getByRole('alert')).toContainText('결정 기록 part-7');
   await expect(tally).toHaveCount(0);
   await expect(inputs).toContainText('기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
   await today.getByRole('button', { name: '다시 시도' }).click();

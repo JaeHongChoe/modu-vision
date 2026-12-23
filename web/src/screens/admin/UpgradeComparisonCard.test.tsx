@@ -74,6 +74,13 @@ describe('업그레이드 전후 판정 대조', () => {
     expect(page()).not.toContain(M.empty);
   });
 
+  it('읽지 못한 프로젝트를 폴더 이름으로 알리고 나머지는 그대로 보인다', () => {
+    expect(page()).not.toContain('읽지 못한 프로젝트');
+    data.unreadableProjects = ['line-b-1a2b3c4d'];
+    expect(page()).toContain(M.unreadableProjects(['line-b-1a2b3c4d']));
+    expect(page()).toContain('외관 검사');
+  });
+
   it('로그인 없는 단일 사용자 설치에는 표시하지 않는다', async () => {
     data = await fake(true, false).getUpgradeComparisons();
     expect(page()).toBe('');

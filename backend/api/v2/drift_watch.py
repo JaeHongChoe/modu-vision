@@ -19,6 +19,7 @@ hold reason that can only fill an empty reason; it never clears or loosens anyth
 manager's acknowledgement with a note (audited) or by a new operating-model designation, never by the measure
 recovering. After an acknowledgement the watch restarts from photos received after it.
 """
+import copy
 import json
 import logging
 import threading
@@ -210,6 +211,7 @@ def window(directory, model_id, start, size=WINDOW):
 
 def _window(directory, model_id, start, size=WINDOW):
     """Select scored inspections before limiting the sample. Count unscored arrivals separately."""
+    from . import field_evidence
     from . import decision_records
     if not (directory / decision_records.FILE).is_file():
         return [], 0
@@ -224,7 +226,7 @@ def _window(directory, model_id, start, size=WINDOW):
             (bound, model_id))
         for body, in cursor:
             row = json.loads(body)
-            received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
+            received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
             if boundary and (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary.timestamp():
                 continue
             decision_records.restore_sorting(row, directory, modes)
@@ -270,8 +272,10 @@ THROTTLE = 2.  # seconds between two looks at one project from the background lo
 
 def _signature(directory, state):
     from . import decision_records
-    with decision_records.connection(directory) as db:
-        newest = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
+    newest = None
+    if (directory / decision_records.FILE).is_file():
+        with decision_records.connection(directory) as db:
+            newest = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
     keys = (state.get("activeModelId"), (state.get(REFERENCE) or {}).get("builtAt"), json.dumps(state.get(HOLD)),
             json.dumps(settings(state)), len(history(state)), len(state.get("designationHistory") or []))
     return newest, keys
@@ -358,24 +362,33 @@ def tick(directory, *, force=False):
             fresh.pop(WATCH, None)
             db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
         raise
+    seen = None if issues(result) else signature
+    if not state.get(PENDING) and not _take_up(copy.deepcopy({key: value for key, value in state.items() if key != "jobs"}),
+                                               project, model, result, reference):
+        with _SEEN_LOCK:
+            _SEEN[key] = (seen, time.monotonic())
+        return result   # nothing to store and nothing to tell
     with store.project_lock(project), photo_pages.connection(project) as db:
         db.execute("begin immediate")
         fresh, _ = photo_pages.metadata(db)
         if (fresh.get("activeModelId") != state.get("activeModelId") or fresh.get(REFERENCE) != state.get(REFERENCE)
                 or since(fresh, model) != since(state, model) or fresh.get(HOLD) != state.get(HOLD)):
             return None
-        changed = fresh.pop(ERROR, None)
-        if model and result and result["photos"] >= MIN_WINDOW and result["level"] is not None:
-            changed = _apply(fresh, project, model, result, reference) or changed
-        elif fresh.pop(WATCH, None) is not None:
-            changed = True
-        if changed:
+        if _take_up(fresh, project, model, result, reference):
             db.execute("update meta set body=? where id=1", (json.dumps(fresh),))
         notices = fresh.get(PENDING, [])
     _flush(directory, project, notices)
     with _SEEN_LOCK:
-        _SEEN[key] = (None if issues(result) else signature, time.monotonic())
+        _SEEN[key] = (seen, time.monotonic())
     return result
+
+
+def _take_up(fresh, project, model, result, reference):
+    """Put into the project's state what this look found. Returns whether that changed it."""
+    changed = fresh.pop(ERROR, None)
+    if model and result and result["photos"] >= MIN_WINDOW and result["level"] is not None:
+        return _apply(fresh, project, model, result, reference) or changed
+    return fresh.pop(WATCH, None) is not None or changed
 
 
 def _apply(fresh, project, model, result, reference):

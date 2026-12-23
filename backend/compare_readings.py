@@ -11,7 +11,7 @@ import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 
-from backend.upgrade_comparison import CheckNotDone, ask
+from backend.upgrade_comparison import DAMAGED, CheckNotDone, ask
 
 
 PREDICTION_FIELDS = (
@@ -25,6 +25,8 @@ def readonly(path):
 
 
 def saved_photos(project):
+    """(record, photo, stored answer, model, original) of every record. Without a stored answer where the record or the
+    ledger that has it cannot be read: that one is named, and the rest is read."""
     v2 = project / "v2"
     for folder in sorted((v2 / "inspections").glob("[!.]*")):
         if not re.fullmatch("[a-f0-9]{32}", folder.name) or folder.is_symlink():
@@ -32,29 +34,51 @@ def saved_photos(project):
         db_path = folder / "run.sqlite"
         if not db_path.is_file() or db_path.is_symlink():
             continue
-        with readonly(db_path) as db:
-            spec, = db.execute("select spec from run").fetchone()
-            model = json.loads(spec).get("modelId")
-            for pid, name, raw, decision in db.execute(
-                "select id,name,result,decision from photos where result is not null order by id"
-            ):
-                source = folder / str(pid)
-                data = source.read_bytes() if source.is_file() and not source.is_symlink() else None
-                yield f"{folder.name}/{pid}", name, dict(json.loads(raw), decision=decision), model, data
+        try:
+            with readonly(db_path) as db:
+                db.text_factory = bytes     # a text that is none would end the reading of the whole ledger
+                spec, = db.execute("select spec from run").fetchone()
+                model = json.loads(spec).get("modelId")
+                for pid, name, raw, decision in db.execute(
+                    "select id,name,result,decision from photos where result is not null order by id"
+                ):
+                    record, name = f"{folder.name}/{pid}", (name or b"").decode("utf-8", "replace")
+                    try:
+                        recorded = dict(json.loads(raw), decision=decision.decode() if decision is not None else None)
+                    except (ValueError, TypeError):
+                        yield record, name, None, model, None
+                        continue
+                    source = folder / str(pid)
+                    try:
+                        data = source.read_bytes() if source.is_file() and not source.is_symlink() else None
+                    except OSError:
+                        data = None
+                    yield record, name, recorded, model, data
+        except DAMAGED:
+            yield folder.name, None, None, None, None
 
     db_path = v2 / "line-decisions.sqlite"
     if not db_path.is_file() or db_path.is_symlink():
         return
-    with readonly(db_path) as db:
-        has_images = db.execute("select 1 from sqlite_master where name='field_images'").fetchone()
-        for row, in db.execute("select body from decisions order by at,id"):
-            entry = json.loads(row)
-            if entry.get("runId"):
-                continue
-            image = db.execute("select data from field_images where digest=?", (entry.get("photoHash"),)
-                               ).fetchone() if has_images else None
-            recorded = {"verdict": entry.get("modelVerdict"), "decision": entry.get("verdict")}
-            yield entry["decisionId"], entry["name"], recorded, entry.get("modelId"), image[0] if image else None
+    try:
+        with readonly(db_path) as db:
+            db.text_factory = bytes
+            has_images = db.execute("select 1 from sqlite_master where name='field_images'").fetchone()
+            for identifier, row in db.execute("select id,body from decisions order by at,id"):
+                try:
+                    entry = json.loads(row)
+                    if entry.get("runId"):
+                        continue
+                    image = db.execute("select data from field_images where digest=?", (entry.get("photoHash"),)
+                                       ).fetchone() if has_images else None
+                    recorded = {"verdict": entry.get("modelVerdict"), "decision": entry.get("verdict")}
+                    found = entry["decisionId"], entry["name"], recorded, entry.get("modelId"), image[0] if image else None
+                except DAMAGED:
+                    found = (identifier.decode("utf-8", "replace") if isinstance(identifier, bytes) else str(identifier),
+                             None, None, None, None)
+                yield found
+    except DAMAGED:
+        yield db_path.name, None, None, None, None
 
 
 def changes(recorded, current):
@@ -68,9 +92,11 @@ def replay(project, model, predict, output):
     counts = Counter(compared=0, changed=0, unavailable=0)
     for identifier, name, recorded, recorded_model, image in saved_photos(project):
         item = dict(record=identifier, photo=name, modelId=model,
-                    recordedModelId=recorded.get("modelId") or recorded_model,
-                    recordedDecision=recorded.get("decision"))
-        if image is None:
+                    recordedModelId=(recorded or {}).get("modelId") or recorded_model,
+                    recordedDecision=(recorded or {}).get("decision"))
+        if recorded is None:
+            outcome = {"unavailable": "record_unreadable"}
+        elif image is None:
             outcome = {"unavailable": "original_unavailable"}
         else:
             current = predict(name, image)

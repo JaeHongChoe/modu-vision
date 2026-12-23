@@ -108,12 +108,21 @@ class Output:
             logging.getLogger(__name__).exception("검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
 
-def moved(data, output, before, after):
-    """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove."""
+def moved(data, output, renamed, found=(), made=()):
+    """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove.
+    ``renamed``: (path before, path now), in their order; a copy that was replaced loses its record. ``found``: the same
+    of a copy that lies in its place and may have been moved there by an attempt that was cut short; a record of that
+    place stays. ``made``: (path, file number) of the folders made for it inside a folder of the server's own."""
     try:
         if (Path(data) / FILE).is_file():
             with connection(data) as db, db:
-                db.execute("update or replace copies set path=? where output=? and path=?", (after, str(output), before))
+                for change, paths in (("replace", renamed), ("ignore", found)):
+                    db.executemany(f"update or {change} copies set path=? where output=? and path=?",
+                                   ((after, output, before) for before, after in paths))
+                db.executemany("""insert or replace into folders
+                                  select registration, output, ?1, ?2, root_ino, written_at from folders
+                                  where output=?3 and path=?4""",
+                               ((path, ino, output, path.partition("/")[0]) for path, ino in made))
     except Exception:
         logging.getLogger(__name__).exception("옮긴 검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
