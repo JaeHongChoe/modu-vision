@@ -338,10 +338,16 @@ def outline_only(a, b):
 
     Below about 30 pixels a hand cannot repeat an outline, and one pixel more on each side halves the overlap. An area
     of ``a`` and an area of ``b`` that meet each other and nothing else count as the same mark when neither reaches
-    further than ``rim`` pixels outside the other: 2 for marks at least 4 pixels thick, 1 for marks at least 2 thick,
-    0 for a line of one pixel. What two people marked beside each other stays two marks: each would reach out by the
-    distance of the two defects. Larger areas are compared pixel by pixel as before."""
+    further than ``rim`` pixels outside the other: 2 for compact marks at least 4 pixels thick, 1 for long ones and
+    marks at least 2 thick (two scratches can lie 2 pixels from each other), 0 for a line of one pixel. What two people
+    marked beside each other stays two marks: each would reach out by the distance of the two defects. Only specks one
+    pixel wide with one free pixel between them, marked loosely, cannot be told from one dot. Larger areas are
+    compared pixel by pixel as before."""
     import cv2
+
+    def holds(mark, side):
+        return cv2.erode(mark, np.ones((side, side), np.uint8)).any()
+
     total, areas, stats, _ = cv2.connectedComponentsWithStats((a | b).astype(np.uint8), connectivity=8)
     same = 0
     for area in range(1, total):
@@ -355,7 +361,9 @@ def outline_only(a, b):
         if any(cv2.connectedComponents(mark, connectivity=8)[0] != 2 or max(cv2.boundingRect(mark)[2:]) > SMALL_MARK
                for mark in pair) or shared < SHARED_MIN * min(int(mark.sum()) for mark in pair):
             continue
-        rim = next((r for r in (2, 1) if all(cv2.erode(mark, np.ones((2 * r, 2 * r), np.uint8)).any() for mark in pair)), 0)
+        # A compact mark holds a square of 4/7 of its length.
+        rim = min(2 if holds(mark, max(4, -(-4 * max(cv2.boundingRect(mark)[2:]) // 7))) else int(holds(mark, 2))
+                  for mark in pair)
         wide = [cv2.dilate(mark, np.ones((2 * rim + 1, 2 * rim + 1), np.uint8)) for mark in pair]
         if not ((pair[0] > wide[1]).any() or (pair[1] > wide[0]).any()):
             same += int((pair[0] ^ pair[1]).sum())

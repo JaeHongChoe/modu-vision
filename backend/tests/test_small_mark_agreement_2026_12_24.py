@@ -49,6 +49,8 @@ DIFFERENT = {
     "dots of 6, 1 px apart, 2 px loose": (rect(38, 38, 10, 10), rect(45, 38, 10, 10), .176),
     "dots of 9, 1 px apart, dabs of 27 and 28": (rect(30, 30, 28, 28), rect(40, 30, 27, 27), .473),
     "scratches of 14x1, 2 px apart, 1 px loose": (rect(40, 40, 16, 3), rect(40, 42, 16, 3), .2),
+    "scratches of 14x1, 2 px apart, 2 px loose": (rect(40, 38, 18, 5), rect(40, 40, 18, 5), .429),
+    "scratches of 6x1, 2 px apart, 2 px loose": (rect(40, 38, 10, 5), rect(40, 40, 10, 5), .429),
     "scratches of 20x1, 3 px apart, 2 px loose": (rect(40, 38, 22, 5), rect(40, 41, 22, 5), .25),
     "dots of 12, 2 px apart, dabs of 24": (rect(30, 30, 24, 24), rect(44, 30, 24, 24), .263),
     "a dot of 4 in the dab of another": (rect(40, 40, 4, 4), rect(41, 41, 12, 12), .06),
