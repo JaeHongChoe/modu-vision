@@ -378,17 +378,15 @@ def test_a_reject_of_a_deleted_inspection_goes_on_holding_a_frozen_pass(reviewer
     case.api.post(again + "/archive", json={}).raise_for_status()
     case.api.delete(again).raise_for_status()
 
-    def asked():
+    def asked(why):
         assert carried.idle(30) and kept_truth(case) == REVIEW
         waits, = waiting(case.api, case)
-        assert waits["openable"] and "불합격" in waits["message"], waits
+        assert waits["openable"] and waits["message"].startswith(why), waits
         assert case.api.post(f"{case.base}/field/compare/{model}").json()["code"] == "invalid_holdout"
 
-    asked()
+    asked("같은 사진에 사람이 내린 판정이 서로 달라")   # why it was sent back, while that inspection was there
     say(case.api, case, "OK")                       # somebody else's pass does not end it
-    asked()
-    waits, = waiting(case.api, case)
-    assert "삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다." in waits["message"], waits
+    asked("삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다.")
     say(case.other, case, "OK")
     assert carried.idle(30) and kept_truth(case) == PASS and not waiting(case.api, case)
 
