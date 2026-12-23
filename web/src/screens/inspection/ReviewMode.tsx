@@ -1082,7 +1082,12 @@ export function ReviewMode({
                 ) : confirmed ? (
                   <>
                     <span className="decide-saved">
-                      {RF.decidedLine(word, person(row.reviewer), formatTimeOfDay(row.reviewedAt))}
+                      {RF.decidedLine(
+                        word,
+                        person(row.reviewer),
+                        formatTimeOfDay(row.reviewedAt),
+                        row.decision === 'REVIEW' ? (row.secondCheck ?? 'other') : null,
+                      )}
                       <span className="saved-mark">
                         <CheckIcon size={14} /> {RF.saved}
                       </span>

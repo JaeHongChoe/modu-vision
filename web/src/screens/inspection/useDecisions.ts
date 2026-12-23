@@ -239,7 +239,11 @@ export function useDecisions(
       undoMutation.mutate(
         {
           rowId: row.id,
-          guard: { revision: row.decisionRevision, policyRevision: policy.current },
+          guard: {
+            revision: row.decisionRevision,
+            policyRevision: policy.current,
+            records: row.undoRecords ?? undefined,
+          },
         },
         {
           onSuccess: (restored) => {

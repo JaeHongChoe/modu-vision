@@ -960,6 +960,11 @@ export class FakeInspections {
     if (taken) return taken;
     if (row.decision === null) throw new ApiError('no_decision', '되돌릴 확정 판정이 없습니다.');
     const before = row.decision;
+    if (guard.records && guard.records !== undoRecords(row))
+      throw new ApiError(
+        'undo_records_changed',
+        '되돌릴 기록이 바뀌어 아무것도 기록하지 않았습니다. 최신 판정을 확인하십시오.',
+      );
     if (undoRecords(row) === 'disagreement') {
       // 서버처럼: 다른 사람의 확정은 되돌리지 않고 다른 의견으로 기록한다. 사진은 재검 대기가 된다.
       run.audit.push({ rowId, event: 'disagreement', before, after: null });

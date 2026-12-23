@@ -95,6 +95,8 @@ class InspectionPhoto(BaseModel):
     # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
     # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).
     secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
+    # The second opinion on the decision that stands is the asking person's own. Nobody else is told whose it is.
+    secondOpinionOwn: bool = False
     # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
     # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
     settledPassAsks: bool = False

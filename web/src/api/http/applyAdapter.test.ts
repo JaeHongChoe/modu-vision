@@ -417,17 +417,20 @@ describe('폴더 검사 어댑터', () => {
     const policyRevision = 'a'.repeat(64);
     await api.decideInspection('p1', 'r1', 7, 'NG', { revision: 0, policyRevision });
     await api.undoInspection('p1', 'r1', 7, { revision: 1, policyRevision });
+    await api.undoInspection('p1', 'r1', 7, { revision: 1, policyRevision, records: 'undo' });
     await api.cancelInspection('p1', 'r1');
     await api.copyInspection('p1', 'r1', '검사 보관');
     expect(s.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'POST /projects/p1/inspections/r1/photos/7/decision',
       `DELETE /projects/p1/inspections/r1/photos/7/decision?revision=1&policyRevision=${policyRevision}`,
+      // 화면이 알린 기록을 함께 보낸다. 서버는 다른 것을 기록하게 되면 거절한다.
+      `DELETE /projects/p1/inspections/r1/photos/7/decision?revision=1&policyRevision=${policyRevision}&records=undo`,
       'POST /projects/p1/inspections/r1/cancel',
       'POST /projects/p1/inspections/r1/copy',
     ]);
     // 확정은 행의 기록 번호와 검사 기준 번호를 함께 보낸다 (오래된 저장은 서버가 409로 거절한다).
     expect(s.calls[0]?.body).toEqual({ decision: 'NG', revision: 0, policyRevision });
-    expect(s.calls[3]?.body).toEqual({ folder: '검사 보관' });
+    expect(s.calls[4]?.body).toEqual({ folder: '검사 보관' });
   });
 
   it('확정을 차례로 보내며 먼저 보낸 판정이 지연되거나 거절돼도 사진 조회와 뒤의 확정이 막히지 않는다', async () => {

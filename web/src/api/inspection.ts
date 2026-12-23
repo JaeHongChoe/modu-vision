@@ -272,6 +272,8 @@ export interface InspectionRow extends AnomalyThresholds {
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
   /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
   secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
+  /** 이 확정에 두 번째 의견을 낸 사람이 요청한 본인이다. 다른 사람에게는 누구의 의견인지 보내지 않는다. */
+  secondOpinionOwn?: boolean;
   /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
   settledPassAsks?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
@@ -360,6 +362,8 @@ export interface DecisionGuard {
   policyRevision: string;
   closureReason?: string;
   override?: boolean;
+  /** 되돌리기에만: 화면이 알린 기록(행의 undoRecords). 서버가 다른 것을 기록하게 되면 409로 거절한다. */
+  records?: 'undo' | 'disagreement';
   /**
    * 확정을 누른 순간까지 사진이 화면에 다 그려져 보인 시간(ms). 화면이 재서 넣고, 서버가 확정과 같은 기록에
    * 남긴다. 없으면 잰 값이 없는 확정으로 센다 (API·도우미·이전 화면).

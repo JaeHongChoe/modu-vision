@@ -80,13 +80,31 @@ export const lineReview = {
 /** 한 장씩 확인에서 합격을 기록하는 단추의 이름 */
 const PASS_BUTTON = '합격으로 확정';
 
+/** 사람이 합격으로 판정했지만 지금은 재검인 사진이 무엇을 기다리는가. 합격을 막은 다른 사유는 사유 줄이 말한다. */
+const PASS_NOW = {
+  pending: '두 번째 확인을 기다립니다',
+  disagreed: '의견이 갈려 재검입니다',
+  unmatched: '두 사람 확인 기록을 대조할 때까지 재검입니다',
+  agreed: '지금은 재검입니다',
+  other: '지금은 재검입니다',
+} as const;
+
 /** 한 장씩 확인: 제자리에 있는 확정 단추 */
 export const reviewFlow = {
   /** 확정 단추의 단축키 표기 (종류 분류는 번호) */
   keyHint: { pass: 'P', fail: 'F' },
   passButton: { key: 'P', label: PASS_BUTTON },
-  decidedLine: (decision: string, who: string | null, time: string | null) =>
-    `확정함: ${decision}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  /**
+   * 사람이 한 일과 사진의 지금 상태. waits는 판정한 합격이 지금은 재검일 때만 준다 (두 사람 확인의 상태, 그 밖의
+   * 사유면 'other'). 재검은 사람이 확정한 것이 아니므로 확정한 판정으로 적지 않는다.
+   */
+  decidedLine: (
+    decision: string,
+    who: string | null,
+    time: string | null,
+    waits: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | 'other' | null = null,
+  ) =>
+    `${waits ? `합격 의견을 냈습니다 · ${PASS_NOW[waits]}` : `확정함: ${decision}`}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
@@ -142,13 +160,14 @@ export const reviewFlow = {
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
-  checkingSecond: '두 사람 확인 상태를 불러오고 있습니다.',
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
   /** 두 번째 확인을 맡은 담당자·관리자의 목록에서 아직 표시하지 않는 첫 확인자의 이름과 의견 */
   answerFirst: '의견을 낸 뒤 표시',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
+  /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
+  agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
   overturned: '모델 판단과 다르게 확정',
   remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,

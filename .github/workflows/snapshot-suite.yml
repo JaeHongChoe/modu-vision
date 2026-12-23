@@ -13,111 +13,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-pick:
-    name: chosen backend tests
+  web:
+    name: web typecheck, lint, unit tests, build
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      LC_ALL: C.UTF-8
-      CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '4'
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Packages of the web folder (some backend tests run its unit tests)
-        run: npm ci
-        working-directory: web
-      - name: Machine settings the tests expect
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          mkdir -p .team-backend/bin
-          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
-          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
-      - name: Chosen tests
-        env:
-          MV_PROCS: '3'
-        run: |
-          cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
-          # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
-          # script does (scripts/rebuild/run_backend_tests.sh): a file is never divided, each process has its own
-          # temporary folder, result file and log, and the job fails when any process fails.
-          import os, subprocess, sys, time
-          items = sys.argv[1:]
-          if not items:
-              sys.exit("no test files or ids were given: nothing is run (a test run without arguments would take the whole tree)")
-          groups = {}
-          for item in items:
-              groups.setdefault(item.split("::", 1)[0], []).append(item)
-          def size(path):
-              try:
-                  return os.path.getsize(path) or 1
-              except OSError:
-                  return 1
-          count = max(1, min(int(os.environ.get("MV_PROCS") or 1), len(groups)))
-          bins = [[0, []] for _ in range(count)]
-          for path in sorted(groups, key=size, reverse=True):
-              least = min(bins, key=lambda entry: entry[0])
-              least[0] += size(path)
-              least[1] += groups[path]
-          env = dict(os.environ)
-          if count > 1:
-              env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
-          os.makedirs("junit-pick", exist_ok=True)
-          base = os.environ.get("TMPDIR") or "/tmp"
-          running = []
-          for n, (_, tests) in enumerate(bins):
-              log = open("junit-pick/process-%d.log" % n, "w")
-              command = [sys.executable, "-m", "pytest", *tests, "-q", "--tb=short", "--durations=25", "-p", "no:cacheprovider",
-                         "-o", "faulthandler_timeout=3000", "--basetemp=%s/pytest-%d" % (base, n),
-                         "--junitxml=junit-pick/junit-backend-pick-%d.xml" % n]
-              running.append((n, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env), log))
-          print("%d test files or ids in %d processes on this machine" % (len(items), count), flush=True)
-          started, said = time.time(), 0
-          while any(job.poll() is None for _, job, _ in running):
-              time.sleep(5)
-              if time.time() - started >= said + 300:
-                  said += 300
-                  print("  %d min: %s" % (said // 60, ", ".join(
-                      "process %d %s" % (n, "running" if job.poll() is None else "ended %d" % job.returncode)
-                      for n, job, _ in running)), flush=True)
-          code = 0
-          for n, job, log in running:
-              log.close()
-              code = code or job.returncode
-              print("::group::process %d (exit %d)" % (n, job.returncode))
-              with open(log.name, encoding="utf-8", errors="replace") as handle:
-                  sys.stdout.write(handle.read())
-              print("::endgroup::", flush=True)
-          for n, job, log in running:
-              with open(log.name, encoding="utf-8", errors="replace") as handle:
-                  rows = [row for row in handle.read().splitlines() if row.strip()]
-              print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
-          sys.exit(code)
-          PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_crosscheck_guard_2026_12_22.py' 'backend/tests/test_review_verdict_fourth_fixes_2026_12_20.py'
-      - name: What the user service manager logged (only after a failure)
-        if: failure()
-        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-backend-pick
-          path: junit-pick
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
 
