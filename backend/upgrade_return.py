@@ -772,7 +772,7 @@ def _mark(data):
     """No server starts on data that is half exchanged. The server can write here: never through a link."""
     path = data / MARKER_FILE
     path.unlink(missing_ok=True)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
         stream.write("set aside in progress\n")
         stream.flush()
         os.fsync(stream.fileno())
