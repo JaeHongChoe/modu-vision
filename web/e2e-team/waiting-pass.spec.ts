@@ -198,7 +198,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await expect
         .poll(async () => {
           const [photo] = (await send(page, run + '/photos')).value.items;
-          return [photo.verdict, photo.recordedVerdict, photo.reasonCode];
+          return [photo.verdict, photo.recordedVerdict, photo.returnedFor];
         })
         .toEqual(['REVIEW', 'OK', 'conflicting_decisions']);
       await page.goto(`/p/${id}/operate/inspect/${sent.value.id}`);

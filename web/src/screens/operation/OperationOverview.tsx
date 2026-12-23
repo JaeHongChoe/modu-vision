@@ -1108,7 +1108,10 @@ function Todo({
         <div className="op-todo-row">
           <div>
             <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">{M.todo.secondScope}</p>
+            <p className="small muted">
+              {M.todo.secondScope}
+              {total > 0 && second.first.blind && <> {M.todo.secondIncluded}</>}
+            </p>
             {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
           </div>
           <Button

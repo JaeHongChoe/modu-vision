@@ -691,7 +691,23 @@ def _said_by(api, case):
         "trends": trends(api, case.base),
         "today": today(api, case.base),
         "change watch": drift,
+        **{f"assistant, {name}": Counter(row.get("decision") or row["verdict"] for row in _for_the_assistant(
+            api.get(url).raise_for_status().json())) for name, url in (
+                ("photos", case.run + "/photos?limit=100"), ("records", case.base + "/decisions?newestFirst=true"))},
     }
+
+
+# What the screens of the operation read. "불러오지 못했습니다" beside "다시 시도" is what a person sees of a refusal.
+OPERATION = ("", "/inspections", "/operations-status", "/operation-day", "/operation-trends?days=2", "/drift", "/review",
+             "/review/settings", "/review/field-settings", "/decision-search")
+
+
+@pytest.mark.parametrize("reader", ("manager", "decides second", "viewer"))
+def test_no_reader_is_refused_what_the_operation_shows(reader, twelve):
+    case, readers = twelve
+    refused = {path: answer.status_code for path in OPERATION
+               if not (answer := readers[reader].get(case.base + path)).is_success}
+    assert refused == {}
 
 
 @pytest.fixture
@@ -719,6 +735,7 @@ def test_a_reject_is_a_reject_and_a_waiting_pass_a_re_check_for_every_reader(rea
     day, summary = said.pop("trends"), said.pop("today")
     assert (day["passed"], day["failed"], day["pending"]) == (0, 2, 10), day
     assert (summary["passed"], summary["failed"], summary["waiting"]) == (0, 2, 10), summary
+    assert (said.pop("assistant, photos"), said.pop("assistant, records")) == (dict(NG=2, REVIEW=10), {REJECT: 2, REVIEW: 10})
     said.pop("change watch")   # the same for every reader: ``test_who_asks_changes_no_verdict_and_no_number``
     assert said == dict.fromkeys(("photo list", "result file", "record file", "records"), {REJECT: 2, REVIEW: 10})
 

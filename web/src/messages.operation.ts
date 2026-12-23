@@ -402,6 +402,8 @@ export const overview = {
     lineStart: '라인 재검 확인 시작',
     second: (n: number) => `두 사람 확인 ${ko(n)}장`,
     secondScope: '직접 판정한 사진과 다른 사람이 맡은 사진은 제외합니다.',
+    /** 두 번째로 확인할 사람에게는 기다리는 합격이 평소의 재검이다. 그래서 위의 재검 수에도 들어 있다. */
+    secondIncluded: '이 가운데 재검으로 표시된 사진은 위의 재검 수에도 들어 있습니다.',
     secondStart: '두 사람 확인 시작',
     secondStartAria: (n: number) => `두 사람 확인 ${ko(n)}장 시작`,
     secondError: '두 사람 확인 목록을 불러오지 못했습니다.',

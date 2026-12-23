@@ -311,3 +311,17 @@ A second one, found by the exits table: with a lost catalogue, a pass in the que
 | `test_settlement_and_dispute_same_revision` | the same | `2729db7f5`; 8 of 8 runs |
 
 No step holds a run or the ledger and then waits for the project lock: the project lock is taken first, then the run and the ledger, then the catalogue. This was read in the code, not provoked in a test.
+
+## 15. The screen walk of group 1
+
+The walk was made at `23ca2eaa8`. Points 2 to 4 of what it asks of this head:
+
+**The places where the role changed a verdict or a number (its section 4).**
+
+- The assistant's answer: it reads the same requests as the screens, so every reader gets the same words and numbers (`test_a_reject_is_a_reject_and_a_waiting_pass_a_re_check_for_every_reader`, rows `assistant, photos` and `assistant, records`).
+- `지금 할 일`: a waiting pass is a re-check, so for the person who can decide second it is in the number of re-checks and in the list of second checks. The card says so beside the second number (`messages.operation.ts`, `secondIncluded`). Taking it out of the first number would say how many of the photos had been passed. A manager's number of re-checks leaves the waiting passes out, as before, because they are told that those wait for somebody else.
+- What was refused: nothing the operation shows is refused to any reader (`test_no_reader_is_refused_what_the_operation_shows`). Two things stay closed. The report for signature is refused to a person who can still decide second, with the reason, because it names who said what and cannot be redacted once issued; a viewer can make it now. The copy by verdict needs the right to operate, which inspectors and viewers do not have; it has nothing to do with the second check.
+
+**A decision in the ordinary review (its J9).** It was still refused here with `already_decided`. `a50035c11` records it as that person's second opinion, exactly as from the list: the same word agrees, another one is a difference of opinion (`review_queue.second_in_review`; `test_second_opinion_in_review_2026_12_23.py`, which compares both ways for the four pairs of words; browser: the last step of `waiting-pass.spec.ts`). Two people cannot be the same person, a claim of a colleague is kept, and a decision on an older revision or policy is refused. The assistant's card for such a photo is the card of any re-check. The test found one more sign of the first opinion: the photo's reason read "작업자가 확인한 판정을 적용했습니다." and the record's reason was empty. Both give the reason from before anybody decided.
+
+**The dialog of the setting (its J2).** It gives the number of notices in both directions, says so when there is none, and says what stays true: "라인 장비가 이미 받은 답은 바뀌지 않으며, 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다." (`messages.second.test.ts`).
