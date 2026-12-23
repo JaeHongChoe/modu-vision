@@ -88,10 +88,10 @@ def test_no_file_leaves_an_output_folder_before_the_new_release_starts(watching,
     decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
     assert carried.idle(30)
     live_copies.settle(project, retry=True, wait=None)
-    assert exported.is_file() and not list(copies.folder.glob("*/재검/*"))
+    assert exported.is_file() and not list(copies.folder.glob("*/재검/*")) + list(copies.folder.glob("*/불합격/*"))
     monkeypatch.delenv("MODU_UPGRADE_COMPARISON")
     live_copies.settle(project, retry=True, wait=None)   # the first start does this (``carried.ensure``)
-    assert not exported.exists() and len(list(copies.folder.glob("*/재검/*"))) == 1
+    assert not exported.exists() and len(list(copies.folder.glob("*/불합격/*"))) == 1
 
 
 # ---------- what a return would undo ----------
