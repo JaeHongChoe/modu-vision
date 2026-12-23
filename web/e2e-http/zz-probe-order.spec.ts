@@ -223,7 +223,7 @@ test('histogram: the counts walk over the whole range', async ({ page }) => {
   let equal = 0, below = 0, over = 0, cases = 0, inkOver = 0;
   for (const width of [1280, 1366, 1920, 700])
     for (const count of [1, 2, 3, 4, 5, 6, 9, 10, 20, 100, 250])
-      for (const score of [null, 0.01, 0.15, 0.31, 0.5, 0.75, 0.79]) {
+      for (const score of [null, 0.01, 0.15, 0.31, 0.39, 0.4, 0.41, 0.75, 0.79]) {
         if (width !== 1280 && ![1, 3, 10, 100].includes(count)) continue;
         await page.setViewportSize({ width, height: 860 });
         make = (seed) => [

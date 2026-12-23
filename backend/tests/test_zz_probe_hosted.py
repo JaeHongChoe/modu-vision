@@ -45,11 +45,14 @@ def test_tls(site, capsys):  # noqa: F811
 
 def test_sandbox(installed, tmp_path, capsys):  # noqa: F811
     found, data = installed
-    base = [f"--property={key}={found[key]}" for key in SANDBOX if key in found]
+    base = [f"--property={key}={found[key]}" for key in SANDBOX if key in found and key not in ("PrivateUsers", "ProtectHome")]
+    base.append("--property=ProtectKernelModules=yes")
     outside = tmp_path / "outside"
     outside.mkdir()
     home = Path.home() / f".zz-probe-{os.getpid()}"
     with capsys.disabled():
+        print("\nPROBE home below /home:", os.path.realpath(Path.home()).startswith("/home/"), "temp folder below /home:",
+              os.path.realpath(tmp_path).startswith("/home/"))
         print("\nPROBE os", Path("/etc/os-release").read_text().splitlines()[0], "systemd", sh("systemctl", "--version")[1].splitlines()[0])
         for key in ("kernel/apparmor_restrict_unprivileged_userns", "kernel/unprivileged_userns_clone", "user/max_user_namespaces"):
             path = Path("/proc/sys") / key
@@ -63,7 +66,9 @@ def test_sandbox(installed, tmp_path, capsys):  # noqa: F811
         print("PROBE outside", sh("readlink", "/proc/self/ns/mnt"), sh("readlink", "/proc/self/ns/user"), sh("grep", "-c", ".", "/proc/self/mountinfo"))
         sets = {"as the test (PrivateUsers=yes)": ["--property=PrivateUsers=yes", *base], "as the unit (no PrivateUsers)": base,
                 "ProtectSystem alone": ["--property=ProtectSystem=strict"],
-                "PrivateUsers alone": ["--property=PrivateUsers=yes"]}
+                "PrivateUsers alone": ["--property=PrivateUsers=yes"],
+                "with ProtectHome=read-only too": ["--property=PrivateUsers=yes", "--property=ProtectHome=read-only", *base],
+                "with ProtectHome, no PrivateUsers": ["--property=ProtectHome=read-only", *base]}
         for label, props in sets.items():
             for path in (data / "probe", outside / "probe", home):
                 path.unlink(missing_ok=True)
@@ -77,14 +82,19 @@ def test_sandbox(installed, tmp_path, capsys):  # noqa: F811
             log = log if log[1] and "No entries" not in log[1] else sh("sudo", "-n", "journalctl", "--no-pager", "-o", "cat", "-n", "40", f"_SYSTEMD_USER_UNIT={unit}.service")
             print("PROBE   journal", repr(log[1].replace(str(tmp_path), "<tmp>").replace(str(Path.home()), "<home>")[-900:]), log[2][-120:])
         home.unlink(missing_ok=True)
+        print("PROBE temp folder lies under /home:", str(tmp_path).startswith("/home/"))
         if os.environ.get("GITHUB_ACTIONS"):
-            # A throw-away machine: switch the kernel's restriction off, and nothing else, and look again.
-            print("PROBE switch off", sh("sudo", "-n", "sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0"))
-            for label, props in sets.items():
-                for path in (data / "probe", outside / "probe", home):
-                    path.unlink(missing_ok=True)
-                done = subprocess.run(["systemd-run", "--user", "--quiet", "--wait", "--pipe", *props, "/bin/sh", "-c", script],
-                                      capture_output=True, text=True, timeout=60)
-                print("PROBE restriction off:", label, [w for w in done.stdout.split() if w.endswith("-ok")], done.stderr.strip()[-160:])
+            # A throw-away machine: the kernel's restriction as a default Ubuntu 24.04 has it, and a place outside /home.
+            place = Path("/srv/zz-probe")
+            print("PROBE place", sh("sudo", "-n", "install", "-d", "-m", "777", str(place)))
+            for value in ("0", "1"):
+                print("PROBE restriction", sh("sudo", "-n", "sysctl", "-w", f"kernel.apparmor_restrict_unprivileged_userns={value}")[1])
+                for label, props in sets.items():
+                    for path in (data / "probe", outside / "probe", home, place / "probe"):
+                        path.unlink(missing_ok=True)
+                    done = subprocess.run(["systemd-run", "--user", "--quiet", "--wait", "--pipe", *props, "/bin/sh", "-c",
+                                           f"touch {place}/probe && echo srv-ok; " + script], capture_output=True, text=True, timeout=60)
+                    print("PROBE restriction", value, "|", label, "| exit", done.returncode, [w for w in done.stdout.split() if w.endswith("-ok")],
+                          done.stderr.strip()[-160:].replace(str(tmp_path), "<tmp>").replace(str(Path.home()), "<home>"))
             home.unlink(missing_ok=True)
-            print("PROBE switch on", sh("sudo", "-n", "sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=1"))
+            sh("sudo", "-n", "sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0")

@@ -7,6 +7,7 @@ import pytest
 from backend.api.v2 import live_copies
 from backend.tests import test_crosscheck_paths as paths
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
+from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse)
 
 REAL = live_copies.retry_waiting
 SOURCE = inspect.getsource(paths.test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder)

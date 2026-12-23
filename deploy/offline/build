@@ -87,7 +87,8 @@ python_dir="$scratch/python/cpython-$python_version-linux-x86_64-gnu"
 cp -a "$python_dir" "$bundle/runtime/python"
 python="$bundle/runtime/python/bin/python3.13"
 "$uv" venv --python "$python" "$scratch/pip"
-"$uv" pip install --python "$scratch/pip/bin/python" 'pip==26.1.2'
+"$uv" pip install --python "$scratch/pip/bin/python" --require-hashes -r <(
+    echo 'pip==26.1.2 --hash=sha256:382ff9f685ee3bc25864f820aa50505825f10f5458ffff07e30a6d96e5715cab')
 pip=("$scratch/pip/bin/python" -m pip)
 export PATH="$bundle/runtime/node/bin:$PATH"
 (cd web && npm ci && VITE_API=http VITE_TEAM_AUTH=1 npm run build)
@@ -104,7 +105,7 @@ make_wheels() {
     if [[ -n $torch_index ]]; then
         awk '/^(torch|torchvision)==/' "$lock" > "$staging/torch.txt"
         awk 'tolower($0) !~ /^(torch|torchvision|antlr4-python3-runtime|freia)==/' "$lock" > "$staging/main.txt"
-        "${pip[@]}" download --no-deps --only-binary=:all: -d "$staging" \
+        "${pip[@]}" download --no-deps --require-hashes --only-binary=:all: -d "$staging" \
             --index-url "https://download.pytorch.org/whl/$torch_index" -r "$staging/torch.txt"
         lock="$staging/main.txt"
         # These exact releases provide source archives only.
@@ -118,7 +119,7 @@ make_wheels() {
             cp "$cache"/*.whl "$staging/"
         done < <(awk 'tolower($0) ~ /^(antlr4-python3-runtime|freia)==/ {print tolower($0)}' "$2")
     fi
-    "${pip[@]}" download --no-deps --only-binary=:all: -d "$staging" -r "$lock"
+    "${pip[@]}" download --no-deps --require-hashes --only-binary=:all: -d "$staging" -r "$lock"
     "$python" deploy/offline/wheels.py "$bundle" "$profile" "$staging" "$torch_index"
     rm -rf -- "$staging"
 }
@@ -139,10 +140,8 @@ if (( ! cpu_only )); then
 fi
 if [[ ${weights[MV_ENABLE_ENHANCEMENT]:-0} == 1 ]]; then
     mkdir "$scratch/enhancement"
-    "${pip[@]}" download --no-deps --only-binary=:all: -d "$scratch/enhancement" \
-        onnx==1.23.2 safetensors==0.8.0 kornia-rs==0.2.0
-    "${pip[@]}" wheel --no-deps -w "$scratch/enhancement" \
-        'kornia @ git+https://github.com/kornia/kornia.git@7da3e218a97ac74c43b7ac42aef1b0a6f15f63a7'
+    "${pip[@]}" download --no-deps --require-hashes --only-binary=:all: -d "$scratch/enhancement" \
+        -r deploy/enhancement.txt
     "$python" deploy/offline/wheels.py "$bundle" enhancement-overlay "$scratch/enhancement"
     "$python" deploy/offline/wheels.py "$bundle" enhancement --overlay
 fi

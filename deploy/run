@@ -50,7 +50,8 @@ fi
 if tensorrt=$(compgen -G "$PWD/.team-backend/lib/python3*/site-packages/tensorrt_libs"); then
     export LD_LIBRARY_PATH="$tensorrt${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
-if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device); then
+if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device) &&
+   [[ $device =~ ^(cpu|cuda:[0-9]+)$ ]]; then
     export MODU_PATCH_ORT_DEVICE="$device"
     if [[ $device == cuda:* ]]; then
         export MODU_PATCH_ORT_SHARED="${MODU_PATCH_ORT_SHARED:-1}"
