@@ -531,6 +531,96 @@ def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only
         _restart(project, upgrade=True, service=True)
 
 
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+@pytest.mark.parametrize("earlier", [False, True], ids=["nobody decided before", "passed before"])
+@pytest.mark.parametrize("word", ["OK", "NG"])
+def test_an_undo_of_the_decision_that_ended_the_wait_brings_it_back(floor, monkeypatch, word, earlier, check):  # noqa: F811
+    """J3-14: the mark counts only while the decision that carries it stands."""
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(
+        fieldConfig=config("model"), reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=True))
+    part = floor.copied("sorted")
+    place = SimpleNamespace(directory=store.v2_dir(floor.project), project=floor.project)
+    percent(floor.api, floor.base, check)
+    if earlier:
+        floor.say(part, "OK")
+        if check:
+            floor.second(part, "OK")
+        floor.check(part, PASS)
+    unread(place, part.run, "a text", both=True)
+    a_round_of_the_loop(floor.project)
+    floor.check(part, REVIEW)
+    floor.say(part, word)
+    floor.check(part, REJECT if word == "NG" else REVIEW if check else PASS)
+    record = stored(place, part.run)
+    assert record["fieldAssignment"] is None and record["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
+    floor.say(part, None)
+    for _ in range(3):
+        floor.check(part, REVIEW)   # the list, the ledger and the folder
+        assert decision_records.sample_unreadable(stored(place, part.run))
+        for person in (floor.api, floor.other):
+            assert entry(person, floor.base, part.run)
+        rewritten(floor, part, "its record is gone", None)
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+def test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands(floor, monkeypatch, check):  # noqa: F811
+    """J3-14: the ledger that is put back is from after the decision and from before the damage. Everything about the pass
+    can be read in it. A start that has to write the record from the damaged inspection asks for a person again."""
+    monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(
+        fieldConfig=config("model"), reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=True))
+    part = floor.copied("sorted")
+    place = SimpleNamespace(directory=store.v2_dir(floor.project), project=floor.project)
+    percent(floor.api, floor.base, check)
+    floor.say(part, "OK")
+    if check:
+        floor.second(part, "OK")
+    floor.check(part, PASS)
+    whole, older = stored(place, part.run)["fieldAssignment"], _copy(place.directory / decision_records.FILE)
+    assert field_evidence.complete(whole)
+    unread(place, part.run, "a text", both=True)
+    a_round_of_the_loop(floor.project)
+    floor.check(part, REVIEW)
+    rewritten(floor, part, "an older ledger is put back", older)
+    for _ in range(2):
+        floor.check(part, PASS)
+        assert stored(place, part.run)["fieldAssignment"] == whole and not entry(floor.api, floor.base, part.run)
+        _restart(floor.project, service=True)
+        a_round_of_the_loop(floor.project)
+    rewritten(floor, part, "its record is gone", None)
+    floor.check(part, REVIEW)
+    assert decision_records.sample_unreadable(stored(place, part.run))
+
+
+@pytest.mark.parametrize("earlier, word", [(False, "OK"), (False, "NG"), (True, "NG")],
+                         ids=["passed", "rejected", "rejected over another person's pass"])
+def test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass(reviewers, line, earlier, word):  # noqa: F811
+    """J3-14: the assignment is gone from the only record there is; the undo itself holds the photo."""
+    api, other, base, project = reviewers
+    url, send = line
+
+    def record():
+        with decision_records.connection(store.v2_dir(project)) as db:
+            return json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
+
+    percent(api, base, 0)
+    if earlier:
+        other.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=json_remove(body,'$.fieldAssignment.key') where id='line-pass'")
+    answer = send().raise_for_status().json()
+    assert answer["verdict"] == REVIEW and CODE in answer["reasons"]
+    api.put(url, json=dict(revision=int(earlier), verdict=word)).raise_for_status()
+    assert record()["fieldAssignment"] is None and record()["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
+    assert send().raise_for_status().json()["verdict"] == (PASS if word == "OK" else REJECT)
+    api.put(url, json=dict(revision=int(earlier) + 1, verdict=None)).raise_for_status()
+    for _ in range(3):
+        assert ledger(api, base)["line-pass"]["verdict"] == REVIEW and send().raise_for_status().json()["verdict"] == REVIEW
+        for person in (api, other):
+            items = person.get(base + "/review", params=dict(limit=500)).raise_for_status().json()["items"]
+            assert [item for item in items if "line-pass" in item["id"]], items
+        _restart(project, upgrade=True, service=True)
+
+
 # What every version up to 3b8020416 wrote into an assignment (``field_evidence.assign`` there; ``sampled`` on some).
 @pytest.mark.parametrize("found", (dict(stream="audit"), dict(stream="audit", key=7, config={}, photoScore=.7)))
 def test_a_blind_sample_stays_blind_when_the_rest_of_its_assignment_is_damaged(plant, found):  # noqa: F811
