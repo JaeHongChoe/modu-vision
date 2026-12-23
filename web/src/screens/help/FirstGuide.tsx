@@ -66,6 +66,8 @@ function Guide({ user }: { user: User }) {
   const seenAs = role === 'adminFirst' ? firstModelGuide(user.id) : user.id;
   if (guideSeen(seenAs)) return null;
   const guide = M.roles[role];
+  // 새 서버의 관리자에게는 `첫 검사 시작`이 먼저 할 일이다
+  const usersClass = role === 'adminFirst' ? 'btn' : 'btn primary';
   const name =
     role === 'sample'
       ? M.roles.sample.name
@@ -101,7 +103,7 @@ function Guide({ user }: { user: User }) {
           </Button>
         )}
         {!!user.administrator && (
-          <Link className={role === 'adminFirst' ? 'btn' : 'btn primary'} to="/admin/users">
+          <Link className={usersClass} to="/admin/users">
             {M.manageUsers}
           </Link>
         )}
