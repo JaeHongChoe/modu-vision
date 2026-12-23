@@ -11,7 +11,7 @@ import json
 import sys
 from uuid import uuid4
 
-from backend.api.v2 import line_inference
+from backend.api.v2 import line_inference, store
 from backend.tests.line_photos import damage
 from backend.tests.test_api_v2 import png
 
@@ -20,6 +20,10 @@ from .evaluation_charts_fixture import project_of
 
 def seed(project_dir, project_id, count, without_photo=0, damaged=0):
     project = project_of(project_dir, project_id)
+    # The model that judged the photos. A project without any model has lost its settings, and no pass of it is shown.
+    with store.transaction(project) as state:
+        if "line-model" not in state["jobs"]:
+            store.add_job(state, "line-model", "training", last_state="done")
     ids = []
     for i in range(count):
         data = png(40 + i * 30, i)

@@ -303,6 +303,8 @@
 
 `test_kept_line_photos.py::test_a_pass_taken_back_can_be_decided_on_its_photo`는 대역 함수의 인수만 바꿨습니다.
 
+`web/e2e-http/line_review_fixture.py`는 사진을 판정한 모델을 프로젝트에 등록합니다. 모델이 하나도 없는 프로젝트는 설정을 잃은 것으로 읽어 모든 합격을 재검으로 보입니다(`pass_stops.settings_kept`, 합친 쪽의 `0923b99a9`부터 판정에도 적용). 기대는 바꾸지 않았습니다. `fx-linehard-1`의 `c0b177683`과 같은 줄입니다.
+
 예상 실패 표시: `test_blind_filtered_count` 3건은 통과하므로 지웠습니다. `test_blind_summary`와 `test_blind_empty_reason`은 아직 실패하므로 `Part B (C4):`로 이름을 바꿨습니다. 이 배포는 두 번째 사람이 첫 판정을 모른다고 말하지 않습니다.
 
 ### 이후의 차례에 남긴 것
@@ -322,10 +324,21 @@
 |---|---|---|---|
 | `mvg` 51186416034 | `cb60f6908` | 백엔드 67개 파일, 한 프로세스 | 제한 시간 120분에 끊겨 결과가 없습니다. 아래에서 나누어 다시 돌렸습니다. |
 | `mvg` 51209542198 | `095cdc487` | 이 브랜치의 시험, 출구 표, 판정 시험 28개 파일 | 통과 920, 실패 4, 예상 실패 30, 건너뜀 3 |
+| `mvg` 51216674422 | `095cdc487` | 충돌한 파일을 읽는 나머지 시험 39개 파일 | 통과 1,054, 실패 7, 예상 실패 3, 건너뜀 12 |
 | `mvr` | `650ebdd72` | `test_review_security_third*` 2개 파일 | 통과 6, 예상 실패 1 |
+| `mvg web` 51223400056 | `8471272dc` | 형식·정적 검사, 단위 시험, 빌드 | 통과 |
+| `mvg http` 51223994148 | `8471272dc` | 브라우저 `line-originals`, `line-review`, `storage-admin` | 통과 12, 실패 2. `line-review`의 두 건은 위의 모델 등록으로 고쳤습니다. |
 
-실패 4건은 `eb22b4286`만 꺼내 같은 컴퓨터(`mvl`)에서 돌려도 실패합니다. 이 브랜치에서 고치지 않았습니다.
+첫 묶음의 실패 4건은 `eb22b4286`만 꺼내 같은 컴퓨터(`mvl`)에서 돌려도 실패합니다. 이 브랜치에서 고치지 않았습니다.
 
 - `test_crosscheck_verdict_round6_2026_12_22.py::test_concurrent_settings_and_decision`, `::test_settlement_and_dispute_same_revision`: 두 요청을 동시에 보내므로 돌릴 때마다 결과가 다릅니다. 두 커밋 모두에서 통과한 적도 실패한 적도 있습니다.
 - `test_crosscheck_paths.py::test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once`: 이전 버전이 만든 합격 사본을 기다리다 시간이 끝납니다.
 - `test_review_verdict_fixes_2026_12_18.py::test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_earlier_version`: 준비 단계에서 이전 버전의 합격이 이미 재검입니다.
+
+둘째 묶음의 실패 7건도 고치지 않았습니다. 다섯 건은 합친 쪽에서 온 실패로 알려진 것입니다.
+
+- `test_raise_during_read`
+- `test_inspection_carry.py`의 `test_worker_carry_block_and_resolution`, `test_running_inspection_uses_new_target_on_next_photo`, `test_review_can_confirm_or_overturn_an_automatic_detection_reject`
+- `test_inspection_runs.py::test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_commit`
+
+나머지 두 건은 `test_inspection_runs.py::test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic`의 두 경우입니다. 이 시험과 시험이 부르는 `inspection.py`, `photo_pages.py`, `review_claims.py`, `decision_records.py`는 `eb22b4286`과 같습니다. 합친 쪽에서 직접 돌려 보지는 않았습니다.
