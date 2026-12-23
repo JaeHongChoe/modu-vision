@@ -5,7 +5,7 @@ import { expect, type Locator } from '@playwright/test';
 export async function downloadInspectionReport(card: Locator, trial: boolean) {
   const page = card.page();
   const fieldTitle = '현장 검사 보고서';
-  const trialTitle = '시험 검사 보고서 · 현장 판정 아님';
+  const trialTitle = '비운영 검사 보고서 · 현장 판정 아님';
   const title = trial ? trialTitle : fieldTitle;
   const button = card.getByRole('button', { name: title, exact: true });
   await expect(button).toBeVisible();
