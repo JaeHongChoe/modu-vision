@@ -290,3 +290,28 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${here}장`);
   });
 });
+
+test('오늘은 서버가 멈췄다고 답한 프로젝트와 누가 무엇을 해야 하는지 말한다', async ({ page }) => {
+  const message =
+    '프로젝트 설정을 읽을 수 없습니다. 관리자가 백업에서 프로젝트 설정을 복원해야 합니다.';
+  await page.route('**/api/v2/home*', async (route) => {
+    const response = await route.fetch();
+    const stopped = {
+      noticeKey: '0123456789abcdef',
+      projectId: 'a1b2c3d4',
+      name: '브래킷 검사',
+      since: '2026-12-23T08:00:00Z',
+      reason: 'project_settings_unreadable',
+      message,
+      inspections: [],
+    };
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), stoppedProjects: [stopped] },
+    });
+  });
+  await page.goto('/');
+  const main = page.locator('#main');
+  await expect(main.getByText('브래킷 검사: 프로젝트 설정을 읽을 수 없습니다')).toHaveCount(1);
+  await expect(main.getByText(message)).toBeVisible();
+});
