@@ -65,8 +65,29 @@
 .team-add-fields .input {
   scroll-margin-top: calc(var(--header-h) + 7rem);
 }
-.team-add .small.muted {
+.team-add .small.muted,
+.team-add-roles > p,
+.team-handover p {
   margin: 0;
+}
+/* 추가한 사람에게 전달할 임시 비밀번호. 지울 때까지 양식 맨 위에 남는다. */
+.team-handover {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--r-sm);
+}
+.team-handover .mono {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.team-stop-line {
+  display: block;
+}
+.team-stop-line + .team-stop-line {
+  margin-top: var(--s-2);
 }
 /* 새 사용자 양식의 프로젝트 역할: 프로젝트가 많아도 양식이 길어지지 않게 표만 스크롤한다 */
 .team-add-roles {
@@ -170,6 +191,10 @@
   margin: 0 0 var(--s-3);
 }
 
+/* 사용자 목록에는 아래쪽 고정 도구가 없다. 마지막 행 아래의 빈칸 대신 검색과 목록을 보인다. */
+main:has(.team-account) {
+  padding-bottom: var(--s-6);
+}
 .team-account {
   container: directory / inline-size;
 }
@@ -396,5 +421,21 @@
   .team-user-list form.row .input.sm {
     width: 114px;
     flex-basis: 114px;
+  }
+}
+/* 1366x768 화면의 150% 배율(창 너비 약 911px): 표를 옆으로 넘기지 않고 관리 단추를 칸 안에서 여러 줄로 놓는다. */
+@container directory (max-width: 900px) {
+  .team-user-list.table-scroll > .data-table.min-wide {
+    min-width: 0;
+  }
+  .team-user-list .team-user-line,
+  .team-user-list .sso-identity {
+    max-width: 128px;
+  }
+  .team-user-list .team-user-name .team-user-line {
+    max-width: 150px;
+  }
+  .team-user-state {
+    min-width: 8.5em;
   }
 }

@@ -103,6 +103,21 @@ describe('초안', () => {
     expect(loadDraft('c', null)).toEqual(emptyDraft());
   });
 
+  it('팀에서는 계정마다 따로 두고, 작성자가 없는 이전 초안은 보이지도 지워지지도 않는다', () => {
+    const s = store();
+    const mine = { ...emptyDraft(), referencePhotoId: 'p1' };
+    saveDraft('a', mine, s, 'one');
+    expect(loadDraft('a', s, 'one').referencePhotoId).toBe('p1');
+    expect(loadDraft('a', s, 'two')).toEqual(emptyDraft());
+    expect(loadDraft('a', s)).toEqual(emptyDraft());
+    // 이전 버전과 로그인 없는 설치의 키
+    saveDraft('a', { ...mine, referencePhotoId: 'old' }, s);
+    expect(s.getItem('mv-reading-draft:a')).toContain('old');
+    expect(loadDraft('a', s, 'two')).toEqual(emptyDraft());
+    expect(loadDraft('a', s, 'one').referencePhotoId).toBe('p1');
+    expect(loadDraft('a', s).referencePhotoId).toBe('old');
+  });
+
   it('리더를 만들기 전에 서버가 거절할 이유를 먼저 찾는다', () => {
     const size = { width: 100, height: 50 };
     const base = {

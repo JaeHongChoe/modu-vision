@@ -19,6 +19,7 @@ interface Deps {
   speedUp: number;
   /** 문자 읽기 엔진을 설치하지 않은 서버 (409 engine_unavailable) */
   engineMissing: boolean;
+  trainingMissing: boolean;
   /** 가짜 어댑터의 모델 번호를 프로젝트 기록에 더한다 */
   activate(projectId: string, modelId: string): void;
 }
@@ -231,7 +232,7 @@ export function createFakeReading(deps: Deps): ReadingApi & {
           {
             id: 'korean_PP-OCRv5_mobile_rec',
             engineAvailable: !deps.engineMissing,
-            trainable: true,
+            trainable: !deps.trainingMissing,
             typicalUse: '한글·영문·숫자',
             detectors: { mobile: !deps.engineMissing, server: false },
           },
@@ -332,6 +333,7 @@ export function createFakeReading(deps: Deps): ReadingApi & {
     },
     async startTune(projectId, modelId, epochs) {
       requireEngine();
+      if (deps.trainingMissing) throw fail('ocr_engine_unavailable');
       const parent = model(projectId, modelId);
       if (parent.record.automatic || parent.record.recognizer !== 'mobile' || parent.record.parent)
         throw fail('unsupported_reader');

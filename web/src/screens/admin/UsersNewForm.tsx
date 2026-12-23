@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useProjects } from '../../api';
 import { SessionError, USERNAME_PATTERN, session, type User } from '../../api/session';
@@ -8,6 +8,7 @@ import { addedUser, changeProblem, type UserNotice } from './accountUpdates';
 import { accounts as M } from '../../messages';
 import { permission } from '../../messages.access';
 import { newUser as N, userList as U } from '../../messages.team';
+import { userForm as F } from '../../messages.signin';
 import { helpPath } from '../help/manual';
 import {
   changes,
@@ -21,6 +22,47 @@ import {
 } from './newUserAccess';
 import { NewUserRoles } from './NewUserRoles';
 import { useAccountName } from './AccountNames';
+import { temporaryPassword } from './temporaryPassword';
+
+/** 추가한 사람에게 전달할 임시 비밀번호. 이 화면의 메모리에만 있고, 지우거나 화면을 떠나면 사라진다. */
+function Handover({
+  username,
+  password,
+  onClear,
+}: {
+  username: string;
+  password: string;
+  onClear: () => void;
+}) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(password);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="team-handover" role="group" aria-label={F.handover(username)}>
+      <p>
+        <b>{F.handover(username)}</b> <span className="mono">{password}</span>
+      </p>
+      <p className="small muted">{F.handoverNote}</p>
+      <div className="row">
+        <Button size="sm" onClick={() => void copy()}>
+          {F.copy}
+        </Button>
+        <Button size="sm" onClick={onClear}>
+          {F.clear}
+        </Button>
+        <span className="small" role="status">
+          {copied !== null && (copied ? F.copied : F.copyFailed)}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 /**
  * 사용자 관리의 새 사용자 양식. 계정과 함께 프로젝트마다 역할을 정한다.
@@ -51,6 +93,9 @@ export function NewUserForm({
   const holdDraft = !!unverified && (disabled || found);
   const [rejected, setRejected] = useState(false);
   const [lastAdded, setLastAdded] = useState<string>();
+  const [handover, setHandover] = useState<{ username: string; password: string } | null>(null);
+  const [generated, setGenerated] = useState(false);
+  const passwordInput = useRef<HTMLInputElement>(null);
   const [reviewed, accept] = useState<ProjectReview>();
   const review = useMemo(() => projects.data && projectReview(projects.data), [projects.data]);
   const ready = projects.isSuccess && !projects.isFetching && !!review;
@@ -83,6 +128,18 @@ export function NewUserForm({
     !!username.error ||
     !!displayName.error;
 
+  function generate() {
+    const input = passwordInput.current;
+    if (!input) return;
+    const name = input.form?.elements.namedItem('username');
+    input.value = temporaryPassword(name instanceof HTMLInputElement ? name.value : '');
+    // 앞선 제출에서 남은 형식 안내를 지운다.
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    setGenerated(true);
+    input.focus();
+    input.select();
+  }
+
   function acknowledge() {
     accept(review);
     setRejected(false);
@@ -112,6 +169,7 @@ export function NewUserForm({
       return onDone({ ...notice, created: false });
     }
     setPending(true);
+    setHandover(null);
     onSaving(true);
     try {
       let request;
@@ -159,6 +217,8 @@ export function NewUserForm({
       setUnverified('');
       if (count) await cache.invalidateQueries({ queryKey: ['access'] });
       form.reset();
+      setGenerated(false);
+      setHandover({ username: added.username, password: body.password });
       setChosen({});
       setLastAdded(added.id);
       await onDone({
@@ -181,6 +241,7 @@ export function NewUserForm({
       }}
     >
       <h2>{M.addTitle}</h2>
+      {handover && <Handover key={lastAdded} {...handover} onClear={() => setHandover(null)} />}
       <div className="team-add-fields">
         <div className="field">
           <label htmlFor="new-user">{M.username}</label>
@@ -193,12 +254,15 @@ export function NewUserForm({
             required
             minLength={3}
             pattern={USERNAME_PATTERN}
-            title={M.usernameHelp}
+            title={F.usernameHint}
             autoComplete="off"
             spellCheck={false}
             {...username.props}
           />
           {username.notice}
+          <p className="small muted" id="new-user-help">
+            {F.usernameHint}
+          </p>
         </div>
         <div className="field">
           <label htmlFor="new-display-name">{M.displayName}</label>
@@ -212,34 +276,46 @@ export function NewUserForm({
             {...displayName.props}
           />
           {displayName.notice}
+          <p className="small muted" id="new-display-name-help">
+            {F.displayNameHint}
+          </p>
         </div>
         <div className="field">
           <label htmlFor="new-password">{M.password}</label>
+          {/* 다른 사람의 비밀번호다. 암호 칸(type=password)이면 브라우저가 관리자의 비밀번호로 저장하겠느냐고 묻는다.
+              전달하려면 어차피 읽어야 하므로 보이는 글자 칸으로 두고, 입력 기억과 맞춤법 전송도 끈다. */}
           <input
+            ref={passwordInput}
             id="new-password"
-            className="input"
+            className="input mono"
             disabled={pending}
             name="password"
             readOnly={holdDraft}
-            type="password"
-            autoComplete="new-password"
+            type="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
             required
             minLength={12}
             aria-describedby="new-password-help"
+            onChange={() => setGenerated(false)}
           />
+          <div className="row">
+            <Button size="sm" disabled={pending || holdDraft} onClick={generate}>
+              {F.generate}
+            </Button>
+            <span className="small" role="status">
+              {generated && F.generated}
+            </span>
+          </div>
+          <p className="small muted" id="new-password-help">
+            {F.passwordHint}
+          </p>
         </div>
       </div>
-      <p className="small muted" id="new-user-help">
-        {M.usernameHelp}
-      </p>
-      <p className="small muted" id="new-display-name-help">
-        {M.displayNameHelp}
-      </p>
-      <p className="small muted" id="new-password-help">
-        {M.passwordHelp}
-      </p>
       <fieldset className="team-add-roles">
         <legend>{N.rolesTitle}</legend>
+        <p className="small">{F.roleLine}</p>
         <p className="small muted">
           {N.rolesLead} {permission.viewerDownload}{' '}
           <a

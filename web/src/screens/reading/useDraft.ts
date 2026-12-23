@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, useApi } from '../../api';
+import { useAccount } from '../TeamSession';
 import type { RegionDraftBody, RegionDraftState } from '../../api/reading';
 import {
   browserStorage,
@@ -60,11 +61,14 @@ const hasContent = (d: ReadingDraft) =>
 /**
  * 리더를 만들기 전의 영역·정답. 서버에 사람마다 프로젝트에 하나 두어 다시 불러오거나 다른 PC에서 열어도 이어서 쓴다.
  * 바꾸면 SAVE_DELAY_MS 뒤 서버에 저장하고(revision으로 다른 곳의 변경과 겹치지 않게), 이 브라우저에도 사본을 둔다.
- * 서버에 없고 이 브라우저에만 있던 옛 초안은 처음 열 때 서버로 옮긴다.
+ * 서버에 없고 이 브라우저에만 있던 본인의 초안은 처음 열 때 서버로 옮긴다. 팀에서는 사본을 계정마다 따로 둔다.
  */
 export function useDraft(projectId: string) {
   const api = useApi().site;
-  const [draft, setDraft] = useState<ReadingDraft>(() => loadDraft(projectId, browserStorage()));
+  const owner = useAccount()?.id;
+  const [draft, setDraft] = useState<ReadingDraft>(() =>
+    loadDraft(projectId, browserStorage(), owner),
+  );
   const [sync, setSync] = useState<DraftSync>({ state: 'loading' });
   const revision = useRef<string | null>(null);
   const loaded = useRef(false);
@@ -95,7 +99,7 @@ export function useDraft(projectId: string) {
           revision.current = res.revision;
           const d = res.draft ? fromServer(res.draft) : emptyDraft();
           setDraft(d);
-          saveDraft(projectId, d, browserStorage());
+          saveDraft(projectId, d, browserStorage(), owner);
           next = { state: 'conflict' };
         } catch {
           pending.current = pending.current ?? body;
@@ -110,7 +114,7 @@ export function useDraft(projectId: string) {
     // 저장하는 동안 더 바뀌었으면 이어서 저장한다
     if (next.state === 'saved' && pending.current)
       timer.current = window.setTimeout(() => saveRef.current(), SAVE_DELAY_MS);
-  }, [api, projectId]);
+  }, [api, projectId, owner]);
   saveRef.current = () => void save();
 
   useEffect(() => {
@@ -136,7 +140,7 @@ export function useDraft(projectId: string) {
           pending.current = null;
           const d = fromServer(res.draft);
           setDraft(d);
-          saveDraft(projectId, d, browserStorage());
+          saveDraft(projectId, d, browserStorage(), owner);
           setSync({ state: 'saved', at: null });
           return;
         }
@@ -145,7 +149,7 @@ export function useDraft(projectId: string) {
           saveRef.current();
           return;
         }
-        const local = loadDraft(projectId, browserStorage());
+        const local = loadDraft(projectId, browserStorage(), owner);
         if (hasContent(local)) {
           pending.current = local;
           void save().then(() => setSync((s) => (s.state === 'saved' ? { ...s, moved: true } : s)));
@@ -161,7 +165,7 @@ export function useDraft(projectId: string) {
       live = false;
       window.clearTimeout(timer.current);
     };
-  }, [api, projectId, save]);
+  }, [api, projectId, owner, save]);
 
   // 화면을 떠나거나 창을 닫기 전에 남은 변경을 바로 보낸다
   useEffect(() => {
@@ -177,14 +181,14 @@ export function useDraft(projectId: string) {
     (patch: Partial<ReadingDraft> | ((d: ReadingDraft) => ReadingDraft)) =>
       setDraft((d) => {
         const next = typeof patch === 'function' ? patch(d) : { ...d, ...patch };
-        saveDraft(projectId, next, browserStorage());
+        saveDraft(projectId, next, browserStorage(), owner);
         pending.current = next;
         window.clearTimeout(timer.current);
         if (serverOff.current) setSync({ state: 'local', at: Date.now() });
         else timer.current = window.setTimeout(() => saveRef.current(), SAVE_DELAY_MS);
         return next;
       }),
-    [projectId],
+    [projectId, owner],
   );
 
   const retry = useCallback(() => {

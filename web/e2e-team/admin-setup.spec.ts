@@ -248,12 +248,32 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   await verify(2, '기존 로그인 종료 여부와 새 비밀번호는 목록에서 확인할 수 없습니다.');
   await expect(row.locator('input[type="password"]')).toBeEmpty();
   await suspend.click();
+  await confirmStop(page);
   await verify(3, '‘상태’에서 사용 중지나 승인 여부');
   await expect(suspend).toBeEnabled();
   await suspend.click();
+  await confirmStop(page);
   await verify(4, '‘상태’에서 사용 중지나 승인 여부');
   await expect(row).toContainText('사용 중지됨');
   await expect(row.getByRole('button', { name: '사용 재개' })).toBeEnabled();
+
+  await page.unroute('**/api/session/users/' + user.id + '**');
+  await row.locator('input[type=password]').fill(randomBytes(20).toString('hex'));
+  await row.getByRole('button', { name: '비밀번호 재설정' }).click();
+  await expect(update).toContainText('임시 비밀번호');
+  await expect(update).toContainText(username);
+  await expect(update).toContainText('로그인 실패 횟수를 초기화했습니다.');
+  await expect(row).toContainText('사용 중지됨');
+  await row.getByRole('button', { name: '사용 재개' }).click();
+  await expect(update).toContainText('계정 사용을 재개했습니다.');
+  await expect(update).toContainText(username);
+  await expect(update).toContainText('로그인 실패 횟수를 초기화했습니다.');
+  await expect(suspend).toBeEnabled();
+  await reload.click();
+  await expect(update).toContainText(username);
+  await update.getByRole('button', { name: '닫기' }).click();
+  await expect(update).toHaveCount(0);
+  await expect(reload).toBeEnabled();
 });
 
 test('사용자 관리에서 끝자리만 다른 긴 로그인 아이디와 사내 계정을 잘리지 않게 표시한다', async ({
@@ -397,6 +417,14 @@ async function login(page: Page, username: string, password: string) {
   await page.getByLabel('로그인 아이디').fill(username);
   await page.getByLabel('비밀번호').fill(password);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
+}
+
+/** 누구를 중지하는지 묻는 창에서 중지를 확인한다 */
+async function confirmStop(page: Page) {
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: '사용 중지', exact: true })
+    .click();
 }
 
 async function send(page: Page, path: string, method = 'GET', body?: object) {
@@ -610,6 +638,7 @@ test('앞선 관리자의 라인 키 발급 거절은 공용 기기의 다음 �
       if (route.request().method() !== 'POST') return route.continue();
       writes++;
       await row.getByRole('button', { name: '사용 중지', exact: true }).click();
+      await confirmStop(page);
       await expect(row).toContainText('사용 중지됨');
       const response = await route.fetch();
       refused = response.status();
@@ -636,7 +665,9 @@ test('앞선 관리자의 라인 키 발급 거절은 공용 기기의 다음 �
     await expect(notice).toContainText('변경 요청은 저장되지 않았습니다');
     await expect(notice).toContainText('본인의 작업이면 로그인 아이디와 대상을 확인');
     await expect(notice).not.toContainText(first);
-    const heading = person.getByRole('heading', { name: '관리자만 볼 수 있는 화면입니다' });
+    // 앞사람이 보던 라인 키 화면이 아니라 오늘에서 시작한다
+    await expect(person).toHaveURL('/');
+    const heading = person.getByRole('heading', { level: 1, name: '오늘', exact: true });
     await expect(heading).toBeVisible();
     for (const width of [390, 1366, 1920, 2560]) {
       await person.setViewportSize({ width, height: 768 });

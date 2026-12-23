@@ -53,6 +53,7 @@ import {
   userList as U,
 } from '../messages.team';
 import { admin as A } from '../messages.admin';
+import { stopUser as Stop } from '../messages.signin';
 import { ConfirmDialog } from '../components/Dialogs';
 import { NewUserForm } from './admin/UsersNewForm';
 import { DisplayNameForm } from './admin/AccountNames';
@@ -72,6 +73,9 @@ import {
   useSignInOptions,
   useSsoReturn,
 } from './SignIn';
+
+import { OwnPages } from './OwnPages';
+import { onOtherTab, openToday, tellOtherTabs } from './signInKeeping';
 
 import './team.css';
 
@@ -116,6 +120,12 @@ function PeopleProvider({ children }: { children: ReactNode }) {
   return <People.Provider value={data?.people}>{children}</People.Provider>;
 }
 
+/** 로그인하지 않은 동안에는 탭 제목에도 앞사람의 화면과 프로젝트 이름을 두지 않는다. */
+function DoorTitle({ title }: { title: string }) {
+  usePageTitle(title);
+  return null;
+}
+
 /** 이전 로그인에서 시작한 저장·로그아웃 요청의 진행 상태는 이번 로그인과 분리한다. */
 function FirstPassword({
   user,
@@ -135,6 +145,7 @@ function FirstPassword({
   const [changing, setChanging] = useState(false);
   return (
     <main id="main" className="login-page login-update">
+      <DoorTitle title={M.temporaryTitle} />
       <div className="card pad login-card">
         <div className="login-brand">
           <BrandMark />
@@ -183,10 +194,12 @@ export function TeamSession({ children }: { children: ReactNode }) {
   const [readAttempt, setReadAttempt] = useState(0);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  // 로그인이 끝난 까닭과, 그 순간 저장되지 않은 작업. 다시 로그인해도 보던 경로는 그대로다.
+  // 로그인이 끝난 까닭과, 그 순간 저장되지 않은 작업. 같은 사람이 다시 로그인하면 보던 경로는 그대로다.
   const [ended, setEnded] = useState<SessionEnd | 'own-reset' | null>(null);
   const [unsaved, setUnsaved] = useState<UnsavedAction | null>(() => readUnsaved());
   const signedIn = useRef(false);
+  /** 이 문서가 화면을 보여 준 마지막 계정. 다른 사람이 로그인하면 문서를 버리고 오늘을 새로 연다. */
+  const holder = useRef<string | null>(null);
   const [info, setInfo] = useState<SessionInfo | undefined>();
   const absoluteSeconds = useRef<number | undefined>(undefined);
   const cache = useQueryClient();
@@ -200,6 +213,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user) {
       signedIn.current = true;
+      if (!user.password_change_required) holder.current = user.id;
       if (user.session) absoluteSeconds.current = user.session.absolute_seconds;
     }
   }, [user]);
@@ -253,8 +267,9 @@ export function TeamSession({ children }: { children: ReactNode }) {
       void session<User>('me')
         .then((current) => {
           if (!active) return;
-          if (current.id !== user.id) location.reload();
+          if (current.id !== user.id) openToday();
           else {
+            document.documentElement.style.visibility = '';
             setInfo(current.session);
             if (
               user.sso_linked !== current.sso_linked ||
@@ -266,16 +281,28 @@ export function TeamSession({ children }: { children: ReactNode }) {
             }
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          // 되살린 화면의 주인을 확인하지 못했으면 가린 채 두지 않고 처음부터 다시 읽는다.
+          if (active && document.documentElement.style.visibility) location.reload();
+        });
+    };
+    // 브라우저가 통째로 되살리는 화면(뒤로 가기)은 누구의 로그인인지 확인할 때까지 가린다.
+    const hide = (event: PageTransitionEvent) => {
+      if (event.persisted) document.documentElement.style.visibility = 'hidden';
     };
     const timer = window.setInterval(verify, 60000);
+    const forget = onOtherTab(verify);
     window.addEventListener('focus', verify);
     window.addEventListener('pageshow', verify);
+    window.addEventListener('pagehide', hide);
     return () => {
       active = false;
       window.clearInterval(timer);
+      forget();
       window.removeEventListener('focus', verify);
       window.removeEventListener('pageshow', verify);
+      window.removeEventListener('pagehide', hide);
+      document.documentElement.style.visibility = '';
     };
   }, [user]);
   if (user === undefined && readFailure)
@@ -311,6 +338,10 @@ export function TeamSession({ children }: { children: ReactNode }) {
         carried={carried}
         onDone={() => {
           carried.current = undefined;
+          if (holder.current && holder.current !== user.id) {
+            openToday();
+            return;
+          }
           setUser((previous) =>
             previous?.id === user.id ? { ...previous, password_change_required: false } : previous,
           );
@@ -377,7 +408,9 @@ export function TeamSession({ children }: { children: ReactNode }) {
         <HeaderNotices.Provider value={notices}>
           <LateNotice.Provider value={setLateNotice}>
             <OwnReset.Provider value={afterOwnReset}>
-              <PeopleProvider>{children}</PeopleProvider>
+              <OwnPages person={user.id}>
+                <PeopleProvider>{children}</PeopleProvider>
+              </OwnPages>
             </OwnReset.Provider>
           </LateNotice.Provider>
         </HeaderNotices.Provider>
@@ -386,6 +419,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
   }
   return (
     <main id="main" className="login-page">
+      <DoorTitle title={M.login} />
       <form
         className="card pad login-card"
         onSubmit={async (e) => {
@@ -399,6 +433,13 @@ export function TeamSession({ children }: { children: ReactNode }) {
               'POST',
               data,
             );
+            tellOtherTabs();
+            // 다른 사람이 쓰던 문서다. 받아 둔 답, 입력과 보던 주소를 버리고 오늘을 새로 연다.
+            const another = holder.current !== null && holder.current !== result.user.id;
+            if (another && !result.user.password_change_required) {
+              openToday();
+              return;
+            }
             // 자리를 비운 동안 서버의 판정 안내가 바뀌었을 수 있다. 같은 주소에서 새 화면과 새 세션을 읽는다.
             // 임시 비밀번호나 저장소에 남길 수 없던 미저장 알림은 메모리에서 계속 전달한다.
             if (ended && !result.user.password_change_required && (!unsaved || readUnsaved())) {
@@ -621,6 +662,12 @@ export function AccountHeader() {
   );
 }
 
+const nameOf = (user: User) =>
+  personLabel(
+    user.username,
+    user.display_name ? { [user.username]: user.display_name } : undefined,
+  );
+
 export function UsersScreen() {
   const actor = useContext(Context);
   const cache = useQueryClient();
@@ -634,6 +681,7 @@ export function UsersScreen() {
   const [message, setMessage] = useState<UserNotice | null>(null);
   const [draft, setDraft] = useState(0);
   const [unlinking, setUnlinking] = useState<User | null>(null);
+  const [stopping, setStopping] = useState<User | null>(null);
   const busy = saving || !directory.isSuccess || directory.isFetching;
   const blocked = busy || !!message?.review;
   const all = directory.data?.users ?? [];
@@ -688,8 +736,12 @@ export function UsersScreen() {
         afterOwnReset();
         return;
       }
-      const text =
-        action === 'reset' ? M.doneTemporary : action === 'unlink' ? S.unlinkDone : M.done;
+      let text: string = M.done;
+      if (action === 'reset') text = M.doneTemporary;
+      if (action === 'unlink') text = S.unlinkDone;
+      if (change.kind === 'access' && !change.disabled && !user.sso_pending) text = M.resumed;
+      if (change.kind === 'access' && change.disabled) text = Stop.done(nameOf(user));
+      else text = user.username + ' · ' + text;
       setMessage({ ok: true, text });
       await afterWrite();
     } finally {
@@ -770,6 +822,11 @@ export function UsersScreen() {
                 )}
               </p>
               {message.review && reload}
+              {message.ok && !message.review && (
+                <Button size="sm" onClick={() => setMessage(null)}>
+                  {M.dismiss}
+                </Button>
+              )}
             </div>
           )}
           {directory.isError && !message?.review && (
@@ -933,7 +990,10 @@ export function UsersScreen() {
                           <Button
                             size="sm"
                             variant={u.disabled ? 'default' : 'danger'}
-                            onClick={() => void save(u, { kind: 'access', disabled: !u.disabled })}
+                            onClick={() => {
+                              if (u.disabled) void save(u, { kind: 'access', disabled: false });
+                              else setStopping(u);
+                            }}
                           >
                             {u.disabled ? M.enable : M.disable}
                           </Button>
@@ -951,6 +1011,26 @@ export function UsersScreen() {
             </table>
           </fieldset>
         </>
+      )}
+      {!blocked && (
+        <ConfirmDialog
+          open={stopping !== null}
+          onOpenChange={(open) => {
+            if (!open) setStopping(null);
+          }}
+          title={Stop.title(stopping ? nameOf(stopping) : '')}
+          body={
+            <>
+              <span className="team-stop-line">{Stop.effect}</span>
+              <span className="team-stop-line">{Stop.claims}</span>
+            </>
+          }
+          keepLabel={Stop.keep}
+          confirmLabel={Stop.confirm}
+          onConfirm={() => {
+            if (stopping) void save(stopping, { kind: 'access', disabled: true });
+          }}
+        />
       )}
       {ssoName && !blocked && (
         <ConfirmDialog

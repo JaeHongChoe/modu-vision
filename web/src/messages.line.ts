@@ -286,8 +286,6 @@ export const carry = {
     `사진과 판정 근거가 이전 검사와 같아서 검사 ${source}의 판정을 그대로 이어받았습니다${who ? ` (확정한 사람 ${who})` : ''}. 다시 판정한 내역은 기록으로 남습니다.`,
   needsReviewTag: '재검토 필요',
   needsReviewTitle: '재검토가 필요한 사진입니다',
-  needsReviewBody:
-    '이전 검사에서 불합격이었거나 사람이 확인한 영역이 있었는데, 이번에는 사진이나 판정 근거가 달라 이전 판정을 그대로 이어받지 않았습니다. 이 사진을 사람이 다시 판정하기 전에는 검사를 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.',
   rowBlocked: '이전 판정을 이어받지 못해 다시 판정해야 합니다.',
   rowCarried: (source: string) => `이전 판정 유지 · 검사 ${source}`,
   /** 이어받은 판정의 한 줄: 누가 · 언제 (조용한 표시) */
@@ -303,27 +301,31 @@ export const carry = {
     `재검토가 필요한 사진 ${num(n)}장을 다시 판정하기 전에는 결과를 복사할 수 없습니다.`,
   regionsTitle: '찾은 영역별 확인',
   regionsLead:
-    '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
+    '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 불량으로 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
   regionLine: (n: number) => `영역 ${n}`,
   regionLocate: (n: number) => `영역 ${n} 위치 보기`,
   regionFocus: '영역을 가리키거나 선택하면 사진에 파란 실선으로 표시합니다.',
   regionHidden: '영역을 확인하거나 해제하려면 ‘찾은 영역 표시’를 켜십시오.',
   regionUnmapped:
-    '이 사진에서 영역 번호와 위치를 대조할 수 없어 영역을 확인하거나 해제할 수 없습니다.',
-  stateConfirm: '확인함',
+    '이 사진에서 영역 번호와 위치를 대조할 수 없어 영역을 불량으로 확인하거나 해제할 수 없습니다.',
+  stateConfirm: '불량으로 확인함',
   stateDismiss: '해제함',
+  /** 마지막 답은 해제지만 앞서 불량으로 확인한 다른 사람이 아직 해제하지 않은 영역 */
+  stateDefectStands: '다른 사람의 불량 확인이 남아 있음',
+  /** 마지막 답은 다른 사람의 해제이고 이 사용자의 불량 확인이 남아 있는 영역 */
+  stateOwnDefect: '내가 남긴 불량 확인이 유지됨',
   stateNone: '아직 정하지 않음',
   fromRun: (source: string) => `검사 ${source}에서 이어받음`,
   direct: '이 검사에서 직접 정함',
-  confirm: '확인',
+  confirm: '불량 확인',
   dismiss: '해제',
-  confirmAria: (n: number) => `영역 ${n} 확인`,
+  confirmAria: (n: number) => `영역 ${n} 불량 확인`,
   dismissAria: (n: number) => `영역 ${n} 해제`,
   regionNote:
-    '영역을 확인하거나 해제해도 사진 판정은 바뀌지 않습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
+    '영역을 불량으로 확인하면 그 사진에 대한 불량 의견으로 기록되어, 합격이던 사진은 재검 대기가 됩니다. 불량 확인은 확인한 사람만 해제할 수 있습니다. 사진의 합격·불합격은 위에서 따로 정합니다.',
   regionFailed: '영역을 기록하지 못했습니다.',
   regionRecorded: (n: number, decision: 'confirm' | 'dismiss') =>
-    `영역 ${n} ${decision === 'confirm' ? '확인을' : '해제를'} 기록했습니다.`,
+    `영역 ${n} ${decision === 'confirm' ? '불량 확인을' : '해제를'} 기록했습니다.`,
   regionMessage: (photo: string, message: string) => `${photo} · ${message}`,
   regionCheckAgain: (n: number) =>
     `영역 ${n}의 위치를 확인한 뒤 같은 단추를 다시 누르십시오. 아직 기록하지 않았습니다.`,
@@ -349,7 +351,7 @@ export const line = {
     folderNone: '서버에 등록된 입력 폴더가 없습니다. 관리자에게 폴더 등록을 요청하십시오.',
     folderNoneAdmin: '서버에 등록된 입력 폴더가 없습니다.',
     folderNote:
-      '하위 폴더의 사진도 모두 지켜봅니다. 원본은 지우거나 옮기지 않습니다. 내용이 같은 사진이 다시 들어오면 새로 판정하지 않고 한 번만 셉니다.',
+      '하위 폴더의 사진도 모두 지켜봅니다. 원본은 지우거나 옮기지 않습니다. 내용이 같은 사진은 판정하지 않고 건너뜀으로 기록합니다. 같은 사진이 3장 연속 들어오면 운영 현황에 표시하고 설정한 수신처에 알립니다.',
     stepArrival: '사진이 들어오는 방식',
     arrivalLabel: '사진이 들어오는 방식',
     arrival: {
@@ -384,7 +386,7 @@ export const line = {
     categoryFolders:
       '원본은 그대로 두고 분류한 사진은 ‘분류 · 이름표’ 폴더에, 재검할 사진은 ‘재검’ 폴더에 복사합니다. 나중에 결과를 고쳐도 기존 사본은 옮기지 않습니다.',
     sortHint:
-      '고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.',
+      '고르면 원본은 그대로 두고 합격·불합격·재검 하위 폴더로 복사합니다. 재검 사진을 사람이 합격이나 불합격으로 확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다. 두 번째 사람의 확인을 기다리는 사진은 재검 폴더에 둡니다. 관리자가 등록한 판정별 복사 폴더만 고를 수 있습니다.',
     sortNoOutput: '등록된 판정별 복사 폴더가 없습니다. 관리자에게 서버 폴더 등록을 요청하십시오.',
     sortNoOutputAdmin: '등록된 판정별 복사 폴더가 없습니다.',
     start: '실시간 검사 시작',
@@ -415,6 +417,13 @@ export const line = {
     sorted: (name: string) => `결과 복사 ${name}`,
     notSorted: '결과를 복사하지 않음',
     processed: '처리한 사진 (재검 포함)',
+    duplicateLabel: '같은 내용으로 건너뜀',
+    skipped: (n: number) => `같은 내용이라 건너뜀 ${num(n)}장`,
+    skippedNote:
+      '먼저 들어온 사진과 내용이 같아 판정하지 않았습니다. 처리한 사진과 합격 수에 포함되지 않습니다. 해당 부품을 다시 촬영해 검사하십시오.',
+    skippedNames: (n: number) => `최근 건너뛴 파일 ${num(n)}개`,
+    skippedVerdict: '건너뜀',
+    skipRecords: '이 프로젝트에서 건너뛴 기록 보기',
     queue: '검사 대기 중인 파일',
     queueNote: '검사 대기 수에는 안정화·재시도·판정을 기다리는 파일만 포함됩니다.',
     marker: '완료 표시 대기 (미접수)',
@@ -567,10 +576,12 @@ export const line = {
     select: '코드 전체 선택',
     examplesLead:
       '라인 PC에서 서버의 HTTPS 주소와 인증서를 확인하고 LINE_KEY에 발급한 라인 키를 설정하십시오.',
+    connectionAdvice:
+      'HTTP 401·403 또는 연결 오류가 나면 해당 부품을 재검으로 보내십시오. 라인 키와 서버 주소·인증서를 확인하고 재전송 전에 결정 기록을 대조하십시오.',
     requestId:
       'REQUEST_ID에는 사진마다 다른 요청 키를 지정하십시오. 영문 대소문자, 숫자와 ._:- 기호로 1~128자를 입력하십시오. 같은 프로젝트의 다른 장비와 키가 겹치지 않게 하십시오. 장비를 재시작해도 같은 요청을 다시 보낼 때만 같은 키를 씁니다.',
     partId:
-      '같은 부품을 여러 장 찍으면 PART_ID에 같은 부품 번호를 넣으십시오. 앞뒤 공백 없이 1~128자를 쓰고, 다른 부품에는 새 번호를 지정하십시오. 번호를 모르면 설정하지 마십시오.',
+      '같은 부품을 여러 장 찍으면 PART_ID에 같은 부품 번호를 넣으십시오. 앞뒤 공백 없이 1~128자를 쓰고, 다른 부품에는 새 번호를 지정하십시오. 번호를 모르면 설정하지 마십시오. 합격 응답에서 부품 번호를 대조할 수 없으면 재검을 표시합니다. 불합격과 재검은 그대로 표시합니다. 번호가 다르거나 판정이 바뀌면 결정 기록에서 부품 번호와 사진 해시를 확인하십시오.',
     retryGuide: '라인 판정 재전송 (새 탭)',
     modelNote: (name: string) =>
       `지금 지정한 운영 모델은 ‘${name}’입니다. 이 예의 MODEL은 해당 번호로 고정됩니다. 지정이 바뀌면 다시 확인하십시오.`,
@@ -598,8 +609,9 @@ export const line = {
     start: '시작일',
     end: '종료일',
     dayPlaceholder: 'yyyy-mm-dd',
+    dayFailed: '서버의 날짜 기준을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
     rangeNote: (zone: string) =>
-      `날짜는 yyyy-mm-dd 형식으로 입력합니다. 시작일과 종료일을 모두 포함하며 이 브라우저의 시간대(${zone}) 기준입니다.`,
+      `날짜는 yyyy-mm-dd 형식으로 입력합니다. 시작일과 종료일을 모두 포함합니다. ${zone} · 매일 0시 기준입니다.`,
     dayInvalid: '날짜를 yyyy-mm-dd 형식으로 입력하십시오 (예: 2026-12-02).',
     all: '전체 기간',
     changePending:
@@ -624,20 +636,26 @@ export const line = {
     openDetails: (name: string, id: string) => `${name} · 결정 번호 ${id} · 상세 보기`,
     decisionNumber: '결정 번호',
     noChanges: '이 검사에 남은 수정 이력이 없습니다.',
-    clock: (zone: string) => `시각은 이 브라우저의 시간대(${zone}) 기준입니다.`,
+    clock: (zone: string) => `시각은 ${zone} 기준입니다.`,
     openHistory: (name: string, count: number) => `${name} · ${num(count)}회 수정 이력 보기`,
     editTitle: '수정 이력',
     closeHistory: '수정 이력 닫기',
     firstDecision: '최초 기록',
     current: '현재 결과',
     undo: '확정 되돌림',
+    /** 다른 사람의 판정에 남긴 다른 의견 (되돌림이 아니다): 두 사람 확인의 다른 의견도 같다 */
+    disagreement: '다른 의견 기록 (되돌림 아님)',
+    /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
+    settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
+    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 양품 의견 */
+    goodOpinion: '양품 의견 (판정에 반영하지 않음)',
     model: '모델',
     noActor: '작업자 기록 없음',
+    partCheck: (who: string, when: string) => `사진 없이 부품을 직접 확인함 · ${who} · ${when}`,
     noTime: '시각 기록 없음',
     unknownChange: '수정 내용 기록 없음',
-    editOrder: (zone: string) =>
-      `수정한 순서대로 표시합니다. 시각은 이 브라우저의 시간대(${zone}) 기준입니다.`,
+    editOrder: (zone: string) => `수정한 순서대로 표시합니다. 시각은 ${zone} 기준입니다.`,
     page: (n: number) => `${num(n)}쪽`,
     shown: (n: number) => `이 쪽 ${num(n)}건`,
     order: (newestFirst: boolean) => (newestFirst ? '최신 기록부터' : '오래된 기록부터'),
@@ -767,6 +785,14 @@ export const line = {
     attemptText: (status: number | null, error: string | null) => {
       if (status !== null && status >= 200 && status < 300 && !error)
         return `성공 (HTTP ${status})`;
+      // 보내지 않고 내린 통보다. 실패가 아니므로 다시 보낼 필요가 없다.
+      if (error === 'superseded') return '보내지 않음: 같은 사진의 최신 판정 통보로 대신합니다';
+      if (error === 'record_missing')
+        return '보내지 않음: 판정 기록이 없어 합격으로 통보할 근거가 없습니다';
+      if (error === 'notice_rewritten')
+        return '보내지 않음: 저장된 통보를 읽을 수 없어 현재 판정을 새 통보로 보냅니다';
+      if (error === 'notice_unreadable')
+        return '보내지 않음: 저장된 통보를 읽을 수 없습니다. 운영 현황에서 확인하십시오';
       if (error === 'timeout') return '실패: 응답 시간이 지났습니다';
       if (error === 'request_failed') return '실패: 수신 주소에 연결하지 못했습니다';
       if (error === 'http_error' || status !== null) return `실패: HTTP ${status ?? '?'} 응답`;
@@ -811,6 +837,8 @@ export const line = {
         'try:',
         '    if not SERVER.startswith("https://"):',
         '        raise SetupError("HTTPS 주소를 확인하십시오.")',
+        '    if not os.environ.get("LINE_KEY", "").strip():',
+        '        raise SetupError("이 프로젝트에서 발급한 라인 키를 LINE_KEY에 설정하십시오.")',
         '    request_id = os.environ.get("REQUEST_ID", "")',
         '    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_id):',
         '        raise SetupError("REQUEST_ID에 영문자, 숫자와 ._:- 기호로 1~128자를 입력하십시오.")',
@@ -830,6 +858,10 @@ export const line = {
         '                 "Idempotency-Key": request_id},',
         '        timeout=TIMEOUT, allow_redirects=False,',
         '    )',
+        '    if response.status_code in (401, 403):',
+        '        raise SetupError(f"판정 요청 실패 {response.status_code}. "',
+        '                         "라인 키와 서버 주소·인증서를 확인하십시오. "',
+        '                         "이 프로젝트의 키가 회수되지 않았는지 확인하십시오.")',
         '    d = response.json()',
         '    if response.status_code != 200:',
         '        print("판정 요청 실패", response.status_code, file=sys.stderr)',
@@ -845,12 +877,13 @@ export const line = {
         '            print("판정 대기 중입니다. 같은 요청 키와 사진으로 확인하십시오.", file=sys.stderr)',
         '        elif response.status_code == 429:',
         '            print("라인 키 하나당 분당 120회 제한과 연결 상태를 확인하십시오.", file=sys.stderr)',
-        '    if part is not None and response.status_code == 200:',
-        '        assignment = d.get("fieldAssignment") if isinstance(d, dict) else None',
-        '        if (not isinstance(assignment, dict) or assignment.get("group") != part',
-        '                or assignment.get("approximate") is not False',
-        '                or d.get("approximatePart") is not False):',
-        '            raise ValueError("부품 번호를 대조할 수 없습니다.")',
+        '    if response.status_code == 200 and part is not None:',
+        '        if not isinstance(d, dict) or d.get("partId") != part:',
+        '            print("응답에서 부품 번호를 대조할 수 없습니다. "',
+        '                  "결정 기록에서 부품 번호와 사진 해시를 확인하십시오.", file=sys.stderr)',
+        '        elif d.get("changedAfterFirstReply") is not None:',
+        '            print("판정이 바뀌었습니다. 변경 이력에 요약된 최초 응답에서 부품 번호를 대조할 수 없습니다. "',
+        '                  "결정 기록에서 부품 번호와 사진 해시를 확인하십시오.", file=sys.stderr)',
         '    if (response.status_code == 200 and isinstance(d, dict)',
         '            and d["project"] == PROJECT and d["source"] == "api"',
         '            and d["name"] == "photo.jpg" and data',
@@ -860,10 +893,18 @@ export const line = {
         '            and (MODEL == "operating" or d["modelId"] == MODEL)',
         '            and d["verdict"] in ("합격", "불합격", "재검")',
         '            and time.monotonic() - started < TIMEOUT):',
-        '        verdict = d["verdict"]',
+        '        # 합격은 서버가 이 요청 키로 저장한 부품 번호(partId)가 보낸 번호와 같을 때만 씁니다.',
+        '        # 불합격과 재검은 그대로 씁니다.',
+        '        if d["verdict"] != "합격" or d.get("partId") == part:',
+        '            verdict = d["verdict"]',
+        '        else:',
+        '            print("응답의 부품 번호가 보낸 번호와 달라 합격으로 처리하지 않습니다.", file=sys.stderr)',
         'except SetupError as error:',
         '    print(error, file=sys.stderr)',
-        'except (OSError, KeyError, ValueError, requests.RequestException):',
+        'except requests.RequestException:',
+        '    print("서버의 응답을 확인할 수 없습니다. 라인 키와 서버 주소·인증서를 확인하십시오.",',
+        '          "재전송 전에 결정 기록을 대조하십시오.", file=sys.stderr)',
+        'except (OSError, KeyError, ValueError):',
         '    print("사진과 연결 설정, 요청 키, 부품 번호, 응답 형식을 확인하십시오.", file=sys.stderr)',
         'print(verdict)',
       ].join('\n'),

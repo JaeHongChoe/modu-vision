@@ -27,6 +27,7 @@ import {
   type PairMode,
 } from '../../domain/enhancement';
 import { enhancement as M } from '../../messages.enhancement';
+import { useAccount } from '../TeamSession';
 import { saveJob, savedJob, usePairDraft } from './usePairDraft';
 
 type Num = number | '';
@@ -46,6 +47,7 @@ export function PairedTraining({
   onStarted: () => void;
 }) {
   const qc = useQueryClient();
+  const owner = useAccount()?.id;
   const [draft, setDraft] = usePairDraft(projectId);
   const mode = draft.mode;
   const pairs = draft[mode];
@@ -62,7 +64,7 @@ export function PairedTraining({
   const [epochs, setEpochs] = useState<Num>(Number(defaults.epochs ?? 8));
   const [lr, setLr] = useState<Num>(Number(defaults.learningRate ?? 0.001));
   const [seed, setSeed] = useState<Num>(42);
-  const [jobId, setJobId] = useState<string | null>(() => savedJob(projectId));
+  const [jobId, setJobId] = useState<string | null>(() => savedJob(projectId, owner));
   const start = useStartRestoration(projectId);
   const cancel = useCancelRestoration(projectId);
   const job = useRestorationJob(projectId, jobId);
@@ -182,7 +184,7 @@ export function PairedTraining({
         onSuccess: (j) => {
           onStarted();
           setJobId(j.id);
-          saveJob(projectId, j.id);
+          saveJob(projectId, j.id, owner);
         },
       },
     );

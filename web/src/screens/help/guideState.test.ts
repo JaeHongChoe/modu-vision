@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { queue } from '../../messages.access';
+import { firstGuide } from '../../messages.help';
+import { home } from '../../messages.home';
 import { forgetGuideSeen, guideRole, guideScreen, guideSeen, markGuideSeen } from './guideState';
 
 const project = (role: 'manager' | 'team' | 'labeller' | 'inspector' | 'viewer' | 'admin') => ({
@@ -29,6 +32,20 @@ describe('처음 사용자 안내의 역할', () => {
   it('열 수 있는 프로젝트가 없으면 요청 방법을 안내한다', () => {
     expect(guideRole(false, [])).toBe('none');
     expect(guideRole(false, undefined)).toBe('none');
+  });
+
+  it('확인할 일이 없어 목록이 숨겨져도 라벨러와 검사자에게 갈 곳을 안내한다', () => {
+    const { labeller, inspector, viewer } = firstGuide.roles;
+    expect(labeller.lines[0]).toContain(`‘${queue.titleLabels}’이 보이면`);
+    expect(labeller.lines[0]).toContain(queue.claim);
+    expect(labeller.lines[0]).toContain(home.resume.title);
+    expect(inspector.lines[0]).toContain(`‘${queue.titleReview}’이 보이면`);
+    expect(inspector.lines[0]).toContain(queue.claim);
+    expect(inspector.lines[0]).toContain(queue.resume);
+    expect(inspector.lines[0]).toContain('검사 기록이 생기면');
+    expect(inspector.lines[0]).toContain('운영');
+    expect(viewer.lines[0]).toContain(home.resume.title);
+    expect(viewer.lines[0]).toContain('사진과 이름표');
   });
 });
 
