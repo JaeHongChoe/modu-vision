@@ -34,6 +34,8 @@ def value_text(value):
 
 
 def write_evaluation_csv(path, tables):
+    from .report_tables import CRITERION_REASON
+
     columns = ("불량 사진 집계", "집계 사진", "불량 사진")
     summary = next((table for table in tables if table.name == "모델 평가 집계"), None)
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
