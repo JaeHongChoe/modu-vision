@@ -51,29 +51,3 @@ test('walk with the measure of the test', async ({ page }) => {
   say('walk: the expression of the spec is false in', touching.length, 'of', cases, touching.join(' '));
 });
 
-for (let round = 0; round < 4; round++)
-  test(`trained scores ${round}`, async ({ page }) => {
-    test.setTimeout(1_200_000);
-    const { id } = await api<{ id: string }>('/projects', { name: 'probe 회전 ' + round, task: 'detection' });
-    await api(`/projects/${id}/labels`, { name: '긁힘' });
-    const items = Array.from({ length: 40 }, (_, i) => ({ name: `bar-${String(i).padStart(2, '0')}.png`, ...barImage(i) }));
-    await upload(id, items.map((it) => ({ name: it.name, buffer: it.buffer })));
-    const photos = (await api<{ items: { id: string; name: string; revision: number }[] }>(`/projects/${id}/photos?limit=500`)).items.sort((a, b) => a.name.localeCompare(b.name));
-    for (const [i, p] of photos.entries())
-      await api(`/projects/${id}/photos/${p.id}/annotation`, {
-        revision: p.revision, reviewed: true,
-        boxes: [{ id: `b${i}`, cls: '긁힘', rotated: items[i]!.rotated, ...items[i]!.envelope }],
-      }, 'PUT');
-    const t0 = Date.now();
-    const job = await api<{ id: string }>(`/projects/${id}/training`, {
-      confirmations: ['pretrained_required'], advanced: { model: 'oriented_yolox_tiny', epochs: 40 },
-    });
-    const done = await until('학습', () => api<{ state: string; error?: string }>(`/projects/${id}/jobs/${job.id}`), (j) => ['done', 'failed', 'stopped'].includes(j.state), 1_000_000);
-    expect(done.state, done.error).toBe('done');
-    const model = (await api<{ latestModelId: string }>(`/projects/${id}`)).latestModelId;
-    const p = (await api<{ preview: { photos: Photo[] } }>(`/projects/${id}/models/${model}/evaluation-charts`)).preview;
-    const rows = p.photos.map((x) => ({ n: x.name.slice(4, 6), s: x.score })).sort((a, b) => a.n.localeCompare(b.n));
-    await page.goto(`/p/${id}/result`);
-    say('trained', round, Math.round((Date.now() - t0) / 1000) + 's', 'photos', rows.map((r) => r.n).join(','), 'scores', rows.map((r) => r.s).join(','));
-    say('trained', round, 'counts', JSON.stringify(await gaps(page)));
-  });

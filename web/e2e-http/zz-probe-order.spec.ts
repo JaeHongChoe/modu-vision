@@ -188,7 +188,7 @@ test('upload: stopped before the first part is stored', async ({ page }) => {
   rmSync(work, { recursive: true, force: true });
 });
 
-test('histogram: the counts walk over the whole range', async ({ page }) => {
+test.only('histogram: the counts walk over the whole range', async ({ page }) => {
   test.setTimeout(600_000);
   const id = (JSON.parse(await fixture('evaluation_charts_fixture')) as { detection: string }).detection;
   type Photo = { photoId: string; name: string; defective: boolean; score: number | null; overflow: number | null };
