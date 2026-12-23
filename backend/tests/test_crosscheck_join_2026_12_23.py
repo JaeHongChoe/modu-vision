@@ -398,16 +398,18 @@ def test_second_account_display_and_disable(reviewers, team):
     vote(other, base, run, "OK")
     assert photo(api, run)["decision"] == "OK"
     run = upload(api, base, ["again.png"])
-    decide(api, run, terminal(api, run), 1, "OK", 0, visibleMs=700).raise_for_status()
-    key = f"second/inspection/{run_id(run)}-1/1"
-    other.post(base + "/review/actions", json=dict(item=key, action="claim")).raise_for_status()
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    # A pass that waits is an ordinary re-check for an inspector: taken by that number and answered in the review.
+    other.post(base + "/review/actions", json=dict(item=f"inspection/{run_id(run)}-1", action="claim")).raise_for_status()
+    look(other, run, 1)
     api.patch(url, json=dict(disabled=True)).raise_for_status()
-    answer = other.post(base + "/review/actions", json=dict(item=key, action="decide", verdict="OK", visibleMs=700))
+    answer = decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=700)
     assert answer.status_code in (401, 403)
     assert photo(api, run)["decision"] == "REVIEW"
 
 
-def test_races_end_in_no_pass(reviewers):
+def test_races_end_in_no_pass(reviewers, team):
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import race
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
 
@@ -422,6 +424,9 @@ def test_races_end_in_no_pass(reviewers):
     new = upload(api, base, ["again.png", "extra.png"])
     summary = terminal(api, new)
     decide(api, new, summary, 2, "OK", 0, visibleMs=700).raise_for_status()
+    # Answered from the list of second checks, which gives a pass that waits only to a manager.
+    member = next(u["id"] for u in team[0].state.accounts.users() if not u["administrator"])
+    api.put(base + "/access/assignment", json=dict(userId=member, role="manager")).raise_for_status()
     key = f"second/inspection/{run_id(new)}-2/1"
     other.post(base + "/review/actions", json=dict(item=key, action="claim")).raise_for_status()
     look(other, new, 2)
@@ -570,14 +575,15 @@ def test_removed_member_and_case(reviewers, team):
     assert not verdicts.two_people("inspect", " inspect ")
     assert verdicts.two_people("inspect", "Inspect")
     percent(api, base, 100)
-    run, _ = first_pass(api, base)
-    key = f"second/inspection/{run_id(run)}-1/1"
-    other.post(base + "/review/actions", json=dict(item=key, action="claim")).raise_for_status()
+    run, summary = first_pass(api, base)
+    # A pass that waits is an ordinary re-check for an inspector: taken by that number and answered in the review.
+    other.post(base + "/review/actions", json=dict(item=f"inspection/{run_id(run)}-1", action="claim")).raise_for_status()
+    look(other, run, 1)
     member = next(u["id"] for u in team[0].state.accounts.users() if not u["administrator"])
     preview = api.get(base + "/access").raise_for_status().json()
     api.put(base + "/access", json=dict(mode="assigned", losingAccess=preview["losingAccess"])).raise_for_status()
     api.put(base + "/access/assignment", json=dict(userId=member, role=None)).raise_for_status()
-    response = other.post(base + "/review/actions", json=dict(item=key, action="decide", verdict="OK", visibleMs=700))
+    response = decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=700)
     assert response.status_code in (403, 404)
     assert photo(api, run)["decision"] == "REVIEW"
 

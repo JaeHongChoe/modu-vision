@@ -889,6 +889,18 @@ def second_item(project, state, request, item):
                  if waits_unseen(row) and (row["run"], str(row["photoId"])) == (run, pid)), item)
 
 
+def require_listed(project, state, request, item):
+    """A second check by its own number, sent by a person who is not told that a first pass waits: only what their own
+    list gives under that number (a reject to confirm, a sorting check). Everything else is an unknown item, in the same
+    words whether a pass waits, nothing waits or there is no such photo. Asked before any claim is looked at; every row
+    is read each time, so that neither the claim nor the time tells the three apart."""
+    if (not item.startswith("second/inspection/")
+            or not blind_role(state, access.role(state, getattr(request.state, "team_actor", None)))):
+        return
+    if item not in [row["id"] for row in entries(project, state, request, only_inspection=True) if not waits_unseen(row)]:
+        raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
+
+
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
     if body.item.startswith(("inspection/", "second/inspection/")):
@@ -950,6 +962,8 @@ def _act(project_id, request, body, *, take=False):
     user=identity(request)
     asked = body.item
     with store.project_lock(project), moves.journaled(project), field_reviews.transaction(project, body) as state:
+        if not take:   # ``take``: the number is the server's own (``second_in_review``)
+            require_listed(project, state, request, asked)
         if body.action in ("claim", "release"):
             body = body.model_copy(update={"item": second_item(project, state, request, body.item)})
         claims=state.setdefault("reviewClaims",{})
