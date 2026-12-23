@@ -201,16 +201,16 @@ function Run({
       : 0;
   const lead =
     queued > 0
-      ? SR.queued(queued, open)
+      ? SR.queued(queued, open, run.reviewCount)
       : headline === 'attention'
         ? run.secondChecks
-          ? M.runLead.attentionWithSecond(open)
-          : M.runLead.attention(open)
+          ? M.runLead.attentionWithSecond(open, run.reviewCount)
+          : M.runLead.attention(open, run.reviewCount)
         : headline === 'abortedAttention'
           ? // 처리하지 못한 사진이 없으면(실시간 검사를 멈춘 경우 등) 그 말을 하지 않는다
             unprocessed > 0
-            ? M.runLead.abortedAttention(open)
-            : SR.attentionAllProcessed(open)
+            ? M.runLead.abortedAttention(open, run.reviewCount)
+            : SR.attentionAllProcessed(open, run.reviewCount)
           : headline === 'aborted' && unprocessed === 0
             ? run.processed === 0
               ? SR.noneProcessed
@@ -448,6 +448,7 @@ function Run({
             <StartBlock
               sorting={run.mode === 'sorting'}
               count={open}
+              total={run.reviewCount}
               allClaimed={list.allClaimed}
               hasProcessingFailure={list.hasProcessingFailure}
               disabled={!first || !!list.pendingError}
@@ -538,6 +539,7 @@ function StartBlock({
   loading,
   sorting,
   count,
+  total,
   disabled,
   onStart,
 }: {
@@ -546,13 +548,14 @@ function StartBlock({
   loading: boolean;
   sorting: boolean;
   count: number;
+  total: number;
   disabled: boolean;
   onStart: () => void;
 }) {
   return (
     <Card pad className="review-start">
       <div>
-        <h2 className="h3">{RS.startTitle(count)}</h2>
+        <h2 className="h3">{RS.startTitle(count, total)}</h2>
         <p className="small muted">
           {loading
             ? M.reviewLoading

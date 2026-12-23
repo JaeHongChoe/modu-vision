@@ -35,6 +35,17 @@ def stand_in_weights(project, model_id, name="best_model.pt"):
     (folder / name).write_bytes(b"stand-in weights of " + model_id.encode())
 
 
+def judged_by(project, model_id):
+    """What a hand-made record of a pass says about the operating model that gave it, as the product stores it.
+
+    A pass that does not name these files is a stop by itself (``model_files`` of ``pass_stops``), so a test about
+    another rule names them."""
+    from backend.api.v2 import model_binding
+    files = model_binding.load(project, model_id)
+    return dict(modelFingerprint=files.digest,
+                designationRevision=len(designation.history(store.metadata(project)[0])))
+
+
 def mark_designated(project_dir, pid, model_id):
     """For tests that stand in a fake model id: record it as the designated operating model."""
     from backend.api.routes_project import _load_project_unfenced

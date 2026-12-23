@@ -1,7 +1,8 @@
 """What a listed photo says of why it is a re-check, read by the screens (``web/src/domain/inspection.ts``).
 
 - A decision taken back from a photo that the model itself sent to a person: the photo is the model's re-check again and
-  has no reason code of its own. The screens know it from the number of its records (``undoneToRecheck``).
+  has no reason code of its own. The answer says it (``undoneToRecheck``), and never in place of a first opinion that is
+  hidden from the reader.
 - A pass that waits for its second person: only a reader who may see that sign is told (``isWaitingPass``).
 - The home screen names the reason of the photos sent back, and says whether it is the reason of all of them."""
 from __future__ import annotations
@@ -23,9 +24,7 @@ def listed(api, run, name):
 
 def undone_to_recheck(row):
     """``undoneToRecheck`` of the screens."""
-    return (not row["needsReview"] and row["decision"] is None and row["verdict"] == "REVIEW"
-            and row["decisionRevision"] >= 2 and not row.get("returnedForDisagreement") and not row.get("secondCheck")
-            and row["reasonCode"] not in ("operator_decision", "legacy_model_reviewed"))
+    return row.get("undoneToRecheck") is True and not row["needsReview"] and row["decision"] is None
 
 
 @pytest.mark.parametrize("said", ["OK", "NG"])

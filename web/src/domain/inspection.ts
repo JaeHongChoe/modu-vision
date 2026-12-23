@@ -145,7 +145,11 @@ export function watchPeriods(
   };
 }
 
-/** 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다. */
+/**
+ * 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다.
+ * 한 사람이 할 일의 길이일 뿐 '재검' 건수가 아니다. 화면의 재검 건수는 언제나 reviewCount다. 사진을 판정하는
+ * 검사자에게는 서버가 나눈 수를 보내지 않으므로 둘이 같다.
+ */
 export const openReviewCount = (
   run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount'>,
 ): number => run.reviewCount - (run.unconfirmedPassCount ?? 0);
@@ -153,10 +157,12 @@ export const openReviewCount = (
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
   const open = runs.filter(
-    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && openReviewCount(r) > 0,
+    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && r.reviewCount > 0,
   );
   const first = open.sort(
     (a, b) =>
+      // 첫 판정이 남은 검사를 두 번째 확인만 남은 검사보다 먼저 연다.
+      Number(!openReviewCount(a)) - Number(!openReviewCount(b)) ||
       Number(!!a.trial) - Number(!!b.trial) ||
       (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
       b.id.localeCompare(a.id),
@@ -164,8 +170,10 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
   return {
     first,
     runs: open.length,
-    total: open.reduce((n, r) => n + openReviewCount(r), 0),
-    trialCount: open.reduce((n, r) => n + (r.trial ? openReviewCount(r) : 0), 0),
+    total: open.reduce((n, r) => n + r.reviewCount, 0),
+    /** total 가운데 두 번째 사람의 확인만 남은 합격 (판정하는 검사자에게는 알리지 않으므로 0) */
+    waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
+    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
   };
 }
 
@@ -322,20 +330,11 @@ export function runReviewLead(run: InspectionRun, rows: readonly InspectionRow[]
 }
 
 /**
- * 모델이 재검으로 보낸 사진에서 사람의 확정을 되돌렸다. 서버는 이 사진에 사유 코드(decision_undone)를 주지 않고
- * 모델의 재검으로 돌려놓으므로, 판정이 없는데 판정 기록이 두 번 이상 있는 것으로 안다. 다른 사람의 판정을 가린
- * 응답(reasonCode가 사람의 판정을 말한다)은 되돌린 것이 아니다.
+ * 모델이 재검으로 보낸 사진에서 사람의 확정을 되돌렸다. 이유 코드(decision_undone)는 없고 서버가 이 표시로만 알린다.
+ * 첫 판정을 가린 응답은 이 표시 없이 평소의 재검으로 온다. 화면은 판정 기록의 수로 추정하지 않는다.
  */
 export const undoneToRecheck = (row: InspectionRow): boolean =>
-  !row.needsReview &&
-  row.decision === null &&
-  row.verdict === 'REVIEW' &&
-  row.decisionRevision >= 2 &&
-  !row.returnedForDisagreement &&
-  !row.handled &&
-  !row.secondCheck &&
-  row.reasonCode !== 'operator_decision' &&
-  row.reasonCode !== 'legacy_model_reviewed';
+  row.undoneToRecheck === true && !row.needsReview && row.decision === null && !row.handled;
 
 /** 한 사람의 합격이 두 번째 사람을 기다린다. 아직 그 사진을 확인할 수 있는 사람에게는 서버가 이 표시를 주지 않는다. */
 export const isWaitingPass = (row: InspectionRow): boolean =>
@@ -352,6 +351,7 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'conflicting_decisions' ||
     row.returnedFor === 'source_decision_waiting' ||
     row.returnedFor === 'settlement_open' ||
+    row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
     row.returnedFor === 'carried_pass_ended'
   )
@@ -387,6 +387,8 @@ export function previousDecisionLine(
     return kind === 'row' ? N.rowSettlementOpen : N.recheckBody(N.recheckReason.settlement_open);
   if (row.returnedFor === 'region_defect')
     return kind === 'row' ? N.rowRegionDefect : N.recheckBody(N.recheckReason.region_defect);
+  if (row.returnedFor === 'record_behind')
+    return kind === 'row' ? N.rowRecordBehind : N.recheckBody(N.recheckReason.record_behind);
   const p = row.previousDecision;
   // 근거가 달라졌다는 말은 서버가 다른 이유를 주지 않은 사진에만 한다.
   const knowsSource =
@@ -539,7 +541,7 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row);
+  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {

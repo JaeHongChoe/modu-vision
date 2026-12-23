@@ -130,13 +130,20 @@ class ProjectContextMiddleware:
         selection = path in {'/api/project/create', '/api/project/open', '/api/project/restore'}
         # /api/v2 names its project in the path; client project/context headers are ignored there (backend/api/v2/scope.py).
         v2_project = v2_path_project_id(path) if scope['type'] == 'http' else None
-        async def readable(project):
-            """Only people who may open the project learn more than that it was not found."""
+        async def readable(project, unread=False):
+            """Only people who may open the project learn more than that it was not found. ``unread`` is the answer while
+            the settings that say who may cannot be read."""
             if not state.get('team_actor'):
                 return True
             from backend.api.v2.access import visible
+            from backend.api.v2.errors import ApiV2Error
             from starlette.concurrency import run_in_threadpool
-            return project['id'] == v2_project and await run_in_threadpool(visible, project, state['team_actor'])
+            if project['id'] != v2_project:
+                return False
+            try:
+                return await run_in_threadpool(visible, project, state['team_actor'])
+            except ApiV2Error:
+                return unread   # True: access.enforce answers with the reason
         async def reject(exc):
             if scope['type'] == 'websocket':
                 await send({'type': 'websocket.close', 'code': 1008})
@@ -167,7 +174,7 @@ class ProjectContextMiddleware:
                 if project is None:
                     identifier = v2_project or (explicit.project_id if explicit else headers.get('x-vision-project'))
                     project = registry.local_project(identifier, HTTPConnection(scope),workspace_id=explicit.workspace_id if explicit else None) if identifier else get_current_project(HTTPConnection(scope))
-                if v2_project and not await readable(project):
+                if v2_project and not await readable(project, unread=True):
                     raise HTTPException(404, 'Unknown project')
                 if explicit and explicit.project_id != project['id']:
                     raise HTTPException(403, 'Explicit context project is not authorized')

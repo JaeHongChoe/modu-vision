@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import HTTPException, Query
 
 from . import store
+from .errors import ApiV2Error
 
 Limit = Annotated[int, Query(ge=1, le=500)]
 Offset = Annotated[int, Query(ge=0)]
@@ -57,6 +58,8 @@ def visible_projects(request):
                         project = exc.project  # still listed; opening it says what is missing
                     if visible(project, actor):
                         yield project
+                except ApiV2Error:   # its settings cannot be read (``access.visible``): the first page says so
+                    request.state.left_out = [*getattr(request.state, "left_out", ()), project]
                 except (ValueError, HTTPException, OSError):
                     continue
             if len(rows) < 64:

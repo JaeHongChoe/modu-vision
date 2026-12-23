@@ -773,6 +773,14 @@ export class FakeInspections {
     return {
       ...row,
       undoRecords: undoRecords(row),
+      ...(row.verdict === 'REVIEW' &&
+      row.decision === null &&
+      row.decisionRevision >= 2 &&
+      !row.needsReview &&
+      !row.returnedForDisagreement &&
+      !row.handled
+        ? { undoneToRecheck: true }
+        : {}),
       defectScore: fakeDefectScore(this.taskOf(run.projectId), row),
       thumbnailUrl: this.imageUrl(run.projectId, run.id, row.id, false),
       previewUrl: this.imageUrl(run.projectId, run.id, row.id, false),

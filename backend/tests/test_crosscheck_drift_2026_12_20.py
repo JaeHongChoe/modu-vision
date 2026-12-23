@@ -376,7 +376,9 @@ def test_real_live_hold_mid_run(watching, monkeypatch):
     hold(project)
     drop("held.png", 180)
     until(lambda: sum(map(len, copies().values())) == 2)
-    assert copies() == {"합격": ["open.png"], "재검": ["held.png"]}
+    # Adjusted: while the hold stands neither photo is a pass, and the pass folder contains passes only.
+    until(lambda: {folder: sorted(names) for folder, names in copies().items()} == {"재검": ["held.png", "open.png"]}, 90)
+    assert rows(api, run)["open.png"][0] == "REVIEW"
     assert rows(api, run)["held.png"][0] == "REVIEW"
     api.post(base + "/drift/watch/release", json=release_body(api, base + "/drift/watch")).raise_for_status()
     drop("after.png", 220)

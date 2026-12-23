@@ -87,8 +87,12 @@ class InspectionPhoto(BaseModel):
     returnedForDisagreement: bool = False
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
-                         "decision_undone", "legacy_history", "settlement_open", "region_defect"] | None = None
+                         "decision_undone", "legacy_history", "record_behind", "settlement_open",
+                         "region_defect"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
+    # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
+    settledPassAsks: bool = False
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.
@@ -97,6 +101,9 @@ class InspectionPhoto(BaseModel):
     # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
     # for a person). None when no decision a person can act on stands.
     undoRecords: Literal["undo", "disagreement"] | None = None
+    # A decision on a photo the model itself sent to a person was taken back: it is the model's re-check again, with the
+    # model's reason. Absent for every other re-check, also for one whose first opinion this reader is not told.
+    undoneToRecheck: bool | None = None
     # A disagreement the photo waits on (``verdicts`` rule 2): the decision that keeps its weight and the
     # other person's opinion (None when that was an undo or a second person's check). A manager settles it.
     disputedDecision: str | None = None
