@@ -48,7 +48,8 @@ jobs:
           echo "install exit ${PIPESTATUS[1]}"
           rm -rf .team-backend .team-engine
       - name: Backend environment for Windows (the lock of the earlier desktop product)
-        run: python -m pip install --quiet --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock
+        run: |
+          python -m pip install --quiet --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock
       - name: Web screens and browser
         shell: bash
         working-directory: web
