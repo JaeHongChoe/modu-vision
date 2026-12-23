@@ -259,7 +259,17 @@ Commit `8860755ba`. What a person said on a photo or a line record before the ac
    A receiver gets the corrections one at a time: 200 took 5.5 to 7.6 s, so 5,000 take about three minutes with a receiver that answers at once, and longer with a slower one. New verdicts take turns with them (`_next_notice`), so neither holds the other back for longer than one notice. Among the corrections the one due longest goes first. The transport has no batches; none were added.
 3. **The upgrade.** `notice_follow.first_start(directory, change)` compares every record once at the first start of a version and tells each receiver one `passes_changed` with `ended`, `standing` and the address of the list. The manager sees the number and the list under operation. It works without a receiver as well. For the locks series: add the name of the change to `notice_follow.CHANGES`; nothing else is needed. Until the count is done, rejects are sent and no other notice of a record still to be compared.
 
-The warning before the setting is changed names the number of point 2 in both directions (`second_check_raise.preview`, field `notices`).
+The warning before the setting is changed says its numbers in both directions (`second_check_raise.preview`, `92fc06b2b`):
+
+| Direction | Fields | What the dialog says |
+| --- | --- | --- |
+| on | `waiting`, `fallen`, together `ended` | the passes that become a re-check: those that wait for their second person, and those of the model that fall because the gate closes |
+| on | `passFolder` | the files of these passes in the pass folders, which move to the re-check folder |
+| off | `standing` | the records that are a pass again |
+| off | `passFolder` | the files that move back to the pass folder |
+| both | `notices` | the notices that go out |
+
+The numbers are counted with the evidence as the setting would leave it. `copies` and `lineAnswers` are always 0: no pass is carried. Tests: `test_notice_follow_2026_12_23.py`, `test_copy_folders_follow_2026_12_23.py` (the files leave the pass folder and come back), `messages.second.test.ts`.
 
 **The model's passes that fall with the setting.** With the check on, a catch that one person confirmed is no evidence until its second person agrees; too few of them close the automatic pass, and what the model passed under it is a re-check. `expected()` had asked only the passes that wait for their own second person. It asks now with the evidence as the setting would leave it (`field_reviews.supposed`, counted in a transaction that is taken back) about the passes of the model as well and about passes of the same picture (`test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches`). Switching the check off goes the other way by the same rule: the catches count again, the gate opens, the pass is one again and its notice is sent; the dialog says that number too. The follow-up compared the passes with the evidence of before when it looked between the two commits of the change; it waits for the count now (`test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it`).
 
@@ -289,13 +299,13 @@ The help of the setting `앞선 판정을 가리고 확인` ended with "다른 �
 | Finding | State | Commit | Test (`test_crosscheck_join_2026_12_23.py` unless named) |
 | --- | --- | --- | --- |
 | J3 | closed, mark removed, assertion untouched | `0df736e21` | `test_raise_before_claim`; `test_check_and_publication_2026_12_23.py` |
-| J8 | closed | `6c5c3898b` | `test_restart_between_rename_and_receipt`; `test_interrupted_copies_2026_12_23.py` |
+| J7 | closed by the merge of `fx-copies-1` (`7e89825d5`) | see section "사본 폴더" of `crosscheck-join-2026-12-23.md` | `test_copy_folders_follow_2026_12_23.py` |
+| J8 | closed | `6c5c3898b`, then `fx-copies-1` | `test_restart_between_rename_and_receipt`; `test_interrupted_copies_2026_12_23.py`, `test_copy_folders_follow_2026_12_23.py` |
 | J12 | closed | `3b861dce8` | `test_reject_before_report_issue`; `test_check_and_publication_2026_12_23.py` |
 | J13 | closed | `0df736e21` | `test_undo_before_transport`; `test_check_and_publication_2026_12_23.py` |
 | J6, J6b | open, line-contract build R14 | mark names it | `test_line_single_good_after_raise`, `test_line_wait_after_switch_off` |
 | J1, J2, J5 | open here | settlement author's branch | marks stay until that merge |
-| J4, J9, J10, J11, J14 | open here | `fx-carried-1` | marks stay until that merge |
-| J7 | open here | `fx-copies-1` | mark stays until that merge |
+| J4, J9, J10, J11, J14 | closed by the merge of `fx-carried-1` (`f359e583b`) | the five commits are named in `crosscheck-join-2026-12-23.md` | `test_record_recovery_2026_12_23.py` |
 
 The case of a stale repeat and its copy shows rule C1: the first start ends the carried pass and moves its copy to the re-check folder with the reason `carried_pass_ended`.
 
@@ -330,3 +340,13 @@ The walk was made at `23ca2eaa8`. Points 2 to 4 of what it asks of this head:
 **A decision in the ordinary review (its J9).** It was still refused here with `already_decided`. `a50035c11` records it as that person's second opinion, exactly as from the list: the same word agrees, another one is a difference of opinion (`review_queue.second_in_review`; `test_second_opinion_in_review_2026_12_23.py`, which compares both ways for the four pairs of words; browser: the last step of `waiting-pass.spec.ts`). Two people cannot be the same person, a claim of a colleague is kept, and a decision on an older revision or policy is refused. The assistant's card for such a photo is the card of any re-check. The test found one more sign of the first opinion: the photo's reason read "작업자가 확인한 판정을 적용했습니다." and the record's reason was empty. Both give the reason from before anybody decided.
 
 **The dialog of the setting (its J2).** It gives the number of notices in both directions, says so when there is none, and says what stays true: "라인 장비가 이미 받은 답은 바뀌지 않으며, 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다." (`messages.second.test.ts`).
+
+## 16. A call with nothing to store
+
+Built in `d68397f26` and `92fc06b2b`.
+
+1. **No ledger without something to write.** The five loops (verdict notices, alert mail, live copies, drift watch, the comparison of the start) and every reader of the ledger (`decision_records.reading`) go on when a project has none. The comparison of a project without an inspection and without a ledger writes nothing down; the ledger that is made later is marked as made by this version in the step that creates it (`carried.born`), so it is not compared for nothing.
+2. **No schema statement on a ledger this process has made sure of.** An opening compares the device, the file number and SQLite's own count of table changes (`pragma schema_version`) with what it saw when it last made sure (`decision_records._shape`). Equal: no schema statement and no write lock. Different, for example after a restore put another file there: the tables are made sure of again. The memory is written only outside a transaction, so tables that are rolled back are not remembered.
+3. **The loops look before they lock.** `_anything_due` for the notices and the mail, `alert_mail.changed` and `_stopped` for the queue of alerts, and the drift watch works on a copy of its state and stores only what differs.
+
+Tests: `test_quiet_ledger_2026_12_23.py`. The fault tests and their limits are unchanged.

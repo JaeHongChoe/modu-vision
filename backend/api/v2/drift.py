@@ -266,7 +266,9 @@ def queue_alerts(directory):
         tick(directory)
     except Exception:  # the daily alerts below must still go out
         logger.exception("Drift watch unavailable")
-    with decision_records.reading(directory) as db:
+    if not (directory / decision_records.FILE).is_file():
+        return   # nothing was decided yet, so no day waits here
+    with decision_records.connection(directory) as db:
         dirty = db.execute("select day,model from mes.drift_dirty limit 1").fetchone()
         if not dirty:
             return

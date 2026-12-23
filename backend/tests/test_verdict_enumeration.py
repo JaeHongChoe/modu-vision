@@ -1469,11 +1469,13 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
     # The check is blind (the default): the second person does not see the first decision and gives their own
     # verdict; giving the other one of pass and reject is recorded as a disagreement.
     assert found[0].get("blind") and "decision" not in found[0], found[0]
-    # Construct the opposite vote from the manager's view. The inspector's photo is also blind.
+    # Construct the opposite vote from the manager's view. The inspector reads the same current verdict (a reject as a
+    # reject, a pass as a re-check), and not who gave it or when.
     first = said(photo(clients["admin"], run, pid))
     assert first in ("OK", "NG")
     if action[1] == "member":
-        assert current["decision"] is None
+        assert ((current["decision"] or current["verdict"]) == ("NG" if first == "NG" else "REVIEW")
+                and current["reviewer"] is None and current["reviewedAt"] is None), current
     other = "NG" if first == "OK" else "OK"
     for step in (dict(action="claim"), dict(action="decide", verdict=other)):
         answer = api.post(base + "/review/actions", json={"item": found[0]["id"], "note": "긁힘이 보입니다.", **step})

@@ -271,8 +271,10 @@ THROTTLE = 2.  # seconds between two looks at one project from the background lo
 
 def _signature(directory, state):
     from . import decision_records
-    with decision_records.reading(directory) as db:
-        newest = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
+    newest = None
+    if (directory / decision_records.FILE).is_file():
+        with decision_records.connection(directory) as db:
+            newest = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
     keys = (state.get("activeModelId"), (state.get(REFERENCE) or {}).get("builtAt"), json.dumps(state.get(HOLD)),
             json.dumps(settings(state)), len(history(state)), len(state.get("designationHistory") or []))
     return newest, keys

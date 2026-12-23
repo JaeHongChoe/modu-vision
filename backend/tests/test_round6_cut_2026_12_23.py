@@ -23,11 +23,11 @@ from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
 
 
-@pytest.mark.parametrize("first, then, word", [("NG", "OK", "불합격"), ("OK", "NG", "재검")])
-def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch, first, then, word):  # noqa: F811
-    """Ruling 1. The record's history marks as standing the decision that ``verdicts.photo`` gives after an undo:
-    the reject the undo brought back. When the undo left a pass, it is no pass (C2): the photo waits for a person
-    and no decision in the history is marked as standing."""
+@pytest.mark.parametrize("first, then", [("NG", "OK"), ("OK", "NG")])
+def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch, first, then):  # noqa: F811
+    """Ruling 1, with the undo rule of 2026-12-23: what a person said before the action they took back is history, so
+    neither their earlier reject nor their earlier pass returns. The photo waits for a person, and no decision in the
+    record's history is marked as standing."""
     app, api = server
     _, base, _ = goodbad(app, api, "되돌린 뒤의 기록")
     stand_in(monkeypatch, held_pass)
@@ -39,11 +39,8 @@ def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch,
     row = photo(api, run)
     record = ledger(api, base)[f"{run_id(run)}-1"]
     standing = [(e["event"], e["decision"], e["revision"]) for e in record["overrideHistory"] if e.get("stands")]
-    assert record["verdict"] == word, record
-    if first == "NG":
-        assert row["decision"] == "NG" and standing == [("decision", "NG", 1)], (row, standing)
-    else:
-        assert row["decision"] is None and passed(api, run) == 0 and standing == [], (row, standing)
+    assert record["verdict"] == "재검", record
+    assert row["decision"] is None and passed(api, run) == 0 and standing == [], (row, standing)
 
 
 def test_a_state_without_the_second_persons_entry_reads_as_waiting():
