@@ -344,8 +344,12 @@ def _rows(history):
     return [dict(zip(("revision", "event", "previous", "decision", "actor", "at"), row)) for row in history.rows]
 
 
-def _said(entry):
-    return tuple(entry.get(key) for key in SAID)
+def _same(mine, theirs):
+    """Is this entry of the ledger the photo's own row? An author or a time that is damaged there (no version writes a blank
+    or another kind) says nothing else: otherwise the person who decides the photo again would be told that its inspection
+    is the older one."""
+    return all(mine.get(key) == theirs.get(key) or key in ("actor", "at") and not (
+        isinstance(theirs.get(key), str) and theirs[key].strip()) for key in SAID)
 
 
 def newer(rows, entries):
@@ -353,11 +357,11 @@ def newer(rows, entries):
     ``parted``: the two differ from some action on, so neither is simply the older one."""
     common = 0
     for mine, theirs in zip(rows, entries):
-        if isinstance(theirs, dict) and (mine["revision"] != theirs.get("revision") or _said(mine) != _said(theirs)):
+        if isinstance(theirs, dict) and (mine["revision"] != theirs.get("revision") or not _same(mine, theirs)):
             break
         common += 1
-    known = {_said(row) for row in rows[common:]}
-    rest = [entry for entry in entries[common:] if not isinstance(entry, dict) or _said(entry) not in known]
+    rest = [entry for entry in entries[common:] if not isinstance(entry, dict)
+            or not any(_same(row, entry) for row in rows[common:])]
     return rest, bool(rest) and common < len(rows)
 
 

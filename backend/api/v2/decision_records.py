@@ -8,6 +8,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import re
 from pathlib import Path
 import secrets
@@ -376,7 +377,7 @@ def restore_sorting(record, directory, modes):
             return
         root = directory / "inspections" / run
         path = root / "run.sqlite"
-        if root.parent.is_symlink() or root.is_symlink() or path.is_symlink() or not path.is_file():
+        if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -1256,8 +1257,7 @@ def decision_response(request, project, rows, limit, format):
     for row in rows:
         restore_sorting(row, directory, modes)
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
-        if "overrideHistory" in row:
-            row["overrideHistory"] = shown_history(row["overrideHistory"])
+        row["overrideHistory"] = shown_history(row.get("overrideHistory"))   # one damaged record takes no list from the others
         if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
             review_state = store.metadata(project)[0]
         show_verdict(row, review_state)
@@ -1284,7 +1284,7 @@ def decision_response(request, project, rows, limit, format):
             for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
                 row.pop(key, None)
         assignment = field_evidence.assigned(row)
-        if row.get("fieldAssignment") and (not assignment or assignment.get("withdrawn")):
+        if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
             row["fieldAssignment"] = None
         elif assignment.get("stream") == "audit" and audit_pending(row):
             hide_pending_prediction(row)

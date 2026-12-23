@@ -2089,7 +2089,7 @@ def index_gaps(db, deleted=()):
           and json_extract(d.body,'$.humanVerdict') is not null
           and json_extract(d.body,'$.decisionSourceRun') is null
           and json_extract(d.body,'$.verdict') != '재검'
-          and (coalesce(json_array_length(d.body,'$.overrideHistory'),0)=0
+          and (coalesce(json_type(d.body,'$.overrideHistory'),'null')='null' or json_extract(d.body,'$.overrideHistory')='[]'
                or not exists (select 1 from mes.photo_decisions p
                           where p.run=json_extract(d.body,'$.runId') and p.pid=json_extract(d.body,'$.rowId')
                             and p.decision=json_extract(d.body,'$.humanVerdict')))""") if run}

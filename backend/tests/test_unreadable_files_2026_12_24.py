@@ -224,6 +224,7 @@ def member(plant):  # noqa: F811
     with store.transaction(plant.odd.project) as state:
         state["accessMode"] = "assigned"   # nobody has a role in it whom nobody gave one
     plant.client.put(plant.other.base + "/access/assignment", json=dict(userId=user["id"], role="inspector")).raise_for_status()
+    plant.client.get(plant.odd.base).raise_for_status()   # the server has read who works there, as after every change of it
     client = TestClient(plant.app, base_url=ORIGIN)
     client.headers.update(login(client, "neighbour"))
     yield client
@@ -271,11 +272,17 @@ def test_one_project_keeps_no_page_from_everybody(plant, told, member, form, whi
             assert re.search("통보.*보내지 못합니다.*이전 합격이 그대로 남으니", said["message"])
             plant.refused(odd, unstarted.START)
             assert told.verdicts(odd.run)[before:] == []   # its address is in the ledger
+        else:
+            until(lambda: told.verdicts(odd.run)[before:] == [REVIEW], 30)
         plant.works(plant.other)
     finally:
         for back in backs:
             back()
     until(lambda: stopped_now(plant, odd) is None and plant.folder(odd) == PASS, 60)
+    if form == "catalogue" and while_running:
+        # Its live inspection reads the settings all the time: it stopped, says so, and a person continues it, as before.
+        assert plant.client.get(odd.watch).json()["stopReason"]
+        plant.client.post(odd.watch + "/watch/resume").raise_for_status()
     plant.works(odd)
     until(lambda: told.verdicts(odd.run)[before:] == [REVIEW, PASS], 30)
     assert plant.client.get("/api/v2/home").json()["stoppedProjects"] == []
