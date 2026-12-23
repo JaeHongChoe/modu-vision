@@ -252,6 +252,14 @@ export function createHttpSite(
         },
         body: JSON.stringify({ name, outputName }),
       }),
+    confirmServerFolder: (id, revision) =>
+      http.json<RegisteredFolder>(
+        `/server/inspection-folders/${encodeURIComponent(id)}/confirm-output`,
+        {
+          method: 'POST',
+          headers: { ...(revision != null && { 'X-Modu-Folder-Revision': revision }) },
+        },
+      ),
     addAllowedFolder: (body) =>
       http.json<AllowedFolder>('/server/inspection-folders/roots', {
         method: 'POST',

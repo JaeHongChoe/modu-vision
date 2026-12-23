@@ -56,7 +56,7 @@ def findings(floor):
     shown = floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
     items = [item for item in (shown or {"items": []})["items"] if item["finding"]]
     if shown:
-        assert shown["found"] + shown["elsewhere"] == len(items)
+        assert shown["found"] + shown["elsewhere"] + shown["unlisted"] == len(items)
     return items
 
 
@@ -235,6 +235,10 @@ def test_a_start_finds_the_file_that_is_in_no_list(floor):  # noqa: F811
     a_start(floor.project)
     assert floor.files(part.run) == [(part.pid, REJECT)]
     assert [path.name for path in (floor.out / PASS).iterdir()] == [f"{'b' * 32}-1-other.png"]
+    # Nor is it in the pass folder unseen (cross-check AC6): no project here has the inspection, so a person is told.
+    unlisted = next(item for item in findings(floor) if item["state"] == "unlisted")
+    assert unlisted["file"].startswith(f"{PASS}/{'b' * 32}") and unlisted["run"] == ""
+    acknowledge(floor, unlisted).raise_for_status()
     found(floor, part, REJECT)
 
 

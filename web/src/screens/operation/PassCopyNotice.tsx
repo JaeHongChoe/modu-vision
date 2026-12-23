@@ -22,6 +22,8 @@ const STATE: Record<PassCopyIssue['state'], string> = {
   unclear: M.stateUnclear,
   found: M.stateFound,
   elsewhere: M.stateElsewhere,
+  foreign: M.stateForeign,
+  unlisted: M.stateUnlisted,
 };
 /** 서버가 옮길 수 없어, 사람이 꺼냈다고 밝혀야 기록할 수 있는 사본 */
 const byHand = (item: PassCopyIssue) =>
@@ -30,33 +32,42 @@ const byHand = (item: PassCopyIssue) =>
   (item.state === 'found' && item.place === '합격');
 /** 사본이 지금 어디에 있고 어디에 있어야 하는지 */
 const whereabouts = (item: PassCopyIssue) =>
-  item.state === 'found'
-    ? item.place === '합격'
-      ? M.foundInPlace
-      : item.place
-        ? M.foundMoved(item.place)
-        : M.foundGone
-    : item.state === 'elsewhere' && item.place
-      ? M.elsewhereWay(item.place)
-      : item.target
-        ? M.way(item.place, item.target)
-        : null;
+  item.state === 'foreign' || item.state === 'unlisted'
+    ? null
+    : item.state === 'found'
+      ? item.place === '합격'
+        ? M.foundInPlace
+        : item.place
+          ? M.foundMoved(item.place)
+          : M.foundGone
+      : item.state === 'elsewhere' && item.place
+        ? M.elsewhereWay(item.place)
+        : item.target
+          ? M.way(item.place, item.target)
+          : null;
 /**
  * 제목은 사람이 가장 먼저 처리해야 할 일을 말한다. 합격을 거둔 부품이 넘어갔을 수 있는 것, 합격 기록 없이 합격 폴더에
- * 있던 것, 합격 사본이 만들어졌는지 모르는 것, 합격 사본이 다른 폴더에 있는 것, 서버가 다시 옮기는 것의 순서다.
+ * 있던 것, 기록에 없는 합격 사본, 합격 사본이 만들어졌는지 모르는 것, 합격 사본이 다른 폴더에 있는 것, 서버가 다시 옮기는
+ * 것, 아직 비교하지 못한 것의 순서다.
  */
 export const passCopyTitle = (issues: PassCopyIssues) =>
   issues.missing || issues.released || issues.unconfirmed
     ? M.title
     : issues.found
       ? M.titleFound
-      : issues.unclear
-        ? M.titleUnclear
-        : issues.elsewhere
-          ? M.titleElsewhere
-          : issues.waiting || !issues.settingsUnreadSince
-            ? M.titleWaiting
-            : M.titleUnread;
+      : issues.foreign || issues.unlisted
+        ? M.titleUnlisted
+        : issues.unclear
+          ? M.titleUnclear
+          : issues.elsewhere
+            ? M.titleElsewhere
+            : issues.waiting
+              ? M.titleWaiting
+              : issues.settingsUnreadSince
+                ? M.titleUnread
+                : issues.notCompared
+                  ? M.titleNotCompared
+                  : M.titleWaiting;
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
 /** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있고, 한 사본에 확인할 일이 둘일 수 있다 */
@@ -161,7 +172,11 @@ export function PassCopyNotice({
   const unclear = issues.unclear ?? 0;
   const found = issues.found ?? 0;
   const elsewhere = issues.elsewhere ?? 0;
-  const forPerson = issues.missing + released + unsure + unclear + found + elsewhere;
+  const foreign = issues.foreign ?? 0;
+  const unlisted = issues.unlisted ?? 0;
+  const forPerson =
+    issues.missing + released + unsure + unclear + found + elsewhere + foreign + unlisted;
+  const notCompared = issues.notCompared;
   const shown = forPerson + issues.waiting;
   const unread = issues.settingsUnreadSince;
   const title = passCopyTitle(issues);
@@ -173,9 +188,24 @@ export function PassCopyNotice({
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
       {found > 0 && <p>{M.found(found)}</p>}
+      {unlisted > 0 && <p>{M.unlisted(unlisted)}</p>}
+      {foreign > 0 && <p>{M.foreign(foreign)}</p>}
       {unclear > 0 && <p>{M.unclear(unclear)}</p>}
       {elsewhere > 0 && <p>{M.elsewhere(elsewhere)}</p>}
       {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
+      {notCompared && (
+        <>
+          <p>{M.notCompared(operationStamp(notCompared.since, clock?.timeZone ?? 'UTC'))}</p>
+          <ul aria-label={M.notComparedLabel}>
+            {notCompared.folders.map(({ folder: name, reason }) => (
+              <li key={name}>
+                {M.notComparedFolder(outputFolderLabel(folders.data, name), reason)}
+              </li>
+            ))}
+            {notCompared.inspections > 0 && <li>{M.notComparedRuns(notCompared.inspections)}</li>}
+          </ul>
+        </>
+      )}
       {(issues.folderChanged ?? 0) > 0 && <p>{M.folderChanged(issues.folderChanged ?? 0)}</p>}
       {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
       {(issues.acknowledged ?? 0) > 0 && (
@@ -188,16 +218,23 @@ export function PassCopyNotice({
           <li key={keyOf(item)}>
             <strong>{item.folderChanged ? M.stateFolderChanged : STATE[item.state]}</strong>
             {' · '}
-            {M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
-            {' · '}
-            {number(item)}
-            {whereabouts(item) && ` · ${whereabouts(item)}`}{' '}
-            <Link
-              className="link"
-              to={operatePath(project.id, `inspect/${encodeURIComponent(item.run)}`)}
-            >
-              {M.link}
-            </Link>
+            {item.run
+              ? M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))
+              : M.itemFolder(folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
+            {item.run && (
+              <>
+                {' · '}
+                {number(item)}
+                {whereabouts(item) && ` · ${whereabouts(item)}`}
+                {item.cause && ` · ${M.cause[item.cause]}`}{' '}
+                <Link
+                  className="link"
+                  to={operatePath(project.id, `inspect/${encodeURIComponent(item.run)}`)}
+                >
+                  {M.link}
+                </Link>
+              </>
+            )}
             {canAcknowledge && item.state !== 'waiting' && !target && (
               <>
                 {' '}
@@ -244,13 +281,14 @@ export function PassCopyNotice({
         <form onSubmit={submit} aria-label={M.formLabel} noValidate>
           <p className="small">
             {M.target(
-              target.map((item) => item.name ?? M.unnamed),
+              target.map((item) => item.name ?? (item.run ? M.unnamed : (item.file ?? M.unnamed))),
               target.length,
             )}
           </p>
           {target.map((item) => (
             <p className="small" key={keyOf(item)}>
-              {number(item)} · {folder(item)}
+              {item.run && `${number(item)} · `}
+              {folder(item)}
             </p>
           ))}
           <div className="field">

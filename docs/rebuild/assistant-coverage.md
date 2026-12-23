@@ -280,6 +280,7 @@
 | `DELETE /api/v2/server/inspection-folders/roots/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 서버가 읽을 수 있는 경로의 허용 해제는 관리자가 직접 수행합니다. |
 | `DELETE /api/v2/server/inspection-folders/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 공유 폴더 접근 해제는 관리자가 직접 수행합니다. |
 | `PATCH /api/v2/server/inspection-folders/{identifier}` | 직접 사용 | direct | — | 관리자 | admin | 다른 검사에서 참조하는 서버 경로의 이름은 관리자가 직접 변경합니다. |
+| `POST /api/v2/server/inspection-folders/{identifier}/confirm-output` | 직접 사용 | direct | — | 관리자 | admin | 판정별 복사 폴더의 확인은 관리자가 공유 폴더 연결을 직접 확인한 뒤 수행합니다. |
 | `POST /api/v2/server/inspection-folders/{identifier}/release` | 직접 사용 | direct | — | 관리자 | admin | 합격 폴더에 사본이 남은 등록의 해제는 관리자가 비밀번호를 다시 입력하고 직접 수행합니다. |
 | `GET /api/v2/server/member-allowances` | 직접 사용 | direct | — | 구성원 | read | 로그인한 계정의 허용량 잔여 상태는 화면에서 직접 확인합니다. |
 | `GET /api/v2/server/original-transfers` | 직접 사용 | direct | — | 관리자 | admin | 설치 전체 프로젝트의 원본 이전 상태는 관리자 화면에서 확인합니다. |
@@ -292,5 +293,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 287개 중 도구 178개.
+전체 288개 중 도구 178개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

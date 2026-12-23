@@ -25,7 +25,8 @@ from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
 from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 
 MEMORY = ((carried, ("_built", "_dirty", "_stale", "_behind", "_checking", "_failed", "_without_settings")),
-          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting", "_unseen", "_corrected")),
+          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting", "_unseen", "_corrected", "_unread_runs", "_open_since",
+                         "_closed")),
           (pass_stops, ("_unread", "_said", "_not_started")), (decision_records, ("_sure",)))
 
 
@@ -44,7 +45,7 @@ class Plant:
         out = self.place / "out"
         known = set(out.iterdir())
         self.client.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
-        copy, = {path for path in out.iterdir() if not path.name.startswith(".")} - known
+        copy, = {path for path in out.iterdir() if path.is_dir() and not path.name.startswith(".")} - known
         watch = self.client.post(base + "/models/model/inspections/watch",
                                  json={"folder": f"cam{number}", "quietSeconds": .1}).raise_for_status()
         part = self.parts[name] = SimpleNamespace(

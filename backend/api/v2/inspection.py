@@ -424,16 +424,21 @@ def pending_rows(request, project, root, recipe, db, load_model):
                 # A share that went away leaves an empty folder at the same path, and another file system can be
                 # connected there. A copy written there is on record as sorted, and nobody downstream ever sees it.
                 # An earlier version recorded only the inode, which two file systems can share.
+                # The mark in the folder tells it (``registry.MARK``); a share has another device number after a reconnect.
                 identity = recipe.get("watchCopyIdentity")
-                if identity not in (None, [st.st_dev, st.st_ino]) or (
-                        identity is None and recipe.get("watchCopyInode") not in (None, st.st_ino)):
+                if output.mark != registry.CONFIRMED and (identity not in (None, [st.st_dev, st.st_ino]) or (
+                        identity is None and recipe.get("watchCopyInode") not in (None, st.st_ino))):
                     raise ApiV2Error(409, "folder_changed", "판정별 복사 폴더가 바뀌었습니다. 공유 폴더 연결을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
+                live_copies.closed(project, options["copyTo"], None if output.mark == registry.CONFIRMED else output.mark)
+                if output.mark != registry.CONFIRMED:   # the photos are judged; their copies stay due and are shown
+                    request.app.state.inspection_shutdown.wait(1)
+                    continue
                 try:
                     copy_watch_results(root, db, fd, recipe=recipe, project=project,
                                        registration=getattr(output, "registration", None))
                     live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
                 except ApiV2Error as exc:
-                    if exc.code != "disk_nearly_full":
+                    if exc.code not in ("disk_nearly_full", "copy_folder_no_answer"):
                         raise
                     logging.warning("%s", exc.message)
                     request.app.state.inspection_shutdown.wait(10)
@@ -529,7 +534,7 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, regist
             if published and passed:
                 staged.confirm()
         if published:  # otherwise the verdict changed first: sorted again next time
-            live_copies.record_copy(project, db, root, pid, label, name)
+            live_copies.record_copy(project, db, root, pid, staged.label, staged.name, compared=staged.label != label)
 
 
 def recover_watches(app):
@@ -1367,8 +1372,9 @@ def start_watch(project_id: str, model_id: str, request: Request, body: watch.Wa
         identity = folders.enter_context(_watch_input(request, source, fd))
         copy_identity = None
         if body.copyTo:
-            dest, output = folders.enter_context(registry.registered(request, "output", body.copyTo, use=use))
+            dest, output = copies = folders.enter_context(registry.registered(request, "output", body.copyTo, use=use))
             registry.overlap(source, dest)
+            registry.confirmed(copies)
             opened = os.fstat(output)
             copy_identity = [opened.st_dev, opened.st_ino]
         return start(request, project, model_id, (), body.folder, body.model_dump(), folder_identity=identity,
@@ -3016,6 +3022,7 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
     project = routes._project(request)
     use = dict(project=project["project_dir"], watch=False, copying=True)
     with registry.registered(request, "output", body.folder, use=use) as output:
+        registry.confirmed(output)
         return sorted_copy(root, body.folder, output[1], project_name=project["name"],
                            unprocessed=facts["total"] - facts["processed"], zone=zone, project=project,
                            registration=getattr(output, "registration", None))
@@ -3131,15 +3138,9 @@ def _copy_plan(db, plan, label_limit, project=None, run_id=None, ledger=None):
     return version, spec, now
 
 
-def _ledger_version(ledger):
-    """Changes with every commit of another connection to the decision ledger."""
-    return ledger.execute("pragma mes.data_version").fetchone()[0] if ledger is not None else None
-
-
 def _passes_changed(db, project, spec, before, passes, ledger):
-    """Inside the locks of the publication: is a photo that the plan copies as a pass none any more? The caller
-    has seen that the inspection itself did not change, so only a change of the project or of its ledger can have
-    done that."""
+    """Inside the locks of the publication: is a photo that the plan copies as a pass none any more? It is asked always:
+    not everything that stops a pass has a version (``pass_stops.not_started``, a file that cannot be read now)."""
     now = copy_verdict.moment(db, project, before.run, spec, ledger=ledger, photo_ids=passes)
     return any(_copy_label_now(db, db.execute(_COPY_ROWS + " and p.id=?", (pid,)).fetchone(), spec, -1, now)[2]
                for pid in passes)
@@ -3161,6 +3162,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
+    late = False
     try:
         from .lifecycle import check_space
 
@@ -3168,7 +3170,6 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
         with (child_directory(parent_fd, stage) as stage_fd, connection(root) as db,
               decision_records.connection(root.parent.parent) if project is not None else nullcontext() as ledger,
               SpooledTemporaryFile(max_size=1 << 20, mode="w+", encoding="utf-8", dir=root) as plan):
-            read = _ledger_version(ledger)   # before the plan reads it: a commit in between is asked about again
             version, spec, planned = _copy_plan(db, plan, os.fpathconf(stage_fd, "PC_NAME_MAX"), project, root.name,
                                                 ledger)
             prefix = display_names.TRIAL_PREFIX if spec.get("trial") else ""
@@ -3197,14 +3198,14 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                 raise ApiV2Error(422, "invalid_copy_folder", f"폴더 이름을 {minimum}바이트 이상 쓸 수 있는 복사 폴더를 고르십시오.")
             base = display_names.run_export_name(project_name, spec, zone, scope=scope,
                                                  byte_limit=limit - 36 if limit > 0 else 219)
-            snapshot = copy_folder_name(parent_fd, base, zone)
+            snapshot, output = copy_folder_name(parent_fd, base, zone), live_copies.identity(parent_fd)
             # data_version is meaningful only on the same connection. Prevent any other
             # writer from committing between the final comparison and publication. The project lock keeps its
             # settings as they are compared here until the folder is published.
             with store.project_lock(project) if project is not None else nullcontext():
                 if listed := project is not None and spec["mode"] != "sorting":
                     # What is about to be published is stored first, and compared with what is there if this stops.
-                    place = dict(registration=registration, output=live_copies.identity(parent_fd), inside=inside)
+                    place = dict(registration=registration, output=output, inside=inside)
                     live_copies.plan(ledger, root.name, folder, files, snapshot=snapshot, stage=stage, **place)
                     ledger.commit()
                 try:
@@ -3213,7 +3214,6 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                         ledger.execute("begin immediate")   # rule C5: the check below and the rename are one step
                     if (version != db.execute("pragma data_version").fetchone()[0]
                             or project is not None and passes
-                            and (read != _ledger_version(ledger) or store.metadata(project)[0] != planned.state)
                             and _passes_changed(db, project, spec, planned, passes, ledger)):
                         # A pass drawn for the two-person check since the plan was made is no pass now: the pass
                         # folder would hold it.
@@ -3223,11 +3223,19 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                         # The inspection says by itself where its files were put, also when the ledger is lost.
                         live_copies.exported(db, snapshot, folder, [(pid, name, label) for pid, name, _, label in files],
                                              **place)
-                    os.rename(stage, snapshot, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                    live_copies.show(parent_fd, folder, stage, snapshot,
+                                     listed and (lambda: live_copies.settle(project, retry=True, wait=0)))
+                    # The inspection first: a stop between the two leaves a plan, which is compared with what is there.
+                    db.commit()
                     if listed:
                         live_copies.published(ledger, root.name, snapshot)
                         ledger.commit()
-                    db.commit()
+                except live_copies.NoAnswer:   # it can still become visible: the plan stays, and is compared later
+                    db.rollback()
+                    if listed:
+                        ledger.rollback()
+                    late = True
+                    raise
                 except BaseException:
                     db.rollback()
                     if listed:
@@ -3239,7 +3247,8 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                 # files were written was not listed yet when it did.
                 live_copies.compare(project, "c.run=? and c.snapshot=?", (root.name, snapshot))
     finally:
-        shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
+        if not late:
+            shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
     if listed:
         live_copies.settle(project)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

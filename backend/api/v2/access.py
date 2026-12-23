@@ -487,7 +487,7 @@ ROUTES = {
     "put_region_draft": "label", "delete_region_draft": "label",
     "list_registered_folders": "admin", "add_registered_folder": "admin",
     "rename_registered_folder": "admin", "remove_registered_folder": "admin",
-    "release_registered_folder": "admin",
+    "release_registered_folder": "admin", "confirm_output_folder": "admin",
     "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
     "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",

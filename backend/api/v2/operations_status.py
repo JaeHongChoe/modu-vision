@@ -141,7 +141,7 @@ class PassCopyIssue(BaseModel):
                              "and a per-verdict copy has its own")
     name: str | None
     folder: str
-    state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere"]
+    state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "unlisted"]
     at: str
     file: str | None = Field(None, description="the copy's file name in the pass folder; for a per-verdict copy, "
                              "its place below the output folder")
@@ -153,8 +153,25 @@ class PassCopyIssue(BaseModel):
     # the folder it lies in, and the pass folder.
     place: str | None = None
     target: str | None = None
-    finding: int | None = Field(None, description="found, elsewhere: the number of the finding, to acknowledge it with")
+    cause: Literal["name_taken", "other_file", "not_comparable"] | None = Field(
+        None, description="waiting for the pass folder: a different file has the name there, the file is not the photo that was "
+                          "judged, or nothing on record says what that photo held")
+    finding: int | None = Field(None, description="found, elsewhere, foreign, unlisted: the number of the finding, to acknowledge it with")
     other: str | None = Field(None, description="found, elsewhere: a second, different file that had the same name and was kept")
+
+
+class FolderNotCompared(BaseModel):
+    folder: str
+    reason: Literal["no_answer", "unconfirmed", "missing", "other"] = Field(
+        description="it did not answer; an administrator has still to confirm it; its mark is gone; it is another folder")
+
+
+class CopiesNotCompared(BaseModel):
+    """What the server could not read, look into or compare yet. It asks again in every round, and puts nothing new into a
+    folder that is not confirmed."""
+    since: str
+    folders: list[FolderNotCompared]
+    inspections: int = Field(description="inspections whose copies could not be read")
 
 
 class PassCopyIssues(BaseModel):
@@ -169,7 +186,10 @@ class PassCopyIssues(BaseModel):
     staged file nor its copy: it may have reached the pass folder and been taken from there. The server does not copy it
     again. A start asks the folders themselves. ``found``: a file was in the pass folder without a pass on record, and was
     moved out at that time; the next process may have taken the part before. ``elsewhere``: the photo is a pass and its file
-    lies in another folder. The server does not move that one by itself, only after a person confirmed the photo again."""
+    lies in another folder. The server does not move that one by itself, only after a person confirmed the photo again.
+    ``foreign``: another folder is connected in the place of the output folder, and in its pass folder lies a file that has
+    the name of a copy and is not the photo; it was left there. ``unlisted``: a per-verdict copy that is on no record (made
+    after the backup that was restored) has files in its pass folder; ``run`` is empty and ``photoId`` 0."""
     missing: int
     waiting: int
     released: int = 0
@@ -177,12 +197,15 @@ class PassCopyIssues(BaseModel):
     unclear: int = 0
     found: int = 0
     elsewhere: int = 0
+    foreign: int = 0
+    unlisted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.
     acknowledged: int = 0
     # The project's settings cannot be read since then: the files of every pass were moved to the review folder.
     settingsUnreadSince: str | None = None
+    notCompared: CopiesNotCompared | None = None
     items: list[PassCopyIssue]
     next: int | None = Field(None, description="the offset of the next page of items")
 
@@ -197,8 +220,8 @@ class UpgradedPassCopies(BaseModel):
 
 
 class PassCopyRef(BaseModel):
-    run: str = Field(min_length=1, max_length=200)
-    photoId: int = Field(ge=1, le=2**63 - 1)
+    run: str = Field(max_length=200)
+    photoId: int = Field(ge=0, le=2**63 - 1)
     publication: str | None = Field(None, max_length=300, description="which copy; omitted: the photo's only open one")
     finding: int | None = Field(None, ge=1, le=2**63 - 1, description="the item's own number, when it has one")
 

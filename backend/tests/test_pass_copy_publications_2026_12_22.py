@@ -202,24 +202,33 @@ def test_a_stop_of_the_project_between_the_two_looks_is_not_a_pass(line, monkeyp
     assert receipt(project, run) == (1, "재검", None) and not list((share / "out").glob("합격/*.png"))
 
 
-def test_the_ledger_is_free_while_the_file_appears_in_the_pass_folder(line, monkeypatch):  # noqa: F811
-    """The plan is committed before the rename: an output folder that takes its time holds up no decision's record."""
+def test_a_folder_that_takes_its_time_holds_up_the_ledger_only_for_the_bound(line, monkeypatch):  # noqa: F811
+    """The plan is committed before the rename. The rename itself has the ledger, so that no hold is stored between the last
+    question and the moment the file can be taken (AC1), but only for ``LOCKED_SECONDS``: an output folder that takes its
+    time holds up no decision's record for longer. Until 2026-12-23 the ledger was free at that moment, and the hold came
+    too late."""
     _, project, run, share, _, _ = line
-    replace, free = os.replace, []
+    monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .5)
+    replace, began, answer = os.replace, Event(), Event()
 
-    def renamed(source, name, *args, **kwargs):
+    def silent(source, name, *args, **kwargs):
         if kwargs.get("src_dir_fd") is not None and name.endswith("part.png"):
-            with closing(sqlite3.connect(store.v2_dir(project) / decision_records.FILE, timeout=.2,
-                                         isolation_level=None)) as db:
-                db.execute("begin immediate")
-                db.execute("rollback")
-            free.append(True)
+            began.set()
+            assert answer.wait(60)
         return replace(source, name, *args, **kwargs)
 
-    monkeypatch.setattr(os, "replace", renamed)
+    monkeypatch.setattr(os, "replace", silent)
     (share / "in" / "part.png").write_bytes(shade(200))
+    try:
+        assert began.wait(30)
+        with closing(sqlite3.connect(store.v2_dir(project) / decision_records.FILE, timeout=10, isolation_level=None)) as db:
+            db.execute("begin immediate")
+            db.execute("rollback")
+        assert not answer.is_set() and receipt(project, run)[0] == 0
+    finally:
+        answer.set()
     until(lambda: receipt(project, run)[0] == 1)
-    assert free == [True] and receipt(project, run) == (1, "합격", None)
+    assert receipt(project, run) == (1, "합격", None)
 
 
 def test_a_pass_is_asked_about_with_the_model_that_gave_it(line, monkeypatch):  # noqa: F811
@@ -249,12 +258,12 @@ def test_a_stop_of_the_project_after_the_publication_takes_the_copy_back(line, m
 
     def look(*args, **kwargs):
         asked.append(whole(*args, **kwargs))
-        return asked[-1] if len(asked) < 3 else "재검"
+        return asked[-1] if len(asked) < 4 else "재검"   # the third is asked with the ledger held, at the rename (AC1)
 
     monkeypatch.setattr(inspection, "watch_copy_label", look)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: rows(project) and status_of_copy(project) == ("moved", None))
-    assert asked[:3] == ["합격"] * 3
+    assert asked[:4] == ["합격"] * 4
     assert not list((share / "out").glob("합격/*.png")) and len(list((share / "out").glob("재검/*.png"))) == 1
 
 

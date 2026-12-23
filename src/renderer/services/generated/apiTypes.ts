@@ -867,6 +867,12 @@ export type ConvertRequest = {
   boxes: Array<[number, number, number, number]>;
 };
 
+export type CopiesNotCompared = {
+  since: string;
+  folders: Array<FolderNotCompared>;
+  inspections: number;
+};
+
 export type CreateRun = {
   source_folder: string;
   task: "classification" | "detection" | "segmentation" | "anomaly";
@@ -2004,6 +2010,11 @@ export type FolderName = {
   outputName?: string | null;
 };
 
+export type FolderNotCompared = {
+  folder: string;
+  reason: "no_answer" | "unconfirmed" | "missing" | "other";
+};
+
 export type FolderRegistration = {
   name: string;
   outputName?: string | null;
@@ -3009,13 +3020,14 @@ export type PassCopyIssue = {
   publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "unlisted";
   at: string;
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
   place?: string | null;
   target?: string | null;
+  cause?: "name_taken" | "other_file" | "not_comparable" | null;
   finding?: number | null;
   other?: string | null;
 };
@@ -3028,10 +3040,13 @@ export type PassCopyIssues = {
   unclear?: number;
   found?: number;
   elsewhere?: number;
+  foreign?: number;
+  unlisted?: number;
   folderChanged?: number;
   moved?: number;
   acknowledged?: number;
   settingsUnreadSince?: string | null;
+  notCompared?: CopiesNotCompared | null;
   items: Array<PassCopyIssue>;
   next?: number | null;
 };
@@ -3659,6 +3674,7 @@ export type RegisteredFolder = {
   input: string | null;
   output: string | null;
   outputName?: string | null;
+  outputMark?: "confirmed" | "unconfirmed" | "missing" | "other" | null;
   issues?: {
     [key: string]: string;
   };
@@ -5405,6 +5421,7 @@ export interface ApiResponseBody {
   "POST /api/v2/server/inspection-folders": RegisteredFolder;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolder;
   "PATCH /api/v2/server/inspection-folders/{identifier}": RegisteredFolder;
+  "POST /api/v2/server/inspection-folders/{identifier}/confirm-output": RegisteredFolder;
   "GET /api/v2/server/member-allowances": MemberAllowances;
   "GET /api/v2/server/original-transfers": OriginalTransfers;
   "GET /api/v2/server/pretrained": PretrainedFiles;

@@ -96,6 +96,15 @@ export const admin = {
     renameInput: (name: string | null) => (name ? `'${name}'의 새 이름` : undefined),
     save: '저장',
     cancel: '취소',
+    /** 이전 버전에서 등록했거나 확인 파일이 없어진 판정별 복사 폴더를 관리자가 확인한다 */
+    confirm: '복사 폴더 확인',
+    confirmAria: (name: string) => `'${name}' 복사 폴더 확인`,
+    confirmTitle: '이 경로에 연결된 폴더가 등록한 판정별 복사 폴더입니까?',
+    confirmBody:
+      '먼저 공유 폴더가 연결되어 있는지 확인하고, 폴더에 지금까지 복사한 사본이 있는지 보십시오. 연결되지 않은 공유 폴더의 자리에는 빈 폴더가 보일 수 있습니다. 확인하면 서버가 이 폴더에 확인 파일을 넣고, 그동안 미뤄 둔 사본을 넣기 시작합니다.',
+    confirmYes: '등록한 폴더가 맞음',
+    confirmed: (name: string | null) =>
+      name ? `'${name}'의 복사 폴더를 확인했습니다.` : '선택한 복사 폴더를 확인했습니다.',
     remove: '등록 해제',
     removeAria: (name: string) => `'${name}' 등록 해제`,
     removeTitle: (name: string | null) =>

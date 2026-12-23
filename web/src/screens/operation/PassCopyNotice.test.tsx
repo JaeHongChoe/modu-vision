@@ -55,10 +55,12 @@ it('찾지 못한 사본이 함께 있으면 그 제목을 두고 두 사실을 
 const TITLE = {
   withdrawn: '합격을 거둔 사진의 사본을 확인하십시오',
   found: '합격 폴더에 합격 기록이 없는 사본이 있었습니다',
+  unlisted: '합격 폴더에 기록과 맞지 않는 파일이 있습니다',
   unclear: '합격 사본이 만들어졌는지 확인하십시오',
   elsewhere: '합격 사진의 사본이 합격 폴더에 없습니다',
   waiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
   unread: '프로젝트 설정을 읽을 수 없어 합격 사본을 재검 폴더로 옮겼습니다',
+  notCompared: '판정별 복사 폴더의 사본을 아직 확인하지 못했습니다',
 };
 /** 사람이 먼저 처리해야 하는 순서 */
 const FINDINGS = [
@@ -66,17 +68,25 @@ const FINDINGS = [
   ['released', TITLE.withdrawn],
   ['unconfirmed', TITLE.withdrawn],
   ['found', TITLE.found],
+  ['unlisted', TITLE.unlisted],
+  ['foreign', TITLE.unlisted],
   ['unclear', TITLE.unclear],
   ['elsewhere', TITLE.elsewhere],
   ['waiting', TITLE.waiting],
   ['settingsUnreadSince', TITLE.unread],
+  ['notCompared', TITLE.notCompared],
 ] as const;
+
+const VALUE: Partial<PassCopyIssues> = {
+  settingsUnreadSince: '2026-12-01T05:10:00Z',
+  notCompared: { since: '2026-12-01T05:10:00Z', folders: [], inspections: 1 },
+};
 
 it('어떤 조합에서도 제목은 사람이 가장 먼저 처리할 일을 말한다', () => {
   for (let set = 1; set < 2 ** FINDINGS.length; set += 1) {
     const chosen = FINDINGS.filter((_, i) => set & (1 << i));
     const issues = Object.fromEntries(
-      chosen.map(([key]) => [key, key === 'settingsUnreadSince' ? '2026-12-01T05:10:00Z' : 1]),
+      chosen.map(([key]) => [key, VALUE[key] ?? 1]),
     ) as Partial<PassCopyIssues>;
     const name = chosen.map(([key]) => key).join(', ');
     expect(show(issues), name).toContain(`<b>${chosen[0]![1]}</b>`);
@@ -119,4 +129,81 @@ it('폴더를 확인하다가 찾은 사본은 어디에서 어디로 옮겼는�
   expect(rows[2]).toContain('옮기기 전에 합격 폴더에서 없어짐');
   expect(rows[3]).toContain('지금 불합격 폴더, 기록에는 합격 폴더');
   expect(rows[3]).toContain('불합격/part.png');
+});
+
+it('비교하지 못한 폴더와 검사는 언제부터인지와 까닭, 할 일을 말한다', () => {
+  const shown = show({
+    notCompared: {
+      since: '2026-12-01T05:10:00Z',
+      folders: [
+        { folder: '가', reason: 'no_answer' },
+        { folder: '나', reason: 'unconfirmed' },
+        { folder: '다', reason: 'missing' },
+        { folder: '라', reason: 'other' },
+      ],
+      inspections: 2,
+    },
+  });
+  expect(shown).toContain('2026-12-01 05:10부터 아래 내용을 확인하지 못해');
+  expect(shown).toContain('합격이 아닌 사진의 사본이 합격 폴더에 남아 있을 수 있습니다.');
+  const rows = shown.split('<li>').slice(1);
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toContain('폴더가 응답하지 않습니다.');
+  expect(rows[1]).toContain('복사 폴더 확인을 누르기 전에는 사본을 새로 넣지 않습니다.');
+  expect(rows[2]).toContain('서버가 넣은 확인 파일이 없습니다.');
+  expect(rows[3]).toContain('등록한 폴더가 아닌 다른 폴더가 연결되어 있습니다.');
+  expect(rows[4]).toContain('검사 2건: 사본의 기록을 읽지 못했습니다.');
+});
+
+it('기록에 없는 사본은 검사 링크 없이 위치를 말하고, 옮기지 못한 사본은 까닭을 말한다', () => {
+  const shown = show({
+    unlisted: 1,
+    foreign: 1,
+    waiting: 1,
+    items: [
+      {
+        run: '',
+        photoId: 0,
+        name: null,
+        folder: 'out',
+        at: '',
+        state: 'unlisted',
+        finding: 1,
+        place: '합격',
+        file: '외관_복사 2026-12-01_051000/합격',
+      },
+      {
+        run: 'abcdef0123',
+        photoId: 3,
+        name: 'part.png',
+        folder: 'out',
+        at: '',
+        state: 'foreign',
+        finding: 2,
+        place: '합격',
+        file: '합격/part.png',
+      },
+      {
+        run: 'abcdef0123',
+        photoId: 4,
+        name: 'next.png',
+        folder: 'out',
+        at: '',
+        state: 'waiting',
+        place: '불합격',
+        target: '합격',
+        file: 'next.png',
+        cause: 'other_file',
+      },
+    ],
+  });
+  const rows = shown.split('<li>').slice(1);
+  expect(rows[0]).toContain('기록에 없는 합격 사본');
+  expect(rows[0]).toContain('외관_복사 2026-12-01_051000/합격');
+  expect(rows[0]).toContain('확인 내용 기록');
+  expect(rows[0]).not.toContain('<a ');
+  expect(rows[1]).toContain('사진과 내용이 다른 파일');
+  expect(rows[1]).toContain('<a ');
+  expect(rows[2]).toContain('파일의 내용이 판정한 사진과 다름');
+  expect(rows[2]).not.toContain('확인 내용 기록');
 });

@@ -13,6 +13,7 @@ import {
   ApiError,
   useAddServerFolder,
   useCanAdminister,
+  useConfirmServerFolder,
   useReleaseServerFolder,
   useRemoveServerFolder,
   useRenameServerFolder,
@@ -206,6 +207,8 @@ export function FoldersPanel() {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const targetCell = useRef<HTMLTableCellElement>(null);
   const [removing, setRemoving] = useState<RegisteredFolder | null>(null);
+  const confirm = useConfirmServerFolder();
+  const [confirming, setConfirming] = useState<RegisteredFolder | null>(null);
   // 합격을 거둔 사진의 사본이 남아 해제가 거절된 등록과 그 목록
   const [held, setHeld] = useState<{ folder: RegisteredFolder; copies: WithdrawnCopiesRemain }>();
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -231,8 +234,10 @@ export function FoldersPanel() {
     previous && (!current || previous.revision !== current.revision) && !rename.isPending;
   const addReason = refreshReason(add.error);
   const editReason = changed ? M.changed : refreshReason(rename.error);
-  const removeReason = refreshReason(remove.error) ?? refreshReason(release.error);
-  const busy = add.isPending || rename.isPending || remove.isPending || release.isPending;
+  const removeReason =
+    refreshReason(remove.error) ?? refreshReason(release.error) ?? refreshReason(confirm.error);
+  const busy =
+    add.isPending || rename.isPending || remove.isPending || release.isPending || confirm.isPending;
   const needsRefresh = !!(editReason || removeReason || addReason);
   const locked = busy || needsRefresh || !list.isSuccess || list.isFetching;
   const unknown = list.isError || needsRefresh || list.isFetching;
@@ -247,8 +252,8 @@ export function FoldersPanel() {
     readableName(items.find((row) => row.id === remove.variables?.id)?.name ?? '');
   // 긴 목록의 끝에서 등록 해제가 거절되면 위에 있는 복구 단추로 이어지게 한다.
   useEffect(() => {
-    if (remove.error || release.error) reveal(removeWarning.current);
-  }, [remove.error, release.error]);
+    if (remove.error || release.error || confirm.error) reveal(removeWarning.current);
+  }, [remove.error, release.error, confirm.error]);
   useEffect(() => {
     if (list.error && list.isRefetchError) reveal(readWarning.current);
   }, [list.error, list.isRefetchError]);
@@ -278,6 +283,7 @@ export function FoldersPanel() {
     setHeld(undefined);
     release.reset();
     remove.reset();
+    confirm.reset();
   }
 
   function removed(target: RegisteredFolder) {
@@ -360,6 +366,11 @@ export function FoldersPanel() {
               message={receipt ? M.accepted + ' ' + readProblem : readProblem}
               onRetry={() => void refresh()}
             />
+          </div>
+        )}
+        {confirm.isError && !removeReason && (
+          <div className="row warn folder-path" role="alert" ref={removeWarning} tabIndex={-1}>
+            <FolderProblem error={confirm.error} />
           </div>
         )}
         {(removeRefused || removeReason) && (
@@ -510,6 +521,12 @@ export function FoldersPanel() {
                       add.reset();
                       forgetRemoval();
                       setRemoving(folder);
+                    }}
+                    onConfirm={() => {
+                      setReceipt(null);
+                      add.reset();
+                      forgetRemoval();
+                      setConfirming(folder);
                     }}
                     onEdit={() => {
                       setReceipt(null);
@@ -704,6 +721,35 @@ export function FoldersPanel() {
           );
         }}
       />
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={M.confirmTitle}
+        body={
+          <span className="stack-sm">
+            <span>
+              <strong>{M.colOutput}</strong>
+              <span className="folder-path mono small">
+                {folderPath(confirming?.output ?? null)}
+              </span>
+            </span>
+            <span>{M.confirmBody}</span>
+          </span>
+        }
+        keepLabel={M.cancel}
+        confirmLabel={M.confirmYes}
+        onConfirm={() => {
+          const target = confirming;
+          if (!target || locked) return;
+          confirm.mutate(
+            { id: target.id, revision: target.revision },
+            {
+              onSuccess: () =>
+                setReceipt({ folder: target, text: M.confirmed(readableName(target.name)) }),
+            },
+          );
+        }}
+      />
     </div>
   );
 }
@@ -845,6 +891,7 @@ function FolderRow({
   folder,
   targetRef,
   onRemove,
+  onConfirm,
   onEdit,
   locked,
   unknown,
@@ -853,6 +900,7 @@ function FolderRow({
   folder: RegisteredFolder;
   targetRef?: Ref<HTMLTableCellElement>;
   onRemove: () => void;
+  onConfirm: () => void;
   onEdit: () => void;
   locked: boolean;
   unknown: boolean;
@@ -892,6 +940,17 @@ function FolderRow({
       </td>
       <td>
         <div className="stack-sm">
+          {(folder.outputMark === 'unconfirmed' || folder.outputMark === 'missing') && (
+            <Button
+              size="sm"
+              aria-label={name ? M.confirmAria(name) : M.confirm}
+              aria-describedby={paths}
+              disabled={locked}
+              onClick={onConfirm}
+            >
+              {M.confirm}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"

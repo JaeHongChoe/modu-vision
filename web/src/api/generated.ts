@@ -798,6 +798,12 @@ export type ConvertRequest = {
   boxes: Array<[number, number, number, number]>;
 };
 
+export type CopiesNotCompared = {
+  since: string;
+  folders: Array<FolderNotCompared>;
+  inspections: number;
+};
+
 export type CorrectionTarget = {
   label: string | null;
   revision: number;
@@ -1673,6 +1679,11 @@ export type Folder = {
 export type FolderName = {
   name: string;
   outputName?: string | null;
+};
+
+export type FolderNotCompared = {
+  folder: string;
+  reason: "no_answer" | "unconfirmed" | "missing" | "other";
 };
 
 export type FolderRegistration = {
@@ -2990,13 +3001,14 @@ export type PassCopyIssue = {
   publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "unlisted";
   at: string;
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
   place?: string | null;
   target?: string | null;
+  cause?: "name_taken" | "other_file" | "not_comparable" | null;
   finding?: number | null;
   other?: string | null;
 };
@@ -3009,10 +3021,13 @@ export type PassCopyIssues = {
   unclear?: number;
   found?: number;
   elsewhere?: number;
+  foreign?: number;
+  unlisted?: number;
   folderChanged?: number;
   moved?: number;
   acknowledged?: number;
   settingsUnreadSince?: string | null;
+  notCompared?: CopiesNotCompared | null;
   items: Array<PassCopyIssue>;
   next?: number | null;
 };
@@ -3972,6 +3987,7 @@ export type RegisteredFolder = {
   input: string | null;
   output: string | null;
   outputName?: string | null;
+  outputMark?: "confirmed" | "unconfirmed" | "missing" | "other" | null;
   issues?: {
     [key: string]: string;
   };
@@ -8266,6 +8282,15 @@ export interface Operations {
       identifier: string;
     };
     body: FolderName;
+    responses: {
+      "200": RegisteredFolder;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/server/inspection-folders/{identifier}/confirm-output": {
+    path: {
+      identifier: string;
+    };
     responses: {
       "200": RegisteredFolder;
       "422": HTTPValidationError;

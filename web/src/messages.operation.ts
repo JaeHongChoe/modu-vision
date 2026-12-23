@@ -887,6 +887,9 @@ export const overview = {
     /** 합격을 거둔 사본은 없고, 서버가 폴더를 확인하다가 합격 폴더에서 합격 기록이 없는 사본을 찾았을 때 */
     titleFound: '합격 폴더에 합격 기록이 없는 사본이 있었습니다',
     titleElsewhere: '합격 사진의 사본이 합격 폴더에 없습니다',
+    /** 기록에 없는 사본이나 사진과 내용이 다른 파일이 합격 폴더에 있을 때 */
+    titleUnlisted: '합격 폴더에 기록과 맞지 않는 파일이 있습니다',
+    titleNotCompared: '판정별 복사 폴더의 사본을 아직 확인하지 못했습니다',
     /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
     titleWaiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
     /** 프로젝트 설정을 읽을 수 없어 합격 사본을 모두 재검 폴더로 옮겼을 때 */
@@ -909,6 +912,30 @@ export const overview = {
       `판정별 복사 폴더를 확인하다가 합격 폴더에서 합격 기록이 없는 사본 ${num(count)}장을 찾아 합격 폴더 밖으로 옮깁니다. 옮기기 전에 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     elsewhere: (count: number) =>
       `합격 사진 ${num(count)}장의 사본이 합격 폴더가 아닌 폴더에 있습니다. 복원한 기록에 없는 판정에 따라 옮긴 것일 수 있어 서버가 합격 폴더로 되돌리지 않습니다. 사진과 부품을 확인하고 합격이 맞으면 다시 합격으로 확정하십시오. 그러면 서버가 사본을 합격 폴더로 옮깁니다. 옮길 필요가 없으면 확인한 내용을 기록하십시오.`,
+    unlisted: (count: number) =>
+      `합격 폴더에 기록에 없는 사본이 있는 곳이 ${num(count)}곳입니다. 백업한 뒤에 만들어 복원한 기록에 없는 사본일 수 있습니다. 서버가 어느 사진의 사본인지 알 수 없어 옮기지 않습니다. 아래 파일을 합격 폴더 밖의 따로 정한 곳으로 옮기고 해당 부품을 확인한 뒤 확인한 내용을 기록하십시오.`,
+    foreign: (count: number) =>
+      `등록한 폴더가 아닌 폴더가 연결되어 있고, 그 합격 폴더에 사본과 이름이 같지만 사진과 내용이 다른 파일이 ${num(count)}개 있습니다. 서버가 만든 사본이 아니어서 그대로 두었습니다. 폴더 연결과 파일을 확인하고 확인한 내용을 기록하십시오.`,
+    notCompared: (since: string | null) =>
+      `${since ? `${since}부터 ` : ''}아래 내용을 확인하지 못해 사본과 기록을 모두 비교하지 못했습니다. 합격이 아닌 사진의 사본이 합격 폴더에 남아 있을 수 있습니다. 서버가 1분마다 다시 확인합니다.`,
+    notComparedLabel: '확인하지 못한 폴더와 검사',
+    notComparedFolder: (
+      folder: string,
+      reason: 'no_answer' | 'unconfirmed' | 'missing' | 'other',
+    ) =>
+      `${folder}: ${
+        {
+          no_answer: '폴더가 응답하지 않습니다. 폴더 연결을 확인하십시오.',
+          unconfirmed:
+            '관리자가 아직 확인하지 않은 폴더입니다. 서버 관리자가 관리 → 서버 폴더에서 복사 폴더 확인을 누르기 전에는 사본을 새로 넣지 않습니다.',
+          missing:
+            '서버가 넣은 확인 파일이 없습니다. 공유 폴더 연결을 확인하십시오. 등록한 폴더가 맞으면 서버 관리자가 관리 → 서버 폴더에서 복사 폴더 확인을 눌러야 합니다.',
+          other:
+            '등록한 폴더가 아닌 다른 폴더가 연결되어 있습니다. 원래 폴더를 다시 연결하거나, 서버 관리자가 등록을 해제하고 다시 등록해야 합니다.',
+        }[reason]
+      }`,
+    notComparedRuns: (count: number) =>
+      `검사 ${num(count)}건: 사본의 기록을 읽지 못했습니다. 저장 공간의 연결 상태를 확인하십시오.`,
     moved: (count: number) => `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
@@ -919,6 +946,14 @@ export const overview = {
     stateUnclear: '합격 폴더에 들어갔는지 알 수 없음',
     stateFound: '합격 기록 없이 합격 폴더에 있던 사본',
     stateElsewhere: '합격 사진의 사본이 다른 폴더에 있음',
+    stateForeign: '사진과 내용이 다른 파일',
+    stateUnlisted: '기록에 없는 합격 사본',
+    /** 합격 폴더로 옮기지 못하는 까닭 */
+    cause: {
+      name_taken: '합격 폴더에 이름이 같고 내용이 다른 파일이 있음',
+      other_file: '파일의 내용이 판정한 사진과 다름',
+      not_comparable: '판정한 사진의 내용을 알 수 없어 파일과 비교할 수 없음',
+    },
     file: (path: string, file: string) => `합격 폴더의 파일: ${path} · ${file}`,
     /** 서버가 폴더를 확인하다가 찾은 사본이 지금 있는 자리 */
     lies: (folder: string, file: string) => `파일 위치: ${folder} · ${file}`,
@@ -934,6 +969,7 @@ export const overview = {
       place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,
     item: (name: string | null, folder: string, when: string | null) =>
       `${name ?? '이름 없는 사진'} · ${folder}${when ? ` · ${when}` : ''}`,
+    itemFolder: (folder: string, when: string | null) => `${folder}${when ? ` · ${when}` : ''}`,
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
     next: '다음 목록 보기',
     nextFailed: '다음 목록을 불러오지 못했습니다. 잠시 후 다시 시도하십시오.',

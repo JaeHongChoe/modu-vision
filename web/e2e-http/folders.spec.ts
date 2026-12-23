@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { serverFolders } from '../src/messages.inspect';
@@ -91,6 +91,25 @@ test('서버 폴더: 기존 설정을 이관해 보이고, 새 폴더를 등록�
   await expect(page.getByText("'e2e 입력' 등록을 해제했습니다.")).toBeVisible();
   registry = await api<Registry>('/server/inspection-folders');
   expect(registry.items.some((f) => f.id === added?.id)).toBe(false);
+});
+
+test('확인 파일이 없어진 복사 폴더는 관리자가 확인해야 다시 쓰고, 처음 번호를 그대로 돌려받는다', async ({
+  page,
+}) => {
+  const mark = join(process.env.MV_E2E_INSPECT_OUT as string, 'modu-vision-folder.txt');
+  const first = readFileSync(mark, 'utf8');
+  rmSync(mark);
+  await page.goto('/admin/folders');
+  const row = page.locator('table.folder-table').getByRole('row').filter({ hasText: '검사 보관' });
+  await expect(row).toContainText('서버가 넣은 확인 파일(modu-vision-folder.txt)이 없습니다');
+  await row.getByRole('button', { name: '복사 폴더 확인' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('먼저 공유 폴더가 연결되어 있는지 확인하고');
+  await expect(dialog).toContainText(process.env.MV_E2E_INSPECT_OUT as string);
+  await dialog.getByRole('button', { name: '등록한 폴더가 맞음' }).click();
+  await expect(page.getByText("'검사 보관'의 복사 폴더를 확인했습니다.")).toBeVisible();
+  await expect(row.getByRole('button', { name: '복사 폴더 확인' })).toHaveCount(0);
+  expect(readFileSync(mark, 'utf8')).toBe(first);
 });
 
 test('등록 성공 안내가 다음 입력이나 거절 사유를 가리지 않는다', async ({ page }) => {

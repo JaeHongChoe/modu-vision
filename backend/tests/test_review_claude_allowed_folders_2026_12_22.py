@@ -170,7 +170,7 @@ def test_a_copy_in_progress_holds_its_destination(local, monkeypatch):  # noqa: 
             resume.set()
         assert copying.result().status_code == 200, copying.result().text
     written = [path for path in (share / "out").rglob("*") if path.is_file()]
-    assert len(written) == 1
+    assert (share / "out" / folders.MARK) in written and len(written) == 2   # the photo, and the mark of the registration
     if removed.status_code == 204:
         assert str(share) not in api.get(REG).json()["roots"]
         raise Gap("a photo was written outside the allowed folders")

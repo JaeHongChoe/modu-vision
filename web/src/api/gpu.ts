@@ -80,6 +80,8 @@ export interface GpuApi {
     outputName?: string | null,
     revision?: string | null,
   ): Promise<RegisteredFolder>;
+  /** 관리자 전용. 판정별 복사 폴더의 경로에 연결된 것이 등록한 폴더라고 확인한다. 서버가 폴더에 확인 파일을 넣는다. */
+  confirmServerFolder(id: string, revision?: string | null): Promise<RegisteredFolder>;
   /** 관리자 전용. 등록만 해제하고 실제 폴더와 파일은 그대로 둔다. */
   removeServerFolder(id: string, revision?: string | null): Promise<void>;
   /**

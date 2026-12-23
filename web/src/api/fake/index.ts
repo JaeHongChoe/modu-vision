@@ -497,6 +497,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       unclear: count('unclear'),
       found: count('found'),
       elsewhere: count('elsewhere'),
+      foreign: count('foreign'),
+      unlisted: count('unlisted'),
       moved: 2,
       acknowledged: acknowledgedCopies.size,
       items,

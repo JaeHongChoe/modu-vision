@@ -73,9 +73,10 @@ def test_the_project_is_asked_after_the_copy_is_staged_and_before_it_appears(lin
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0] == 1)
     label = "재검" if stopped else "합격"
-    # Once to choose the folder and once more under the locks of the publication (C5). A pass is asked about again when
-    # it goes on record, after its file has appeared.
-    assert asked == [(1, 0), (1, 0)] + ([] if stopped else [(0, 1)]) and receipt(project, run) == (1, label, None)
+    # Once to choose the folder and once more under the locks of the publication (C5). A pass is asked about a third time
+    # after its plan was stored, in the reservation that holds until the rename is done (AC1 of the cross-check of
+    # 2026-12-23), and again when it goes on record, after its file has appeared.
+    assert asked == [(1, 0), (1, 0)] + ([] if stopped else [(1, 0), (0, 1)]) and receipt(project, run) == (1, label, None)
     assert [path.parent.name for path in (share / "out").glob("*/*.png")] == [label]
     assert counted(project, run) == int(not stopped)
 

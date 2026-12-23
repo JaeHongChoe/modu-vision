@@ -100,17 +100,24 @@ def test_a_stop_before_publication_leaves_a_plan_that_the_resumed_watch_settles(
 
 def test_a_pass_taken_back_right_before_publication_never_reaches_the_pass_folder(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
-    seen, replace = [], os.replace
+    seen, planned, plan, begin = [], [], live_copies.plan, live_copies._begin
 
-    def rejected_first(source, target, *args, **kwargs):
-        if not seen and kwargs.get("src_dir_fd") is not None and target.endswith("part.png"):
+    def plan_first(*args, **kwargs):
+        plan(*args, **kwargs)
+        planned.append(1)
+
+    def rejected_first(*args):
+        # The plan is stored and the file staged. From here to the rename the ledger is held (AC1): a decision that comes
+        # later waits for the rename, and the file leaves again. Until 2026-12-23 this test rejected inside the rename.
+        if planned and not seen:
             seen.append(1)
             reject(api, run, project)
-        return replace(source, target, *args, **kwargs)
+        return begin(*args)
 
     # An automatic pass is published under the project lock; this one was decided by a person, and is not.
     monkeypatch.setattr(inspection.store, "project_lock", lambda *args, **kwargs: folders.nullcontext())
-    monkeypatch.setattr(os, "replace", rejected_first)
+    monkeypatch.setattr(live_copies, "plan", plan_first)
+    monkeypatch.setattr(live_copies, "_begin", rejected_first)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0] == 1)
     assert seen and not list((share / "out" / "합격").glob("*.png")) and staged(share) == []

@@ -80,6 +80,8 @@ class RegisteredFolder(BaseModel):
     input: str | None
     output: str | None
     outputName: str | None = None
+    outputMark: Literal["confirmed", "unconfirmed", "missing", "other"] | None = Field(
+        None, description="whether the folder under the output path is the registered one; null: it was not opened")
     issues: dict[str, str] = Field(default_factory=dict)
     revision: str | None = None
 
@@ -249,6 +251,92 @@ def open_directory(value, kind, *, allowed, own):
         yield path, fd
     finally:
         os.close(fd)
+
+
+# A file in every registered output folder. The path of a share that is not mounted is an empty folder, another drive can
+# be connected there, and a share has another device number with every connection: only something in the folder tells it.
+MARK = "modu-vision-folder.txt"
+_MARK_TEXT = ("이 폴더는 모두비전에 등록된 판정별 복사 폴더입니다. 서버가 이 파일로 폴더를 확인하므로 지우거나 옮기지 마십시오.\n"
+              "id: {}\n")
+_MARK_ID = re.compile(rb"^id: ([0-9a-f]{32})\r?$", re.MULTILINE)
+CONFIRMED, UNCONFIRMED, MARK_MISSING, OTHER_FOLDER = "confirmed", "unconfirmed", "missing", "other"
+MARK_ISSUES = {
+    UNCONFIRMED: "이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. "
+                 "확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.",
+    MARK_MISSING: f"판정별 복사 폴더에 서버가 넣은 확인 파일({MARK})이 없습니다. 공유 폴더 연결이 끊어졌거나 파일이 지워졌을 수 있습니다. "
+                  "등록한 폴더가 맞으면 '복사 폴더 확인'을 누르십시오. 확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.",
+    OTHER_FOLDER: "판정별 복사 폴더의 경로에 등록한 폴더가 아닌 다른 폴더가 연결되어 있습니다. 원래 폴더를 다시 연결하십시오. "
+                  "이 폴더를 쓰려면 등록을 해제한 뒤 다시 등록하십시오.",
+}
+
+
+def read_mark(fd):
+    """The id that this folder has, or None: it has no such file, or a damaged one."""
+    try:
+        file = os.open(MARK, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(file, "rb") as stream:
+        found = _MARK_ID.search(stream.read(4096)) if stat.S_ISREG(os.fstat(file).st_mode) else None
+    return found[1].decode() if found else None
+
+
+def write_mark(fd, identifier=None):
+    """Give the folder its id, unless it has one: that is never replaced. Returns the id it has now."""
+    if found := read_mark(fd):
+        return found
+    stage = "." + uuid4().hex
+    with os.fdopen(os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=fd), "wb") as stream:
+        stream.write(_MARK_TEXT.format(identifier or uuid4().hex).encode())
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        try:
+            os.link(stage, MARK, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        except OSError:   # another writer was first, the file is damaged, or this file system has no links
+            if found := read_mark(fd):
+                return found
+            os.rename(stage, MARK, src_dir_fd=fd, dst_dir_fd=fd)
+    finally:
+        try:
+            os.unlink(stage, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+    return read_mark(fd)
+
+
+def _marks(db, row):
+    """The id recorded for the output folder of a registration, and those of other registrations of the same path."""
+    own = db.execute("select mark from output_marks where folder_id=?", (row["id"],)).fetchone()
+    same = {mark for mark, in db.execute("""select m.mark from output_marks m join folders f on f.id=m.folder_id
+                                            where f.output=? and f.id!=?""", (row["output"], row["id"]))}
+    return own[0] if own else None, same
+
+
+def _mark_state(marks, fd):
+    """``CONFIRMED``, or why nothing new may be put there. A registration of an earlier version has no id on record
+    (``UNCONFIRMED``): it is confirmed when another registration of the same path has the id that lies there, when the
+    folder holds a copy that is on record (``live_copies``), or by an administrator (``confirm_output_folder``)."""
+    recorded, same = marks
+    try:
+        found = read_mark(fd)
+    except OSError:
+        found = None
+    if recorded is None:
+        return CONFIRMED if found in same else UNCONFIRMED
+    return CONFIRMED if found == recorded else MARK_MISSING if found is None else OTHER_FOLDER
+
+
+def keep_mark(request, identifier, mark):
+    """The registration has this folder from now on. One that has an id already keeps it."""
+    with registry(request) as db:
+        db.execute("insert or ignore into output_marks select id,? from folders where id=?", (mark, identifier))
+
+
+def confirmed(opened):
+    """For new copies: raise unless ``opened`` is the registered output folder."""
+    if opened.mark != CONFIRMED:
+        raise ApiV2Error(409, "copy_folder_" + opened.mark, MARK_ISSUES[opened.mark])
 
 
 def overlap(source, dest):
@@ -525,6 +613,7 @@ def registry(request, *, migrate=True, preview=False):
         if "outputName" not in {col["name"] for col in db.execute("pragma table_info(folders)")}:
             db.execute("alter table folders add column outputName text")
         db.execute("create table if not exists label_inputs(folder_id text primary key, identity text not null)")
+        db.execute("create table if not exists output_marks(folder_id text primary key, mark text not null)")   # ``MARK``
         # A finished inspection keeps the name its copies were sorted under.
         db.execute("create table if not exists former_names(name text not null, folder_id text not null, at real not null)")
         db.execute("create table if not exists migration(id integer primary key)")
@@ -794,8 +883,10 @@ def label_input(request, project, name, *, preview=False):
 
 
 class OpenedFolder(tuple):
-    """(path, descriptor), and the id of the registration it was opened for."""
+    """(path, descriptor), the id of the registration it was opened for, and of an output folder whether it is the
+    registered one (``_mark_state``)."""
     registration = None
+    mark = None
 
 
 @contextmanager
@@ -821,11 +912,16 @@ def registered(request, kind, name, *, db=None, preview=False, use=None, former=
                 if not catalog.execute(f"select 1 from folders where name=? and {other_kind} is not null", (other,)).fetchone():
                     raise not_found("등록 폴더")
             allowed = roots(request, catalog)
+            marks = _marks(catalog, row) if kind == "output" else None
             if use is not None:
                 opened_dirs.enter_context(_claim(request, {row["name"], *(other for _, other in reserve)}, use))
         opened = OpenedFolder(opened_dirs.enter_context(open_directory(row[kind], kind, allowed=allowed,
                                                                       own=own_folders(request))))
         opened.registration = row["id"]
+        if marks is not None:
+            opened.mark = _mark_state(marks, opened[1])
+            if opened.mark == CONFIRMED and marks[0] is None and db is None and not preview:
+                keep_mark(request, row["id"], read_mark(opened[1]))
         expected = approved_folders.get()
         if expected is not None and expected.get(kind) != directory_revision(row, kind, opened[1]):
             raise ApiV2Error(412, "folder_changed", "승인한 서버 폴더가 바뀌었습니다. 등록 정보를 다시 확인하십시오.")
@@ -894,6 +990,7 @@ def list_registered_folders(request: Request, limit: Limit = 100, offset: Offset
             rows = [dict(row) for row in db.execute(
                 "select f.*, l.identity from folders f left join label_inputs l on l.folder_id=f.id "
                 "order by f.name limit ? offset ?", (limit, offset))]
+            marks = {row["id"]: _marks(db, row) for row in rows}
             if rows:
                 labels = FolderLabels(db)
             # Include the revision even for an empty final page after a concurrent removal.
@@ -928,6 +1025,10 @@ def list_registered_folders(request: Request, limit: Limit = 100, offset: Offset
                     with open_directory(row[kind], kind, allowed=paths, own=own) as (path, fd):
                         if kind == "input":
                             _check_label_input(projects, path, _identity(fd), saved)
+                        else:
+                            row["outputMark"] = _mark_state(marks[row["id"]], fd)
+                            if row["outputMark"] != CONFIRMED:
+                                issues[kind] = MARK_ISSUES[row["outputMark"]]
                 except ApiV2Error as exc:
                     issues[kind] = exc.message
             row["issues"] = issues
@@ -960,12 +1061,17 @@ def add_registered_folder(request: Request, body: FolderRegistration) -> Registe
             looks.enter_context(_looking(request, paths=wanted))
         with open_directory(body.input, "input", allowed=allowed, own=own) as (source, source_fd):
             identity = _identity(source_fd)
-            dest = None
+            dest = mark = None
             if body.output is not None:
                 with registry(request) as db:  # the input can have answered late
                     allowed = roots(request, db)
-                with open_directory(body.output, "output", allowed=allowed, own=own) as (dest, _):
+                    FolderLabels(db).check(dict(body.model_dump(), id=""))   # nothing is written for one that is refused
+                with open_directory(body.output, "output", allowed=allowed, own=own) as (dest, dest_fd):
                     overlap(source, dest)
+                    try:
+                        mark = write_mark(dest_fd)
+                    except OSError as exc:
+                        raise ApiV2Error(422, "folder_unavailable", "판정별 복사 폴더에 파일을 쓸 수 없습니다.") from exc
     with registry(request) as db:
         still_administrator(request)
         # An allowed folder can have been removed in between. Decided in the transaction that inserts.
@@ -978,8 +1084,10 @@ def add_registered_folder(request: Request, body: FolderRegistration) -> Registe
         FolderLabels(db).check(row)
         db.execute("insert into folders(id,name,input,output,legacy,outputName) values(:id,:name,:input,:output,0,:outputName)", row)
         db.execute("insert into label_inputs values(?, ?)", (row["id"], identity))
+        if mark:
+            db.execute("insert into output_marks values(?, ?)", (row["id"], mark))
         audit(db, actor(request), "add", row["id"], current=row)
-    return dict(row, revision=_registration_revision(row))
+    return dict(row, revision=_registration_revision(row), outputMark=CONFIRMED if mark else None)
 
 
 @router.patch("/{identifier}", openapi_extra=policy("direct", FolderName, role="admin"))
@@ -1003,6 +1111,37 @@ def _rename(identifier, request, body):
                    (after["name"], after["outputName"], identifier))
         audit(db, actor(request), "rename", identifier, before, after)
     return dict(after, revision=_registration_revision(after))
+
+
+@router.post("/{identifier}/confirm-output", openapi_extra=policy("direct", role="admin"))
+def confirm_output_folder(identifier: str, request: Request) -> RegisteredFolder:
+    """An administrator says that the folder under the output path is the registered one: it gets its mark, or the one on
+    record back. A folder with the mark of another one is not confirmed, that is another registration."""
+    with ExitStack() as looks:
+        with registry(request) as db:
+            row = _row(db, identifier)
+            _check_registration_revision(request, row)
+            if row["output"] is None:
+                raise not_found("판정별 복사 폴더")
+            allowed, marks = roots(request, db), _marks(db, row)
+            looks.enter_context(_looking(request, {row["name"]}))
+        with open_directory(row["output"], "output", allowed=allowed, own=own_folders(request)) as (_, fd):
+            before = _mark_state(marks, fd)
+            if before == OTHER_FOLDER:
+                raise ApiV2Error(409, "copy_folder_other", MARK_ISSUES[OTHER_FOLDER])
+            try:
+                mark = write_mark(fd, marks[0])
+            except OSError as exc:
+                raise ApiV2Error(422, "folder_unavailable", "판정별 복사 폴더에 파일을 쓸 수 없습니다.") from exc
+    with registry(request) as db:
+        still_administrator(request)
+        current = _row(db, identifier)
+        if current != row:
+            raise ApiV2Error(409, "folder_changed", "다른 곳에서 서버 폴더 등록을 바꿨습니다. 목록을 다시 확인하십시오.")
+        if before != CONFIRMED or marks[0] is None:
+            db.execute("insert or ignore into output_marks values(?, ?)", (identifier, mark))
+            audit(db, actor(request), "confirm", identifier, row, dict(row, outputMark=before))
+    return dict(row, revision=_registration_revision(row), outputMark=CONFIRMED)
 
 
 def _withdrawn_copies(code, copies, text):
@@ -1050,6 +1189,7 @@ def _release(identifier, request, override=None):
                                     "합격 폴더에 남은 사본의 목록이 바뀌었습니다. 목록을 다시 확인하십시오.")
         db.execute("delete from folders where id=?", (identifier,))
         db.execute("delete from label_inputs where folder_id=?", (identifier,))
+        db.execute("delete from output_marks where folder_id=?", (identifier,))
         db.execute("delete from former_names where folder_id=?", (identifier,))
         audit(db, actor(request), "remove", identifier, before, None if override is None else dict(
             statement=override.statement.strip(), withdrawnCopies=left))
