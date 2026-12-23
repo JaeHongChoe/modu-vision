@@ -76,11 +76,14 @@ async function inspector(admin: Page) {
   const password = 'lantern ' + randomBytes(10).toString('hex');
   const user = await send(admin, '/api/session/users', 'POST', { username, password: temporary });
   expect(user.status).toBeLessThan(300);
-  const context = await admin.context().browser()!.newContext({
-    baseURL: new URL(admin.url()).origin,
-    ignoreHTTPSErrors: true,
-    viewport: { width: 1366, height: 900 },
-  });
+  const context = await admin
+    .context()
+    .browser()!
+    .newContext({
+      baseURL: new URL(admin.url()).origin,
+      ignoreHTTPSErrors: true,
+      viewport: { width: 1366, height: 900 },
+    });
   const page = await context.newPage();
   await login(page, username, temporary);
   await page.getByLabel('새 비밀번호', { exact: true }).fill(password);
@@ -296,7 +299,9 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       expect((await act('claim')).status).toBe(200);
       const review = await openPhoto(page, first.id);
       await expect(
-        review.getByText(/다른 사람이 맡아 확인하는 사진이어서 늦어도 .+까지는 이견을 정리할 수 없으며/),
+        review.getByText(
+          /다른 사람이 맡아 확인하는 사진이어서 늦어도 .+까지는 이견을 정리할 수 없으며/,
+        ),
       ).toBeVisible();
       await expect(form).toHaveCount(0);
       const row = await stored(first.run);

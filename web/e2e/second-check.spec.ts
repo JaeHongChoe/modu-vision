@@ -183,7 +183,9 @@ test('두 사람 확인: 첫 확인자의 이름과 의견을 표시하는 프�
   await expect(position).toHaveText('3번째 · 남은 1장');
   await expect(heading).not.toHaveText(second);
   await expect(review.getByRole('textbox', { name: '의견' })).toHaveValue('');
-  await expect(review.locator('.review-last')).toContainText(`${second} · 다른 의견으로 기록했습니다`);
+  await expect(review.locator('.review-last')).toContainText(
+    `${second} · 다른 의견으로 기록했습니다`,
+  );
   await confirmKey(page, 'd');
   await expect(
     page.getByText('두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다.'),

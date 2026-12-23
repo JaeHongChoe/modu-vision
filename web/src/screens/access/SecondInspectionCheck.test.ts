@@ -66,10 +66,13 @@ describe('두 사람 확인의 답', () => {
     ]);
   });
   it('되돌린 사진은 같은 두 사람 확인으로, 아니면 일반 재검으로 다시 연다', () => {
-    const [again, blocked, recheck] = reopenItems(item('second/inspection/run-1-7/2', { run: 'run-1' }), {
-      run: 'run-1',
-      id: 7,
-    });
+    const [again, blocked, recheck] = reopenItems(
+      item('second/inspection/run-1-7/2', { run: 'run-1' }),
+      {
+        run: 'run-1',
+        id: 7,
+      },
+    );
     expect(again?.id).toBe('second/inspection/run-1-7/2');
     for (const one of [blocked, recheck])
       expect(target('p', one!)).toMatchObject({

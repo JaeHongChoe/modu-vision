@@ -539,8 +539,7 @@ export class FakeInspections {
         returnedFor: 'decision_undone',
         returnedForDisagreement: false,
       });
-    else
-      Object.assign(row, prior, settled ? { decisionRevision: row.decisionRevision + 1 } : {});
+    else Object.assign(row, prior, settled ? { decisionRevision: row.decisionRevision + 1 } : {});
     return this.view(run, row);
   }
 

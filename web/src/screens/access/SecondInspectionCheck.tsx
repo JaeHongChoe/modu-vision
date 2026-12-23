@@ -253,7 +253,9 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         },
       });
       // 되돌리기 전의 사진 기록으로 화면을 그리지 않는다.
-      await cache.resetQueries({ queryKey: ['inspectionRows', projectId, at.run, 'claimed', at.id] });
+      await cache.resetQueries({
+        queryKey: ['inspectionRows', projectId, at.run, 'claimed', at.id],
+      });
     },
     onError: () => void cache.invalidateQueries({ queryKey: ['review-queue'] }),
   });
@@ -334,9 +336,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
   if (!access) return null;
   const line = last && lastPhoto && (
     <div className="review-last small" role="status">
-      <span>
-        {undo.isPending ? M.undoing : M.recorded(I.rowNo(lastPhoto.id), last.choice)}
-      </span>
+      <span>{undo.isPending ? M.undoing : M.recorded(I.rowNo(lastPhoto.id), last.choice)}</span>
       <Button size="sm" disabled={undo.isPending || advance.isPending} onClick={undoLast}>
         {M.undo} <kbd aria-hidden="true">Z</kbd>
       </Button>
@@ -430,9 +430,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
               (recordsPass(item, choice) && !passReady)
             }
             aria-keyshortcuts={key}
-            aria-describedby={
-              armed && recordsPass(item, choice) ? noteId + '-armed' : undefined
-            }
+            aria-describedby={armed && recordsPass(item, choice) ? noteId + '-armed' : undefined}
             {...confirmButtonHandlers(guard, photo, (token) => act(choice, token))}
           >
             {label} <kbd aria-hidden="true">{key}</kbd>
