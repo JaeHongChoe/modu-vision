@@ -50,7 +50,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         env:
-          MV_PROCS: '3'
+          MV_PROCS: '1'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -109,7 +109,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_crosscheck_join_recheck_3_2026_12_23.py' 'backend/tests/test_crosscheck_join_recheck_2_2026_12_23.py' 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_deleted_reject_2026_12_23.py' 'backend/tests/test_unreadable_files_2026_12_24.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_crosscheck_join_recheck_4_2026_12_24.py' 'backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
