@@ -57,6 +57,7 @@ import {
   reviewReason,
   runReviewLead,
   rowVerdict,
+  saidDecision,
   watchPeriods,
 } from '../../domain/inspection';
 import { MovedTo } from '../../components/MovedTo';
@@ -689,7 +690,8 @@ function ClaimedReview({
     // 방금 본인이 답했거나 그 답을 되돌린 사진은 확정 차례가 본인의 기록만큼 달라져 있다. 판정은 서버가 다시 확인한다.
     !(answered || opened?.ownAnswer) &&
     // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
-    ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
+    // 기다리는 합격의 지금 판정은 재검이고, 첫 사람의 말은 recordedVerdict에 있다.
+    ((item.blind !== true && (!item.decision || item.decision !== saidDecision(claimed))) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
   )
     return (

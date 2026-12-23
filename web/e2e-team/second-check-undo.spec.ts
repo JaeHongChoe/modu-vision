@@ -13,7 +13,8 @@ import { partImage, writeFolder } from '../e2e-http/images';
  * 합성 PNG다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
-test.use({ viewport: { width: 1366, height: 900 } });
+// 한 동작이 끝없이 기다리면 10분 뒤에야 실패하고 이유를 알 수 없다.
+test.use({ viewport: { width: 1366, height: 900 }, actionTimeout: 20_000 });
 
 async function send(page: Page, path: string, method = 'GET', body?: object) {
   return page.evaluate(
@@ -84,6 +85,7 @@ async function inspector(admin: Page) {
       ignoreHTTPSErrors: true,
       viewport: { width: 1366, height: 900 },
     });
+  context.setDefaultTimeout(20_000);
   const page = await context.newPage();
   await login(page, username, temporary);
   await page.getByLabel('새 비밀번호', { exact: true }).fill(password);
@@ -236,6 +238,8 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         .getByRole('button', { name: /맡고 확인 시작/ })
         .click();
       await expect(agree).toBeEnabled();
+      const [opened] = (await send(two.page, project + '/review?kind=second')).value.items;
+      console.log(JSON.stringify(opened), JSON.stringify(await stored(first.run, two.page)));
       // 어느 사진이 먼저 열리든 앞선 불합격이 있는 사진까지 간다.
       if ((await two.page.getByText(BEFORE).count()) === 0) {
         await agreed();
@@ -372,6 +376,10 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
         'decision_undone',
       ]);
     });
+  } catch (error) {
+    // 실패한 순간에 두 번째 사람이 보던 화면. 사진과 이름은 모두 시험이 만든 것이다.
+    console.log(new URL(two.page.url()).pathname, await two.page.locator('#root').innerText());
+    throw error;
   } finally {
     await one.context.close();
     await two.context.close();
