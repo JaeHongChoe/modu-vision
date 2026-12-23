@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'vite';
 import { confirmKey } from './confirm';
+import { cornersAtEveryScale } from './stage-corners';
 
 // 확정하는 순간 사진 칸이 보여 주는 것: 밝기는 사진마다 원래대로, 막대는 초점을 놓아주고, 알림과 전체 사진 그림은
 // 보는 자리를 가리지 않으며, 모든 사진은 맞춤으로 열린다. 화면이 쓰게 될 함수와 값은 시험 화면(stage-bench.tsx)에서,
@@ -470,4 +471,37 @@ test.describe('사진 칸이 내주는 함수와 값', () => {
       );
       expect(small).toEqual([]);
     });
+});
+
+test.describe('편집기의 전체 사진 그림', () => {
+  test.use({ viewport: { width: 1366, height: 768 } });
+  // 모든 배율에서 네 모서리를 끝까지 끈다
+  test.beforeEach(() => test.setTimeout(120_000));
+
+  test('박스 편집기: 모든 배율에서 사진의 네 모서리가 그림 밖으로 나온다', async ({ page }) => {
+    await page.goto('/p/recent-bracket/data?fake=fast');
+    await expect.poll(() => zoomOf(page)).toBeGreaterThan(0);
+    const scales = await cornersAtEveryScale(page);
+    expect(scales).toContain(1);
+    expect(scales.at(-1)).toBe(32);
+  });
+
+  test('영역 편집기: 모든 배율에서 사진의 네 모서리가 그림 밖으로 나온다', async ({ page }) => {
+    await page.goto('/?fake=fast');
+    await page.getByRole('radio', { name: /^불량 영역 분할/ }).check({ force: true });
+    await page
+      .locator('#main')
+      .getByRole('button', { name: '프로젝트 만들기', exact: true })
+      .click();
+    await page.getByRole('button', { name: '폴더 선택' }).click();
+    await expect(page.getByRole('application', { name: /마스크 편집 영역/ })).toHaveAttribute(
+      'aria-busy',
+      'false',
+      { timeout: 15_000 },
+    );
+    await expect.poll(() => zoomOf(page)).toBeGreaterThan(0);
+    const scales = await cornersAtEveryScale(page);
+    expect(scales).toContain(1);
+    expect(scales.at(-1)).toBe(32);
+  });
 });

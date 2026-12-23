@@ -13,6 +13,7 @@ import {
   tourStops,
   viewAtPlace,
   viewAtScale,
+  type Corner,
 } from './stageView';
 import { clampView, fitScale, fitView, NEUTRAL, toImage, type Size, type View } from './zoom';
 
@@ -131,22 +132,48 @@ describe('전체 사진 그림의 모서리', () => {
     expect(overviewCorner(at(true, false), BIG, LOW, nav, 'top-right')).not.toBe('top-right');
   });
 
-  it('사진의 어느 자리도 모든 보기에서 그림에 가리지는 않습니다', () => {
-    for (const k of [1.03, 1.2, 2, 5]) {
-      const scale = fitScale(SMALL, LOW) * k;
-      const size = overviewSize(SMALL, LOW);
-      const g = seenGrid(SMALL);
-      let at = 'bottom-right' as ReturnType<typeof overviewCorner>;
-      const w = SMALL.width * scale - LOW.width;
-      const h = SMALL.height * scale - LOW.height;
-      for (let y = 0; y <= 12; y++)
-        for (let x = 0; x <= 12; x++) {
-          const v = clampView({ scale, x: (-w * x) / 12, y: (-h * y) / 12 }, SMALL, LOW);
-          at = overviewCorner(v, SMALL, LOW, size, at);
-          addLook(g, v, LOW, 400, undefined, [overviewBox(at, size, LOW)]);
-        }
-      expect(shareSeen(g, scale)).toBe(1);
-    }
+  // 편집기에서는 안내가 놓이는 왼쪽 아래를 되도록 쓰지 않는다
+  for (const [place, avoid] of [
+    ['사진 보기', []],
+    ['편집기', ['bottom-left']],
+  ] as const)
+    it(`${place}: 사진의 어느 자리도 모든 보기에서 그림에 가리지는 않습니다`, () => {
+      for (const k of [1.002, 1.03, 1.2, 2, 5]) {
+        const scale = fitScale(SMALL, LOW) * k;
+        const size = overviewSize(SMALL, LOW);
+        const g = seenGrid(SMALL);
+        let at: Corner = 'bottom-right';
+        const w = SMALL.width * scale - LOW.width;
+        const h = SMALL.height * scale - LOW.height;
+        for (let y = 0; y <= 12; y++)
+          for (let x = 0; x <= 12; x++) {
+            const v = clampView({ scale, x: (-w * x) / 12, y: (-h * y) / 12 }, SMALL, LOW);
+            at = overviewCorner(v, SMALL, LOW, size, at, avoid);
+            addLook(g, v, LOW, 400, undefined, [overviewBox(at, size, LOW)]);
+          }
+        expect(shareSeen(g, scale), `${k}`).toBe(1);
+      }
+    });
+
+  it('어느 배율에서나 사진의 네 모서리는 끝까지 옮기면 그림 밖에 있습니다', () => {
+    for (const image of [BIG, SMALL, { width: 1000, height: 750 }, { width: 8000, height: 400 }])
+      for (const vp of [LOW, HIGH, { width: 804, height: 503 }])
+        for (const avoid of [[], ['bottom-left']] as const)
+          for (const from of ['bottom-right', 'top-right', 'top-left', 'bottom-left'] as const)
+            for (const k of [1.001, 1.01, 1.1, 1.5, 3, 10, 100]) {
+              const scale = fitScale(image, vp) * k;
+              const nav = overviewSize(image, vp);
+              for (const right of [true, false])
+                for (const bottom of [true, false]) {
+                  const v = corner(image, vp, scale, right, bottom);
+                  const b = overviewBox(overviewCorner(v, image, vp, nav, from, avoid), nav, vp);
+                  const x = right ? v.x + image.width * v.scale - 0.5 : v.x + 0.5;
+                  const y = bottom ? v.y + image.height * v.scale - 0.5 : v.y + 0.5;
+                  const under = x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h;
+                  const which = `${image.width} ${vp.width} ${from} ${k} ${right} ${bottom}`;
+                  expect(under, which).toBe(false);
+                }
+            }
   });
 
   it('가운데를 확대하는 동안에는 모서리마다 형편이 같으므로 까닭 없이 뛰지 않습니다', () => {
