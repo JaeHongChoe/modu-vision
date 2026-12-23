@@ -83,18 +83,13 @@ def set_aside(db, channel, oid, *, again=True):
     decisions, superseded = _about(db, oid, body) if channel == "webhook" and kind is None else (set(), False)
     lost = set()
     if again and not superseded:
-        follow, sent = db.execute("select follow,sent from mes.outbox where id=?", (oid,)).fetchone() if decisions else (0, None)
+        follow, = db.execute("select follow from mes.outbox where id=?", (oid,)).fetchone() if decisions else (0,)
         for identifier in sorted(decisions):
             row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
-            record = (read(row[0]) if row else None) or {}
-            # A pass that waited in a restored backup is not told under a new revision: a reject can have been told since.
-            late = sent == decision_records.RESTORED and record.get("verdict") in ("합격", "OK")
-            if record.get("decisionId") == identifier and not late:
+            if row and (read(row[0]) or {}).get("decisionId") == identifier:
                 decision_records.queue_notice(db, identifier, row[0], follow=bool(follow))
             else:
                 lost.add(identifier)
-                if late:   # ... and ``notice_follow`` does not tell it again either: the overview names it
-                    db.execute("update mes.notice_told set sure=1 where id=? and verdict in ('합격','OK')", (identifier,))
     owed = bool(lost) or not decisions and kind != "test"
     db.execute("insert or replace into mes.unread_notices values(?,?,?,?,?,?,?,null)", (
         channel, oid, raw, datetime.now(timezone.utc).isoformat(), min(lost or decisions, default=None), kind, int(owed)))

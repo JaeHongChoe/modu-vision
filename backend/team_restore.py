@@ -232,16 +232,9 @@ def row_key(db, t, columns):
     return ["rowid"]
 
 
-UNDECODED = re.compile("[\ud800-\udfff]")   # bytes that are no UTF-8, read with ``surrogateescape``
-
-
 def rebind_db(path, old, new):
     # Store text and embedded JSON separately. Bind values to avoid interpreting paths as SQL.
-    # In a decision ledger a row that cannot be read stays as it is: the first start sets it aside (``record_recovery``).
-    ledger = path.name == "line-decisions.sqlite"
     with closing(sqlite3.connect(path)) as db, db:
-        if ledger:
-            db.text_factory = lambda raw: raw.decode(errors="surrogateescape")
         tables = db.execute(
             "select name from sqlite_master where type='table' and name not like 'sqlite_%'"
         ).fetchall()
@@ -265,20 +258,14 @@ def rebind_db(path, old, new):
                     if value.startswith(("{", "[")):
                         try:
                             payload = json.loads(value)
-                            changed = translate(payload, old, new)
-                        except RecursionError:
-                            if not ledger:
-                                raise
-                            continue
                         except ValueError:
                             continue
+                        changed = translate(payload, old, new)
                         if changed == payload:
                             continue
                         updated = json.dumps(changed, ensure_ascii=False)
                     else:
                         updated = translate(value, old, new, column[1])
-                    if ledger and any(isinstance(part, str) and UNDECODED.search(part) for part in (*row, updated)):
-                        continue
                     if updated != value:
                         db.execute(f"update {t} set {c}=? where {where}", (updated, *row))
                         if table == "jobs" and column[1] == "spec_json" and path.name == "ledger.sqlite3":
@@ -687,9 +674,8 @@ def _tell_again(root):
     A record that it was last told as no pass is told again: it can have been told a pass since. One that it was told
     as a pass is not: the newer revision would overwrite a reject that it got since. A notice that waits as no pass gets
     a revision above everything the original server has sent, or the receiver would drop it as an older one. Every other
-    waiting notice is marked, one that cannot be read too: what it says is known when it leaves, and as the pass it was it
-    keeps its number (``decision_records._waited_pass``). Not marked is one whose last attempt said that the part is no
-    pass: that number has said something else. One that an earlier version queued without a number gets the lowest."""
+    waiting notice is marked: what it says is known when it leaves, and as a pass it keeps its number
+    (``decision_records.RESTORED``). One that an earlier version queued without a number gets the lowest."""
     from backend.api.v2.decision_records import RESTORED
 
     passes = "('합격','OK')"
@@ -699,17 +685,13 @@ def _tell_again(root):
         try:
             with closing(sqlite3.connect(path)) as db, db:
                 tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
-                columns = {row[1] for row in db.execute("pragma table_info(outbox)")}
-                otherwise = []
-                if "notice_told" in tables and "sent" in columns:
-                    otherwise = db.execute(f"""select o.id from outbox o join notice_told t on t.queued=o.id where t.sure=0
-                        and t.verdict not in {passes} and o.sent is not null and o.sent<>?""", (RESTORED,)).fetchall()
                 if "notice_told" in tables:
                     db.execute(f"update notice_told set sure=0 where verdict not in {passes}")
                     db.execute(f"""update notice_told set sure=1 where verdict in {passes}
                                    and coalesce(queued,0) not in (select id from outbox)""")
                 if "outbox" not in tables:
                     continue
+                columns = {row[1] for row in db.execute("pragma table_info(outbox)")}
                 for column in ("revision integer", "sent text"):   # an outbox of an earlier version
                     if column.split()[0] not in columns:
                         db.execute(f"alter table outbox add column {column}")
@@ -719,13 +701,9 @@ def _tell_again(root):
                               where json_extract(body,'$.type') is null and json_extract(body,'$.decisionId') is not null)"""
                 db.execute(f"""update outbox set revision=1 where revision is null and id in (
                     select max(oid) from {notices} where decision not in (select id from decision_revisions) group by decision)""")
-                # Only for those: one that has a number and no decision is a damaged one (``unread_notices``).
-                db.execute(f"""insert or ignore into decision_revisions select decision,1 from {notices}
-                               where oid in (select id from outbox where revision=1)""")
-                db.execute("""update outbox set sent=? where case when json_valid(body)
-                              then json_extract(body,'$.type') end is null""", (RESTORED,))
-                db.executemany("update outbox set sent='' where id=?", otherwise)
-                waiting = db.execute(f"""select n.oid,r.rowid,r.revision from (select id as oid,revision,
+                db.execute(f"insert or ignore into decision_revisions select decision,1 from {notices}")
+                db.execute(f"update outbox set sent=? where id in (select oid from {notices})", (RESTORED,))
+                waiting = db.execute(f"""select n.oid,r.id,r.revision from (select id as oid,revision,
                         case when json_valid(body) then body end as body from outbox) n
                     join decision_revisions r on r.id=json_extract(n.body,'$.decisionId') and r.revision=n.revision
                     join decisions d on d.id=r.id
@@ -733,9 +711,9 @@ def _tell_again(root):
                     and coalesce(json_extract(n.body,'$.verdict'),'') not in {passes}
                     and coalesce(case when json_valid(d.body) then json_extract(d.body,'$.verdict') end,'') not in {passes}
                     """).fetchall()
-                for oid, row, revision in waiting:
+                for oid, identifier, revision in waiting:
                     revision = max(revision + 1, int(time.time() * 1000))
-                    db.execute("update decision_revisions set revision=? where rowid=?", (revision, row))
+                    db.execute("update decision_revisions set revision=? where id=?", (revision, identifier))
                     db.execute("update outbox set revision=? where id=?", (revision, oid))
         except sqlite3.Error as exc:
             raise ValueError("재확인 필요 · 다시 보낼 판정 통보를 기록하지 못했습니다.") from exc
@@ -1235,13 +1213,9 @@ def backup_history(root):
     return backup_history_info(root)[0]
 
 
-NAMED_ROWS = 20   # of one ledger, in the output of a restore
-
-
 def _decision_times(root, count):
     """First decision times across the same projects and records as the receipt, including trials."""
     from backend import team_photo_inventory
-    from backend.api.v2 import record_recovery
     from backend.api.v2.operation_trends import decision_time_utc
 
     latest, seen, undated = None, 0, 0
@@ -1251,7 +1225,6 @@ def _decision_times(root, count):
             if not store.exists():
                 continue
             with closing(sqlite3.connect(store.as_uri() + "?mode=ro", uri=True)) as db:
-                record_recovery.as_text(db, store.parent)   # one that is no UTF-8 has no date, like any that cannot be read
                 for at, body in db.execute("select at,body from decisions"):
                     seen += 1
                     try:
@@ -1266,30 +1239,6 @@ def _decision_times(root, count):
     if seen != count:
         raise ValueError("재확인 필요 · 복원한 판정 수 불일치")
     return (latest.isoformat() if latest and not undated else None), undated
-
-
-def _unreadable_records(root):
-    """One line for every ledger with rows that cannot be read. They do not hold the restore up: the first start sets each
-    aside, and until a person has decided no pass stands on it (``record_recovery``)."""
-    from backend.api.v2 import record_recovery
-
-    lines = []
-    for store in sorted(_decision_stores(root)):
-        if not store.is_file():
-            continue
-        with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            record_recovery.as_text(db, store.parent)
-            if not {"id", "body"} <= {row[1] for row in db.execute("pragma table_info(decisions)")}:
-                continue
-            found = [str(key).removeprefix(record_recovery.NO_TEXT) for key, in db.execute(
-                f"select id from decisions where {record_recovery.UNREADABLE} order by rowid")]
-        if found:
-            place = "공용 결정 기록" if store.parent == root else f"프로젝트 {store.parent.parent.name}"
-            more = f" 외 {len(found) - NAMED_ROWS}건" if len(found) > NAMED_ROWS else ""
-            lines.append(f"재확인 필요 · {place} · 읽을 수 없는 결정 기록 {len(found)}건 · {', '.join(found[:NAMED_ROWS])}{more} · "
-                         "복원은 계속했습니다. 서버를 처음 시작할 때 이 기록을 따로 보관하고, 검사 기록으로 다시 만들 수 없으면 "
-                         "재검으로 둡니다. 해당 판정을 확인하십시오.")
-    return lines
 
 
 def _record_restore(root, archive_sha256, actual, model_files_checked=None, reset_items=None, *, photos_verified=None,
@@ -1352,7 +1301,7 @@ def restore_legacy(root, archive_sha256, *, acknowledged=False):
     _tell_again(root)
     actual = inventory(root)
     _record_restore(root, archive_sha256, actual)
-    print(*_unreadable_records(root), _newer_decisions(None), sep="\n")
+    print(_newer_decisions(None))
     print("재확인 필요 · 구형 백업에는 수량과 해시 비교 기준이 없습니다. 사진, 모델, 판정, 계정과 권한을 비교하지 않았습니다.")
     print(SIGN_IN_NOTICE)
     if dropped:
@@ -1620,7 +1569,7 @@ def _restore_locked(root, archive, *, acknowledged=False):
         if waiting:
             print(f"판정 통보 보관 · 프로젝트 {len(waiting)}개의 새 통보는 주소와 서명 암호를 다시 등록할 때까지 보내지 않고 "
                   "보관하며, 등록하면 차례로 보냅니다. 더 이상 통보하지 않는 프로젝트는 판정 통보 화면에서 통보를 끝내십시오.")
-        print(*_unreadable_records(root), _newer_decisions(snapshot_at), sep="\n")
+        print(_newer_decisions(snapshot_at))
         print(SIGN_IN_NOTICE)
         if dropped:
             print(SUBSCRIPTION_NOTICE)

@@ -213,39 +213,6 @@ def _unlinked(item):
             and not any(isinstance(entry, dict) and entry.get("act") for entry in item.get("overrideHistory") or []))
 
 
-# One damaged row must not hide the others: SQLite stops at a text that is no JSON, Python at one that is no UTF-8.
-# (The server: record_recovery. This file also runs from stdin, without the rest of the program.)
-RECORDS = "(select id,case when json_valid(body) then body end as body from decisions)"
-
-
-def _undecoded(raw):
-    return raw.decode(errors="surrogateescape")
-
-
-def _is_text(value):
-    try:
-        value.encode() if isinstance(value, str) else value.decode()
-    except (UnicodeError, AttributeError):
-        return False
-    return True
-
-
-def unreadable_records(project_dir):
-    """How many stored decision records cannot be read. The counts below leave them out."""
-    ledger = project_dir / "v2" / "line-decisions.sqlite"
-    if ledger.is_symlink() or not ledger.is_file():
-        return 0
-    try:
-        with sqlite3.connect(f"{ledger.resolve().as_uri()}?mode=ro", uri=True) as db:
-            if not db.execute("select 1 from sqlite_master where type='table' and name='decisions'").fetchone():
-                return 0
-            db.create_function("is_text", 1, _is_text)
-            return db.execute("""select count(*) from decisions where coalesce(case when json_valid(body)
-                then json_type(body)='object' and is_text(cast(body as blob)) end,0)=0""").fetchone()[0]
-    except sqlite3.Error:
-        return 0  # the file itself: reported by the upgrade
-
-
 def line_passes(project_dir):
     """How many stored line passes the upgrade takes back, as ``(kept, withdrawn, unverified)``.
 
@@ -258,7 +225,6 @@ def line_passes(project_dir):
         return 0, 0, 0
     try:
         with sqlite3.connect(f"{ledger.resolve().as_uri()}?mode=ro", uri=True) as db:
-            db.text_factory = _undecoded
             tables = {name for name, in db.execute("select name from sqlite_master where type='table'")}
             if "decisions" not in tables:
                 return 0, 0, 0
@@ -266,13 +232,13 @@ def line_passes(project_dir):
             if "line_copies" in tables:
                 found |= {identifier for identifier, decision in db.execute(
                     "select id,decision from line_copies where state in ('carried','decided')") if decision != "NG"}
-            found |= {identifier for identifier, in db.execute(f"select id from {RECORDS} where {LINE_REPEAT}")}
-            found |= {identifier for identifier, body in db.execute(f"select id,body from {RECORDS} where {LINE_UNLINKED}")
+            found |= {identifier for identifier, in db.execute(f"select id from decisions where {LINE_REPEAT}")}
+            found |= {identifier for identifier, body in db.execute(f"select id,body from decisions where {LINE_UNLINKED}")
                       if _unlinked(json.loads(body))}
             withdrawn = 0
             for identifier in found:
-                row = db.execute(f"select body from {RECORDS} where id=?", (identifier,)).fetchone() if _is_text(identifier) else None
-                item = json.loads(row[0]) if row and row[0] and _is_text(row[0]) else {}
+                row = db.execute("select body from decisions where id=?", (identifier,)).fetchone()
+                item = json.loads(row[0]) if row else {}
                 withdrawn += bool(item.get("verdict") == "합격" and not item.get("sourceDecisionChanged"))
     except (sqlite3.Error, ValueError, TypeError):
         return 0, 0, 0  # An unreadable ledger is reported by the upgrade itself, never guessed at here.
@@ -310,12 +276,9 @@ def single_person_line_passes(project_dir):
                     "select 1 from line_single_checked where id=1").fetchone():
                 return 0  # no records, or an installation that has listed them already
             count = 0
-            db.text_factory = _undecoded
-            for identifier, body in db.execute(f"""select id,body from {RECORDS}
+            for identifier, body in db.execute("""select id,body from decisions
                     where json_extract(body,'$.source')='api' and json_extract(body,'$.humanVerdict')='OK'
                     and json_extract(body,'$.verdict')='합격' and json_extract(body,'$.lineSecondCheck') is null"""):
-                if not _is_text(body):
-                    continue
                 history = json.loads(body).get("overrideHistory") or []
                 last = history[-1] if history and isinstance(history[-1], dict) else None
                 if last is None or last.get("decision") != "OK":
@@ -347,10 +310,6 @@ if __name__ == "__main__":
     for directory in sorted((data / "projects").glob("*")):
         if directory.is_symlink() or (directory / "v2").is_symlink() or not (directory / "v2").is_dir():
             continue
-        if count := unreadable_records(directory):
-            print(f"업그레이드 시 읽을 수 없는 결정 기록 확인 예정 | {directory.name} | {count}건 | 이 안내의 다른 건수에는 "
-                  "포함하지 않았습니다. 업그레이드 뒤 처음 시작할 때 원문을 따로 보관하고, 검사 기록으로 다시 만들 수 없으면 "
-                  "재검으로 둡니다.", file=sys.stderr)
         if count := single_person_line_passes(directory):
             print(f"업그레이드 시 라인 합격 두 사람 확인 안내 예정 | {directory.name} | 두 사람 확인 대상인데 한 사람의 "
                   f"판정만으로 합격이 된 라인 기록 {count}건 | 기록은 바꾸지 않고 운영 현황에 목록과 건수를 알립니다.",
