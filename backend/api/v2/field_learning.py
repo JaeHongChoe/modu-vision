@@ -115,7 +115,7 @@ def _legacy_records(project, entries):
     if ids:
         directory = store.v2_dir(project)
         modes = {}
-        with decision_records.connection(directory) as db:
+        with decision_records.reading(directory) as db:
             for start in range(0, len(ids), 400):
                 group = ids[start:start + 400]
                 marks = ",".join("?" * len(group))
@@ -225,7 +225,7 @@ def _present_truths(project, state, frozen):
     one, and waits only for a second person."""
     truths = {digest: item.get("decision") for digest, item in frozen.items()}
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
-    with decision_records.connection(store.v2_dir(project)) as db:
+    with decision_records.reading(store.v2_dir(project)) as db:
         stops = pass_stops.Stops(project, state, db)
         for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
                                     (json.dumps(list(ids)),)).fetchall():

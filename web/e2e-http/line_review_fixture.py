@@ -20,8 +20,9 @@ from .evaluation_charts_fixture import project_of
 
 def seed(project_dir, project_id, count, without_photo=0, damaged=0):
     project = project_of(project_dir, project_id)
-    # The model that judged the photos. A project without any model has lost its settings, and no pass of it is shown.
     with store.transaction(project) as state:
+        # A line answers with a model of the project: a catalogue without one reads as settings that are lost, and no
+        # pass is shown as one then.
         if "line-model" not in state["jobs"]:
             store.add_job(state, "line-model", "training", last_state="done")
     ids = []

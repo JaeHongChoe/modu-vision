@@ -604,8 +604,10 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
     assert exported[run_id + "-1"]["두 사람 확인"] == "대기"
     assert exported["complete"]["두 사람 확인"] == ""
     check_id = f"second/inspection/{run_id}-1/3"
+    # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with; one without a verdict of its own
+    # is no agreement. The agreement here is stored as the product stores it now.
     check = dict(id=check_id, item=check_id, kind="second", source="inspection", action="agree",
-                 firstReviewer="첫검토", who="다음검토", photoId="1", run=run_id, decision="OK", at=when)
+                 firstReviewer="첫검토", who="다음검토", photoId="1", run=run_id, decision="OK", verdict="OK", at=when)
     for change, outcome in [
         ({"decision": "NG"}, "unmatched"),
         ({"who": "첫검토"}, "unmatched"),

@@ -136,11 +136,18 @@ def test_what_an_earlier_version_left_under_the_persons_own_name_is_not_taken_ba
     for number in (1, 2):
         assert decide(api, run, summary, number, "NG", 0).status_code == 200
     # Photo 1: changed to a pass and that change taken back, as an earlier version wrote it (no actions).
+    with closing_connection(inspection.home(project) / jid / "run.sqlite") as db:
+        rejected = db.execute("select decision,reviewer,reviewedAt from photos where id=1").fetchone()
+        facts = db.execute("select details from evidence where pid=1").fetchone()
     assert decide(api, run, summary, 1, "OK", 1, override=True).status_code == 200
     back = api.delete(f"{run}/photos/1/decision", params=dict(revision=2, policyRevision=summary["policyRevision"]))
-    assert back.status_code == 200 and back.json()["decision"] == "NG", back.text
+    assert back.status_code == 200, back.text
     with closing_connection(inspection.home(project) / jid / "run.sqlite") as db:
         db.execute("delete from decision_actions where pid=1")
+        # That version let the reject stand again. Now an undo leaves its author no earlier statement (ruling of
+        # 2026-12-23), so its result is written here as it was stored then.
+        db.execute("update photos set decision=?,reviewer=?,reviewedAt=? where id=1", tuple(rejected))
+        db.execute("update evidence set details=? where pid=1", tuple(facts))
         db.commit()
     earlier, current = photo(api, run, 1), photo(api, run, 2)
     assert earlier["decision"] == "NG" and earlier["reviewer"] == current["reviewer"], (earlier, current)

@@ -402,3 +402,14 @@
 출구 표의 `test_a_frozen_pass_is_a_truth_only_while_it_is_one`은 `test_a_frozen_pass_is_worth_what_its_record_reads_now`가 되었고 상태 `rejected after the freeze`가 늘었습니다. `WAYS_OUT`의 `field_learning._unsettled_truth`는 `field_learning._present_truths`가 되었습니다.
 
 **통합할 때 볼 것.** `designation.py`에서 `_preview`의 `comparison_stands` 조건(671~677행)과 `designate`의 거래 안 확인(752~754행, 770~773행)은 이 파일의 주변 줄을 바꾸는 다른 브랜치와 합친 뒤에도 둘 다 남아야 합니다.
+
+| 어디 | 커밋 | 무엇 | 결과 |
+|---|---|---|---|
+| `mvr` | `cc1fc634f`의 코드와 시험(커밋 전) | `test_field_learning_stops.py`, `test_v2_field_learning.py`, `test_operating_model.py` | 통과 128, 실패 0 |
+| `mvr` | 같음 | 두 타입 생성기와 각각의 `--check` | 최신 |
+| `mvr` | `cc1fc634f` | 출구 표 `test_one_verdict_at_every_exit.py` | 통과 216, 실패 0, 예상 실패 24(전부터 적힌 것) |
+| `mvr` | 새 시험, `6268b6a1b`의 `field_learning.py`와 `designation.py` | `test_field_learning_stops.py` | 실패 11, 통과 11. 잠금 전에 켠 두 사람 확인과 지정 직전의 불합격이 모두 200으로 지나갑니다. 일부는 새 칸 `changedSinceFreeze`가 없어서 실패합니다 |
+| `mvg web` 51242567936 | `857407b20` | 타입 검사, 린트, 단위 시험, 빌드 | 성공. 206개 파일, 시험 2,047건 통과 |
+| `mvg pytest` 51243011028 | `857407b20` | 이 모듈들을 읽는 26개 파일(출구 표 제외) | 통과 545, 실패 0, 예상 실패 2, 건너뜀 9(학습 엔진이나 가중치가 없는 기계) |
+
+브라우저 시험과 전체 백엔드 시험은 실행하지 않았습니다.

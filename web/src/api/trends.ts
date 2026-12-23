@@ -13,6 +13,8 @@ export interface DecisionSearchQuery {
   verdict?: '합격' | '불합격' | '재검' | '건너뜀';
   /** 자동 합격 보류 중 모델이 합격으로 판단해 사람에게 보낸 사진만 */
   held?: boolean;
+  /** 한 번의 변경으로 합격이 바뀐 기록만 (운영 현황 passesChanged의 change) */
+  change?: string;
   modelId?: string;
   start?: string;
   end?: string;

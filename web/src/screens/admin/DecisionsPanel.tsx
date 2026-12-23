@@ -61,6 +61,8 @@ function searchFrom(params: URLSearchParams): DecisionSearchQuery | null {
   if (verdict === '합격' || verdict === '불합격' || verdict === '재검' || verdict === '건너뜀')
     q.verdict = verdict;
   if (params.get('held') === '1') q.held = true;
+  const change = params.get('change');
+  if (change) q.change = change;
   return Object.keys(q).length ? q : null;
 }
 
@@ -636,6 +638,7 @@ function SearchCard({
   if (search?.defectType !== undefined)
     chips.push(search.defectType ? S.active.type(search.defectType) : S.active.untyped);
   if (search?.held) chips.push(S.active.held);
+  if (search?.change) chips.push(S.active.change);
   if (search?.verdict && search.defectType === undefined)
     chips.push(S.active.verdict(search.verdict));
   return (

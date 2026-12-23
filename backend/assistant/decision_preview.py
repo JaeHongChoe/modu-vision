@@ -259,6 +259,14 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     return meta, out, waits
 
 
+def _hidden(db, state, user, target, sorting):
+    """Does the photo wait for this person's second opinion, and are they not told so?"""
+    from backend.api.v2 import access, review_claims
+
+    return (access.role(state, user) not in ("admin", "manager") and not sorting and bool(review_claims.hidden_checks(
+        db, state, target["jid"], (user or {}).get("username", "process-token"), [target["pid"]])))
+
+
 def _from_inspection(db, target, name, project=None, user=None, state=None):
     from backend.api.v2 import inspection, pass_stops, review_claims
 
@@ -331,7 +339,11 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
         _require(closure and not target["override"])
     else:
         _require(not closure and decision in (recipe["classes"] if sorting else ("OK", "NG")))
-    if not target["override"] and not (view["needsReview"] or view["inherited"]):
+    # The first person's pass waits for this person: an ordinary re-check for them, whose decision the route records as
+    # their second opinion (``review_queue.second_in_review``).
+    second = (project is not None and previous == "OK" and not failed and target["revision"]
+              and _hidden(db, state or {}, user, target, sorting))
+    if not target["override"] and not (view["needsReview"] or view["inherited"] or second):
         _require(not class_prediction and initial == "REVIEW" and previous is None, CHANGED)
     if project is not None and decision == "OK" and not sorting and not failed:
         meta, _, waits = _inspection_after(
@@ -346,7 +358,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, line_inference, review_claims, store
+    from backend.api.v2 import access, decision_records, inspection, line_inference, pass_stops, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -380,15 +392,17 @@ def decision_preview(core, user, name, target):
                     db.execute("begin")
                     view = _from_inspection(db, target, name, project, user, state)
                     raw = _snapshot(db, ident)
-                    if (access.role(state, user) not in ("admin", "manager") and view["mode"] != "sorting"
-                            and review_claims.hidden_checks(db, state, target["jid"], owner, [target["pid"]])):
-                        view.update(previous=None, initial="REVIEW", reviewAfterUndo=True, blind=True)
-                        # Neither may tell what the hidden decision is.
-                        view.pop("waitsForSecond", None)
-                        if name == "review_inspection":
-                            view.pop("recordedAs", None)
-                            if target["decision"] == "OK":
-                                view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
+                    if _hidden(db, state, user, target, view["mode"] == "sorting"):
+                        # The card shows the verdict every reader gets, not that the first person said something.
+                        view["blind"] = True
+                        view.pop(pass_stops.RECORDED, None)
+                        if view["previous"] != "NG":
+                            view.update(previous=None, initial="REVIEW", reviewAfterUndo=True)
+                            view.pop("waitsForSecond", None)
+                            if name == "review_inspection":
+                                view.pop("recordedAs", None)
+                                if target["decision"] == "OK":
+                                    view["waitsForSecond"] = True   # whatever stands, this is no pass on its own
                     _check_image(db, target, raw, view)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None
