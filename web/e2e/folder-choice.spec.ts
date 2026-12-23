@@ -1,0 +1,167 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// 서버 폴더와 복사할 폴더를 화면이 이름 순서로 고르지 않는다. 다른 라인의 폴더를 검사하거나 다른 라인으로 복사하지 않게.
+
+const REQUIRED = '선택한 폴더가 없습니다. 목록에서 폴더를 선택하십시오.';
+
+/** 가짜 서버의 등록 폴더를 바꾼다. 가짜 서버는 번들 안에 있으므로 번들의 목록 하나를 바꿔 보낸다. */
+async function register(page: Page, folders: { input: string[]; output: string[] }) {
+  let changed = 0;
+  await page.route(/\/assets\/.*\.js(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      /\{input:\[[^\]]*라인 입고[^\]]*\],output:\[[^\]]*\]\}/g,
+      () => {
+        changed++;
+        return JSON.stringify(folders);
+      },
+    );
+    await route.fulfill({ response, body });
+  });
+  return () => expect(changed, '번들에서 가짜 서버의 폴더 목록을 찾아 바꾼다').toBe(1);
+}
+
+const input = (page: Page) => page.getByLabel('서버에 등록된 입력 폴더');
+const target = (page: Page) => page.getByLabel('판정별 복사 폴더', { exact: true });
+const copy = (page: Page) => page.getByRole('button', { name: '복사', exact: true });
+
+async function openStart(page: Page) {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+}
+
+/** 폴더를 골라 검사하고, 마친 검사의 결과 저장을 연다. */
+async function inspect(page: Page, folder: string) {
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await input(page).selectOption(folder);
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: /검사를 마쳤|다시 판정할/ }).waitFor();
+  await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+}
+
+test('폴더 검사: 폴더 두 개 중 아무것도 고르지 않고 시작을 막으며, 고른 폴더를 검사한다', async ({
+  page,
+}) => {
+  await openStart(page);
+  const start = page.getByRole('button', { name: '검사 시작', exact: true });
+  await expect(input(page).locator('option')).toHaveText([
+    '선택하지 않음',
+    '2라인 입고',
+    '3라인 입고',
+  ]);
+  await expect(input(page)).toHaveValue('');
+  await expect(page.getByText(REQUIRED)).toBeVisible();
+  await expect(start).toBeDisabled();
+  // 목록이 늦게 채워져도 저절로 고르지 않는다
+  await page.waitForTimeout(1_000);
+  await expect(input(page)).toHaveValue('');
+  await expect(start).toBeDisabled();
+
+  await input(page).selectOption('3라인 입고');
+  await expect(page.getByText(REQUIRED)).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page).toHaveURL(/\/operate\/inspect\/[^/?]+/);
+  await expect(page.locator('#main')).toContainText('3라인 입고');
+  await expect(page.locator('#main')).not.toContainText('2라인 입고');
+});
+
+test('실시간 검사: 폴더 두 개 중 아무것도 고르지 않고 시작을 막는다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/inspect/watch?fake=fast');
+  const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+  await expect(input(page)).toHaveValue('');
+  // 복사할 폴더는 비워 두어도 되므로 안내는 입력 폴더에만 있다
+  await expect(page.getByText(REQUIRED)).toHaveCount(1);
+  await expect(page.getByLabel('판정한 사진을 복사할 폴더')).toHaveValue('');
+  await expect(start).toBeDisabled();
+  await page.waitForTimeout(1_000);
+  await expect(input(page)).toHaveValue('');
+  await input(page).selectOption('3라인 입고');
+  await expect(page.getByText(REQUIRED)).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: '실시간으로 검사하는 중입니다' }),
+  ).toBeVisible();
+  await expect(page.locator('.watch-panel')).toContainText('3라인 입고');
+});
+
+test('등록한 폴더가 하나뿐이어도 두 시작 화면에서 고르지 않는다', async ({ page }) => {
+  const replaced = await register(page, { input: ['1라인 입고'], output: ['1라인 입고'] });
+  await openStart(page);
+  replaced();
+  await expect(input(page).locator('option')).toHaveText(['선택하지 않음', '1라인 입고']);
+  await expect(input(page)).toHaveValue('');
+  const start = page.getByRole('button', { name: '검사 시작', exact: true });
+  await expect(start).toBeDisabled();
+  await input(page).selectOption('1라인 입고');
+  await expect(start).toBeEnabled();
+
+  await page.goto('/p/recent-screw/operate/inspect/watch?fake=fast');
+  await expect(input(page).locator('option')).toHaveText(['선택하지 않음', '1라인 입고']);
+  await expect(input(page)).toHaveValue('');
+  const watch = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+  await expect(watch).toBeDisabled();
+  await input(page).selectOption('1라인 입고');
+  await expect(watch).toBeEnabled();
+});
+
+test('판정별 복사: 대상 두 개 중 이 검사의 입력 폴더에 등록한 것을 고르고, 첫 이름을 고르지 않는다', async ({
+  page,
+}) => {
+  const lines = ['1라인 입고', '2라인 입고'];
+  const replaced = await register(page, { input: lines, output: lines });
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  replaced();
+  await inspect(page, '2라인 입고');
+  await expect(target(page).locator('option')).toHaveCount(2);
+  await expect(target(page)).toHaveValue('2라인 입고');
+  await expect(page.getByText(REQUIRED)).toHaveCount(0);
+  await copy(page).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' }),
+  ).toContainText('2라인 입고 · 판정별 복사 폴더');
+});
+
+test('판정별 복사: 다른 라인의 대상만 있으면 고르지 않고 막으며, 다른 검사로 옮기면 고른 대상을 이어 쓰지 않는다', async ({
+  page,
+}) => {
+  const replaced = await register(page, {
+    input: ['1라인 입고', '2라인 입고', '3라인 입고'],
+    output: ['1라인 입고', '2라인 입고'],
+  });
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  replaced();
+  await inspect(page, '3라인 입고');
+  await expect(target(page).locator('option')).toHaveCount(3);
+  await expect(target(page)).toHaveValue('');
+  await expect(page.getByText(REQUIRED)).toBeVisible();
+  await expect(copy(page)).toBeDisabled();
+  await page.waitForTimeout(1_000);
+  await expect(target(page)).toHaveValue('');
+  const third = new URL(page.url());
+
+  // 두 번째 검사는 자기 입력 폴더의 대상을 고른다. 여기서 1라인으로 바꾼 선택은 이 검사에만 쓴다.
+  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await inspect(page, '2라인 입고');
+  await expect(target(page)).toHaveValue('2라인 입고');
+  await target(page).selectOption('1라인 입고');
+  await expect(target(page)).toHaveValue('1라인 입고');
+  // 화면을 새로 만들지 않고 주소만 바뀌는 이동
+  await page.evaluate((to) => {
+    history.pushState(null, '', to);
+    dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  }, third.pathname + third.search);
+  await expect(page.locator('#main')).toContainText('폴더 검사 3라인 입고');
+  await expect(target(page)).toHaveValue('');
+  if (!(await target(page).isVisible()))
+    await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await expect(copy(page)).toBeDisabled();
+
+  await target(page).selectOption('2라인 입고');
+  await expect(page.getByText(REQUIRED)).toHaveCount(0);
+  await copy(page).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' }),
+  ).toContainText('2라인 입고 · 판정별 복사 폴더');
+});

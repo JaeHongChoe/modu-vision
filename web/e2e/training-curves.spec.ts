@@ -139,7 +139,7 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   await main.getByRole('button', { name: '선택한 모델 비교' }).click();
   // 모델 목록 두 줄 + 비교표 두 줄
   await expect(main.getByTestId('timing-cell')).toHaveCount(4);
-  await expect(main.getByTestId('timing-cell').nth(3)).toContainText('비교할 때 65장 중앙값');
+  await expect(main.getByTestId('timing-cell').nth(3)).toContainText('비교할 때 39장 중앙값');
   await expect(main.getByTestId('timing-cell').nth(3)).toContainText(
     'CPU 8스레드 · 사진 1,280×960',
   );

@@ -88,7 +88,9 @@ test('사전 학습 파일: 다른 파일은 해시가 달라 설치하지 않�
   await expect(upload.getByText('파일을 모두 받았습니다.', { exact: false })).toBeVisible();
   await upload
     .getByLabel('라이선스와 승인 근거')
-    .fill('게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.');
+    .fill(
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인한 시험 기록. 사내 검사 모델 학습에만 사용.',
+    );
   await upload.getByRole('button', { name: '해시 확인 후 승인' }).click();
   await expect(
     page.getByText(

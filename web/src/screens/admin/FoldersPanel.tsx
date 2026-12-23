@@ -25,6 +25,7 @@ import { LoadingBlock } from '../../components/StateMessage';
 import { ActionMessage, ReadFailure } from '../StorageReadNotice';
 import { actionProblem } from '../../api/storageWarning';
 import { folderList, checkReceipt, type Receipt } from './folderList';
+import { AllowedFolders } from './AllowedFolders';
 import {
   folderDestination,
   folderNameKey,
@@ -601,6 +602,8 @@ export function FoldersPanel() {
           </div>
         )}
       </Card>
+
+      <AllowedFolders locked={busy || !!edit} />
 
       <ConfirmDialog
         open={removing !== null}

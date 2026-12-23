@@ -72,11 +72,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const choices = folders.data?.input ?? [];
   const kind: SourceKind = picked ?? 'upload';
   const admin = useCanAdminister();
-  const {
-    chosen,
-    select: setFolder,
-    missing: removed,
-  } = useFolderChoice(choices, kind === 'folder');
+  const { chosen, select: setFolder, missing: removed } = useFolderChoice(choices);
   const listingStorage = storageWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
   const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;

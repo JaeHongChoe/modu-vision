@@ -1,0 +1,8 @@
+/* 서버 폴더를 고르기 전의 안내 한 줄. 선택 상자와 단추가 한 줄에 있으면 그 아래에 둔다. */
+.folder-required {
+  color: var(--text);
+}
+.row > .folder-required {
+  order: 1;
+  flex-basis: 100%;
+}
