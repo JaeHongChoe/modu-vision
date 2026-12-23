@@ -1647,6 +1647,7 @@ def _as_an_earlier_version_left_it(project, run, pid, kind):
             details = json.loads(found[0] or "{}")
             for key in ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "legacyHeld", "decisionSeq"):
                 details.pop(key, None)
+            details["needsReview"] = False   # every version wrote this one: evidence without it cannot be read (R7-1)
             db.execute("update evidence set details=? where pid=?", (json.dumps(details), pid))
 
 

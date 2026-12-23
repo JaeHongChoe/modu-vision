@@ -270,7 +270,7 @@ def _upgrade(root):
             except Exception:
                 # The holds above must still be kept. Without the marker this is tried again next time.
                 logging.getLogger(__name__).exception("Pass copies of held photos could not be checked")
-                return True, True
+                return True, held > 0
             if not marked:
                 db.execute("CREATE TABLE held_copies_checked(n INTEGER NOT NULL)")
                 db.execute("INSERT INTO held_copies_checked VALUES(?)", (queued,))
@@ -289,10 +289,11 @@ def ensure(root):
             return
     queued, held = _upgrades.submit(_upgrade,root).result()
     if held:
-        # The ledger is behind this inspection now. It is compared before the next request is answered, not when somebody
-        # passes the first photo of it and is told that the two differ.
+        # The ledger is behind this inspection now. It is compared here, before the caller reads the inspection (a comparison
+        # that starts while a route reads it would wait for that route, which waits for the comparison), and not when
+        # somebody passes the first photo of it and is told that the two differ.
         from . import carried
-        carried.ask_again(root.parent.parent, root.name)
+        carried.compare_again(root)
     if queued:
         from . import live_copies
         live_copies.after_upgrade(root)

@@ -1698,6 +1698,20 @@ def ask_again(directory, what):
         _behind.setdefault(key, set()).add((what, None))
 
 
+def compare_again(root):
+    """An upgrade step has held photos of this inspection. The caller waits for the comparison as a request does
+    (``compare``). A comparison that reads the inspection itself, or a caller that holds the project lock, does not: the
+    next request, or the loop, makes it."""
+    directory = root.parent.parent
+    ask_again(directory, root.name)
+    try:
+        project = decision_records._manifest(directory)
+    except decision_records.CannotTell:
+        return
+    if not store.project_lock(project)._is_owned():
+        compare(project)
+
+
 def _compared(project):
     key = _key(project)
     if key in _built and decision_records.exchanged(store.v2_dir(project)):
