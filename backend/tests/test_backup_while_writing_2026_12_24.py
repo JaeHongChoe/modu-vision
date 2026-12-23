@@ -413,6 +413,9 @@ def test_every_store_of_the_run_and_every_secret_store_has_a_case(installation):
     found = databases(installation.data)
     for folder in installation.folders.values():
         found = {place if place in cases else place.replace(folder, first) for place in found}
-    assert found == cases
+    assert found == cases, (
+        "the stores of a short run and the cases of this file differ. A new store needs a line in THROUGH_SQLITE (or in "
+        "PLAIN, if the backup copies it as a plain file) and its way to open in opener(): "
+        f"without a case {sorted(found - cases)}, without a store {sorted(cases - found)}")
     for name in team_restore.SECRET_STORES:
         assert any(place == name or place.endswith(f"/v2/{name}") for place in cases), name
