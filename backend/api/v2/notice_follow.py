@@ -286,12 +286,12 @@ def _changed(directory, change):
     derived. The dialog of that setting counts the same records (``second_check_raise.preview``)."""
     from . import decision_records, review_claims, second_check_raise
 
+    percent = change.removeprefix(SETTING + "-").partition("-")[2]
     try:
         project = decision_records._manifest(directory)
-    except (decision_records.CannotTell, ApiV2Error, OSError, ValueError):
+        state = store.metadata(project)[0]
+    except (decision_records.CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
         return None
-    percent = change.removeprefix(SETTING + "-").partition("-")[2]
-    state = store.metadata(project)[0]
     if not percent.isdigit() or int(percent) == review_claims.percent(state):
         return None
     before = dict(state, secondCheckPercent=int(percent))

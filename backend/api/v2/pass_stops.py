@@ -125,7 +125,8 @@ def put(row, held, keys=("verdict",), *, ended=False):
 def ended(record):
     """Had this ledger record, a re-check now, been a pass that was taken back since (the decision it repeated, or a
     pass that is not carried any more), or that an undo left as an opinion? The record itself says re-check then, with
-    its own reason; ``RECORDED`` says what had been said. Never told to a person who has to decide without knowing it."""
+    its own reason; ``RECORDED`` says what had been said, to every reader but a person whose second opinion the record
+    waits for (``decision_records.hidden_review``)."""
     if record.get("sorting"):
         return False
     if record.get("source") != "api":
@@ -475,7 +476,9 @@ def settings_kept(project):
     catalogue = directory / "catalog.sqlite"
     if catalogue.is_file():
         with closing(sqlite3.connect(catalogue.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            return (db.execute("select 1 from meta where json_valid(body)").fetchone() is not None
-                    and db.execute("select 1 from jobs limit 1").fetchone() is not None)
+            kept = db.execute("select json_valid(body),body from meta").fetchone()
+            if kept and not kept[0]:
+                json.loads(kept[1])   # the reader of the product itself decides: SQLite refuses the NaN that it writes and reads
+            return kept is not None and db.execute("select 1 from jobs limit 1").fetchone() is not None
     file = store.state_file(project)
     return file.is_file() and bool(json.loads(file.read_text(encoding="utf-8")).get("jobs"))

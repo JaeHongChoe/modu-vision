@@ -68,6 +68,9 @@ def attach(db, directory):
     seen = _shape(db, path)
     if _sure.get(str(path)) == seen:
         return   # nothing but this one reading: most openings only look
+    if str(path) in _sure:   # another file is there now: it does not know what the inspections hold
+        from . import carried
+        carried.ledger_exchanged(directory)
     # A new store gets its tables in one transaction. Created one statement at a time, each of the several dozen
     # tables and indexes is its own disk commit, and the first project list after new projects appeared paid
     # that for every one of them (over half a second per project on a busy disk). An existing store keeps the
@@ -94,6 +97,23 @@ def _shape(db, path):
     count = db.execute("pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
     file = path.stat()
     return file.st_dev, file.st_ino, count
+
+
+def exchanged(directory):
+    """Is the file this process made sure of gone, or another file in its place? Asked without opening it."""
+    path = directory / FILE
+    known = _sure.get(str(path))
+    if known is None:
+        return False
+    try:
+        file = path.stat()
+    except OSError:
+        return True
+    return (file.st_dev, file.st_ino) != known[:2]
+
+
+def forget(directory):
+    _sure.pop(str(directory / FILE), None)
 
 
 def _schema(db):

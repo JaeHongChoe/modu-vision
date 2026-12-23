@@ -514,8 +514,14 @@ def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, proj
     """The staged bytes become the copy in the folder of the photo's verdict. The caller holds the project lock and
     commits. The file is in the stored list before it is visible (``live_copies.plan``)."""
     pid, prefix = row["id"], f"{root.name}-{row['id']}-"
-    label_now = lambda: watch_copy_label(root, db, pid, limit, recipe=recipe, project=project)  # noqa: E731
     listed = project is not None and recipe.get("mode") != "sorting"
+
+    def label_now():
+        label = watch_copy_label(root, db, pid, limit, recipe=recipe, project=project)
+        # Before the records are compared with their inspections (a ledger that was exchanged) no pass leaves; the
+        # comparison moves the file.
+        return LABEL["REVIEW"] if listed and label == LABEL["OK"] and not carried.ready(project) else label
+
     if project is not None:
         decision_records.begin_run_write(db, root)
     if listed and (earlier := live_copies.left_by_a_stop(db, root, pid, output_fd)):
@@ -1969,19 +1975,19 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
 SAID = ("decision", "verdict")   # the words of a photo: a person's counts before the model's
 
 
-def current_verdicts(db, project, jid, items, *, reader=None, ledger=None, asked_for=False):
+def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     """Give each photo that is shown the verdict of now (``pass_stops``). A pass that was returned to a person, waits
     for its second person or is held by something since is re-check with the reason; what was said at the time goes to
     ``recordedVerdict``.
     The last step of an answer: whatever else is attached reads the decision as it is recorded.
-    ``reader``: a person who is to decide without knowing what was said (``blind_reader``): not told that a photo that
-    waits for a decision had been a pass. A photo that waits for its second person, who they may be, is a re-check like
-    any other for them (``opinionHidden``, ``attach_second_checks``): only a pass waits, so the sign that a first
-    opinion waits says what it was. The verdict itself is the same for every reader.
+    A photo that waits for its second person is a re-check like any other for whoever may be that person (``opinionHidden``,
+    ``attach_second_checks``): only a pass waits, so the sign that a first opinion waits says what it was. Everything else
+    is the same for every reader: the verdict of now, and that a photo nobody is asked about had been a pass.
     ``asked_for``: the list of what waits for a second person was asked for; its photos keep that sign.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
+    hidden = {item["id"] for item in items if item.pop("opinionHidden", False)}
     for item in items:
-        if not item.pop("opinionHidden", False):
+        if item["id"] not in hidden:
             continue
         if item["decision"] == "OK":
             code = item.get("reason") or item.get("processingError")   # the model's, as ``inspection_reason`` gives it
@@ -1990,7 +1996,7 @@ def current_verdicts(db, project, jid, items, *, reader=None, ledger=None, asked
             item.pop("settledPassAsks", None)   # an ordinary re-check, whose buttons they have
         if not asked_for:
             item.pop("secondCheck")
-    ended = {item["id"] for item in items if item.pop("saidPass", False) and not reader}
+    ended = {item["id"] for item in items if item.pop("saidPass", False) and item["id"] not in hidden}
     passes = [item for item in items if item["id"] in ended or (item.get("decision") or item.get("verdict")) == "OK"]
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if passes else {}
     if not passes or spec.get("mode") == "sorting":
@@ -2051,8 +2057,7 @@ def inspection_results(
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
         attach_undo_records(db, request, items)
-        current_verdicts(db, routes._project(request), jid, items, reader=getattr(request.state, "blind_reader", None),
-                         asked_for=awaitingSecond)
+        current_verdicts(db, routes._project(request), jid, items, asked_for=awaitingSecond)
         return items
 
     with connection(root) as db:
@@ -2540,7 +2545,7 @@ def shown_photo(db, project, request, root, project_id, pid):
     attach_region_answers(db, request, [result])
     attach_second_checks(db, request, root.name, [result])
     attach_undo_records(db, request, [result])
-    current_verdicts(db, project, root.name, [result], reader=getattr(request.state, "blind_reader", None), ledger=db)
+    current_verdicts(db, project, root.name, [result], ledger=db)
     return result
 
 
@@ -2703,7 +2708,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])
         attach_undo_records(db, request, [result])
-        current_verdicts(db, project, jid, [result], reader=getattr(request.state, "blind_reader", None), ledger=db)
+        current_verdicts(db, project, jid, [result], ledger=db)
         return result
 
 
@@ -2893,7 +2898,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     unconfirmed = (show_checks and item.get("decision") == "OK"
                                    and checks.get(row["id"]) in review_claims.UNCONFIRMED)
                     stop = stopped.get(row["id"])
-                    pass_stops.put(item, blocked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not reader)
+                    pass_stops.put(item, blocked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not masked)
                     current = label("REVIEW" if blocked else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:

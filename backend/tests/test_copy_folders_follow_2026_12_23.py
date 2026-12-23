@@ -149,6 +149,8 @@ def floor(team, tmp_path_factory, monkeypatch):  # noqa: F811
         api.headers.update(login(api, "admin"))
         _, base, project = goodbad(app.state.core, api, "사본 폴더")
         other = _people(app, api, base, monkeypatch)["member"]
+        # The server's own loop makes no round of its own between two steps of a test (``a_round_of_the_loop``).
+        live_copies._retry_at[str(store.v2_dir(project))] = time.monotonic() + 3600
         yield Floor(api, other, base, project, inbox, out)
         for run in api.get(base + "/inspections").json()["items"]:
             if run["state"] in ("running", "paused", "accepted"):
@@ -654,7 +656,7 @@ def rejects_the_photo(floor, part):
 
 def rejects_the_picture_elsewhere(floor, part):
     run, summary = floor.inspected("again.png")
-    floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other)
+    floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other, override=True)
     assert carried.idle(30)
 
 
@@ -748,9 +750,11 @@ def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch
 
 def a_round_of_the_loop(project):
     """What the server does by itself about once a minute (``carried.follow_up``), with its own choice of files."""
-    live_copies._retry_at.clear()
-    live_copies._compare_at.clear()
+    key = str(store.v2_dir(project))
+    live_copies._retry_at.pop(key, None)
+    live_copies._compare_at.pop(key, None)
     live_copies.retry_waiting(project)
+    live_copies._retry_at[key] = time.monotonic() + 3600
 
 
 def a_reject_nobody_can_link(floor, part):
@@ -961,6 +965,44 @@ def test_a_start_without_settings_takes_the_passes_out_at_once_and_compares_when
     floor.check(part, PASS)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_start_with_damaged_settings_takes_the_passes_out_at_once(floor, kind):
+    """The comparison of the start is made without them, and again when they can be read: it did not know then which
+    inspections had been deleted."""
+    from backend.tests.test_notice_follow_2026_12_23 import damaged_settings
+
+    part, deleted = floor.copied(kind), floor.copied(kind, "c.png", 90)
+    for one in (part, deleted):
+        floor.say(one, "OK")
+        floor.check(one, PASS)
+    floor.api.post(deleted.run + "/archive", json={}).raise_for_status()
+    floor.api.delete(deleted.run).raise_for_status()
+    said = lambda: [ledger(floor.api, floor.base)[f"{one.id}-1"]["verdict"] for one in (part, deleted)]  # noqa: E731
+    before = said()
+    assert [floor.files(one.run) for one in (part, deleted)] == [[(1, word)] for word in before]
+    with damaged_settings(floor.project):
+        _restart(floor.project)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert carried.ready(floor.project) and folders(floor) == [REVIEW, REVIEW]
+    carried.settings_back(floor.project)
+    a_round_of_the_loop(floor.project)
+    assert said() == before
+    assert [floor.files(one.run) for one in (part, deleted)] == [[(1, word)] for word in before]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")], ids=str)
+def test_settings_that_hold_a_number_sqlite_refuses_are_read(floor, value):
+    """Python writes such a number and reads it again; the settings are not lost by it."""
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    with store.transaction(floor.project) as state:
+        state["figureOfATraining"] = value
+    assert pass_stops.settings_kept(floor.project)
+    for _ in range(2):
+        a_round_of_the_loop(floor.project)
+    floor.check(part, PASS)
+
+
 def test_the_status_can_be_read_when_the_settings_are_really_lost(floor):
     """The catalogue holds nothing, as after the first reading of a project whose file was lost."""
     part = floor.copied("sorted")
@@ -1015,7 +1057,7 @@ def test_a_copy_made_for_a_download_is_found_by_its_receipt(floor, ledger_is, wo
     assert folders(floor) == [PASS]
     ledger_goes(floor, older, LEDGERS[ledger_is])
     with decision_records.connection(store.v2_dir(floor.project)) as db:
-        assert not db.execute("select 1 from mes.copy_files").fetchone()
+        db.execute("delete from mes.copy_files")   # the start listed it: here somebody decides before that
     floor.say(part, word)
     live_copies.settle(floor.project, wait=None, join=True)
     assert folders(floor) == [REJECT if word else REVIEW] and floor.said(part) == folders(floor)[0]
@@ -1070,6 +1112,258 @@ def test_a_publication_the_server_did_not_finish_gets_its_receipt_at_the_start(f
     floor.say(part, "NG")
     live_copies.settle(floor.project, wait=None, join=True)
     assert folders(floor) == [REJECT]
+
+
+def forgotten(floor, how):
+    """The list of the copied files is gone: an earlier version kept none, or the ledger was lost."""
+    if how == "an upgrade":
+        with decision_records.connection(store.v2_dir(floor.project)) as db:
+            db.execute("delete from mes.copy_files")
+        _restart(floor.project, upgrade=True)
+    else:
+        ledger_goes(floor, None, True)
+    live_copies.settle(floor.project, wait=None, join=True)
+
+
+FORGOTTEN = ("an upgrade", "a lost ledger")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("how", FORGOTTEN)
+def test_the_loop_takes_out_a_persons_pass_that_only_its_receipt_knew(floor, how, kind):
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    forgotten(floor, how)
+    assert folders(floor) == [PASS] and floor.said(part) == PASS
+    the_inspection_file_is_lost(floor, part)
+    a_round_of_the_loop(floor.project)
+    assert folders(floor) == [REVIEW] and floor.issues() is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("how", FORGOTTEN)
+@pytest.mark.parametrize("ends", [a_drift_hold, lambda floor: rejects_the_picture_elsewhere(floor, None)],
+                         ids=["a hold of the model", "the picture is rejected elsewhere"])
+def test_the_loop_takes_out_a_pass_of_the_model_that_only_its_receipt_knew(floor, monkeypatch, ends, how, kind):
+    from backend.tests.test_crosscheck_paths import allow_exception
+
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    part = floor.copied(kind)
+    assert folders(floor) == [PASS]
+    forgotten(floor, how)
+    assert folders(floor) == [PASS] and floor.said(part) == PASS
+    ends(floor)
+    a_round_of_the_loop(floor.project)
+    assert floor.said(part) == REVIEW and folders(floor) == [REVIEW] and floor.issues() is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("how", FORGOTTEN)
+def test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start(floor, how, kind):
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    with pytest.MonkeyPatch.context() as earlier:
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        floor.say(part, "NG")
+    forgotten(floor, how)
+    assert folders(floor) == [REJECT] and floor.said(part) == REJECT and floor.issues() is None
+
+
+def test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_now(floor, monkeypatch):
+    """Its automatic pass reads as a re-check in this version, and a copy made for a download holds it as a pass."""
+    from backend.tests.test_crosscheck_paths import allow_exception
+
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    part = floor.copied("sorted")
+    a_drift_hold(floor)
+    assert floor.said(part) == REVIEW and folders(floor) == [PASS]
+    forgotten(floor, "an upgrade")
+    assert folders(floor) == [REVIEW] and floor.issues() is None
+
+
+@pytest.mark.parametrize("receipt", ["names the folder", "names no folder", "of a copy for a download"])
+@pytest.mark.parametrize("word", ["OK", "NG"])
+def test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_decides(floor, word, receipt):
+    """The record is a pass or a reject by now, and the earlier version did not move the file. Nobody decides anything in a
+    start or in a round, whatever holds the pass meanwhile; a decision in this version moves it in either direction."""
+    part = floor.copied("sorted" if "download" in receipt else "watch")
+    with pytest.MonkeyPatch.context() as earlier:
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        floor.say(part, word)
+    if receipt == "names no folder":
+        with inspection.connection(inspection.home(floor.project) / part.id) as db:
+            db.execute("update snapshots set copiedLabel=null,copiedName=null")
+            db.commit()
+    forgotten(floor, "an upgrade")
+    a_round_of_the_loop(floor.project)
+    assert floor.said(part) == WORDS[word] and folders(floor) == [REVIEW]
+    percent(floor.api, floor.base, 100)
+    for _ in range(2):
+        a_round_of_the_loop(floor.project)
+        _restart(floor.project)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert folders(floor) == [REVIEW]
+    percent(floor.api, floor.base, 0)
+    for said in ("NG", "OK", "NG"):
+        floor.say(part, said)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert folders(floor) == [WORDS[said]] and floor.said(part) == WORDS[said]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_first_start_that_cannot_read_the_settings_yet_moves_no_pass(floor, monkeypatch, kind):
+    """They are being converted: the receipts are listed when they were read, and not before."""
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        forgotten(floor, "an upgrade")
+        a_round_of_the_loop(floor.project)
+        assert folders(floor) == [PASS]
+    a_round_of_the_loop(floor.project)
+    assert folders(floor) == [PASS]
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        assert db.execute("select label,depends from mes.copy_files").fetchall() == [(PASS, 1)]
+        assert not db.execute("select 1 from mes.live_copy_returns where state!='moved'").fetchone()
+
+
+def test_pass_files_that_were_taken_long_ago_are_told_in_the_status_and_not_one_by_one(floor):
+    parts = [floor.copied("sorted", f"{value}.png", value) for value in (90, 120)]
+    for part in parts:
+        floor.say(part, "OK")
+        floor.check(part, PASS)
+    with pytest.MonkeyPatch.context() as earlier:
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
+        for part in parts:
+            floor.say(part, "NG")
+    for file in floor.out.rglob("*.png"):
+        file.unlink()
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("insert into mes.mail_route values(1,'[\"qa@example.invalid\"]','admin','now')")
+    forgotten(floor, "an upgrade")
+    assert floor.issues()[:2] == (2, 0)
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        assert not db.execute("select 1 from mes.mail_outbox where body like '%pass_copy_missing%'").fetchone()
+
+
+# ---------------------------------------------------------------- the ledger goes while the server runs
+
+def exchanged(floor, older):
+    path = store.v2_dir(floor.project) / decision_records.FILE
+    if older:
+        _put_back(older, path)
+    else:
+        for file in path.parent.glob(path.name + "*"):
+            file.unlink()
+
+
+def answers(floor):
+    """A request can be told to wait while the records are compared again."""
+    return floor.api.get(floor.base + "/decisions?limit=1").status_code == 200
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("ledger_is", LEDGERS)
+def test_a_picture_rejected_before_the_ledger_went_is_no_new_pass(floor, ledger_is, kind):
+    """The new inspection follows the new ledger from its first write; only the comparison finds the reject in the other."""
+    run, summary = floor.inspected("first.png")
+    older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
+    floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other)
+    exchanged(floor, None if LEDGERS[ledger_is] else older)
+    until(lambda: answers(floor), 20)
+    part = floor.copied(kind)
+    assert floor.said(part) != PASS
+    floor.say(part, "OK")
+    floor.check(part, REVIEW)
+    assert ledger(floor.api, floor.base)[f"{run_id(run)}-1"]["verdict"] == REJECT
+
+
+@pytest.mark.parametrize("ledger_is", LEDGERS)
+def test_a_watch_that_runs_while_the_ledger_goes_passes_no_rejected_picture(floor, monkeypatch, ledger_is):
+    """Nobody asks for a page of the project meanwhile: the watch itself finds the other ledger."""
+    from backend.tests.test_crosscheck_paths import allow_exception
+
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    run, summary = floor.inspected("first.png")
+    older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
+    floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other, override=True)
+    started = floor.api.post(floor.base + "/models/model/inspections/watch",
+                             json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"}).raise_for_status()
+    exchanged(floor, None if LEDGERS[ledger_is] else older)
+    (floor.inbox / "again.png").write_bytes(shade(200))
+    until(lambda: folders(floor), 30)
+    assert folders(floor) in ([REVIEW], [REJECT])   # the person's reject answers for the picture as soon as it is found
+    until(lambda: answers(floor), 20)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert folders(floor) in ([REVIEW], [REJECT])
+    floor.api.post(f"{floor.base}/inspections/{started.json()['id']}/cancel")
+
+
+def test_a_move_into_the_pass_folder_waits_for_the_comparison_with_the_new_ledger(floor, monkeypatch):
+    part = floor.copied("sorted")
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_carry_out", lambda project, retry: 0)
+        floor.say(part, "OK")
+    path = store.v2_dir(floor.project) / decision_records.FILE
+    same = _copy(path)
+    _put_back(same, path)
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "compare", lambda project: False)
+        live_copies.settle(floor.project, retry=True, wait=None)
+        assert not carried.ready(floor.project) and folders(floor) == [REVIEW]
+    until(lambda: answers(floor), 20)
+    floor.check(part, PASS)
+
+
+# ---------------------------------------------------------------- the comparison and the people who decide meanwhile
+
+def test_a_decision_is_stored_while_the_files_are_compared(floor, monkeypatch):
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    real, stored = live_copies.verdict_now, []
+
+    def asked(*args, **kwargs):
+        with closing(sqlite3.connect(store.v2_dir(floor.project) / decision_records.FILE, timeout=1)) as other, other:
+            stored.append(other.execute("update decisions set at=at").rowcount)
+        return real(*args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "verdict_now", asked)
+        live_copies.compare(floor.project)
+    assert stored == [1]
+
+
+def test_what_follows_an_approved_change_of_the_check_is_carried_out_in_its_request(floor, monkeypatch, caplog):
+    """An approval compares every write of its request with what was approved. The change is stored by then, and what
+    follows from it would find the settings changed."""
+    from backend.api.v2 import second_check_raise
+
+    part, real = floor.copied("sorted"), second_check_raise.follow
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+
+    def refuses(project, state):
+        raise RuntimeError("the settings are not the approved ones any more")
+
+    def approved(*args, **kwargs):
+        token = store.check_before_update.set(refuses)
+        try:
+            return real(*args, **kwargs)
+        finally:
+            store.check_before_update.reset(token)
+    monkeypatch.setattr(second_check_raise, "follow", approved)
+    caplog.clear()
+    for value, expected in ((100, REVIEW), (0, PASS)):
+        percent(floor.api, floor.base, value)
+        until(lambda: folders(floor) == [expected], 5)   # no round and no start runs here
+        assert second_check_raise.FOLLOW not in store.metadata(floor.project)[0]
+    assert not [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
 
 
 def test_a_store_with_two_queues_keeps_every_row_in_one(tmp_path):

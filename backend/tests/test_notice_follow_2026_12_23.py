@@ -5,6 +5,7 @@ One correction follows, in order, also when the sender was stopped in between. A
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -21,6 +22,18 @@ from backend.tests.test_one_verdict_at_every_exit import (
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
+
+
+@contextmanager
+def damaged_settings(project):
+    kept = {path: path.read_bytes() for path in store.v2_dir(project).glob("catalog.sqlite*")}
+    for path in kept:
+        path.write_bytes(b"damaged" * 1000)
+    try:
+        yield
+    finally:
+        for path, body in kept.items():
+            path.write_bytes(body)
 
 
 def drain(case):
@@ -561,6 +574,30 @@ def test_lost_settings_end_what_was_told_with_one_number_until_they_are_read_aga
     drain(case)
     assert told(case, start) == [REVIEW, PASS]
     assert said()[1:] == [(0, count, f"프로젝트 설정을 다시 읽었습니다. 재검으로 통보한 기록 {count}건이 합격으로 확정되었습니다.")]
+
+
+@pytest.mark.parametrize("begin", ["while the server runs", "at a start"])
+def test_a_damaged_settings_file_ends_what_was_told_like_a_missing_one(reviewers, line, monkeypatch, begin):  # noqa: F811
+    """The bytes of the file are damaged: every reading of it is an error of SQLite, not an answer."""
+    from backend.api.v2 import carried
+    from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+
+    case = PERSON(reviewers, line, monkeypatch)
+    start = announced(case)
+    with damaged_settings(case.project):
+        if begin == "at a start":
+            _restart(case.project)
+            assert carried.ready(case.project)
+        else:
+            for _ in range(2):
+                pass_stops.settings_round(case.project)
+        drain(case)
+        assert told(case, start) == [REVIEW]
+    pass_stops.settings_round(case.project)
+    carried.settings_back(case.project)
+    assert carried.ready(case.project)
+    drain(case)
+    assert told(case, start) == [REVIEW, PASS]
 
 
 def test_a_new_verdict_does_not_wait_behind_many_corrections(reviewers, line, monkeypatch):  # noqa: F811

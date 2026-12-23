@@ -192,7 +192,11 @@ def test_j4_a_file_put_back_while_the_server_runs_lets_nothing_out_and_takes_no_
     assert row["decision"] == "REVIEW" and row["handoutStop"]["code"] == "record_behind"
     refused = decide(api, run, summary, 1, "NG", 1, override=True)
     # The reading above asked for the comparison: it is still running (503), or it is done and the photo has moved on (409).
-    assert refused.status_code in (503, 409), refused.text
+    said = refused.json()
+    if refused.status_code == 503:
+        assert said["code"] in ("records_differ", carried.CHECK_RUNNING) and "대조" in said["message"], said
+    else:
+        assert (refused.status_code, said["code"]) == (409, "revision_conflict"), said
     assert carried.idle(30)
     is_reject(api, base, run)   # without a restart
     _restart(project)

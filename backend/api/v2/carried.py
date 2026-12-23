@@ -101,6 +101,7 @@ _unindexed = set()  # ledgers whose records could not be indexed for line repeat
 _guard = threading.Lock()
 _checking = {}   # project stores whose inspections are being read again right now: dict(done=, total=)
 _comparing = {}  # the one thread a store is compared on because a request needed it: (thread, when its wait ends)
+_without_settings = set()  # stores that were compared while their settings were damaged (``_catalogue``)
 _behind = {}     # stores to compare again, because the ledger does not follow an inspection: {the differences that asked}
 _failed = {}     # stores whose last such comparison failed: (when it may be tried again, the exception)
 # How long the service start waits for one project's check. An ordinary start needs a few hundredths of a
@@ -415,6 +416,36 @@ def unconfirmed(db, state, run, pid):
     except ValueError:
         return True
     return isinstance(record, dict) and decision_records.current_check(record, state) in ("pending", "unmatched")
+
+
+def _catalogue(project):
+    """The project's settings for the comparison (``ensure``), or None: there are none, or their file is damaged. It is
+    made without them then, as for lost settings: what it cannot know holds passes, and no file and no notice of a pass
+    may wait for a repair of the file. It is made again when they are read (``settings_back``). A file that is only being
+    written by somebody else is an error: the comparison is tried again."""
+    directory = store.v2_dir(project)
+    if (directory / "catalog.sqlite").is_file():
+        try:
+            return store.metadata(project)[0]
+        except (sqlite3.DatabaseError, ValueError, TypeError) as exc:
+            if any(word in str(exc) for word in ("locked", "busy")):
+                raise
+            logging.getLogger(__name__).exception("The records are compared without the settings of the project")
+            with _guard:
+                _without_settings.add(_key(project))
+    return None
+
+
+def settings_back(project):
+    """In each round of the follow-up loop: the comparison that was made without the settings is made with them."""
+    from . import pass_stops
+
+    key = _key(project)
+    if key in _without_settings and pass_stops.settings_read(project):
+        with _guard:
+            _without_settings.discard(key)
+            _built.discard(key)
+        compare(project)
 
 
 def _deleted(project):
@@ -1631,10 +1662,27 @@ def checking(project):
         return dict(state)
 
 
+def ledger_exchanged(directory):
+    """The ledger was lost, or another one was put in its place, while the server runs: it may not know a reject that an
+    inspection holds, and a new pass of the same picture would stand. No pass of the project is answered, told or copied
+    before the comparison of a start was made again (``ensure``)."""
+    key = str(directory)
+    with _guard:
+        _built.discard(key)
+        _behind.setdefault(key, set()).add(("ledger", None))   # the follow-up loop asks for it when no request does
+
+
+def _compared(project):
+    key = _key(project)
+    if key in _built and decision_records.exchanged(store.v2_dir(project)):
+        decision_records.forget(store.v2_dir(project))
+        ledger_exchanged(key)
+    return key in _built and key not in _stale
+
+
 def ready(project):
     """Has this process compared the project's records with its inspections, and does that still hold?"""
-    key = _key(project)
-    return key in _built and key not in _stale and checking(project) is None
+    return _compared(project) and checking(project) is None
 
 
 def compare(project):
@@ -1710,7 +1758,7 @@ def ensure(project, *, stop=None, announce=False):
     the project says so (``checking``) and answers no other request (``require_ready``). A request never runs
     it on its own thread (``compare``); an inspection, which has a thread of its own, does."""
     key = _key(project)
-    if key in _built and key not in _stale:
+    if _compared(project):
         return
     if not store.v2_dir(project).is_dir():
         return
@@ -1738,8 +1786,8 @@ def ensure(project, *, stop=None, announce=False):
                 _unindexed.clear()   # the indexes over the ledger can be made now
             # No pass is carried: what an earlier version carried becomes a re-check before anything is
             # counted again (``end_carried_passes``).
-            deleted = (inspection.deleted_run_ids(store.metadata(project)[0])
-                       if (store.v2_dir(project) / "catalog.sqlite").is_file() else ())
+            state = _catalogue(project)
+            deleted = inspection.deleted_run_ids(state) if state is not None else ()
             end_carried_passes(project, deleted)
             gaps = ()
             if (store.v2_dir(project) / decision_records.FILE).is_file():
@@ -2008,11 +2056,14 @@ def _returns(project, db, root):
     if not db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone():
         return 0
     live_copies.schema(db)
-    queued = 0
+    queued, read = 0, live_copies._settings(project) is not None
     # A copy can be in the stored list before it was confirmed (``live_copies.plan``): the server stopped in between.
-    for (pid,) in db.execute("""select s.pid from main.snapshots s
+    for (pid, word) in db.execute("""select s.pid,(select case when json_valid(d.body) then json_extract(d.body,'$.verdict') end
+                                      from mes.decisions d where d.id=?1||'-'||s.pid) from main.snapshots s
             where (s.copied=1 or exists(select 1 from mes.copy_files c where c.run=?1 and c.pid=s.pid and c.snapshot=''))
             and not exists(select 1 from mes.live_copy_returns r where r.run=?1 and r.pid=s.pid and r.publication='')""", (root.name,)).fetchall():
+        if word == live_copies.PASS and not read:
+            continue   # the settings are being converted, or cannot be read: ``live_copies.list_receipts`` comes to it after
         queued += bool(live_copies.take_back(project, db, root, pid, "decision_changed", "server", upgrade=True, leaving=True))
     return queued
 
@@ -2069,7 +2120,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
     from . import inspection
 
     directory = store.v2_dir(project)
-    state = store.metadata(project)[0] if (directory / "catalog.sqlite").is_file() else {}
+    state = _catalogue(project) or {}
     deleted = inspection.deleted_run_ids(state)
     folder = inspection.home(project)
     roots = [root for root in (sorted(folder.iterdir()) if folder.is_dir() and not folder.is_symlink() else ())
@@ -2126,7 +2177,7 @@ def _recheck(project, deleted, gone, unchanged=(), unreadable=()):
     since has given it another mark, and it is read again at the next start."""
     directory = store.v2_dir(project)
     stale = False
-    state = store.metadata(project)[0] if (directory / "catalog.sqlite").is_file() else None
+    state = _catalogue(project)
     with decision_records.connection(directory) as db:
         db.execute("begin immediate")
         for run in gone:
@@ -2331,7 +2382,8 @@ def follow_up(app):
                 try:
                     manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                     project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
-                    if _behind.get(_key(project)) and not ready(project):
+                    settings_back(project)
+                    if not ready(project) and _behind.get(_key(project)):
                         compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:
                         _flush(project, timeout=RETRY_SECONDS)

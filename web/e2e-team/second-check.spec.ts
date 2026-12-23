@@ -392,11 +392,13 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await retry.click();
       await expect(position).toHaveText('3번째 · 남은 1장');
       // 오늘로 돌아갈 때 이전 확인 단추를 잠깐이라도 다시 누를 수 없어야 한다.
+      // 불합격 확인은 다음 사진도 오늘과 같은 목록에서 찾으므로, 오늘 화면으로 돌아온 뒤의 요청만 막는다.
       const home = (url: URL) =>
-        url.pathname.endsWith('/home') ||
-        (url.pathname.endsWith('/review') &&
-          url.searchParams.has('summary') &&
-          !url.searchParams.has('kind'));
+        new URL(second.url()).pathname === '/' &&
+        (url.pathname.endsWith('/home') ||
+          (url.pathname.endsWith('/review') &&
+            url.searchParams.has('summary') &&
+            !url.searchParams.has('kind')));
       let fail!: () => void;
       const waiting = new Promise<void>((resolve) => {
         fail = resolve;

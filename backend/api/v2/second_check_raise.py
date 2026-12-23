@@ -105,6 +105,16 @@ def follow(project, actor=None):
     """After the setting changed: the copies of every pass that one person gave go to the folder of what it is now.
     Returns for how many photos something was queued. The stored intent (``FOLLOW``) is cleared only when every
     inspection was reached."""
+    # The change itself was compared with what its author approved and is stored: this is what follows from it, and would
+    # find the settings changed.
+    token = store.check_before_update.set(None)
+    try:
+        return _follow(project, actor)
+    finally:
+        store.check_before_update.reset(token)
+
+
+def _follow(project, actor):
     from . import inspection
 
     state = store.metadata(project)[0]

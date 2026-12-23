@@ -49,6 +49,29 @@ def queued_for(client, base, run):
                for item in items)
 
 
+def test_what_a_photo_had_been_is_the_same_for_every_reader_when_nobody_is_asked(reviewers):  # noqa: F811
+    """JR8, at the photo and in its CSV as in the list of decisions. While a second opinion is awaited it stays hidden."""
+    import csv
+    import io
+
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run = upload(api, base, ["part.png"])
+    summary = terminal(api, run)
+
+    def seen(client):
+        text = client.get(run + "/results.csv").raise_for_status().content.decode("utf-8-sig")
+        row, = csv.DictReader(io.StringIO(text))
+        return (photo(client, run).get("recordedVerdict"), row["당시 판정"],
+                ledger(client, base)[run_id(run) + "-1"].get("recordedVerdict"))
+    decide(api, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert seen(api) == ("OK", "합격", "합격") and not any(seen(other))
+    decide(api, run, summary, 1, "NG", 1, override=True, visibleMs=700).raise_for_status()
+    undo(api, run, summary, 2).raise_for_status()
+    assert verdict(api, base, run) == verdict(other, base, run) == "재검"
+    assert seen(api) == seen(other) == ("OK", "합격", "합격")
+
+
 def test_j5_the_settlement_of_the_rejects_author_is_one_good_and_the_record_waits(reviewers):  # noqa: F811
     api, other, base, _ = reviewers
     percent(api, base, 100)

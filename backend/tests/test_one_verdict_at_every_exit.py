@@ -144,6 +144,15 @@ def passed_again(case):
                  visibleMs=600).raise_for_status()
 
 
+def followed(case):
+    """The inspection file was changed by hand to make the state: the ledger follows it as it is now. Otherwise the
+    difference itself would hold the pass (``carried.follows``)."""
+    with inspection.connection(case.root) as db:
+        mark, = db.execute("select mark from change_mark").fetchone()
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.carry_runs set mark=? where run=?", (mark, run_id(case.run)))
+
+
 def rejected_without_identity(case):
     """The inspection of an earlier version kept no identity of its pictures: it is read from the photo itself."""
     with inspection.connection(case.root) as db:
@@ -152,6 +161,7 @@ def rejected_without_identity(case):
     with decision_records.connection(store.v2_dir(case.project)) as db:
         db.execute("update mes.photo_decisions set pixels=null where run=?", (run_id(case.run),))
     case.record(lambda row: row.pop("pixels", None))
+    followed(case)
     rejected_elsewhere(case)
 
 
@@ -161,6 +171,7 @@ def without_basis(case):
     with inspection.connection(case.root) as db:
         db.execute("update photos set result=json_remove(result,'$.receivedAt')")
         db.commit()
+    followed(case)
 
 
 def unreadable(case):
@@ -1695,7 +1706,8 @@ WAYS_OUT = {
     "copy_verdict.moment": (sorted_folder, live_folder),
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
-    "live_copies.compare": (followed_copy,),
+    "live_copies._compare": (followed_copy,),
+    "live_copies._record": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),
