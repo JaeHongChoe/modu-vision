@@ -224,10 +224,32 @@ export function loadDraft(
   try {
     const raw = storage?.getItem(storageKey(projectId, owner));
     if (!raw) return emptyDraft();
-    const v = JSON.parse(raw) as Partial<ReadingDraft>;
+    const { unsent: _, ...v } = JSON.parse(raw) as Partial<StoredDraft>;
     return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
   } catch {
     return emptyDraft();
+  }
+}
+
+/** 서버가 받았다고 답하지 않은 사본. revision은 그 변경을 시작한 서버 초안이며, 서버에 초안이 없었으면 null이다. */
+interface StoredDraft extends ReadingDraft {
+  unsent?: { revision: string | null };
+}
+
+/** 이 브라우저에 남은 사본이 서버에 저장되지 못한 것이면 그 사본과 시작한 서버 초안 */
+export function loadUnsent(
+  projectId: string,
+  storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
+): { draft: ReadingDraft; revision: string | null } | null {
+  try {
+    const raw = storage?.getItem(storageKey(projectId, owner));
+    const unsent = raw ? (JSON.parse(raw) as Partial<StoredDraft>).unsent : undefined;
+    return unsent
+      ? { draft: loadDraft(projectId, storage, owner), revision: unsent.revision ?? null }
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -236,9 +258,13 @@ export function saveDraft(
   draft: ReadingDraft,
   storage: Pick<Storage, 'setItem'> | null,
   owner?: string,
+  unsent?: StoredDraft['unsent'],
 ): void {
   try {
-    storage?.setItem(storageKey(projectId, owner), JSON.stringify(draft));
+    storage?.setItem(
+      storageKey(projectId, owner),
+      JSON.stringify(unsent ? { ...draft, unsent } : draft),
+    );
   } catch {
     /* 저장할 수 없어도 화면은 그대로 쓴다 */
   }

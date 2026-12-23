@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { png } from '../e2e-http/images';
 
 /**
  * 한 PC를 여러 사람이 이어 쓸 때: 로그인하면 오늘에서 시작하고, 앞사람의 화면·요청·초안은 남지 않는다.
@@ -38,6 +39,73 @@ async function signOut(page: Page) {
   await page.getByLabel(/계정 메뉴/).click();
   await page.getByRole('button', { name: '로그아웃', exact: true }).click();
   await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+}
+
+/** 사진 한 장을 넣은 프로젝트를 만들고 이 사람들을 담당자로 둔다. 이 서버가 만들 수 없는 작업이면 상태만 돌려준다. */
+async function withPhoto(admin: Page, task: string, people: Person[]) {
+  const project = await send(admin, '/api/v2/projects', 'POST', {
+    name: '탭 두 개 ' + randomBytes(4).toString('hex'),
+    task,
+  });
+  if (project.status !== 201) return { status: project.status, id: '' };
+  const id = project.value.id as string;
+  for (const person of people)
+    expect(
+      (
+        await send(admin, `/api/v2/projects/${id}/access/assignment`, 'PUT', {
+          userId: person.id,
+          role: 'manager',
+        })
+      ).status,
+    ).toBe(200);
+  const plate = png(
+    320,
+    (x, y) => (x >= 40 && x < 120 && y >= 40 && y < 70 ? [60, 50, 48] : [200, 202, 205]),
+    200,
+  );
+  const job = await admin.evaluate(
+    async ({ id, data }) => {
+      const csrf = document.cookie.split('; ').find((p) => p.startsWith('__Host-mv-csrf='));
+      const form = new FormData();
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      form.append('files', new Blob([bytes], { type: 'image/png' }), 'plate.png');
+      const response = await fetch(`/api/v2/projects/${id}/imports`, {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrf!.split('=')[1]! },
+        body: form,
+      });
+      return response.status;
+    },
+    { id, data: plate.toString('base64') },
+  );
+  expect([200, 202]).toContain(job);
+  await expect
+    .poll(
+      async () => (await send(admin, `/api/v2/projects/${id}/photos`)).value?.items?.length ?? 0,
+      { timeout: 60_000 },
+    )
+    .toBe(1);
+  return { status: 201, id };
+}
+
+/** 로그인이 끝난 뒤 같은 브라우저의 새 탭에서 로그인 양식을 연다. 첫 탭은 아직 모른다. */
+async function secondTab(first: Page) {
+  const second = await first.context().newPage();
+  await second.goto('/');
+  await expect(today(second)).toBeVisible();
+  await first.context().clearCookies();
+  await second.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(second.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+  return second;
+}
+
+async function drag(page: Page, target: Locator, from: number[], to: number[]) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width * from[0]!, box.y + box.height * from[1]!);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * to[0]!, box.y + box.height * to[1]!, { steps: 6 });
+  await page.mouse.up();
 }
 
 const today = (page: Page) => page.getByRole('heading', { level: 1, name: '오늘', exact: true });
@@ -257,6 +325,40 @@ test('첫 로그인으로 비밀번호를 정한 다음 사람도 앞사람의 �
   }
 });
 
+test('관리 화면의 주소에서 로그인해도 관리자가 아니면 오늘이고, 관리자면 그 화면이다', async ({
+  page,
+  browser,
+}) => {
+  const { context, people } = await prepare(browser, ['inspector']);
+  const refusal = '관리자만 볼 수 있는 화면입니다';
+  try {
+    // 관리자가 관리 화면에서 로그아웃하고, 그 창에서 검사 담당자가 관리 주소를 다시 연다
+    await page.goto('/admin/storage');
+    await signIn(page, ADMIN);
+    await expect(page).toHaveURL('/admin/storage');
+    await expect(page.locator('.admin-nav')).toBeVisible();
+    await signOut(page);
+    for (const path of ['/admin/storage', '/users']) {
+      await page.goto(path);
+      await signIn(page, people[0]!);
+      await expect(today(page)).toBeVisible();
+      await expect(page).toHaveURL('/');
+      expect(await page.content()).not.toContain(refusal);
+      await signOut(page);
+    }
+    // 처음 여는 탭에서도 같다. 로그인한 뒤에 직접 연 관리 주소는 지금처럼 까닭을 말한다.
+    const fresh = await page.context().newPage();
+    await fresh.goto('/admin/users');
+    await signIn(fresh, people[0]!);
+    await expect(today(fresh)).toBeVisible();
+    await expect(fresh).toHaveURL('/');
+    await fresh.goto('/admin/users');
+    await expect(fresh.getByRole('heading', { name: refusal })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 test('다른 탭과 사내 계정에서 돌아온 주소: 로그인한 사람이 바뀌면 열려 있던 화면을 버린다', async ({
   page,
   browser,
@@ -298,6 +400,210 @@ test('다른 탭과 사내 계정에서 돌아온 주소: 로그인한 사람이
     await expect(project).toHaveURL('/');
     await expect(project.getByLabel(/계정 메뉴/)).toHaveAccessibleName(/admin/);
   } finally {
+    await context.close();
+  }
+});
+
+test('저장하지 않은 박스가 있는 앞사람의 탭에 남기로 해도 앞사람의 화면과 요청은 없다', async ({
+  page,
+  browser,
+}) => {
+  const { context, admin, people } = await prepare(browser, ['manager', 'manager']);
+  const [one, two] = people as [Person, Person];
+  await page.setViewportSize({ width: 1366, height: 900 });
+  try {
+    const { id } = await withPhoto(admin, 'detection', people);
+    expect(
+      (await send(admin, `/api/v2/projects/${id}/labels`, 'POST', { name: '긁힘' })).status,
+    ).toBeLessThan(300);
+    const saved = async () =>
+      JSON.stringify((await send(admin, `/api/v2/projects/${id}/photos`)).value.items);
+    const before = await saved();
+    await page.goto(`/p/${id}/data`);
+    await signIn(page, one);
+    const canvas = page.getByRole('group', { name: /마우스로 드래그하여 박스를 지정합니다/ });
+    await expect(canvas).toBeVisible();
+    await expect(page.getByRole('button', { name: '긁힘', exact: true })).toBeVisible();
+    await expect
+      .poll(() =>
+        page
+          .getByRole('img', { name: 'plate.png' })
+          .first()
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    // 서버에 닿지 않아 저장하지 못한 박스를 남긴다
+    let refused = 0;
+    await page.route('**/annotation', (route) => {
+      refused++;
+      return route.abort();
+    });
+    await drag(page, canvas, [0.1, 0.15], [0.4, 0.4]);
+    await expect.poll(() => refused).toBeGreaterThan(0);
+
+    const second = await secondTab(page);
+    await page.unroute('**/annotation');
+    const questions: string[] = [];
+    page.on('dialog', (dialog) => {
+      questions.push(dialog.type());
+      // 이 물음의 취소는 이 페이지에 남는 것이다
+      void dialog.dismiss();
+    });
+    const sent = requests(page);
+    await signIn(second, two);
+    await expect(today(second)).toBeVisible();
+    await expect(page.getByText('이 PC에서 다른 사람이 로그인했으므로')).toBeVisible();
+    expect(questions).toEqual(['beforeunload']);
+    await expect(canvas).toHaveCount(0);
+    await expect(page.locator('button, a, input, select, textarea, [role=button]')).toHaveCount(1);
+    expect(await page.locator('body').innerText()).toMatch(
+      /^로그인한 사람이 바뀌었습니다\s+이 PC에서 다른 사람이 로그인했으므로 앞사람의 화면을 닫았습니다\.\s+오늘 열기\s*$/,
+    );
+    expect(await page.title()).not.toContain('탭 두 개');
+    // 남은 단축키와 미뤄 둔 저장도 아무것도 보내지 않는다
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ArrowRight');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(1500);
+    expect(sent.filter((path) => path !== '/api/session/me')).toEqual([]);
+    expect(await saved()).toBe(before);
+
+    await page.getByRole('button', { name: '오늘 열기' }).click();
+    await expect(today(page)).toBeVisible();
+    await expect(page).toHaveURL('/');
+    await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(two.username));
+    expect(questions).toHaveLength(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보내지 않고, 본인이 다시 열면 이어서 저장한다', async ({
+  page,
+  browser,
+}) => {
+  const { context, admin, people } = await prepare(browser, ['manager', 'manager']);
+  const [one, two] = people as [Person, Person];
+  await page.setViewportSize({ width: 1600, height: 900 });
+  try {
+    const { status, id } = await withPhoto(admin, 'text_reading', people);
+    test.info().annotations.push({
+      type: 'reading',
+      description: status === 201 ? 'checked' : `not available here: ${status}`,
+    });
+    test.skip(status !== 201, '문자 읽기 모델이 없는 서버');
+    const path = `/api/v2/projects/${id}/ocr/region-draft`;
+    const line = page.locator('.reading-bar .save-line');
+    const pattern = page.getByLabel('형식', { exact: true });
+    await page.goto(`/p/${id}/data`);
+    await signIn(page, one);
+    await drag(
+      page,
+      page.getByRole('application', { name: /참조 사진 위의 영역 편집/ }),
+      [0.05, 0.1],
+      [0.6, 0.5],
+    );
+    await pattern.fill('KA-######');
+    await expect(line).toContainText('서버에 저장됨');
+    await page.route('**/ocr/region-draft', (route) => route.abort());
+    await pattern.fill('KB-######');
+    await expect(line.getByRole('button')).toBeVisible();
+
+    const second = await secondTab(page);
+    await page.unroute('**/ocr/region-draft');
+    const writes: string[] = [];
+    page.context().on('request', (r) => {
+      if (r.method() === 'PUT' && r.url().endsWith('/ocr/region-draft')) writes.push(r.url());
+    });
+    await signIn(second, two);
+    await expect(today(second)).toBeVisible();
+    await expect(today(page)).toBeVisible();
+    await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(two.username));
+    await page.waitForTimeout(1000);
+    expect(writes).toEqual([]);
+    expect((await send(second, path)).value.draft).toBeNull();
+
+    // 본인이 돌아오면 저장하지 못한 변경이 그대로 있고 서버에 이어서 저장된다
+    await signOut(second);
+    await signIn(second, one);
+    await expect(today(second)).toBeVisible();
+    expect((await send(second, path)).value.draft.regions[0].rule.pattern).toBe('KA-######');
+    await second.setViewportSize({ width: 1600, height: 900 });
+    await second.goto(`/p/${id}/data`);
+    await expect(second.getByLabel('형식', { exact: true })).toHaveValue('KB-######');
+    await expect
+      .poll(async () => (await send(second, path)).value.draft.regions[0].rule.pattern)
+      .toBe('KB-######');
+  } finally {
+    await context.close();
+  }
+});
+
+test('로그인이 끝날 때 여러 요청이 함께 거절되어도 사내 계정 단추가 남는다', async ({ page }) => {
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let reads = 0;
+  await page.route('**/api/session/sign-in-options', async (route) => {
+    if (++reads > 1) await held;
+    await route.fulfill({ json: { sso: { name: '사내 계정' } } });
+  });
+  await page.goto('/help');
+  await signIn(page, ADMIN);
+  await expect(page.getByLabel(/계정 메뉴/)).toBeVisible();
+  await page.context().clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+  // 같은 순간에 거절된 다른 요청의 알림이 늦게 온다
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent('mv-expired', { detail: { reason: 'ended', unsaved: null } }),
+    ),
+  );
+  answer();
+  await expect(page.getByRole('button', { name: '사내 계정으로 로그인' })).toBeVisible();
+});
+
+test('사내 계정으로 다른 사람이 로그인해도 열려 있던 다른 탭이 곧바로 오늘을 연다', async ({
+  page,
+  browser,
+}) => {
+  test.skip(!process.env.MODU_OIDC_ISSUER, 'Requires the test identity provider.');
+  const { context, admin, people } = await prepare(browser, ['inspector']);
+  const username = 'sso-' + randomBytes(4).toString('hex');
+  const company = async (target: Page) => {
+    await target.getByRole('button', { name: '사내 계정으로 로그인' }).click();
+    await target.getByLabel('사용자').fill(username);
+    await target.getByRole('button', { name: '로그인', exact: true }).click();
+  };
+  const guest = await browser.newContext({
+    baseURL: process.env.MV_TEAM_URL,
+    ignoreHTTPSErrors: true,
+  });
+  try {
+    const applicant = await guest.newPage();
+    await applicant.goto('/');
+    await company(applicant);
+    await expect(applicant.getByRole('alert')).toContainText('계정 사용 신청을 받았습니다.');
+    const { users } = (await send(admin, '/api/session/users')).value;
+    const { id } = users.find((u: { username: string }) => u.username === username);
+    expect(
+      (await send(admin, `/api/session/users/${id}`, 'PATCH', { disabled: false })).status,
+    ).toBe(200);
+
+    await page.goto('/help');
+    await signIn(page, people[0]!);
+    await expect(page.getByLabel(/계정 메뉴/)).toBeVisible();
+    await expect(page).toHaveURL('/help');
+    const second = await secondTab(page);
+    await company(second);
+    await expect(today(second)).toBeVisible();
+    // 60초마다 하는 확인이나 창의 포커스를 기다리지 않는다
+    await expect(today(page)).toBeVisible();
+    await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(username));
+  } finally {
+    await guest.close();
     await context.close();
   }
 });
@@ -504,16 +810,20 @@ test('만든 임시 비밀번호로 추가한 사람이 로그인하고, 비밀�
   for (const [input, text] of [
     ['#new-user', '나중에 바꿀 수 없습니다'],
     ['#new-display-name', '화면에서 사람을 부르는 이름'],
-    ['#new-password', '처음 로그인할 때 본인이 새 비밀번호로'],
+    ['#new-password', '처음 로그인할 때 본인이 새로 정합니다'],
   ] as const) {
     await expect(form.locator('.field', { has: page.locator(input) })).toContainText(text);
     await expect(form.locator(input)).toHaveAccessibleDescription(new RegExp(text));
   }
+  await expect(field).toHaveAccessibleDescription(/12자 이상이어야/);
+  await expect(form.locator('#new-password-rule')).toBeHidden();
+  await form.getByRole('button', { name: '규칙 보기' }).click();
+  await expect(form.locator('#new-password-rule')).toBeVisible();
   await expect(form).toContainText('팀 전체 기본 역할이 ‘보기 전용’인 프로젝트에서는');
   await expect(form).toContainText('프로젝트 설정 → 사람과 역할');
 
   await form.getByRole('button', { name: '사용자 추가' }).click();
-  const handover = form.getByRole('group', { name: `‘${username}’에게 전달할 임시 비밀번호` });
+  const handover = page.getByRole('group', { name: `‘${username}’에게 전달할 임시 비밀번호` });
   await expect(handover).toContainText(values[1]!);
   await expect(field).toHaveValue('');
   const kept = await page.evaluate(() =>
@@ -536,6 +846,73 @@ test('만든 임시 비밀번호로 추가한 사람이 로그인하고, 비밀�
   await handover.getByRole('button', { name: '화면에서 지우기' }).click();
   await expect(handover).toHaveCount(0);
   expect(await page.content()).not.toContain(values[1]!);
+});
+
+test('사용자 목록에서 재설정한 임시 비밀번호로 그 사람이 로그인하고, 비밀번호는 전달할 때까지만 화면에 있다', async ({
+  page,
+  browser,
+}) => {
+  const { context, people } = await prepare(browser, ['inspector']);
+  const { username } = people[0]!;
+  const logs: string[] = [];
+  page.on('console', (message) => logs.push(message.text()));
+  const own = await browser.newContext({
+    baseURL: process.env.MV_TEAM_URL,
+    ignoreHTTPSErrors: true,
+  });
+  try {
+    await page.goto('/admin/users');
+    await signIn(page, ADMIN);
+    const row = page.locator('.team-user-list tbody tr').filter({ hasText: username });
+    const field = row.getByLabel(username + '의 새 비밀번호');
+    await expect(row.locator('input[type=password]')).toHaveCount(0);
+    await expect(field).toHaveAttribute('autocomplete', 'off');
+    await expect(field).toHaveAttribute('spellcheck', 'false');
+    const make = row.getByRole('button', { name: '임시 비밀번호 만들기' });
+    const values: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      await make.click();
+      values.push(await field.inputValue());
+    }
+    expect(values[0]).not.toBe(values[1]);
+    await expect(field).toBeFocused();
+    await row.getByRole('button', { name: '비밀번호 재설정' }).click();
+    const handover = page.getByRole('group', { name: `‘${username}’에게 전달할 임시 비밀번호` });
+    await expect(handover).toContainText(values[1]!);
+    await expect(field).toHaveValue('');
+    await expect(row).toContainText('임시 비밀번호');
+    // 다른 칸에 입력해 결과 문장이 사라져도 전달하기 전의 비밀번호는 남는다
+    await page.getByLabel('사용자 찾기').fill(username);
+    await expect(handover).toBeVisible();
+    const kept = await page.evaluate(() =>
+      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+    );
+    for (const value of values) {
+      expect(kept).not.toContain(value);
+      expect(logs.join('\n')).not.toContain(value);
+    }
+    const person = await own.newPage();
+    await person.goto('/');
+    await signIn(person, { username, password: values[1]! });
+    await expect(person.getByRole('heading', { name: '새 비밀번호 정하기' })).toBeVisible();
+    await handover.getByRole('button', { name: '화면에서 지우기' }).click();
+    await expect(handover).toHaveCount(0);
+    expect(await page.content()).not.toContain(values[1]!);
+  } finally {
+    await own.close();
+    await context.close();
+  }
+});
+
+test('1366x768에서 새 사용자 양식의 추가 단추가 화면을 내리지 않아도 보인다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/admin/users');
+  await signIn(page, ADMIN);
+  await expect(page.locator('.team-user-list')).toBeVisible();
+  const add = page.getByRole('button', { name: '사용자 추가' });
+  await expect(add).toBeEnabled();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(add).toBeInViewport({ ratio: 1 });
 });
 
 /** 옆으로 넘기지 않은 채 창 안에 다 들어오지 않는 단추와 입력란 */

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, useApi } from '../../api';
+import { ownSignIn, signInIsOwn } from '../../api/ownSignIn';
 import { useAccount } from '../TeamSession';
 import type { RegionDraftBody, RegionDraftState } from '../../api/reading';
 import {
@@ -7,6 +8,7 @@ import {
   cleanRule,
   emptyDraft,
   loadDraft,
+  loadUnsent,
   saveDraft,
   type ReadingDraft,
 } from '../../domain/reading';
@@ -62,6 +64,7 @@ const hasContent = (d: ReadingDraft) =>
  * 리더를 만들기 전의 영역·정답. 서버에 사람마다 프로젝트에 하나 두어 다시 불러오거나 다른 PC에서 열어도 이어서 쓴다.
  * 바꾸면 SAVE_DELAY_MS 뒤 서버에 저장하고(revision으로 다른 곳의 변경과 겹치지 않게), 이 브라우저에도 사본을 둔다.
  * 서버에 없고 이 브라우저에만 있던 본인의 초안은 처음 열 때 서버로 옮긴다. 팀에서는 사본을 계정마다 따로 둔다.
+ * 그 사이에 다른 사람이 로그인했으면 보내지 않는다. 사본에 표시해 두었다가, 본인이 다시 열고 서버의 초안이 그대로이면 이어서 저장한다.
  */
 export function useDraft(projectId: string) {
   const api = useApi().site;
@@ -69,6 +72,8 @@ export function useDraft(projectId: string) {
   const [draft, setDraft] = useState<ReadingDraft>(() =>
     loadDraft(projectId, browserStorage(), owner),
   );
+  // 첫 변경이 사본을 덮기 전에 읽어 둔다
+  const [kept] = useState(() => loadUnsent(projectId, browserStorage(), owner));
   const [sync, setSync] = useState<DraftSync>({ state: 'loading' });
   const revision = useRef<string | null>(null);
   const loaded = useRef(false);
@@ -87,9 +92,14 @@ export function useDraft(projectId: string) {
     inflight.current = true;
     setSync({ state: 'saving' });
     let next: DraftSync = { state: 'failed' };
+    // 답을 받기 전에 문서가 사라질 수 있으므로 보내기 전에 표시한다
+    saveDraft(projectId, body, browserStorage(), owner, { revision: revision.current });
     try {
+      if (!signInIsOwn(owner) && !(await ownSignIn(owner)))
+        throw new Error('signed in as another person');
       const res = await api.putRegionDraft(projectId, revision.current, toServer(body));
       revision.current = res.revision;
+      if (!pending.current) saveDraft(projectId, body, browserStorage(), owner);
       next = { state: 'saved', at: Date.now() };
     } catch (e) {
       if (e instanceof ApiError && e.code === 'revision_conflict') {
@@ -100,7 +110,11 @@ export function useDraft(projectId: string) {
           const d = res.draft ? fromServer(res.draft) : emptyDraft();
           setDraft(d);
           saveDraft(projectId, d, browserStorage(), owner);
-          next = { state: 'conflict' };
+          // 떠나면서 보낸 변경은 답을 받지 못했어도 저장되었을 수 있다. 내용이 같으면 바뀐 것이 없다.
+          next =
+            JSON.stringify(toServer(d)) === JSON.stringify(toServer(body))
+              ? { state: 'saved', at: Date.now() }
+              : { state: 'conflict' };
         } catch {
           pending.current = pending.current ?? body;
         }
@@ -134,6 +148,13 @@ export function useDraft(projectId: string) {
         if (!live) return;
         revision.current = res.revision;
         loaded.current = true;
+        if (res.draft && kept && kept.revision === res.revision) {
+          // 이 서버 초안에서 시작했는데 저장하지 못한 본인의 변경이다. 사이에 바뀐 것이 없으므로 이어서 저장한다.
+          setDraft(kept.draft);
+          pending.current = kept.draft;
+          void save().then(() => setSync((s) => (s.state === 'saved' ? { ...s, moved: true } : s)));
+          return;
+        }
         if (res.draft) {
           // 서버 초안이 이긴다. 불러오기 전의 변경(이 브라우저의 사본 위에서 한 것)은 서버 초안을 덮지 않는다.
           // 다른 PC에서 열면 이 브라우저의 사본은 비어 있거나 낡았다.
@@ -165,7 +186,7 @@ export function useDraft(projectId: string) {
       live = false;
       window.clearTimeout(timer.current);
     };
-  }, [api, projectId, owner, save]);
+  }, [api, projectId, owner, kept, save]);
 
   // 화면을 떠나거나 창을 닫기 전에 남은 변경을 바로 보낸다
   useEffect(() => {

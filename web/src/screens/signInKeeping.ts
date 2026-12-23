@@ -6,6 +6,8 @@
  * 저장하는 값은 계정의 내부 번호와 임의의 표시뿐이다. 이름, 비밀번호와 화면 내용은 남기지 않는다.
  */
 
+import type { QueryClient } from '@tanstack/react-query';
+
 /** 이 탭에서 마지막으로 로그인한 계정과 그 로그인의 표시 (sessionStorage). 로그아웃하면 person이 null이다. */
 const TAB = 'mv-signin';
 /** 이 브라우저에서 마지막으로 로그인한 계정 (localStorage) */
@@ -55,6 +57,8 @@ function dropView(person: string) {
     for (const key of Object.keys(localStorage))
       if (DROPPED.some((pattern) => pattern.test(key))) localStorage.removeItem(key);
     localStorage.setItem(BROWSER, person);
+    // 사내 계정으로 돌아온 화면은 여기서 처음 누구인지 안다. 비밀번호 양식처럼 다른 탭에 알린다.
+    tellOtherTabs();
   } catch {
     /* 저장소를 못 쓰면 남은 것도 없다 */
   }
@@ -100,6 +104,16 @@ export function foreignEntry(key: string, mark: string): boolean {
 export function markEntry(key: string, mark: string) {
   if (shown(key) && entry()?.signIn !== mark)
     window.history.replaceState({ ...window.history.state, signIn: mark }, '');
+}
+
+/**
+ * 받아 둔 서버의 답을 모두 버린다. 로그인 방식(사내 계정 단추)은 로그인하지 않아도 읽는 설정이라 남긴다.
+ * 로그인이 끝나면 진행 중이던 요청마다 이 일이 일어난다. 다시 읽는 중인 것까지 버리면 로그인 화면이 답을 받지 못해
+ * 새로 고칠 때까지 사내 계정 단추가 나오지 않는다.
+ */
+export function dropAnswers(cache: QueryClient) {
+  cache.removeQueries({ predicate: (query) => query.queryKey[0] !== 'sign-in-options' });
+  cache.getMutationCache().clear();
 }
 
 /** 앞사람의 문서를 버리고 오늘을 새로 연다. 메모리에 쥔 답과 입력은 문서와 함께 사라진다. */

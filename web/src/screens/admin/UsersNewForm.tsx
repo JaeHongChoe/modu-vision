@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useProjects } from '../../api';
+import { ownSignIn } from '../../api/ownSignIn';
 import { SessionError, USERNAME_PATTERN, session, type User } from '../../api/session';
 import { Button } from '../../components/Button';
 import { ReadFailure } from '../StorageReadNotice';
@@ -22,47 +23,8 @@ import {
 } from './newUserAccess';
 import { NewUserRoles } from './NewUserRoles';
 import { useAccountName } from './AccountNames';
+import type { HandoverPassword } from './Handover';
 import { temporaryPassword } from './temporaryPassword';
-
-/** 추가한 사람에게 전달할 임시 비밀번호. 이 화면의 메모리에만 있고, 지우거나 화면을 떠나면 사라진다. */
-function Handover({
-  username,
-  password,
-  onClear,
-}: {
-  username: string;
-  password: string;
-  onClear: () => void;
-}) {
-  const [copied, setCopied] = useState<boolean | null>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(password);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
-  return (
-    <div className="team-handover" role="group" aria-label={F.handover(username)}>
-      <p>
-        <b>{F.handover(username)}</b> <span className="mono">{password}</span>
-      </p>
-      <p className="small muted">{F.handoverNote}</p>
-      <div className="row">
-        <Button size="sm" onClick={() => void copy()}>
-          {F.copy}
-        </Button>
-        <Button size="sm" onClick={onClear}>
-          {F.clear}
-        </Button>
-        <span className="small" role="status">
-          {copied !== null && (copied ? F.copied : F.copyFailed)}
-        </span>
-      </div>
-    </div>
-  );
-}
 
 /**
  * 사용자 관리의 새 사용자 양식. 계정과 함께 프로젝트마다 역할을 정한다.
@@ -80,20 +42,22 @@ export function NewUserForm({
   users: User[];
   onClear: () => void;
   onSaving: (active: boolean) => void;
-  /** 결과 문장과 성공 여부. 목록을 다시 읽는 일은 부르는 쪽이 한다. */
-  onDone: (result: UserNotice & { created: boolean }) => Promise<void> | void;
+  /** 결과 문장과 성공 여부, 추가했으면 전달할 비밀번호. 목록을 다시 읽는 일은 부르는 쪽이 한다. */
+  onDone: (
+    result: UserNotice & { created: boolean; handover?: HandoverPassword },
+  ) => Promise<void> | void;
 }) {
   const access = useApi().projectAccess;
   const projects = useProjects();
   const cache = useQueryClient();
   const [chosen, setChosen] = useState<Record<string, NewUserRole>>({});
   const [pending, setPending] = useState(false);
+  const [rules, setRules] = useState(false);
   const [unverified, setUnverified] = useState('');
   const found = !!unverified && users.some((user) => user.username === unverified);
   const holdDraft = !!unverified && (disabled || found);
   const [rejected, setRejected] = useState(false);
   const [lastAdded, setLastAdded] = useState<string>();
-  const [handover, setHandover] = useState<{ username: string; password: string } | null>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const [reviewed, accept] = useState<ProjectReview>();
   const review = useMemo(() => projects.data && projectReview(projects.data), [projects.data]);
@@ -167,9 +131,9 @@ export function NewUserForm({
       return onDone({ ...notice, created: false });
     }
     setPending(true);
-    setHandover(null);
     onSaving(true);
     try {
+      if (!(await ownSignIn())) return;
       let request;
       try {
         request = roleRequest(review, chosen, {
@@ -215,13 +179,13 @@ export function NewUserForm({
       setUnverified('');
       if (count) await cache.invalidateQueries({ queryKey: ['access'] });
       form.reset();
-      setHandover({ username: added.username, password: body.password });
       setChosen({});
       setLastAdded(added.id);
       await onDone({
         ok: true,
         text: N.done(count) + '\n' + N.accessReceipt(added.username, receipt),
         created: true,
+        handover: { username: added.username, password: body.password },
       });
     } finally {
       setPending(false);
@@ -238,7 +202,6 @@ export function NewUserForm({
       }}
     >
       <h2>{M.addTitle}</h2>
-      {handover && <Handover key={lastAdded} {...handover} onClear={() => setHandover(null)} />}
       <div className="team-add-fields">
         <div className="field">
           <label htmlFor="new-user">{M.username}</label>
@@ -294,15 +257,27 @@ export function NewUserForm({
             spellCheck={false}
             required
             minLength={12}
-            aria-describedby="new-password-help"
+            aria-describedby="new-password-help new-password-rule"
           />
-          <div>
+          <div className="row">
             <Button size="sm" disabled={pending || holdDraft} onClick={generate}>
               {F.generate}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={rules}
+              aria-controls="new-password-rule"
+              onClick={() => setRules((open) => !open)}
+            >
+              {F.passwordRuleTitle}
             </Button>
           </div>
           <p className="small muted" id="new-password-help">
             {F.passwordHint}
+          </p>
+          <p className="small muted" id="new-password-rule" hidden={!rules}>
+            {F.passwordRule}
           </p>
         </div>
       </div>

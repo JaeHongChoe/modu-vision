@@ -243,10 +243,10 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   await row.getByRole('button', { name: '이름 저장' }).click();
   await verify(1, '‘사용자’에 표시된 이름');
   await expect(row.getByRole('rowheader')).toHaveText(username);
-  await row.locator('input[type="password"]').fill('T1!' + randomBytes(15).toString('hex'));
+  await row.locator('input[name=password]').fill('T1!' + randomBytes(15).toString('hex'));
   await row.getByRole('button', { name: '비밀번호 재설정' }).click();
   await verify(2, '기존 로그인 종료 여부와 새 비밀번호는 목록에서 확인할 수 없습니다.');
-  await expect(row.locator('input[type="password"]')).toBeEmpty();
+  await expect(row.locator('input[name=password]')).toBeEmpty();
   await suspend.click();
   await confirmStop(page);
   await verify(3, '‘상태’에서 사용 중지나 승인 여부');
@@ -258,7 +258,7 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   await expect(row.getByRole('button', { name: '사용 재개' })).toBeEnabled();
 
   await page.unroute('**/api/session/users/' + user.id + '**');
-  await row.locator('input[type=password]').fill(randomBytes(20).toString('hex'));
+  await row.locator('input[name=password]').fill(randomBytes(20).toString('hex'));
   await row.getByRole('button', { name: '비밀번호 재설정' }).click();
   await expect(update).toContainText('임시 비밀번호');
   await expect(update).toContainText(username);
@@ -272,6 +272,8 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   await reload.click();
   await expect(update).toContainText(username);
   await update.getByRole('button', { name: '닫기' }).click();
+  // 재설정한 임시 비밀번호는 결과 문장을 닫아도 전달하거나 지울 때까지 남는다
+  await update.getByRole('button', { name: '화면에서 지우기' }).click();
   await expect(update).toHaveCount(0);
   await expect(reload).toBeEnabled();
 });

@@ -100,6 +100,25 @@ describe('같은 PC의 다음 로그인', () => {
     for (const key of kept) expect(localStorage.getItem(key), key).toBe('1');
   });
 
+  it('이 브라우저에서 사람이 바뀐 것을 처음 안 화면이 다른 탭에 알린다', async () => {
+    const told: unknown[] = [];
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        postMessage(value: unknown) {
+          told.push(value);
+        }
+      },
+    );
+    // 사내 계정으로 돌아온 화면은 문서가 새로 열리므로 로그인 양식을 거치지 않고 여기로 온다
+    (await load()).enter('one');
+    expect(told).toHaveLength(1);
+    (await load()).enter('one');
+    expect(told).toHaveLength(1);
+    (await load()).enter('two');
+    expect(told).toHaveLength(2);
+  });
+
   it('저장소를 쓸 수 없어도 한 문서 안에서는 사람을 구분한다', async () => {
     vi.stubGlobal('sessionStorage', undefined);
     vi.stubGlobal('localStorage', undefined);

@@ -7,6 +7,7 @@ import {
   emptyDraft,
   growBox,
   loadDraft,
+  loadUnsent,
   matchesPattern,
   moveBox,
   resizeBox,
@@ -116,6 +117,21 @@ describe('초안', () => {
     expect(loadDraft('a', s, 'two')).toEqual(emptyDraft());
     expect(loadDraft('a', s, 'one').referencePhotoId).toBe('p1');
     expect(loadDraft('a', s).referencePhotoId).toBe('old');
+  });
+
+  it('서버에 저장하지 못한 사본은 시작한 서버 초안과 함께 남고, 초안의 내용에는 섞이지 않는다', () => {
+    const s = store();
+    const mine = { ...emptyDraft(), referencePhotoId: 'p1' };
+    saveDraft('a', mine, s, 'one', { revision: 'r1' });
+    expect(loadDraft('a', s, 'one')).toEqual(mine);
+    expect(loadUnsent('a', s, 'one')).toEqual({ draft: mine, revision: 'r1' });
+    expect(loadUnsent('a', s, 'two')).toBeNull();
+    // 서버가 받았으면 표시가 없다
+    saveDraft('a', mine, s, 'one');
+    expect(loadUnsent('a', s, 'one')).toBeNull();
+    saveDraft('a', mine, s, 'one', { revision: null });
+    expect(loadUnsent('a', s, 'one')).toEqual({ draft: mine, revision: null });
+    expect(loadUnsent('a', null, 'one')).toBeNull();
   });
 
   it('리더를 만들기 전에 서버가 거절할 이유를 먼저 찾는다', () => {

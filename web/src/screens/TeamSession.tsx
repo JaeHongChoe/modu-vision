@@ -26,6 +26,7 @@ import {
   type UnsavedAction,
   type User,
 } from '../api/session';
+import { OTHER_PERSON, closeSignIn, holdSignIn, ownSignIn, signInToken } from '../api/ownSignIn';
 import {
   PasswordChangeForm,
   SessionWarning,
@@ -37,6 +38,7 @@ import { Button } from '../components/Button';
 import { AccountActionNotice, useAccountAction, type AccountFailure } from './AccountActions';
 import { BrandMark } from '../components/icons';
 import { LoadingBlock, RetryNotice } from '../components/StateMessage';
+import { Handover, type HandoverPassword } from './admin/Handover';
 import { ResetPassword } from './admin/ResetPassword';
 import { useUserList } from './admin/useUserList';
 import { storageWarning } from '../api/storageWarning';
@@ -74,8 +76,9 @@ import {
   useSsoReturn,
 } from './SignIn';
 
+import { OtherPerson } from './OtherPerson';
 import { OwnPages } from './OwnPages';
-import { onOtherTab, openToday, tellOtherTabs } from './signInKeeping';
+import { dropAnswers, onOtherTab, openToday, tellOtherTabs } from './signInKeeping';
 
 import './team.css';
 
@@ -186,6 +189,11 @@ function FirstPassword({
   );
 }
 
+/** 관리자가 아닌 사람이 관리 화면의 주소에서 로그인했다. 거절 화면 대신 오늘을 연다. */
+const refusedAddress = (user: User) =>
+  !user.administrator &&
+  /^\/(admin|users|assistant\/settings)(\/|$)/.test(window.location.pathname);
+
 export function TeamSession({ children }: { children: ReactNode }) {
   useEffect(localizeAccountInputs, []);
   const [user, setUser] = useState<User | null>();
@@ -200,6 +208,9 @@ export function TeamSession({ children }: { children: ReactNode }) {
   const signedIn = useRef(false);
   /** 이 문서가 화면을 보여 준 마지막 계정. 다른 사람이 로그인하면 문서를 버리고 오늘을 새로 연다. */
   const holder = useRef<string | null>(null);
+  /** 이 탭의 사람이 아닌 사람이 로그인했는데, 저장하지 않은 편집 때문에 탭을 떠나지 않았다 */
+  const [taken, setTaken] = useState(false);
+  const leaving = useRef(false);
   const [info, setInfo] = useState<SessionInfo | undefined>();
   const absoluteSeconds = useRef<number | undefined>(undefined);
   const cache = useQueryClient();
@@ -221,10 +232,22 @@ export function TeamSession({ children }: { children: ReactNode }) {
     setEnded('own-reset');
     setInfo(undefined);
     setUser(null);
-    cache.clear();
+    dropAnswers(cache);
   }, [cache]);
   const verifyNow = useCallback(() => {
     void session<User>('me').catch(() => {});
+  }, []);
+  // 다른 사람이 로그인했다. 앞사람의 화면을 먼저 가리고 요청을 막은 뒤 오늘을 연다. 저장하지 않은 편집이 있으면
+  // 브라우저가 떠날지 묻고, 묻는 동안에는 타이머가 멈춘다. 남기로 하면 그 뒤에 앞사람의 화면을 문서에서 지운다.
+  const giveUp = useCallback(() => {
+    if (leaving.current) return;
+    leaving.current = true;
+    closeSignIn();
+    document.documentElement.style.visibility = 'hidden';
+    window.addEventListener('beforeunload', () => window.setTimeout(() => setTaken(true)), {
+      once: true,
+    });
+    openToday();
   }, []);
   useEffect(() => {
     let active = true;
@@ -238,14 +261,19 @@ export function TeamSession({ children }: { children: ReactNode }) {
       carried.current = undefined;
       setInfo(undefined);
       setUser(null);
-      cache.clear();
+      dropAnswers(cache);
     };
     const unsavedEarlier = (event: Event) =>
       setUnsaved((event as CustomEvent<UnsavedAction>).detail);
     window.addEventListener('mv-unsaved', unsavedEarlier);
     window.addEventListener('mv-expired', expired);
+    const token = signInToken();
     session<User | null>('me?optional=1')
-      .then((u) => active && setUser(u))
+      .then((u) => {
+        if (!active) return;
+        if (u) holdSignIn(u.id, token);
+        setUser(u);
+      })
       .catch((err) => {
         if (!active) return;
         if (err instanceof SessionError && err.status === 401) setUser(null);
@@ -261,14 +289,16 @@ export function TeamSession({ children }: { children: ReactNode }) {
     };
   }, [cache, readAttempt]);
   useEffect(() => {
-    if (!user) return;
+    if (!user || taken) return;
     let active = true;
     const verify = () => {
+      const token = signInToken();
       void session<User>('me')
         .then((current) => {
           if (!active) return;
-          if (current.id !== user.id) openToday();
+          if (current.id !== user.id) giveUp();
           else {
+            holdSignIn(current.id, token);
             document.documentElement.style.visibility = '';
             setInfo(current.session);
             if (
@@ -292,6 +322,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
     };
     const timer = window.setInterval(verify, 60000);
     const forget = onOtherTab(verify);
+    window.addEventListener(OTHER_PERSON, giveUp);
     window.addEventListener('focus', verify);
     window.addEventListener('pageshow', verify);
     window.addEventListener('pagehide', hide);
@@ -299,12 +330,14 @@ export function TeamSession({ children }: { children: ReactNode }) {
       active = false;
       window.clearInterval(timer);
       forget();
+      window.removeEventListener(OTHER_PERSON, giveUp);
       window.removeEventListener('focus', verify);
       window.removeEventListener('pageshow', verify);
       window.removeEventListener('pagehide', hide);
       document.documentElement.style.visibility = '';
     };
-  }, [user]);
+  }, [user, taken, giveUp]);
+  if (taken) return <OtherPerson />;
   if (user === undefined && readFailure)
     return (
       <main id="main" className="login-page">
@@ -338,7 +371,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
         carried={carried}
         onDone={() => {
           carried.current = undefined;
-          if (holder.current && holder.current !== user.id) {
+          if ((holder.current && holder.current !== user.id) || refusedAddress(user)) {
             openToday();
             return;
           }
@@ -436,7 +469,10 @@ export function TeamSession({ children }: { children: ReactNode }) {
             tellOtherTabs();
             // 다른 사람이 쓰던 문서다. 받아 둔 답, 입력과 보던 주소를 버리고 오늘을 새로 연다.
             const another = holder.current !== null && holder.current !== result.user.id;
-            if (another && !result.user.password_change_required) {
+            // 앞사람의 화면에서 아직 끝나지 않은 저장이 새 로그인으로 이어지지 않게 한다.
+            if (another) closeSignIn();
+            else holdSignIn(result.user.id);
+            if ((another || refusedAddress(result.user)) && !result.user.password_change_required) {
               openToday();
               return;
             }
@@ -682,6 +718,7 @@ export function UsersScreen() {
   const [draft, setDraft] = useState(0);
   const [unlinking, setUnlinking] = useState<User | null>(null);
   const [stopping, setStopping] = useState<User | null>(null);
+  const [handover, setHandover] = useState<HandoverPassword | null>(null);
   const busy = saving || !directory.isSuccess || directory.isFetching;
   const blocked = busy || !!message?.review;
   const all = directory.data?.users ?? [];
@@ -720,6 +757,7 @@ export function UsersScreen() {
     const { path, method, body } = changeRequest(user, change);
     const action = change.kind === 'reset' && actor?.id === user.id ? 'selfReset' : change.kind;
     try {
+      if (!(await ownSignIn())) return;
       let result: unknown;
       try {
         result = await session(path, method, body);
@@ -737,7 +775,10 @@ export function UsersScreen() {
         return;
       }
       let text: string = M.done;
-      if (action === 'reset') text = M.doneTemporary;
+      if (change.kind === 'reset') {
+        text = M.doneTemporary;
+        setHandover({ username: user.username, password: change.password });
+      }
       if (action === 'unlink') text = S.unlinkDone;
       if (change.kind === 'access' && !change.disabled && !user.sso_pending) text = M.resumed;
       if (change.kind === 'access' && change.disabled) text = Stop.done(nameOf(user));
@@ -798,7 +839,7 @@ export function UsersScreen() {
           </a>
         </div>
       )}
-      {(directory.isError || saving || directory.isRefetching || message) && (
+      {(directory.isError || saving || directory.isRefetching || message || handover) && (
         <div className="team-user-update">
           {saving ? (
             <p role="status">{U.saving}</p>
@@ -829,6 +870,13 @@ export function UsersScreen() {
               )}
             </div>
           )}
+          {handover && (
+            <Handover
+              key={handover.username + handover.password}
+              {...handover}
+              onClear={() => setHandover(null)}
+            />
+          )}
           {directory.isError && !message?.review && (
             <ReadFailure
               standalone
@@ -851,8 +899,9 @@ export function UsersScreen() {
           setSaving(active);
           if (active) setMessage(null);
         }}
-        onDone={async ({ created, ...result }) => {
+        onDone={async ({ created, handover: added, ...result }) => {
           setMessage(result);
+          if (added) setHandover(added);
           if (created) {
             setFilter('');
             await afterWrite();
