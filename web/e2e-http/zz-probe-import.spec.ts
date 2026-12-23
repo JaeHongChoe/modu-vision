@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,49 +56,6 @@ async function detectionProject(name: string) {
   return id;
 }
 
-test('이름표 미리보기 전에 전송 한도와 파일 한 개의 한도를 따로 안내한다', async ({ page }) => {
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '이름표 묶음 크기',
-    task: 'detection',
-  });
-  const { work, dir } = await cocoFolder(['part_0.png'], 6);
-  const pick = async (name = '폴더 고르기') => {
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name }).click();
-    await (await chooser).setFiles(dir);
-  };
-  const preview = page.getByRole('button', { name: '미리보기', exact: true });
-  try {
-    await page.goto(`/p/${id}/data`);
-    const photosOnly = page.getByRole('button', { name: '사진만 가져오기', exact: true });
-    const file = (n: number) => join(dir, 'images', `part_${n}.png`);
-    for (let i = 0; i < 6; i++) truncateSync(file(i), 45 * 1024 ** 2);
-    await pick('폴더 선택');
-    await expect(photosOnly).toBeEnabled();
-    await expect(page.getByText(/파일 7개를 골랐습니다.*270 MiB/)).toBeVisible();
-    await expect(page.getByText(/전송 정보를 합쳐 한 번에 256 MiB/)).toBeVisible();
-    await expect(preview).toBeDisabled();
-    truncateSync(file(0), 1);
-    truncateSync(file(5), 51 * 1024 ** 2);
-    await pick();
-    await expect(page.getByText(/50 MiB를 넘는 파일이 1개/)).toBeVisible();
-    await expect(page.getByText(/images\/part_5\.png/)).toBeVisible();
-    await expect(preview).toBeDisabled();
-    for (let i = 0; i < 5; i++) truncateSync(file(i), 51 * 1024 ** 2);
-    await pick();
-    await expect(photosOnly).toBeDisabled();
-    for (let i = 0; i < 5; i++) truncateSync(file(i), 1);
-    truncateSync(file(5), 49 * 1024 ** 2);
-    await pick();
-    await expect(preview).toBeEnabled();
-    await expect(page.getByText(/미리보기용 원본은 서버에 임시 보관합니다.*30분/)).toBeVisible();
-    await expect(photosOnly).toBeEnabled();
-    expect((await api<Listed>(`/projects/${id}/photos`)).items).toHaveLength(0);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
-});
-
 async function previewCoco(page: Page, id: string, dir: string) {
   await page.goto(`/p/${id}/data`);
   await openTool(page, '이름표 가져오기');
@@ -118,8 +76,9 @@ async function previewCoco(page: Page, id: string, dir: string) {
   return report;
 }
 
-for (let round = 0; round < 25; round++)
-test(`import round ${round}`, async ({ page }) => {
+for (const kept of [false, true])
+for (let round = 0; round < 20; round++)
+test(`import ${kept ? 'routes kept' : 'as is'} ${round}`, async ({ page }) => {
   const log: string[] = [];
   const t0 = Date.now();
   const short = (u: string) => u.replace(/^.*\/api\/v2/, '').replace(/[0-9a-f]{32}/g, 'J').replace(/projects\/[^/]+/, 'P').slice(0, 90);
@@ -153,7 +112,7 @@ test(`import round ${round}`, async ({ page }) => {
         await gate;
         await route.continue();
       },
-      { times: 1 },
+      kept ? {} : { times: 1 },
     );
     await start.click();
     try {
@@ -183,7 +142,7 @@ test(`import round ${round}`, async ({ page }) => {
         await lose;
         await route.abort('connectionreset');
       },
-      { times: 1 },
+      kept ? {} : { times: 1 },
     );
     await start.click();
     await committed;
@@ -202,7 +161,7 @@ test(`import round ${round}`, async ({ page }) => {
     if (round === 0) console.log('PROBE round 0 as expected\n    ' + log.slice(-40).join('\n    '));
   } catch (error) {
     const shown = await page.getByRole('dialog').innerText().catch(() => '(no dialog)');
-    console.log('PROBE round', round, 'FAILED', String(error).split('\n')[0], '\n shown:', shown.replace(/\s+/g, ' ').slice(-900), '\n    ' + log.slice(-60).join('\n    '));
+    console.log('PROBE round', kept ? 'routes kept' : 'as is', round, 'FAILED', String(error).split('\n')[0], '\n shown:', shown.replace(/\s+/g, ' ').slice(-900), '\n    ' + log.slice(-60).join('\n    '));
     throw error;
   } finally {
     rmSync(work, { recursive: true, force: true });

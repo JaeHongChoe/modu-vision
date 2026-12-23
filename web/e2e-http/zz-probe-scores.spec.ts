@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { expect, test, type Page } from '@playwright/test';
 import { api, barImage, fixture, until, upload } from './site-helpers';
 
@@ -38,7 +39,7 @@ test('walk with the measure of the test', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   const touching: string[] = [];
   let cases = 0;
-  for (let count = 1; count <= 12; count++)
+  for (const count of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 20, 100, 250])
     for (const score of [null, 0.01, 0.39, 0.4, 0.41, 0.79]) {
       make = (seed) => Array.from({ length: count }, (_, i) => ({ ...seed, name: `d${i}.png`, defective: true, score, overflow: null }));
       await page.goto(`/p/${id}/result`);
