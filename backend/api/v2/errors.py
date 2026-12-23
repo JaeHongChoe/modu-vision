@@ -117,7 +117,8 @@ def install_error_handlers(app) -> None:
         return JSONResponse({"code": "disk_nearly_full", "message": DISK_MESSAGE}, status_code=507)
 
     app.add_exception_handler(OSError, _disk_full)
-    app.add_exception_handler(sqlite3.DatabaseError, _disk_full)
+    for error in (sqlite3.OperationalError, sqlite3.DatabaseError):   # the assistant asks for the first by its name
+        app.add_exception_handler(error, _disk_full)
 
     from starlette.exceptions import HTTPException as StarletteHTTPException
 

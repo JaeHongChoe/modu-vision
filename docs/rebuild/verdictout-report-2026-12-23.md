@@ -620,7 +620,7 @@ A file in the pass folder is a pass that stands, so it leaves when nothing can s
 
 Tests: `test_nothing_the_model_passed_goes_into_the_pass_folder_while_the_settings_cannot_be_read`, `test_a_persons_pass_waits_and_their_reject_is_moved_while_the_settings_cannot_be_read`, `test_the_pass_files_are_in_the_review_folder_from_the_second_round_without_settings`, `test_a_start_without_settings_takes_the_passes_out_at_once_and_compares_when_they_are_read`, `test_the_status_can_be_read_when_the_settings_are_really_lost`, `test_notice_follow_2026_12_23.py::test_lost_settings_end_what_was_told_with_one_number_until_they_are_read_again`, `PassCopyNotice.test.tsx`.
 
-Limit: while the server runs, the round passes by a project whose `project.json` is missing or broken, because no project can be made of its folder. At the next start its files leave the pass folder and the first page names it (R7-3).
+Limit: while the server runs, the round passed by a project whose `project.json` is missing or broken, because no project can be made of its folder. Closed with R7-4: from the second round on such a project counts as not started, and its files leave.
 
 ### The ledger and the inspections (JR1 to JR4)
 
@@ -684,7 +684,7 @@ An earlier version kept no list of the files it copied, and a lost ledger takes 
 | --- | --- |
 | `inspection_evidence.history` (every new inspection, every line answer) | was the fault. Reads `pixels` as not known; anything else holds the name, and the picture where it is known |
 | `inspection_evidence.inherit` | gets only what `history` has interpreted |
-| `inspection_evidence.read` and `stored`, used by `inspection`, `decision_records.derive`, `pass_stops`, `report_tables`, `review_claims`, `explanations`, `photo_tiles`, `decision_preview`, `field_learning`, `record_recovery` | the interpreted form, with every key present |
+| `inspection_evidence.read` and `stored`, used by `inspection`, `decision_records.derive`, `pass_stops`, `report_tables`, `review_claims`, `explanations`, `photo_tiles`, `decision_preview`, `field_learning`, `record_recovery` | the interpreted form. A missing `needsReview` makes it unreadable. A missing `sourceRun` does not: it counts as whole and is read by its name in three places, so a decision on such a photo ends in an error (500). No version wrote evidence without it; the repair is a row for later (R43) |
 | `carried._scan` (a start, and an inspection that differs) | changed: reads every photo whose evidence is not whole, writes the hold, and lists it |
 | `carried.source_facts`, `carried._original` | changed: an original that cannot be interpreted supports no repeat |
 | `carried._records` and `record_recovery`, which read `pixels` in the ledger's copy | a missing key compares as "not known"; the record is derived again only when both sides know a picture and they differ |
@@ -708,17 +708,17 @@ The steps of a start that run for each project, in their order, and what each do
 | `search_jobs.recover` | logged, next project |
 | `prelabel.recover` | logged, next project |
 | `designation.migrate_all` | logged, next project; the project is read again by the next step |
-| `inspection.recover_watches` (`start_project`: the project file, the settings, unfinished uploads, the inspections that resume) | the project is marked as not started, logged once with its name, and the next project starts. Its passes are held and its pass files leave the pass folder |
+| `inspection.recover_watches` (`start_project`: the project file, the settings, unfinished uploads, the inspections that resume) | the project is marked as not started, logged once with its name, and the next project starts. Its passes are held, its pass files leave the pass folder, and its receivers are told. At `d07536ddf` they were told only when the comparison of that start had been made; R7-4 repairs that |
 | in it, `resume_inspections` | for each inspection: one that raises is named, and the others resume |
 | in it, `carried.start_check` (own thread) | logged; tried again at the next use and by the loop. No pass of the project is answered before it succeeds |
 | `StartCheckFollowUp` (a comparison that takes longer than the start waits) | as `recover_watches` |
 | `inspection_retention.start`, `decision_records.dispatch`, `carried.follow_up`, `duplicate_labels.start_filling` (threads) | each guards every project in each of its rounds: logged, next project |
 | `recover_imports_at_startup` | guarded as a whole and not for each project: an error there is logged, unfinished imports stay unfinished, and the start goes on |
 
-- **What can be read.** `operations-status` of the project answers with `stopped` (project, since when, reason, sentence), and `/home` with `stoppedProjects`. A reader of whom nobody can say whether they work in the project gets the sentence without its name. Every other address of the project answers 503 with that sentence and `project_settings_unreadable` or `project_not_started`.
+- **What can be read.** `operations-status` of the project answers with `stopped` (project, since when, reason, sentence), and `/home` with `stoppedProjects`. At `d07536ddf` that was not so for a project whose comparison fails, whose decision ledger is damaged or whose catalogue does not open: there `/home` answered an error to everybody (R7-4). A reader of whom nobody can say whether they work in the project gets the sentence without its name. Every other address of the project answers 503 with that sentence and `project_settings_unreadable` or `project_not_started`.
 - **No restart is needed.** The loop starts the project as soon as it can be read, and compares it; its files go back where their passes stand.
 - **While the server runs** the same holds from the first request that finds the settings unreadable.
-- **An inspection whose file is damaged** stops only itself. New inspections, the line and the other watches of the project go on: what that inspection holds against a picture or a name is read from the project's decision records, where every photo that is no pass holds. None of its passes is repeated. When its file is back, it is compared and resumes without a restart.
+- **An inspection whose file is damaged** stops only itself. (For a file that is there and does not open that holds since R7-4 only: until then its pass file stayed, and `/home` answered 500.) New inspections, the line and the other watches of the project go on: what that inspection holds against a picture or a name is read from the project's decision records, where every photo that is no pass holds. None of its passes is repeated. When its file is back, it is compared and resumes without a restart.
 
 ### Expectations changed with R7-1 to R7-3, to accept or refuse
 
@@ -728,6 +728,7 @@ The steps of a start that run for each project, in their order, and what each do
 | `test_settled_agreement_2026_12_23.py`, one record that cannot be interpreted | the sums of the day are refused | the day answers | R7-2 |
 | `test_decision_summary.py`, three expected answers | no field `unreadable` | `unreadable: []` | R7-2: the day names the record |
 | `web/e2e-http/operation.spec.ts`, the refused sum | the general sentence | the sentence of the server with the number of the record | R7-2: the refusal names the record |
+| `test_copy_folders_follow_2026_12_23.py::test_a_copy_made_for_a_download_is_found_by_its_receipt` | `assert not` a row in `mes.copy_files` | `delete from mes.copy_files` | R6-A2: a start makes the list now, so the case has to take it away to have only the receipt |
 | `test_verdict_legacy_upgrade.py`, `test_verdict_enumeration.py::test_real_stack_every_sequence_after_an_earlier_versions_history` | the state "as an earlier version left it" is made without `needsReview` | it is made with `needsReview: false`; the expected verdicts are the same | every version wrote that field; evidence without it cannot be interpreted (R7-1) |
 
 
@@ -831,7 +832,7 @@ Each was run alone three times on the development server at `2de11d21c`, whose w
 
 **What the old code did** (`ea0554e4c`, folder `u8`, 8 of 8 cases fail): the start of the project ended with `Could not decode to UTF-8` in the first reading of the ledger, so the project did not start again until the row was gone, whether SQLite still called the row JSON or not. While the server ran, the pass of that photo was held, and the list of the decisions raised the same error for the whole project. So the project did stop. No verdict was given wrongly.
 
-- **What holds now.** Every connection that reads the ledger takes such a text as one that is no JSON (`record_recovery.as_text`), so its record is one that cannot be read, and no other row is touched. The start finds it although SQLite calls it valid JSON, keeps its bytes (a blob in `damaged_decisions`, which every later reading can take), and goes on as for any row that cannot be read: a re-check stands there, and the record is written again from its inspection when that shows the latest word. No rule of verdicts is new.
+- **What holds now.** Every connection of the server that reads the ledger (the check before an upgrade, `team_upgrade_precheck.py`, reads it by itself and does not: it then reports 0 line passes; row R38) takes such a text as one that is no JSON (`record_recovery.as_text`), so its record is one that cannot be read, and no other row is touched. The start finds it although SQLite calls it valid JSON, keeps its bytes (a blob in `damaged_decisions`, which every later reading can take), and goes on as for any row that cannot be read: a re-check stands there, and the record is written again from its inspection when that shows the latest word. No rule of verdicts is new.
 - **While the server runs.** Whoever meets such a row gets no pass from it, and the next request, or the follow-up loop, has the project compared again, which sets the row aside. Each such text asks for that once.
 - **Its key or its time.** A key that is no UTF-8 is taken from the record. When the record is lost too, the row gets a key that begins with `unreadable-`, stands as a re-check a person can answer, and holds the passes of the project until then, like every record of which nothing is known. A time that is no UTF-8 is taken from the record or the trends.
 - **Cost.** The start looks at each row once more: 73 ms for 50,000 rows on this work computer.
@@ -884,9 +885,9 @@ Each was run alone three times on the development server at `2de11d21c`, whose w
 
 **A line of `line_inference.py`.** That file belongs to another build and was not changed. The question of J2-11 is therefore asked in `carried` where every line pass comes by: `line_pixels`, `store_line` and `settle_line`.
 
-**C, one thing to know.** In the first start of this version the files that stand in the pass folder already stay there while the start is under way. They leave when it fails.
+**C, what to know.** In the first start of this version the files that stand in the pass folder already stay there while the start is under way, and the receivers keep the passes they were told. When it fails, the files leave and the passes are corrected (the second for a start that fails before its comparison only since R7-4). When the comparison took longer than the start waits, it can be done while the inspections are still being resumed: from then on a request can copy a pass into 합격 and the line can be answered 합격, before the last step of the start. The comparison is made by then, so no pass that was withdrawn goes out. A start that neither ends nor fails has no limit of time (row R45): its receipts are not listed and its told passes are not corrected as long as it lasts, and requests get 503 with the progress.
 
-**B, what I was asked to look at.** `summarize` answers None only by a race: `visible` has asked the same role with the same settings just before. The other users of `project_page`: `routes.list_projects` skips a project after the cut only by the same race, and lists the projects that are held; `lifecycle.server_original_transfers` skips nothing; `server_setup` counts missing folders as entries; three lists in `access` and the one in `review_queue` have no limit. So no other page loses a project. Not changed: a comparison that fails while the server runs makes `/home` answer 503 with its progress, for every project.
+**B, what I was asked to look at.** `summarize` answers None only by a race: `visible` has asked the same role with the same settings just before. The other users of `project_page`: `routes.list_projects` skips a project after the cut only by the same race, and lists the projects that are held; `lifecycle.server_original_transfers` skips nothing; `server_setup` counts missing folders as entries; three lists in `access` and the one in `review_queue` have no limit. So no other page loses a project. A comparison that fails made `/home` answer 503 for everybody, and not only while the server runs, as this text said: a restart did not end it. R7-4 leaves out that project. While a comparison is under way `/home` still answers 503 with its progress, for every project.
 
 ### A reject of an inspection that was deleted (J2-1)
 

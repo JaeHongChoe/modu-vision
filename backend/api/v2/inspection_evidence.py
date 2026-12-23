@@ -166,7 +166,7 @@ def history(root, created, *, trial=False, deleted=()):
     """What earlier inspections hold against a new photo, by its picture and by its name. A photo whose evidence cannot be
     read holds its name, and its picture where that is known; it never stops the inspection that asks. Neither does an
     inspection whose file is damaged (``_by_ledger``)."""
-    from . import unstarted
+    from . import store, unstarted
 
     records = {}
     for previous in root.parent.iterdir():
