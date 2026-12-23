@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from backend.api.v2 import training_options as opts
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
 from backend.tests.test_getitune_journey import live_daemon
 
@@ -162,7 +163,7 @@ def test_advanced_journey(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported(api, project, per_label=12)
+        imported_learnable(api, project)
         base = f"/api/v2/projects/{project}"
         catalogue = api.get(base + "/training/catalogue").json()
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
@@ -174,9 +175,9 @@ def test_advanced_journey(tmp_path):
                 model=m,
                 inputSize=128,
                 batchSize=4,
-                epochs=1,
-                patience=2,
-                learningRate=0.002,
+                epochs=20,
+                patience=20,
+                learningRate=0.01,
                 seed=7,
                 augmentation=a,
                 classWeights={"OK": 1, "NG": 2},
@@ -230,7 +231,7 @@ def test_advanced_journey(tmp_path):
             "trainingOptions"
         ]
         assert all(settings[k] == v for k, v in candidates[1].items())
-        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 1
+        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 20
         transforms = settings["transforms"]
         assert all(
             "Flip" not in t["class_path"] for t in transforms["cpu"] + transforms["gpu"]

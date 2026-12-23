@@ -53,6 +53,14 @@ GetiTune 코드는 Apache-2.0이다. EfficientNet 가중치 파일의 이용 허
 
 Linux 실측은 아래에 기록했다. 고객 사진 성능과 분할의 제품 연결은 미검증이다.
 
+### 보관할 회차
+
+양품 이름표가 정해진 분류 프로젝트에서는 `engine/training_rounds.py`의 `kept_round()`가 보관할 회차를 정한다. 검증 사진에 양품과 불량이 모두 있으면 모든 검증 사진에 같은 판정을 낸 회차를 먼저 제외한다. 남은 회차 가운데 미검이 가장 적은 회차, 그다음 과검출이 가장 적은 회차, 그다음 앞선 회차를 보관한다. 보관한 회차의 `epoch`, `missed`, `rejected`, `defects`, `goods`는 `model_meta.json`의 `checkpoint_selection`과 학습 설정 기록의 `checkpointSelection`에 남는다.
+
+남은 회차가 없으면 `getitune_fit.py`는 모델 파일을 만들지 않고 종료 코드 23으로 끝난다. 서버는 이 학습을 실패로 기록하고 이유와 다음 행동을 알린다. 회차별 수는 학습 작업 폴더의 `local_worker.log`에 남는다. 사전 학습 파일이 없는 설치에서 사진 수십 장을 5회차만 학습하면 이렇게 끝날 수 있다.
+
+검증 사진이 한 종류뿐이면 이 제외 규칙을 적용하지 않는다.
+
 ## macOS arm64 CPU 실행 기록
 
 Python 3.13 엔진 가상 환경은 `du -sk .engine` 기준 2,478,788 KiB였다. `.engine/bin/python -m pip check`는 `No broken requirements found.`를 반환했다. 기존 백엔드 가상 환경은 그대로 두고, 테스트 실행에 필요한 OpenTelemetry SDK 1.45.2만 임시 폴더에 설치해 백엔드의 PYTHONPATH에 추가했다. 엔진 인터프리터는 `-I`로 실행한다.

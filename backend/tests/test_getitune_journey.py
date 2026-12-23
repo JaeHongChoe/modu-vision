@@ -12,6 +12,7 @@ import psutil
 import pytest
 import requests
 
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
 from backend.tests.test_api_v2 import create, imported, png, wait
 
 ENGINE = os.environ.get("MODU_GETITUNE_PYTHON")
@@ -75,9 +76,9 @@ def daemon(tmp_path):
 def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     api, first = daemon()
     project = create(api)
-    imported(api, project, per_label=16)
+    imported_learnable(api, project)
     base = f"/api/v2/projects/{project}"
-    job = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}}).json()["id"]
+    job = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
     started = wait(api, project, job, condition=lambda s: s["stage"] == "training")
     assert started["state"] == "running"
     journal_path, = tmp_path.glob(f"projects/*/models/{job}/local_job.json")
@@ -283,11 +284,11 @@ routes._predict = predict
     with live_daemon(tmp_path, setup=setup) as start:
         api, process = start()
         project = create(api)
-        imported(api, project, per_label=16)
+        imported_learnable(api, project)
         base = f"/api/v2/projects/{project}"
 
         def train_candidate():
-            response = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}})
+            response = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE})
             response.raise_for_status()
             job = trained(api, project, response.json()["id"])
             assert job["state"] == "done", job

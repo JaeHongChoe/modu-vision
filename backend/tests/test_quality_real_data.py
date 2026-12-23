@@ -90,7 +90,7 @@ def test_saturated_false_pass_cannot_be_fixed_with_a_higher_cutoff():
 def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     import os
     import pytest
-    from backend.tests.test_api_v2 import imported
+    from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
     from backend.tests.test_getitune_journey import live_daemon
 
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
@@ -98,9 +98,9 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported(api, project, per_label=16)
+        imported_learnable(api, project)
         base = f"/api/v2/projects/{project}"
-        job = api.post(base + "/training", json={"speed":"fast", "advanced":{"model":"efficientnet_b0"}}).json()["id"]
+        job = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
         assert wait(api, project, job, timeout=300, while_moving=True)["state"] == "done"
         endpoint = base + f"/models/{job}/results"
         result = api.get(endpoint).json()

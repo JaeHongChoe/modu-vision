@@ -78,6 +78,9 @@ def test_sample_trains_with_the_default_product_cpu_recipe(team):
 
     import pytest
 
+    from backend.api.v2.training_options import frozen_available
+    from backend.engine.training_rounds import NOTHING_LEARNED
+
     if not os.environ.get("MODU_GETITUNE_PYTHON"):
         pytest.skip("GetiTune engine required")
     app, client = team
@@ -92,4 +95,9 @@ def test_sample_trains_with_the_default_product_cpu_recipe(team):
     assert response.status_code == 202, response.text
     done = wait(client, project, response.json()["id"], timeout=180)
     print(f"sample training wall seconds: {time.monotonic() - start:.2f}")
-    assert done["state"] == "done" and done["modelId"] and done["device"] == "cpu", done
+    if frozen_available():
+        assert done["state"] == "done" and done["modelId"] and done["device"] == "cpu", done
+    else:
+        # Without the feature model's file the sample trains a network from nothing for five short rounds. Every round
+        # gives all validation photos one answer, and the training says so instead of keeping such a model.
+        assert done["state"] == "failed" and done["failure"]["detail"] == NOTHING_LEARNED, done
