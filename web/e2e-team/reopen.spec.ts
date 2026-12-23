@@ -33,8 +33,12 @@ async function createProject(page: Page, name: string) {
 const reading = (page: Page) => page.evaluate(async () => (await fetch('/api/v2/projects')).status);
 
 async function signOut(page: Page) {
-  await page.getByLabel(/계정 메뉴/).click();
-  await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+  // 새 화면이 다 열리면 초점이 제목으로 가고 열려 있던 메뉴가 닫힌다. 그때는 사람처럼 메뉴를 다시 연다.
+  const button = page.getByRole('button', { name: '로그아웃', exact: true });
+  await expect(async () => {
+    if (!(await button.isVisible())) await page.getByLabel(/계정 메뉴/).click();
+    await button.click({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 test('브라우저를 닫았다가 다시 열어도 작업을 저장하고 로그아웃한다', async ({ browser }) => {
