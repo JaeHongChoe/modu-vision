@@ -84,8 +84,6 @@ SINCE = {
     "pass_rule_changed": "판정한 뒤 판정 기준이나 자동 합격 목표가 바뀌었습니다.",
     "pass_candidate_held": "운영 모델의 저장 평가가 지금 자동 합격 기준에 미치지 못합니다.",
     inspection_region.CHANGED_REASON: "판정한 뒤 검사 영역이 바뀌었거나, 바뀐 영역으로 운영 모델을 평가하지 않았습니다.",
-    inspection_region.HIDDEN_REASON: "지금 검사 영역에 가린 곳이 있어 모델의 합격을 합격으로 쓰지 않습니다.",
-    inspection_region.UNREADABLE_REASON: "판정 당시의 검사 영역을 확인할 수 없습니다.",
     field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
     verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
 }
@@ -270,10 +268,8 @@ def _settings(stops, given):
 
 
 def _region(stops, given):
-    """Something is hidden from the model now, or it judged under another region than the one in force."""
-    if given.source == LINE:
-        return inspection_region.outlived_record(given.record, stops.state)
-    return inspection_region.outlived(given.judged["region"], stops.state)
+    if given.judged["region"] != inspection_region.digest_of(stops.state.get(inspection_region.KEY)):
+        return inspection_region.CHANGED_REASON
 
 
 def _change_watch(stops, given):
@@ -346,7 +342,7 @@ CONDITIONS = (
     Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
-    Condition("inspection_region", _of(LINE, PHOTO, by=(OWN,)), _region),
+    Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
     # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
     # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
     # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).

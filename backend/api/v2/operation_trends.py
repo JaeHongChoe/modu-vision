@@ -28,7 +28,7 @@ MODEL_LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
 # Reasons that send a photo the model itself passed to a person (for records that do not keep
 # `modelWouldPass`). Anything else routed to a person is not counted as held.
 HELD_REASONS = {"automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection",
-                "pass_candidate_held", "inspection_region_changed", "inspection_region_hidden"}
+                "pass_candidate_held", "inspection_region_changed"}
 TOTALS = ("total", "pass", "fail", "pending", "routed", "held", "held_ok", "held_ng", "held_open", "basis_unknown")
 MISS_EVIDENCE = 20
 MAX_DAYS = 366

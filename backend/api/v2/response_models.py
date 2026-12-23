@@ -875,8 +875,6 @@ class ComparisonResponse(BaseModel):
     differentLabels: int | None = None
     rankingAllowed: bool | None = None
     canReevaluate: bool | None = None
-    regionRevision: int | None = None
-    """The inspection region every model was scored under. Absent when the project never had one."""
     split: str
     splitDigest: str
     models: list[ComparedModel]

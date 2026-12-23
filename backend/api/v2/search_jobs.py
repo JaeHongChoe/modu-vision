@@ -161,7 +161,7 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
-                for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
+                for k in ("normal_label", "review_threshold", "autoOkOverride")
             }
             entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
             save(project, jid, entry)

@@ -583,9 +583,6 @@ class Runtime:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
                 out[k]={(self.alias(r,key) if obj["mode"]=="sorting" else key):count for key,count in v.items()}
-            elif k == "region" and isinstance(v, dict) and type(v.get("masked")) is bool:
-                # Whether something is hidden decides if anything can pass. Drawings and their free text stay here.
-                out[k] = {name: v[name] for name in ("revision", "masked", "whole") if type(v.get(name)) in (int, bool)}
             elif k == "regionDecisions" and isinstance(v, list):
                 # Providers can refer to a region only by a run-local alias, without an image fingerprint.
                 aliases = r.setdefault("region_aliases", {})

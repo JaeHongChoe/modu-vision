@@ -698,9 +698,6 @@ def make_inspection(request, project, root, generated, job_id=None):
                           ["시험 사진","해당 없음"]])
         if region := (spec.get("policyState") or {}).get(inspection_region.KEY):
             info.rows.append(["검사 영역", report_cover.region_label(region)])
-        region_note = None if sorting else report_cover.outlived_region(spec, current)
-        if region_note:
-            info.rows.append(["현재 검사 영역", region_note])
         if sorting:
             info.rows.extend([["분류 방식",report_sorting.SCOPE],["재검 기준",report_sorting.threshold(spec.get("policy"))]])
         else:
@@ -896,6 +893,4 @@ def make_inspection(request, project, root, generated, job_id=None):
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     if check_summary:
         tables.cover.facts.append(["두 사람 확인 이력", check_summary])
-    if region_note:
-        tables.cover.facts.append(["현재 검사 영역", region_note])
     return tables

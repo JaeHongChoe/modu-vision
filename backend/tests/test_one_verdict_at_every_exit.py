@@ -163,19 +163,6 @@ def without_basis(case):
         db.commit()
 
 
-MASKED = dict(revision=1, include=[], exclude=[dict(kind="rect", points=[[0, 0], [.5, .5]], handling="mask", reason="지그")])
-
-
-def judged_masked(case):
-    """The region did not change: the same place was hidden when the model passed the photo."""
-    case.settings(**{inspection_region.KEY: MASKED})
-    region = inspection_region.receipt({inspection_region.KEY: MASKED})
-    case.record(lambda row: row["passBasis"].update(region=region["digest"]))
-    with inspection.connection(case.root) as db:
-        db.execute("update run set spec=json_set(spec,'$.policyState.inspectionRegion',json(?))", (json.dumps(MASKED),))
-        db.commit()
-
-
 def unreadable(case):
     def broken(*args):
         raise OSError("the store of the hold cannot be read")
@@ -274,10 +261,6 @@ STATES = {
     "no good label": (Case.automatic, lambda case: case.settings(normalLabelRequired=True), (REVIEW, REVIEW, "normal_label_required")),
     "another inspection region": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: dict(
         revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), (REVIEW, REVIEW, inspection_region.CHANGED_REASON)),
-    "something is hidden from the model now": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: MASKED}),
-                                               (REVIEW, REVIEW, inspection_region.HIDDEN_REASON)),
-    "judged with the same place hidden, by an earlier version": (
-        Case.automatic, judged_masked, (REVIEW, REVIEW, inspection_region.HIDDEN_REASON)),
     "the evaluation no longer allows it": (Case.automatic, not_evaluated, (REVIEW, REVIEW, "pass_candidate_held")),
     "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
     "the hold cannot be read": (Case.automatic, unreadable, (REVIEW, None, pass_stops.UNREADABLE)),
@@ -1526,7 +1509,7 @@ NOT_ASKED = {
                       photo_own: "nobody decided: there is no second person to wait for"},
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
-    "inspection_region": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "inspection_region": JUDGED_BY,
     "change_watch": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
     "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "stored_evaluation": JUDGED_BY,

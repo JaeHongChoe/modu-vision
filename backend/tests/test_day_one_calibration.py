@@ -339,9 +339,6 @@ def test_calibration_uses_only_confirmations_for_this_region_and_refuses_a_stale
     latest = api.get(calibration).json()
     assert latest["proposed"] == shown["proposed"]
     assert latest["confirmed"] == total and latest["excludedByRegion"] == 0
-    # The area is hidden: no cut-off opens a pass, and more training would not either.
-    assert latest["held"] and latest["after"]["opened"] == latest["after"]["held"]
-    assert latest["after"]["opened"]["passed"] == 0 and latest.get("retrainReason") != "review_share"
     assert routing_forecast.field_batch(project, "model", state, gate, 1)["photos"] == total
     body = dict(reason="검사 영역 확인", expected=shown["proposed"])
     refusal = api.post(calibration, json=body)
@@ -368,12 +365,6 @@ def test_calibration_never_mixes_contradictory_receipts_and_field_assignments():
     assert not cal._same_region({"policy": {"inspectionRegion": {"digest": "older"}}},
                                 {"key": key}, "current", True)
     assert not cal._same_region({}, {"key": "broken"}, "current", True)
-    # Without a field unit: a record that kept its policy says where it was scored, one without it does not.
-    from backend.api.v2.region_geometry import WHOLE_PHOTO as whole
-    assert cal._same_region({"policy": {"reviewThreshold": .5}}, {}, whole, True)
-    assert not cal._same_region({"policy": {"reviewThreshold": .5}}, {}, "current", True)
-    assert not cal._same_region({"policy": {}}, {}, whole, True)
-    assert cal._same_region({"policy": {}}, {}, whole, False)
 
 
 def _pause_rejects(project):

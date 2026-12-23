@@ -235,7 +235,7 @@ AREAS = {
         "revoke_inference_key": "Revoke a line key after approval by a user with project management permission. Use the full public key ID, never the secret.",
         "webhook_state": "Read webhook configuration and delivery status without exposing destinations or secrets.",
         "alert_mail_state": "Read the project's e-mail alert recipients, relay summary and recent delivery attempts without secrets.",
-        "inspection_region": "Read the project's inspection region, exclusion areas, change history and whether the operating model was evaluated with it. While region.masked is true, no photo passes automatically: every pass candidate goes to a person.",
+        "inspection_region": "Read the project's inspection region, exclusion areas, change history and whether the operating model was evaluated with it.",
         "alert_mail_failures": "List e-mail alerts that failed all attempts for the project.",
         "list_registered_folders": "List administrator-visible folder registration IDs without exposing filesystem paths.",
     },

@@ -53,15 +53,9 @@ def _inspect(photo, crop_path, meta, root):
     """Use the same input, region rules and output on every runtime, including local checks."""
     spec = meta.get("enhancement")
     region = meta.get("inspectionRegion")
-    hidden, suspended = False, meta.get("policy", {}).get("suspendOK")
     try:
         if region:
-            from region_geometry import has_mask
-            hidden = has_mask(region)
             photo = _masked(photo, region)
-        if hidden:
-            # Ask what would pass; none of it does (below).
-            meta = dict(meta, policy=dict(meta["policy"], suspendOK=False))
         result = photo if isinstance(photo, dict) else _predict(photo, crop_path, meta, root)
         scores = result.pop("_scores", None)
         if scores is not None:
@@ -70,17 +64,13 @@ def _inspect(photo, crop_path, meta, root):
         if region:
             from region_geometry import apply
             apply(result, region, revision=region.get("revision"))
-        if hidden and (result.get("verdict") == "OK" or result.get("verdictAtThreshold") == "OK"):
-            # As on the server: no automatic pass while something is hidden from the model, whatever the policy says.
-            result["inspectionRegion"]["heldVerdict"] = "REVIEW" if suspended else result["verdict"]
-            result.update(verdict="REVIEW", reason="inspection_region_hidden")
     except Exception:
         if not spec:
             raise
         result = dict(verdict="REVIEW", reason="enhancement_failed")
     if spec:
         result["enhancement"] = spec
-        if result.get("reason") in (None, "inspection_region_hidden") and spec["method"] in ("realesrnet", "restoration"):
+        if "reason" not in result and spec["method"] in ("realesrnet", "restoration"):
             result.update(verdict="REVIEW", reason="learned_enhancement_requires_review")
     if result.get("verdict") == "NG" and meta.get("policy", {}).get("automaticRejectHeld"):
         result.update(verdict="REVIEW", reason="reject_suspended")
@@ -327,8 +317,7 @@ def check(runtime, folder):
             counts["acceleratedFailed"] += 1
             continue
         counts["compared"] += 1
-        before, after = (SEVERITY.get((r.get("inspectionRegion") or {}).get("heldVerdict") or r.get("verdict"), 1)
-                         for r in (reference, accelerated))  # Without the hold of a hidden area, which both get.
+        before, after = SEVERITY.get(reference.get("verdict"), 1), SEVERITY.get(accelerated.get("verdict"), 1)
         ref_score, acc_score = _defect_score(reference, normal), _defect_score(accelerated, normal)
         if after < before or (reference.get("verdict") is None and reference.get("prediction") != accelerated.get(
                 "prediction")):

@@ -42,8 +42,6 @@ MESSAGES = {
     "unverified_empty_detection": "불량이 없다고 확인할 근거가 부족해 재검으로 보냈습니다.",
     "box_limit": "찾은 상자가 너무 많아 재검으로 보냈습니다.",
     "outside_inspection_region": "검사 영역 밖에서만 불량 후보를 찾아 재검으로 보냈습니다.",
-    "inspection_region_hidden": "가린 곳이 있는 프로젝트라 합격 후보를 재검으로 보냈습니다. 가린 곳의 불량은 모델이 볼 수 없습니다.",
-    "inspection_region_unreadable": "검사 영역 설정을 읽지 못해 재검으로 보냈습니다.",
     "inspection_region_changed": "검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.",
     "independent_defect_missed": "독립 시험의 불량을 합격으로 판정해 자동 합격을 보류합니다.",
     "no_independent_defect_check": "독립 시험의 불량 점수가 없어 자동 합격을 보류합니다.",
