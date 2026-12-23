@@ -15,6 +15,7 @@ import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
 import { list as LR } from '../../messages.labelRequests';
+import { extra as X } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBook } from './DefectBook';
@@ -259,7 +260,15 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                 {data.recent.map((r) => (
                   <tr key={r.item}>
                     <th scope="row" className="lq-file">
-                      {r.photoName ?? r.photoId}
+                      {r.photoAvailable === false ? (
+                        (r.photoName ?? r.photoId)
+                      ) : (
+                        <Link
+                          to={`/p/${encodeURIComponent(projectId)}/data?photo=${encodeURIComponent(r.photoId)}`}
+                        >
+                          {r.photoName ?? r.photoId}
+                        </Link>
+                      )}
                     </th>
                     <td>{person(r.firstReviewer) || S.none}</td>
                     <td>{person(r.secondReviewer)}</td>
@@ -277,6 +286,11 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                         <span className="small muted">
                           {' '}
                           · {r.reasons.map((c) => REASONS[c].name).join(', ')}
+                        </span>
+                      ) : null}
+                      {r.extraMarks && r.secondOnly ? (
+                        <span className="lq-note small">
+                          {X.recorded[r.extraMarks](r.secondOnly)}
                         </span>
                       ) : null}
                       {r.note ? <span className="lq-note small">{r.note}</span> : null}

@@ -7,7 +7,15 @@ import {
   type PointerEvent,
 } from 'react';
 import { decodeMask } from '../../components/maskImage';
+import { OutsideOutline } from '../../components/OutsideOutline';
 import type { PlainBox } from '../../domain/labelAgreement';
+import {
+  polygonPath,
+  traceMask,
+  unionRect,
+  type MarkRect,
+  type MaskOutline,
+} from '../../domain/markOutline';
 
 export interface Region {
   cls: string;
@@ -24,68 +32,58 @@ type Drag =
 const MIN_SCREEN = 4;
 const CLOSE_SCREEN = 10;
 
-/** 화면 너비와 남은 높이에 맞춘 1배 크기 (원본 비율 유지) */
-function useFit(width: number, height: number) {
+/** 사진 보기(ZoomStage)가 원본 크기 × 배율로 놓은 칸의 너비에서 배율을 읽는다 */
+function useScale(width: number) {
   const ref = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(0);
+  const [scale, setScale] = useState(1);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => {
-      const avail = el.clientWidth;
-      setFit(Math.max(1, Math.min(avail, (el.clientHeight * width) / height)));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [width, height]);
-  return { ref, fit };
-}
-
-/** 먼저 확인한 사람의 마스크를 겹쳐 볼 반투명 그림으로 바꾼다 */
-function useMaskOverlay(url: string | undefined, width: number, height: number) {
-  const [src, setSrc] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    if (!url) return;
-    decodeMask(url, width, height)
-      .then((raster) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = raster.width;
-        canvas.height = raster.height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        const img = ctx.createImageData(raster.width, raster.height);
-        for (let i = 0; i < raster.data.length; i++)
-          if (raster.data[i]) {
-            // 사진 위 표시 색 (--mark-amber)
-            img.data[i * 4] = 245;
-            img.data[i * 4 + 1] = 165;
-            img.data[i * 4 + 2] = 36;
-            img.data[i * 4 + 3] = 110;
-          }
-        ctx.putImageData(img, 0, 0);
-        if (live) setSrc(canvas.toDataURL());
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [url, width, height]);
-  return url ? src : undefined;
+    const read = () => el.clientWidth > 0 && setScale(el.clientWidth / width);
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [width]);
+  return { ref, scale };
 }
 
 /**
- * 독립 표시를 그리는 사진 판. 좌표는 원본 픽셀이다 (viewBox = 원본 크기).
- * mode가 view이면 그리지 않고 겹쳐 보기만 한다: 먼저 표시는 점선(주황), 내 표시는 실선(파랑).
+ * 먼저 확인한 사람의 마스크를 윤곽 경로로 바꾼다. 읽지 못했으면 비교 그림이 빈 것과 구별해야 하므로 상태를 함께 준다.
+ */
+export function useMaskOutline(url: string | null | undefined, width: number, height: number) {
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ url: string; outline: MaskOutline | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    setRead(null);
+    if (!url) return;
+    decodeMask(url, width, height)
+      .then((raster) => live && setRead({ url, outline: traceMask(raster) }))
+      .catch(() => live && setRead({ url, outline: null }));
+    return () => {
+      live = false;
+    };
+  }, [url, width, height, attempt]);
+  const current = url && read?.url === url ? read : null;
+  return {
+    outline: current?.outline ?? undefined,
+    ready: !url || Boolean(current?.outline),
+    failed: Boolean(current && !current.outline),
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
+
+/** 비교 그림에서 먼저 표시와 내 표시의 윤곽이 겹치지 않게 두는 틈 (화면 픽셀) */
+const FIRST_GAP = 3;
+const MINE_GAP = 7;
+
+/**
+ * 독립 표시를 그리는 판. 공통 사진 보기(ZoomStage)의 사진 위에 놓이며 좌표는 원본 픽셀이다 (viewBox = 원본 크기).
+ * mode가 view이면 그리지 않고 비교만 한다: 먼저 표시는 점선(주황), 내 표시는 실선(파랑)이고, 윤곽은 표시한 자리를
+ * 가리지 않게 바깥에 틈을 두고 그린다.
  */
 export function LabelCanvas({
-  src,
-  resetKey,
-  onImageLoad,
-  onImageError,
-  alt,
   width,
   height,
   mode,
@@ -95,16 +93,12 @@ export function LabelCanvas({
   onChange,
   selected,
   onSelect,
-  zoom,
   first,
   showFirst = true,
   showSecond = true,
+  fill = false,
+  gesture = 0,
 }: {
-  src: string;
-  resetKey: string;
-  onImageLoad: () => void;
-  onImageError: () => void;
-  alt: string;
   width: number;
   height: number;
   mode: 'box' | 'region' | 'view';
@@ -114,21 +108,27 @@ export function LabelCanvas({
   onChange?: (m: Marks) => void;
   selected?: number | null;
   onSelect?: (i: number | null) => void;
-  zoom: number | 'original';
-  first?: { boxes: PlainBox[]; regions: Region[]; maskUrl?: string | null };
+  /** 먼저 확인한 사람의 표시. 있으면 비교 그림이다 */
+  first?: { boxes: PlainBox[]; mask?: MaskOutline | undefined };
   showFirst?: boolean;
   showSecond?: boolean;
+  /** 비교 그림에서 영역 안쪽을 옅게 채운다 (사람이 켤 때만) */
+  fill?: boolean;
+  /** 사진 보기가 이동·확대를 시작할 때마다 커진다. 그리던 박스를 버린다. */
+  gesture?: number;
 }) {
-  const { ref, fit } = useFit(width, height);
+  const { ref, scale } = useScale(width);
   const svg = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [draft, setDraft] = useState<PlainBox | null>(null);
   const [path, setPath] = useState<[number, number][]>([]);
   const [hover, setHover] = useState<[number, number] | null>(null);
-  const mask = useMaskOverlay(first?.maskUrl ?? undefined, width, height);
-  const scaledWidth = zoom === 'original' ? width : fit * zoom;
-  const scale = scaledWidth && width ? scaledWidth / width : 1;
-  const stroke = 2 / Math.max(scale, 1e-6);
+  const mask = first?.mask;
+  const px = 1 / Math.max(scale, 1e-6);
+  useEffect(() => {
+    setDrag(null);
+    setDraft(null);
+  }, [gesture]);
 
   const point = (e: { clientX: number; clientY: number }): [number, number] => {
     const el = svg.current;
@@ -265,7 +265,7 @@ export function LabelCanvas({
       width={b.w}
       height={b.h}
       className={cls}
-      strokeWidth={stroke}
+      strokeWidth={2}
       {...extra}
     />
   );
@@ -274,101 +274,116 @@ export function LabelCanvas({
       key={key}
       points={r.points.map((p) => p.join(',')).join(' ')}
       className={cls}
-      strokeWidth={stroke}
+      strokeWidth={2}
       {...extra}
     />
   );
+  /** 비교 그림의 박스: 윤곽을 박스 바깥에 틈을 두고 그린다 */
+  const around = (b: PlainBox, key: string, cls: string, gap: number, extra: object = {}) => {
+    const out = (gap + 1) * px;
+    return box(
+      { ...b, x: b.x - out, y: b.y - out, w: b.w + out * 2, h: b.h + out * 2 },
+      key,
+      cls,
+      extra,
+    );
+  };
+  const ring = (path: string, key: string, who: 'first' | 'mine', bounds: MarkRect) => (
+    <g key={key} className={'lq-mark ' + who} data-testid={'lq-ring-' + who}>
+      {fill && <path d={path} fillRule="evenodd" className="lq-fill" />}
+      <OutsideOutline
+        path={path}
+        bounds={bounds}
+        scale={scale}
+        color={who === 'first' ? 'var(--mark-amber)' : 'var(--mark-blue)'}
+        gap={who === 'first' ? FIRST_GAP : MINE_GAP}
+        dashed={who === 'first'}
+      />
+    </g>
+  );
+  const polygonRing = (r: Region, key: string) => {
+    const xs = r.points.map((p) => p[0]);
+    const ys = r.points.map((p) => p[1]);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return ring(polygonPath(r.points), key, 'mine', {
+      x,
+      y,
+      width: Math.max(...xs) - x,
+      height: Math.max(...ys) - y,
+    });
+  };
+  const maskBounds = mask && unionRect(mask.areas);
+  const comparing = first !== undefined;
   const sel = selected != null && mode === 'box' ? marks.boxes[selected] : undefined;
-  const handle = 8 / Math.max(scale, 1e-6);
+  const handle = 8 * px;
 
   return (
-    <div ref={ref} className="lq-stage-wrap">
-      <div className="lq-stage" tabIndex={mode === 'view' ? -1 : 0} onKeyDown={onKey}>
-        <div
-          className="lq-canvas"
-          style={{ width: scaledWidth || undefined, aspectRatio: `${width} / ${height}` }}
-        >
-          <img
-            key={resetKey}
-            src={src}
-            alt={alt}
-            draggable={false}
-            onLoad={onImageLoad}
-            onError={onImageError}
+    <div ref={ref} className="lq-stage" tabIndex={mode === 'view' ? -1 : 0} onKeyDown={onKey}>
+      <svg
+        ref={svg}
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        className={mode === 'view' ? 'lq-svg view' : 'lq-svg draw'}
+        data-testid="label-canvas"
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerLeave={() => setHover(null)}
+      >
+        {showFirst && mask && maskBounds && ring(mask.path, 'mask', 'first', maskBounds)}
+        {showFirst && first?.boxes.map((b, i) => around(b, 'f' + i, 'lq-mark first', FIRST_GAP))}
+        {comparing && showSecond && (
+          <>
+            {marks.boxes.map((b, i) => around(b, 's' + i, 'lq-mark mine', MINE_GAP))}
+            {marks.regions.map((r, i) => polygonRing(r, 'sr' + i))}
+          </>
+        )}
+        {!comparing &&
+          marks.boxes.map((b, i) =>
+            box(b, 's' + i, i === selected ? 'lq-mark mine on' : 'lq-mark mine', {
+              'data-role': 'box',
+              'data-index': i,
+            }),
+          )}
+        {!comparing &&
+          marks.regions.map((r, i) =>
+            poly(r, 'sr' + i, i === selected ? 'lq-mark mine on' : 'lq-mark mine', {
+              'data-role': 'region',
+              'data-index': i,
+            }),
+          )}
+        {draft && box(draft, 'draft', 'lq-mark mine draft')}
+        {path.length > 0 && (
+          <polyline
+            points={[...path, ...(hover ? [hover] : [])].map((p) => p.join(',')).join(' ')}
+            className="lq-mark mine draft"
+            strokeWidth={2}
           />
-          <svg
-            ref={svg}
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            className={mode === 'view' ? 'lq-svg view' : 'lq-svg draw'}
-            data-testid="label-canvas"
-            onPointerDown={down}
-            onPointerMove={move}
-            onPointerUp={up}
-            onPointerLeave={() => setHover(null)}
-          >
-            {mask && showFirst && <image href={mask} x={0} y={0} width={width} height={height} />}
-            {showFirst && first?.boxes.map((b, i) => box(b, 'f' + i, 'lq-mark first'))}
-            {showFirst && first?.regions.map((r, i) => poly(r, 'fr' + i, 'lq-mark first'))}
-            {showSecond &&
-              marks.boxes.map((b, i) =>
-                box(
-                  b,
-                  's' + i,
-                  i === selected && mode === 'box' ? 'lq-mark mine on' : 'lq-mark mine',
-                  {
-                    'data-role': 'box',
-                    'data-index': i,
-                  },
-                ),
-              )}
-            {showSecond &&
-              marks.regions.map((r, i) =>
-                poly(
-                  r,
-                  'sr' + i,
-                  i === selected && mode === 'region' ? 'lq-mark mine on' : 'lq-mark mine',
-                  { 'data-role': 'region', 'data-index': i },
-                ),
-              )}
-            {draft && box(draft, 'draft', 'lq-mark mine draft')}
-            {path.length > 0 && (
-              <polyline
-                points={[...path, ...(hover ? [hover] : [])].map((p) => p.join(',')).join(' ')}
-                className="lq-mark mine draft"
-                strokeWidth={stroke}
-              />
-            )}
-            {path.map(([x, y], i) => (
-              <circle
-                key={'p' + i}
-                cx={x}
-                cy={y}
-                r={(i === 0 ? 5 : 3) / Math.max(scale, 1e-6)}
-                className="lq-point"
-              />
-            ))}
-            {sel &&
-              [
-                [sel.x, sel.y],
-                [sel.x + sel.w, sel.y],
-                [sel.x + sel.w, sel.y + sel.h],
-                [sel.x, sel.y + sel.h],
-              ].map(([x, y], corner) => (
-                <rect
-                  key={'h' + corner}
-                  x={x! - handle / 2}
-                  y={y! - handle / 2}
-                  width={handle}
-                  height={handle}
-                  className="lq-handle"
-                  data-role="handle"
-                  data-corner={corner}
-                />
-              ))}
-          </svg>
-        </div>
-      </div>
+        )}
+        {path.map(([x, y], i) => (
+          <circle key={'p' + i} cx={x} cy={y} r={(i === 0 ? 5 : 3) * px} className="lq-point" />
+        ))}
+        {/* 손잡이는 모서리 바깥에 둔다: 작은 박스의 안쪽을 덮지 않는다 */}
+        {sel &&
+          [
+            [sel.x - handle, sel.y - handle],
+            [sel.x + sel.w, sel.y - handle],
+            [sel.x + sel.w, sel.y + sel.h],
+            [sel.x - handle, sel.y + sel.h],
+          ].map(([x, y], corner) => (
+            <rect
+              key={'h' + corner}
+              x={x}
+              y={y}
+              width={handle}
+              height={handle}
+              className="lq-handle"
+              data-role="handle"
+              data-corner={corner}
+            />
+          ))}
+      </svg>
     </div>
   );
 }

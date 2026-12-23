@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from backend.api.v2 import label_quality as lq
-from backend.api.v2 import label_requests, store
+from backend.api.v2 import label_requests, moves, store
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_label_quality import photo_bytes, second_item, setup
 from backend.tests.test_label_requests import act, as_user, ask, marked, one
@@ -65,12 +65,13 @@ def test_a_rejected_label_of_a_photo_from_a_server_folder_returns_to_its_first_p
     admin = login(client, "admin")
     member = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     client.put(path + "/access/assignment", headers=admin, json={"userId": member, "role": "manager"}).raise_for_status()
-    source = tmp_path / "inbox" / "scratch"
+    received = tmp_path / "files" / "received"
+    source = received / "scratch"
     source.mkdir(parents=True)
     (source / "sorted.png").write_bytes(photo_bytes(72, 72))
-    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path / "inbox"))
-    client.post("/api/v2/server/inspection-folders", headers=admin,
-                json={"name": "입고", "input": str(tmp_path / "inbox")}).raise_for_status()
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path / "files"))
+    added = client.post("/api/v2/server/inspection-folders", headers=admin, json={"name": "입고", "input": str(received)})
+    assert added.status_code == 201, added.text
     headers = login(client, "member")
     options = dict(folder="입고", format="folders", reviewed=True)
     preview = client.post(path + "/label-imports/folder", headers=headers, json=options).raise_for_status().json()["preview"]
@@ -133,7 +134,7 @@ def test_nobody_agrees_with_a_photo_without_a_label(team):
     as_user(client, "member")
     client.patch(f"{path}/photos/{photo['id']}", json={"label": "scratch", "revision": 0}).raise_for_status()
     project, _ = stored(app, path)
-    with store.transaction(project) as state:
+    with store.project_lock(project), moves.journaled(project), store.transaction(project) as state:
         store.move_photo(project, state, photo["id"], None)
         state["photos"][photo["id"]]["reviewed"] = True
     as_user(client, "admin")

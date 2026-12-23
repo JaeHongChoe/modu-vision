@@ -354,6 +354,13 @@ export function fakeLabelQuality(
       done.set(input.item, record);
       return view(id, input.item);
     },
+    // 가짜 자료는 이름표를 바꾸지 않으므로 secondOnly를 알리지 않고, 화면도 이 요청을 보내지 않는다.
+    async agree() {
+      throw new ApiError(
+        'no_second_marks',
+        '이름표에 없는 내 표시가 없습니다. 화면을 다시 열어 동의하십시오.',
+      );
+    },
     async stats(id, days) {
       seedHistory(id);
       const records = [...of(agreements, id).values()];

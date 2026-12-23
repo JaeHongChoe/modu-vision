@@ -4,7 +4,9 @@ import type {
   DefectBookView,
   DefectClassEntry,
   DefectReferenceView,
+  LabelAgreementInput,
   LabelAgreementView,
+  LabelCheckPhoto,
   LabelCheckView,
   LabelClassAgreement,
   LabelQualityView,
@@ -23,7 +25,9 @@ export type {
   DefectBookView,
   DefectClassEntry,
   DefectReferenceView,
+  LabelAgreementInput,
   LabelAgreementView,
+  LabelCheckPhoto,
   LabelCheckView,
   LabelClassAgreement,
   LabelQualityView,
@@ -52,6 +56,8 @@ export interface LabelQualityApi {
   /** 맡은 두 번째 확인 항목. 독립 라벨을 내기 전에는 먼저 라벨을 주지 않는다. */
   check(projectId: string, item: string): Promise<LabelCheckView>;
   submit(projectId: string, input: SecondLabelInput): Promise<LabelCheckView>;
+  /** 내 표시에만 있는 불량을 이름표에 더하거나 틀렸다고 답하면서 동의한다 (한 요청으로 저장한다) */
+  agree(projectId: string, input: LabelAgreementInput): Promise<unknown>;
   stats(projectId: string, days: number): Promise<LabelQualityView>;
   setThreshold(projectId: string, agreementThreshold: number): Promise<unknown>;
   book(projectId: string): Promise<DefectBookView>;
@@ -89,6 +95,7 @@ export function labelQualityHttp(http: Http): LabelQualityApi {
     check: (id, item) =>
       http.get(base(id) + '/review/label-check?item=' + encodeURIComponent(item)),
     submit: (id, input) => http.post(base(id) + '/review/label-check', input),
+    agree: (id, input) => http.post(base(id) + '/review/label-check/agree', input),
     stats: (id, days) => http.get(base(id) + '/label-quality?days=' + days),
     setThreshold: (id, agreementThreshold) =>
       put(base(id) + '/label-quality/settings', { agreementThreshold }),

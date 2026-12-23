@@ -2135,6 +2135,19 @@ export type KeySummary = {
   revision: string;
 };
 
+export type LabelAgreed = {
+  item: string;
+};
+
+export type LabelAgreementInput = {
+  item: string;
+  extraMarks: "add" | "wrong";
+  note?: string;
+  visibleMs?: number | null;
+  expectedClaim?: ExpectedReviewClaim | "mine" | null;
+  action?: "agree";
+};
+
 export type LabelAgreementView = {
   item: string;
   photoId: string;
@@ -2152,6 +2165,7 @@ export type LabelAgreementView = {
   firstBoxes?: Array<AgreementBox>;
   secondBoxes?: Array<AgreementBox>;
   secondRegions?: Array<AgreementRegion>;
+  secondOnly?: Array<number>;
   firstMaskUrl?: string | null;
   bookVersion?: number;
 };
@@ -2227,6 +2241,9 @@ export type LabelComparison = {
   decision: "agree" | "disagree" | null;
   reasons?: Array<"missed_defect" | "extra_label" | "wrong_class" | "inaccurate_region" | "definition_mismatch" | "unclear_photo" | "other">;
   note?: string;
+  secondOnly?: number;
+  extraMarks?: "add" | "wrong" | null;
+  photoAvailable?: boolean;
   at: string;
 };
 
@@ -3014,6 +3031,7 @@ export type OriginalLabel = {
     [key: string]: number;
   };
   reviewedBy?: string | null;
+  marks?: number | null;
 };
 
 export type OriginalTransferRow = {
@@ -7919,6 +7937,16 @@ export interface Operations {
     body: SecondLabelInput;
     responses: {
       "200": LabelCheckView;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/review/label-check/agree": {
+    path: {
+      project_id: string;
+    };
+    body: LabelAgreementInput;
+    responses: {
+      "200": LabelAgreed;
       "422": HTTPValidationError;
     };
   };

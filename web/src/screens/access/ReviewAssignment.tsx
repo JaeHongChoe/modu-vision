@@ -23,10 +23,16 @@ import {
   result as R,
 } from '../../messages.labelQuality';
 import { ask as AM, decide as RD, status as RS } from '../../messages.labelRequests';
+import { extra as X, recorded as DONE, removal } from '../../messages.secondlabel';
+import { useToast } from '../../components/Toast';
 import { changeText, requestsKey } from './LabelRequest';
+import { className } from './DefectBook';
+import { removedMarks } from './removedMarks';
 import { useLabelCheck } from './SecondLabel';
 import { firstDecision } from './TodayQueue';
 import { isInspectionCheck } from './SecondInspectionCheck';
+
+type Decision = { action: Action['action']; extraMarks?: 'add' | 'wrong' };
 
 /** 오늘에서 맡고 연 항목: 프로젝트 화면 위에 무엇을 맡았는지와 끝내는 단추를 둔다. */
 export function ReviewAssignment({
@@ -77,6 +83,9 @@ export function ReviewAssignment({
   const [rejecting, setRejecting] = useState(false);
   const [picked, setPicked] = useState<RejectReason[]>([]);
   const [tried, setTried] = useState(false);
+  // 내 표시에만 있는 불량을 이름표에 더할지 묻는 중
+  const [asking, setAsking] = useState(false);
+  const toast = useToast();
   // 이름표의 두 사람 확인: 독립 표시를 내야 결정할 수 있고, 일치 점수를 여기서 본다.
   const labelCheck = useLabelCheck(projectId, item);
   const project = useProject(projectId).data;
@@ -96,26 +105,58 @@ export function ReviewAssignment({
     score.current.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
   }, [scoredItem]);
+  /** 오늘로 돌아갔을 때 보일 한 줄. 이름표 확인과 이름표 변경 확인만 알린다. */
+  const outcome = (action: Action['action'], extraMarks?: 'add' | 'wrong') => {
+    const agreed = action === 'agree';
+    if (!agreed && action !== 'disagree') return null;
+    const photo = item?.photoName ?? labelCheck.data?.photo.name;
+    let text: string | null = null;
+    if (blind) {
+      const only = result?.secondOnly?.length ?? 0;
+      text = !agreed
+        ? DONE.rejected
+        : extraMarks === 'add'
+          ? DONE.added(only)
+          : extraMarks === 'wrong'
+            ? DONE.disowned(only)
+            : DONE.agreed;
+    } else if (correction) {
+      const { proposal } = correction;
+      const marks = removedMarks(correction);
+      text = !agreed
+        ? DONE.kept
+        : proposal.kind === 'label'
+          ? DONE.changedTo(changeText(project?.task, correction))
+          : proposal.kind === 'revise' || marks === 0
+            ? DONE.changed
+            : marks
+              ? DONE.removed(marks)
+              : DONE.removedAll;
+    }
+    return text && (photo ? DONE.line(photo, text) : text);
+  };
   const save = useMutation({
-    mutationFn: (action: Action['action']) =>
-      access!.act(projectId, {
-        item: item!.id,
-        action,
-        note,
-        ...((expert || correction) && claim.data
-          ? { expectedClaim: expectedClaim(claim.data) }
-          : {}),
-        ...(blind && action === 'disagree' ? { reasons: picked } : {}),
-      }),
+    mutationFn: ({ action, extraMarks }: Decision): Promise<unknown> =>
+      extraMarks
+        ? api.labelQuality!.agree(projectId, { item: item!.id, extraMarks, note })
+        : access!.act(projectId, {
+            item: item!.id,
+            action,
+            note,
+            ...((expert || correction) && claim.data
+              ? { expectedClaim: expectedClaim(claim.data) }
+              : {}),
+            ...(blind && action === 'disagree' ? { reasons: picked } : {}),
+          }),
     onError: () => {
       void cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
       if (expert || correction) void claim.refetch();
     },
-    onSuccess: async () => {
+    onSuccess: async (_, { action, extraMarks }) => {
       await cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
       await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
-      if (correction) {
-        // 확정하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
+      if (correction || extraMarks === 'add') {
+        // 확정하거나 내 표시를 더하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
         for (const queryKey of [
           requestsKey(projectId),
           keys.dataset(projectId),
@@ -124,6 +165,8 @@ export function ReviewAssignment({
         ])
           await cache.invalidateQueries({ queryKey });
       }
+      const line = outcome(action, extraMarks);
+      if (line) toast(line);
       navigate('/');
     },
   });
@@ -146,7 +189,7 @@ export function ReviewAssignment({
       <div className="claim-bar claim-photo small">
         <strong>{M.title}</strong>
         <Pill>{Q.kinds[item.kind]}</Pill>
-        <LinkButton disabled={save.isPending} onClick={() => save.mutate('release')}>
+        <LinkButton disabled={save.isPending} onClick={() => save.mutate({ action: 'release' })}>
           {M.release}
         </LinkButton>
         {save.error && <FormError>{save.error.message}</FormError>}
@@ -185,6 +228,9 @@ export function ReviewAssignment({
   const withNote = item.kind === 'expert' || item.kind === 'second' || Boolean(correction);
   const below = Boolean(result?.below);
   const difference = result && reviewDifference(result, project);
+  const secondOnly = (result?.secondOnly ?? []).map(
+    (index) => (result?.secondBoxes?.length ? result.secondBoxes : result?.secondRegions)?.[index],
+  );
   const noteNeeded = blind && ((rejecting && picked.includes('other')) || (!rejecting && below));
   const name = (cls: string) =>
     labelCheck.data?.task === 'anomaly' ? (anomalyNames[cls] ?? cls) : cls;
@@ -193,17 +239,31 @@ export function ReviewAssignment({
     if (!canDecide) return;
     setTried(true);
     if (noteNeeded && !note.trim()) return;
-    save.mutate('agree');
+    // 나만 찾은 불량은 더하거나 틀렸다고 답해야 동의가 끝난다
+    if (secondOnly.length) return setAsking(true);
+    save.mutate({ action: 'agree' });
+  };
+  // 불량 표시를 지우는 확정은 원래 이름표 유지처럼 사유가 있어야 한다. 고치기에서 지워지는지는 서버가 세어 알린다.
+  const deletes = Boolean(
+    correction &&
+    (correction.proposal.kind === 'no_defect'
+      ? removedMarks(correction) !== 0
+      : (save.error as { code?: string } | null)?.code === 'correction_reason_required'),
+  );
+  const shortNote = note.trim().length < AM.minReason;
+  const confirmChange = () => {
+    setTried(true);
+    if (!deletes || !shortNote) save.mutate({ action: 'agree' });
   };
   const reject = () => {
     if (!canDecide) return;
     setTried(true);
     if (!picked.length || (picked.includes('other') && !note.trim())) return;
-    save.mutate('disagree');
+    save.mutate({ action: 'disagree' });
   };
   const keepOriginal = () => {
     setTried(true);
-    if (note.trim().length >= AM.minReason) save.mutate('disagree');
+    if (!shortNote) save.mutate({ action: 'disagree' });
   };
   const rejection = item.kind === 'photo' ? claim.data?.rejection : null;
   return place(
@@ -229,7 +289,13 @@ export function ReviewAssignment({
         {item.reason && <p className="small">{M.reason(item.reason)}</p>}
         {correction && (
           <p className="small muted">
-            {hold ? RD.hold[hold] : correction.proposal.kind === 'revise' ? RD.reviseLead : RD.lead}
+            {hold
+              ? RD.hold[hold]
+              : correction.proposal.kind === 'revise'
+                ? RD.reviseLead
+                : correction.proposal.kind === 'no_defect' && deletes
+                  ? removal.lead
+                  : RD.lead}
           </p>
         )}
         {rejection && (
@@ -307,18 +373,41 @@ export function ReviewAssignment({
           {tried && !picked.length && <FormError>{D.needReason}</FormError>}
         </fieldset>
       )}
-      {withNote && (
+      {asking && (
+        <fieldset className="lq-extra" aria-describedby={noteId + '-extra'}>
+          <legend className="flabel">
+            {X.question(
+              secondOnly.length,
+              [...new Set(secondOnly.map((m) => (m ? className(result?.task ?? '', m.cls) : '')))]
+                .filter(Boolean)
+                .join(', '),
+            )}
+          </legend>
+          <span className="hint" id={noteId + '-extra'}>
+            {X.hint}
+          </span>
+        </fieldset>
+      )}
+      {withNote && !asking && (!blind || result) && (
         <div className="note">
           <label className="flabel" htmlFor={noteId}>
-            {blind ? (noteNeeded ? D.noteRequired : D.noteOptional) : correction ? RD.note : M.note}
+            {blind
+              ? noteNeeded
+                ? D.noteRequired
+                : D.noteOptional
+              : correction
+                ? deletes
+                  ? removal.noteRequired
+                  : RD.note
+                : M.note}
           </label>
           <input
             id={noteId}
             className="input"
             value={note}
             maxLength={1000}
-            required={noteNeeded}
-            aria-invalid={tried && noteNeeded && !note.trim()}
+            required={noteNeeded || deletes}
+            aria-invalid={tried && ((noteNeeded && !note.trim()) || (deletes && shortNote))}
             aria-describedby={noteId + '-hint'}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -326,7 +415,9 @@ export function ReviewAssignment({
             {expert
               ? E.noteHint
               : correction
-                ? RD.noteHint
+                ? deletes
+                  ? removal.noteHint
+                  : RD.noteHint
                 : blind && noteNeeded
                   ? D.needNote
                   : M.noteHint}
@@ -338,18 +429,20 @@ export function ReviewAssignment({
           <Button
             variant="primary"
             disabled={save.isPending || expertHost?.ready === false}
-            onClick={() => save.mutate('resolve')}
+            onClick={() => save.mutate({ action: 'resolve' })}
           >
             {M.resolve}
           </Button>
         )}
         {correction && (
           <>
-            {/* 모델이 찾지 못한 불량을 양품으로 바꾸는 쪽을 권하는 단추로 두지 않는다 */}
+            {/* 모델이 찾지 못한 불량을 양품으로 바꾸거나 불량 표시를 지울 수 있는 쪽을 권하는 단추로 두지 않는다 */}
             <Button
-              variant={correction.missed ? undefined : 'primary'}
+              variant={
+                correction.missed || correction.proposal.kind !== 'label' ? undefined : 'primary'
+              }
               disabled={save.isPending || Boolean(hold)}
-              onClick={() => save.mutate('agree')}
+              onClick={confirmChange}
             >
               {RD.confirm}
             </Button>
@@ -363,17 +456,42 @@ export function ReviewAssignment({
             <Button
               variant="primary"
               disabled={save.isPending}
-              onClick={() => save.mutate('agree')}
+              onClick={() => save.mutate({ action: 'agree' })}
             >
               {M.agree}
             </Button>
-            <Button disabled={save.isPending} onClick={() => save.mutate('disagree')}>
+            <Button disabled={save.isPending} onClick={() => save.mutate({ action: 'disagree' })}>
               {M.disagree}
             </Button>
           </>
         )}
         {blind &&
-          (rejecting ? (
+          (asking ? (
+            <>
+              <Button
+                disabled={!canDecide}
+                onClick={() => save.mutate({ action: 'agree', extraMarks: 'add' })}
+              >
+                {X.add}
+              </Button>
+              <Button
+                disabled={!canDecide}
+                onClick={() => save.mutate({ action: 'agree', extraMarks: 'wrong' })}
+              >
+                {X.wrong}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={save.isPending}
+                onClick={() => {
+                  setAsking(false);
+                  save.reset();
+                }}
+              >
+                {X.cancel}
+              </Button>
+            </>
+          ) : rejecting ? (
             <>
               <Button variant="danger" disabled={!canDecide} onClick={reject}>
                 {D.reject}
@@ -393,8 +511,8 @@ export function ReviewAssignment({
               <Button variant={below ? 'default' : 'primary'} disabled={!canDecide} onClick={agree}>
                 {D.agree}
               </Button>
+              {/* 두 표시가 다르면 어느 쪽도 권하지 않는다 */}
               <Button
-                variant={below ? 'primary' : 'default'}
                 disabled={!canDecide}
                 onClick={() => {
                   setRejecting(true);
@@ -407,14 +525,14 @@ export function ReviewAssignment({
             </>
           ))}
         {(!expert || shared) && (
-          <LinkButton disabled={save.isPending} onClick={() => save.mutate('release')}>
+          <LinkButton disabled={save.isPending} onClick={() => save.mutate({ action: 'release' })}>
             {M.release}
           </LinkButton>
         )}
       </div>
       {tried && noteNeeded && !note.trim() && <FormError>{D.needNote}</FormError>}
-      {correction && tried && note.trim().length < AM.minReason && (
-        <FormError>{RD.needNote}</FormError>
+      {correction && tried && shortNote && (
+        <FormError>{deletes ? removal.needNote : RD.needNote}</FormError>
       )}
       {save.error && <FormError>{save.error.message}</FormError>}
     </Card>,

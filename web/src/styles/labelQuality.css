@@ -8,12 +8,34 @@
   margin-inline: auto;
 }
 
-/* --- 독립 표시 화면 --- */
+/* --- 독립 표시 화면 ---
+   이름표 화면(박스·마스크 편집기)처럼 본문 폭 제한을 풀고, 제목과 안내는 옆 칸에 두어 사진이 창 높이를 쓰게 한다. */
+main:has(> .lq-review) {
+  max-width: 2400px;
+  padding-top: var(--s-3);
+  padding-bottom: var(--s-3);
+}
+:root:has(main > .lq-review) .top-in {
+  max-width: 2400px;
+}
+main:has(> .lq-review) > .claim-bar {
+  margin-bottom: var(--s-2);
+  padding: var(--s-2) var(--s-4);
+  align-items: center;
+}
 .screen.lq-review {
   gap: var(--s-3);
 }
 .lq-review .page-head .lead {
   max-width: none;
+  margin-top: var(--s-1);
+  font-size: var(--fs-ui);
+}
+.lq-review .page-head h1 {
+  font-size: var(--fs-lg);
+}
+.lq-review .page-head .lq-file {
+  margin: var(--s-1) 0 0;
 }
 .lq-photo {
   position: relative;
@@ -84,54 +106,33 @@ th.lq-file {
 .lq-swatch.first {
   border-top: 2px dashed var(--mark-amber);
 }
-.lq-swatch.region {
-  height: 12px;
-  border: none;
-  background: var(--mark-amber);
-}
 .lq-swatch.mine {
   border-top-style: solid;
 }
 
-/* 사진 판: 어두운 바탕 위에 원본 비율로, 확대하면 판 안에서 스크롤한다 */
-.lq-stage-wrap {
-  height: 100%;
-  width: 100%;
-  min-width: 0;
+/* 사진 판: 공통 사진 보기(ZoomStage)의 사진 자리를 꽉 채운다 */
+.zs-overlay > .lq-stage {
+  position: absolute;
+  inset: 0;
+  outline: none;
 }
-.lq-stage {
-  height: 100%;
-  display: flex;
-  overflow: auto;
-  background: var(--stage);
-  border-radius: var(--r-sm);
-  outline-offset: 2px;
-}
-.lq-stage:focus-visible {
+.lq-photo:has(.lq-stage:focus-visible) {
   outline: 2px solid var(--focus);
-}
-.lq-canvas {
-  position: relative;
-  flex: none;
-  margin: auto;
-}
-.lq-canvas img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  user-select: none;
-  pointer-events: none;
+  outline-offset: 1px;
 }
 .lq-svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  overflow: visible;
   touch-action: none;
 }
 .lq-svg.draw {
   cursor: crosshair;
+}
+.zs-viewport.can-pan .lq-svg {
+  cursor: grab;
 }
 .lq-svg.view {
   cursor: default;
@@ -140,19 +141,35 @@ th.lq-file {
   fill: none;
   vector-effect: non-scaling-stroke;
 }
+/* 표시 안쪽은 비워 둔다. 채우지 않아도 안쪽을 눌러 고르고 옮길 수 있다. */
 .lq-mark.mine {
   stroke: var(--mark-blue);
-  fill: color-mix(in srgb, var(--mark-blue) 10%, transparent);
+}
+.lq-svg.draw .lq-mark.mine {
+  pointer-events: all;
   cursor: move;
 }
 .lq-mark.mine.on {
   stroke: var(--on-photo);
-  fill: color-mix(in srgb, var(--mark-blue) 22%, transparent);
 }
-.lq-mark.draft {
+.lq-svg .lq-mark.draft {
   stroke-dasharray: 6 4;
-  fill: none;
   pointer-events: none;
+}
+/* 비교 그림의 영역 채우기 (사람이 켤 때만) */
+.lq-fill {
+  stroke: none;
+  opacity: 0.35;
+}
+.lq-mark.first > .lq-fill {
+  fill: var(--mark-amber);
+}
+.lq-mark.mine > .lq-fill {
+  fill: var(--mark-blue);
+}
+/* 영역의 윤곽은 가림(mask)으로 그리므로 묶음 자체에는 선을 두지 않는다 */
+g.lq-mark {
+  stroke: none;
 }
 .lq-mark.first {
   stroke: var(--mark-amber);
@@ -227,6 +244,28 @@ th.lq-file {
   .lq-layout:has(.lq-result) {
     grid-template-columns: minmax(0, 1fr) 396px;
   }
+}
+/* 줄여 본 사진을 표시 없이 제출하려 할 때의 안내 */
+.lq-reduced {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border-left: 3px solid var(--review);
+  background: var(--review-bg);
+  border-radius: var(--r-sm);
+}
+.lq-reduced p {
+  margin: 0;
+}
+.lq-extra {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
 }
 .lq-miss {
   color: var(--fail);
@@ -631,4 +670,28 @@ th.lq-file {
   padding: var(--s-2) var(--s-3);
   display: grid;
   gap: var(--s-1);
+}
+
+/* --- 표시를 지우는 이름표 변경 확인 (박스·마스크 편집기) ---
+   지울 자리를 덮지 않도록 박스의 선과 바탕을 없애고, 바깥에 4px 틈을 두어 윤곽만 그린다. */
+.stage.marks-outside .layer > .box[data-box-id],
+.stage.marks-outside .layer > .box[data-box-id].sel {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  outline: 2px solid var(--box-c);
+  outline-offset: 4px;
+}
+.stage.marks-outside .layer > .box[data-box-id].sel {
+  outline-style: dashed;
+}
+/* 이름은 윤곽 밖으로 더 띄운다 */
+.stage.marks-outside .box[data-box-id]:not(.sel) .box-caption {
+  margin-top: -7px;
+}
+.removal-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  font-size: var(--fs-sm);
 }

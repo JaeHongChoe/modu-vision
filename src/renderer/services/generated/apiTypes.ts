@@ -2337,6 +2337,19 @@ export type KnownLengthCalibrationRequest = {
   reference_image_path?: string | null;
 };
 
+export type LabelAgreed = {
+  item: string;
+};
+
+export type LabelAgreementInput = {
+  item: string;
+  extraMarks: "add" | "wrong";
+  note?: string;
+  visibleMs?: number | null;
+  expectedClaim?: ExpectedReviewClaim | "mine" | null;
+  action?: "agree";
+};
+
 export type LabelAgreementView = {
   item: string;
   photoId: string;
@@ -2354,6 +2367,7 @@ export type LabelAgreementView = {
   firstBoxes?: Array<AgreementBox>;
   secondBoxes?: Array<AgreementBox>;
   secondRegions?: Array<AgreementRegion>;
+  secondOnly?: Array<number>;
   firstMaskUrl?: string | null;
   bookVersion?: number;
 };
@@ -2429,6 +2443,9 @@ export type LabelComparison = {
   decision: "agree" | "disagree" | null;
   reasons?: Array<"missed_defect" | "extra_label" | "wrong_class" | "inaccurate_region" | "definition_mismatch" | "unclear_photo" | "other">;
   note?: string;
+  secondOnly?: number;
+  extraMarks?: "add" | "wrong" | null;
+  photoAvailable?: boolean;
   at: string;
 };
 
@@ -3031,6 +3048,7 @@ export type OriginalLabel = {
     [key: string]: number;
   };
   reviewedBy?: string | null;
+  marks?: number | null;
 };
 
 export type OriginalTransferRow = {
@@ -5165,6 +5183,7 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/review/field-settings": FieldSettingsChange;
   "POST /api/v2/projects/{project_id}/review/flag": Flag;
   "POST /api/v2/projects/{project_id}/review/label-check": SecondLabelInput;
+  "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreementInput;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
   "POST /api/v2/projects/{project_id}/smart-propagation": SmartTransfer;
   "POST /api/v2/projects/{project_id}/snapshots": DataSnapshotBody;
@@ -5509,6 +5528,7 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/review/field-settings": FieldSettings;
   "GET /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
   "POST /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
+  "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreed;
   "GET /api/v2/projects/{project_id}/review/settings": ReviewSettingsView;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
   "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;
