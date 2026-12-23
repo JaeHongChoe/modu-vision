@@ -50,7 +50,7 @@ NOT_DATA = {
     "in tmp/, the folder of a restore drill that is removed when the drill ends": """backup-drill *-removed-* config home
         output.log result.json""",
     "the installation checkout and what its installer notes there": """.git .installed-options .team-backend RELEASE backend deploy
-        team_upgrade_precheck.py""",
+        team_upgrade_precheck.py product_version.py""",
     "a project that is being deleted at this moment": ".deleted-*-*",
     "a temporary folder": "data files paths.json file certificate sample record.json image.png mask.png preview.png project-*",
     "a package or export that is handed to a person": "metadata.json",
