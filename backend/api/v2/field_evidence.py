@@ -439,13 +439,14 @@ def complete(found):
     """Does an assignment say what every version wrote into one: the key of its sample, which names the model, and the
     settings it was drawn with? A pass that carries another one is held until a person decides again
     (``decision_records.legible``)."""
-    return (isinstance(found, dict) and isinstance(found.get("config"), dict) and isinstance(found.get("key"), str)
-            and _names_a_model(found["key"]))
+    return (isinstance(found, dict) and isinstance(found.get("config"), dict) and bool(found["config"])
+            and isinstance(found.get("key"), str) and _names_a_model(found["key"]))
 
 
 # The same for a query over ``mes.decisions``: an assignment that is there and is not ``complete``.
 ODD_ASSIGNMENT = """(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
     json_type(body,'$.fieldAssignment')!='object' or json_type(body,'$.fieldAssignment.config') is not 'object'
+    or json_extract(body,'$.fieldAssignment.config')='{}'
     or case when json_type(body,'$.fieldAssignment.key') is 'text' then
         case when json_valid(json_extract(body,'$.fieldAssignment.key'))
              then json_type(json_extract(body,'$.fieldAssignment.key'),'$[0]') is not 'text' else 1 end else 1 end))"""

@@ -413,7 +413,7 @@ def part_at(site, pid):
     return SimpleNamespace(settings=path / "v2" / "catalog.sqlite")
 
 
-@finding("J3-9 두 쪽 사이에 한 프로젝트가 멈추면 다른 프로젝트 한 개가 빠집니다")
+@finding("병합 뒤의 작은 가지에서 R39~R42와 함께 고칩니다: J3-9 두 쪽 사이에 한 프로젝트가 멈추면 다른 프로젝트 한 개가 빠집니다")
 def test_home_when_a_project_stops_between_two_pages(site):
     listed = more_projects(site)
     api = site.client

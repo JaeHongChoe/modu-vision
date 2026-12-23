@@ -3,6 +3,7 @@ answers, a re-check with its reason, with the two-person check on and off, and s
 import csv
 import io
 import json
+import sqlite3
 
 import pytest
 
@@ -23,8 +24,6 @@ ODD = {
     "the last entry is a word": lambda record: record["overrideHistory"].__setitem__(-1, "NG"),
     "an earlier entry is null": lambda record: record["overrideHistory"].__setitem__(-2, None),
     "the history is an object": lambda record: record.update(overrideHistory={}),
-    "the history is empty": lambda record: record.update(overrideHistory=[]),
-    "there is no history": lambda record: record.pop("overrideHistory"),
     "its number is a text": lambda record: record["overrideHistory"][-1].update(revision=str(record["overrideHistory"][-1]["revision"])),
     "its number is true": lambda record: record["overrideHistory"][-1].update(revision=True),
     "its author is a tab": lambda record: record["overrideHistory"][-1].update(actor="\t"),
@@ -86,8 +85,6 @@ def says_recheck(plant, run, *, checked):
 
 def test_the_query_and_the_program_ask_the_same_of_a_record():
     """``ILLEGIBLE`` picks the candidates of every count, ``legible`` answers for one record."""
-    import sqlite3
-
     good = dict(event="decision", actor="first", at="2026-12-24T00:00:00+00:00", revision=1, decision="OK")
     sample = dict(key=json.dumps(["model", 1]), config=dict(modelId="model"))
     histories = [None, [], {}, 3, "text", [None], [7], [good], [7, good], [good, 7], [good, dict(event="undo", actor="first")],
@@ -110,6 +107,127 @@ def test_the_query_and_the_program_ask_the_same_of_a_record():
             is decision_records.legible(record)]
     assert not differ, differ[:5]
     assert decision_records.legible(dict(humanVerdict="OK", overrideHistory=[good], fieldAssignment=sample))
+
+
+GONE = object()
+BLANK = ("", " ", "\t", "\n", " \r\n\t", "\u00a0", "\u3000")
+# Of each value that supports a person's pass: what may stand in its place in a damaged record.
+DAMAGED = {
+    "overrideHistory": (GONE, None, [], {}, "", " ", "text", 7, True, [None], [7], ["text"], [[]]),
+    "actor": (GONE, None, *BLANK, 7, True, [], ["first"], {}),
+    "revision": (GONE, None, "", " ", "1", "unknown", True, False, 0, -1, 1.0, 1.5, [], {}),
+    "at": (GONE, None, *BLANK, 7, [], {}),
+    "fieldAssignment": ("", "text", 7, True, [], [1], {}, dict(stream="audit")),
+    "key": (GONE, None, *BLANK, "[", "[]", "[1]", "{}", '"model"', 7, True, [], ["model"], {}),
+    "config": (GONE, None, "", " ", "text", 7, True, [], {}),
+}
+
+
+def put(record, field, value):
+    place = (record["overrideHistory"][-1] if field in ("actor", "revision", "at") else
+             record["fieldAssignment"] if field in ("key", "config") else record)
+    if value is GONE:
+        del place[field]
+    else:
+        place[field] = value
+
+
+@pytest.mark.parametrize("field", DAMAGED)
+def test_every_reader_says_the_same_of_each_value_a_pass_rests_on(plant, field):  # noqa: F811
+    """R7-5: the rule for one record, its queries, the counts of a day and of an inspection, the lists and the search, with
+    the check on and off, and the change of the check over the damaged record."""
+    api, base = plant.manager, plant.base
+    percent(api, base, 100)
+    run = inspected(plant, ("first", "OK"), ("second", "OK"))
+    identifier = run_id(run) + "-1"
+
+    def answers():
+        record = ledger(api, base)[identifier]
+        with decision_records.connection(store.v2_dir(plant.project)) as db:
+            row = db.execute("select * from (select body from mes.decisions where id=?)", (identifier,)).fetchone()[0]
+            queried = bool(db.execute(f"select {decision_records.ILLEGIBLE} from (select ? as body)", (row,)).fetchone()[0])
+        listed = {verdict: api.get(run + "/photos", params=dict(verdict=verdict, current=True)).json()["total"] for verdict in ("OK", "REVIEW")}
+        found = {verdict: len(api.get(base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()["items"])
+                 for verdict in (PASS, REVIEW)}
+        summary, totals, status = day(api, base), trends(api, base), api.get(run).json()
+        return dict(rule=not decision_records.legible(json.loads(row)), query=queried, ledger=record["verdict"],
+                    photo=photo(api, run)["decision"], listed=listed, found=found, day=(summary["passed"], summary["waiting"]),
+                    trends=(totals["passed"], totals["pending"]), inspection=(status["counts"].get("OK", 0), status["reviewCount"]))
+
+    stands = dict(rule=False, query=False, ledger=PASS, photo="OK", listed=dict(OK=1, REVIEW=0), found={PASS: 1, REVIEW: 0},
+                  day=(1, 0), trends=(1, 0), inspection=(1, 0))
+    held = dict(rule=True, query=True, ledger=REVIEW, photo="REVIEW", listed=dict(OK=0, REVIEW=1), found={PASS: 0, REVIEW: 1},
+                day=(0, 1), trends=(0, 1), inspection=(0, 1))
+    with decision_records.connection(store.v2_dir(plant.project)) as db:
+        whole = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0]
+
+    def store_body(body):
+        with decision_records.connection(store.v2_dir(plant.project)) as db:
+            db.execute("update mes.decisions set body=? where id=?", (body, identifier))
+
+    differ = []
+    for check in (100, 0):
+        store_body(whole)
+        percent(api, base, check)
+        assert answers() == stands
+        for value in DAMAGED[field]:
+            record = json.loads(whole)
+            put(record, field, value)
+            store_body(json.dumps(record, ensure_ascii=False))
+            seen = answers()
+            if seen != held:
+                differ.append((check, "missing" if value is GONE else value, {key: seen[key] for key in held if seen[key] != held[key]}))
+    assert not differ, differ
+    if field in ("fieldAssignment", "key", "config"):   # the evidence is counted again over the damaged sample
+        for value in DAMAGED[field]:
+            record = json.loads(whole)
+            put(record, field, value)
+            store_body(json.dumps(record, ensure_ascii=False))
+            for check in (100, 0):
+                percent(api, base, check)
+                assert ledger(api, base)[identifier]["verdict"] == REVIEW, value
+    store_body(whole)
+    assert answers() == stands
+
+
+@pytest.mark.parametrize("history", (GONE, None, []), ids=("missing", "null", "empty"))
+def test_a_history_only_the_ledger_lost_is_written_again_from_the_inspection(plant, history):  # noqa: F811
+    api, base = plant.manager, plant.base
+    percent(api, base, 100)
+    run = inspected(plant, ("first", "OK"), ("second", "OK"))
+    identifier = run_id(run) + "-1"
+    before = ledger(api, base)[identifier]["overrideHistory"]
+    with decision_records.connection(store.v2_dir(plant.project)) as db:
+        record = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+        put(record, "overrideHistory", history)
+        db.execute("update mes.decisions set body=? where id=?", (json.dumps(record, ensure_ascii=False), identifier))
+    assert ledger(api, base)[identifier]["verdict"] == REVIEW and photo(api, run)["decision"] == "REVIEW"
+    _restart(plant.project, service=True)
+    record = ledger(api, base)[identifier]
+    assert (record["verdict"], record["overrideHistory"]) == (PASS, before) and photo(api, run)["decision"] == "OK"
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+def test_a_pass_whose_inspection_kept_no_history_either_waits_for_a_person(plant, check):  # noqa: F811
+    """As the very first inspections (2026-12-01, before the history was kept) stored a decision."""
+    api, base = plant.manager, plant.base
+    run = inspected(plant, ("first", "OK"))
+    identifier = run_id(run) + "-1"
+    percent(api, base, check)
+    with sqlite3.connect(store.v2_dir(plant.project) / "inspections" / run_id(run) / "run.sqlite") as db:
+        db.execute("drop table decisions")
+        db.execute("drop table if exists decision_actions")
+    with decision_records.connection(store.v2_dir(plant.project)) as db:
+        db.execute("update mes.decisions set body=json_set(body,'$.overrideHistory',json('[]')) where id=?", (identifier,))
+    _restart(plant.project, service=True)
+    for _ in range(2):
+        assert ledger(api, base)[identifier]["verdict"] == REVIEW and photo(api, run)["decision"] == "REVIEW"
+        assert day(api, base)["passed"] == 0
+        _restart(plant.project, service=True)
+    says(plant.first, run, "OK").raise_for_status()
+    if check:
+        says(plant.second, run, "OK").raise_for_status()
+    assert ledger(api, base)[identifier]["verdict"] == PASS and photo(api, run)["decision"] == "OK"
 
 
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])

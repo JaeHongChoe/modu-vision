@@ -2077,7 +2077,8 @@ def _lacks(ledger, name, db):
 def index_gaps(db, deleted=()):
     """R6-18, J9, J14. The inspections that have to be read again although nobody wrote to them, compared at each start:
     a person's decision that stands in the ledger is missing from the index of decisions (or stands there with another
-    word), or the index or the trends name a photo whose ledger record is gone; the index and the ledger name different
+    word), or its record holds no history of it (R7-5: the inspection may still say who gave it); the index or the trends
+    name a photo whose ledger record is gone; the index and the ledger name different
     pictures of a photo (JR2); a ledger row that could not be read is
     not written again yet, or a reject cannot be linked to its picture yet (``record_recovery``). One pass over the
     ledger. A record that cannot be read says nothing here: ``record_recovery.set_aside`` named its inspection."""
@@ -2088,9 +2089,10 @@ def index_gaps(db, deleted=()):
           and json_extract(d.body,'$.humanVerdict') is not null
           and json_extract(d.body,'$.decisionSourceRun') is null
           and json_extract(d.body,'$.verdict') != '재검'
-          and not exists (select 1 from mes.photo_decisions p
+          and (coalesce(json_array_length(d.body,'$.overrideHistory'),0)=0
+               or not exists (select 1 from mes.photo_decisions p
                           where p.run=json_extract(d.body,'$.runId') and p.pid=json_extract(d.body,'$.rowId')
-                            and p.decision=json_extract(d.body,'$.humanVerdict'))""") if run}
+                            and p.decision=json_extract(d.body,'$.humanVerdict')))""") if run}
     found |= {run for run, in db.execute("""
         select distinct p.run from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
         where p.pid>0 and json_extract(case when json_valid(d.body) then d.body end,'$.pixels') is not p.pixels
