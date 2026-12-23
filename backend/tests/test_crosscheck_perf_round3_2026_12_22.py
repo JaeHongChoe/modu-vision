@@ -899,7 +899,6 @@ def test_replay_on_activity_update_error(station, monkeypatch):
             db.execute("drop trigger no_refresh")
 
 
-@defect("C10: an exclusion added to the region does not invalidate a replayed pass")
 def test_replay_after_excluding_part_of_photo(station, monkeypatch):
     from backend.api.v2 import inspection_region
     from backend.tests.test_crosscheck_perf_round2_2026_12_22 import allow_initial_pass

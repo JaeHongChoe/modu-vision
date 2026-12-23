@@ -255,7 +255,6 @@ def test_line_stop_before_commit(classifier, station, monkeypatch):
     require(response["verdict"] != "합격", str(response["reasons"]))
 
 
-@defect("C10: the same photo gets a pass only on replay after the exclusion changes")
 def test_replay_and_new_request_after_exclusion(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("part", key="old")["verdict"] == "합격"

@@ -152,7 +152,7 @@ def test_the_hold_stops_folder_passes_through_the_upgrade_check_and_release_chan
 def line_request(project, monkeypatch, data, key, decision):
     """One line request recorded through ``record_line`` (the same as ``test_crosscheck_paths.line_pass``, with
     its own decision id): open field evidence, so without a hold the product answers with an automatic pass."""
-    from backend.api.v2 import model_manifests
+    from backend.api.v2 import model_binding, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
 
     cfg = config("model")
@@ -169,6 +169,9 @@ def line_request(project, monkeypatch, data, key, decision):
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                 fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
     state = store.metadata(project)[0]
+    # What judged it, as ``line_inference.evaluate`` writes it: a pass that does not say so is held at every exit.
+    item.update(modelFingerprint=model_binding.load(project, "model").digest,
+                designationRevision=len(designation.history(state)))
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0))
     with decision_records.connection(store.v2_dir(project)) as db:

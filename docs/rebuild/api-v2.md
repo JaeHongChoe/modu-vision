@@ -851,7 +851,7 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 | `test` | `type`, `project`, `time` |
 | `input_stopped` | `type`, `time`, `project`, `message`, `inputType`, `inputId`, `modelId`, `lastPhotoAt`, `expectedIntervalSeconds` |
 | `frozen_camera` | `type`, `time`, `project`, `message`, `inputType`, `inputId`, `modelId`, `consecutive` |
-| `designation_removed`, `backup_failed`, `backup_overdue`, `low_disk_space` | `type`, `time`, `project`, `message` |
+| `designation_removed`, `model_files_changed`, `backup_failed`, `backup_overdue`, `low_disk_space` | `type`, `time`, `project`, `message` |
 | `drift_alert` | `type`, `project`, `day`, `timeZone`, `modelId`, `metric`, `value`, `threshold`, `evidence` |
 | `drift_watch` | `type`, `time`, `project`, `message`, `eventId`, `modelId`, `state`, `level`, `photos` |
 | `reject_suspended` | `type`, `time`, `project`, `message`, `modelId`, `decisionId`, `samples`, `overturned`, `overturnLower95`, `pendingAtStop`, `limit` |
