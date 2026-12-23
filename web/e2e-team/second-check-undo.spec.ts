@@ -95,7 +95,7 @@ async function inspector(admin: Page) {
   return { page, context, id: user.value.id as string };
 }
 
-const OWN = (word: string) => `앞서 직접 ${word}으로 판정하신 사진입니다.`;
+const OWN_PASS = '앞서 직접 합격으로 판정하신 사진입니다.';
 const BEFORE = '이 사진은 앞서 불합격으로 판정된 적이 있습니다.';
 
 test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록한 답을 알리고, 되돌릴 수 있다', async ({
@@ -289,11 +289,12 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
 
     await test.step('다시 연 사진은 본인의 앞선 판정만 말한다', async () => {
       const mine = await openPhoto(one.page, first.id);
-      await expect(mine.getByText(OWN('합격'))).toBeVisible();
+      await expect(mine.getByText(OWN_PASS)).toBeVisible();
       await expect(mine.getByText(BEFORE)).toBeVisible();
       const theirs = await openPhoto(two.page, first.id);
-      await expect(theirs.getByText(OWN('불합격'))).toBeVisible();
-      await expect(theirs.getByText(BEFORE)).toHaveCount(0); // 본인의 불합격이면 한 문장만 둔다
+      // ‘다른 의견’은 불합격이라고 말한 것이 아니다. 본인의 판정이라고 하지 않고, 앞선 불합격이 있었다고만 한다.
+      await expect(theirs.getByText(BEFORE)).toBeVisible();
+      await expect(theirs.getByText(/앞서 직접/)).toHaveCount(0);
       const lead = await openPhoto(page, first.id);
       await expect(lead.getByText(BEFORE)).toBeVisible();
       await expect(lead.getByText(/앞서 직접/)).toHaveCount(0);
