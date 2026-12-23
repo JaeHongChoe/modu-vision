@@ -190,6 +190,7 @@
 | `test_review_counts.py`의 `test_a_photo_held_at_its_inspection_was_sent_to_a_person_whatever_happens_later` | 보류한 합격의 지금 판정이 `OK`가 아니라 `REVIEW`이고 `recordedVerdict`가 `OK` | 한 현재 판정 |
 | 같은 파일의 `test_a_first_pass_waits_for_its_second_person_and_a_first_reject_stands` | 지금 판정을 `pass_stops.current`로 구해 넘김. 장수는 그대로 | 한 현재 판정 |
 | `test_crosscheck_resultcounts_2026_12_22.py`의 `test_disagreement_and_settlement` | 담당자의 명시적 정리로 바꿈(저쪽 것) | C1 |
+| `web/e2e-http/apply.spec.ts` 2건 | 단추 이름 `영역 1 불량 확인`, 결과 파일의 두 열과 그 자리 | 한 현재 판정 |
 
 예상 실패 표시는 C1 15건과 C2 2건을 지웠습니다. C8과 C10은 `Part B (C4):`로 바꾸어 남겼고, C12는 합격 관문과 함께 남겼습니다.
 
@@ -199,3 +200,55 @@
 - 평가표 미리 보기가 결정 기록 전체를 읽는 지적: 평가표 작업의 몫.
 - 가려진 사람에게 보이는 현장 근거의 수(C8): 근거 규칙의 다음 부분.
 - `messages.assistantLocal.ts`의 `automatic`: 되돌리면 앞선 판정이 다시 적용된다고 적습니다. 합격에는 맞지 않지만 이 브랜치의 문장이 아닙니다.
+
+### 병합 뒤의 시험
+
+모두 `mvg`에서 돌렸습니다. 백엔드 전체 시험은 돌리지 않았습니다.
+
+| 시험 | 실행 | 대상 | 통과 | 실패 | 예상된 실패 | 건너뜀 |
+|---|---|---|---:|---:|---:|---:|
+| 관련 백엔드 74개 파일 | 51189951503 | `b26fc8ba1` | 2,076 | 10 | 32 | 6 |
+| 추이를 읽는 백엔드 14개 파일 | 51235256621 | `8de1f8827` | 463 | 3 | 27 | 0 |
+| 웹 형식·문법 검사, 단위 시험, 빌드 | 51212052570 | `8de1f8827` | 모두 | 0 | 0 | 0 |
+| 가짜 서버 브라우저 13개 파일 | 51204011609 | `b26fc8ba1` | 143 | 1 | 0 | 0 |
+| 팀 서버 브라우저 8개 파일 | 51215118965 | `8de1f8827` | 21 | 2 | 0 | 0 |
+| 실제 서버 브라우저 11개 파일 | 51218039576 | `8de1f8827` | 50 | 2 | 0 | 1 |
+| 고친 `apply.spec.ts` | 51237443023 | `57b212398` | 2 | 0 | 0 | 0 |
+
+앞선 웹 실행 51187034381은 `StartScreen.tsx`의 줄 나눔 하나로 멈췄고 `8de1f8827`에서 고쳤습니다.
+
+이 병합에서 생긴 실패와 조치입니다.
+
+- `test_v2_operation_trends.py`의 `test_a_waiting_pass_leaves_the_passed_only_when_it_was_counted_there` 2건: 배정 기록이 없는 보류 사진이 보류 장수에서 빠졌습니다. `8de1f8827`에서 고쳤고 51235256621에서 통과합니다.
+- `apply.spec.ts` 2건: 합쳐 들어온 단추 이름(`영역 1 불량 확인`)과 결과 파일의 두 열(`당시 판정`, `지금 합격으로 내보내지 않는 이유`)을 시험이 따르지 않았습니다. `57b212398`에서 시험을 고쳤고 51237443023에서 통과합니다. 규칙은 한 현재 판정입니다.
+
+줄기 기반에서 온 실패입니다. 백엔드 8건은 `eb22b4286` 자체에서도 실패하는 것을 확인했습니다. 브라우저 3건은 조율 담당의 목록에 있는 것이며 기반에서 따로 돌리지 않았습니다.
+
+| 시험 | 실행 |
+|---|---|
+| `test_inspection_carry.py` 3건(`test_worker_carry_block_and_resolution`, `test_running_inspection_uses_new_target_on_next_photo`, `test_review_can_confirm_or_overturn_an_automatic_detection_reject`) | 51189951503 |
+| `test_review_verdict_fixes_2026_12_18.py::test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_earlier_version` | 51189951503 |
+| `test_inspection_runs.py::test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_commit` | 51189951503, 51235256621 |
+| `test_inspection_runs.py::test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_atomic` 2건 | 51189951503, 51235256621 |
+| `test_crosscheck_paths.py::test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once` | 51189951503 |
+| `web/e2e/line.spec.ts:151` | 51204011609 |
+| `web/e2e-team/waiting-pass.spec.ts:138`, `web/e2e-team/review-claude-guard.spec.ts:100` | 51215118965 |
+
+`web/e2e-http/review-state.spec.ts:310`도 옛 단추 이름 `영역 1 확인`을 찾습니다. 이 병합이 건드리지 않은 파일이라 고치지 않았고 돌리지도 않았습니다.
+
+확인하지 못한 것이 둘 있습니다. 첫 화면에서 세지 못한 프로젝트를 보이는 줄은 서버 응답과 쪽 읽기만 시험했고 화면을 그려 확인하지는 않았습니다. `apply.spec.ts`를 고친 뒤 바뀐 것은 이 문서뿐이라 다른 시험을 다시 돌리지 않았습니다.
+
+### 이 브랜치 앞으로 온 메모
+
+| 메모 | 상태 |
+|---|---|
+| 홈 요약은 세지 못한 프로젝트를 표시하고 나머지를 준다 | 함 |
+| 쓰지 않는 `verdict_now` | 지움 |
+| `state or settled_state(...)`와 `확인 대기`, 병합 단계 세 가지 | 함 |
+| C8, C10은 `Part B (C4):`로, C12는 합격 관문과 함께 남김 | 함 |
+| 두 번째 확인은 불합격에도 계속 묻는다 | 바꾼 것 없음 |
+| 평가표 미리 보기의 읽는 양 | 남김: 평가표 작업의 코드 |
+| 가려진 사람의 실시간 합계(G9) | 검사 상태는 이미 확인 대기로 셈. 현장 근거의 수는 C8로 남김 |
+| 처리로 닫은 재검(D21) | 남김: 그 상태를 만드는 브랜치 뒤 |
+| 부품 확인 설계 표 2.9의 행 | 남김: 라인 전환 작업 |
+| `pass-progress.spec.ts`의 엔진 확인 | 남김: 마지막 병합 뒤 |

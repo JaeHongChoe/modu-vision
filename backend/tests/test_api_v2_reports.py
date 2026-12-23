@@ -235,10 +235,12 @@ def test_inspection_report_links_second_checks_only_to_their_decision_revision(s
         db.execute("insert into decisions values(1,3,'decision',null,'NG','첫검사자','2026-12-02T01:10:00Z')")
 
     def check(rev, value, action, who, at, run=jid):
+        # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with; one without a verdict of
+        # its own is no agreement. The agreements here are stored as the product stores them now.
         key = f"second/inspection/{run}-1/{rev}"
         return key, dict(kind="second", id=key, item=key, source="inspection", run=run, photoId="1",
                          decision=value, firstReviewer="첫검사자", who=who, action=action,
-                         at=f"2026-12-02T{at}:00Z", note="내부 메모")
+                         at=f"2026-12-02T{at}:00Z", note="내부 메모", **(dict(verdict=value) if action == "agree" else {}))
 
     with store.transaction(project) as state:
         state["secondCheckPercent"] = 100

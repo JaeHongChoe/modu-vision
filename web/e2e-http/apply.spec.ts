@@ -1104,9 +1104,8 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각\([A-Za-z_/+-]+\),현재 판정,재검토 사유,당시 판정,검사 구분,지금 합격으로 내보내지 않는 이유$/,
   );
   expect(lines).toHaveLength(42);
-  // 검사 구분 다음의 마지막 칸은 지금 합격으로 내보내지 않는 이유다 (없으면 빈칸)
-  const ending = new RegExp(`,${trial},(?:[^",]*|"[^"]*")$`);
-  expect(lines.slice(1).filter((line) => !ending.test(line))).toEqual([]);
+  // 비운영 검사는 합격을 내보내지 않으므로 마지막 열은 비어 있다
+  expect(lines.slice(1).every((line) => line.endsWith(`,${trial},`))).toBe(true);
   expect(lines.find((l) => l.includes('broken.png'))).toContain('사진을 열 수 없습니다.');
 
   // 판정별 폴더로 복사: 보관 폴더에 새 하위 폴더가 생기고 합격·불합격·재검으로 나뉜다

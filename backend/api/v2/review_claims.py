@@ -2,6 +2,7 @@
 
 import json
 from collections import deque
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -101,13 +102,15 @@ def active_claim(state, item, at=None):
 def consents(check, first):
     """Whether a recorded second opinion is a second person's agreement with ``first``'s decision, read
     strictly: two account names, each present and not empty after trimming, that differ after trimming, and an
-    agreement whose own verdict (when the second person gave one) is the first decision. Anything else is no
-    agreement: the decision still waits for its second person."""
+    agreement that carries the second person's own verdict, equal to the first decision. An agreement without a
+    verdict of its own proves nothing (J2): it cannot be compared, and the decision waits as ``unmatched``. An
+    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``)."""
     from .verdicts import two_people
 
     if not isinstance(check, dict) or not two_people(first, check.get("who")):
         return False
-    return check.get("action") == "disagree" or check.get("verdict") in (None, check.get("decision"))
+    return check.get("action") == "disagree" or (check.get("verdict") is not None
+                                                 and check.get("verdict") == check.get("decision"))
 
 
 def second_check_matches(check, key, jid, row):
@@ -201,9 +204,10 @@ UNCONFIRMED = ("pending", "unmatched")
 
 
 def unconfirmed_passes(db, state, run_id, photo_ids=None):
-    """The photos of a run whose pass waits for its second person."""
+    """The photos of a run whose pass waits for its second person, or whose record cannot be read (with the check off as
+    well)."""
     if not checking(state):
-        return set()
+        return unreadable_records(db, run_id, photo_ids)
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
         return set()
@@ -212,7 +216,7 @@ def unconfirmed_passes(db, state, run_id, photo_ids=None):
 
 
 def check_settings(state, run_id=None):
-    """What decides which confirmations count and who may read them. Equal means the same moment for a count.
+    """What decides which confirmations count and who is told what was said. Equal means the same moment for a count.
 
     ``run_id`` limits the opinions to one inspection, so a colleague's work elsewhere does not look like a change."""
     results = state.get("reviewResults")
@@ -220,11 +224,6 @@ def check_settings(state, run_id=None):
     prefix = "second/inspection/" + (f"{run_id}-" if run_id else "")
     return (percent(state), state.get("secondCheckBlind", True) is not False,
             {key: value for key, value in results.items() if key.startswith(prefix)})
-
-
-def blind_reader(request, state):
-    """The person who may not see others' pending confirmations, under the settings the answer is computed with."""
-    return getattr(request.state, "review_reader", None) if state.get("secondCheckBlind", True) else None
 
 
 def hidden_checks(db, state, run_id, reader, photo_ids=None):
@@ -235,7 +234,74 @@ def hidden_checks(db, state, run_id, reader, photo_ids=None):
         db, state, run_id, photo_ids, exclude_actor=reader) if outcome == "pending"}
 
 
+def _ledger(db):
+    """A context with the decision ledger attached for whoever reads a run: ``db`` itself when it has it, else a
+    connection of its own. None: the run is no file of a project."""
+    from pathlib import Path
+
+    from . import decision_records
+
+    files = {name: file for _, name, file in db.execute("pragma database_list")}
+    if "mes" in files:
+        return nullcontext(db)
+    directory = Path(files["main"]).parent.parent.parent if files.get("main") else None
+    if directory is None or not (directory / decision_records.FILE).is_file():
+        return None
+    return decision_records.connection(directory)
+
+
+def _as_recorded(db, state, run_id, found):
+    """The outcomes as the decision records say them. The history of the inspection answers for most, without reading
+    a record. Where the record of a photo cannot be matched (an entry nobody can read, an odd answer of the second
+    person, ``decision_records.unmatched``), or still waits, that is the word of every list, count and file: the photo
+    is no pass on what the inspection says beside it."""
+    from . import decision_records
+
+    ledger = _ledger(db) if found else None
+    if ledger is None:
+        return found
+    stricter = {}
+    with ledger as book:
+        ids = [pid for pid, outcome in found if outcome in ("agreed", "pending")]
+        for at in range(0, len(ids), 500):
+            for body, in book.execute("select body from mes.decisions where id in (select ?||'-'||value from json_each(?))",
+                                      (run_id, json.dumps(ids[at:at + 500]))):
+                record = decision_records.record_recovery.readable(body)
+                if record is None or record.get("humanVerdict") is None:
+                    continue   # another condition of a pass holds such a photo (``pass_stops``)
+                outcome = decision_records.current_check(record, state)
+                if outcome in UNCONFIRMED:
+                    stricter[record.get("rowId")] = outcome
+    return [(pid, stricter.get(pid, outcome) if outcome != "pending" or stricter.get(pid) == "unmatched" else outcome)
+            for pid, outcome in found]
+
+
+def unreadable_records(db, run_id, photo_ids=None):
+    """The photos of a run that a stored record calls a pass although an entry of its history cannot be read
+    (``decision_records.legible``): no pass with the two-person check off as well."""
+    from . import decision_records
+
+    if photo_ids is not None and not photo_ids:
+        return set()
+    if photo_ids is None:
+        photo_ids = [row[0] for row in db.execute("select id from photos where decision='OK'")]
+    ledger = _ledger(db) if photo_ids else None
+    if ledger is None:
+        return set()
+    with ledger as book:
+        return {int(identifier.rpartition("-")[2]) for identifier, in book.execute(
+            f"""select id from mes.decisions where id in (select ?||'-'||value from json_each(?)) and json_valid(body)
+                and json_extract(body,'$.verdict')='합격' and {decision_records.ILLEGIBLE}""",
+            (run_id, json.dumps(list(photo_ids))))}
+
+
 def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
+    """``_check_outcomes``, as the decision record says them (``_as_recorded``)."""
+    yield from _as_recorded(db, state, run_id, list(_check_outcomes(
+        db, state, run_id, photo_ids, ordered=ordered, exclude_actor=exclude_actor)))
+
+
+def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
     """Sample the current confirmations, optionally only the visible page.
 
     Use the run's compact journal and status index, without reading model results or another run (a decision
@@ -272,16 +338,68 @@ def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=Fals
     if "decisions" not in tables:
         yield from unread
         return
+    # J5: a pass on a photo whose history holds a manager's settlement is checked by who stands behind it, as the
+    # decision record says (``decision_records.settled_check``); its exact revision is not asked about.
+    settled = {pid: (outcome, own) for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids,
+                                                                              exclude_actor) if outcome is not None}
+    unread += [(pid, outcome) for pid, (outcome, own) in settled.items() if not own]
     if unread and ordered:
         # One stream ordered by photo, as the caller asked.
-        found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor)])
+        found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor,
+                                                    skip=settled)])
         yield from found
         return
     yield from unread
-    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor)
+    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled)
 
 
-def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor):
+def settled_waiting_for(db, state, run_id, photo_ids, user):
+    """The photos whose settled pass waits for one more person's good, which ``user`` may give (J5): nobody whose good
+    stands on it already, as in their list (``review_queue.entries``)."""
+    if not checking(state) or not photo_ids:
+        return set()
+    tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+    if not {"status_items", "decisions"} <= tables:
+        return set()
+    return {pid for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids, user)
+            if outcome in UNCONFIRMED and not own}
+
+
+def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
+    """``(pid, outcome, own)`` for every photo of the run that a person passed and whose history holds a settlement:
+    the outcome of ``opinions.settled`` (None: no settlement stands; the exact check applies then). ``own``: the
+    pass stands on the good of ``exclude_actor`` too, so it is neither hidden from them nor asked of them."""
+    import json
+
+    from . import opinions, photo_history
+    from .inspection_evidence import read as details_of
+
+    sql = """select distinct d.pid from decisions d join photos p on p.id=d.pid join status_items s on s.id=d.pid
+             where d.event='settlement' and p.decision='OK' and s.blocked=0 and s.pending=0 and s.processed=1"""
+    if photo_ids is not None:
+        sql += " and d.pid in (" + ",".join("?" for _ in photo_ids) + ")"
+    if "photos" not in tables:
+        return
+    pids = [row[0] for row in db.execute(sql, photo_ids or ())]
+    if not pids:
+        return
+    spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
+    if spec.get("mode") == "sorting":
+        return
+    from .decision_records import ODD, uninterpreted
+
+    for pid in pids:
+        try:
+            history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
+                                            tables=tables)
+            outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(
+                history.actions(), run_id, pid, state)))
+        except ODD:   # one photo: its pass is held, as its record says (``decision_records.current_check``)
+            outcome, people = uninterpreted(dict(runId=run_id, rowId=pid)), set()
+        yield pid, outcome, exclude_actor is not None and exclude_actor in people
+
+
+def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=()):
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0
@@ -315,6 +433,8 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
     if ordered:
         sql += " order by d.pid"
     for row in db.execute(sql, photo_ids or ()):
+        if row["pid"] in skip:
+            continue   # a settled pass, asked about above (``_settled_outcomes``)
         if not (row["actor"] or "").strip():
             # A decision row without its author cannot be matched with a second person: the ledger says the same
             # (``decision_records.current_check``), so the summary counts it as waiting too (R6-13).
@@ -365,13 +485,16 @@ def inspection_check_version(state, run_id):
     return sum(key.startswith(prefix) for key in results) if isinstance(results, dict) else 0
 
 
-def inspection_claims(state, run_id, username):
-    """Only disclose this run's effective locks, never the identities of coworkers."""
+def inspection_claims(state, run_id, username, *, second=False):
+    """Only disclose this run's effective locks, never the identities of coworkers. ``second``: for a person whose list
+    holds the second checks as ordinary re-checks (``review_queue.as_recheck``), also the locks of those."""
     now = utc_now()
     prefix = f"{run_id}-"
     result = {}
     for key in state.get("reviewClaims", {}):
         kind, _, reference = key.partition("/")
+        if second and key.startswith("second/inspection/"):
+            kind, reference = "inspection", key.removeprefix("second/inspection/").rpartition("/")[0]
         if kind not in ("inspection", "blocked") or not reference.startswith(prefix):
             continue
         photo = reference[len(prefix):]
@@ -382,6 +505,21 @@ def inspection_claims(state, run_id, username):
             # A claim by a colleague on either queue blocks the same decision in access.enforce.
             result[photo] = "mine" if owner == username else "other"
     return result
+
+
+def end_claim(project, state, run_id, photo_id, user):
+    """The claim of ``user`` on a photo of an inspection ends when the decision it was taken for is stored: from then on
+    it would only keep everybody else from the photo. ``state``: as this request read it; nothing is written when it holds
+    no such claim."""
+    from . import store
+
+    items = [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")]
+    if not any(active_claim(state, item).get("owner") == user for item in items):
+        return
+    with store.transaction(project) as now:
+        for item in items:
+            if active_claim(now, item).get("owner") == user:
+                del now["reviewClaims"][item]
 
 
 def claim_fields(claim):

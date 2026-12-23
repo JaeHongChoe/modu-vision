@@ -158,9 +158,13 @@ def test_a_repeated_reject_is_a_defect_opinion_and_a_repeated_pass_is_nobodys_wo
 
 
 def check(who, first="a", action="agree", **more):
+    # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with (``review_queue.review_action``);
+    # one without a verdict of its own is no agreement (test_join_fixes_2026_12_23.py). These cases are about where an
+    # agreement stands, so theirs is stored as the product stores it now.
+    agreed = dict(verdict=more.get("decision", "OK")) if action == "agree" else {}
     key = "second/inspection/r-1/1"
     return {"reviewResults": {key: dict(dict(id=key, item=key, run="r", photoId="1", kind="second", source="inspection",
-            decision="OK", firstReviewer=first, action=action, who=who, at=at(30)), **more)}}
+            decision="OK", firstReviewer=first, action=action, who=who, at=at(30)), **agreed, **more)}}
 
 
 def test_the_time_of_a_second_check_alone_is_no_second_person():
@@ -269,7 +273,7 @@ def test_the_table_of_opinions_and_disputes(name, photo):
     ([("m", "settle", F)], True),                                # somebody else settles or speaks
     ([("m", "settle", P)], True),
     ([("m", "disagree", F, OVER(1))], True),
-    ([("b", "disagree", F, OVER(1)), ("b", "undo", None, dict(target=3))], True),   # their word is taken back again
+    ([("b", "disagree", F, OVER(1)), ("b", "undo", None, dict(target=3))], False),   # after an undo they say nothing
 ])
 def test_what_ends_a_dispute_without_a_word_about_the_part(ending, still_open):
     row = record(entries(A_F, ("b", "disagree", F, UNDONE), *ending))
@@ -277,6 +281,73 @@ def test_what_ends_a_dispute_without_a_word_about_the_part(ending, still_open):
     assert bool(now.disputes) is still_open
     if still_open:
         assert now.can_be_settled and not now.undisputed_defect and not now.undisputed_good
+
+
+UNDO = lambda who, target: (who, "undo", None, dict(target=target))  # noqa: E731
+# (what was done, who says what then, does a defect count, what stands on a photo the model would pass)
+AFTER_AN_UNDO = {
+    # The case of the ruling: c's reject is answered by b alone, because a says nothing any more.
+    "CF AP AF AZ BP": ([("c", "decide", F), ("a", "disagree", F, OVER(1)), ("a", "decide", F), UNDO("a", 3),
+                        ("b", "disagree", F, OVER(1))], [("c", F), ("b", P)], True, None),
+    "CF AP AF AZ": ([("c", "decide", F), ("a", "disagree", F, OVER(1)), ("a", "decide", F), UNDO("a", 3)], [("c", F)], True, F),
+    # a states it again: now two people said good after c's reject.
+    "CF AP AF AZ BP AP": ([("c", "decide", F), ("a", "disagree", F, OVER(1)), ("a", "decide", F), UNDO("a", 3),
+                           ("b", "disagree", F, OVER(1)), ("a", "disagree", F, OVER(1))], [("c", F), ("b", P), ("a", P)], False, None),
+    # The roles turned: the good is taken back, and the reject before it is not back either.
+    "AF AP AZ": ([A_F, A_P, UNDO("a", 2)], [], False, None),
+    "AF AP AZ BP": ([A_F, A_P, UNDO("a", 2), ("b", "decide", P)], [("b", P)], False, P),
+    "AP AF AZ": ([A_P, A_F, UNDO("a", 2)], [], False, None),
+    "AF AF AZ": ([A_F, A_F, UNDO("a", 2)], [], False, None),
+    # What the others said stays, a pass as an opinion only.
+    "BP AP AF AZ": ([("b", "decide", P), A_P, A_F, UNDO("a", 3)], [("b", P)], False, None),
+    # A manager's settlement taken back: their own good before it is gone as well.
+    "AF MP, settled as good, MZ": ([A_F, ("m", "disagree", F, OVER(1)), ("m", "settle", P), UNDO("m", 3)], [("a", F)], True, F),
+}
+
+
+@pytest.mark.parametrize("photo", (False, True), ids=("line", "photo"))
+@pytest.mark.parametrize("name", AFTER_AN_UNDO)
+def test_after_an_undo_a_person_has_no_standing_statement(name, photo):
+    acts, says, counts, stands = AFTER_AN_UNDO[name]
+    row = record(entries(*acts, photo=photo), photo=photo, initialVerdict="재검", initialReasons=["REVIEW"])
+    now = opinions.reading(row, {})
+    assert [(o.person, o.opinion) for o in now.opinions] == says
+    assert now.defect_counts is counts
+    if photo:
+        base = dict(known=True, verdict="OK", decision=None, source=None)
+        out = verdicts.photo(base, opinions._events(row, {}), {})
+        assert (out["decision"], out["needsReview"]) == (stands, stands is None), out
+    else:
+        assert verdicts.line(row)["verdict"] == {P: "합격", F: "불합격", None: "재검"}[stands]
+
+
+def test_an_undo_takes_back_nothing_twice():
+    """There is no undo of an undo: whoever took their action back has nothing left to take back, and whoever wants the
+    earlier word states it again. Pressed on what somebody else said it is a dispute."""
+    standing = verdicts.fold(opinions._events(record(entries(A_P, A_F, UNDO("a", 2))), {}))
+    assert standing["kind"] is None and verdicts.undo_action(standing, "a") is None
+    standing = verdicts.fold(opinions._events(record(entries(("b", "decide", F), A_F, UNDO("a", 2))), {}))
+    assert verdicts.undo_action(standing, "a") == (verdicts.DISAGREE, 1)
+
+
+def test_an_agreement_is_history_after_its_author_takes_a_later_action_back():
+    """b agreed with a's pass (kept in the catalogue), then rejected and took the reject back."""
+    row = record(photo_rows(A_P, ("b", "decide", F), UNDO("b", 2))["overrideHistory"], photo=True)
+    assert [o.person for o in opinions.standing_opinions(row, check("b", afterRevision=1))] == ["a"]
+    assert [o.person for o in opinions.standing_opinions(row, check("c", afterRevision=1))] == ["a", "c"]
+
+
+def test_a_region_taken_back_leaves_no_earlier_good_and_keeps_an_earlier_reject():
+    taken = (("b", "r1", "confirm", 1), ("b", "r1", "dismiss", 1))
+    assert region_reading(answered(photo_rows(("b", "decide", "OK")), *taken)) == (False, False, False)
+    assert region_reading(answered(photo_rows(("b", "decide", "NG")), *taken)) == (True, True, False)
+
+
+def test_a_repeated_reject_stays_when_its_author_takes_a_later_good_back():
+    """The reject stands on the original, where nobody took it back."""
+    kept = dict(sourceRun="s", decision="NG", reviewer="a", reviewedAt=at(0))
+    row = record(entries(A_P, UNDO("a", 1)), initialCarriedDecision=kept)
+    assert [(o.person, o.opinion) for o in opinions.standing_opinions(row, {})] == [("a", "NG")]
 
 
 def test_a_dispute_that_names_nobody_never_ends():

@@ -263,8 +263,10 @@ def test_disabled_reviewer_reject_manager_settlement_and_undo(reviewers, team):
     assert not passed(api, run) and photo(api, run)["returnedFor"] == "settlement_open"
     undo(api, run, summary, 3).raise_for_status()
     _restart(project)
-    assert not passed(api, run) and photo(api, run)["disputedDecision"] == "NG"
-    assert settle(api, run, summary, "OK", 2).status_code == 409
+    # Ruling of 2026-12-23: the manager who takes the settlement back has no statement left, the earlier good included.
+    # The other person's reject stands alone (before: the dispute stood again), and there is nothing to settle.
+    assert not passed(api, run) and photo(api, run)["decision"] == "NG"
+    assert settle(api, run, summary, "OK", 4).json()["code"] == "nothing_to_settle"
 
 
 def test_draw_before_copy_publication(watching, monkeypatch):

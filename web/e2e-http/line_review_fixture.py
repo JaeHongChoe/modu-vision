@@ -19,6 +19,10 @@ from .evaluation_charts_fixture import project_of
 
 def seed(project_dir, project_id, count, without_photo=0, damaged=0):
     project = project_of(project_dir, project_id)
+    with store.transaction(project) as state:
+        # A line answers with a model of the project: a catalogue without one reads as settings that are lost, and no
+        # pass is shown as one then.
+        store.add_job(state, "line-model", "training", last_state="done")
     ids = []
     for i in range(count):
         data = png(40 + i * 30, i)

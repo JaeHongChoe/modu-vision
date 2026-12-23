@@ -189,4 +189,28 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     expect(home?.uncounted).toEqual([busy]);
     expect(calls).toHaveLength(2);
   });
+
+  it('시작하지 못한 프로젝트의 안내를 첫 화면에 넘기고, 여러 쪽에서 되풀이되어도 한 번만 준다', async () => {
+    const row = (n: number) => ({ projectId: String(n), name: String(n) });
+    const notice = (projectId: string | null, reason: string) => ({
+      projectId,
+      name: projectId,
+      since: '2026-12-01T00:00:00Z',
+      reason,
+      message: '관리자가 백업에서 프로젝트를 복원해야 합니다.',
+      inspections: [],
+    });
+    const held = notice('held', 'project_not_started');
+    const unnamed = notice(null, 'project_settings_unreadable');
+    const later = notice('500', 'inspections_unreadable');
+    const { site } = setup((key) =>
+      key.includes('offset=500')
+        ? { items: [row(500)], stoppedProjects: [held, unnamed, later] }
+        : {
+            items: Array.from({ length: 500 }, (_, n) => row(n)),
+            stoppedProjects: [held, unnamed],
+          },
+    );
+    expect((await site.getHome?.())?.stoppedProjects).toEqual([held, unnamed, later]);
+  });
 });

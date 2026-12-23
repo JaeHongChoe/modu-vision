@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import threading
+from contextlib import nullcontext
 from datetime import datetime
 from typing import Literal
 
@@ -23,6 +24,7 @@ router = APIRouter(prefix="/projects/{project_id}")
 _pending = set()
 _guard = threading.Lock()
 WORKERS = 2
+REWRITES = 3   # how often a report is written again because its inspection changed meanwhile, before it takes the lock
 
 
 class ReportStatus(BaseModel):
@@ -81,6 +83,27 @@ def view(project, row):
                               "보고서를 생성하지 못했습니다." if row["state"] == "failed" else None)
 
 
+def _write(stage, title, tables, full=None):
+    """``full``: the workbook of a kind that holds more than its page (an evaluation sheet lists every photo there)."""
+    report_files.write_html(stage/"report.html",title,tables)
+    report_files.write_xlsx(stage/"report.xlsx",tables if full is None else full)
+
+
+def _inspection_report(request, project, jid, target, stage, publish):
+    """Write the report and issue it only when nothing it says changed while it was written; otherwise write it again.
+    The last attempt keeps the project's lock from the first read on, so that people who decide all the time cannot
+    keep a report from being issued."""
+    root = inspection.receipt(project,target)
+    for attempt in range(REWRITES + 1):
+        with store.project_lock(project) if attempt == REWRITES else nullcontext(), \
+                report_tables.issuing(project,root) as issue:
+            tables = report_tables.make_inspection(request,project,root,lifecycle.timestamp(),jid)
+            _write(stage,tables.cover.title,tables)
+            if issue(tables,publish):
+                return
+    raise RuntimeError("The inspection kept changing while its report was written")
+
+
 def generate(request, project, jid, spec):
     book = ledger()
     stage = published = None
@@ -90,25 +113,25 @@ def generate(request, project, jid, spec):
         stage = directory(project) / ("." + jid)
         published = stage.with_name(jid)
         stage.mkdir(parents=True)
-        generated = lifecycle.timestamp()
         from . import model_manifests
+
+        def publish():
+            stage.rename(published)
+            book.transition(jid,book.get(jid).revision,"complete")
+
         with model_manifests.pin(project):
             if spec["kind"] == "inspection":
-                root = inspection.receipt(project,spec["targetId"])
-                tables = report_tables.make_inspection(request,project,root,generated,jid)
-                title = tables.cover.title
+                _inspection_report(request,project,jid,spec["targetId"],stage,publish)
             elif spec["kind"] == "evaluation":
                 from . import report_evaluation
-                tables, full = report_evaluation.make(request,project,spec["targetId"],generated,jid)
-                title = tables.cover.title
+                tables, full = report_evaluation.make(request,project,spec["targetId"],lifecycle.timestamp(),jid)
+                _write(stage,tables.cover.title,tables,full)
+                publish()
             else:
-                tables = report_tables.make_model(request,project,spec["targetId"],generated,jid)
+                tables = report_tables.make_model(request,project,spec["targetId"],lifecycle.timestamp(),jid)
                 report_files.write_evaluation_csv(stage / "report.csv", tables)
-                title = "모델 결과 보고서"
-        report_files.write_html(stage/"report.html",title,tables)
-        report_files.write_xlsx(stage/"report.xlsx",full if spec["kind"] == "evaluation" else tables)
-        stage.rename(published)
-        book.transition(jid,book.get(jid).revision,"complete")
+                _write(stage,"모델 결과 보고서",tables)
+                publish()
     except Exception:
         logging.getLogger(__name__).exception("Could not generate v2 report %s",jid)
         for path in (stage, published):

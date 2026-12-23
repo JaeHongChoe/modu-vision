@@ -872,16 +872,27 @@ def test_only_a_manager_makes_a_sheet_sets_the_limit_or_states_one_photo_per_par
         assert (setting["onePhotoPerPart"], setting["by"]) == ((True, "member") if manager else (False, None))
 
 
-def test_a_reviewer_who_still_owes_a_blind_second_opinion_cannot_read_the_totals(item, monkeypatch):
+def test_a_reviewer_who_still_owes_a_blind_second_opinion_reads_the_figures_and_gets_no_report(item, monkeypatch):
+    """Ruling of 2026-12-23: a total is the same for every reader; a document waits for the second person."""
     from types import SimpleNamespace
     from backend.api.v2.errors import ApiV2Error
+    made = item.create()
     item.add("NG", overrideHistory=[dict(at=item.clock.isoformat(), actor="first", decision="NG", revision=1)],
              lineSecondCheck=dict(state="pending", decision="NG", first="first"))
     with store.transaction(item.project) as state:
         state["secondCheckPercent"] = 100
-    state = store.read_state(item.project)
     monkeypatch.setattr(ledger, "hidden_review", lambda record, state, reader: reader == "second")
+    monkeypatch.setattr(sheets.routes, "_project", lambda request: item.project)
+
+    def as_reader(name):
+        return SimpleNamespace(state=SimpleNamespace(blind_reader=name))
+
+    shown = [sheets.preview_evaluation_sheet(item.pid, as_reader(name), None, None).model_dump() for name in ("first", "second")]
+    for figures in shown:
+        figures["selection"].pop("end")   # the moment of the request
+    assert shown[0] == shown[1] and shown[0]["waitingPhotos"] == 1
+    monkeypatch.setattr(sheets, "submit_report", lambda request, project, kind, target: (kind, target))
     with pytest.raises(ApiV2Error) as refused:
-        sheets._reader(SimpleNamespace(state=SimpleNamespace(blind_reader="second")), item.project, state)
+        sheets.create_evaluation_sheet_report(item.pid, made["id"], as_reader("second"))
     assert refused.value.code == "blind_second_check"
-    sheets._reader(SimpleNamespace(state=SimpleNamespace(blind_reader="first")), item.project, state)
+    assert sheets.create_evaluation_sheet_report(item.pid, made["id"], as_reader("first")) == ("evaluation", made["id"])

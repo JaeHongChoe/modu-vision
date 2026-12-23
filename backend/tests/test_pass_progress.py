@@ -190,6 +190,18 @@ def test_confirmed_parts_counts_parts_in_the_window_and_nothing_else(tmp_path):
     assert parts == 3 and first == (NOW - timedelta(days=30)).timestamp()
 
 
+@pytest.mark.parametrize("history", [[], [{}], [dict(at="no time", decision="NG")], None])
+def test_a_reject_without_a_readable_time_leaves_the_rate_of_the_others(tmp_path, history):
+    cfg, since = config(), (NOW - timedelta(days=14)).timestamp()
+    with ledger.connection(tmp_path) as db:
+        record(db, cfg, "good-record", days=2, group="part-0")
+        record(db, cfg, "damaged", days=2, group="part-1")
+        db.execute("update mes.decisions set body=json_set(body,'$.overrideHistory',json(?)) where id='damaged'",
+                   (json.dumps(history),))
+        parts, _ = progress.confirmed_parts(db, cfg["key"], since)
+    assert parts == 1
+
+
 # ---------------------------------------------------------------- after automatic pass opens
 
 def rows_of(good_ok=90, good_review=6, defect_ng=9, defect_review=1, defect_ok=0):

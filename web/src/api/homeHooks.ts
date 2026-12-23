@@ -48,6 +48,8 @@ export interface HomeState {
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
   trainingDevice: TrainingDeviceState | null;
   storageWarning?: HomeOverview['storageWarning'];
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트 (서버 요약이 있을 때만) */
+  stoppedProjects?: HomeOverview['stoppedProjects'];
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
@@ -97,8 +99,13 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     if (!projects) return;
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
+    // 요약의 목록에 없어도 프로젝트 목록에는 있는 것: 세지 못한 프로젝트와 서버가 시작하지 못한 프로젝트
+    const named = [
+      ...(current.uncounted ?? []),
+      ...(current.stoppedProjects ?? []).filter((p) => p.reason === 'project_not_started'),
+    ].filter((p) => p.projectId && byId.has(p.projectId));
     const changed =
-      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
+      current.items.length + named.length !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;
@@ -229,6 +236,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
+      stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
       failed: summary.isFetchedAfterMount && summary.isError,

@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from PIL import Image
@@ -220,8 +221,14 @@ def empty():
 CLOCK_SLACK = 300  # seconds an audit's draw time may lie ahead of the clock (small time corrections)
 
 
+# What ``read`` answers in the place of the ledger while a setting is only considered (``field_reviews.supposed``).
+supposed: ContextVar[dict] = ContextVar("supposed_field_evidence", default={})
+
+
 def read(db, key):
     """Count only this rule's evidence. Carry stops (never favorable counts) across rules."""
+    if key in supposed.get():
+        return json.loads(supposed.get()[key])
     field, others = empty(), []
     rows = db.execute("""select key,body from mes.field_summary where key=?
         union all select key,body from mes.field_stops where model=? and key!=?""",
@@ -614,7 +621,8 @@ def unified_bundles(rows):
 
 def changed_at(history, fallback=None):
     """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
-    times = [entry.get("at") for entry in history or () if isinstance(entry, dict) and entry.get("at")]
+    times = [entry["at"] for entry in history or () if isinstance(entry, dict) and isinstance(entry.get("at"), str)
+             and entry["at"]]
     return times[-1] if times else fallback
 
 
@@ -991,6 +999,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
 
 def apply(project, model_id, state, facts):
     from . import decision_records, store
+    from .approval_revision import previewing
     config = configuration(model_id, facts, state)
     if not config or "project_dir" not in project:
         return facts
@@ -1006,14 +1015,16 @@ def apply(project, model_id, state, facts):
         if "waitingForReview" not in field:
             waiting = summarize(assignments(db, config["key"]))["waitingForReview"]
             field["waitingForReview"] = waiting
-            db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
-                          where key=? and json_type(body,'$.waitingForReview') is null""",
-                       (json.dumps(waiting), config["key"]))
+            if not previewing.get():   # a preview of the assistant opens the ledger to read only
+                db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
+                              where key=? and json_type(body,'$.waitingForReview') is null""",
+                           (json.dumps(waiting), config["key"]))
         gate = permission(config, field)
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
         field.pop("_otherStops", None)
-        register(db, config["key"], gate["verified"])
+        if not previewing.get():   # the next ordinary read registers it
+            register(db, config["key"], gate["verified"])
         registered, opened = db.execute("select count(*),coalesce(sum(verifiedOpened),0) from mes.field_units").fetchone()
         notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                             (config["key"],)).fetchone()

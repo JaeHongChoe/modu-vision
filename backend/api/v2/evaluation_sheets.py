@@ -407,7 +407,7 @@ def review_time(rows, state):
     """Seconds the re-checked photos were on a reviewer's screen, over the records where every action measured it.
 
     Only a completed verdict counts: that somebody looked at a photo which still waits is for the second person not to
-    learn (decision_records.require_unmasked_summary)."""
+    learn (decision_records.hidden_review)."""
     results = state.get("reviewResults") or {}
     seconds = []
     reviewed = 0
@@ -792,17 +792,10 @@ def _entry(sheet):
 
 # ---------------------------------------------------------------- routes
 
-def _reader(request, project, state):
-    """A person who must still give an independent second opinion may not learn the first one from a total."""
-    if reader := getattr(request.state, "blind_reader", None):
-        decision_records.require_unmasked_summary(project, state, reader)
-
-
 def _open(project_id, request):
+    """The figures of a sheet are the same for every reader (ruling of 2026-12-23), as every total is."""
     project = routes._project(request)
-    state = store.read_state(project)
-    _reader(request, project, state)
-    return project, state
+    return project, store.read_state(project)
 
 
 @router.get("/evaluation-sheets", openapi_extra=policy("read"))
@@ -936,5 +929,8 @@ def confirm_restored_state(project_id: str, request: Request,
 def create_evaluation_sheet_report(project_id: str, sheet_id: str, request: Request) -> ReportStatus:
     """The stored sheet as a signed-page HTML document and a spreadsheet with every photo."""
     project, state = _open(project_id, request)
+    if reader := getattr(request.state, "blind_reader", None):
+        # Like every other report. Its file could not be downloaded either (``access.enforce``: ``download_report``).
+        decision_records.require_unmasked_document(project, state, reader)
     load(project, state, sheet_id)
     return submit_report(request, project, "evaluation", sheet_id)

@@ -441,12 +441,16 @@ def test_upgrade_recounts_stored_evidence_and_closes_a_gate_that_no_longer_holds
                    "(select id from mes.decisions order by id limit 3)")
         db.execute("delete from mes.field_repairs where name=?", (evidence.RECOUNT_REASON,))
         assert evidence.read(db, cfg["key"])["caught"] == needed
+    # An upgrade is a new process: it has not yet prepared this ledger. (Within one process the tables of a ledger are
+    # prepared once: decision_records._sure.)
+    ledger._sure.clear()
     with ledger.connection(tmp_path) as db:
         assert evidence.read(db, cfg["key"])["caught"] == needed - 3
         assert evidence.permission(cfg, evidence.read(db, cfg["key"]))["reviewAllNormal"]
         recount = evidence.latest_recount(db)
         assert recount and recount["gatesClosed"] == 1 and recount["units"] >= 1
     # Once only: a second start-up neither recounts nor adds a record.
+    ledger._sure.clear()
     with ledger.connection(tmp_path) as db:
         assert db.execute("select count(*) from mes.field_recounts").fetchone()[0] == 1
 

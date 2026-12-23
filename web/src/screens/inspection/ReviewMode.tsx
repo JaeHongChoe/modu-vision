@@ -1142,7 +1142,9 @@ export function ReviewMode({
                           void notify(
                             settled.decision === decision
                               ? M.settle.done(decisionWord(decision))
-                              : (recheckReason(settled) ?? carryNotice.unknownReason),
+                              : settled.reasonCode === 'second_check_pending'
+                                ? M.settle.waiting
+                                : (recheckReason(settled) ?? carryNotice.unknownReason),
                           ),
                       },
                     )
@@ -1161,7 +1163,9 @@ export function ReviewMode({
                   <span>
                     {sorting && !last.row.closureReason
                       ? M.lastSorted(M.rowNo(last.rowId), last.label)
-                      : M.lastRecorded(M.rowNo(last.rowId), last.label)}
+                      : last.row.decision === 'REVIEW'
+                        ? M.lastWaiting(M.rowNo(last.rowId), last.label)
+                        : M.lastRecorded(M.rowNo(last.rowId), last.label)}
                   </span>
                   <span className="row">
                     <Button

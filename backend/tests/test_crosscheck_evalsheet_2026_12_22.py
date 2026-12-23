@@ -24,6 +24,7 @@ from backend.api.v2 import evaluation_sheets as sheets
 from backend.api.v2.operation_time import server_zone
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_api_v2_reports import files
+from backend.tests.test_carried_decisions import trends
 from backend.tests.test_day_one_routing import _image
 from backend.tests.test_evaluation_sheets import (
     CAPACITY, TRAINED, Item, _detection, _segmentation, item, keep, ready, saved, trained_on,
@@ -378,7 +379,7 @@ def blind_project(team):  # noqa: F811
     project = _load_project_unfenced(next(Path(app.state.core.state.project_dir).glob(f"*-{pid}")))
     uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     base = "/api/v2/projects/" + pid
-    assert api.put(base + "/access/assignment", headers=admin, json=dict(userId=uid, role="viewer")).is_success
+    assert api.put(base + "/access/assignment", headers=admin, json=dict(userId=uid, role="inspector")).is_success
     with store.transaction(project) as state:
         state.update(secondCheckPercent=100, secondCheckBlind=True)
     member = login(api, "member")
@@ -388,7 +389,8 @@ def blind_project(team):  # noqa: F811
     return api, project, pid, base, member
 
 
-def test_a_blind_reader_is_refused_alike_by_every_route(team):  # noqa: F811
+def test_a_blind_reader_gets_every_figure_and_no_report(team):  # noqa: F811
+    """Ruling of 2026-12-23: no total is refused because something waits; a report is, until the second person said."""
     api, project, pid, base, member = blind_project(team)
     run, at = "a" * 32, datetime.now(timezone.utc).isoformat()
     with ledger.connection(store.v2_dir(project)) as db:
@@ -398,15 +400,16 @@ def test_a_blind_reader_is_refused_alike_by_every_route(team):  # noqa: F811
             reasons=["low_confidence"], regions=[], overrideHistory=[
                 dict(pid=1, revision=1, event="decision", decision="OK", actor="first", at=at)]))
     missing = "/evaluation-sheets/" + "0" * 32
-    for path in ("/evaluation-sheets", "/evaluation-sheet-preview", missing, "/report-jobs/unknown/html",
-                 "/report-jobs/unknown/xlsx", "/report-jobs/unknown/csv"):
+    assert api.get(base + "/evaluation-sheets").json()["items"] == []
+    for path, code in (("/evaluation-sheet-preview", "evaluation_sheet_unavailable"), (missing, "not_found")):
+        answered = api.get(base + path)
+        assert answered.json()["code"] == code, answered.text   # the same answer as without anything that waits
+    for path in ("/report-jobs/unknown/html", "/report-jobs/unknown/xlsx", "/report-jobs/unknown/csv"):
         refused = api.get(base + path)
         assert refused.status_code == 403 and refused.json()["code"] == "blind_second_check", path
     assert api.post(base + missing + "/reports", headers=member).json()["code"] == "blind_second_check"
 
 
-@defect("decision_records.require_unmasked_summary still refuses for a waiting line pass; the guard branch "
-        "(rc-guard-1) leaves line records out. Remove this mark when it is merged")
 def test_blind_refusal_is_independent_of_first_answer(team):  # noqa: F811
     api, project, pid, base, _ = blind_project(team)
     row = dict(decisionId="b" * 32, time=datetime.now(timezone.utc).isoformat(), name="test.png",
@@ -415,9 +418,17 @@ def test_blind_refusal_is_independent_of_first_answer(team):  # noqa: F811
     with ledger.connection(store.v2_dir(project)) as db:
         ledger.save(db, row)
     undecided = api.get(base + "/evaluation-sheets").status_code
+    assert undecided == 200
     action(project, row, "first", "OK")
     assert row["lineSecondCheck"]["state"] == "pending"
     check(api.get(base + "/evaluation-sheets").status_code, undecided)
+    # The first person's pass counts as a re-check for whoever looks.
+    seen = []
+    for who in ("member", "admin"):
+        login(api, who)
+        counts = trends(api, base)
+        seen.append((counts["passed"], counts["pending"], counts["total"]))
+    check(seen, [(0, 1, 1)] * 2)
 
 
 def test_gate_credits_loose_and_pixel_copy(item, monkeypatch):

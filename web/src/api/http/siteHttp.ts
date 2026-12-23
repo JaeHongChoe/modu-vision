@@ -271,6 +271,7 @@ export function createHttpSite(
       // 라인 결정의 알림은 저장된 라인 사진을 연다 (GET /projects/{id}/line-decisions/{lineDecisionId}/photo).
       const projects: HomeSummary['items'] = [];
       const uncounted: NonNullable<HomeSummary['uncounted']> = [];
+      const stopped = new Map<string, NonNullable<HomeSummary['stoppedProjects']>[number]>();
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
       for await (const page of http.pages<HomeSummary>(
@@ -282,6 +283,9 @@ export function createHttpSite(
       )) {
         projects.push(...page.items);
         uncounted.push(...(page.uncounted ?? []));
+        // 시작하지 못한 프로젝트는 쪽마다 되풀이해서 온다.
+        for (const [n, row] of (page.stoppedProjects ?? []).entries())
+          stopped.set(row.projectId ? `${row.projectId}/${row.reason}` : `/${n}/${row.since}`, row);
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;
       }
@@ -304,6 +308,7 @@ export function createHttpSite(
         trainingDevice: trainingDevice ?? null,
         storageWarning: storageWarning ?? null,
         ...(uncounted.length > 0 ? { uncounted } : {}),
+        ...(stopped.size > 0 ? { stoppedProjects: [...stopped.values()] } : {}),
       };
     },
   };
