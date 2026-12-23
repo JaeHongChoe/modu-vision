@@ -49,9 +49,67 @@ jobs:
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
+        env:
+          MV_PROCS: '3'
         run: |
-          python -m pytest 'backend/tests/test_anomalib_catalogue.py' 'backend/tests/test_api_v2.py' 'backend/tests/test_api_v2_audit_contract.py' 'backend/tests/test_api_v2_detection.py' 'backend/tests/test_api_v2_patchcore.py' 'backend/tests/test_api_v2_prelabel.py' 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_api_v2_segmentation.py' 'backend/tests/test_api_v2_upload_controls.py' 'backend/tests/test_assistant_decision_preview.py' 'backend/tests/test_assistant_photo_edits.py' 'backend/tests/test_assistant_product_journeys.py' 'backend/tests/test_assistant_settings_preview.py' 'backend/tests/test_assistant_write_values.py' 'backend/tests/test_automatic_training.py' 'backend/tests/test_automatic_training_restart.py' 'backend/tests/test_carried_decisions.py' 'backend/tests/test_certifying_cohort_2026_12_22.py' 'backend/tests/test_crosscheck_astra_fix_2026_12_20.py' 'backend/tests/test_crosscheck_drift_2026_12_20.py' 'backend/tests/test_crosscheck_existing_verdict_2026_12_22.py' 'backend/tests/test_crosscheck_explain_2026_12_20.py' 'backend/tests/test_crosscheck_fixes.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_perf_2026_12_20.py' 'backend/tests/test_crosscheck_realdata.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_crosscheck_review_guard_2026_12_20.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_decision_summary.py' 'backend/tests/test_dense_auto.py' 'backend/tests/test_dense_training_receipts.py' 'backend/tests/test_drift_hold_paths.py' 'backend/tests/test_drift_watch.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_getitune_journey.py' 'backend/tests/test_held_out_outlook_2026_12_22.py' 'backend/tests/test_held_out_replay_fallback.py' 'backend/tests/test_hold_reasons_across_paths.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_inspection_region.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_label_quality.py' 'backend/tests/test_legacy_model_inputs.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_missed_count_surfaces.py' 'backend/tests/test_ocr_family.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_pass_line_2026_12_23.py' 'backend/tests/test_photo_input_safety.py' 'backend/tests/test_polish_safety.py' 'backend/tests/test_product_training_workflow.py' 'backend/tests/test_quality_default_classifier.py' 'backend/tests/test_quality_real_data.py' 'backend/tests/test_quality_review_share.py' 'backend/tests/test_review_firstuser_2026_12_19.py' 'backend/tests/test_review_guard_carry_2026_12_22.py' 'backend/tests/test_review_pace_2026_12_20.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_upgrade.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_round6_cut_2026_12_23.py' 'backend/tests/test_search_workload_rank.py' 'backend/tests/test_second_check_draw_2026_12_22.py' 'backend/tests/test_split_record_2026_12_22.py' 'backend/tests/test_split_training_contract.py' 'backend/tests/test_team_assistant.py' 'backend/tests/test_training_failure_wording.py' 'backend/tests/test_v2_enhancement.py' 'backend/tests/test_v2_evaluation_charts.py' 'backend/tests/test_v2_hardening_contract.py' 'backend/tests/test_v2_model_kinds.py' 'backend/tests/test_v2_model_manifests.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_v2_oriented.py' 'backend/tests/test_v2_photo_organize.py' 'backend/tests/test_v2_training_failures.py' 'backend/tests/test_v2_training_options.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_verdict_merge_2026_12_22.py' 'backend/tests/test_verdict_settlement_2026_12_20.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py' -q --tb=short --durations=25 -p no:cacheprovider \
-            -o faulthandler_timeout=3000 --junitxml=junit-backend-pick.xml
+          cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
+          # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
+          # script does (scripts/rebuild/run_backend_tests.sh): a file is never divided, each process has its own
+          # temporary folder, result file and log, and the job fails when any process fails.
+          import os, subprocess, sys, time
+          items = sys.argv[1:]
+          if not items:
+              sys.exit("no test files or ids were given: nothing is run (a test run without arguments would take the whole tree)")
+          groups = {}
+          for item in items:
+              groups.setdefault(item.split("::", 1)[0], []).append(item)
+          def size(path):
+              try:
+                  return os.path.getsize(path) or 1
+              except OSError:
+                  return 1
+          count = max(1, min(int(os.environ.get("MV_PROCS") or 1), len(groups)))
+          bins = [[0, []] for _ in range(count)]
+          for path in sorted(groups, key=size, reverse=True):
+              least = min(bins, key=lambda entry: entry[0])
+              least[0] += size(path)
+              least[1] += groups[path]
+          env = dict(os.environ)
+          if count > 1:
+              env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+          os.makedirs("junit-pick", exist_ok=True)
+          base = os.environ.get("TMPDIR") or "/tmp"
+          running = []
+          for n, (_, tests) in enumerate(bins):
+              log = open("junit-pick/process-%d.log" % n, "w")
+              command = [sys.executable, "-m", "pytest", *tests, "-q", "--tb=short", "--durations=25", "-p", "no:cacheprovider",
+                         "-o", "faulthandler_timeout=3000", "--basetemp=%s/pytest-%d" % (base, n),
+                         "--junitxml=junit-pick/junit-backend-pick-%d.xml" % n]
+              running.append((n, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env), log))
+          print("%d test files or ids in %d processes on this machine" % (len(items), count), flush=True)
+          started, said = time.time(), 0
+          while any(job.poll() is None for _, job, _ in running):
+              time.sleep(5)
+              if time.time() - started >= said + 300:
+                  said += 300
+                  print("  %d min: %s" % (said // 60, ", ".join(
+                      "process %d %s" % (n, "running" if job.poll() is None else "ended %d" % job.returncode)
+                      for n, job, _ in running)), flush=True)
+          code = 0
+          for n, job, log in running:
+              log.close()
+              code = code or job.returncode
+              print("::group::process %d (exit %d)" % (n, job.returncode))
+              with open(log.name, encoding="utf-8", errors="replace") as handle:
+                  sys.stdout.write(handle.read())
+              print("::endgroup::", flush=True)
+          for n, job, log in running:
+              with open(log.name, encoding="utf-8", errors="replace") as handle:
+                  rows = [row for row in handle.read().splitlines() if row.strip()]
+              print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
+          sys.exit(code)
+          PICKPY
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_anomaly_flat_name_layout.py' 'backend/tests/test_anomaly_folder_case.py' 'backend/tests/test_api_v2_lifecycle.py' 'backend/tests/test_archive_nested_scopes.py' 'backend/tests/test_beginner_metadata_export_errors.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_extension_training_api.py' 'backend/tests/test_family_warm_start.py' 'backend/tests/test_flow_evaluation_folder_split.py' 'backend/tests/test_label_candidate_api.py' 'backend/tests/test_operations_criterion.py' 'backend/tests/test_project_annotation_isolation.py' 'backend/tests/test_service_e05.py' 'backend/tests/test_service_s1_05.py' 'backend/tests/test_service_s1_10_types.py' 'backend/tests/test_v2_field_learning.py' 'backend/tests/test_whole_flow_evaluation.py' 'backend/tests/test_calibration_evidence.py' 'backend/tests/test_training_review_regressions.py' 'backend/tests/test_review_security_fixes_2026_12_17.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
@@ -59,7 +117,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: junit-backend-pick
-          path: junit-backend-pick.xml
+          path: junit-pick
           retention-days: 7
           if-no-files-found: ignore
 
