@@ -53,7 +53,7 @@ export function useReviewSight({
 }: {
   projectId: string;
   photo: string | number | null;
-  stage: RefObject<StageHandle | null>;
+  stage: RefObject<StageHandle>;
   /** 모델이 표시한 첫 자리 (원본 픽셀) */
   area?: Box | null;
   /** 사진마다 새로 열리는 화면: 이어지는 검토의 이름 */

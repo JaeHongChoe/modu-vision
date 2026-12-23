@@ -82,7 +82,8 @@ def test_the_second_persons_values_are_kept_and_the_first_persons_are_not_told(w
             press(waiting.other, waiting.run, word, second, pid, 1).raise_for_status()
     kept = store.metadata(waiting.project)[0]["reviewResults"]
     assert kept[waiting.key(LIST)]["seen"] == second and kept[waiting.key(LIST)]["visibleMs"] == 600
-    assert kept[waiting.key(REVIEW)]["seen"] == second
+    # A reject in the review is a verdict of its own, in the record of the photo.
+    assert history(waiting.api, waiting.base, waiting.run, REVIEW)[-1]["seen"] == second
 
 
 def test_a_record_that_is_read_blind_has_no_values(waiting):  # noqa: F811

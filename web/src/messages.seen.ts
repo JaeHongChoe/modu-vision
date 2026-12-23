@@ -7,10 +7,7 @@ import type { OriginalNotSeen } from './domain/stageView';
 import type { PassReason } from './domain/passReasons';
 import { reviewFlow as RF } from './messages.review';
 
-const reasonText = (
-  reason: Exclude<PassReason, 'judgement'>,
-  original: OriginalNotSeen,
-): string =>
+const reasonText = (reason: Exclude<PassReason, 'judgement'>, original: OriginalNotSeen): string =>
   reason === 'part'
     ? '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.'
     : original === 'preview-only'

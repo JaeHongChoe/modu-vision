@@ -76,10 +76,7 @@ export function useSeenPass(
 
   const place = useCallback(
     (view: ReturnType<typeof look>) =>
-      placeOn(
-        latest.current.source?.viewport.current ?? null,
-        view?.scaleBrowserPixels != null,
-      ),
+      placeOn(latest.current.source?.viewport.current ?? null, view?.scaleBrowserPixels != null),
     [],
   );
 

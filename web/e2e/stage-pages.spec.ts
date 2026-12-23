@@ -70,7 +70,9 @@ for (const size of [
       await expect(page.locator('.review-last')).toContainText(`${second} · 합격으로 확정`);
     });
 
-    test('사진을 움직이면 처음부터 다시 묻고, 모든 부분을 보면 한 번에 기록한다', async ({ page }) => {
+    test('사진을 움직이면 처음부터 다시 묻고, 모든 부분을 보면 한 번에 기록한다', async ({
+      page,
+    }) => {
       await openReview(page);
       await toModelGood(page);
       const first = await number(page).innerText();
@@ -136,7 +138,9 @@ test('모델과 다른 합격을 일부만 보고 누르면 두 사유를 한 �
   await expect(page.locator('.review-last')).toContainText(`${no} · 합격으로 확정`);
 });
 
-test('두 사람 확인의 합격도 일부만 보았으면 그 사유를 말하고 두 번에 기록한다', async ({ page }) => {
+test('두 사람 확인의 합격도 일부만 보았으면 그 사유를 말하고 두 번에 기록한다', async ({
+  page,
+}) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();

@@ -1,14 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
-import {
-  api,
-  backend,
-  fixture,
-  seedDetection,
-  token,
-  trainFast,
-  until,
-} from './site-helpers';
+import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
 
 /**
  * 진짜 백엔드의 검토 화면이 사진 보기의 값을 쓰는 방식 (여는 안내, 합격 앞의 안내, 확정 기록의 seen).
@@ -22,8 +14,7 @@ const SIZES = [
 const PART = '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.';
 const ORIGINAL = '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
 const AGAIN = '그래도 양품이 확실할 때만 ‘합격으로 확정’(P)을 한 번 더 누르십시오.';
-const UNSEEN =
-  '이 프로젝트의 가장 작은 불량은 이 크기에서 보이지 않습니다. 확대하여 확인하십시오.';
+const UNSEEN = '이 프로젝트의 가장 작은 불량은 이 크기에서 보이지 않습니다. 확대하여 확인하십시오.';
 const REDUCED = /^사진이 화면에 맞게 \d+(\.\d)?%로 줄어 보입니다\. 작은 불량은 확대해야 보입니다\./;
 
 type Seen = Record<string, unknown> & {
@@ -229,7 +220,9 @@ test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 �
       '찾아야 하는 가장 작은 불량의 크기는 프로젝트 설정에서 정합니다.',
     );
     await expect(mark(page)).toHaveText(/^축소 표시\s*G$/);
-    await note(page).getByRole('button', { name: /^100%로 확대/ }).click();
+    await note(page)
+      .getByRole('button', { name: /^100%로 확대/ })
+      .click();
     await expect.poll(() => zoom(page)).toBeCloseTo(1, 3);
     await note(page).getByRole('button', { name: '안내 닫기' }).click();
     await expect(note(page)).toHaveCount(0);
@@ -257,9 +250,7 @@ for (const size of SIZES)
       ...['corner', 'every-part', 'fitted', 'lost', 'came', 'no-size', 'both'],
       ...['reject-part', 'reject-lost', 'reject-armed'],
     ].map((name) => `${name}.png`);
-    const run = await inspect(
-      Object.fromEntries(names.map((name) => [name, photo(2400, 1800)])),
-    );
+    const run = await inspect(Object.fromEntries(names.map((name) => [name, photo(2400, 1800)])));
     const window = { windowWidth: size.width, windowHeight: size.height, devicePixelRatio: 1 };
 
     await test.step('한 구석만 확대해 본 합격은 두 번째 누름에 기록한다', async () => {
