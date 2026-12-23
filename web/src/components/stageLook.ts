@@ -1,4 +1,4 @@
-import { common, probePoints, type Box } from '../domain/stageView';
+import { common, probeGap, probePoints, type Box } from '../domain/stageView';
 
 // 지금 이 순간 사진 보기 창에서 정말 드러나 있는 부분. 화면(DOM)을 읽는 일만 여기에 두고, 셈은 domain/stageView.ts가 한다.
 
@@ -15,6 +15,11 @@ export interface Look {
   /** 드러난 부분 (보기 창 기준) */
   shown: Box;
   covers: Box[];
+  /**
+   * covers 가운데 점을 찍어 이번에 새로 찾은 것. 앞서 셀 때에도 있었을 수 있다.
+   * 표시된 것 안에 든 것(열린 메뉴의 항목)은 넣지 않는다: 표시된 것은 나타난 때부터 뺐다.
+   */
+  fresh: Box[];
   /** 같은 값이면 그사이 드러난 부분이 달라지지 않았다 */
   key: string;
 }
@@ -23,10 +28,14 @@ export interface Look {
 export interface Net {
   turn: number;
   found: Set<Element>;
+  /** 가려졌는데 무엇의 자리에도 들지 않는 점 (보기 창 기준). 가려져 있는 동안 셀 때마다 그 점을 다시 묻는다. */
+  places: { x: number; y: number }[];
 }
-export const newNet = (): Net => ({ turn: 0, found: new Set() });
+export const newNet = (): Net => ({ turn: 0, found: new Set(), places: [] });
 
 const empty = (b: Box) => b.w <= 1 || b.h <= 1;
+const holds = (b: Box, p: { x: number; y: number }) =>
+  p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
 /** 지금 보기 창에서 드러난 부분과 그 위를 가린 것. 아무것도 볼 수 없으면 null */
 export function lookAt(
@@ -73,20 +82,23 @@ export function lookAt(
       !(within && n.matches(PAGE_OVER) && !within.contains(n)),
   );
   const mine = el.parentElement?.querySelectorAll(':scope > .zs-float, .zs-notice > *') ?? [];
-  const covers = [
-    ...own,
-    ...[...mine, ...over].map(boxOf).filter((b) => !empty(common(b, shown))),
-    ...findOver(el, at, shown, boxOf, net),
-  ];
+  const known = [...own, ...[...mine, ...over].map(boxOf).filter((b) => !empty(common(b, shown)))];
+  const { still, fresh } = findOver(el, at, shown, boxOf, net);
+  const covers = [...known, ...still, ...fresh];
   const key = [shown, ...covers]
     .map((b) => [b.x, b.y, b.w, b.h].map((n) => n.toFixed(1)).join(','))
     .join(';');
-  return { shown, covers, key };
+  const marked = (b: Box) =>
+    known.some((k) => holds(k, b) && holds(k, { x: b.x + b.w, y: b.y + b.h }));
+  return { shown, covers, fresh: fresh.filter((b) => !marked(b)), key };
 }
 
 /**
  * 아무도 표시하지 않은 것을 찾는다: 드러난 부분에 점을 찍어, 맨 위에 있는 것이 사진 보기의 것이 아니면 그것의 자리를
  * 가려진 것으로 본다. 점은 셀 때마다 옮겨 찍고, 한 번 찾은 것은 사진 위를 떠날 때까지 기억한다.
+ *
+ * 찾은 것의 상자에 그 점이 들지 않을 수 있다: ::after로 그린 것, 상자 밖으로 흐른 글, 크기 없는 자리에 단 shadow root.
+ * 그때는 어디까지 가렸는지 모르므로 그 점의 둘레를 점 사이의 거리만큼 빼고, 그 점을 기억한다.
  */
 function findOver(
   el: HTMLElement,
@@ -94,7 +106,7 @@ function findOver(
   shown: Box,
   boxOf: (n: Element) => Box,
   net: Net,
-): Box[] {
+): { still: Box[]; fresh: Box[] } {
   const hit = (x: number, y: number) => document.elementFromPoint(at.left + x, at.top + y);
   /** 이것의 자리 가운데 사진과 겹친 곳을 세 점으로 물어, 한 점이라도 사진 보기가 맨 위가 아니면 덮고 있다 */
   const lies = (n: Element): Box | null => {
@@ -106,22 +118,27 @@ function findOver(
     );
     return over ? box : null;
   };
-  const covers: Box[] = [];
+  const still: Box[] = [];
+  const fresh: Box[] = [];
   for (const n of net.found) {
     const box = n.isConnected ? lies(n) : null;
-    if (box) covers.push(box);
+    if (box) still.push(box);
     else net.found.delete(n);
   }
+  const gap = probeGap(shown);
+  const around = (p: { x: number; y: number }): Box => ({
+    x: p.x - gap.w / 2,
+    y: p.y - gap.h / 2,
+    w: gap.w,
+    h: gap.h,
+  });
+  net.places = net.places.filter((p) => holds(shown, p) && !el.contains(hit(p.x, p.y)));
+  still.push(...net.places.map(around));
   const tried = new Set<Element>(net.found);
   for (const p of probePoints(shown, net.turn)) {
     const top = hit(p.x, p.y);
     if (top && el.contains(top)) continue;
-    if (!top || top.contains(el)) {
-      // 사진 보기를 담은 것이 맨 위다: 무엇에 가렸는지 모르므로 그 점의 둘레만 뺀다
-      covers.push({ x: p.x - 16, y: p.y - 16, w: 32, h: 32 });
-      continue;
-    }
-    // 찾은 것과, 그것을 담아 자리를 잡고 뜬 것(메뉴의 항목이면 메뉴 전체)까지
+    // 찾은 것과, 그것을 담아 자리를 잡고 뜬 것(메뉴의 항목이면 메뉴 전체)까지. 사진 보기를 담은 것은 빼지 않는다.
     for (let n: Element | null = top; n && !n.contains(el); n = n.parentElement) {
       if (tried.has(n)) continue;
       tried.add(n);
@@ -129,9 +146,12 @@ function findOver(
       const box = n === top ? boxOf(n) : lies(n);
       if (!box) continue;
       net.found.add(n);
-      covers.push(box);
+      fresh.push(box);
     }
+    if ([...still, ...fresh].some((b) => holds(b, p))) continue;
+    net.places.push(p);
+    fresh.push(around(p));
   }
   net.turn += 1;
-  return covers;
+  return { still, fresh };
 }
