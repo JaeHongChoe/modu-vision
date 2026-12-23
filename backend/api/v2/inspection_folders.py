@@ -482,11 +482,24 @@ def _check_label_input(projects, path, opened, saved):
         raise ApiV2Error(412, "folder_changed", "등록한 입력 폴더가 바뀌었습니다. 이름표를 가져오려면 경로를 확인하고 다시 등록하십시오.")
 
 
-def record_import(request, project, options, result):
+def folder_id(db, name):
+    """The registration that has this name now. The name can go to another folder later; this id cannot."""
+    row = db.execute("select id from folders where name=?", (name,)).fetchone()
+    return row and row[0]
+
+
+def record_import(request, project, options, jid):
     """Photos of this project now come from this folder. Called while the import still claims the registration, after
-    ``label_input`` has compared the opened folder with its saved identity. Never fails a finished import."""
-    if request is None or not result["job"] or not result["job"]["import"]["added"]:
-        return      # an upload, a preview, or an import that added no photo, as labels for photos the project had
+    ``label_input`` has compared the opened folder with its saved identity; also when the import raised after it had
+    stored its photos. The stored job tells how many it added. Never changes how the import ends."""
+    from . import store
+    if request is None:
+        return      # an upload
+    try:
+        if not store.job_entry(project, jid).get("added"):
+            return      # no photo was added, as by labels for photos the project had
+    except ApiV2Error:
+        return      # a preview, or an import that stored nothing
     try:
         with registry(request) as db:
             db.execute("""insert or ignore into training_inputs select ?, l.identity, ? from label_inputs l

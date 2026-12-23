@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from functools import wraps
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -16,6 +17,8 @@ from backend.engine.job_store import ledger
 from . import inspection_folders as folders
 from .errors import ApiV2Error, not_found
 
+logger = logging.getLogger(__name__)
+
 
 class InspectionInput(BaseModel):
     name: str
@@ -27,40 +30,52 @@ class InspectionInput(BaseModel):
 
 class InspectionInputPhotos(BaseModel):
     photos: int | None = Field(description="Supported files now, sub-folders included; null if not counted, never 0 for that")
-    photosMore: bool = Field(description="Counting stopped at its limit of files or of time; there may be more.")
+    photosMore: bool = Field(description="Counting stopped at its limit of files or of time; there may be more. "
+                                         "Together with unreadable: the folder did not answer in time.")
+    tooMany: bool = Field(description="Counted more photos than one folder inspection accepts. Never true for a guess.")
     countedAt: str
     unreadable: bool = Field(description="The folder or a sub-folder cannot be opened now.")
 
 
-# A folder on a network drive that does not answer must not hold up the page or the registry. The answers below are
-# read on their own thread and waited for this long; a question that is still open is joined, never asked twice.
+# A folder on a network drive that does not answer must not hold up the page. The answers below are read on their own
+# thread and waited for this long. A question that is still open is joined while it is new; an older one is left to
+# itself and asked anew, so that a drive that works again answers at once. A thread that hangs in the drive cannot be
+# ended: beyond OPEN_QUESTIONS of them for one folder nothing new is started until one of them returns.
 ANSWER_SECONDS = 2.0
-COUNT_PHOTOS = 5_000
+COUNT_PHOTOS = 5_000    # what one folder inspection accepts: ``inspection.MAX_INSPECTION_FILES``
 COUNT_SECONDS = 2.0
-_asked: dict[tuple, "_Question"] = {}
+JOIN_SECONDS = 5.0
+OPEN_QUESTIONS = 6
+_asked: dict[str, list["_Question"]] = {}
 _asked_lock = Lock()
 
 
 class _Question:
     def __init__(self, path, allowed, suffixes=None):
         self.path, self.allowed, self.suffixes = path, allowed, suffixes
+        self.at = time.monotonic()
         self.done = Event()
         self.identity = None      # of the opened folder
-        self.failed = False       # the folder, or one inside it, could not be opened or read
+        self.failed = True        # until the folder was opened; again if it, or one inside it, could not be read
         self.photos, self.more = 0, False
+        self.beyond = False       # a photo beyond COUNT_PHOTOS was seen; not set when the time ran out
 
     def answer(self):
-        until = time.monotonic() + COUNT_SECONDS
         try:
             with folders.open_directory(self.path, "input", allowed=self.allowed) as (_, fd):
                 self.identity = folders._identity(fd)
+                self.failed = False
+                until = time.monotonic() + COUNT_SECONDS
                 for photo in _entries(fd, self.suffixes) if self.suffixes else ():
-                    if time.monotonic() >= until or photo and self.photos == COUNT_PHOTOS:
+                    self.beyond = photo and self.photos == COUNT_PHOTOS
+                    if self.beyond or time.monotonic() >= until:
                         self.more = True
                         break
                     self.photos += photo
-        except (ApiV2Error, OSError):
+        except Exception as exc:  # noqa: BLE001 - whatever it is, nobody may take this folder for an open one
             self.failed = True
+            if not isinstance(exc, (ApiV2Error, OSError)):
+                _report(exc, "A server folder could not be read.")
 
 
 def _entries(fd, suffixes):
@@ -83,21 +98,36 @@ def _entries(fd, suffixes):
 
 
 def _ask(path, allowed, suffixes=None):
-    key = (path, suffixes is not None)
+    with _asked_lock:
+        waiting = _asked.get(path, [])
+        same = [question for question in waiting if (question.suffixes is None) == (suffixes is None)]
+        if same and (time.monotonic() - same[-1].at < JOIN_SECONDS or len(waiting) >= OPEN_QUESTIONS):
+            return same[-1]
+        question = _Question(path, allowed, suffixes)
+        if len(waiting) >= OPEN_QUESTIONS:
+            return question     # not asked, so it is never answered
+        _asked[path] = [*waiting, question]
+
+    def forget():
+        with _asked_lock:
+            left = [other for other in _asked[path] if other is not question]
+            if left:
+                _asked[path] = left
+            else:
+                del _asked[path]
 
     def run():
         try:
             question.answer()
         finally:
-            with _asked_lock:
-                del _asked[key]
+            forget()
             question.done.set()
 
-    with _asked_lock:
-        if key in _asked:
-            return _asked[key]
-        question = _asked[key] = _Question(path, allowed, suffixes)
+    try:
         Thread(target=run, name="server-folder", daemon=True).start()
+    except RuntimeError as exc:     # the process has no thread left
+        forget()
+        _report(exc, "A server folder could not be asked.")
     return question
 
 
@@ -148,40 +178,55 @@ def count_photos(request, name, suffixes):
         allowed = folders.roots(request, db)
     question = _ask(row["input"], allowed, suffixes)
     finished = question.done.wait(COUNT_SECONDS + 0.5)
-    photos, more = question.photos, question.more or not finished
-    # A folder that has not even been opened after this time counts as one that cannot be opened now.
-    unreadable = question.failed or question.identity is None
+    photos, more, unreadable = question.photos, question.more or not finished, question.failed
     if unreadable:
-        photos, more = None, False
+        photos, more = None, not finished
     return dict(photos=photos or (None if more else photos), photosMore=more, unreadable=unreadable,
+                tooMany=finished and question.beyond and not unreadable,
                 countedAt=datetime.now(timezone.utc).isoformat())
 
 
 def own_output(request, spec):
-    """The registration whose copy folder belongs to the input folder an inspection really read, or None when the
-    server cannot tell. Compared by the identity of the folder: a name can be given to another folder."""
-    identity = spec.get("folderIdentity") or spec.get("watchFolderIdentity")
+    """The registration of the input folder an inspection was started with, if it still has a copy folder. By the id of
+    the registration: a name is given to another folder, and a file system gives the number of a removed folder to the
+    next one. None for an inspection that was started before the id was kept."""
     path = Path(request.app.state.project_dir).resolve().parent / "inspection-folders.sqlite"
-    if not identity or not path.is_file():
+    if not spec.get("folderId") or not path.is_file():
         return None
-    try:
-        # Read on every status poll, so without the write lock that ``registry`` takes.
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-            names = [row[0] for row in db.execute(
-                "select f.name from folders f join label_inputs l on l.folder_id=f.id "
-                "where f.output is not null and l.identity=?", (":".join(map(str, identity)),))]
-    except sqlite3.OperationalError:
-        return None
-    if len(names) == 1:
-        return names[0]
-    return spec.get("folder") if spec.get("folder") in names else None
+    # Read on every status poll, so without the write lock that ``registry`` takes and without a long wait for one.
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        row = db.execute("select name from folders where id=? and output is not null", (spec["folderId"],)).fetchone()
+    return row and row[0]
 
 
 def with_own_output(route):
     """Every answer of one inspection's status names its copy folder: a screen keeps the last answer it got, also the
-    one to a stop or a pause. The run file drops the identity after the intake; the job ledger keeps it."""
+    one to a stop or a pause. The id of the registration is read from the job ledger, which nothing changes later.
+
+    The route has done its work before the lookup starts. So no failure of the lookup may replace its answer: a person
+    whose stop was carried out would read an error and stop again. The route's own errors pass unchanged."""
     @wraps(route)
     def answer(*, jid, request, **values):
         summary = route(jid=jid, request=request, **values)
-        return dict(summary, ownOutput=own_output(request, json.loads(ledger().record(jid)["spec_json"])))
+        try:
+            own = own_output(request, json.loads(ledger().record(jid)["spec_json"]))
+        except Exception as exc:  # noqa: BLE001 - an addition to the answer, never its condition
+            own = None
+            _report(exc, "The copy folder of an inspection could not be looked up; the answer goes out without it.")
+        return dict(summary, ownOutput=own)
     return answer
+
+
+_reported: set[tuple[type, str]] = set()
+
+
+def _report(exc, what):
+    """Once for every cause: a screen asks for the status every second."""
+    cause = type(exc), str(exc)
+    with _asked_lock:
+        if cause in _reported:
+            return
+        if len(_reported) >= 100:
+            _reported.clear()
+        _reported.add(cause)
+    logger.warning(what, exc_info=exc)

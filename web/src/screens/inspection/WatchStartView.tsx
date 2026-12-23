@@ -70,7 +70,7 @@ export function WatchStartView({ project }: { project: Project }) {
     select: setCopyTo,
     missing: missingOutput,
   } = useFolderChoice(outputs, false);
-  const source = useInputFolder(project.id, folders.data, chosen);
+  const source = useInputFolder(project.id, folders.data, chosen, true);
   const watching =
     !runs.isError && runs.data?.find((r) => r.watch?.folder === chosen && isOpenRun(r));
   const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
@@ -194,7 +194,6 @@ export function WatchStartView({ project }: { project: Project }) {
                   <FolderSelect
                     id="watch-folder"
                     className="select"
-                    displayName={source.label}
                     value={chosen}
                     onChange={(e) => setFolder(e.target.value)}
                   >
@@ -209,7 +208,7 @@ export function WatchStartView({ project }: { project: Project }) {
                       </option>
                     ))}
                   </FolderSelect>
-                  {chosen && <InputFolderFacts folder={source} live marker={mode === 'marker'} />}
+                  {chosen && <InputFolderFacts folder={source} marker={mode === 'marker'} />}
                   <span className="hint">{L.watch.folderNote}</span>
                 </div>
               )}

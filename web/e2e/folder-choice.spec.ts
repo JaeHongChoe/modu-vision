@@ -171,8 +171,11 @@ const STATES = [
   '대량 입고',
   '느린 드라이브',
   '연결이 끊긴 드라이브',
+  '응답 없는 드라이브',
   '1라인 입고',
 ];
+const TOO_MANY =
+  '이 폴더에는 사진이 5,000장보다 많아 한 번에 검사할 수 없습니다. 사진을 5,000장 이하의 폴더로 나누어 등록한 뒤 다시 선택하십시오.';
 const UNREADABLE = /이 폴더를 열 수 없어 검사를 시작할 수 없습니다/;
 
 /** 고른 폴더 아래의 경로와 사진 수 */
@@ -186,6 +189,8 @@ test('폴더 검사: 고른 폴더의 경로와 사진 수를 시작 전에 말�
   await openStart(page);
   replaced();
   const start = page.getByRole('button', { name: '검사 시작', exact: true });
+  // 도우미를 열어 둔 좁은 화면에서는 시작 단추가 안내 문장 아래로 내려간다. 여기서는 닫은 화면을 본다
+  await page.getByRole('button', { name: '도우미 접기', exact: true }).click();
   await expect(facts(page)).toHaveCount(0);
   // 학습 사진을 가져온 폴더는 그렇게 표시하고 맨 뒤에 둔다
   await expect(input(page).locator('option')).toHaveText([
@@ -208,12 +213,14 @@ test('폴더 검사: 고른 폴더의 경로와 사진 수를 시작 전에 말�
         const box = document.querySelector('.folder-facts') as HTMLElement;
         new MutationObserver(() => {
           texts.push(box.innerText);
-          if (box.innerText.includes('이상')) resolve(texts);
+          if (box.innerText.includes('많아')) resolve(texts);
         }).observe(box, { childList: true, subtree: true, characterData: true });
       }),
   );
   await input(page).selectOption('대량 입고');
-  await expect(facts(page)).toContainText('이 폴더에 사진 5,000장 이상이 있습니다.');
+  await expect(facts(page)).toContainText(TOO_MANY);
+  await expect(start).toBeDisabled();
+  await expect(start).toBeInViewport({ ratio: 1 });
   const texts = await seen;
   expect(texts[0]).toContain('폴더의 사진 수를 확인하고 있습니다.');
   expect(texts.filter((text) => text.includes('대량') && text.includes('12장'))).toEqual([]);
@@ -222,19 +229,41 @@ test('폴더 검사: 고른 폴더의 경로와 사진 수를 시작 전에 말�
   await expect(facts(page)).toContainText('이 폴더의 사진 수를 확인하지 못했습니다.');
   await expect(facts(page)).not.toContainText(/\d장/);
   await expect(start).toBeEnabled();
+  await expect(start).toBeInViewport({ ratio: 1 });
 
   await input(page).selectOption('연결이 끊긴 드라이브');
   await expect(facts(page)).toContainText(UNREADABLE);
   await expect(facts(page)).not.toContainText(/\d장/);
   await expect(start).toBeDisabled();
+  await expect(start).toBeInViewport({ ratio: 1 });
   await page.getByRole('button', { name: '폴더 다시 확인' }).click();
   await expect(facts(page)).toContainText(UNREADABLE);
   await expect(start).toBeDisabled();
+
+  await input(page).selectOption('응답 없는 드라이브');
+  await expect(facts(page)).toContainText('이 폴더가 응답하지 않아 검사를 시작할 수 없습니다.');
+  await expect(start).toBeDisabled();
+  await expect(start).toBeInViewport({ ratio: 1 });
 
   // 학습 사진의 폴더도 고를 수 있다
   await input(page).selectOption('가져온 학습 사진');
   await expect(facts(page)).toContainText('사진 240장');
   await expect(start).toBeEnabled();
+  await expect(start).toBeInViewport({ ratio: 1 });
+  // 긴 경로는 한 줄에 줄여 보이지만, 누르면 전체 경로를 선택한다
+  const path = facts(page).locator('bdi');
+  const whole = (await path.getAttribute('title'))!;
+  expect(whole.length).toBeGreaterThanOrEqual(100);
+  const shown = (await path.boundingBox())!;
+  const field = (await input(page).boundingBox())!;
+  expect(shown.height).toBeLessThan(26);
+  expect(shown.x + shown.width).toBeLessThanOrEqual(field.x + field.width + 1);
+  expect(
+    await path.locator('span').evaluate((head) => head.scrollWidth > head.clientWidth),
+    '가운데를 줄인다',
+  ).toBe(true);
+  await path.click();
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe(whole);
   await start.click();
   await expect(page.locator('#main')).toContainText("서버 폴더 '가져온 학습 사진'");
 });
@@ -254,7 +283,11 @@ test('실시간 검사: 이미 있는 사진도 검사한다고 시작 전에 �
   await expect(facts(page)).toBeInViewport({ ratio: 1 });
   await expect(start).toBeEnabled();
   await input(page).selectOption('대량 입고');
-  await expect(facts(page)).toContainText('이미 사진 5,000장 이상이 있습니다. 시작하면');
+  // 실시간 검사는 장수를 제한하지 않는다
+  await expect(facts(page)).toContainText(
+    '이미 사진 5,000장 이상이 있습니다. 시작하면 이 사진들도 검사합니다.',
+  );
+  await expect(start).toBeEnabled();
   await input(page).selectOption('빈 폴더');
   await expect(facts(page)).toContainText('이 폴더에 아직 사진이 없습니다.');
   await input(page).selectOption('연결이 끊긴 드라이브');

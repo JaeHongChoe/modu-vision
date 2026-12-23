@@ -195,7 +195,7 @@ class InspectionStatus(BaseModel):
     policyRevision: str
     createdAt: str | None
     folder: str | None
-    # The registered copy folder of the input folder this run really read. Null when the server cannot tell.
+    # The registration this run was started with, if it still has a copy folder. Null when the server cannot tell.
     ownOutput: str | None = None
     uploadedCount: int | None
     classes: list[str]

@@ -8,11 +8,38 @@
   order: 1;
   flex-basis: 100%;
 }
-/* 두 시작 화면: 고른 폴더의 서버 경로와 사진 수 */
+/* 두 시작 화면: 고른 폴더의 서버 경로와 사진 수. 1366x768에서 시작 단추를 밀어내지 않도록 경로는 한 줄에 두고
+   가운데를 줄이며, 다시 확인은 문장 옆에 둔다. */
 .folder-facts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--s-1);
 }
-.folder-facts .mono {
-  overflow-wrap: anywhere;
+.folder-path {
+  display: flex;
+  gap: var(--s-1);
+  white-space: nowrap;
+}
+.folder-path > bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  user-select: all;
+}
+.folder-path > bdi > span {
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.folder-answer {
+  display: flex;
+  align-items: last baseline;
+  gap: var(--s-3);
+}
+.folder-answer > button {
+  flex: none;
+  margin-block: calc(-1 * var(--s-2));
 }

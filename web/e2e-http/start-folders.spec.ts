@@ -79,13 +79,20 @@ test('시작 전에 고른 폴더의 상태를 말하고, 읽은 폴더에 딸�
             : '이 폴더에 사진 12장이 있습니다.',
           true,
         ],
-        ['2라인 입고', '사진 5,000장 이상이 있습니다.', true],
+        [
+          '2라인 입고',
+          mode === 'live'
+            ? '이미 사진 5,000장 이상이 있습니다. 시작하면 이 사진들도 검사합니다.'
+            : '이 폴더에는 사진이 5,000장보다 많아 한 번에 검사할 수 없습니다.',
+          mode === 'live',
+        ],
         ['3라인 입고', '이 폴더를 열 수 없어 검사를 시작할 수 없습니다.', false],
       ] as const) {
         await input.selectOption(name);
         await expect(facts).toContainText(says);
         await expect(facts).toContainText(join(top, name + ' 사진'));
         await expect(start).toBeEnabled({ enabled: ready });
+        if (mode === 'folder') await expect(start).toBeInViewport({ ratio: 1 });
       }
     }
     await input.selectOption('1라인 입고 (오전 근무)');

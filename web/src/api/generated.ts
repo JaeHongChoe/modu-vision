@@ -1916,6 +1916,7 @@ export type InspectionInput = {
 export type InspectionInputPhotos = {
   photos: number | null;
   photosMore: boolean;
+  tooMany: boolean;
   countedAt: string;
   unreadable: boolean;
 };

@@ -1,6 +1,6 @@
-# Report: no folder is chosen for the person, first half (branch `fx-startfolders-1`, 2026-12-24)
+# Report: no folder is chosen for the person (branch `fx-startfolders-1`, 2026-12-24)
 
-Row S184 of the list of screen fixes. Base: the joined verdict branch at `d07536ddf`. This half changes pages only. No server file is changed.
+Row S184 of the list of screen fixes. Base: the joined verdict branch at `d07536ddf`. Sections 1 to 7 are the first half (pages only, accepted at `0e78dec54`). Sections 10 to 15 are the second half: what the server tells about a folder, and what the pages show of it. Sections 8 and 9 hold for both.
 
 | Commit | Content |
 | --- | --- |
@@ -114,13 +114,147 @@ Three expectations were changed on purpose. `web/e2e-http/apply.spec.ts`, `web/e
 
 ## 8. At the merge
 
-- One conflict is known: `web/e2e/copy-result.spec.ts` with `au-copy-1`. Both sides stay: the two lines that choose the input folder and the copy target, and the wording of `au-copy-1`. A trial merge with every other waiting branch showed no conflict that the base did not already have.
+- One conflict is known: `web/e2e/copy-result.spec.ts` with `au-copy-1`. Both sides stay: the two lines that choose the input folder and the copy target, and the wording of `au-copy-1`. A trial merge (`git merge-tree`) of the head of the second half with every other waiting branch showed no conflict that the base did not already have.
 - Two specs of waiting branches need the same line after they press 서버 폴더: `web/e2e-http/first-day.spec.ts` line 124 (`ft-resultcounts-1`) and `web/e2e/review-claude-guard.spec.ts` line 9 (`rc-guard-1`).
 - Further specs that came in meanwhile are found by running the browser lanes on the merged head, not from this list.
+- The generated files (`web/src/api/generated.ts`, `src/renderer/services/generated/apiTypes.ts`) come from the two generators and are generated again after the merge. `docs/rebuild/assistant-coverage.md` is not changed here: it was already behind at the base (its generator adds thirteen rows of other work besides the one of this branch), so it is generated once at the end.
+- Hunks of the second half in files that waiting branches change too:
+
+| File | Lines on this branch | What |
+| --- | --- | --- |
+| `backend/api/v2/inspection.py` | 51 | import of `folder_facts` |
+| | 66, 73, 77-81 | the list endpoint also answers `inputs`; the new address for the number of photos |
+| | 1374, 1852, 1864 | one decorator line each on `watch_control`, `inspection_status`, `cancel_inspection`: the answer gets `ownOutput` |
+| `backend/api/v2/inspection_contract.py` | 7, 198, 229 | import; `ownOutput` on `InspectionStatus` after `folder`; `inputs` on `InspectionFolders` between `input` and `output` |
+| `backend/api/v2/inspection_folders.py` | 8, 50, 348, 355, 485 | logger; two small tables after `migration`; `record_import` before `label_input` |
+| `backend/api/v2/label_exchange.py` | 1027 | one line in `execute`, after the import and before the claim on the folder ends. See the point on `fx-labelio-1` below |
+| `backend/api/v2/access.py` | 637 | `inspection_folder_photos: read` |
+| `backend/assistant/route_policy.py` | 38 | the new address is for the page, not for the assistant |
+| `web/src/api/inspection.ts` | 5, 102, 162 | types `ownOutput`, `inputs` |
+| `web/src/api/http/index.ts` | 1676, 1684 | `inputs` of every page of the list is passed on |
+| `web/src/api/http/siteHttp.ts` | 24, 194 | import and one entry |
+| `web/src/api/fake/index.ts` | 102, 2561, 2599 | import; `inputs` in the list; `ownOutput` in the status. The third place was not in my request to the coordinator; without it no browser case could offer a copy folder |
+| `web/src/screens/inspection/StartView.tsx` | 40, 77, 97, 245, 257, 263 | the block under the choice, the order of the list, one condition of the start button |
+| `web/src/screens/inspection/WatchStartView.tsx` | 27, 73, 197, 206, 212, 396 | the same |
+| `backend/tests/test_inspection_runs.py` | 58 | one line in an expected value, see "Changed expectations" in section 14 |
+
+- `fx-labelio-1` and `backend/api/v2/label_exchange.py`: both branches change the end of an import from a server folder. Git reports no conflict. The line of this branch also runs when no photo was added; `record_import` then looks at the number of added photos in the answer (`job.import.added`) and records nothing when it is 0. It does not read the policy for photos that are already there, so it stays right when `fx-labelio-1` makes `attach` the default and lets it add new photos.
+- `backend/tests/test_inspection_runs.py` is changed by `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-explain-1`, `fx-evalinput-1` and `fx-evalsplit-1`. `git merge-tree` of `2e251a462` with each of the six shows no conflict in this file, and each merged file contains the line once.
+
+- `docs/rebuild/api-v2.md` belongs to many waiting branches and is not changed. Needed in the table at `GET /inspection-folders` and in the last point of the part on registered folders: "`inputs[]`는 입력 폴더마다 `{name,path,unreadable,training,output}`이다. `path`는 관리자에게만 보내고 다른 역할에는 null이다. `training`은 이 프로젝트의 사진을 그 폴더에서 가져왔는지이며, 알 수 없으면 null이다. `GET /inspection-folders/photos?folder=<이름>`은 `{photos,photosMore,countedAt,unreadable}`을 반환한다. 사진 5,000장 또는 2초에서 세기를 멈추며, 이때 `photosMore`가 true다. 세지 못한 수는 null이다. 검사 상태의 `ownOutput`은 그 검사가 실제로 읽은 입력 폴더에 딸린 복사 폴더의 등록 이름이며, 알 수 없으면 null이다."
 
 ## 9. Open
 
 - `web/e2e-team/rehearsal.spec.ts` has to run once on the dedicated installation (section 7).
-- The second half (section 5): path, number of photos, the mark and the place of the training folder, and the number of files already there in the live inspection. Until then S184 is not closed completely.
 - The manual is not changed, because every page concerned belongs to waiting branches. Needed: in `docs/manual/inspector.md`, step 2 of the part on copying: "이 검사의 입력 폴더에 등록한 복사 폴더가 있으면 그 폴더가 선택되어 있습니다. 없으면 선택하지 않은 상태이며, 폴더를 선택해야 `복사`를 누를 수 있습니다." In the parts on starting a folder inspection and a live inspection: "입력 폴더는 자동으로 선택되지 않습니다. 폴더를 선택해야 시작 단추를 누를 수 있습니다."
-- Pictures of the manual that show a selected folder on the start pages or in the copy part have to be taken again with the next round of captures.
+- Pictures of the manual that show a selected folder on the start pages or in the copy part have to be taken again with the next round of captures. The start pages now also show the path and the number of photos.
+
+# Second half: what the page says about a folder before the start
+
+| Commit | Content |
+| --- | --- |
+| `ccd82caae` | the server part and its tests |
+| `c44b283d8` | the pages, their unit tests and browser specs |
+| `547c46a40` | the same behaviour with fewer changed places, so that no new conflict arises |
+| `74b1d9a0b` | an import is recorded when it added photos, whatever the policy for photos that are already there |
+| `2e251a462` | two older tests expect the additional field `inputs[]` |
+
+## 10. What the server answers
+
+The new module is `backend/api/v2/folder_facts.py`.
+
+| Field | Answer |
+| --- | --- |
+| `inputs[].path` | The rule the product already has: server paths are for administrators only (`server_setup._is_admin`, used for the pretrained files and like the administrator's list of folders). Every other role, the manager of a project included, gets null. An installation without accounts counts as administrator, as everywhere. |
+| `inputs[].unreadable` | The folder is opened, by the same safe steps as for an inspection. |
+| `inputs[].training` | See section 11. |
+| `inputs[].output` | This registration also has a folder for copies. |
+| `photos`, `photosMore`, `countedAt`, `unreadable` of one folder | `GET /projects/{project}/inspection-folders/photos?folder=<name>`. The rules are those of the folder inspection: sub-folders included, links skipped, the same endings. It stops when a photo beyond 5,000 is found (exactly 5,000 is an exact number) or after 2 seconds. If nothing was reached in the 2 seconds, `photos` is null. A sub-folder that cannot be opened makes the folder `unreadable`, because a folder inspection would accept no photo then. |
+| `ownOutput` of an inspection | See section 12. |
+
+A network drive that is gone can keep a program waiting for minutes. Before this branch the list of folders did not touch the drives; now it does. So each folder is asked on a thread of its own, the answer is waited for at most 2 seconds for the whole list, the registry is not locked meanwhile, and a question that is still open is joined and not asked again. A folder that has not answered by then is `unreadable`. The cost: while a drive hangs, every page that reads this list waits up to 2 seconds for it.
+
+The assistant gets none of this: its filter passes only fields it knows, which a test checks for the path, and the new address is not one of its tools.
+
+## 11. The folder of the training photos
+
+Receipts of imports are not kept: the slot of an import is removed when it succeeds. So the folder is recorded at the import from now on, by the identity of the folder (device and number of the directory), in the registry file of the folders, which is part of the backup.
+
+| Answer | When |
+| --- | --- |
+| true | photos of this project were imported from this folder, also after the registration was renamed, or removed and registered again |
+| false | no such import, and the project is younger than the records, or the installation has never had a registry before |
+| null | the project is older than the records; or another folder is at the path than at the registration; or the folder was never opened |
+
+Ways by which photos of a project come from a registered folder:
+
+- **The import from a server folder** (`POST /label-imports/folder`), with labels and without. It is the only import that reads a registered folder; the plain import of photos takes uploads only. Covered. What decides is that the import added photos, not the policy it was sent with. A preview, and an import that only brings labels for photos the project already has, add none and are not recorded.
+- **A photo of an inspection sent to the label candidates** (`field_learning.send_candidate`). It was read from a line's input folder by an inspection and is copied from there into the training photos. Not covered, on purpose: it would mark the folder of the daily work as the folder of the training photos and put it last. If it is wanted, it needs one line there with the identity from the job ledger.
+
+One gap: if the process ends between the last step of an import and the record, or the record cannot be written, the import stays valid and the folder is not marked. The second case is written to the server's log.
+
+## 12. The copy folder of an inspection
+
+The identity of the folder an inspection really read is in the job ledger, for folder inspections and for live inspections. The run file of a folder inspection drops it after the intake. `ownOutput` is the registration with a copy folder whose saved identity is the same. No folder is opened for it and the registry is not locked.
+
+- A renamed registration is found. A removed one whose name went to another folder is not: the name matches, the folder does not, the answer is null.
+- If several registrations fit, the one with the name of the inspection's folder is taken; otherwise null.
+- Null as well for inspections without a saved identity, and for registrations made before identities were kept, until their first import of labels saves one.
+- The answers to 중지, 일시 정지 and 다시 시작 carry it too, because the page keeps the last answer it got.
+
+The page uses only this (`useFolderChoice.ts`) and compares no names any more.
+
+## 13. What the pages show
+
+New: `web/src/screens/inspection/InputFolder.tsx`, the texts in `web/src/messages.folders.ts`.
+
+- Under the choice: "서버 경로 …" for administrators, then "이 폴더에 사진 12장이 있습니다.", "… 사진 5,000장 이상이 있습니다." or, not counted, "이 폴더의 사진 수를 확인하지 못했습니다." with the button 폴더 다시 확인.
+- Live inspection: "이 폴더에 이미 사진 12장이 있습니다. 시작하면 이 사진들도 검사합니다." With the arrival mode 완료 표시 the second sentence is "시작하면 이 가운데 완료 표시가 있는 사진도 검사합니다.", because photos without the mark are not inspected then. This wording is mine.
+- A folder that cannot be opened: "이 폴더를 열 수 없어 검사를 시작할 수 없습니다. …"; the start button stays off.
+- While the number is being asked (at most about 2.5 seconds) the page says so and the start button is off, so that nobody starts before the sentence about the photos is there. If the question itself fails, for example on an older server, the start is not blocked; the server checks the folder again at the start.
+- The number of the folder before never stays: each folder has its own question and no answer is kept.
+- A folder with `training` true is "이름 (학습 사진을 가져온 폴더)" and last. It can be chosen.
+
+What I did not decide: with more than 5,000 photos a folder inspection is refused by the server after the start. The page shows "5,000장 이상" and, below it, the existing sentence about 5,000 photos at once, but the start button stays on.
+
+## 14. Tests and what ran
+
+The new cases are in `backend/tests/test_start_folders_2026_12_24.py` (21 cases), `web/e2e/folder-choice.spec.ts` (8), `web/e2e-http/start-folders.spec.ts` (1, real server), `useFolderChoice.test.tsx`, `foldersHttp.test.ts` and `InputFolder.test.tsx`. They cover every point the task names: the limit of files and the limit of time, an unreadable folder, a role that may not see paths, `training` true, false and null, `ownOutput` after the name went to another folder, and the page at 1366x768 in both kinds of inspection. Names with spaces and Korean letters are used throughout.
+
+### Changed expectations
+
+Two older tests compared the whole list of folders and failed because the list now has the field `inputs[]`, which was decided for S184. The expected values got that entry with all its fields; the comparison stays exact, and nothing else in the tests changed.
+
+- `backend/tests/test_inspection_runs.py::test_sorting_folder_recovery_and_copy[False]` and `[True]`
+- `backend/tests/test_api_v2_home_operations.py::test_folder_registration_permissions_and_paths`
+
+### What ran
+
+| Where | What | Result |
+| --- | --- | --- |
+| development server, `547c46a40` | the 115 backend test files that name a changed module | 4,158 passed, 21 skipped, 39 expected failures, 3 failed: the three above, before their expectation was changed |
+| development server, `2e251a462` | the new backend file and the two files with changed expectations | 61 passed |
+| development server, `2e251a462` | the 12 backend files that name the import of labels or `record_import` | 316 passed, 1 skipped, 1 expected failure |
+| hosted run 51430507654, `74b1d9a0b` | `mvg pytest`, 66 files that name a changed module | 2,969 passed, 38 skipped, 38 expected failures, 3 failed: the two cases of `test_sorting_folder_recovery_and_copy` before their expectation was changed, and (c) |
+| hosted run 51440879983, `2e251a462` | `mvg pytest`: the new file, the two with changed expectations, and the file of (c) | 96 passed, 1 expected failure, 1 failed (c) |
+| hosted run 51416726104, `547c46a40` | `mvg web` (types, lint, unit tests, build) | passed, 2,064 unit tests |
+| hosted run 51417458968, `547c46a40` | `mvg browser`, all specs | 504 passed, 53 skipped, 1 failed (a) |
+| hosted run 51419551680, `547c46a40` | `mvg http`, 13 specs about folders, inspections and imports | 74 passed, 1 failed (b) |
+| hosted run 51425930797, `547c46a40` | `mvg team`: roles, line-resume, allowed-folders | 14 passed |
+| development server, `2e251a462` | `watch-markers.spec.ts`, three times, because of (b) | 5 passed each time |
+
+The two commits after `547c46a40` change one condition in `inspection_folders.py` and tests, nothing of the web part.
+
+- (a) `web/e2e/training-state.spec.ts` "불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다" (line 158). The same failure as in section 6, on a page this branch does not touch. On the development server the whole file passed three times (15 of 15) on `2e251a462`.
+- (b) `web/e2e-http/watch-markers.spec.ts` "결과를 여는 중 지정이 바뀌면 다른 모델의 수치와 단일 사진 판정을 섞지 않는다" (line 72: a message was not there within 5 seconds). It passed three times of three on the development server. I take it for the slowness of the hosted machine, but did not prove that.
+- (c) `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`: `deploy/install` ends with 1 on the hosted machine. It fails there at the base too (hosted whole set of `b7b1ccc33`, an ancestor of this branch), this branch changes nothing under `deploy/`, and the file passed on the development server.
+
+The whole backend suite was not run. No process of mine is left running, and my working copy on the development server is removed.
+
+## 15. What I looked at
+
+On the development server with a real server and a trained model: both start pages at 1366x768 and 1920x1080 with nothing chosen, a folder with 12 photos, one with 5,100 files of one byte, one whose permissions were taken away after the registration, and the folder of the training photos; then the copy part of the finished inspection.
+
+- Every folder showed its path and the texts above; the start button was off only for the closed folder and with no choice.
+- The live inspection started on the folder with 12 photos and judged those 12. A folder inspection of the same folder offered its own copy folder.
+- At 1366x768 the block under the choice is visible without scrolling on both pages. On the page of the folder inspection a long path takes a second line; then 검사 시작 is partly below the edge of the window, and for the closed folder it is below it.

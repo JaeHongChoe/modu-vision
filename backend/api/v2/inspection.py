@@ -980,10 +980,11 @@ def work(request, project, root):
                 _workers.discard(root)
 
 
-def start(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None):
+def start(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,
+          folder_id=None):
     from . import model_manifests
     with model_manifests.pin(project):
-        return stage_run(request, project, model_id, sources, folder, options, bundle_id, folder_identity)
+        return stage_run(request, project, model_id, sources, folder, options, bundle_id, folder_identity, folder_id)
 
 
 def _classification_roles(project, model_id, state, *, meta=None, labels=()):
@@ -1105,7 +1106,8 @@ def is_trial(project, model_id):
     return model_id != model_kind.active_model(project, store.read_state(project))
 
 
-def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None):
+def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,
+              folder_id=None):
     received = getattr(getattr(request, "state", None), "inspection_received_at", time.time())
     # Text-reading projects support explicit batch reading through the folder/upload adapter.
     kind = "ocr" if project["task"] == "text_reading" and not options else "inspection"
@@ -1138,6 +1140,8 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
             spec["trial"] = is_trial(project, model_id)
     if bundle_id:
         spec["bundleId"] = bundle_id
+    if folder_id:
+        spec["folderId"] = folder_id
     spec["policyPending"] = True
     if sources is None:
         spec["folderIdentity"] = folder_identity
@@ -1340,7 +1344,7 @@ def inspect_folder(project_id: str, model_id: str, request: Request, body: Folde
         with registry.registered(request, "input", body.folder, db=db) as (_, fd):
             st = os.fstat(fd)
         return start(request, project, model_id, None, folder=body.folder, bundle_id=body.bundleId,
-                     folder_identity=[st.st_dev, st.st_ino])
+                     folder_identity=[st.st_dev, st.st_ino], folder_id=registry.folder_id(db, body.folder))
 
 
 @router.post("/models/{model_id}/inspections/watch", status_code=202, response_model=InspectionReceipt,
@@ -1366,7 +1370,7 @@ def start_watch(project_id: str, model_id: str, request: Request, body: watch.Wa
                 with registry.registered(request, "output", body.copyTo, db=db) as (dest, _):
                     registry.overlap(source, dest)
         return start(request, project, model_id, (), body.folder, body.model_dump(),
-                     folder_identity=[identity.st_dev, identity.st_ino])
+                     folder_identity=[identity.st_dev, identity.st_ino], folder_id=registry.folder_id(db, body.folder))
 
 
 @router.post("/inspections/{jid}/watch/{action}", responses={200: {"model": InspectionStatus}},

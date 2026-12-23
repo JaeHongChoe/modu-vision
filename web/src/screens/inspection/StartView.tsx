@@ -242,7 +242,6 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                       <FolderSelect
                         id="insp-folder"
                         className="select"
-                        displayName={source.label}
                         value={chosen}
                         onChange={(e) => {
                           start.reset();
@@ -262,7 +261,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                       </FolderSelect>
                       {chosen && <InputFolderFacts folder={source} />}
                       <span className="hint">{M.folderNote}</span>
-                      <span className="hint">{M.folderOnce}</span>
+                      {!source.refused && <span className="hint">{M.folderOnce}</span>}
                     </div>
                   )}
                 </div>

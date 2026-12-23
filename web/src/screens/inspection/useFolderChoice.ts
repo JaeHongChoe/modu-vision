@@ -25,7 +25,7 @@ export function folderChoice(
 
 /**
  * offerOwn: 연 검사의 입력 폴더에 딸린 복사 폴더를 미리 고른다. 이름은 다른 폴더에 다시 쓸 수 있으므로 서버가
- * 폴더 자체를 대조한 답(ownOutput)만 쓴다. 시작 화면에서는 고를 것이 없다.
+ * 등록 번호로 찾은 답(ownOutput)만 쓴다. 시작 화면에서는 고를 것이 없다.
  */
 export function useFolderChoice(options: readonly string[], offerOwn = true) {
   const { projectId, runId } = useContext(InspectionPlace);

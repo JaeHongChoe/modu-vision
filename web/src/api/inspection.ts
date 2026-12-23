@@ -99,7 +99,7 @@ export interface InspectionRun {
   createdAt: string | null;
   /** 서버에 등록된 입력 폴더 이름. 사진을 올린 검사는 null */
   folder: string | null;
-  /** 이 검사가 읽은 입력 폴더에 딸린 복사 폴더의 등록 이름. 서버가 폴더 자체를 대조하며, 알 수 없으면 null */
+  /** 이 검사를 시작한 입력 폴더 등록에 딸린 복사 폴더의 지금 이름. 서버가 등록 번호로 찾으며, 알 수 없으면 null */
   ownOutput?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
