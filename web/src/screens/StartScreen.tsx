@@ -671,8 +671,7 @@ function ResumeBlock({
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
-  const action = (p: ProjectSummary) =>
-    unread(p) ? H.resume.openProject : nextStep(p, next).text;
+  const action = (p: ProjectSummary) => (unread(p) ? H.resume.openProject : nextStep(p, next).text);
   const shown = searching
     ? matchingProjects(everything, query)
     : resumeRows(everything, listed, all, RECENT_SHOWN);

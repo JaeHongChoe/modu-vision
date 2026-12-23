@@ -95,9 +95,10 @@ def initial_verdict(item):
         # ``initialVerdict`` of such a record follows the re-check that stands now, so after an undo it says 재검 of a
         # photo that was passed automatically. The assignment made at the inspection does not change: a good photo that
         # was not passed then was held for a person, unless it repeated an earlier decision.
-        assignment = item.get("fieldAssignment") or {}
-        held = (item["modelVerdict"] == "OK" and assignment.get("automaticPass") is False
-                and not repeated_decision(item))
+        # A record without that assignment cannot say so: the 재검 it names stands, never a pass nobody recorded.
+        automatic = (item.get("fieldAssignment") or {}).get("automaticPass")
+        held = (item["modelVerdict"] == "OK" and not repeated_decision(item)
+                and (automatic is False or (automatic is None and item.get("initialVerdict") == "재검")))
         return "재검" if held else MODEL_LABEL[item["modelVerdict"]]
     if item.get("initialVerdict"):
         return item["initialVerdict"]
