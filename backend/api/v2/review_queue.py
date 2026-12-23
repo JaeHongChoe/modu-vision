@@ -985,7 +985,7 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy):
     it was before the answer: the first person's decision waits for a second person, who may be the same one again. The
     answer stays on record with who took it back and when (``review_claims.undone_answers``). True when it was; False: there is
     no such agreement, and the undo is one like any other (``inspection.change_decision``)."""
-    project, user = routes._project(request), identity(request)
+    project, user = routes._project(request), inspection.actor(request)
     root = inspection.context(request, jid)
 
     def mine(state):

@@ -22,6 +22,7 @@ from backend.tests.test_second_opinion_in_review_2026_12_23 import REVIEW as SEC
 from backend.tests.test_second_opinion_in_review_2026_12_23 import decision_records_verdict, waiting  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import WAITS, first_pass, receiver, second_person  # noqa: F401
 
 
 def answers(project):
@@ -56,7 +57,7 @@ def test_the_undo_of_an_agreement_takes_the_copy_out_of_the_pass_folder_and_the_
     floor.check(part, PASS)
 
 
-def test_the_undo_of_an_agreement_keeps_both_entries_and_corrects_the_receiver(waiting):  # noqa: F811
+def test_the_undo_of_an_agreement_keeps_both_entries(waiting):  # noqa: F811
     before = waiting.left(SECOND)
     waiting.in_the_review("OK").raise_for_status()
     agreed = waiting.left(SECOND)
@@ -69,7 +70,7 @@ def test_the_undo_of_an_agreement_keeps_both_entries_and_corrects_the_receiver(w
     assert {**after, "sent": None} == {**before, "sent": None}   # rows, record, lists and claims, for both people
     assert (after["opinion"], after["history"]) == (None, [("decision", "OK", "admin")])
     assert decision_records_verdict(waiting, SECOND) == REVIEW
-    assert after["sent"] == [*agreed["sent"], REVIEW]   # the correction, once
+    assert len(after["sent"]) == len(agreed["sent"]) + 1   # one notice more; what it says is asked at the receiver, below
     kept = answers(waiting.project)[waiting.key(SECOND) + "/undone/1"]
     assert (kept["who"], kept["action"], kept["undone"]["who"]) == ("member", "agree", "member")
     assert kept["at"] <= kept["undone"]["at"]
@@ -79,6 +80,43 @@ def test_the_undo_of_an_agreement_keeps_both_entries_and_corrects_the_receiver(w
     # nobody decided, because they are not told that it waits.
     again = undo_photo(waiting.other, waiting, SECOND)
     assert (again.status_code, again.json()["code"]) == (409, "no_decision"), again.text
+
+
+def test_a_receiver_that_was_told_the_pass_is_told_once_that_the_part_waits_again(reviewers, receiver):  # noqa: F811
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run, summary = first_pass(api, base)
+    receiver.deliver()
+    second_person(other, base, run)
+    for _ in range(3):
+        receiver.deliver()
+    assert receiver.verdicts(run)[-1] == PASS
+    told = receiver.sent[-1]
+    receiver.sent.clear()
+
+    undo_photo(other, SimpleNamespace(run=run, summary=summary), 1).raise_for_status()
+    for _ in range(3):
+        receiver.deliver()
+    correction, = receiver.sent
+    assert (correction["verdict"], correction["reasons"], correction["humanVerdict"]) == (REVIEW, WAITS, None)
+    assert correction["noticeRevision"] > told["noticeRevision"]
+    assert not receiver.queued()
+    second_person(other, base, run)   # and the pass again, when they agree again
+    receiver.deliver()
+    assert receiver.verdicts(run) == [REVIEW, PASS]
+
+
+def test_a_pass_that_was_taken_back_before_it_was_sent_is_never_sent(reviewers, receiver):  # noqa: F811
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run, summary = first_pass(api, base)
+    receiver.deliver()
+    receiver.sent.clear()
+    second_person(other, base, run)
+    undo_photo(other, SimpleNamespace(run=run, summary=summary), 1).raise_for_status()
+    for _ in range(3):
+        receiver.deliver()
+    assert set(receiver.verdicts(run)) == {REVIEW}
 
 
 def undo_photo(api, case, pid, revision=None):
@@ -177,8 +215,8 @@ def test_the_undo_of_an_agreement_with_a_reject_leaves_the_reject(floor):  # noq
     assert (agreed["secondCheck"], agreed["undoRecords"]) == ("agreed", "undo")
     floor.say(part, None, floor.other)
     left = photo(floor.api, part.run, part.pid)
-    assert (left["decision"], left["verdict"]) == ("NG", REJECT)
-    assert left["secondCheck"] != "agreed"
+    # The verdict in the row is the model's; the person's is the decision, and the copy below follows it.
+    assert (left["decision"], left["reviewer"], left["secondCheck"]) == ("NG", "admin", "pending")
     floor.check(part, REJECT)
 
 
