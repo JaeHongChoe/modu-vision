@@ -7,7 +7,7 @@ import { partImage, writeFolder } from '../e2e-http/images';
 
 /**
  * 한 사람만 합격으로 판정한 사진은 두 번째 사람이 동의할 때까지 검사 표에서 재검이다 (배지와 낭독 문구 모두).
- * 첫 사람의 판정은 보조 문구로만 보인다. 되돌려 되살아난 합격도 같다. 사진은 시험이 만든 합성 PNG다.
+ * 첫 사람의 판정은 보조 문구로만 보인다. 되돌린 뒤에는 다시 판정해야 한다. 사진은 시험이 만든 합성 PNG다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
 test.use({ viewport: { width: 1366, height: 900 } });
@@ -149,12 +149,18 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const other = second.locator('[data-inspection-row="1"]');
       await expect(other.locator('.vbadge')).toHaveText('재검');
     });
-    await test.step('불합격으로 바꿨다가 되돌려 되살아난 합격도 재검이다', async () => {
+    await test.step('불합격으로 바꿨다가 되돌려도 앞선 합격은 되살아나지 않는다', async () => {
       expect((await decide('NG', 1)).status).toBe(200);
       await shown('불합격', /part\.png, 불합격$/);
       const query = new URLSearchParams({ revision: '2', policyRevision });
       const undone = await send(page, `${run}/photos/1/decision?${query}`, 'DELETE');
       expect(undone.status).toBe(200);
+      await shown('재검', /part\.png, 재검/);
+      await expect(row).not.toContainText('두 사람 확인 대기');
+    });
+    await test.step('다시 판정한 합격은 두 번째 확인을 기다린다', async () => {
+      const [photo] = (await send(page, run + '/photos')).value.items;
+      expect((await decide('OK', photo.decisionRevision)).status).toBe(200);
       await shown('재검', waiting);
     });
     await test.step('두 번째 사람이 동의하면 합격이다', async () => {
@@ -169,7 +175,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         ).toBe(200);
       await shown('합격', /part\.png, 합격$/);
     });
-    await test.step('이어받은 합격은 검사 영역이 바뀌면 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
+    await test.step('같은 사진이 다른 검사에서 불합격이면 합격은 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
       const again = await upload(
         page,
         `${project}/models/${modelId}/inspections/upload`,
@@ -180,31 +186,24 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const later = `${project}/inspections/${again.value.id}`;
       await expect
         .poll(async () => (await send(page, later)).value?.state, { timeout: 120_000 })
-        .toBe('completed');
-      const shape = {
-        kind: 'rect',
-        points: [
-          [0, 0],
-          [0.5, 0.5],
-        ],
-      };
-      const region = await send(page, project + '/inspection-region', 'PUT', {
-        expectedRevision: 0,
-        include: [shape],
+        .toBe('needs_review'); // 사람의 합격은 이어받지 않는다
+      const [asked] = (await send(page, later + '/photos')).value.items;
+      const rejected = await send(page, later + '/photos/1/decision', 'POST', {
+        decision: 'NG',
+        revision: asked.decisionRevision,
+        policyRevision: (await send(page, later)).value.policyRevision,
       });
-      expect(region.status).toBe(200);
-      await page.goto(`/p/${id}/operate/inspect/${again.value.id}`);
+      expect(rejected.status).toBe(200);
+      await expect
+        .poll(async () => {
+          const [photo] = (await send(page, run + '/photos')).value.items;
+          return [photo.verdict, photo.recordedVerdict, photo.reasonCode];
+        })
+        .toEqual(['REVIEW', 'OK', 'conflicting_decisions']);
+      await page.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
       await expect(row.locator('.vbadge')).toHaveText('재검');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
       await expect(row).toContainText('당시 판정 합격');
-      await expect(row).toContainText('검사 영역이 바뀌었');
-      const [photo] = (await send(page, later + '/photos')).value.items;
-      expect(photo).toMatchObject({
-        verdict: 'REVIEW',
-        decision: 'REVIEW',
-        recordedVerdict: 'OK',
-        reasonCode: 'inspection_region_changed',
-      });
     });
   } finally {
     await ctx.close();

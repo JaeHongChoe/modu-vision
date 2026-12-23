@@ -272,15 +272,104 @@ def test_the_warning_before_the_setting_is_changed_names_the_notices(on, reviewe
     assert [n["verdict"] for n in case.receiver.sent[count:]] == [REVIEW if on else PASS] * 2
 
 
-def test_another_receiver_was_told_nothing(reviewers, line, monkeypatch):  # noqa: F811
+def move(case, *places, monkeypatch):
+    """The manager changes the notice address on the screen."""
+    monkeypatch.setattr(decision_records.webhook_transport, "destination", lambda url: None)   # nothing is looked up here
+    for place in places:
+        case.api.put(case.base + "/decision-webhook", json={"url": place}).raise_for_status()
+
+
+FIRST, SECOND = "https://first.test/notices", "https://second.test/notices"
+
+
+def test_another_address_is_told_what_became_of_the_passes(reviewers, line, monkeypatch):  # noqa: F811
+    """Ruling N1: the address is not the identity of the receiver; usually the same system moved."""
     case = PERSON(reviewers, line, monkeypatch)
-    before = announced(case)
-    with decision_records.connection(case.receiver.directory) as db:
-        notice_follow.receiver(db, "http://first.test")
-        notice_follow.receiver(db, "http://second.test")
+    before, asked, post = announced(case), [], case.receiver.post
+    monkeypatch.setattr(decision_records.webhook_transport, "post", lambda url, *rest: asked.append(url) or post(url, *rest))
+    move(case, FIRST, SECOND, monkeypatch=monkeypatch)
+    drain(case)
+    assert told(case, before) == []   # the address alone changes nothing about the passes
     waiting(case)
     drain(case)
-    assert told(case, before) == []
+    assert told(case, before) == [REVIEW] and set(asked) == {SECOND}
+
+
+@pytest.mark.parametrize("sent", (False, True), ids=("not sent yet", "sent and not answered"))
+def test_a_correction_that_waits_when_the_address_changes_arrives_there_once(sent, reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    waiting(case)
+    if sent:
+        case.receiver.status = 503
+        while len(told(case)) == before:
+            decision_records.deliver(case.receiver.directory)
+        case.receiver.status, before = 204, len(told(case))
+    else:
+        while not case.receiver.queued():
+            notice_follow.follow(case.receiver.directory)
+    move(case, SECOND, monkeypatch=monkeypatch)
+    assert case.receiver.queued() == []
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+
+
+def test_a_round_trip_of_the_address_changes_neither_the_warning_nor_the_notices(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    ask = lambda: case.api.get(  # noqa: E731
+        case.base + "/review/settings/raise", params=dict(percent=100)).raise_for_status().json()["notices"]
+    assert ask() == 1
+    move(case, FIRST, SECOND, FIRST, monkeypatch=monkeypatch)
+    drain(case)
+    assert ask() == 1 and told(case, before) == []
+    waiting(case)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+
+
+def test_notices_that_are_refused_do_not_keep_the_others_waiting(reviewers, line, monkeypatch):  # noqa: F811
+    """A receiver answers 404 for the records it does not know: each other correction still arrives in its turn, before
+    any refused one is tried again."""
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    ids, sent = many(case, 12), []
+    known = ids[-1]
+
+    def post(url, payload, headers):
+        notice = json.loads(payload)
+        sent.append(notice["decisionId"])
+        return 204 if notice["decisionId"] == known else 404
+
+    monkeypatch.setattr(decision_records.webhook_transport, "post", post)
+    waiting(case)
+    monkeypatch.setattr(decision_records, "retry_delay", lambda attempt: 0)   # every refused one is due again at once
+    while len(sent) < 12:
+        decision_records.deliver(case.receiver.directory)
+    assert sorted(sent) == sorted(ids)
+    with decision_records.connection(case.receiver.directory) as db:
+        assert db.execute("select count(*) from mes.outbox").fetchone()[0] == 11   # tried again later, never given up
+
+
+@pytest.mark.parametrize("happen,meanwhile", [(waiting, []), (rejected_elsewhere, [REVIEW])],
+                         ids=["a setting", "a word that changes the record"])
+def test_a_correction_waits_while_the_project_cannot_be_read_and_is_not_lost(happen, meanwhile, reviewers, line, monkeypatch):  # noqa: F811
+    """The pass was told, then it stops being one, and the project file is broken before the sender looks. What only
+    the project can say waits; a record that itself says re-check now needs no project, and its notice leaves."""
+    case = PERSON(reviewers, line, monkeypatch)
+    before = announced(case)
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    happen(case)
+    manifest = case.receiver.directory.parent / "project.json"
+    kept = manifest.read_bytes()
+    manifest.write_text("{", encoding="utf-8")
+    for _ in range(10):
+        decision_records.deliver(case.receiver.directory)
+    assert told(case, before) == meanwhile
+    manifest.write_bytes(kept)
+    drain(case)
+    assert told(case, before) == [REVIEW]
 
 
 def test_a_receiver_that_does_not_answer_gets_what_stands_when_it_does(reviewers, line, monkeypatch):  # noqa: F811

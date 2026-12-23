@@ -368,17 +368,27 @@ def test_missing_journal_actor(reviewers):
     check(not passed(api, run), passed(api, run))
 
 
-# R6-14 (listed under C4): passes since the exits read one current verdict: a first pass that waits for its second person
-# counts as a re-check like a first reject the reader may not see yet; the strict mark is removed.
+def seen_by_the_second(person, run, first):
+    """The first verdict as the person sees it who can decide second (ruling of 2026-12-23): the current verdict like
+    everybody, a reject at once and a pass as a re-check, but not who said it, when, or that somebody did."""
+    row = photo(person, run)
+    now = row["decision"] or row["verdict"]
+    assert (now, row["reviewer"], row["reviewedAt"]) == ("REVIEW" if first == "OK" else "NG", None, None), row
+
+
+# R6-14 (listed under C4). Ruling of 2026-12-23: the current verdict and every count are the same for every reader, so
+# the numbers follow the first verdict for the second person as well; what was said stays hidden.
 def test_blind_review_count(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
     run, summary = first_pass(api, base)
-    before = other.get(run).raise_for_status().json()
-    decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
-    after = other.get(run).raise_for_status().json()
-    assert before["counts"] == after["counts"] and photo(other, run)["decision"] is None
-    check(before["reviewCount"] == after["reviewCount"], (before["reviewCount"], after["reviewCount"]))
+    for revision, first in enumerate(("OK", "NG")):
+        if first == "NG":
+            decide(api, run, summary, 1, first, revision, override=True).raise_for_status()
+        mine, theirs = (person.get(run).raise_for_status().json() for person in (api, other))
+        assert theirs["counts"] == mine["counts"] == {"REVIEW" if first == "OK" else "NG": 1}
+        assert theirs["reviewCount"] == mine["reviewCount"]
+        seen_by_the_second(other, run, first)
 
 
 # R6-15 (listed under C4): passes at this head. C2 removed the undo's look at other records, so an undo names
@@ -393,7 +403,7 @@ def test_other_undo_names_the_blind_decision(reviewers, first):
     decide(other, b, summary, 1, "NG", 1, override=True).raise_for_status()
     percent(api, base, 100)
     decide(api, a, terminal(api, a), 1, first, 0, visibleMs=700).raise_for_status()
-    assert photo(other, a)["decision"] is None
+    seen_by_the_second(other, a, first)
     undo(other, b, summary, 2).raise_for_status()
     assert not passed(other, b)
     previous = photo(other, b).get("previousDecision") or {}
@@ -495,7 +505,7 @@ def test_line_undo_names_the_blind_decision(reviewers, line, first):
         other.put(url, json=dict(revision=rev, verdict=value, **(STATED if value == "OK" else {}))).raise_for_status()
     percent(api, base, 100)
     decide(api, run, terminal(api, run), 1, first, 0, override=True, visibleMs=700).raise_for_status()
-    assert photo(other, run)["decision"] is None
+    seen_by_the_second(other, run, first)
     result = other.put(url, json=dict(revision=3, verdict=None)).raise_for_status().json()
     assert result["verdict"] == "재검"
     evidence = [r["overrideHistory"][-1].get("act", {}).get("held", {})
@@ -519,7 +529,7 @@ def test_unrelated_frame_with_same_name(reviewers):
 
     after_ok = different(1)
     decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
-    assert not photo(other, run)["decision"]
+    seen_by_the_second(other, run, "NG")
     after_ng = different(2)
     check(after_ok == after_ng, (after_ok, after_ng))
 
@@ -827,7 +837,9 @@ def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
         claimed = [r for r in visible if r.get("claimedBy")]
         assert len(claimed) == 1 and "decision" not in claimed[0]
         rows = other.get(run + "/rows?order=defect").raise_for_status().json()["items"]
-        assert all(not r.get("decision") and r["decisionRevision"] == revision + 1 for r in rows)
+        # The verdict of now is told to everybody (a reject at once), never who said it.
+        assert {r["id"]: r.get("decision") for r in rows} == {pid: "NG" if v == "NG" else None for pid, v in enumerate(pair, 1)}
+        assert all(not r.get("reviewer") and r["decisionRevision"] == revision + 1 for r in rows)
         assert all(not r.get("humanVerdict") and all(not e.get("decision") for e in r["overrideHistory"])
                    for r in ledger(other, base).values() if r.get("runId") == run_id(run))
         views.append(([r["photoId"] for r in queue], [r["id"] for r in rows], claimed[0]["photoId"]))
@@ -928,7 +940,7 @@ def test_repeat_of_newly_drawn_reject(reviewers):
     assert photo(api, copy)["decisionSourceRun"] == run_id(original)
     percent(api, base, 100)
     _restart(project, upgrade=True)
-    assert photo(other, original)["decision"] is None
+    seen_by_the_second(other, original, "NG")
     row = photo(other, copy)
     check(row.get("decision") != "NG" and (row.get("previousDecision") or {}).get("decision") != "NG",
           (row.get("decision"), row.get("decisionSourceRun"), row.get("previousDecision")))

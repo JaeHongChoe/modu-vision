@@ -3,12 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { confirmKey } from '../e2e/confirm';
 import { partImage, writeFolder } from '../e2e-http/images';
 
 /**
  * 앞선 판정을 가린 두 사람 확인: 모델이 불합격으로 본 사진을 관리자가 불합격으로 확정했다. 검사자가 검사 화면에서
- * 평소처럼 그 사진을 열고 합격 키를 누른다. 요청을 만들지 않고 화면만 쓴다. 관리자의 불합격은 사라지지 않아야 한다.
+ * 평소처럼 그 사진을 열고 다른 의견을 남긴다. 요청을 만들지 않고 화면만 쓴다. 관리자의 불합격은 사라지지 않아야 한다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
 test.use({ viewport: { width: 1366, height: 900 } });
@@ -20,7 +19,10 @@ async function login(page: Page, username: string, password: string) {
   await page.getByRole('button', { name: '로그인', exact: true }).click();
 }
 
-test('가려진 불합격을 검사자가 화면에서 합격으로 덮어쓰지 못한다', async ({ page, browser }) => {
+test('다른 사람의 불합격을 검사자가 화면에서 합격으로 덮어쓰지 못한다', async ({
+  page,
+  browser,
+}) => {
   test.setTimeout(900_000);
   const work = mkdtempSync(join(tmpdir(), 'review-claude-'));
   const people = await browser.newContext({
@@ -116,16 +118,17 @@ test('가려진 불합격을 검사자가 화면에서 합격으로 덮어쓰지
     await second.locator(`[data-inspection-row="${photo.id}"]`).getByRole('button').first().click();
     const review = second.locator('.review');
     await expect(review.locator('h2 .mono')).toBeVisible();
-    // 화면은 앞선 불합격을 알리지 않고, 모델의 판정만 있는 사진처럼 확정 단추를 켠다.
+    // 한 사람의 불합격은 바로 모든 사람에게 불합격이다. 확정할 단추 대신 다른 의견을 받고, 누가 확정했는지는 알리지 않는다.
+    await expect(review.locator('.decide-status')).toContainText('확정함: 불합격');
     await expect(review).not.toContainText('admin');
     const answered = second.waitForResponse(
-      (r) => r.request().method() === 'POST' && r.url().endsWith('/decision'),
+      (r) => r.request().method() === 'DELETE' && r.url().includes(`/photos/${photo.id}/decision`),
     );
-    await confirmKey(second, 'p');
+    const dispute = review.getByRole('button', { name: '다른 의견으로 기록' });
+    await dispute.click();
     await expect(review.locator('.decide-armed')).toBeVisible();
-    await confirmKey(second, 'p');
+    await dispute.click();
     const response = await answered;
-    expect(response.request().postDataJSON()).toMatchObject({ decision: 'OK', override: true });
 
     const counts = (await request(run)).counts;
     const row = (await request(run + '/photos')).items.find((item: Row) => item.id === photo.id);
@@ -139,13 +142,13 @@ test('가려진 불합격을 검사자가 화면에서 합격으로 덮어쓰지
         disputedOpinion: row?.disputedOpinion,
       }),
     });
-    // B2: 일반 확정 경로의 합격은 가려진 불합격 위에서 다른 의견으로 남는다. 합격은 세지 않고, 사진은 사람을
-    // 기다리며 불합격과 그 위의 합격 의견을 함께 기록한다. 이견은 사진의 기록에 남는다.
+    // 다른 의견은 불합격을 지우지 않는다. 합격은 세지 않고, 사진은 사람을 기다리며 불합격에 이견이 있다고 기록한다.
+    // 되돌리기로 남긴 이견은 합격이라는 의견이 아니다.
     // (/review/disagreements는 두 사람 확인 목록의 결과만 담으므로 여기서 읽지 않는다. adjusted by the worker)
     expect(response.status()).toBe(200);
     expect(counts.OK ?? 0).toBe(0);
     expect(row?.needsReview).toBe(true);
-    expect([row?.disputedDecision, row?.disputedOpinion]).toEqual(['NG', 'OK']);
+    expect([row?.disputedDecision, row?.disputedOpinion ?? null]).toEqual(['NG', null]);
   } finally {
     await people.close();
     rmSync(work, { recursive: true, force: true });

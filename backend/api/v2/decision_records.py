@@ -99,7 +99,8 @@ def _schema(db):
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc):  # another connection added it first
                     raise
-    db.execute("create index if not exists mes.outbox_turn on outbox(follow, id)")   # ``_next_notice``
+    for index, by in (("outbox_turn", "follow, id"), ("outbox_corrections", "follow, due, id")):   # ``_next_notice``
+        db.execute(f"create index if not exists mes.{index} on outbox({by})")
     db.execute("create table if not exists mes.decision_revisions(id text primary key, revision integer not null)")
     db.execute("""create table if not exists mes.failed_alerts(
                id integer primary key, type text not null, body text not null,
@@ -1294,8 +1295,6 @@ def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
 
 @router.put("/decision-webhook", response_model_exclude_unset=True, openapi_extra=policy("direct"))
 def configure(project_id: str, request: Request, body: Destination) -> WebhookConfigured:
-    from . import notice_follow
-
     directory = store.v2_dir(routes._project(request))
     if body.url:
         try:
@@ -1336,7 +1335,8 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
                        coalesce(json_extract(body,'$.inputId'),json_extract(body,'$.type'),''),
                        coalesce(json_extract(body,'$.lastPhotoAt'),'')
                 from mes.outbox)""")
-        notice_follow.receiver(db, str(body.url) if body.url else None)
+        # What was told stays noted (``notice_told``): the same system usually moved to another place. A correction that
+        # waited in the queue is found again there and written anew.
         if body.url:
             token = prior_key or secrets.token_urlsafe(32)
             db.execute("insert into mes.hook values(1,?,?)",(str(body.url),token))
@@ -1452,12 +1452,17 @@ def _next_notice(db, now, decisions):
                               and i.id=case when json_valid(o.body) then json_extract(o.body,'$.decisionId') end))
                """ if decisions else f" and {NOTICE_DECISION} is null"
     # A change can queue thousands of corrections (``notice_follow``). What people and the line decide meanwhile takes
-    # turns with them, so that neither holds the other back for longer than one notice.
+    # turns with them, so that neither holds the other back for longer than one notice. A correction that the receiver
+    # refused is tried again after those that were not tried yet.
     turn = db.execute("select coalesce(max(id),0) & 1 from mes.delivery_attempts").fetchone()[0]
-    first = f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
-                where o.follow=? and (o.due<=? or o.due>?){only} order by o.id limit 1"""
-    while row := (db.execute(first, (turn, now, now + DUE_HORIZON)).fetchone()
-                  or db.execute(first, (1 - turn, now, now + DUE_HORIZON)).fetchone()):
+
+    def first(follow):
+        return db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
+                              where o.follow=? and (o.due<=? or o.due>?){only}
+                              order by {"o.due,o.id" if follow else "o.id"} limit 1""",
+                          (follow, now, now + DUE_HORIZON)).fetchone()
+
+    while row := first(turn) or first(1 - turn):
         notice = json.loads(row[1])
         if _attempt_kind(notice) != "decision":
             return row
@@ -1617,8 +1622,8 @@ def _published(directory, notice):
 def _settings(directory):
     """The project's settings now (None: they cannot be read; ``_published`` says what that means)."""
     try:
-        return store.metadata(dict(project_dir=str(directory.parent)))[0]
-    except (ApiV2Error, sqlite3.Error, OSError, ValueError):
+        return store.metadata(_manifest(directory))[0]   # lost settings are not read: that would leave empty ones behind
+    except (CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
         return None
 
 

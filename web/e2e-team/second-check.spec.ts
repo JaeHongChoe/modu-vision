@@ -465,7 +465,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(decided.status).toBe(200);
     }
-    await test.step('앞선 판정을 가리면 검사자에게 보낸 응답에서도 판정과 표시 시간이 빠진다', async () => {
+    await test.step('앞선 판정을 가리면 검사자에게 보낸 응답에서도 확인한 사람과 표시 시간이 빠진다', async () => {
       const settings = project + '/review/settings';
       const change = (secondCheckBlind: boolean) =>
         send(page, settings, 'PUT', { secondCheckPercent: 100, secondCheckBlind });
@@ -482,8 +482,10 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       }
       const photos = (await send(second, run + '/photos?awaitingSecond=true')).value.items;
       expect(photos).toHaveLength(3);
-      for (const photo of photos) expect(photo.decision).toBeNull();
-      expect((await send(second, run + '/photos?current=true&verdict=NG')).value.total).toBe(0);
+      // 현재 판정과 건수는 모든 사람에게 같다. 누가 언제 확정했는지만 알리지 않는다.
+      for (const photo of photos)
+        expect(photo).toMatchObject({ decision: 'NG', reviewer: null, reviewedAt: null });
+      expect((await send(second, run + '/photos?current=true&verdict=NG')).value.total).toBe(3);
       expect(JSON.stringify((await send(second, project + '/decisions')).value)).not.toContain(
         'visibleMs',
       );

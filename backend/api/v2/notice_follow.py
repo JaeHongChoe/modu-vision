@@ -66,7 +66,6 @@ def schema(db):
 
 def _create(db):
     db.execute("create table if not exists mes.notice_look(pixels text primary key)")
-    db.execute("create table if not exists mes.notice_receiver(id integer primary key check(id=1), url text not null)")
     # Up to which settings every record was compared, how far the comparison came, and the change it belongs to.
     db.execute("""create table if not exists mes.notice_place(
         id integer primary key check(id=1), mark text, after text not null, change text)""")
@@ -89,7 +88,6 @@ def _create(db):
              and p.pid=json_extract(body,'$.rowId')))
         from (select id,case when json_valid(body) then body end as body from mes.decisions)
         where json_extract(body,'$.verdict')='합격' and exists(select 1 from mes.hook)""")
-    db.execute("""insert or ignore into mes.notice_receiver select 1,url from mes.hook""")
     _open(db, CHANGES[0])
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
@@ -99,18 +97,6 @@ def _create(db):
         for event in ("insert", "update") if row == "new" else ("delete", "update"):
             db.execute(f"""create trigger if not exists mes.notice_{table}_{event}_{row} after {event} on {table} begin
                 insert or ignore into notice_look select pixels from notice_told where pixels={pixels} limit 1; end""")
-
-
-def receiver(db, url):
-    """Inside the change of the notice address (``url`` None: no notices any more). Another receiver was told nothing;
-    the one that stopped getting notices still holds what it had."""
-    if url is None:
-        return
-    known = db.execute("select url from mes.notice_receiver").fetchone()
-    if known and known[0] != url:
-        db.execute("delete from mes.notice_told")
-        db.execute("delete from mes.notice_look")
-    db.execute("insert or replace into mes.notice_receiver values(1,?)", (url,))
 
 
 def queued(db, identifier, oid):

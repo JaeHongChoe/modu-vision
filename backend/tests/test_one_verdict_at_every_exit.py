@@ -1421,6 +1421,11 @@ ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder), (line_notice, lin
 WAYS_OUT = {
     "decision_records._published": (notice, line_notice),
     "decision_records._deliver_one": (notice, line_notice),
+    "decision_records._still_newest": (notice, line_notice),
+    # What the receiver holds against the verdict of now, and how many notices a change would send: they queue or count,
+    # the notice itself goes the way above (``test_notice_follow_2026_12_23.py`` has the table over the conditions).
+    "notice_follow._differing": (notice, line_notice),
+    "notice_follow.expected": (notice, line_notice),
     "copy_verdict.moment": (sorted_folder, live_folder),
     "inspection.watch_copy_label": (live_folder,),
     "inspection.copy_watch_results": (live_folder,),
@@ -1434,7 +1439,7 @@ WAYS_OUT = {
     "inspection.change_decision": (change_answer,),
     "inspection.review_region": (change_answer,),
     "inspection.csv_chunks": (inspection_file,),
-    "report_tables.make_inspection": (report,),
+    "report_tables._standing": (report,),
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
