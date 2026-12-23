@@ -23,6 +23,11 @@ interface JourneyHeaderProps {
   hasProject: boolean;
   /** 운영 칸을 그리지 않는다 (사진 복원처럼 운영할 판정이 없는 작업) */
   noOperate?: boolean;
+  /**
+   * 학습 칸을 그리지 않는다 (검사자처럼 학습하지 않는 역할). 뒤의 결과 확인이 끝났는데 빈칸으로 남으면 할 일로 읽힌다.
+   * 주소로 학습 화면을 직접 연 동안에는 지금 있는 곳이므로 그린다.
+   */
+  noTrain?: boolean;
   onNavigate: (step: JourneyStep) => void;
 }
 
@@ -37,9 +42,12 @@ export function JourneyHeader({
   hasProject,
   insideOperation = false,
   noOperate = false,
+  noTrain = false,
   onNavigate,
 }: JourneyHeaderProps) {
-  const steps = noOperate ? STEP_LABELS.filter(([k]) => k !== 'operate') : STEP_LABELS;
+  const steps = STEP_LABELS.filter(
+    ([k]) => !(k === 'operate' && noOperate) && !(k === 'train' && noTrain && current !== 'train'),
+  );
   const idx = steps.findIndex(([k]) => k === current);
   return (
     <nav aria-label={app.journeyNav}>

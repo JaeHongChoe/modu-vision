@@ -24,6 +24,7 @@ import { api, call } from './site-helpers';
 type Item = {
   recipe: string;
   task: 'detection' | 'segmentation';
+  model: string;
   fileName: string;
   sha256: string;
   state: string;
@@ -37,7 +38,7 @@ const files = () => api<Files>('/server/pretrained');
 const purpose = (task: Item['task']) =>
   task === 'detection' ? '불량 위치 검출용' : '불량 영역 분할용';
 const card = (page: Page, item: Item) =>
-  page.locator('.pretrained-card', { hasText: `${purpose(item.task)} ·` });
+  page.locator('.pretrained-card', { hasText: `${purpose(item.task)} · ${item.model}` });
 
 // 시험 파일을 둘 임시 폴더. 모듈을 읽을 때가 아니라 시험 전에 만들어, 끝에 지운다.
 let scratch = '';
@@ -89,6 +90,24 @@ test('관리 화면은 요약으로 열리고 서버가 준 값과 같다', asyn
   );
   await expect(page.locator('#main')).not.toContainText(/\b0\.0 GiB/);
   expect(errors).toEqual([]);
+});
+
+test('명령이 승인하는 파일이 모두 카드로 보이고, 없어도 되는 파일은 그렇게 적는다', async ({
+  page,
+}) => {
+  const { items } = await files();
+  const optional = items.find((i) => i.recipe === 'yolox_s')!;
+  await page.goto('/admin/pretrained');
+  await expect(page.locator('.pretrained-card')).toHaveCount(items.length);
+  for (const item of items) await expect(card(page, item)).toHaveCount(1);
+  const picks = page.locator('.pretrained-card input[type=file]');
+  const names = await picks.evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')));
+  expect(new Set(names).size).toBe(names.length);
+  if (optional.state === 'missing')
+    await expect(card(page, optional)).toContainText('필수 파일이 아닙니다.');
+  // 관리 요약은 꼭 있어야 하는 두 파일만 센다
+  const { pretrained } = await api<{ pretrained: { total: number } }>('/server/admin-summary');
+  expect(pretrained.total).toBe(2);
 });
 
 async function verifyApprovalLimit(page: Page, block: Locator, button: string) {
@@ -252,7 +271,7 @@ test('게시자의 원본 파일을 올리면 전체 해시를 확인해 설치�
   installed.push(item!.fileName, `${item!.sha256}.approval.json`);
   await page.goto('/admin/pretrained');
   const upload = card(page, item!).locator('.upload-block');
-  await upload.getByLabel(`${purpose(item!.task)} 사전 학습 파일 선택`).setInputFiles(path);
+  await upload.locator('input[type=file]').setInputFiles(path);
   await expect(upload.getByText('파일을 모두 받았습니다.', { exact: false })).toBeVisible({
     timeout: 120_000,
   });
@@ -402,7 +421,7 @@ test('수신과 삭제의 응답이 불확실하면 받은 파일을 대조하�
     }
     await close();
     expect(deletes).toBe(before + 1);
-    await page.unroute(remove);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   expect(errors).toEqual([]);
 });
@@ -521,7 +540,7 @@ test('승인 응답이 비었거나 실제 상태와 다르면 설치 성공으�
     expect(await pending()).toEqual(original);
     await close();
     expect(requests).toBe(before + 1);
-    await page.unroute(path);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   // 실제 서버도 임의의 파일은 해시를 대조한 뒤 거부한다.
   await finish.click();

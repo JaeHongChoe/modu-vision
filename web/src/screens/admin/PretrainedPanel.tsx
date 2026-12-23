@@ -17,13 +17,27 @@ import { readableText } from '../../domain/readableText';
 import { lengthWarning } from '../../messages.input';
 import { pretrained as M } from '../../messages.adminSetup';
 import { install as I } from '../../messages.install';
+import { optionalPretrained as O } from '../../messages.smallrows';
 import './pretrained-install.css';
 
 function fileSize(n: number) {
   return n < 1024 ? M.bytes(n) : formatBytes(n);
 }
 
+/** 없어도 두 검사 유형을 운영에 쓸 수 있는 파일. 관리 요약의 승인 수에도 들지 않는다. */
+const isOptional = (item: PretrainedFile) => item.recipe === 'yolox_s';
+
+function stateNote(item: PretrainedFile) {
+  return isOptional(item) && (item.state === 'missing' || item.state === 'invalid')
+    ? O[item.state]
+    : M.stateNote[item.state];
+}
+
 const tone = { approved: 'ok', unapproved: 'warn', invalid: 'bad', missing: 'warn' } as const;
+
+/** 없어도 되는 파일이 없는 것은 할 일이 아니므로 색을 주지 않는다. */
+const pillTone = (item: PretrainedFile) =>
+  isOptional(item) && item.state === 'missing' ? {} : { tone: tone[item.state] };
 
 /**
  * 관리 → 사전 학습 파일: 검출·분할이 쓰는 승인 파일의 상태, 올리기(나누어 보내기·이어 올리기), 승인 근거 기록.
@@ -108,9 +122,9 @@ function FileCard({
         <h2 id={id} className="h3">
           {purpose} · {item.model}
         </h2>
-        <Pill tone={tone[item.state]}>{M.state[item.state]}</Pill>
+        <Pill {...pillTone(item)}>{M.state[item.state]}</Pill>
       </div>
-      <p className={approved ? 'small muted' : 'small'}>{M.stateNote[item.state]}</p>
+      <p className={approved ? 'small muted' : 'small'}>{stateNote(item)}</p>
       <dl className="pretrained-facts small">
         <dt>{M.fields.file}</dt>
         <dd className="mono">{item.fileName}</dd>
@@ -172,7 +186,9 @@ function FileCard({
       </dl>
       {actions.approved && (
         <p role="status" className="small form-ok">
-          {M.done(purpose, item.approvedVia === 'upload')}
+          {isOptional(item)
+            ? O.done(item.model, item.approvedVia === 'upload')
+            : M.done(purpose, item.approvedVia === 'upload')}
         </p>
       )}
       {(!canUpload || direct) && problem}
@@ -304,6 +320,7 @@ function UploadBlock({
     ? Math.floor((progress.receivedBytes / progress.sizeBytes) * 100)
     : 0;
   const busy = change.isPending;
+  const purpose = M.purpose(item.task);
   const pick = (f?: File) => {
     if (f && !busy) change.mutate({ kind: 'send', file: f });
   };
@@ -369,7 +386,7 @@ function UploadBlock({
           type="file"
           tabIndex={-1}
           className="sr"
-          aria-label={M.chooseAria(M.purpose(item.task))}
+          aria-label={M.chooseAria(isOptional(item) ? `${purpose} ${item.model}` : purpose)}
           disabled={busy}
           onChange={(e) => {
             pick(e.target.files?.[0]);
