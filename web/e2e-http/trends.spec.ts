@@ -644,7 +644,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
       await expect(evidence).toContainText('합격 후보도 사람이 확인하십시오.');
     } else await expect(evidence).toContainText(proof);
   }
-  await page.unrouteAll({ behavior: 'wait' });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   // 한도를 넘는 날에는 끝 쪽을 모르므로 마지막 시각과 일부 수를 전체처럼 말하지 않는다.
   const status = await api<{ passCriterion: { rule: string } }>(base + '/operations-status');
   expect(status.passCriterion.rule).toBe('held');
