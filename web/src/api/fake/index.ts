@@ -2609,6 +2609,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       }
       return inspections.decide(projectId, runId, rowId, decision, guard);
     },
+    async settleInspection(projectId, runId, rowId, decision, reason, guard) {
+      await sleep(80 / opts.speedUp);
+      return inspections.settle(projectId, runId, rowId, decision, reason, guard);
+    },
     async undoInspection(projectId, runId, rowId, guard) {
       await sleep(80 / opts.speedUp);
       return inspections.undo(projectId, runId, rowId, guard);
