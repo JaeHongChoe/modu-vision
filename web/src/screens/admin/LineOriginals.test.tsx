@@ -7,7 +7,7 @@ import type { Api } from '../../api';
 import { ApiProvider } from '../../api/context';
 import type { LineOriginal, LineOriginalStatus } from '../../api/lineOriginals';
 import { LineOriginalsNotice } from '../operation/LineOriginalsNotice';
-import { keepsLess, readDraft, Usage } from './LineOriginalsCard';
+import { keepsLess, LineOriginalsCard, readDraft, Usage } from './LineOriginalsCard';
 import { LinePhotoView } from './LinePhotoView';
 
 const GIB = 1024 ** 3;
@@ -42,7 +42,10 @@ const text = (node: ReactNode) =>
 function shown(node: ReactNode, key: string[], data: unknown) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(key, data);
-  const api = { lineOriginals: { photoUrl: () => '/photo' } } as unknown as Api;
+  const api = {
+    lineOriginals: { photoUrl: () => '/photo' },
+    capabilities: { simulatedAdministrator: false },
+  } as unknown as Api;
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <ApiProvider api={api}>
@@ -132,6 +135,20 @@ describe('라인 사진 정리', () => {
     const unread = text(<Usage s={{ ...status, check: { ...check, ledgerRead: false } }} />);
     expect(unread).toContain('마지막 정리 미확인');
     expect(unread).not.toContain('대조했습니다');
+  });
+
+  it('읽을 수 없는 기록이 있으면 어느 프로젝트의 정리를 왜 멈췄고 무엇을 할지 적는다', () => {
+    const card = (off: NonNullable<LineOriginalStatus['check']>['off']) =>
+      shown(<LineOriginalsCard projectId="p" targetKnown />, ['lineOriginals', 'p', 'status'], {
+        ...status,
+        check: { ...check, ledgerRead: false, off },
+      });
+    const message = '결정 기록 1건을 읽을 수 없습니다. 백업에서 이 기록을 복원하십시오.';
+    const off = card({ project: '하우징', records: 1, decisions: ['d1'], message });
+    expect(off).toContain('프로젝트 &#x27;하우징&#x27;의 라인 사진 정리를 멈췄습니다');
+    expect(off).toContain(message);
+    expect(off).not.toContain('판정 기록을 읽지 못해');
+    expect(card(null)).toContain('판정 기록을 읽지 못해 라인 사진을 정리하지 않았습니다');
   });
 
   it('없는 파일, 삭제를 보류한 사진, 알 수 없는 파일을 수와 함께 적는다', () => {

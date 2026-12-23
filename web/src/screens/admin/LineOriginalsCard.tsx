@@ -102,8 +102,12 @@ export function LineOriginalsCard({
           {s.check && !s.check.ledgerRead && (
             <WarningBox
               tone="warn"
-              title={M.ledgerUnread.title}
-              body={M.ledgerUnread.body(formatUnix(s.check.at) ?? M.notMeasured)}
+              title={s.check.off ? M.cleanupOff.title(s.check.off.project) : M.ledgerUnread.title}
+              body={
+                s.check.off
+                  ? M.cleanupOff.body(formatUnix(s.check.at) ?? M.notMeasured, s.check.off.message)
+                  : M.ledgerUnread.body(formatUnix(s.check.at) ?? M.notMeasured)
+              }
             />
           )}
           <Usage s={s} />

@@ -63,6 +63,7 @@ BLOCKED_SECONDS = 30             # after a refusal, the ledger is not read again
 MEASURE_SECONDS = 60
 SOON_DAYS = 7                    # how far ahead the photos nobody decided about are announced
 SWEEP_SECONDS = 3600
+NAMED = 5                        # damaged records the status names
 DAY = 86400
 
 REASONS = {
@@ -559,6 +560,8 @@ def _make_room(project, db, need, group):
     chosen, found = [], 0
     try:
         if need <= share:
+            with _ledger(directory) as ledger:
+                _require_readable(ledger)
             for digest, size_, _ in _passed(project, db) if group == PASSES else _removable(project, db):
                 if found >= short + share // 50:
                     break  # a little more than needed, so that the next photos fit without a new search
@@ -570,14 +573,23 @@ def _make_room(project, db, need, group):
                 found += size_
         if found >= short:
             _remove(project, db, chosen, _Why("space", kinds=(PASSED,) if group == PASSES else ORDER))
-    except Unread:
-        _log.warning("No room was made for a line photo: the decision ledger could not be read")
+    except Unread as error:
+        _log.warning("No room was made for a line photo: the decision ledger could not be read (%s)", error)
+        if isinstance(error, Damaged):  # said now, and not after the next cleanup
+            last = _fact(db, "check") or dict(heldPhotos=0, unknownPhotos=0, unknownBytes=0)
+            _fact(db, "check", dict(last, at=time.time(), **_cleanup_off(error)))
     freed = _gone(db, chosen, "space")[1]
     if over_limit() > 0 or freed < over_disk:  # also when the ledger did not confirm what the search found
         reason = "limit_reached" if over_limit() > 0 else "disk_low"
         _blocked[key] = time.monotonic() + BLOCKED_SECONDS, reason
         return reason
     return None
+
+
+def _cleanup_off(error):
+    """What the status keeps of an ``Unread``."""
+    damaged = dict(records=error.count, decisions=error.decisions) if isinstance(error, Damaged) else None
+    return dict(ledgerRead=False, damaged=damaged)
 
 
 def _missing(db, digest):
@@ -595,6 +607,15 @@ class Unread(sqlite3.OperationalError):
     """The ledger did not answer. Then nothing is known about its decisions, and nothing is deleted."""
 
 
+class Damaged(Unread):
+    """Rows of the ledger that are no record: how many, and the first of their numbers. Any of them may be about any
+    photo, so nothing is deleted in this project while there is one."""
+
+    def __init__(self, count, decisions):
+        super().__init__(f"{count} rows of the decision ledger cannot be read: {', '.join(decisions)}")
+        self.count, self.decisions = count, decisions
+
+
 @contextmanager
 def _ledger(directory):
     """The decision ledger, only for reading. One that is not there is not an empty one, and none is made."""
@@ -605,6 +626,7 @@ def _ledger(directory):
             raise Unread("the decision ledger is not there")
         # Without transactions of its own: between two statements it holds nothing that the next decision waits for.
         db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15, isolation_level=None)
+        record_recovery.as_text(db, directory)
     except (OSError, sqlite3.Error) as error:
         raise error if isinstance(error, Unread) else Unread(str(error)) from error
     with closing(db):
@@ -619,12 +641,29 @@ def _ask(ledger, sql, args=()):
         raise Unread(str(error)) from error
 
 
+def _require_readable(ledger):
+    """Whoever deletes asks this once, before anything goes. In short steps, like every reading of the whole ledger."""
+    first, last = _ask(ledger, "select coalesce(min(rowid),0), coalesce(max(rowid),-1) from main.decisions")[0]
+    count, found = 0, []
+    for mark in range(first, last + 1, PAGE):
+        rows = _ask(ledger, f"""select id from main.decisions where rowid>=? and rowid<?
+                                and {record_recovery.UNREADABLE} order by rowid""", (mark, mark + PAGE))
+        count += len(rows)
+        found += [str(identifier) for identifier, in rows[:NAMED - len(found)]]
+    if count:
+        raise Damaged(count, found)
+
+
 def _fact(db, name, value=None):
     if value is not None:
         db.execute("insert or replace into facts values(?,?)", (name, json.dumps(value)))
         return value
     row = db.execute("select value from facts where name=?", (name,)).fetchone()
     return json.loads(row[0]) if row else None
+
+
+# The other records are about inspected photos. One that does not say where it is from may be a line record.
+INSPECTED = ("run", "watch")
 
 
 def _catch_up(db, directory, ledger, pages):
@@ -645,13 +684,16 @@ def _catch_up(db, directory, ledger, pages):
             return True
         db.executemany("insert or ignore into named values(?,?)",
                        [(digest, identifier) for _, identifier, source, digest in rows
-                        if source == "api" and isinstance(digest, str)])
+                        if source not in INSPECTED and isinstance(digest, str)])
         mark = rows[-1][0]
         _fact(db, "ledger", dict(file=who, mark=mark))
     return mark >= last
 
 
-def _word(verdict, human, basis, repeats=None):
+def _word(source, verdict, human, basis, repeats=None):
+    """``UNKNOWN``, so that the photo stays, for a record that does not say in one of the three words what it was."""
+    if source != "api" or verdict not in ("재검", "합격", "불합격"):
+        return UNKNOWN
     if verdict == "재검":
         return WAITING if basis else UNSCORED
     if human or repeats:  # its own, or the one that the answer repeated
@@ -661,7 +703,7 @@ def _word(verdict, human, basis, repeats=None):
 
 def _word_sql():
     from .line_inference import BASIS_SQL
-    return (f"json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict'), {BASIS_SQL}, "
+    return (f"json_extract(body,'$.source'), json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict'), {BASIS_SQL}, "
             "json_type(body,'$.carriedDecision')='object'")
 
 
@@ -683,7 +725,7 @@ def _records(directory, db, digests, ledger=None):
             select id, json_extract(body,'$.photoHash'), at, {_word_sql()} from decisions
             where id in ({",".join("?" * len(part))})""", [identifier for identifier, _ in part])}
         for identifier, digest in part:
-            named, at, *word = rows.get(identifier, (None,) * 6)
+            named, at, *word = rows.get(identifier, (None,) * 7)
             found[digest].append((_word(*word) if named == digest else UNKNOWN, _when(at)))
     return found
 
@@ -794,7 +836,7 @@ def _find_all(db, ledger, digests):
     while mark < last:
         db.executemany("insert or ignore into named values(?,?)", _ask(ledger, """
             select json_extract(body,'$.photoHash'), id from main.decisions where rowid>? and rowid<=?
-            and json_extract(body,'$.source')='api'
+            and coalesce(json_extract(body,'$.source'),'') not in ('run','watch')
             and json_extract(body,'$.photoHash') in (select digest from temp.asked)""", (mark, mark + PAGE)))
         mark += PAGE
 
@@ -818,6 +860,7 @@ def _remove(project, db, digests, why):
                 raise Unread("the decision ledger has not been read to its end yet")
             return _records(directory, db, part, ledger)
 
+        _require_readable(ledger)
         _find_all(db, ledger, list(digests))
         for start in range(0, len(digests), 50):
             part = digests[start:start + 50]
@@ -984,6 +1027,7 @@ def sweep(project, now=None):
         removed, unknown = 0, strays
         try:
             with _ledger(directory) as ledger:
+                _require_readable(ledger)
                 if not _catch_up(db, directory, ledger, 5):
                     raise Unread("the decision ledger has not been read to its end yet")
             unknown = _adopt(directory, db, strays)
@@ -993,9 +1037,10 @@ def sweep(project, now=None):
             unknown = [stray for stray in unknown if file_of(directory, stray[0])]
             removed, found["heldPhotos"] = _clean(project, db, chosen, (pass_cutoff, cutoff),
                                                   sum(stray[1] for stray in unknown))
-        except Unread:
-            _log.warning("No line photo was removed: the decision ledger could not be read", exc_info=True)
-            found["ledgerRead"] = False
+        except Unread as error:
+            _log.warning("No line photo was removed in the project %s: the decision ledger could not be read",
+                         directory.parent.name, exc_info=True)
+            found.update(_cleanup_off(error))
         unknown = [size_ for digest, size_, *_ in unknown if file_of(directory, digest)]
         _fact(db, "check", dict(found, unknownPhotos=len(unknown), unknownBytes=sum(unknown)))
         # Every pass has a row. Once its period is over, the answer is the same without it (``hash_only``).
@@ -1111,11 +1156,23 @@ class LineOriginalNotKept(BaseModel):
     count: int
 
 
+class LineCleanupOff(BaseModel):
+    """Records that cannot be read, and any photo may be the one they need: nothing is deleted in this project."""
+    project: str
+    records: int
+    # The first of their numbers.
+    decisions: list[str]
+    # Why, and what to do.
+    message: str
+
+
 class LineOriginalCheck(BaseModel):
     """What the last hourly cleanup found."""
     at: float
     # False: the decision ledger could not be read, so no photo was removed.
     ledgerRead: bool
+    # Why it could not, when single records of it are damaged.
+    off: LineCleanupOff | None = None
     # Photos that are not deleted, however old, because the ledger does not have their decision or names another
     # photo for it.
     heldPhotos: int
@@ -1225,6 +1282,21 @@ def _group_status(directory, db, group):
                 recentRemovedForSpace=removed)
 
 
+OFF = ("결정 기록 {count:,}건을 읽을 수 없어 어느 사진이 필요한지 확인할 수 없습니다. 기간이 지나거나 공간이 부족해도 이 프로젝트의 "
+       "라인 사진은 삭제하지 않습니다. 결정 번호: {decisions}{more}. 서비스를 다시 시작하십시오. 그 뒤의 정리에서도 이 안내가 남으면 "
+       "손상되기 전의 백업에서 이 기록을 복원하십시오.")
+
+
+def _check(project, db):
+    found = _fact(db, "check") if db else None
+    if found and (damaged := found.pop("damaged", None)):
+        rest = damaged["records"] - len(damaged["decisions"])
+        found["off"] = dict(damaged, project=project.get("name") or project.get("id") or _home(project).parent.name,
+                            message=OFF.format(count=damaged["records"], decisions=", ".join(damaged["decisions"]),
+                                               more=f" 외 {rest:,}건" if rest else ""))
+    return found
+
+
 def status(project):
     from .lifecycle import capacity
     chosen = settings(store.metadata(project)[0])
@@ -1238,7 +1310,7 @@ def status(project):
             waiting, soon = _people(project, db, chosen["days"]) if db else ((0, 0), None)
         except sqlite3.Error:
             waiting, soon = (None, None), None
-        check = _fact(db, "check") if db else None
+        check = _check(project, db)
         gone = [dict(kind=kind, cause=cause, count=count) for kind, cause, count in db.execute(
             "select kind,cause,sum(count) from undecided where day>=? group by 1,2 order by 1,2",
             (int(time.time() // DAY) - 30,))] if db else []
@@ -1308,12 +1380,11 @@ def _walk(directory, where="1"):
     """Every line decision of a ledger that names a photo: ``(id, digest, word, basis)``."""
     mark = 0
     with _ledger(directory) as ledger:
-        while rows := _ask(ledger, f"""select rowid, id, json_extract(body,'$.source'), json_extract(body,'$.photoHash'),
-                                       {_word_sql()} from decisions where rowid>? and {where}
+        while rows := _ask(ledger, f"""select rowid, id, json_extract(body,'$.photoHash'), {_word_sql()} from decisions where rowid>? and {where}
                                        order by rowid limit ?""", (mark, PAGE)):
-            for _, identifier, source, digest, *word in rows:
-                if source == "api" and digest:
-                    yield identifier, digest, _word(*word), word[2]
+            for _, identifier, digest, *word in rows:
+                if word[0] not in INSPECTED and digest:
+                    yield identifier, digest, _word(*word), word[3]
             mark = rows[-1][0]
 
 

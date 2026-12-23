@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unstarted
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -313,6 +313,7 @@ class OperationsStatus(BaseModel):
     heldAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     webhookBlocked: bool = False
     heldNotices: HeldNotices | None = None
+    unreadNotices: unread_notices.UnreadNotices | None = None
     activeRejectStop: RejectStop | None = None
     exceptionWithdrawal: ExceptionWithdrawal | None = None
     missTargetReset: MissTargetReset | None = None
@@ -552,6 +553,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
             if held := decision_records.held_notices(db):
                 result["heldNotices"] = dict(count=held, reason=decision_records.NOTICE_UNREADABLE,
                                              message=decision_records.NOTICES_HELD)
+            result["unreadNotices"] = unread_notices.listed(db)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
             else:
@@ -591,7 +593,7 @@ UPGRADE_NOTICES = ("exceptionWithdrawal", "missTargetReset", "minimumReset")
 @router.post("/operations-status/upgrade-notices/acknowledge", openapi_extra=policy("direct"))
 def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNoticesAcknowledged:
     """A manager or administrator has read what an upgrade turned off or reset (releases withdrawn, a looser miss-rate
-    target or a lower stored-evaluation minimum put back). Until then the notices stay, whichever model is operating."""
+    target or a lower stored-evaluation minimum put back) and which notices could not be read (``unread_notices``). Until then the notices stay, whichever model is operating."""
     from . import access
 
     project = routes._project(request)
@@ -599,6 +601,11 @@ def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNot
         if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
             raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
         seen = [key for key in UPGRADE_NOTICES if state.pop(key, None) is not None]
+        directory = store.v2_dir(project)
+        if (directory / decision_records.FILE).is_file():
+            with decision_records.connection(directory) as db:
+                db.execute("begin immediate")
+                seen += ["unreadNotices"] if unread_notices.confirm(db) else []
         if seen:
             access.audit(state, request, "upgrade_notices_acknowledged", notices=seen)
     return UpgradeNoticesAcknowledged(acknowledged=len(seen))

@@ -18,7 +18,7 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
-from . import (decision_records, display_names, duplicate_labels, evaluation_jobs, inspection, line_originals, model_manifests,
+from . import (decision_records, display_names, duplicate_labels, evaluation_jobs, field_evidence, inspection, line_originals, model_manifests,
                pass_stops, photo_pages, receiving, record_recovery, response_models, routes, store, verdicts)
 from .decision_reasons import reason_message
 from .designation import FieldAssessment
@@ -484,8 +484,18 @@ def _line_record(project, d, expected, require_revision):
 
 def _part(d):
     """The part a photo shows, when the sender named it. Without that, only the photo itself is known."""
-    assignment = d.get("fieldAssignment") or {}
+    assignment = d.get("fieldAssignment")
+    assignment = assignment if isinstance(assignment, dict) else {}
     return d.get("partId") or (assignment.get("group") if assignment.get("approximate") is False else None)
+
+
+def _require_part(did, body):
+    """``_part`` for whoever decides on the answer. A record that cannot be read, or whose sample assignment nobody can
+    interpret, may have named a part: that is not the same as a photo that was sent without one."""
+    d = record_recovery.readable(body)
+    if d is None or not d.get("partId") and d.get("fieldAssignment") is not None and not field_evidence.assigned(d):
+        raise _record_unreadable(did)
+    return _part(d)
 
 
 def _sent_parts(project, digests, *, index=False):
@@ -505,8 +515,10 @@ def _sent_parts(project, digests, *, index=False):
         for digest, group in ids.items():
             for start in range(0, len(group), 400):
                 part = group[start:start + 400]
-                found.setdefault(digest, set()).update(_part(json.loads(body)) for body, in db.execute(
-                    f"select body from mes.decisions where id in ({','.join('?' * len(part))})", part))
+                rows = db.execute(f"select id,body from mes.decisions where id in ({','.join('?' * len(part))})", part)
+                # The index may name a record that was damaged since.
+                found.setdefault(digest, set()).update(
+                    _part(record_recovery.readable(body) or {}) if index else _require_part(did, body) for did, body in rows)
     return {digest: parts - {None} for digest, parts in found.items()}
 
 
@@ -530,7 +542,7 @@ def _known_parts(project, entries, numbers):
             for start in range(0, len(old), 400):
                 ids = list(old)[start:start + 400]
                 for did, body in db.execute(f"select id,body from mes.decisions where id in ({','.join('?' * len(ids))})", ids):
-                    found[old[did]].add(_part(json.loads(body)))
+                    found[old[did]].add(_require_part(did, body))
     return {digest: (found[digest] | set(entry.get("parts") or ()) | {entry.get("partId")}) - {None}
             for digest, entry in entries.items()}
 
@@ -590,7 +602,9 @@ def _require_unchanged(project, d, photo, state):
     must still be the one that stands, and a pass must still read pass."""
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (d["decisionId"],)).fetchone()
-        now = json.loads(row[0]) if row else {}
+        now = record_recovery.readable(row[0]) if row else {}
+        if now is None:
+            raise _record_unreadable(d["decisionId"])
         if (any(now.get(key) != d.get(key) for key in ("verdict", "humanVerdict", "lineSecondCheck"))
                 or len(now.get("overrideHistory") or []) != len(d.get("overrideHistory") or [])):
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",

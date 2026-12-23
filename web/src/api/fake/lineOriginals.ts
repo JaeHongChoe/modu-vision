@@ -15,6 +15,7 @@ export interface FakeLineOriginalsDeps {
    * 주소의 `line-photos=` 장면 (합성 값).
    *   (없음)   여유 있음        near · filling · full · disk-low   그 단계의 경고
    *   unknown  기다리는 사진 수를 확인하지 못함      empty   받은 라인 사진이 없음
+   *   damaged  읽을 수 없는 판정 기록이 있어 정리를 멈춤
    *   unread   판정 기록을 읽지 못해 정리하지 않음   check   없는 파일, 보류한 사진, 알 수 없는 파일이 있음
    */
   scene: string;
@@ -30,6 +31,8 @@ const MISSED = {
 };
 const UNNUMBERED =
   '부품 번호 없이 받은 사진이라 고정 평가에 넣을 수 없습니다. 학습에 쓰는 다른 사진이 같은 부품인지 확인할 수 없기 때문입니다. 이름표 후보로는 보낼 수 있습니다.';
+const DAMAGED =
+  '결정 기록 1건을 읽을 수 없어 어느 사진이 필요한지 확인할 수 없습니다. 기간이 지나거나 공간이 부족해도 이 프로젝트의 라인 사진은 삭제하지 않습니다. 결정 번호: line-photo-0. 서비스를 다시 시작하십시오. 그 뒤의 정리에서도 이 안내가 남으면 손상되기 전의 백업에서 이 기록을 복원하십시오.';
 const EXPIRED = '보관 기간이 지나 원본을 삭제했습니다.';
 
 /** 확정한 라인 사진 세 장: 불합격, 합격, 그리고 원본이 이미 삭제된 불합격 */
@@ -101,7 +104,11 @@ export function createFakeLineOriginals(deps: FakeLineOriginalsDeps): LineOrigin
           : [],
       check: {
         at: Date.UTC(2026, 11, 22, 3) / 1000,
-        ledgerRead: scene !== 'unread',
+        ledgerRead: scene !== 'unread' && scene !== 'damaged',
+        off:
+          scene === 'damaged'
+            ? { project: id, records: 1, decisions: ['line-photo-0'], message: DAMAGED }
+            : null,
         heldPhotos: scene === 'check' ? 2 : 0,
         unknownPhotos: scene === 'check' ? 5 : 0,
         unknownBytes: scene === 'check' ? 15 * 1024 ** 2 : 0,

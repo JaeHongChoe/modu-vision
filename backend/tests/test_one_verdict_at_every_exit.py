@@ -706,8 +706,14 @@ def rejected(case):
     as_on_screen(case.api, case, "NG")
 
 
+def rejected_directly(case):
+    """The same in one request, over the pass that stands. No screen sends it; the server takes it from any other client."""
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+
+
 FROZEN = {**{state: row for state, row in STATES.items() if row[0] in (Case.by_person, Case.by_person_with_region)},
-          "rejected after the freeze": (Case.by_person, rejected, (REJECT, REJECT, None))}
+          "rejected after the freeze": (Case.by_person, rejected, (REJECT, REJECT, None)),
+          "rejected directly after the freeze": (Case.by_person, rejected_directly, (REJECT, REJECT, None))}
 
 
 @pytest.mark.parametrize("state", FROZEN)

@@ -20,6 +20,7 @@ from backend.tests.test_api_v2 import png
 from backend.tests.test_line_originals import DAY, Line, fresh, line, outcome, sha  # noqa: F401
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze, ledger, member_of
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_one_project_stops_no_start_2026_12_23 import settings_are
 from backend.tests.test_team_server import team  # noqa: F401
 
@@ -258,6 +259,135 @@ def test_a_photo_whose_decision_is_not_found_or_names_another_photo_stays_and_is
     photos._blocked.clear()
     line.monkeypatch.setattr(photos, "limit_bytes", lambda *_, **__: 1)
     assert photos.sweep(line.project) == 0 and line.status()["photos"] == 2
+
+
+def name(key, byte=0x80):
+    """One byte of the name of a field: with the high bit set the text is no UTF-8, and SQLite goes on reading it."""
+    return lambda body: body.replace(b'"%s"' % key, b'"%s%c%s"' % (key[:1], key[1] ^ byte, key[2:]))
+
+
+# What a waiting record may look like after a disk error. A and B: before the ledger was asked for rows that are no
+# record, the cleanup deleted the photo (B: when its index was lost too). C: it stayed, and other photos went or did not.
+DAMAGE = dict(
+    A_verdict=name(b"verdict"), A_source=name(b"source"), A_basis=name(b"fieldImageAvailable"),
+    B_text=lambda body: b'"x"', B_list=lambda body: b"[1]", B_photo=name(b"photoHash"),
+    C_comma=lambda body: body[:-1] + b",}", C_value=lambda body: body.replace(b"part.png", b"p\xffrt.png"),
+    C_word=lambda body: body.replace("재검".encode(), b"\xffxx"), C_torn=lambda body: body[:len(body) // 2])
+
+
+def stored(line, item, body=None):
+    """The bytes of a record. ``body``: written in their place, as a disk leaves them, whatever the indexes would say."""
+    with sqlite3.connect(ledger_path(line)) as db:
+        found, = db.execute("select cast(body as blob) from decisions where id=?", (item["decisionId"],)).fetchone()
+        if body is not None:
+            for index, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
+                                     "and sql like '%json%'").fetchall():
+                db.execute(f'drop index "{index}"')
+            assert body != found
+            db.execute("update decisions set body=cast(? as text) where id=?", (body, item["decisionId"]))
+    return found
+
+
+def lose_index(line):
+    for path in line.folder.glob(photos.INDEX + "*"):
+        path.unlink()
+    for path in line.folder.iterdir():
+        os.utime(path, (1, 1))   # and a file that no decision names is past every period
+
+
+@pytest.mark.parametrize("index", ("index", "index lost"))
+@pytest.mark.parametrize("way", DAMAGE)
+def test_a_record_that_cannot_be_read_stops_the_cleanup_of_its_project(line, way, index):
+    waiting, decided, passed = line.send(png(60)), line.confirmed(png(61)), line.passed(png(62))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    sound = stored(line, waiting)
+    stored(line, waiting, DAMAGE[way](sound))
+    if index == "index lost":
+        lose_index(line)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 0
+    assert all((home / sha(png(number))).exists() for home, number in ((line.folder, 60), (line.folder, 61), (line.passes, 62)))
+    check = line.status()["check"]
+    assert check["ledgerRead"] is False and check["off"]["records"] == 1, check
+    assert check["off"]["project"] == "라인 사진" and check["off"]["decisions"] == [waiting["decisionId"]]
+    message = check["off"]["message"]   # why, which record, and what to do
+    assert "1건을 읽을 수 없어" in message and waiting["decisionId"] in message and "백업에서 이 기록을 복원" in message
+    stored(line, waiting, sound)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 2
+    check = line.status()["check"]
+    assert check["ledgerRead"] is True and check["off"] is None
+    assert line.photo(waiting).status_code == 200 and line.photo(decided).status_code == line.photo(passed).status_code == 404
+
+
+@pytest.mark.parametrize("index", ("index", "index lost"))
+@pytest.mark.parametrize("way", (name(b"verdict", 1), name(b"source", 1), lambda body: body.replace("재검".encode(), "재겸".encode())),
+                         ids=("verdict", "source", "word"))
+def test_a_record_that_does_not_say_what_it_was_keeps_its_photo_and_no_other(line, way, index):
+    """It can be read, and one letter of it is another one: only its own photo is in doubt."""
+    waiting, decided = line.send(png(60)), line.confirmed(png(61))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    stored(line, waiting, way(stored(line, waiting)))
+    if index == "index lost":
+        lose_index(line)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 1
+    assert (line.folder / sha(png(60))).exists() and line.original(decided)["reason"] == "expired"
+    check = line.status()["check"]
+    assert check["ledgerRead"] is True and check["off"] is None and check["heldPhotos"] == 1
+
+
+def test_no_room_is_made_while_a_record_cannot_be_read(line):
+    waiting, decided = line.send(png(60)), line.confirmed(png(61))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    sound = stored(line, waiting)
+    stored(line, waiting, name(b"verdict")(sound))
+    line.monkeypatch.setattr(photos, "limit_bytes", lambda *_, **__: int(len(png(60)) * 2.5))
+    refused = line.send(png(63))
+    assert refused["verdict"] == "재검" and line.original(refused)["reason"] == "limit_reached"
+    assert (line.folder / sha(png(60))).exists() and (line.folder / sha(png(61))).exists()
+    check = line.status()["check"]   # said at once, not after the next cleanup
+    assert check["ledgerRead"] is False and check["off"]["decisions"] == [waiting["decisionId"]]
+    stored(line, waiting, sound)
+    photos._blocked.clear()
+    assert line.original(line.send(png(64)))["state"] == "kept"
+    assert line.original(decided)["reason"] == "space" and line.photo(waiting).status_code == 200
+
+
+def test_nothing_is_deleted_when_a_record_is_damaged_after_the_cleanup_asked(line):
+    waiting, decided = line.send(png(60)), line.confirmed(png(61))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    clean = photos._clean
+
+    def damaged(*args):
+        stored(line, waiting, name(b"verdict")(stored(line, waiting)))
+        return clean(*args)
+
+    line.monkeypatch.setattr(photos, "_clean", damaged)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 0
+    assert (line.folder / sha(png(60))).exists() and (line.folder / sha(png(61))).exists()
+    assert line.status()["check"]["off"]["decisions"] == [waiting["decisionId"]] and line.original(decided)["state"] == "kept"
+
+
+def test_the_cleanup_goes_on_after_a_start_wrote_the_record_again(line):
+    waiting, decided = line.send(png(60)), line.confirmed(png(61))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    stored(line, waiting, name(b"photoHash")(stored(line, waiting)))
+    lose_index(line)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 0 and line.status()["check"]["off"]
+    _restart(line.project)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 1
+    assert line.status()["check"]["off"] is None and line.original(decided)["reason"] == "expired"
+    assert line.photo(waiting).status_code == 200
+
+
+def test_every_damaged_record_is_counted_and_the_first_ones_are_named(line):
+    items = [line.send(png(number)) for number in range(60, 67)]
+    assert photos.drain()
+    line.monkeypatch.setattr(photos, "PAGE", 2)
+    for item in items:
+        stored(line, item, b"[1]")
+    assert photos.sweep(line.project) == 0
+    off = line.status()["check"]["off"]
+    assert (off["records"], off["decisions"]) == (7, [item["decisionId"] for item in items[:5]])
+    assert "7건" in off["message"] and "외 2건" in off["message"]
 
 
 def test_every_decision_on_the_same_photo_counts_whichever_part_it_is_for(line):

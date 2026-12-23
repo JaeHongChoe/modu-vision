@@ -31,6 +31,10 @@ export const lineOriginals = {
     body: (when: string) =>
       `${when}에 확인했습니다. 기간이 지난 사진도 삭제하지 않고 남깁니다. 서버의 로그에서 판정 기록 저장소의 상태를 확인하십시오.`,
   },
+  cleanupOff: {
+    title: (project: string) => `프로젝트 '${project}'의 라인 사진 정리를 멈췄습니다`,
+    body: (when: string, message: string) => `${when}에 확인했습니다. ${message}`,
+  },
   held: (n: number) =>
     `사진 ${num(n)}장은 판정 기록에서 해당 결정을 찾지 못했거나 기록의 사진과 달라, 보관 기간이 지나도 삭제하지 않습니다. 서버 관리자에게 확인을 요청하십시오.`,
   unknown: (n: number, size: string) =>

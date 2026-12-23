@@ -4,11 +4,13 @@ worth what its record reads now.
 ``test_one_verdict_at_every_exit.py`` asks both for every state of a record. Here: a stop that begins between the first
 question and the lock, a reject, which no stop concerns, and what the comparison and the designation make of a frozen
 pass that is decided again."""
+import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, drift_reference, field_learning, model_manifests, pass_stops, routes, store
+from backend.api.v2 import carried, decision_records, drift_reference, field_learning, line_originals, model_manifests, pass_stops, routes, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import goodbad, terminal, upload  # noqa: F401
@@ -17,7 +19,7 @@ from backend.tests.test_line_originals import Line
 from backend.tests.test_one_verdict_at_every_exit import (  # noqa: F401  (fixture: later_condition)
     PASS, REJECT, REVIEW, Case, _undo, as_on_screen, kept_truth, later_condition, passed_again, photo_example, photo_truth,
 )
-from backend.tests.test_record_recovery_2026_12_23 import damage_live
+from backend.tests.test_record_recovery_2026_12_23 import damage_live, spoil
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent
 
@@ -178,6 +180,43 @@ def test_a_frozen_pass_rejected_later_is_a_defect_every_model_has_to_catch(revie
     assert store.read_state(case.project)["fieldHoldout"] == frozen
 
 
+def test_a_frozen_photo_decided_over_a_standing_decision_is_worth_the_new_one(reviewers, monkeypatch):  # noqa: F811
+    """One request without an undo before it. The screen does not send it, another client may: the server takes it with the
+    revision that stands and ``override``, and with nothing less."""
+    case = Case(reviewers, monkeypatch).by_person()
+    frozen_with_a_candidate(case, monkeypatch, model="NG", candidate="OK")
+    frozen = store.read_state(case.project)["fieldHoldout"]
+    first = compare(case).raise_for_status().json()
+
+    def send(verdict, revision, **more):
+        return stand.decide(case.api, case.run, case.summary, 1, verdict, revision, **more)
+
+    def recorded():
+        with decision_records.connection(store.v2_dir(case.project)) as db:
+            body = json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])
+        return body["verdict"], body["humanVerdict"], [(e["event"], e["decision"], e["revision"]) for e in body["overrideHistory"]]
+
+    before = recorded()
+    assert before == (PASS, "OK", [("decision", "OK", 1)])
+    for refused, code in ((send("NG", 1), "already_decided"), (send("NG", 0, override=True), "revision_conflict")):
+        assert refused.status_code == 409 and refused.json()["code"] == code, refused.text
+    assert recorded() == before and kept_truth(case) == PASS
+
+    answer = send("NG", 1, override=True)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["decision"], answer.json()["decisionRevision"]) == ("NG", 2)
+    assert recorded() == (REJECT, "NG", [("decision", "OK", 1), ("decision", "NG", 2)])
+    assert kept_truth(case) == REJECT and not waiting(case.api, case)
+    second = compare(case).raise_for_status().json()
+    assert second["items"][0]["truth"] == "NG" and second["changedSinceFreeze"] == 1
+
+    answer = send("OK", 2, override=True, visibleMs=600)
+    assert answer.status_code == 200, answer.text
+    assert recorded() == (PASS, "OK", [("decision", "OK", 1), ("decision", "NG", 2), ("decision", "OK", 3)])
+    assert kept_truth(case) == PASS and compare(case).raise_for_status().json() == first
+    assert store.read_state(case.project)["fieldHoldout"] == frozen
+
+
 def test_a_frozen_pass_that_waits_holds_the_comparison_and_says_so(reviewers, monkeypatch):  # noqa: F811
     case = Case(reviewers, monkeypatch).by_person()
     frozen_with_a_candidate(case, monkeypatch, model="OK", candidate="OK")
@@ -240,6 +279,105 @@ def test_a_record_that_cannot_be_read_waits_by_name_and_the_others_answer(team, 
     assert refused.status_code == 409 and refused.json()["code"] == "record_damaged", refused.text
     assert refused.json()["details"] == {"staleDecisionId": case.id} and case.id in refused.json()["message"]
     assert line.field("candidates", decisionId=case.id, decisionRevision=1).json()["code"] == "record_damaged"
+
+
+def same_photo_twice(line):
+    """One file, sent for two parts and decided for both, and the index of the kept photos knows both records."""
+    first, second = (line.confirmed(png(1), "NG", partId=part) for part in ("a", "b"))
+    assert line_originals.drain()
+    line_originals.sweep(line.project)
+    return first["decisionId"], second["decisionId"]
+
+
+def test_a_record_whose_text_is_no_utf8_stops_no_list_of_line_photos(team, monkeypatch):  # noqa: F811
+    """The index names it beside the other record of the same photo, and the ledger is read on a connection of its own."""
+    line = Line(team, monkeypatch)
+    first, second = same_photo_twice(line)
+    for index in ("index", "whole ledger"):
+        listed = line.api.get(line.base + "/field/line-photos").raise_for_status().json()["items"]
+        assert {row["decision"]["decisionId"] for row in listed} == {first, second}
+        if index == "whole ledger":
+            with line_originals._index(store.v2_dir(line.project)) as db:
+                db.execute("delete from facts")
+        sound = spoiled(line.project, second)
+        listed = line.api.get(line.base + "/field/line-photos").raise_for_status().json()["items"]
+        assert [row["decision"]["decisionId"] for row in listed] == [first] and listed[0]["originalAvailable"], index
+        assert line.api.get(f"{line.base}/line-originals/{first}").raise_for_status().json()["state"] == "kept"
+        with sqlite3.connect(store.v2_dir(line.project) / decision_records.FILE) as db:
+            db.execute("update decisions set body=? where id=?", (sound, second))
+        assert carried.idle(30)
+
+
+def spoiled(project, identifier):
+    with sqlite3.connect(store.v2_dir(project) / decision_records.FILE) as db:
+        sound, = db.execute("select body from decisions where id=?", (identifier,)).fetchone()
+    spoil(project, identifier)
+    return sound
+
+
+def test_a_record_whose_part_nobody_can_interpret_is_no_photo_without_a_part(team, monkeypatch):  # noqa: F811
+    line = Line(team, monkeypatch)
+    first, second = same_photo_twice(line)
+    with decision_records.connection(store.v2_dir(line.project)) as db:
+        db.execute("""update mes.decisions set body=json_set(json_remove(body,'$.partId'),'$.fieldAssignment','odd')
+                      where id=?""", (second,))
+    listed = line.api.get(line.base + "/field/line-photos").raise_for_status().json()["items"]
+    assert {row["decision"]["decisionId"] for row in listed} == {first, second}
+    for path, body in (("candidates", dict(decisionId=first, decisionRevision=1)),
+                       ("holdout", dict(decisionIds=[first], decisionRevisions={first: 1}))):
+        refused = line.field(path, **body)
+        assert refused.status_code == 409 and refused.json()["code"] == "record_damaged", refused.text
+        assert refused.json()["details"] == {"staleDecisionId": second}
+
+
+def test_a_record_that_is_damaged_before_the_lock_is_no_example(team, monkeypatch):  # noqa: F811
+    line = Line(team, monkeypatch)
+    did = line.confirmed(png(1), "NG", partId="a")["decisionId"]
+    happened = before_the_lock(monkeypatch, lambda: None)
+    require = field_learning._require_unchanged
+
+    def damaged_first(*args):
+        damage_live(line.project, did)
+        return require(*args)
+    monkeypatch.setattr(field_learning, "_require_unchanged", damaged_first)
+    refused = line.field("candidates", decisionId=did, decisionRevision=1)
+    assert happened and refused.status_code == 409 and refused.json()["code"] == "record_damaged", refused.text
+    assert not store.read_state(line.project).get("fieldCandidates")
+
+
+def say(api, case, verdict):
+    """A person's word on a photo that waits for one, over what was said of it before."""
+    row, = api.get(case.run + "/photos").raise_for_status().json()["items"]
+    stand.decide(api, case.run, case.summary, 1, verdict, row["decisionRevision"], override=row["decisionRevision"] > 0,
+                 visibleMs=700).raise_for_status()
+
+
+def test_a_reject_of_a_deleted_inspection_goes_on_holding_a_frozen_pass(reviewers, monkeypatch):  # noqa: F811
+    """The rule J2-1 at the exits of this module: until the person who gave the reject decides the picture again."""
+    case = Case(reviewers, monkeypatch).by_person()
+    assert (photo_truth(case), kept_truth(case)) == (PASS, PASS)
+    model = store.read_state(case.project)["activeModelId"]
+    again = upload(case.api, case.base, ["copy.png"])
+    summary = terminal(case.api, again)
+    say(case.other, SimpleNamespace(run=again, summary=summary), "NG")
+    assert carried.idle(30) and kept_truth(case) == REVIEW
+    case.api.post(again + "/archive", json={}).raise_for_status()
+    case.api.delete(again).raise_for_status()
+
+    def asked():
+        assert carried.idle(30) and kept_truth(case) == REVIEW
+        assert photo_example(case) == REVIEW
+        waits, = waiting(case.api, case)
+        assert waits["openable"] and "불합격" in waits["message"], waits
+        assert case.api.post(f"{case.base}/field/compare/{model}").json()["code"] == "invalid_holdout"
+
+    asked()
+    say(case.api, case, "OK")                       # somebody else's pass does not end it
+    asked()
+    waits, = waiting(case.api, case)
+    assert "삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다." in waits["message"], waits
+    say(case.other, case, "OK")
+    assert carried.idle(30) and kept_truth(case) == PASS and not waiting(case.api, case)
 
 
 @pytest.mark.parametrize("path", EXITS)
