@@ -48,6 +48,10 @@ def case(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
     return made
 
 
+def passed_by_a_person(case):
+    case.record_id = case.by_person().id
+
+
 def backed_up(case):
     team_restore.backup(Path(case.project["project_dir"]).parent.parent, case.folder / "backup.tar.gz")
 
@@ -100,7 +104,7 @@ def since(case, before):
 def test_a_re_check_of_the_backup_that_reads_as_a_pass_is_held(arrived, case):
     """The pass was held back for a second person and the receiver was told so. The check was switched off again just
     before the backup."""
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     case.receiver.status = 204
     drain(case)
     case.receiver.status = 204 if arrived else 503
@@ -134,7 +138,7 @@ def test_a_re_check_of_the_backup_that_reads_as_a_pass_is_held(arrived, case):
 
 
 def test_a_told_pass_that_ends_and_stands_again_without_a_person_is_told_as_the_re_check_only(case):
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     announced(case)
     backed_up(case)
     rejected_since(case)
@@ -161,7 +165,7 @@ def test_a_told_pass_that_ends_and_stands_again_without_a_person_is_told_as_the_
 
 @pytest.mark.parametrize("people", ("one person", "two people", "the second of two"))
 def test_a_person_who_decides_a_held_record_ends_the_hold(people, case):
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     announced(case)
     backed_up(case)
     rejected_since(case)
@@ -197,7 +201,7 @@ def test_a_person_who_decides_a_held_record_ends_the_hold(people, case):
 def test_taking_a_word_of_the_backup_back_is_no_decision(case):
     """The person takes back the pass, and then their taking back is all that was said here: a re-check. An undo alone
     lets no pass out."""
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     announced(case)
     backed_up(case)
     before = restored(case)
@@ -211,7 +215,7 @@ def test_taking_a_word_of_the_backup_back_is_no_decision(case):
 
 
 def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     announced(case)
     backed_up(case)
     restored(case)
@@ -231,7 +235,7 @@ def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
 
 
 def test_a_record_that_is_written_again_from_its_inspection_after_the_restore_is_held(case):
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     announced(case)
     spoil(case.project, case.id)
     backed_up(case)
@@ -245,7 +249,7 @@ def test_a_record_that_is_written_again_from_its_inspection_after_the_restore_is
 
 
 def test_the_pass_that_waited_still_leaves_as_itself_and_is_not_on_the_list(case):
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     case.receiver.status = 503
     drain(case)
     (number,), (notice,) = case.receiver.numbers, case.receiver.sent
@@ -298,7 +302,7 @@ def test_new_numbers_stand_above_the_backup_whatever_the_clock_says(two_projects
 
 def test_a_reject_after_the_restore_stands_above_a_later_clock(case, monkeypatch):
     """The clock of the new server is one day behind the one of the original server."""
-    case.by_person().record_id = case.id
+    passed_by_a_person(case)
     announced(case)
     backed_up(case)
     clock(monkeypatch, decision_records, seconds=86400)

@@ -774,14 +774,14 @@ def _shown_time(moment):
 def _check_clock(manifest, acknowledged):
     """A clock that is before the time of the backup is wrong, or was when the backup was made. The notices after a restore
     are numbered from it, so an administrator looks first. ``acknowledged``: they know that the time of the backup is the
-    wrong one. A time that cannot be read is refused with the comparison of the archive, and an old archive has none."""
-    from backend.api.v2.operation_trends import decision_time_utc
-
+    wrong one. A time that cannot be read is refused with the comparison of the archive, and an old archive has none.
+    (Nothing of the server is imported here: that makes the state folder in the place that has to be empty.)"""
     try:
-        taken = decision_time_utc(json.loads(manifest)["snapshot_at"])
+        taken = datetime.fromisoformat(json.loads(manifest)["snapshot_at"])
+        earlier = _now() < taken
     except (ValueError, OverflowError, KeyError, TypeError):
         return
-    if _now() < taken and not acknowledged:
+    if earlier and not acknowledged:
         raise ValueError(f"이 서버의 시각 {_shown_time(_now())}이 백업을 만든 시각 {_shown_time(taken)}보다 이릅니다. 서버의 시각을 "
                          "맞춘 뒤 다시 복원하십시오. 백업을 만든 시각이 잘못 기록된 것을 확인했으면 --ack-earlier-clock 옵션을 붙여 "
                          "다시 실행하십시오.")
