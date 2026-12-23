@@ -358,7 +358,7 @@ def test_25_photos_and_archive(reviewers, monkeypatch):
         monkeypatch.setattr(report_tables, "display_zone", lambda request: timezone.utc)
         tables = report_tables.make_inspection(req, project, inspection.home(project) / run_id(run),
                                                datetime.now(timezone.utc))
-        assert dict(tables[0].rows)["현재 재검"] == 25 - rejects
+        assert dict(tables[0].rows)["확인 대기"] == 25 - rejects
 
     compare(3)
     vote(other, base, run, "OK")

@@ -69,6 +69,13 @@ class Item:
                                                   for i in made if i["photoHash"]})
         return made
 
+    def deleted_run(self, run):
+        """The records of ``run`` are those of an inspection that a person deleted: they stay as they were. An
+        inspection that is only not there holds every pass of its records (``pass_stops``)."""
+        with store.transaction(self.project) as state:
+            state.setdefault("archivedInspections", {})[run] = dict(deletedAt=self.clock.isoformat())
+        return run
+
     def capacity(self, **value):
         current = self.api.get(self.base + "/evaluation-sheets").json()["capacity"]
         response = self.api.put(self.base + "/evaluation-sheet-capacity", json=dict(value, expected=current))
@@ -188,7 +195,7 @@ def test_a_verdict_waiting_for_the_second_person_is_not_complete_and_its_miss_co
 def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     ready(item)
     before = item.preview()["photos"][group]
-    run = "c" * 32
+    run = item.deleted_run("c" * 32)
     item.add(decision, source="run", runId=run, rowId=1, decisionId=f"{run}-1", overrideHistory=[
         dict(pid=1, revision=1, event="decision", decision=decision, actor="inspector", at=item.clock.isoformat(),
              act=dict(kind="decide", verdict=decision))])
@@ -205,7 +212,8 @@ def test_one_function_says_whether_a_second_person_is_missing(item, monkeypatch,
     """``decision_records.needs_second_check``: the sheet keeps no rule of its own beside it."""
     ready(item)
     good = item.preview()["photos"]["good"]
-    waits, = item.add("OK", source=source)
+    run = item.deleted_run("d" * 32)
+    waits, = item.add("OK", source=source, **(dict(runId=run, rowId=1, decisionId=run + "-1") if source == "run" else {}))
     assert item.preview()["photos"]["good"] == good + 1
     real = ledger.needs_second_check
     monkeypatch.setattr(ledger, "needs_second_check",

@@ -161,8 +161,6 @@ def _read_one(did, record, state, stops, modes, directory):
     word = shown.get("humanVerdict") or (shown.get("carriedDecision") or {}).get("decision")
     item["person"] = word if word in ("OK", "NG") else None
     item["state"] = verdict_state(dict(shown, verdict=item["now"]), state, said)
-    if item["state"] in ("OK", "NG", "settled") and not decision_records.legible(record):
-        item["state"] = "unproven"  # an entry that cannot be read could have been anything: no favourable evidence
     if damaged(item) and item["state"] in OPEN:
         raise ValueError("The record was damaged and nobody has decided it again")
     rejected = item["person"] == "NG" and item["state"] != "closed"
@@ -188,8 +186,7 @@ def verdict_state(record, state, said):
     * ``disputed``: people disagree and a manager has still to settle it. ``settled``: a manager did, and somebody's
       other opinion stands: the verdict holds, and it is no favourable evidence.
     * ``carried``: a verdict taken over from another record, or a good that may be one.
-    * ``unproven``: a person said good of a photo that is not proven to show its part, or the history of the record holds
-      an entry nobody can read (``read_records``). It is no favourable evidence.
+    * ``unproven``: a person said good of a photo that is not proven to show its part. Nobody can answer it better.
     * ``closed``: a photo without a result that was closed as rejected."""
     history = record.get("overrideHistory") or []
     human = record.get("humanVerdict") or (record.get("carriedDecision") or {}).get("decision")

@@ -207,15 +207,19 @@ MISSED, WAITS, CLEAR = ("hold", 1), ("hold", 0), ("expandable", 0)
     ([said("a", "NG", 1), said("process-token", "OK", 2), said("c", "OK", 3)], MISSED),
     ([said("process-token", "NG", 1), said("process-token", "OK", 2)], CLEAR),
     ([said("", "NG", 1), said("", "OK", 2)], MISSED),
+    # After an undo its author has no standing statement: what they said before is history, a reject as much as a good
+    # (ruling of 2026-12-23). Only their saying it again brings the reject back.
     ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
-      said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("c", "OK", 4)], MISSED),
+      said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("c", "OK", 4)], CLEAR),
+    ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
+      said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("a", "NG", 4), said("c", "OK", 5)], MISSED),
     # An undo restores nothing, also as an opinion: only b said good after c's reject.
     ([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
       said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], MISSED)],
     ids=["one-passes", "confirmed", "one-passes-a-dispute", "one-good-came-before", "two-pass-and-nobody-settles",
          "one-settles", "two-settle", "taken-back", "own-correction",
          "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass", "the-one-user-corrects",
-         "nameless-correction", "undo-of-a-dispute", "undo-brings-no-pass-back"])
+         "nameless-correction", "undo-of-a-dispute", "undo-of-a-dispute-and-rejected-again", "undo-brings-no-pass-back"])
 def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, expected):
     """The rules are those of ``opinions``: two people with accounts of their own say good after the defect opinion."""
     ready(item)
@@ -567,7 +571,7 @@ def rewrite(item, record, body):
 
 
 @pytest.mark.parametrize("damage", [
-    lambda record: json.dumps(record)[:-1],                                      # cut off
+    lambda record: json.dumps(record)[:-1] + ",}",                               # no JSON, but SQLite can index it
     lambda record: "[1]",                                                        # no record
     lambda record: json.dumps(dict(record, time="yesterday")),
     lambda record: json.dumps(dict(record, receivedAt=1e300)),
@@ -576,7 +580,7 @@ def rewrite(item, record, body):
     lambda record: json.dumps(dict(record, photoHash=["a"])),
     lambda record: json.dumps(dict(record, initialReasons=["record_damaged"], modelId="unknown", humanVerdict=None,
                                    verdict="재검", overrideHistory=[]))],        # what the server put in its place
-    ids=["cut-off", "no-record", "no-time", "no-arrival", "no-history", "no-assignment", "no-photo", "replaced"])
+    ids=["no-json", "no-record", "no-time", "no-arrival", "no-history", "no-assignment", "no-photo", "replaced"])
 def test_a_record_that_cannot_be_read_holds_the_sheet_by_name_and_everything_else_is_counted(item, damage):
     """It could be a missed defect of this model. No period leaves it out, and the page and the document still come."""
     ready(item)
@@ -609,23 +613,25 @@ def test_a_damaged_record_that_was_decided_again_is_no_evidence_and_not_passed_o
 
 def test_a_number_that_json_does_not_know_is_no_damage(item):
     ready(item)
-    record, = item.add("NG", candidate=True, name="odd.png", inputStats=dict(mean=float("nan")))
+    record, = item.add("NG", candidate=True, name="odd.png")
+    rewrite(item, record, json.dumps(dict(record, inputStats=dict(mean=float("nan")))))
     sheet = item.preview()
     assert codes(sheet) == ["missed_defects"] and sheet["misses"]["missedParts"] == 1
 
 
-@pytest.mark.parametrize("truth,group", [("NG", "ineligible"), ("OK", "unconfirmed")])
+@pytest.mark.parametrize("truth,group", [("NG", "conflicting"), ("OK", "unconfirmed")])
 def test_a_history_with_an_entry_nobody_can_read_is_no_favourable_evidence(item, truth, group):
-    """The entry could have been anything. The pass is none at any exit, so somebody has to decide it again."""
+    """The entry could have been anything: ``opinions`` reads it as a dispute that never ends, and the pass is none at
+    any exit. The sheet holds until somebody decides the photo again."""
     ready(item)
     before = item.preview()["photos"]
-    run = "e" * 32
+    run = item.deleted_run("e" * 32)
     entry = dict(at=item.clock.isoformat(), actor="inspector", decision=truth, revision=1, pid=1,
                  act=dict(kind="decide", verdict=truth))
     item.add(truth, source="run", runId=run, rowId=1, decisionId=run + "-1", overrideHistory=["?", entry])
     after = item.preview()
     assert after["photos"] == dict(before, total=before["total"] + 1, **{group: before[group] + 1})
-    assert codes(after) == ([] if truth == "NG" else ["unconfirmed"])
+    assert codes(after) == [group]
 
 
 def test_an_inspection_that_cannot_be_opened_does_not_stop_the_reading_of_the_others(item, monkeypatch):
