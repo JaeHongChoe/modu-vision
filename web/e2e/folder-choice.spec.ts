@@ -152,7 +152,7 @@ test('판정별 복사: 다른 라인의 대상만 있으면 고르지 않고 �
     history.pushState(null, '', to);
     dispatchEvent(new PopStateEvent('popstate', { state: null }));
   }, third.pathname + third.search);
-  await expect(page.locator('#main')).toContainText('폴더 검사 3라인 입고');
+  await expect(page.locator('#main')).toContainText("서버 폴더 '3라인 입고'");
   await expect(target(page)).toHaveValue('');
   if (!(await target(page).isVisible()))
     await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();

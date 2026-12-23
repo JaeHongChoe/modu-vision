@@ -1,8 +1,10 @@
-/* 서버 폴더를 고르기 전의 안내 한 줄. 선택 상자와 단추가 한 줄에 있으면 그 아래에 둔다. */
+/* 서버 폴더를 고르기 전의 안내 한 줄과 고른 폴더의 전체 이름. 선택 상자와 단추가 한 줄에 있으면 그 아래에 두어,
+   폴더를 고를 때 단추가 자리를 옮기지 않게 한다. */
 .folder-required {
   color: var(--text);
 }
-.row > .folder-required {
+.row > .folder-required,
+.row > .folder-selected {
   order: 1;
   flex-basis: 100%;
 }
