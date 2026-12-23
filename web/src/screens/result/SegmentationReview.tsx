@@ -181,40 +181,54 @@ export function SegmentationReview({
 /**
  * 영역 분할 결과의 10초 판단 (제목, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일). 결과 화면과 검사 시작 화면이 같이 쓴다.
  * 시험 사진이 있으면 시험 사진으로, 없으면 검증 사진으로 센다 (서버의 validationRecall과 같은 사진).
+ * 다만 검증 사진에서 위치를 거의 찾지 못한 모델은 시험 사진의 수와 관계없이 서버가 보류하므로
+ * (localization_gate.weaker_segmentation_counts) 그때는 검증 사진의 수를 보인다.
  * 숫자는 서버의 재현율이고, 이전 서버만 사진 행에서 센다.
  */
 export function segmentationReading(facts: SegmentationResults, holdReason?: string | null) {
-  const validationDefects = facts.photos.filter((p) => p.split === 'val' && p.defective);
-  const split = facts.photos.some((p) => p.split === 'test') ? 'test' : 'val';
-  const shownDefects = facts.photos.filter((p) => p.split === split && p.defective);
-  const shown: Record<string, { found: number; missed: number; false: number }> = {};
-  for (const photo of facts.photos.filter((p) => p.split === split))
-    for (const [cls, c] of Object.entries(photo.perClass)) {
-      const sum = (shown[cls] ??= { found: 0, missed: 0, false: 0 });
-      sum.found += c.found;
-      sum.missed += c.missed;
-      sum.false += c.false;
-    }
-  const located = (photos: typeof shownDefects) =>
-    photos.filter((p) => Object.values(p.perClass).some((c) => c.found > 0)).length;
-  const localized = located(validationDefects);
+  const cohort = (split: 'val' | 'test') => {
+    const photos = facts.photos.filter((p) => p.split === split);
+    const defects = photos.filter((p) => p.defective);
+    const perClass: Record<string, { found: number; missed: number; false: number }> = {};
+    for (const photo of photos)
+      for (const [cls, c] of Object.entries(photo.perClass)) {
+        const sum = (perClass[cls] ??= { found: 0, missed: 0, false: 0 });
+        sum.found += c.found;
+        sum.missed += c.missed;
+        sum.false += c.false;
+      }
+    const found = Object.values(perClass).reduce((n, c) => n + c.found, 0);
+    const total = Object.values(perClass).reduce((n, c) => n + c.found + c.missed, 0);
+    return {
+      split,
+      photos,
+      defects,
+      perClass,
+      localized: defects.filter((p) => Object.values(p.perClass).some((c) => c.found > 0)).length,
+      // 서버의 sufficient_localization과 같은 경계
+      insufficient: total > 0 && found <= total * 0.1,
+    };
+  };
+  const validation = cohort('val');
+  const test = cohort('test');
+  const shown = test.photos.length > 0 && !validation.insufficient ? test : validation;
   const reading = denseReading({
-    split,
-    validationRecall: facts.validationRecall,
+    split: shown.split,
+    // 서버의 재현율은 시험 사진이 있으면 시험 사진의 값이다.
+    validationRecall:
+      shown === validation && test.photos.length > 0 ? null : facts.validationRecall,
     validationGood:
-      split === 'test'
-        ? facts.photos.filter((p) => p.split === 'test' && !p.defective).length
-        : facts.recallFirstSorting?.good,
+      shown === test ? test.photos.length - test.defects.length : facts.recallFirstSorting?.good,
     pretrainedWeights: facts.pretrainedWeights,
     pretrainedRequired: facts.pretrainedRequired,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
-    perClass: shownDefects.length > 0 ? shown : facts.perClass,
+    perClass: shown.defects.length > 0 ? shown.perClass : facts.perClass,
     legacyPhoto:
-      shownDefects.length > 0 ? { hit: located(shownDefects), total: shownDefects.length } : null,
+      shown.defects.length > 0 ? { hit: shown.localized, total: shown.defects.length } : null,
   });
-  return { reading, validationDefects, localized };
+  return { reading, validationDefects: validation.defects, localized: validation.localized };
 }
 
 export function SegmentationSummary({
