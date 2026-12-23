@@ -13,10 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  integrations:
-    name: line integrations on Linux
+  team-browser:
+    name: browser specs against a real backend
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 170
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,22 +27,52 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
-      - name: Install pinned dependencies
+          cache: pip
+          cache-dependency-path: |
+            build/ci/requirements-ubuntu-py313-cpu.lock
+            deploy/engine-cpu.txt
+      - name: Install locked CPU environment
         run: |
-          # The commissioning, doctor, replay and soak tests start the real server, so they need its environment.
           python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
-          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
-          python -m pip check || true
-      - name: Line integration tests
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Korean fonts the screens are designed with
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Second interpreter for the training engine
+        run: |
+          python -m venv .team-engine
+          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
+      - name: Feature engine weights (the optional file the installer fetches on request, checked against the listed hash)
+        run: |
+          mkdir -p "$RUNNER_TEMP/weights"
+          line=$(awk -F'\t' '$2=="resnet18.a1.safetensors"' deploy/optional-weights.tsv)
+          sha=$(printf '%s' "$line" | cut -f3); url=$(printf '%s' "$line" | cut -f4)
+          test -n "$sha" && test -n "$url"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
+          echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
+      - name: Browser specs against a real backend
+        working-directory: web
         env:
-          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
-        run: python -m pytest -q -rs integrations/tests --junitxml=junit-integrations.xml
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
+        run: |
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh 'e2e-team/line-review.spec.ts' 'e2e-team/line-resume.spec.ts' 'e2e-team/second-check.spec.ts' 'e2e-team/waiting-pass.spec.ts' 'e2e-team/review-claude-guard.spec.ts' 'e2e-team/roles.spec.ts' --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-integrations
-          path: junit-integrations.xml
+          name: junit-team-browser
+          path: web/junit-team-browser.xml
           retention-days: 7
           if-no-files-found: ignore
 
