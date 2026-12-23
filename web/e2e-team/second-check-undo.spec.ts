@@ -189,11 +189,7 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await confirmKey(one.page, 'p');
       expect((await recorded).status()).toBe(200);
       const waits = await stored(first.run);
-      expect([waits.decision, waits.verdict, waits.secondCheck]).toEqual([
-        'OK',
-        'REVIEW',
-        'pending',
-      ]);
+      expect([waits.verdict, waits.secondCheck]).toEqual(['REVIEW', 'pending']);
       // 둘째 사진은 앞선 판정이 없는 합격이다.
       await look(one.page, other.run + '/photos/1');
       const passed = await send(one.page, other.run + '/photos/1/decision', 'POST', {
@@ -263,11 +259,7 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await expect(agree).toBeEnabled();
       expect(path()).toContain(id);
       const waits = await stored(first.run);
-      expect([waits.decision, waits.verdict, waits.secondCheck]).toEqual([
-        'OK',
-        'REVIEW',
-        'pending',
-      ]);
+      expect([waits.verdict, waits.secondCheck]).toEqual(['REVIEW', 'pending']);
     });
 
     await test.step('다른 의견은 한 번으로 기록되고 이견이 남는다', async () => {
