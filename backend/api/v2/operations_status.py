@@ -13,7 +13,7 @@ from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, photo_pages, routes, store
 from .model_kind import active_model
-from . import watch
+from . import server_certificate, watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -602,6 +602,7 @@ def queue_alerts(project, *, now=None):
     active.update({("storage", issue): (None, dict(
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
     )) for issue in current["storageIssues"]})
+    active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         db.execute("begin immediate")
         db.execute("""create table if not exists mes.input_stopped(

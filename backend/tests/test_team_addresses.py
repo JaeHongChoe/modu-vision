@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.team_server import make_app, own_address
+from backend.team_server import link_first, make_app, own_address
 from backend.tests.oidc_provider import OidcProvider
 from backend.tests.test_installer_first_day import certificate_text, free_port, run, site  # noqa: F401
 from backend.tests.test_team_server import PASSWORD
@@ -121,6 +121,13 @@ def test_what_is_not_one_exact_address_is_not_accepted(text):
         own_address(text)
 
 
+def test_the_address_for_links_is_the_first_unless_another_is_given():
+    assert link_first((NAME, NUMBER, NAME)) == GIVEN
+    assert link_first(GIVEN, NUMBER) == (NUMBER, NAME)
+    with pytest.raises(ValueError, match='--link-origin'):
+        link_first(GIVEN, STRANGERS[0])
+
+
 def test_the_command_line_stops_on_a_wrong_address(tmp_path):
     (tmp_path / 'data').mkdir()
     reply = subprocess.run([sys.executable, '-m', 'backend.team_server', 'serve', '--data', str(tmp_path / 'data'),
@@ -213,6 +220,39 @@ def test_an_address_added_later_reaches_the_service_and_the_certificate(site):
     # The former address is gone from the service as soon as it is not given any more.
     register(site, '192.0.2.10', port=port).check_returncode()
     assert 'vision.test' not in re.search('ExecStart=.*', unit_of(site)).group()
+
+
+def test_the_address_for_links_is_a_value_of_its_own(site):
+    given = {'MV_ADDRESSES': 'vision.test 192.0.2.10'}
+    refused = run(site, 'install', extra={**given, 'MV_LINK_ADDRESS': '192.0.2.1'})
+    assert refused.returncode == 2 and 'MV_LINK_ADDRESS' in refused.stderr
+    reply = run(site, 'install', extra={**given, 'MV_LINK_ADDRESS': '192.0.2.10'})
+    assert ' --origin https://192.0.2.10:8443 --link-origin https://192.0.2.10:8443\n' in reply.stdout, reply.stderr
+    port = free_port()
+    first = register(site, 'vision.test', '192.0.2.10', port=port)
+    assert f'링크에 쓰는 주소: https://vision.test:{port} ' in first.stdout and '--link-origin' not in unit_of(site)
+    link = f'https://192.0.2.10:{port}'
+    other = register(site, 'vision.test', '192.0.2.10', port=port, extra=('--self-signed', '--link-origin', link))
+    assert f'링크에 쓰는 주소: {link} ' in other.stdout, other.stderr
+    assert f' --origin {link} --link-origin {link} --cert ' in unit_of(site)
+    wrong = register(site, 'vision.test', port=port, extra=('--self-signed', '--link-origin', link))
+    assert wrong.returncode == 2 and '--link-origin' in wrong.stderr
+
+
+@pytest.mark.parametrize('given, link, code, said', [
+    ('vision.test, 192.0.2.10', '', 0, ('접속 주소: vision.test 192.0.2.10', '링크에 쓸 주소: vision.test ')),
+    ('vision.test 192.0.2.10', '192.0.2.10', 0, ('링크에 쓸 주소: 192.0.2.10 ',)),
+    ('vision.test', '192.0.2.10', 1, ('실패', '192.0.2.10')),
+    ('https://vision.test', '', 1, ('실패',)),
+    ('', '192.0.2.10', 1, ('실패', 'MV_ADDRESSES')),
+    ('', '', 0, ('주의', 'MV_ADDRESSES')),
+])
+def test_the_check_before_the_installation_names_the_address_for_links(given, link, code, said):
+    root = Path(__file__).parents[2]
+    reply = subprocess.run(['bash', 'deploy/check-addresses'], cwd=root, capture_output=True, text=True, timeout=30,
+                           env={'PATH': '/usr/bin:/bin', 'MV_ADDRESSES': given, 'MV_LINK_ADDRESS': link})
+    assert reply.returncode == code and all(text in reply.stdout for text in said), reply.stdout
+    assert 'deploy/check-addresses || failed=1' in (root / 'deploy/check-prerequisites').read_text()
 
 
 def test_an_issued_certificate_is_kept_and_the_missing_address_is_named(site):

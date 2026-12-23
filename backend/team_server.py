@@ -129,6 +129,14 @@ def own_address(text):
     return 'https://' + host + ('' if parts.port in (None, 443) else f':{parts.port}')
 
 
+def link_first(origins, link=None):
+    """The addresses, each once, with the one for links in front (``make_app`` puts the first one in every link)."""
+    origins = tuple(dict.fromkeys(origins))
+    if link and link not in origins:
+        raise ValueError('--link-origin must be one of the --origin addresses')
+    return tuple(dict.fromkeys((link, *origins))) if link else origins
+
+
 def address_refusal(request, origins):
     """Why this request does not count as sent by the server's own page, or None.
 
@@ -716,7 +724,9 @@ def main():
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8443)
     parser.add_argument('--origin', action='append',
-                        help='an address people open (repeat for each: a name, an IP address); the first is the main one')
+                        help='an address people open (repeat for each: a name, an IP address)')
+    parser.add_argument('--link-origin', help='the one of these addresses that every link outside the browser uses: '
+                        'alert mail, company sign-in, the assistant (the first --origin unless given)')
     parser.add_argument('--cert')
     parser.add_argument('--key')
     parser.add_argument('--behind-proxy', action='store_true')
@@ -832,7 +842,8 @@ def serve(parser, args, data):
 
     os.environ["MODU_REQUIRE_DENSE_REGISTRATION"] = "1"
     try:
-        origins = tuple(dict.fromkeys(map(own_address, args.origin or ['https://localhost:8443'])))
+        origins = link_first(map(own_address, args.origin or ['https://localhost:8443']),
+                             args.link_origin and own_address(args.link_origin))
     except ValueError as error:
         parser.error(str(error))
     if args.behind_proxy:
@@ -842,6 +853,8 @@ def serve(parser, args, data):
         parser.error('Supply --cert and --key or --behind-proxy')
     app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', origins, args.device,
                    SessionPolicy.from_environment(), behind_proxy=args.behind_proxy)
+    from backend.api.v2 import server_certificate
+    server_certificate.serve(None if args.behind_proxy else args.cert)
     # Bound HTTP draining so the lifespan can cancel training before the service stop deadline.
     uvicorn.run(app, host=args.host, port=args.port, ssl_certfile=args.cert, ssl_keyfile=args.key,
                 proxy_headers=args.behind_proxy, forwarded_allow_ips='127.0.0.1', access_log=False,

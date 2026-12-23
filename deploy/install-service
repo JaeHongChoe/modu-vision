@@ -3,12 +3,13 @@
 # real paths (the files in deploy/ assume ~/modu-vision and the default data folder).
 #
 #   deploy/install-service [--port 8443] [--host 0.0.0.0] [--origin https://vision.example.internal:8443]
-#                          [--origin https://192.0.2.10:8443] [--cert FILE --key FILE | --self-signed] [--replace] [--no-start]
+#                          [--origin https://192.0.2.10:8443] [--link-origin https://192.0.2.10:8443]
+#                          [--cert FILE --key FILE | --self-signed] [--replace] [--no-start]
 #
 # Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
 # ~/.config/modu-team/env (mode 600). Keep existing settings unless the operator explicitly supplies new roots.
-# Repeat --origin for every address people type in the browser. Sign-in works at these addresses only; the first one
-# stands in alert mail and company sign-in. To add or change an address: stop the service, run this again with all of
+# Repeat --origin for every address people type in the browser. Sign-in works at these addresses only. --link-origin
+# says which of them every link uses (alert mail, company sign-in, assistant); without it, the first. To add or change an address: stop the service, run this again with all of
 # them. --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin names when they do not exist, and renews
 # a pair made by deploy/self-signed-cert that does not name them all. An issued certificate is never replaced; a
 # warning names the addresses it lacks.
@@ -18,12 +19,13 @@ umask 077
 cd "$(dirname "$0")/.."
 root=$PWD
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
-port=8443 host= origins=() cert= key= start=1 self_signed=0 replace=()
+port=8443 host= origins=() link= cert= key= start=1 self_signed=0 replace=()
 while (($#)); do
     case $1 in
         --port) port=$2; shift;;
         --host) host=$2; shift;;
         --origin) origins+=("$2"); shift;;
+        --link-origin) link=$2; shift;;
         --cert) cert=$2; shift;;
         --key) key=$2; shift;;
         --no-start) start=0;;
@@ -45,6 +47,11 @@ for origin in "${origins[@]}"; do
         exit 2
     }
 done
+if [[ -n $link ]]; then
+    given=0
+    for origin in "${origins[@]}"; do [[ $origin != "$link" ]] || given=1; done
+    ((given)) || { echo "--link-origin에는 --origin으로 적은 주소 가운데 하나를 그대로 적으십시오: $link" >&2; exit 2; }
+fi
 cert=${cert:-$data/tls/server.crt}
 key=${key:-$data/tls/server.key}
 for path in "$data" "$cert" "$key"; do
@@ -163,7 +170,7 @@ else
     echo "기존 서비스 환경 파일을 사용합니다. $config/env"
 fi
 
-args="--port $port$(printf ' --origin %s' "${origins[@]}") --cert $(word "$cert") --key $(word "$key")"
+args="--port $port$(printf ' --origin %s' "${origins[@]}")${link:+ --link-origin $link} --cert $(word "$cert") --key $(word "$key")"
 [[ -z $host ]] || args="--host $(word "$host") $args"
 render() {
     local line
@@ -197,3 +204,4 @@ else
     echo "시작하려면: systemctl --user daemon-reload && systemctl --user enable --now modu-team modu-team-backup.timer"
 fi
 echo "접속 주소: ${origins[*]}"
+echo "링크에 쓰는 주소: ${link:-${origins[0]}} (알림 메일, 사내 계정 로그인, 도우미)"

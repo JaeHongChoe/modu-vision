@@ -1474,14 +1474,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "certificate_ending";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "certificate_ending";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -4085,7 +4085,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "certificate_ending" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -4305,6 +4305,12 @@ export type Send = {
   decisionId: string;
   flagged?: boolean;
   decisionRevision?: number | null;
+};
+
+export type ServerCertificate = {
+  state: "none" | "valid" | "ending" | "ended" | "unreadable";
+  daysLeft?: number | null;
+  endsOn?: string | null;
 };
 
 export type ServerDiskReport = {
@@ -8095,6 +8101,11 @@ export interface Operations {
   "GET /api/v2/server/backups": {
     responses: {
       "200": BackupOverview;
+    };
+  };
+  "GET /api/v2/server/certificate": {
+    responses: {
+      "200": ServerCertificate;
     };
   };
   "GET /api/v2/server/disk-usage": {

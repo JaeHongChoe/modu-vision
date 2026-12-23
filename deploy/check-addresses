@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# The addresses given for the installation (MV_ADDRESSES) and the one every link will use (MV_LINK_ADDRESS, the first
+# unless given), in the lines of deploy/check-prerequisites. Exit 1 when one of them cannot be used. Changes nothing.
+set -uo pipefail
+read -r -a addresses <<< "$(tr ',' ' ' <<< "${MV_ADDRESSES:-${MV_TLS_NAME:-}}")"
+link=${MV_LINK_ADDRESS:-${addresses[0]:-}}
+fail() { printf '  실패  %s\n' "$1"; exit 1; }
+if ((!${#addresses[@]})); then
+    [[ -z $link ]] || fail "MV_LINK_ADDRESS만 있고 MV_ADDRESSES가 없습니다. 사용자가 입력할 주소를 모두 MV_ADDRESSES에 적으십시오."
+    printf '  주의  %s\n' "접속 주소를 정하지 않았습니다. 사용자가 입력할 서버 이름과 IP 주소를 MV_ADDRESSES에 적으십시오."
+    exit 0
+fi
+for address in "${addresses[@]}"; do
+    [[ $address =~ ^[A-Za-z0-9.:-]+$ ]] || fail "접속 주소 $address. https://와 포트 없이 서버 이름이나 IP 주소만 적으십시오."
+done
+[[ " ${addresses[*]} " == *" $link "* ]] || fail "링크에 쓸 주소 $link. MV_ADDRESSES에 적은 주소 가운데 하나를 그대로 적으십시오."
+printf '  확인  %s\n' "접속 주소: ${addresses[*]}" "링크에 쓸 주소: $link (알림 메일, 사내 계정 로그인, 도우미)"
+if ((${#addresses[@]} > 1)); then
+    echo "        사내 DNS에 이름이 없는 PC가 있으면 IP 주소를 MV_LINK_ADDRESS에 적으십시오."
+fi

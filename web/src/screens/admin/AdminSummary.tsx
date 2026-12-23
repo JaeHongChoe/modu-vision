@@ -15,6 +15,7 @@ import { formatEventTime } from '../../domain/format';
 import { diskCapacity } from '../../messages.lifecycle';
 import { backups as B, summary as M } from '../../messages.adminSetup';
 import { operatePath } from '../operation/paths';
+import { CertificateNotice } from './CertificateNotice';
 import { restoreFacts } from './restoreFacts';
 
 type Tone = 'ok' | 'warn' | 'info';
@@ -88,6 +89,7 @@ export function AdminSummary({ team }: { team: boolean }) {
   return (
     <div className="stack">
       <p className="lead">{M.lead}</p>
+      {team && <CertificateNotice />}
       {team && <RunningVersion />}
       {data.isPending && <LoadingBlock text={M.loading} />}
       {failed && (

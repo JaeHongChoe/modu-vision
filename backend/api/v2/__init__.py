@@ -128,6 +128,7 @@ router.include_router(model_timing_router)
 
 from .server_setup import router as server_setup_router
 router.include_router(server_setup_router)
+from .server_certificate import router as server_certificate_router; router.include_router(server_certificate_router)
 
 from .photo_pixels import router as photo_pixels_router; router.include_router(photo_pixels_router)
 from .anomaly_flagged import router as anomaly_flagged_router; router.include_router(anomaly_flagged_router)

@@ -504,6 +504,7 @@ ROUTES = {
     "append_pretrained_upload": "admin", "complete_pretrained_upload": "admin",
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
     "server_backups": "admin", "admin_summary": "admin",
+    "server_certificate": "admin",
     "server_original_transfers": "admin",
     "member_allowances": "read",
     "server_queue": "admin",

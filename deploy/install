@@ -23,6 +23,7 @@ case ${MV_TLS:-} in
 esac
 # The addresses people will type in the browser: names or IP addresses, separated by spaces or commas. Each is named
 # in the self-signed certificate and in the command that registers the service. MV_TLS_NAME is the former name.
+# MV_LINK_ADDRESS says which of them every link uses (alert mail, company sign-in, assistant); without it, the first.
 read -r -a addresses <<< "$(tr ',' ' ' <<< "${MV_ADDRESSES:-${MV_TLS_NAME:-}}")"
 usable_address() { [[ $1 =~ ^[A-Za-z0-9.:-]+$ ]]; }
 for address in "${addresses[@]}"; do
@@ -31,6 +32,11 @@ for address in "${addresses[@]}"; do
         exit 2
     }
 done
+link=${MV_LINK_ADDRESS:-}
+if [[ -n $link && " ${addresses[*]} " != *" $link "* ]]; then
+    echo "MV_LINK_ADDRESS에는 MV_ADDRESSES에 적은 주소 가운데 하나를 그대로 적으십시오: $link" >&2
+    exit 2
+fi
 first=1
 [[ -x .team-backend/bin/python ]] && first=0
 mkdir -p "$data"
@@ -149,6 +155,10 @@ if ((${#addresses[@]})); then
         [[ $address != *:* ]] || address="[$address]"
         command+=" --origin https://$address:8443"
     done
+    if [[ -n $link ]]; then
+        [[ $link != *:* ]] || link="[$link]"
+        command+=" --link-origin https://$link:8443"
+    fi
     echo "정한 주소로 여는 상시 서비스는 다음 명령으로 등록합니다. 주소를 더하거나 바꿀 때도 이 명령을 씁니다(docs/deploy.md 3절)."
     echo "  $command"
 fi
