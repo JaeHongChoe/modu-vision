@@ -420,15 +420,12 @@ _odd = set()   # the records whose sample assignment the log named: once each, a
 
 def assigned(item):
     """The sample assignment (``fieldAssignment``) of a record or of a judged photo, empty when there is none. One of
-    another form than any version writes (no object, a key that names no model) says nothing about the photo: it is no
-    evidence, and a pass that carries it is held until a person decides again (``decision_records.legible``)."""
+    another form than any version writes says nothing about the photo: it is no evidence. The one rule for that is
+    ``complete``, also for a pass (``decision_records.legible``): every version since the first (2026-12-03) wrote the key
+    and the settings into each assignment, so an empty object, or one with neither, was not written by any."""
     found = item.get("fieldAssignment")
-    if found is None:
-        return {}
-    if isinstance(found, dict) and isinstance(found.get("config"), dict | None):
-        key = found.get("key")
-        if key is None or isinstance(key, str) and _names_a_model(key):
-            return found
+    if found is None or complete(found):
+        return found or {}
     name = item.get("decisionId") or item.get("id")
     if name not in _odd and len(_odd) < 100:
         _odd.add(name)
@@ -437,16 +434,49 @@ def assigned(item):
     return {}
 
 
-# The same for a query over ``mes.decisions``: an assignment that is there and says nothing.
+def audited(item):
+    """Was the photo drawn to be judged without the answer of the model? The word alone decides: when the rest of the
+    assignment is damaged the answer stays hidden, although the record is no evidence."""
+    found = item.get("fieldAssignment")
+    return isinstance(found, dict) and found.get("stream") == "audit"
+
+
+def complete(found):
+    """Does an assignment say what every version wrote into one: the key of its sample, which names the model, and the
+    settings it was drawn with? A pass that carries another one is held until a person decides again
+    (``decision_records.legible``)."""
+    return (isinstance(found, dict) and isinstance(found.get("config"), dict) and bool(found["config"])
+            and isinstance(found.get("key"), str) and _names_a_model(found["key"]))
+
+
+# The same for a query over ``mes.decisions``: an assignment that is there and is not ``complete``.
 ODD_ASSIGNMENT = """(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and (
-    json_type(body,'$.fieldAssignment')!='object'
-    or coalesce(json_type(body,'$.fieldAssignment.config'),'null') not in ('object','null')
-    or case coalesce(json_type(body,'$.fieldAssignment.key'),'null') when 'null' then 0 when 'text' then
+    json_type(body,'$.fieldAssignment')!='object' or json_type(body,'$.fieldAssignment.config') is not 'object'
+    or json_extract(body,'$.fieldAssignment.config')='{}'
+    or case when json_type(body,'$.fieldAssignment.key') is 'text' then
         case when json_valid(json_extract(body,'$.fieldAssignment.key'))
              then json_type(json_extract(body,'$.fieldAssignment.key'),'$[0]') is not 'text' else 1 end else 1 end))"""
+_COUNTED = frozenset(("stream", "bundle", "group", "excluded", "wouldPass"))   # what ``summarize`` reads of every one
+
+
+_STREAMS = ("audit", "held", "unsampled", REJECTED_STREAM)
+
+
+def countable(a):
+    """Can an ``assigned`` one be counted? One that lacks what is counted, or holds something else there, is no evidence."""
+    return (_COUNTED <= a.keys() and a["stream"] in _STREAMS and isinstance(a["bundle"], str) and a["excluded"] in (True, False)
+            and isinstance(a["group"], (str, type(None))) and isinstance(a.get("linkedBundles", []), list)
+            and all(isinstance(unit, str) for unit in a.get("linkedBundles", []))
+            and all(isinstance(a.get(name, 0), (int, float)) for name in ("assignedAt", "receivedAt"))
+            and isinstance(a.get("auditDeadline"), (int, float, type(None))))
 
 
 def assignments(db, key):
+    """The records of one sample that can be counted (``countable``). Another one stops none of them."""
+    return (item for item in _assignments(db, key) if countable(assigned(item)))
+
+
+def _assignments(db, key):
     return (json.loads(row[0]) for row in db.execute("""select json_object(
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),
@@ -496,6 +526,16 @@ def _bundle_size(db, key, bundle):
     return row[0] if row else 0
 
 
+def _hex(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]+", value) is not None
+
+
+def _linkable(a):
+    """Can a new photo take over the draw of this earlier one? It is a unit of its own otherwise."""
+    return (countable(assigned(dict(fieldAssignment=a))) and _hex(a.get("seed")) and len(a["seed"]) % 2 == 0
+            and isinstance(a.get("percent"), (int, float)))
+
+
 def _matching_bundles(db, key, digest, group, scope, visual, approximate):
     """Keep the earliest exact match for each bundle, then the earliest visual match.
 
@@ -509,8 +549,8 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
         union all select at,id,json_extract(body,'$.fieldAssignment') from mes.decisions
         where json_extract(body,'$.fieldAssignment.key')=? and json_extract(body,'$.fieldAssignment.group')=?
         order by at,id""", (key, digest, key, group)):
-        assignment = json.loads(raw)
-        matches.setdefault(assignment["bundle"], assignment)
+        if _linkable(assignment := json.loads(raw)):
+            matches.setdefault(assignment["bundle"], assignment)
     if visual and (scope == "line" or approximate):
         candidates = db.execute("""select json_extract(body,'$.fieldAssignment.visual'),
             json_extract(body,'$.fieldAssignment.bundle'),id from mes.decisions
@@ -520,13 +560,14 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
             (key, scope, scope == "line" and approximate, scope))
         fingerprint_value = int(visual, 16)
         for candidate, bundle, ident in candidates:
-            if candidate and bundle not in matches and (fingerprint_value ^ int(candidate, 16)).bit_count() <= 4:
+            if _hex(candidate) and bundle not in matches and (fingerprint_value ^ int(candidate, 16)).bit_count() <= 4:
                 if _bundle_size(db, key, bundle) >= BUNDLE_PHOTO_CAP:
                     full.add(bundle)
                     continue
                 raw, = db.execute("select json_extract(body,'$.fieldAssignment') from mes.decisions where id=?",
                                   (ident,)).fetchone()
-                matches[bundle] = json.loads(raw)
+                if _linkable(assignment := json.loads(raw)):
+                    matches[bundle] = assignment
     return matches, full - matches.keys()
 
 
@@ -677,8 +718,19 @@ def confirmed(row):
 
 
 def _required_photo(a):
-    return (a["stream"] == "audit" or (a["stream"] == "held" and not a["excluded"])
-            or (a["stream"] == REJECTED_STREAM and a.get("sampled") and not a.get("withdrawn")))
+    """Does the evidence need a person's word on this photo? None: the assignment (``assigned``) does not say it."""
+    if a.get("stream") not in _STREAMS or a["stream"] == "held" and a.get("excluded") not in (True, False):
+        return None
+    return bool(a["stream"] == "audit" or (a["stream"] == "held" and not a["excluded"])
+                or (a["stream"] == REJECTED_STREAM and a.get("sampled") and not a.get("withdrawn")))
+
+
+def _unknown_and_waiting(item):
+    """A photo that waits for a person, whose assignment is there and does not say whether the evidence needs it, counts as
+    one that it needs: its inspection stays until somebody has decided it. (A pass whose assignment is not ``complete``
+    waits as well: ``decision_records.legible``.)"""
+    return _required_photo(assigned(item)) is None and (
+        item.get("verdict") == "재검" or item.get("verdict") == "합격" and not complete(item.get("fieldAssignment")))
 
 
 def pending_archives(project, run_ids):
@@ -693,10 +745,17 @@ def pending_archives(project, run_ids):
     pending = set()
     with decision_records.connection(directory) as db:
         for run in run_ids:
-            rows = db.execute(f"""select json_extract(body,'$.modelId'),json_extract(body,'$.fieldAssignment')
-                                  from mes.decisions where {_WAITING_REVIEW} and id>=? and id<?""",
+            # ``json_object``: an assignment that is a text or a number stays one.
+            rows = db.execute(f"""select json_object('modelId',json_extract(body,'$.modelId'),'verdict',json_extract(body,'$.verdict'),
+                    'decisionId',id,'fieldAssignment',json_extract(body,'$.fieldAssignment'),
+                    'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),'carriedDecision',json_extract(body,'$.carriedDecision'))
+                from mes.decisions where id>=? and id<? and json_extract(body,'$.trial') is not 1
+                    and coalesce(json_type(body,'$.fieldAssignment'),'null')!='null'
+                    and (json_extract(body,'$.verdict')='재검' or json_extract(body,'$.verdict')='합격' and {ODD_ASSIGNMENT})""",
                               (run + "-", run + "."))
-            if any(mid not in retired and _required_photo(json.loads(raw)) for mid, raw in rows):
+            if any(item["modelId"] not in retired and (
+                    _unknown_and_waiting(item) or _direct(item) and _required_photo(assigned(item)))
+                   for item in (json.loads(raw) for raw, in rows)):
                 pending.add(run)
     return pending
 
@@ -712,17 +771,18 @@ def pending_run_review(db, run_id, state):
     # The decision primary key is "<run>-<photo>". Bound the lookup to this
     # run, including old records without the separate runId field.
     for body, in db.execute("""select body from mes.decisions where id>=? and id<?
-            and json_extract(body,'$.fieldAssignment.key') is not null""", (run_id + "-", run_id + ".")):
+            and coalesce(json_type(body,'$.fieldAssignment'),'null')!='null'""", (run_id + "-", run_id + ".")):
         item = json.loads(body)
-        if (item.get("trial") or not _direct(item)
-                or state.get("jobs", {}).get(item.get("modelId"), {}).get("deletedAt")):
+        if item.get("trial") or state.get("jobs", {}).get(item.get("modelId"), {}).get("deletedAt"):
             continue
-        if not (a := assigned(item)):
+        if _unknown_and_waiting(item):
+            return True
+        if not _direct(item):
             continue
         if confirmed(item):
             if decision_records.needs_second_check(item, state):
                 return True
-        elif _required_photo(a):
+        elif _required_photo(assigned(item)):
             return True
     return False
 
@@ -787,7 +847,7 @@ def summarize(rows, *, complete_good=False):
         truth = row.get("humanVerdict") if history else None
         if a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool):
             bundle["excluded"] = True
-        miss = truth == "NG" and a["wouldPass"]
+        miss = truth == "NG" and bool(a["wouldPass"])
         # Pending second opinions never supply favorable evidence. A possible miss
         # is charged immediately and the original audit clock keeps running.
         second = bool(row.get("needsSecondCheck"))
@@ -967,7 +1027,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
     # An unconfirmed new bundle at the tail cannot change the completed prefix.
     # Most production inputs after opening never receive a human revision.
     # A new bundle linked to a full one is not a tail: it merges with that group in the count (linkedBundles).
-    append = (not previous and a["newBundle"] and not a.get("linkedBundles") and not item.get("overrideHistory")
+    append = (not previous and a.get("newBundle") and not a.get("linkedBundles") and not item.get("overrideHistory")
               and _direct(item)
               and not db.execute("select 1 from mes.decisions where (at,id)>(?,?) limit 1",
                                  (item["time"], item["decisionId"])).fetchone())

@@ -27,7 +27,6 @@ from backend.tests.test_verdict_enumeration import _copy, _put_back
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 
-@finding("J3-1 불합격 이력의 한 항목을 읽을 수 없으면 검사 삭제 후 같은 사진이 합격입니다")
 def test_deleted_reject_with_one_unreadable_entry(reviewers):
     api, _, base, project = reviewers
     first, second = pair(reviewers)
@@ -44,7 +43,6 @@ def test_deleted_reject_with_one_unreadable_entry(reviewers):
     check("합격" not in seen, seen)
 
 
-@finding("J3-2 삭제한 검사의 불합격 색인 한 행이 빠지면 재시작 뒤 합격입니다")
 def test_deleted_reject_after_loss_of_one_index_row(reviewers):
     api, _, base, project = reviewers
     first, second = pair(reviewers)
@@ -146,7 +144,6 @@ def test_no_author_on_a_settlement(plant):
     check(seen == [("재검", "REVIEW", "재검", 0, 0)] * 2, seen)
 
 
-@finding("J3-3 판정 차수가 문자열이어도 합격으로 표시됩니다")
 @pytest.mark.parametrize("revision", ["1", "unknown"])
 def test_a_revision_stored_as_text(plant, revision):
     api, base = plant.manager, plant.base
@@ -163,7 +160,6 @@ def test_a_revision_stored_as_text(plant, revision):
     check(seen == [("재검", "REVIEW", 0)] * 2, seen)
 
 
-@finding("J3-6 내용이 빈 배정은 목록과 재배정 요청을 중단합니다")
 def test_empty_claim_can_be_taken_again(plant):
     percent(plant.manager, plant.base, 100)
     run = inspected(plant, ("first", "OK"))
@@ -182,7 +178,6 @@ def test_empty_claim_can_be_taken_again(plant):
 
 
 @pytest.mark.parametrize("field", ["key", "config"])
-@finding("J3-5 현장 배정의 필수 항목이 빠져도 합격으로 집계됩니다")
 def test_one_field_of_an_assignment_is_missing(plant, field):
     api, base = plant.manager, plant.base
     run = inspected(plant, ("first", "OK"))
@@ -203,7 +198,6 @@ def test_one_field_of_an_assignment_is_missing(plant, field):
     check(seen == ["재검", 0, {}, {}, "REVIEW"], seen)
 
 
-@finding("J3-4 작성자가 탭 한 글자이면 원장은 재검이고 하루 합계는 합격입니다")
 def test_different_representations_of_a_blank_actor(plant):
     api, base = plant.manager, plant.base
     run = inspected(plant, ("first", "OK"))
@@ -263,7 +257,6 @@ def test_verdict_stored_once_after_comparison(reviewers, monkeypatch):
     check(seen == (503, "upgrade_check_running", 0, 200, "재검", 1), seen)
 
 
-@finding("J3-7 이전 버전이 불합격에 둔 사본이 확인을 켜면 재검으로 이동합니다")
 def test_receipt_for_an_old_rejected_copy(floor, monkeypatch):
     part = floor.copied("sorted")
     floor.say(part, "NG")
@@ -365,7 +358,6 @@ def test_two_rounds_and_return_of_settings(floor, monkeypatch, body):
           and heard == ["재검", "합격"], (shown, heard))
 
 
-@finding("J3-8 위치가 없는 예전 다운로드 사본이 확인을 끄면 합격으로 들어갑니다")
 def test_unknown_location_of_an_old_download(floor, monkeypatch):
     run, summary = floor.inspected()
     part = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
@@ -421,7 +413,7 @@ def part_at(site, pid):
     return SimpleNamespace(settings=path / "v2" / "catalog.sqlite")
 
 
-@finding("J3-9 두 쪽 사이에 한 프로젝트가 멈추면 다른 프로젝트 한 개가 빠집니다")
+@finding("병합 뒤의 작은 가지에서 R39~R42와 함께 고칩니다: J3-9 두 쪽 사이에 한 프로젝트가 멈추면 다른 프로젝트 한 개가 빠집니다")
 def test_home_when_a_project_stops_between_two_pages(site):
     listed = more_projects(site)
     api = site.client
@@ -592,7 +584,6 @@ def test_the_file_is_exchanged_after_the_writing_connection_opened(reviewers, mo
     check(seen == (503, "upgrade_check_running", 0), seen)
 
 
-@finding("J3-10 담당자가 배열이면 목록과 다시 맡는 요청이 정상 처리되지 않습니다")
 def test_another_value_where_a_claim_names_the_owner(plant):
     percent(plant.manager, plant.base, 100)
     run = inspected(plant, ("first", "OK"))
@@ -656,7 +647,6 @@ def test_one_log_for_each_failed_state(site, monkeypatch):
     check(counts == [2, 2], counts)
 
 
-@finding("J3-11 사람이 합격을 말한 이력이 비어 있어도 확인을 끄면 합격입니다")
 def test_empty_history_of_a_persons_pass(plant):
     api, base = plant.manager, plant.base
     percent(api, base, 100)

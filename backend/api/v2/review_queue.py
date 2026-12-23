@@ -18,7 +18,7 @@ from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
 from . import live_copies, second_check_raise
-from .decision_reasons import reason_message
+from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
@@ -439,7 +439,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
                     # decide the photo (its first person too), and the reason says why.
                     code = decision_records.record_recovery.UNMATCHED
-                    yield row("inspection", did, **fields, reason=code, reasonText=reason_message(code))
+                    text = SAMPLE_UNREADABLE if decision_records.sample_unreadable(record) else reason_message(code)
+                    yield row("inspection", did, **fields, reason=code, reasonText=text)
                     continue
                 if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;

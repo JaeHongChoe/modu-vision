@@ -5,8 +5,9 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
-from backend.api.v2 import carried, decision_records, line_inference, live_copies, store, verdicts
+from backend.api.v2 import carried, decision_records, line_inference, live_copies, notice_follow, store, verdicts
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.inspection_evidence import pixel_identity
 from backend.tests.test_carried_decisions import ledger, photo, run_id
@@ -18,7 +19,7 @@ from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, in
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_notice_follow_2026_12_23 import drain
 from backend.tests.test_record_recovery_2026_12_23 import answer, is_pass, is_recheck, key, pair
-from backend.tests.test_team_server import team  # noqa: F401
+from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401
 from backend.tests.test_verdict_enumeration import _copy, _put_back
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
@@ -260,3 +261,177 @@ def test_a_restart_compares_a_ledger_that_was_written_back_in_place(floor, monke
     live_copies.settle(floor.project, wait=None, join=True)
     assert ledger(floor.api, floor.base)[key(run)]["verdict"] == REJECT
     floor.check(part, REVIEW)
+
+
+def history_is(project, run, change):
+    """``change``: what a damaged history of the record of this photo is made of (the function gets the one it has)."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        body, = db.execute("select body from mes.decisions where id=?", (key(run),)).fetchone()
+        history = change(json.loads(body)["overrideHistory"])
+        db.execute("update mes.decisions set body=json_set(body,'$.overrideHistory',json(?)) where id=?",
+                   (json.dumps(history), key(run)))
+
+
+ENTRIES = {"a number": 7, "a text": "NG", "null": None, "a list": [1], "an empty object": {}, "true": True,
+           "a verdict that is a number": dict(event="decision", decision=7, actor="admin", at="2026-12-23T00:00:00+00:00", revision=1),
+           "an action that is a text": dict(event="decision", decision="NG", act="decide"),
+           "named unreadable": dict(event="unreadable")}
+
+
+@pytest.mark.parametrize("entry", ENTRIES.values(), ids=ENTRIES)
+@pytest.mark.parametrize("words", ("kept", "lost"))
+def test_an_entry_nobody_can_read_leaves_the_reject_standing_as_nobodys(reviewers, entry, words):
+    """The last entry of the history was the reject. Also when what was kept at the deletion is lost, and after the index
+    has forgotten the inspection (each start forgets the deleted ones)."""
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    history_is(project, first, lambda history: [*history[:-1], entry])
+    deleted(api, first)
+    _restart(project)
+    if words == "lost":
+        lose_words(project)
+        _restart(project)
+    assert kept_words(project) == [(None, "NG")]
+    for client in (api, other):   # it is nobody's, so nobody's good ends it
+        answer(client, second, "OK").raise_for_status()
+        is_recheck(api, base, second, CODE)
+        _restart(project)
+        is_recheck(api, base, second, CODE)
+
+
+@pytest.mark.parametrize("history", (7, "NG", {"0": "NG"}, True), ids=("a number", "a text", "an object", "true"))
+def test_a_history_that_is_no_list_leaves_the_reject_standing_too(reviewers, history):
+    api, _, base, project = reviewers
+    first, second = pair(reviewers)
+    history_is(project, first, lambda _: history)
+    deleted(api, first)
+    answer(api, second, "OK").raise_for_status()
+    is_recheck(api, base, second, CODE)
+    _restart(project)
+    is_recheck(api, base, second, CODE)
+
+
+def kept_words(project):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        return db.execute("select person,opinion from mes.deleted_words order by 1,2").fetchall()
+
+
+def lose_words(project):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        assert db.execute("delete from mes.deleted_words").rowcount
+
+
+def test_one_unreadable_entry_beside_a_reject_keeps_both(reviewers):
+    """The author of the entry that can be read decides again: the other one could have been a reject of somebody else."""
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    history_is(project, first, lambda history: [*history, 7])
+    deleted(api, first)
+    said = kept_words(project)
+    assert len(said) == 2 and said[0] == (None, "NG") and said[1][1] == "NG", said
+    answer(other, second, "OK").raise_for_status()
+    is_recheck(api, base, second, CODE)
+
+
+def test_a_later_record_with_an_unreadable_entry_ends_no_reject(floor):
+    """What cannot be read there could have been a newer reject of the same person."""
+    rejected_and_deleted(floor)
+    part, third = floor.copied("watch", "second.png"), floor.copied("watch", "third.png")
+    floor.say(part, "OK", floor.other)
+    floor.say(third, "OK")
+    floor.check(third, PASS)
+    history_is(floor.project, part.run, lambda history: [*history, 7])
+    assert photo(floor.api, third.run)["reasonCode"] == CODE
+
+
+def test_a_kept_word_that_is_lost_comes_back_at_the_next_start(floor, monkeypatch):
+    """``deleted_words`` is a copy of the ledger. The pass that was given and told while a row was gone is corrected."""
+    case = SimpleNamespace(receiver=Receiver(monkeypatch, floor.project))
+    rejected_and_deleted(floor)
+    said = kept_words(floor.project)
+    _restart(floor.project)
+    lose_words(floor.project)
+    part = floor.copied("watch", "second.png")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    for _ in range(20):   # on a busy machine a notice waits a few seconds for the project's lock
+        drain(case)
+        before = case.receiver.verdicts(part.run)
+        if before[-1:] == [PASS]:
+            break
+        time.sleep(1)
+    assert before[-1] == PASS
+    for _ in range(2):
+        _restart(floor.project)
+        live_copies.settle(floor.project, wait=None, join=True, retry=True, start=True)
+        notice_follow._seen.pop(str(store.v2_dir(floor.project)), None)   # a process that starts has compared nothing yet
+        for _ in range(3):
+            drain(case)
+        assert kept_words(floor.project) == said
+        held(floor, part)
+        assert case.receiver.verdicts(part.run)[len(before):] == [REVIEW]
+
+
+@pytest.mark.parametrize("gone", ("all rows", "one row", "a word is another one", "the note of the inspection"))
+def test_whatever_is_lost_of_the_kept_words_is_read_from_the_ledger_again(reviewers, gone):
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    answer(api, first, "OK")   # a second word on the same photo: a dispute, and the reject stays
+    deleted(api, first)
+    _restart(project)
+    said = kept_words(project)
+    assert {word for _, word in said} >= {"NG"}
+    with decision_records.connection(store.v2_dir(project)) as db:
+        if gone == "the note of the inspection":
+            db.execute("delete from mes.deleted_words")
+            db.execute("delete from mes.deleted_read")
+        elif gone == "a word is another one":
+            db.execute("update mes.deleted_words set opinion='OK'")
+        else:
+            db.execute("delete from mes.deleted_words" + (" where opinion='NG'" if gone == "one row" else ""))
+    _restart(project)
+    assert kept_words(project) == said
+    answer(api, second, "OK").raise_for_status()
+    is_recheck(api, base, second, CODE)
+
+
+@pytest.mark.parametrize("lost", (False, True), ids=("kept", "lost"))
+@pytest.mark.parametrize("end", ("taken back", "answered by two"))
+def test_a_reject_that_ended_before_the_deletion_holds_nothing_after_any_start(floor, team, end, lost):  # noqa: F811
+    run, summary = floor.inspected("first.png")
+    first = SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1)
+    floor.say(first, "NG", floor.other)
+    if end == "taken back":
+        floor.say(first, "OK", floor.other)
+    else:
+        user = team[0].state.accounts.create_user("third", PASSWORD)
+        floor.api.put(floor.base + "/access/assignment", json=dict(userId=user["id"], role="inspector")).raise_for_status()
+        third = TestClient(team[0], base_url=ORIGIN)   # (not entered: that would start the service a second time)
+        third.headers.update(login(third, "third"))
+        for client in (floor.api, third):
+            floor.say(first, "OK", client)
+        third.close()
+    deleted(floor.api, run)
+    for _ in range(2):
+        _restart(floor.project)
+        if lost:
+            with decision_records.connection(store.v2_dir(floor.project)) as db:
+                db.execute("delete from mes.deleted_words")
+    assert (None, "NG") not in kept_words(floor.project)
+    part = floor.copied("watch", "second.png")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+
+
+def test_a_pass_of_a_trial_that_was_deleted_ends_no_reject(floor):
+    rejected_and_deleted(floor)
+    part = floor.copied("watch", "second.png")
+    floor.say(part, "OK", floor.other)
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        body, = db.execute("select body from mes.decisions where id=?", (key(part.run),)).fetchone()
+        record = json.loads(body)
+        good, bad = dict(record, trial=True), dict(record)
+        state = store.metadata(floor.project)[0]
+        for body, words in ((good, []), (bad, ["OK"])):
+            db.execute("update mes.decisions set body=? where id=?", (json.dumps(body), key(part.run)))
+            assert [row[4] for row in carried.words_of(db, part.id, state, "2026-12-23T00:00:00+00:00")] == words
