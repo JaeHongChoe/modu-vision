@@ -304,7 +304,6 @@ def change_region(station):
            include=[dict(kind="rect", points=[[0, 0], [.5, 1]])])
 
 
-@defect("C10: replay still returns a pass under the superseded region (resend block of line_inference.py: fixed on fx-linehard-1)")
 def test_region_changed_after_pass(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("a", key="original")["verdict"] == "합격"

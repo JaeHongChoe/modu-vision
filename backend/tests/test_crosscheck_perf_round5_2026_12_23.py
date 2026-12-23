@@ -53,7 +53,6 @@ def test_stop_after_scoring_blocks_both_ledger_and_reply(classifier, station, mo
     require(pair == ("재검", "재검"), str(pair))
 
 
-@defect("C10: only the earlier key returns a pass after a new exclusion")
 def test_replay_after_exclusion_with_real_classifier(classifier, station):
     project, _, root = classifier
     write_model(root, (0, 9))

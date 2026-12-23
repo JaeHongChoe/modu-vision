@@ -1697,6 +1697,7 @@ def _line_records(project, monkeypatch, count):
     from backend.api.v2 import designation, field_evidence, model_manifests
     from backend.tests.test_api_v2 import png
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -1711,7 +1712,8 @@ def _line_records(project, monkeypatch, count):
         item = dict(decisionId=f"line-{index}", source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                     modelId="model", modelVersion=None, policyVersion=None, name=f"part-{index}.png", photoHash=digest,
                     overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                    fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                    fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99,
+                    **judged_by(project, "model"))
         line_inference.record_line(project, item, data=data, normal_revision=state.get("normalRevision", 0),
                                    rule_revision=state.get("passRuleRevision", 0))
         assert item["verdict"] == "합격", (item["reasons"], item.get("fieldAssignment"))

@@ -154,6 +154,7 @@ def line_request(project, monkeypatch, data, key, decision):
     its own decision id): open field evidence, so without a hold the product answers with an automatic pass."""
     from backend.api.v2 import model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -167,7 +168,7 @@ def line_request(project, monkeypatch, data, key, decision):
     item = dict(decisionId=decision, source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                 modelId="model", modelVersion=None, policyVersion=None, name="part.png", photoHash=digest,
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0))

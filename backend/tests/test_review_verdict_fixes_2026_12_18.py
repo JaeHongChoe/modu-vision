@@ -747,6 +747,7 @@ def carried_line_pass(project, monkeypatch, first, data, decision_id):
     """A line answer, under open field evidence, that passed the part by repeating the person's pass in ``first``."""
     from backend.api.v2 import designation, field_evidence, line_inference, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -762,7 +763,8 @@ def carried_line_pass(project, monkeypatch, first, data, decision_id):
                 reasons=["operator_decision"], verdict="합격", fieldScoreValid=True, wouldPass=True,
                 modelVerdict="OK", score=.99, decisionSourceRun=run_id(first),
                 carriedDecision=dict(sourceRun=run_id(first), decision="OK", reviewer=None, reviewedAt=None),
-                carriedCheck=dict(pixels=source[2], fingerprint=source[8], name="part.png"))
+                carriedCheck=dict(pixels=source[2], fingerprint=source[8], name="part.png"),
+                **judged_by(project, "model"))
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0))
