@@ -489,6 +489,19 @@ def test_a_folder_that_cannot_be_written_is_told_until_the_file_is_there(floor, 
     floor.check(part, folder)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_file_leaves_the_pass_folder_while_the_reject_folder_cannot_be_read(floor, kind):
+    """The folder in the way is not the one the file goes to."""
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    blocked(floor, kind, REJECT)
+    floor.say(part, None)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    assert floor.issues() is None
+
+
 def test_an_output_folder_that_is_away_is_told_and_the_file_moves_when_it_is_back(floor):
     part = floor.copied("watch")
     floor.say(part, "OK")

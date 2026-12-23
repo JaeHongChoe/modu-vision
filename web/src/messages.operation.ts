@@ -825,8 +825,7 @@ export const overview = {
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     waiting: (count: number) =>
       `사진 ${num(count)}장의 사본을 현재 판정의 폴더로 아직 옮기지 못했습니다. 판정은 저장되었지만 파일은 다른 폴더에 있습니다. 판정별 복사 폴더에 연결하고 쓸 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
-    moved: (count: number) =>
-      `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
+    moved: (count: number) => `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
     stateWaiting: '옮기지 못함',

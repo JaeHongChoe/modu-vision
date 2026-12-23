@@ -536,15 +536,19 @@ def _output(project, folder):
 _DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 
-def _places(parent, name):
+def _places(parent, name, target=None):
     """The verdict folders the file lies in, the pass folder first. A folder that cannot be read is an error, never
-    "not there"."""
+    "not there"; only a file that has to leave the pass folder leaves it whatever the other folders are like."""
     found = []
     for folder in FOLDERS:
         try:
             directory = os.open(folder, _DIRECTORY, dir_fd=parent)
         except FileNotFoundError:
             continue
+        except OSError:
+            if PASS in found and target in (REVIEW, REJECT):
+                continue
+            raise
         try:
             os.stat(name, dir_fd=directory, follow_symlinks=False)
             found.append(folder)
@@ -615,7 +619,7 @@ def _move(project, row, known_pass):
                     # An earlier version did not record the name it shortened for this folder.
                     prefix = f"{row['run']}-{row['pid']}-"
                     name = row["name"] = inspection.copy_photo_name(fd, prefix, name[len(prefix):])
-                places = _places(fd, name)
+                places = _places(fd, name, target)
                 if not places:
                     return MISSING, "not_in_any_folder", None
                 if target is None:
