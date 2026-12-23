@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from backend.api.v2.decision_reasons import MESSAGES
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_crosscheck_verdict import decide, held_pass, passed, stand_in, terminal, upload
@@ -30,6 +31,9 @@ def test_a_photo_disagreement_waits_until_a_manager_settles_it_with_a_reason(rev
     run = upload(api, base, ["part.png"])
     summary = terminal(api, run)
     decide(other, run, summary, 1, "NG", 0).raise_for_status()
+    unseen = settle(api, run, summary, "OK", 1)   # good is a pass: the manager opens the photo first
+    assert (unseen.status_code, unseen.json()["code"]) == (422, "photo_not_shown"), unseen.text
+    look(api, run, 1)
     early = settle(api, run, summary, "OK", 1)
     assert (early.status_code, early.json()["code"]) == (409, "nothing_to_settle"), early.text
 
