@@ -39,7 +39,7 @@ By the rule the product already has for duplicates (`duplicate_labels`): equal f
 - **What counts as a mark.** Boxes, mask pixels and the label of a classified photo; also a name that waits for an answer (`pendingLabel`, `importedImageLabels`), in every task, and a label that a second person sent back. Such photos are kept and counted as unconfirmed until the replace choice.
 - **The tick "이 사진 n장을 모두 확인했으며 불량이 없습니다."** covers only files of other tools. A photo that our own export calls unconfirmed is not in the tick or its number; the preview says that it stays unconfirmed (`unconfirmedEmpty`).
 - **What was unconfirmed in the export stays unconfirmed**, also with "as confirmed labels" (`sourceUnconfirmed` in the preview).
-- **Who may label an existing photo through an import** did not change: the person who added it, a manager or an administrator. Photos under another person's review, proposals that wait for an answer, photos held for the field check, photos waiting for an expert, and a defect that a model missed and that would become good are not touched. The preview lists them with the reason.
+- **Who may label an existing photo through an import** did not change: the person who added it, a manager or an administrator. Photos under another person's review, proposals that wait for an answer, photos held for the field check, and photos waiting for an expert are not touched. Since the third round (section 12) the same holds in every task for a defect that a model missed and that the file would take away, and for a photo whose label waits for a second person. The preview lists them with the reason.
 - **An imported confirmation has no time.** `reviewedBy` names the person who imported "as confirmed", because the two-person check needs a first person. `reviewedAt` stays empty, and that is how a reader can tell the two apart.
 - **An export now holds account names and content hashes** (`reviewedBy`, `reviewedAt`, `boxAuthors`, `sha256` in `photos.json` and in the image records of the COCO file). The export drawer says so. Somebody who hands an export to another company hands over these names too.
 
@@ -87,11 +87,18 @@ I tried the merge with sixteen waiting branches, without writing anything. **Onl
 
 Not visible as a conflict, but to be read together:
 
-- **`fx-startfolders-1`, `inspection_folders.record_import`** returns at once for the policy `attach`. Here `attach` is the default and also adds new photos, so a folder imported with the default would not be recorded as a folder of training photos. It has to ask whether photos were added (`import.added` above 0). That worker has this point. One case more: after an import that stopped half way (section 11, point 5) the photos of the first half are added but the answer is an error, and the repeated import adds none; the folder would be recorded by neither.
+- **`fx-startfolders-1`, `inspection_folders.record_import`** (read at `a4c776c90`, where it asks only whether photos were added). The call moves out of `execute`, but **not to the line after `routes._import` in `run`: there it would wait for itself.** The registry of folders is opened with `begin immediate`. `inspect_folder` and `start_watch` hold it while `start` takes the project lock (`model_manifests.pin`, `stage_run`). `run` holds the project lock. An import and the start of a folder inspection in the same project would then each hold what the other needs, until SQLite gives up after 30 seconds; `record_import` catches that error, so the folder would stay unrecorded without a word to anybody. I read this in the code; I did not run it.
+  - **Where it belongs on this head:** in `from_folder` of `import_labels_folder`, inside `with server_entries(...)`, around the call: `try: return run(...)` / `finally: inspection_folders.record_import(request, project, body, jid)`. No `await` is needed, because `from_folder` already runs in a worker thread. Drop the `try`/`finally` in `execute`; its argument `folder_request` stays for the claim.
+  - **What it may rely on there:** the project lock is released; the folder is still open; the job is committed with `added` when photos were stored, also after `label_import_incomplete` and after an error that comes behind the commit inside `routes._import`; for a preview or an import that stored nothing `job_entry` finds no job or no `added`, and nothing is recorded. An upload and the assistant's staged files never come this way.
+  - **What it may not rely on yet:** the claim of the folder after a half-stored import. `attach_after_import` calls `receiving.finish(project, jid, True)`, which ends the claim before `from_folder` returns; an administrator could rename or remove the folder in between. Move that call into `execute`: `receiving.finish(project, jid, getattr(exc, "code", None) == "label_import_incomplete")` in its `except`, and delete the line in `attach_after_import`. The test `test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it` watches the job after it.
+  - A test to add there: a folder import whose second half fails marks the folder, and the repeated import, which adds nothing, takes nothing back.
 - **The sentence "가져온 사람이 표시하거나 확인한 작업으로는 세지 않습니다."** (drawer, guide, section 6) is true only when `label_quality.py` 499 and `routes.py` 2184 skip an imported confirmation. Both go to the second half of `fx-secondlabel-1` (S193). **Ship the three together.**
 - **An export without account names** is a row of its own (S315, second half).
 - **A refused import card still draws its approve button, greyed out.** `RunTimeline.tsx` does this for every request that cannot be approved, and three waiting branches change that file. To remove the button there: draw it only when `!warning`.
-- **When an import started by the assistant stops half way,** its page shows only a general sentence; the full one is in the job. `RunTimeline.tsx` would need a line for `label_import_incomplete`.
+- **When an import started by the assistant stops half way,** its page says only "요청을 수행할 수 없어 멈췄습니다". A line in `RunTimeline.tsx` alone does not help, because the code of the answer does not reach the page. Needed together (`RunTimeline.tsx` is changed by `rc-astra-1`, `rc-guard-1` and `fx-secondcheck-1`):
+  1. `backend/assistant/runtime.py`, beside `STALE_LABEL_PREVIEW` (1139): an answer 500 with the code `label_import_incomplete` is rejected with a sentence of its own, and beside 2024 that sentence sets `extra["reason"] = "label_import_incomplete"`;
+  2. `RunTimeline.tsx` 892: `else if (last?.code === 'label_import_incomplete') key = 'labelImportIncomplete';`
+  3. the words, beside `labelPreviewChanged`: title "이미 있는 사진의 이름표를 저장하지 못했습니다", body "새 사진은 추가했습니다. 같은 자료로 새로 요청해 미리보기부터 다시 실행하면 나머지 이름표를 저장합니다. 이미 추가한 사진은 다시 추가하지 않습니다."
 
 The sentences `duplicate*`, `attached` and `appliedAgain` of `web/src/messages.site.ts` are partly unused now; that file was closed to me.
 
@@ -194,7 +201,7 @@ The examiner returned `884f26abb`. The direction: an import must never take a de
 
 ### An evaluation photo that gets another label
 
-The product learns it from the photos, not from the import. `model_manifests.changes` compares every stored photo with the inputs that were frozen when the model was trained and measured. The project page, the answer of each edit and the answer of an import show the result (`inputChanges`), and the model report says "학습 뒤 자료 변경 있음". For models without frozen inputs the revision of the photo decides; an import raises it by one, as an edit by hand does. The test changes the label of a test photo once by hand and once by an import, and finds the same photo, the same kind of change and the same count in both.
+The product learns it from the photos, not from the import. `model_manifests.changes` compares every stored photo with the inputs that were frozen when the model was trained and measured. The project page, the answer of each edit and the answer of an import show the result (`inputChanges`), and the model report has the row "데이터 변경 · 있음". **Models without frozen inputs are outside this comparison**: `model_manifests.changes` skips them, so the project page says nothing about them, after an edit by hand and after an import alike. For detection and segmentation `detection.signature` still marks their results as `stale`, in the results and in the model report. For such a classification model it is the engine's own check of the data that notices the change, not the revision of the photo. The test changes the label of a test photo once by hand and once by an import, and finds the same photo, the same kind of change and the same count in both. It covers a model with frozen inputs only.
 
 ### What ran in the second round
 
@@ -220,3 +227,57 @@ On the development server, with the real backend and drawn pictures, at 1366x768
 - the own segmentation export back: labels kept, then both replace choices, the line and the list of the photo whose marks are deleted, the line of the photos that were not confirmed when exported, and the result;
 - a classified project whose photos wait for an answer: four kept, the import button off;
 - the assistant's card that can be approved, the refused one and the receipt. These three were drawn with made-up numbers, not by a run of the assistant.
+
+## 12. Third round
+
+The examiner accepted `4a351d593` and asked for one seam, one look and corrections of this report.
+
+**The merge.** `46d7f3524` merges `ft-labelask-1` at `665c57706`. Two files conflicted, both generated: `src/renderer/services/generated/apiTypes.ts` and `web/src/api/generated.ts`. Both generators ran on the merged tree on the development server, their result is committed, and `--check` finds nothing to change. No conflict was resolved by hand.
+
+### Point 1: an import does not pass by the second person
+
+Commit `f878c656f`. The old call `routes.missed_corrections` no longer exists on the merged tree.
+
+| What | Where |
+| --- | --- |
+| A photo whose label waits for a second person is protected with the reason `label_request` | `label_exchange.plan` |
+| A photo whose recorded miss the file would take away is protected with the reason `missed_defect`, in all three tasks, whatever is ticked | `label_pairing.takes_a_miss_away`, called by `plan`; the rule is `label_requests.refuse_missed_to_good` of `ft-labelask-1`, the one an edit by hand meets |
+| The numbers of the preview (kinds, replaced, cleared, confirmed) no longer count such a photo | `leave` in `plan` |
+| The sentences | `protectedReason` in `web/src/messages.labelio.ts`; guide and `api-v2.md` say the same |
+
+- `missed_defect`: "모델이 찾지 못한 불량이어서 가져오기로 바꾸지 않습니다. ‘결과 확인’의 이 사진에서 ‘확인 요청’에 사유를 적으십시오. 다른 사람이 확정하면 바뀝니다."
+- `label_request`: "이름표 확인 요청이 확인 대기입니다. 확정되거나 요청을 취소한 뒤에 가져오십시오." It has a reason of its own, because a request can also be made for a photo that no model missed.
+
+Decided here:
+
+- **The file is judged as if it were confirmed.** The rule of an edit by hand looks only at confirmed labels. An import "as unconfirmed" would otherwise take the defect away, and one press on 확인 would finish it.
+- **The same defect drawn again at its place is allowed**, as by hand. Only a file that empties the photo, calls it good or puts the marks elsewhere is refused.
+- **A request that is outdated or cannot be read does not protect the photo.** That is the rule of `ft-labelask-1`; a recorded miss protects it all the same.
+- The import opens, answers and closes no request.
+
+Tests, through the route, in `test_v2_label_io_round_trip.py`: `test_no_import_passes_by_the_second_person` (three tasks, each with a recorded miss and with an open request; the tick and both replace choices on; label, miss and request unchanged, the photo in `protectedPhotos`, another photo of the same file changed) and `test_a_miss_stays_when_its_marks_are_gone_or_the_file_has_them_elsewhere`. With the rule taken out in a scratch copy all seven fail. A classification import with confirmed labels onto existing photos is `test_classification_labels_move_the_photos_that_are_there`.
+
+One expectation changed: in `test_a_failure_between_the_two_halves_says_what_is_stored_and_the_same_files_finish_it` the job's `import` has one key more, `recordedDefects: 0`. It comes with the merge.
+
+### Point 2: the drawer after a half-stored import
+
+A scratch copy on the development server failed once between the two halves; the copy is deleted and nothing of it was committed. Real backend, a detection project with five photos: two without a label, one confirmed, one with an open request, one with a recorded miss. The folder held these five and two new ones, with both replace choices on. At 1366x768 and 1920x1080, each once with the answer of the server and once with the connection cut. The words were the same in all four.
+
+| Step | What the drawer says |
+| --- | --- |
+| Preview | "이름표를 넣을 기존 사진 3장 · 새로 추가할 사진 2장", "이름표를 바꿀 사진 1장 (그중 확인한 사진 1장)", "이름표를 넣을 수 없는 기존 사진 2장" with the two sentences above |
+| After the failure | In red, above the buttons and in view without scrolling: "새 사진 2장은 추가했지만 이미 있는 사진 3장의 이름표는 저장하지 못했으니, 같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오." 다시 미리보기 is the blue button, 가져오기 is off. The line "아직 등록하지 않았습니다" and the lists of the preview are gone; the chosen folder and choices stay |
+| 다시 미리보기, same files | "이 프로젝트에 이미 있는 사진 7장", "이름표를 넣을 기존 사진 5장 · 새로 추가할 사진 0장", "이름표를 바꿀 사진 3장 (그중 확인한 사진 3장)", the same two protected photos; the button reads 이름표만 가져오기 |
+| Result | "기존 사진 5장에 이름표를 저장했습니다. 새로 추가한 사진은 없습니다.", "이름표를 바꾼 사진 3장 (그중 확인한 사진 3장)" |
+
+Seven photos are stored, none twice. The two protected ones kept their marks. **Nothing is cut** in either size: I looked at the pictures, and a script that compares every element with its box found only the hidden heading for screen readers. No code was changed for this point.
+
+Seen, and left as it is: with both replace choices on, the repeated import counts the two photos of the first half under "이름표를 바꿀 사진", although the file holds the marks they already have. They are stored again with the same marks. Without the choices they are kept.
+
+### Points 3 and 4
+
+The two sentences are corrected in section 11, "An evaluation photo that gets another label". The notes for `record_import` and for the assistant's page are in section 5. Two findings there differ from the direction: the line directly after `routes._import` would reverse the order of two locks, and the assistant's page needs a line in `runtime.py` as well.
+
+### The trial merge
+
+Repeated with every branch that had a commit in the last three days. Besides the generated files there are conflicts in `docs/rebuild/api-v2.md`, `backend/api/v2/access.py`, `backend/api/v2/routes.py`, `backend/api/v2/label_export.py` and `docs/manual/labelling-guide.md`. I opened those with `int-rehearsal-1`, `rc-guard-1`, `fx-secondcheck-1`, `ds-driftgate-1`, `fx-evalinput-1` and `rc-explain-1`: every passage comes from `ft-labelask-1` or from the older base of this branch, none from a line written here.
