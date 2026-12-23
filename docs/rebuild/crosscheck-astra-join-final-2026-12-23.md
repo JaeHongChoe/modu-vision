@@ -40,6 +40,12 @@
 
 **정할 것(막힌 것은 아닙니다).** 검사자가 기다리는 합격을 합격으로 승인하면 두 사람이 일치하여 기록은 합격이 됩니다. 카드는 보통 재검처럼 “다른 사람이 확인할 때까지 재검으로 남는다”고 말합니다. “카드는 저장한 뒤의 결과를 적는다”(R3-18)와 “기다린다는 표시를 보이지 않는다”(08:14 결정, 12절)를 함께 지킬 수 없어, 나중 결정과 합쳐진 쪽의 시험을 따랐습니다. 카드가 말한 것보다 느슨하게 기록되는 유일한 경우이며, 두 사람이 모두 합격으로 본 사진입니다.
 
+### 병합하면서 찾은 카드의 결함 두 가지
+
+**저장하지 않은 합격.** 합쳐진 쪽의 새 조건 `ledger_agrees`는 원장의 기록도 합격인지 봅니다. 카드는 아직 저장하지 않은 합격에 대해 묻기 때문에 원장에는 그 기록이 없고, 두 사람 확인을 끈 프로젝트에서도 카드가 “재검으로 남는다”고 답했습니다. 저장한 결과는 합격이었습니다. `test_photo_card_tells_the_verdict_that_the_photo_will_have`의 두 경우가 찾았습니다. `pass_stops.Stops.photo`에 `proposed`를 더해, 저장할 때 함께 쓰이는 그 기록 한 가지만 묻지 않습니다. 검사와 원장이 어긋난 경우와 나머지 조건은 그대로 묻습니다. 저장된 합격을 읽는 곳은 바뀌지 않습니다.
+
+**비운영 검사에서 기다리는 합격.** 운영 모델이 아닌 모델로 검사한 사진에서는 합격 조건을 묻지 않으므로, 두 번째 사람을 기다릴 합격인데도 카드의 결과가 합격이었습니다. 목록은 재검으로 보입니다. 이제 기다리는 합격의 결과는 언제나 재검입니다. 새로 쓴 `test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first`가 찾았습니다. 앞선 머리에도 있던 결함입니다.
+
 ## 되돌려 보낸 판정의 세 가지
 
 1. **영역 카드의 문구 시험.** `RunTimeline.test.ts`에 `expect(html).toContain('사진과 표시된 영역');`를 되돌려 놓았습니다. 앞선 회차에서 지우고 적지 않은 것이 잘못이었습니다. 제품의 문구는 바뀐 적이 없습니다.
@@ -54,7 +60,7 @@
 | --- | --- | --- | --- |
 | 3차 `test_blind_second_provider_cannot_infer_from_singleton` | 기다리는 불합격이 집계에서 드러나면 실패 | 집계는 첫 판정을 한 사람의 화면과 같은 `NG` 1장이고, 이름은 없습니다. | 08:14 |
 | `test_assistant_second_check…::test_no_tool_tells_the_first_verdict_to_whoever_holds_the_second_check` 두 경우 | 첫 합격과 첫 불합격의 답이 모든 도구에서 같음 | 아래 두 시험으로 나눴습니다. | 08:14, 12절 |
-| 같은 파일 `test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first` | 없음 | 모든 도구의 답이 첫 합격이 있는 사진과 아무도 판정하지 않은 사진에서 같습니다. 비교에서 빼는 것은 변경 번호와 대기열 항목의 종류뿐입니다. 첫 불합격은 불합격이고 건수는 담당자와 같으며, 판정한 시각은 어느 답에도 없습니다. | 08:14, 12절 |
+| 같은 파일 `test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first` | 없음 | 모든 도구의 답이 첫 합격이 있는 사진과 아무도 판정하지 않은 사진에서 같습니다. 변경 번호는 비교에서 뺍니다. 남는 차이는 두 도구뿐이며 시험이 이름으로 적습니다. 확인할 일 목록의 항목 종류와 건수(`review_queue`, `rc-guard-1`과 합칠 때 한 곳이 됩니다)와, 기다리는 의견이 있을 때의 보고서 거절(`download_report`, 합쳐진 쪽의 규칙)입니다. 첫 불합격은 불합격이고 건수는 담당자와 같으며, 판정한 시각은 어느 답에도 없습니다. | 08:14, 12절 |
 | 같은 파일 `test_a_manager_gives_the_second_opinion_on_the_review_screen` | 위 시험의 한 부분 | 담당자에게는 모든 판정 도구가 같은 안내로 거절합니다. 기록은 바뀌지 않습니다. | R3-1 |
 | 같은 파일 `test_one_damaged_record_does_not_stop_the_card_of_the_setting` | 없음 | 읽을 수 없는 기록 세 가지가 있어도 설정 카드의 건수가 그대로입니다. | 기록 하나가 나머지를 막지 않음 |
 | `test_crosscheck_review_guard…::test_second_reviewer_cannot_read_first_verdict[assistant]` | 409도 받아들임 | 합쳐진 쪽 그대로: 카드의 지금 판정이 불합격이고 이름이 없습니다. | 12절 |

@@ -406,9 +406,11 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
             # The pass this person gives is asked what every exit asks of it, as it will stand.
             given = {key: value for key, value in evidence.items() if key != "sourceRun"}
             after = pass_stops.current(after, pass_stops.Stops(project, state or {}, db).photo(
-                recipe, dict(row, id=pid, decision="OK"), given, target["jid"], waiting=waits))
+                recipe, dict(row, id=pid, decision="OK"), given, target["jid"], waiting=waits, proposed=True))
         if unsaid and previous is None and decision == "OK":
-            after, waits = "REVIEW", True   # as the card of any re-check says of a pass: none on its own
+            waits = True   # as the card of any re-check says of a pass: none on its own
+        if waits:
+            after = "REVIEW"   # also in an inspection with a model that is not in operation
         view["outcome"] = {"verdict": after, "secondCheck": "pending" if waits else None}
         if decision == "OK" and not sorting and not failed:
             if meta["kind"] == inspection.verdicts.DISAGREE:

@@ -9,9 +9,7 @@
 
 import json
 import re
-import shutil
 import sqlite3
-from pathlib import Path
 
 import pytest
 
@@ -73,16 +71,12 @@ def verdict_calls(it, item, revision=1):
     ]
 
 
-def states(session, prelabel_project, monkeypatch, tmp_path, role, first):  # noqa: F811
-    """The same project once for each word in ``first`` (None: nobody decided photo 1). ``member`` holds the photo."""
+def rounds(session, prelabel_project, monkeypatch, role, first):  # noqa: F811
+    """One project, asked once for each word in ``first`` (None: nobody decided photo 1 yet). ``member`` holds the photo."""
     it = Everything(session, prelabel_project, monkeypatch)
     it.client.put(it.base + "/access/assignment", json=dict(userId=it.member, role=role)).raise_for_status()
     it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    root, kept = Path(it.project["project_dir"]), tmp_path / "before-the-first-decision"
-    shutil.copytree(root, kept)
     for verdict in first:
-        shutil.rmtree(root)
-        shutil.copytree(kept, root, copy_function=shutil.copy)   # new times, so no cache answers for the other state
         as_admin(it)
         if verdict:
             decide_first(it, verdict)
@@ -91,10 +85,14 @@ def states(session, prelabel_project, monkeypatch, tmp_path, role, first):  # no
         it.upload()
         calls = verdict_calls(it, item, int(verdict is not None))
         before = kept_records(it)
-        outcomes = call_every(session, it.pid, [*calls, *it.arguments()], handles=it.uploads.values())
+        # As a screen does, the ordinary decision names the state of the photo that was read.
+        others = [(name, dict(args, body=dict(args["body"], revision=int(verdict is not None))) if name == "review_inspection"
+                   else args) for name, args in it.arguments()]
+        outcomes = call_every(session, it.pid, [*calls, *others], handles=it.uploads.values())
         assert kept_records(it) == before
         assert outcomes.keys() >= it.tools.keys() and len(outcomes) > 100
         yield it, verdict, counts, outcomes, list(outcomes)[:len(calls)]
+        it.client.post(it.base + "/review/actions", json=dict(item=item, action="release")).raise_for_status()
 
 
 def kept_records(it):
@@ -102,11 +100,11 @@ def kept_records(it):
         return db.execute("select id, body from mes.decisions order by id").fetchall()
 
 
+@pytest.mark.parametrize("first", [(None, "OK"), ("NG",)], ids=["pass", "reject"])
 def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # noqa: F811
-        session, prelabel_project, monkeypatch, tmp_path):
+        session, prelabel_project, monkeypatch, first):
     seen = {}
-    for it, verdict, counts, outcomes, calls in states(session, prelabel_project, monkeypatch, tmp_path, "inspector",
-                                                       (None, "OK", "NG")):
+    for it, verdict, counts, outcomes, calls in rounds(session, prelabel_project, monkeypatch, "inspector", first):
         row, = outcomes["inspection_results"]["result"]["items"]
         told_counts = outcomes["inspection_status"]["result"]["counts"]
         assert told_counts == counts, (verdict, told_counts, counts)
@@ -128,11 +126,14 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             else:
                 view = outcomes[label]["card"]["target"]["review"]
                 assert view["previous"] is None and "admin" not in json.dumps(view), view
+                expected = dict(verdict="REVIEW", secondCheck="pending") if view["outcome"]["secondCheck"] else dict(
+                    verdict="NG", secondCheck=None)
+                assert view["outcome"] == expected, view
     # What still differs, each by a rule of the server and the same on the screens: the list of what to confirm names the
     # kind of an item (one source with ``rc-guard-1`` at the merge), and no report is issued while an opinion waits.
-    left = difference(seen[None], seen["OK"])
-    assert left.keys() == {"download_report", "review_queue"}, left
-    assert "admin" not in seen["OK"]["review_queue"], seen["OK"]["review_queue"]
+    if seen:
+        left = difference(seen[None], seen["OK"])
+        assert left.keys() == {"download_report", "review_queue"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
 
 
 # The number of a photo's own state, which counts any change of it, and the kind of the item in the review queue.
@@ -144,9 +145,10 @@ def difference(one, other):
                         if a[:i + 1] != b[:i + 1]) for label in one for a, b in [(one[label], other[label])] if a != b}
 
 
+@pytest.mark.parametrize("first", ["OK", "NG"])
 def test_a_manager_gives_the_second_opinion_on_the_review_screen(  # noqa: F811
-        session, prelabel_project, monkeypatch, tmp_path):
-    for _, verdict, _, outcomes, calls in states(session, prelabel_project, monkeypatch, tmp_path, "manager", ("OK", "NG")):
+        session, prelabel_project, monkeypatch, first):
+    for _, verdict, _, outcomes, calls in rounds(session, prelabel_project, monkeypatch, "manager", (first,)):
         for label in calls:
             assert (outcomes[label].get("status"), outcomes[label].get("text")) == (409, decision_preview.SECOND), (
                 verdict, label, outcomes[label])

@@ -67,6 +67,7 @@ class Pass:
     photo: tuple | None = None          # an inspected photo: ``(run, pid)``
     pixels: str | None = None           # ... and the identity of its picture
     record: dict | None = None          # a line answer: the WHOLE record of the ledger
+    proposed: bool = False              # an inspected photo: a decision that is not stored yet
 
 
 @dataclass(frozen=True)
@@ -193,9 +194,10 @@ class Stops:
             PHOTO, by, record.get("modelId"), judged, (record.get("fieldAssignment") or {}).get("config"),
             waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels)
 
-    def photo(self, recipe, item, details, run, *, waiting):
+    def photo(self, recipe, item, details, run, *, waiting, proposed=False):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
-        ``waiting``: it is a person's pass that a second person has still to confirm)."""
+        ``waiting``: it is a person's pass that a second person has still to confirm; ``proposed``: it is not stored yet,
+        a card asks what it would be)."""
         if recipe.get("mode") == "sorting" or recipe.get("trial"):
             return None
         if self.unread:
@@ -203,7 +205,7 @@ class Stops:
         return self._asked(lambda: self._first(Pass(
             PHOTO, REPEATED if details.get("sourceRun") else PERSON if item.get("decision") else OWN,
             recipe.get("modelId"), basis(recipe, item), (item.get("fieldAssignment") or {}).get("config"),
-            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"))))
+            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"), proposed=proposed)))
 
     def _first(self, given):
         """The first condition that objects."""
@@ -279,6 +281,8 @@ def _ledger_agrees(stops, given):
     for a record whose history or second check nobody can match (``decision_records.unmatched``)."""
     if _inspection(stops, given.photo[0]) == record_recovery.BEHIND:
         return record_recovery.BEHIND
+    if given.proposed:
+        return None   # its own row is written with it
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
     from . import decision_records
