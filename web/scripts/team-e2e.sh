@@ -25,7 +25,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
 mkdir -p "$TMP/data/projects" "$TMP/data/backups/scheduled"
 cd "$REPO"
 # 복원 점검(server-care.spec.ts)이 대조할 예약 백업 하나. 서버가 켜진 뒤에는 만들 수 없다.
-"$PY" -m backend.team_restore backup "$TMP/data" \
+# No service runs here, so there is no file of its settings to ask which secrets a backup leaves out.
+MODU_SERVICE_ENV=/dev/null "$PY" -m backend.team_restore backup "$TMP/data" \
   "$TMP/data/backups/scheduled/20261221T030000000000000Z.tar.gz" >"$TMP/backup.log" 2>&1 ||
   { cat "$TMP/backup.log"; exit 1; }
 # 사내 계정 로그인: 이 서버의 127.0.0.1에서만 받는 시험용 OIDC 공급자. 팀 서버(localhost)와 다른 사이트다.
