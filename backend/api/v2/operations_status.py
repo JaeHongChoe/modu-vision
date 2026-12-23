@@ -141,16 +141,20 @@ class PassCopyIssue(BaseModel):
                              "and a per-verdict copy has its own")
     name: str | None
     folder: str
-    state: Literal["missing", "waiting", "released", "unconfirmed", "unclear"]
+    state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere"]
     at: str
     file: str | None = Field(None, description="the copy's file name in the pass folder; for a per-verdict copy, "
                              "its place below the output folder")
     path: str | None = Field(None, description="where the folder a person has to look into is on the server; "
                              "managers and administrators")
     folderChanged: bool = Field(False, description="waiting: the connected folder is not the one the copy was put in")
-    # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in.
+    # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in. Of one that was
+    # ``found``: the folder it was moved to (the pass folder: not yet; absent: it was gone). Of one that lies ``elsewhere``:
+    # the folder it lies in, and the pass folder.
     place: str | None = None
     target: str | None = None
+    finding: int | None = Field(None, description="found, elsewhere: the number of the finding, to acknowledge it with")
+    other: str | None = Field(None, description="found, elsewhere: a second, different file that had the same name and was kept")
 
 
 class PassCopyIssues(BaseModel):
@@ -163,12 +167,16 @@ class PassCopyIssues(BaseModel):
     of its pass folder. ``unconfirmed``: an earlier version recorded too little to say whether the connected folder is the
     one the copy was put in, so a person has to look. ``unclear``: the photo is a pass, and a disturbance left neither its
     staged file nor its copy: it may have reached the pass folder and been taken from there. The server does not copy it
-    again."""
+    again. A start asks the folders themselves. ``found``: a file was in the pass folder without a pass on record, and was
+    moved out at that time; the next process may have taken the part before. ``elsewhere``: the photo is a pass and its file
+    lies in another folder. The server does not move that one by itself, only after a person confirmed the photo again."""
     missing: int
     waiting: int
     released: int = 0
     unconfirmed: int = 0
     unclear: int = 0
+    found: int = 0
+    elsewhere: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.
@@ -192,6 +200,7 @@ class PassCopyRef(BaseModel):
     run: str = Field(min_length=1, max_length=200)
     photoId: int = Field(ge=1, le=2**63 - 1)
     publication: str | None = Field(None, max_length=300, description="which copy; omitted: the photo's only open one")
+    finding: int | None = Field(None, ge=1, le=2**63 - 1, description="the item's own number, when it has one")
 
 
 class PassCopyAcknowledgement(BaseModel):
@@ -601,7 +610,7 @@ def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAck
     note = body.note.strip()
     if not note:
         raise ApiV2Error(422, "note_required", "확인한 내용을 입력하십시오.")
-    items = list(dict.fromkeys((item.run, item.photoId, item.publication) for item in body.items))
+    items = list(dict.fromkeys((item.run, item.photoId, item.publication, item.finding) for item in body.items))
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         raise not_found("확인할 사본")
@@ -613,8 +622,8 @@ def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAck
             at, cleared = live_copies.acknowledge(db, items, note, inspection.actor(request), removed=body.removed)
             # The audit record is written with the same lock held; the ledger row keeps the same facts.
             access.audit(state, request, "pass_copy_acknowledged", note=note,
-                         items=[dict(run=run, photoId=pid, **(dict(publication=copy) if copy else {}))
-                                for run, pid, copy in items],
+                         items=[dict(run=run, photoId=pid, **(dict(publication=copy) if copy else {}),
+                                     **(dict(finding=finding) if finding else {})) for run, pid, copy, finding in items],
                          **(dict(removedCopies=cleared) if cleared else {}))
     return PassCopyAcknowledged(acknowledged=len(items), at=at)
 

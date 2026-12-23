@@ -20,20 +20,56 @@ const STATE: Record<PassCopyIssue['state'], string> = {
   released: M.stateReleased,
   unconfirmed: M.stateUnconfirmed,
   unclear: M.stateUnclear,
+  found: M.stateFound,
+  elsewhere: M.stateElsewhere,
 };
 /** 서버가 옮길 수 없어, 사람이 꺼냈다고 밝혀야 기록할 수 있는 사본 */
-const byHand = (item: PassCopyIssue) => item.state === 'released' || item.state === 'unconfirmed';
+const byHand = (item: PassCopyIssue) =>
+  item.state === 'released' ||
+  item.state === 'unconfirmed' ||
+  (item.state === 'found' && item.place === '합격');
+/** 사본이 지금 어디에 있고 어디에 있어야 하는지 */
+const whereabouts = (item: PassCopyIssue) =>
+  item.state === 'found'
+    ? item.place === '합격'
+      ? M.foundInPlace
+      : item.place
+        ? M.foundMoved(item.place)
+        : M.foundGone
+    : item.state === 'elsewhere' && item.place
+      ? M.elsewhereWay(item.place)
+      : item.target
+        ? M.way(item.place, item.target)
+        : null;
+/**
+ * 제목은 사람이 가장 먼저 처리해야 할 일을 말한다. 합격을 거둔 부품이 넘어갔을 수 있는 것, 합격 기록 없이 합격 폴더에
+ * 있던 것, 합격 사본이 만들어졌는지 모르는 것, 합격 사본이 다른 폴더에 있는 것, 서버가 다시 옮기는 것의 순서다.
+ */
+export const passCopyTitle = (issues: PassCopyIssues) =>
+  issues.missing || issues.released || issues.unconfirmed
+    ? M.title
+    : issues.found
+      ? M.titleFound
+      : issues.unclear
+        ? M.titleUnclear
+        : issues.elsewhere
+          ? M.titleElsewhere
+          : issues.waiting || !issues.settingsUnreadSince
+            ? M.titleWaiting
+            : M.titleUnread;
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
-/** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있다 */
-const keyOf = (item: PassCopyIssue) => `${item.run}-${item.photoId}-${item.publication ?? ''}`;
+/** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있고, 한 사본에 확인할 일이 둘일 수 있다 */
+const keyOf = (item: PassCopyIssue) =>
+  `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
 
 /**
  * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못한 것과, 현재 판정의 폴더로 아직 옮기지 못한 사본.
  * 합격 폴더에 없던 사본은 부품이 이미 넘어갔을 수 있으므로, 담당자나 관리자가 확인한 내용을
  * 적어야만 알림에서 빠진다. 아직 옮기지 못한 사본은 다른 폴더에 그대로 있으므로 기록할 수 없다.
  * 등록을 해제한 폴더의 사본과 넣었던 폴더인지 알 수 없는 사본은 사람만 꺼낼 수 있다. 꺼냈다고 따로 표시하고
- * 기록해야 빠진다. 사람이 처리할 사본이 먼저 나오고, 나머지는 다음 목록에서 모두 볼 수 있다.
+ * 기록해야 빠진다. 서버가 시작할 때 폴더를 확인하다가 찾은 것(합격 기록 없이 합격 폴더에 있던 사본, 다른 폴더에 있는
+ * 합격 사본)도 담당자가 기록할 때까지 남는다. 사람이 처리할 사본이 먼저 나오고, 나머지는 다음 목록에서 모두 볼 수 있다.
  */
 export function PassCopyNotice({
   project,
@@ -91,6 +127,7 @@ export function PassCopyNotice({
           run: item.run,
           photoId: item.photoId,
           publication: item.publication ?? null,
+          ...(item.finding != null && { finding: item.finding }),
         })),
         note: note.trim(),
         ...(items.some(byHand) && { removed }),
@@ -122,17 +159,12 @@ export function PassCopyNotice({
   const released = issues.released ?? 0;
   const unsure = issues.unconfirmed ?? 0;
   const unclear = issues.unclear ?? 0;
-  const forPerson = issues.missing + released + unsure + unclear;
+  const found = issues.found ?? 0;
+  const elsewhere = issues.elsewhere ?? 0;
+  const forPerson = issues.missing + released + unsure + unclear + found + elsewhere;
   const shown = forPerson + issues.waiting;
   const unread = issues.settingsUnreadSince;
-  const title =
-    forPerson > 0
-      ? shown === unclear
-        ? M.titleUnclear
-        : M.title
-      : issues.waiting > 0 || !unread
-        ? M.titleWaiting
-        : M.titleUnread;
+  const title = passCopyTitle(issues);
   return (
     <div className="warn" role="group" aria-label={title}>
       <b>{title}</b>
@@ -140,7 +172,9 @@ export function PassCopyNotice({
       {released > 0 && <p>{M.released(released)}</p>}
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
+      {found > 0 && <p>{M.found(found)}</p>}
       {unclear > 0 && <p>{M.unclear(unclear)}</p>}
+      {elsewhere > 0 && <p>{M.elsewhere(elsewhere)}</p>}
       {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
       {(issues.folderChanged ?? 0) > 0 && <p>{M.folderChanged(issues.folderChanged ?? 0)}</p>}
       {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
@@ -157,7 +191,7 @@ export function PassCopyNotice({
             {M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
             {' · '}
             {number(item)}
-            {item.target && ` · ${M.way(item.place, item.target)}`}{' '}
+            {whereabouts(item) && ` · ${whereabouts(item)}`}{' '}
             <Link
               className="link"
               to={operatePath(project.id, `inspect/${encodeURIComponent(item.run)}`)}
@@ -172,11 +206,20 @@ export function PassCopyNotice({
                 </Button>
               </>
             )}
-            {(byHand(item) || item.state === 'unclear' || ofExport(item)) && item.file && (
-              <div className="small folder-path">
-                {M.file(item.path ?? folder(item), item.file)}
-              </div>
-            )}
+            {item.finding != null
+              ? item.file &&
+                item.place && (
+                  <div className="small folder-path">
+                    {M.lies(folder(item), item.file)}
+                    {item.other && <div>{M.other(item.other)}</div>}
+                  </div>
+                )
+              : (byHand(item) || item.state === 'unclear' || ofExport(item)) &&
+                item.file && (
+                  <div className="small folder-path">
+                    {M.file(item.path ?? folder(item), item.file)}
+                  </div>
+                )}
           </li>
         ))}
       </ul>

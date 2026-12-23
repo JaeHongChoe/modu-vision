@@ -884,6 +884,9 @@ export const overview = {
   passCopy: {
     title: '합격을 거둔 사진의 사본을 확인하십시오',
     titleUnclear: '합격 사본이 만들어졌는지 확인하십시오',
+    /** 합격을 거둔 사본은 없고, 서버가 폴더를 확인하다가 합격 폴더에서 합격 기록이 없는 사본을 찾았을 때 */
+    titleFound: '합격 폴더에 합격 기록이 없는 사본이 있었습니다',
+    titleElsewhere: '합격 사진의 사본이 합격 폴더에 없습니다',
     /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
     titleWaiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
     /** 프로젝트 설정을 읽을 수 없어 합격 사본을 모두 재검 폴더로 옮겼을 때 */
@@ -902,6 +905,10 @@ export const overview = {
       `합격 판정을 거둔 사진 ${num(count)}장은 이전 버전의 기록만으로 사본을 넣었던 폴더인지 알 수 없습니다. 지금 연결된 폴더의 합격 폴더에 사본이 있으면 서버가 현재 판정의 폴더로 옮깁니다. 사본을 넣었던 폴더가 따로 있으면 그 합격 폴더에서 아래 파일을 직접 꺼내고, 해당 부품을 확인한 내용을 기록하십시오.`,
     unclear: (count: number) =>
       `합격 사진 ${num(count)}장은 사본을 넣는 도중에 문제가 생겨 합격 폴더에 들어갔는지 알 수 없습니다. 다음 공정에서 이미 가져갔을 수 있으므로 서버가 다시 복사하지 않습니다. 해당 부품이 어디에 있는지 확인한 내용을 기록하십시오.`,
+    found: (count: number) =>
+      `판정별 복사 폴더를 확인하다가 합격 폴더에서 합격 기록이 없는 사본 ${num(count)}장을 찾아 합격 폴더 밖으로 옮깁니다. 옮기기 전에 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
+    elsewhere: (count: number) =>
+      `합격 사진 ${num(count)}장의 사본이 합격 폴더가 아닌 폴더에 있습니다. 복원한 기록에 없는 판정에 따라 옮긴 것일 수 있어 서버가 합격 폴더로 되돌리지 않습니다. 사진과 부품을 확인하고 합격이 맞으면 다시 합격으로 확정하십시오. 그러면 서버가 사본을 합격 폴더로 옮깁니다. 옮길 필요가 없으면 확인한 내용을 기록하십시오.`,
     moved: (count: number) => `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
@@ -910,7 +917,18 @@ export const overview = {
     stateReleased: '등록 해제한 폴더에 남음',
     stateUnconfirmed: '사본을 넣었던 폴더인지 알 수 없음',
     stateUnclear: '합격 폴더에 들어갔는지 알 수 없음',
+    stateFound: '합격 기록 없이 합격 폴더에 있던 사본',
+    stateElsewhere: '합격 사진의 사본이 다른 폴더에 있음',
     file: (path: string, file: string) => `합격 폴더의 파일: ${path} · ${file}`,
+    /** 서버가 폴더를 확인하다가 찾은 사본이 지금 있는 자리 */
+    lies: (folder: string, file: string) => `파일 위치: ${folder} · ${file}`,
+    /** 이름이 같지만 내용이 다른 파일이 옮길 폴더에 이미 있어 둘 다 남겼을 때 */
+    other: (file: string) =>
+      `같은 폴더에 이름이 같고 내용이 다른 파일이 있어 둘 다 남겼습니다: ${file}`,
+    foundMoved: (folder: string) => `합격 폴더에서 ${folder} 폴더로 옮김`,
+    foundInPlace: '아직 합격 폴더에 있음',
+    foundGone: '옮기기 전에 합격 폴더에서 없어짐',
+    elsewhereWay: (folder: string) => `지금 ${folder} 폴더, 기록에는 합격 폴더`,
     /** 옮기지 못한 사본이 지금 있는 폴더와 옮길 폴더. 아직 찾아보지 못했으면 지금 있는 폴더를 모른다 */
     way: (place: string | null | undefined, target: string) =>
       place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,

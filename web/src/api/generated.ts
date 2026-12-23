@@ -2990,13 +2990,15 @@ export type PassCopyIssue = {
   publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere";
   at: string;
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
   place?: string | null;
   target?: string | null;
+  finding?: number | null;
+  other?: string | null;
 };
 
 export type PassCopyIssues = {
@@ -3005,6 +3007,8 @@ export type PassCopyIssues = {
   released?: number;
   unconfirmed?: number;
   unclear?: number;
+  found?: number;
+  elsewhere?: number;
   folderChanged?: number;
   moved?: number;
   acknowledged?: number;
@@ -3017,6 +3021,7 @@ export type PassCopyRef = {
   run: string;
   photoId: number;
   publication?: string | null;
+  finding?: number | null;
 };
 
 export type PassCriterion = {

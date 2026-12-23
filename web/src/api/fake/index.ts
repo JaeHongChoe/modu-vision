@@ -390,11 +390,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   };
   const scene = new Set(opts.record ?? []);
   const retriedAlerts = new Set<string>();
-  /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호) */
+  /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호-확인할 일의 번호) */
   const acknowledgedCopies = new Set<string>();
   const passCopyKey = (item: PassCopyRef) =>
-    `${item.run}-${item.photoId}-${item.publication ?? ''}`;
-  /** 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many) */
+    `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
+  /** 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found) */
   const openPassCopies = (): PassCopyIssue[] => {
     const copy = (
       state: PassCopyIssue['state'],
@@ -458,7 +458,31 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           ),
         ]
       : [];
-    return [...few, ...many].filter((item) => !acknowledgedCopies.has(passCopyKey(item)));
+    const found: PassCopyIssue[] = scene.has('pass-copy-found')
+      ? [
+          {
+            ...copy('found', 'run-live-3', 41, 'cam2-000041.png', '2026-12-01T05:16:00Z'),
+            file: '재검/run-live-3-41-합격에서_옮김-cam2-000041.png',
+            place: '재검',
+            other: 'run-live-3-41-cam2-000041.png',
+            finding: 1,
+          },
+          {
+            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z'),
+            file: '합격/run-live-3-42-cam2-000042.png',
+            place: '합격',
+            finding: 2,
+          },
+          {
+            ...copy('elsewhere', 'run-live-2', 43, 'cam1-000043.png', '2026-12-01T05:14:00Z'),
+            file: '불합격/run-live-2-43-cam1-000043.png',
+            place: '불합격',
+            target: '합격',
+            finding: 3,
+          },
+        ]
+      : [];
+    return [...few, ...many, ...found].filter((item) => !acknowledgedCopies.has(passCopyKey(item)));
   };
   const passCopies = (offset: number): PassCopyIssues => {
     const open = openPassCopies();
@@ -471,6 +495,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       released: count('released'),
       unconfirmed: count('unconfirmed'),
       unclear: count('unclear'),
+      found: count('found'),
+      elsewhere: count('elsewhere'),
       moved: 2,
       acknowledged: acknowledgedCopies.size,
       items,
@@ -2210,7 +2236,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           '사본의 상태가 달라졌습니다. 화면을 새로 고친 뒤 다시 확인하십시오.',
         );
       if (
-        chosen.some((item) => item?.state === 'released' || item?.state === 'unconfirmed') &&
+        chosen.some(
+          (item) =>
+            item?.state === 'released' ||
+            item?.state === 'unconfirmed' ||
+            (item?.state === 'found' && item.place === '합격'),
+        ) &&
         !input.removed
       )
         throw new ApiError(
@@ -2308,7 +2339,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               },
             }
           : {}),
-        ...(scene.has('pass-copy-many') ? { passCopyIssues: passCopies(0) } : {}),
+        ...(scene.has('pass-copy-many') || scene.has('pass-copy-found')
+          ? { passCopyIssues: passCopies(0) }
+          : {}),
         ...(scene.has('pass-copy-missing')
           ? {
               passCopyIssues: passCopies(0),

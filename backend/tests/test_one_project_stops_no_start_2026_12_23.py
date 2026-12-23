@@ -25,7 +25,7 @@ from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
 from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 
 MEMORY = ((carried, ("_built", "_dirty", "_stale", "_behind", "_checking", "_failed", "_without_settings")),
-          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting")),
+          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting", "_unseen", "_corrected")),
           (pass_stops, ("_unread", "_said", "_not_started")), (decision_records, ("_sure",)))
 
 

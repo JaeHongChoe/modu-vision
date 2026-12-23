@@ -3,9 +3,12 @@ in the folder it was put in (docs/rebuild/crosscheck-allowed-folders-round3-2026
 
 - a planned pass that is neither staged nor there is not copied again, whoever meets the plan first;
 - a pass folder that was away is looked into again when it is back, also after a person recorded the finding;
-- a start asks the folders where the files lie: the store can be older than they are (a restore);
+- a start asks the folders where the files lie: the store can be older than they are (a restore); what could not be asked
+  then is asked in each round until it was, and what was found is on the operation page until a manager acknowledges it;
 - one project whose look raises stops neither its own start nor another project."""
 import logging
+import shutil
+import sqlite3
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +20,7 @@ from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (
     KINDS, PASS, REJECT, REVIEW, floor, folders, team,
 )
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: F401  (fixtures)
-    REG, allow, client_for, isolated, local,
+    REG, allow, client_for, isolated, local, register,
 )
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import (  # noqa: F401  (fixtures)
     line, reject, sorted_pass, status_of_copy,
@@ -41,6 +44,63 @@ def listed(project, **values):
 
 def a_start(project):
     live_copies.settle(project, retry=True, wait=None, start=True)
+
+
+def a_round(project):
+    live_copies._retry_at.clear()
+    live_copies.retry_waiting(project)
+
+
+def findings(floor):
+    """What the look found, as the operation page has it: ``(what, the folder the file lies in now, the file)``."""
+    shown = floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+    items = [item for item in (shown or {"items": []})["items"] if item["finding"]]
+    if shown:
+        assert shown["found"] + shown["elsewhere"] == len(items)
+    return items
+
+
+def acknowledge(floor, item, who=None, **values):
+    return (who or floor.api).post(floor.base + "/operations-status/pass-copies/acknowledge", json=dict(
+        items=[{key: item[key] for key in ("run", "photoId", "publication", "finding")}], note="부품을 확인했습니다.", **values))
+
+
+def found(floor, part, folder):
+    """The one finding: this file was in the pass folder without a pass on record, and was moved to ``folder``."""
+    item, = findings(floor)
+    assert (item["state"], item["run"], item["photoId"], item["place"]) == ("found", part.id, part.pid, folder), item
+    assert (floor.out / item["file"]).is_file() and item["file"].split("/")[-2] == folder
+    acknowledge(floor, item).raise_for_status()
+
+
+def into_the_pass_folder(floor):
+    """By hand, as the folder is when the store is older than it."""
+    file, = floor.out.rglob("*.png")
+    (folder := file.parent.with_name(PASS)).mkdir(exist_ok=True)
+    return file.rename(folder / file.name)
+
+
+def on_no_list(floor, part):
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("delete from mes.copy_files")
+        db.execute("delete from mes.live_copy_returns")
+    with inspection.connection(inspection.home(floor.project) / part.id) as db:
+        db.execute("update snapshots set copied=0,copiedLabel=null,copiedName=null,copiedStage=null")
+
+
+def a_reject_in_the_pass_folder(floor):
+    part = floor.copied("watch")
+    floor.say(part, "NG")
+    floor.check(part, REJECT)
+    into_the_pass_folder(floor)
+    return part
+
+
+def without_settings(monkeypatch):
+    """One busy moment: they cannot be read, and are not lost."""
+    settings, busy = live_copies._settings, [True]
+    monkeypatch.setattr(live_copies, "_settings", lambda project: None if busy else settings(project))
+    return busy
 
 
 # ------------------------------------------------------------------ a planned pass that is nowhere
@@ -139,7 +199,7 @@ def test_a_pass_the_project_holds_leaves_the_pass_folder_when_that_is_back(sorte
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("word,expected", [("NG", REJECT), (None, REVIEW)])
-def test_a_start_finds_the_file_in_the_pass_folder_that_its_list_has_elsewhere(floor, kind, word, expected):  # noqa: F811
+def test_a_start_finds_the_file_in_the_pass_folder_that_its_list_has_elsewhere(floor, caplog, kind, word, expected):  # noqa: F811
     """The backup was taken when the photo was no pass. It became one later, and the restored store does not know that."""
     part = floor.copied(kind)
     if word:
@@ -151,7 +211,12 @@ def test_a_start_finds_the_file_in_the_pass_folder_that_its_list_has_elsewhere(f
     live_copies._compare_at.clear()
     live_copies.settle(floor.project, retry=True, wait=None)
     assert folders(floor) == [PASS]   # nothing in the store differs: only a look into the folder can tell
-    a_start(floor.project)
+    with caplog.at_level(logging.WARNING):
+        a_start(floor.project)
+    lines = [entry.getMessage() for entry in caplog.records if file.name in entry.getMessage()]
+    assert len(lines) == 2 and all(floor.project["id"] in line and part.id in line for line in lines), lines
+    assert f"on record in {expected} and lies in {PASS}" in lines[0] and f"moved from {PASS} to {expected}" in lines[1], lines
+    found(floor, part, expected)
     floor.check(part, expected)
 
 
@@ -164,44 +229,244 @@ def test_a_start_finds_the_file_that_is_in_no_list(floor):  # noqa: F811
     floor.check(part, REJECT)
     file, = floor.out.rglob("*.png")
     file.rename(floor.out / PASS / file.name)
-    with decision_records.connection(store.v2_dir(floor.project)) as db:
-        db.execute("delete from mes.copy_files")
-        db.execute("delete from mes.live_copy_returns")
-    with inspection.connection(inspection.home(floor.project) / part.id) as db:
-        db.execute("update snapshots set copied=0,copiedLabel=null,copiedName=null,copiedStage=null")
+    on_no_list(floor, part)
     # A file of an inspection that this store does not have is not this project's to move.
     (floor.out / PASS / f"{'b' * 32}-1-other.png").write_bytes(b"another project")
     a_start(floor.project)
     assert floor.files(part.run) == [(part.pid, REJECT)]
     assert [path.name for path in (floor.out / PASS).iterdir()] == [f"{'b' * 32}-1-other.png"]
+    found(floor, part, REJECT)
 
 
-def test_a_start_puts_no_file_back_into_the_pass_folder(floor):  # noqa: F811
-    """A decision that was lost with the newer store may have taken it out."""
+def test_a_photo_the_store_knows_as_a_pass_is_no_finding_when_its_file_is_in_no_list(floor):  # noqa: F811
     part = floor.copied("watch")
     floor.say(part, "OK")
     floor.check(part, PASS)
-    file, = floor.out.rglob("*.png")
-    file.rename(floor.out / REVIEW / file.name)
+    on_no_list(floor, part)
     a_start(floor.project)
-    assert folders(floor) == [REVIEW]
+    floor.check(part, PASS)
 
+
+# ------------------------------------------------------------------ the file of a pass that lies elsewhere
+
+def a_pass_in(floor, folder, kind="watch"):
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    file, = floor.out.rglob("*.png")
+    (there := file.parent.with_name(folder)).mkdir(exist_ok=True)
+    return part, file.rename(there / file.name)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("folder", [REVIEW, REJECT])
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_start_puts_no_file_back_into_the_pass_folder(floor, kind, folder, recorded):  # noqa: F811
+    """A decision that was lost with the newer store may have taken it out. The page says where the file lies, and only a
+    person who confirms the photo again brings it back, also after the finding was acknowledged."""
+    part, file = a_pass_in(floor, folder, kind)
+    a_start(floor.project)
+    item, = findings(floor)
+    assert (item["state"], item["place"], item["target"]) == ("elsewhere", folder, PASS)
+    assert floor.out / item["file"] == file
+    if recorded:
+        assert acknowledge(floor, item, floor.other).status_code == 403
+        acknowledge(floor, item).raise_for_status()
+        assert acknowledge(floor, item).status_code == 409
+    for again in (a_round, a_start, a_round):
+        live_copies._compare_at.clear()
+        again(floor.project)
+        assert folders(floor) == [folder] and len(findings(floor)) == int(not recorded)
+    floor.say(part, "OK", floor.other)
+    floor.check(part, PASS)
+
+
+def test_a_hold_of_the_project_does_not_bring_that_file_back_when_it_ends(floor, monkeypatch):  # noqa: F811
+    part, _ = a_pass_in(floor, REJECT)
+    a_start(floor.project)
+    settings, held = live_copies._settings, [True]
+    monkeypatch.setattr(live_copies, "_settings", lambda project: {**settings(project), "activeModelId": None}
+                        if held else settings(project))
+    a_start(floor.project)
+    assert folders(floor) == [REJECT]
+    held.clear()
+    a_start(floor.project)
+    assert folders(floor) == [REJECT] and [item["state"] for item in findings(floor)] == ["elsewhere"]
+
+
+@pytest.mark.parametrize("word,expected", [("NG", REJECT), (None, REVIEW)])
+def test_that_finding_is_over_when_the_photo_is_no_pass_any_more(floor, word, expected):  # noqa: F811
+    part, _ = a_pass_in(floor, REVIEW)
+    a_start(floor.project)
+    assert len(findings(floor)) == 1
+    floor.say(part, word)
+    floor.check(part, expected)
+
+
+def test_that_finding_is_over_when_somebody_brought_the_file_back(floor):  # noqa: F811
+    part, file = a_pass_in(floor, REVIEW)
+    a_start(floor.project)
+    assert len(findings(floor)) == 1
+    file.rename(floor.out / PASS / file.name)
+    a_start(floor.project)
+    floor.check(part, PASS)
+
+
+# ------------------------------------------------------------------ what could not be asked at the start
 
 def test_a_folder_that_does_not_answer_at_the_start_is_looked_into_when_it_does(floor):  # noqa: F811
-    part = floor.copied("watch")
-    floor.say(part, "NG")
-    floor.check(part, REJECT)
-    file, = floor.out.rglob("*.png")
-    (floor.out / PASS).mkdir(exist_ok=True)
-    file.rename(floor.out / PASS / file.name)
-    away = floor.out.with_name("away")
-    floor.out.rename(away)
+    part = a_reject_in_the_pass_folder(floor)
+    away = floor.out.rename(floor.out.with_name("away"))
     a_start(floor.project)
     away.rename(floor.out)
     assert folders(floor) == [PASS]
-    live_copies._retry_at.clear()
-    live_copies.retry_waiting(floor.project)
+    a_round(floor.project)
+    found(floor, part, REJECT)
     floor.check(part, REJECT)
+
+
+@pytest.mark.parametrize("broken", ["the comparison raises", "the settings cannot be read"])
+def test_a_list_that_a_round_corrected_is_compared_until_that_was_answered(floor, monkeypatch, broken):  # noqa: F811
+    """The round in which the folder is back corrects the list and then breaks off. Nothing in the list says that the row
+    is still to be compared."""
+    part = a_reject_in_the_pass_folder(floor)
+    away = floor.out.rename(floor.out.with_name("away"))
+    a_start(floor.project)
+    away.rename(floor.out)
+    if broken == "the comparison raises":
+        compare, busy = live_copies._compare, [True]
+
+        def raises(*args, **kwargs):
+            if busy:
+                raise sqlite3.OperationalError("database is locked")
+            return compare(*args, **kwargs)
+        monkeypatch.setattr(live_copies, "_compare", raises)
+    else:
+        busy = without_settings(monkeypatch)
+    a_round(floor.project)
+    assert folders(floor) == [PASS]
+    busy.clear()
+    a_round(floor.project)
+    found(floor, part, REJECT)
+    floor.check(part, REJECT)
+
+
+def test_files_in_no_list_are_still_looked_for_after_a_round_without_settings(floor, monkeypatch):  # noqa: F811
+    part = a_reject_in_the_pass_folder(floor)
+    on_no_list(floor, part)
+    away = floor.out.rename(floor.out.with_name("away"))
+    a_start(floor.project)
+    busy = without_settings(monkeypatch)
+    a_round(floor.project)
+    away.rename(floor.out)
+    a_round(floor.project)   # the folder is back, and what is in no list cannot be asked for yet
+    assert folders(floor) == [PASS]
+    busy.clear()
+    a_round(floor.project)
+    assert floor.files(part.run) == [(part.pid, REJECT)]
+    found(floor, part, REJECT)
+
+
+@pytest.mark.parametrize("missing", ["the share, the file is in no list", "the pass folder", "the drive of the pass folder"])
+def test_a_folder_that_is_not_mounted_was_not_looked_into(floor, monkeypatch, missing):  # noqa: F811
+    """An empty folder at the same path opens like the real one, and a pass folder that is not there holds nothing."""
+    if missing == "the drive of the pass folder":
+        other = floor.copied("watch", "other.png", 150)
+        floor.say(other, "OK")
+        floor.check(other, PASS)   # it is on record which folder the pass folder is
+        kept, = floor.out.rglob("*.png")
+        kept = kept.rename(floor.out.with_name(kept.name))
+    part = a_reject_in_the_pass_folder(floor)
+    if missing == "the drive of the pass folder":
+        kept.rename(floor.out / PASS / kept.name)
+    if missing.startswith("the share"):
+        on_no_list(floor, part)
+    place = floor.out if missing.startswith("the share") else floor.out / PASS
+    away = place.rename(floor.out.with_name("away"))
+    if missing != "the pass folder":
+        (place if place.name == PASS else place / PASS).mkdir(parents=True)
+    a_start(floor.project)
+    looks, lying = [], live_copies._lying
+    monkeypatch.setattr(live_copies, "_lying", lambda *args: looks.append(1) or lying(*args))
+    a_round(floor.project)
+    assert not looks   # nothing changed: one look at the folder itself is enough
+    if missing != "the pass folder":
+        shutil.rmtree(place)
+    away.rename(place)
+    a_round(floor.project)
+    assert looks and floor.files(part.run) == [(part.pid, REJECT)]
+    found(floor, part, REJECT)
+    looks.clear()
+    a_round(floor.project)
+    assert not looks and not findings(floor)
+
+
+def test_a_released_folder_is_looked_into_when_it_is_registered_again(sorted_pass):  # noqa: F811
+    api, project, run, share, _, registration, copy = sorted_pass
+    reject(api, run, project)
+    (share / "out" / REJECT / copy.name).rename(copy)
+    assert api.delete(registration).status_code == 204
+    a_start(project)
+    a_round(project)
+    assert copy.is_file()   # the server may not open it
+    register(api, share)
+    a_round(project)
+    assert not copy.exists() and (share / "out" / REJECT / copy.name).is_file()
+    assert [item["state"] for item in shown(api, run)["items"]] == ["found"]
+
+
+# ------------------------------------------------------------------ two different files with one name
+
+def test_a_file_the_look_moves_replaces_no_other_file(floor, caplog):  # noqa: F811
+    """Somebody put an edited picture into the review folder under the name of the copy."""
+    part = floor.copied("watch")
+    file = into_the_pass_folder(floor)
+    edited = floor.out / REVIEW / file.name
+    edited.write_bytes(shade(90))
+    original = file.read_bytes()
+    with caplog.at_level(logging.WARNING):
+        a_start(floor.project)
+    assert not file.exists() and edited.read_bytes() == shade(90)
+    item, = findings(floor)
+    assert (item["state"], item["place"], item["other"]) == ("found", REVIEW, file.name)
+    moved = floor.out / item["file"]
+    assert moved.name == f"{part.id}-{part.pid}-합격에서_옮김-a.png" and moved.read_bytes() == original
+    assert any(file.name in entry.getMessage() and moved.name in entry.getMessage() for entry in caplog.records)
+    acknowledge(floor, item).raise_for_status()
+    floor.say(part, "OK")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert [path.read_bytes() for path in (floor.out / PASS).iterdir()] == [original]
+    assert edited.read_bytes() == shade(90) and floor.issues() is None
+
+
+@pytest.mark.parametrize("name", ["{run}-99-lost.png", "{run}-{pid}-a.png", "{run}-{pid}-lost.png"],
+                         ids=["a number the inspection does not have", "other bytes than the photo", "another name than the copy"])
+def test_a_file_that_is_no_copy_of_its_photo_leaves_the_pass_folder_and_follows_nobody(floor, name):  # noqa: F811
+    """The photos taken after the backup are lost with a restore, and their numbers are given again: the file in the pass
+    folder shows another part than the photo that has its number."""
+    part = floor.copied("watch")
+    copy, = floor.out.rglob("*.png")
+    (floor.out / PASS).mkdir()
+    (floor.out / PASS / name.format(run=part.id, pid=part.pid)).write_bytes(shade(90))
+    (floor.out / REVIEW).rename(floor.out / "held")
+    (floor.out / REVIEW).write_bytes(b"a file in the place of the folder")
+    a_start(floor.project)
+    item, = findings(floor)
+    assert (item["state"], item["place"]) == ("found", PASS)   # it cannot be moved yet, and that is what the page says
+    refused = acknowledge(floor, item)
+    assert refused.status_code == 422 and refused.json()["code"] == "copy_removal_required", refused.text
+    (floor.out / REVIEW).unlink()
+    (floor.out / "held").rename(floor.out / REVIEW)
+    a_round(floor.project)
+    assert not list((floor.out / PASS).iterdir())
+    item, = findings(floor)
+    lost = floor.out / item["file"]
+    assert (item["state"], item["place"]) == ("found", REVIEW) and lost.read_bytes() == shade(90) and "합격에서_옮김" in lost.name
+    acknowledge(floor, item).raise_for_status()
+    floor.say(part, "OK")
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert [path.name for path in (floor.out / PASS).iterdir()] == [copy.name] and lost.is_file()
+    assert floor.issues() is None
 
 
 # ------------------------------------------------------------------ one project whose look raises
