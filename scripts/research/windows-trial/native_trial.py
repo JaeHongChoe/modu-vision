@@ -1,0 +1,494 @@
+"""Trial instrument: starts the team server natively on Windows and says what fails (no product change).
+
+    python native_trial.py facts          what this Python offers for the calls the server makes
+    python native_trial.py chain          init and serve, adding one stand-in after another (winposix.py)
+    python native_trial.py engine         the training engine: the lock as it is, then the same versions for Windows
+    python native_trial.py suite NAME [PARTS] [--only a.spec.ts ...]   web/e2e-team against the specs' own server
+    python native_trial.py real           the real entry point: lock, journey, stop during a training, backup, restore
+
+Prints no environment. All data is made here (small drawn pictures, invented accounts).
+"""
+import collections
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+WEB = REPO / "web"
+WORK = Path(os.environ.get("RUNNER_TEMP") or os.environ.get("TEMP") or "/tmp") / "team-trial"
+ENGINE = REPO / ".team-engine" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+EVERY = "fcntl,flags,unix,dirfd,ids"
+PASSWORD = "harbour lantern " + secrets.token_hex(6)
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+def say(*words):
+    print(*words, flush=True)
+
+
+def head(text):
+    say("\n==== " + text)
+
+
+def child_env(parts="", utf8=True, **more):
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="", PYTHONPATH=os.pathsep.join([str(HERE), str(REPO)]),
+               MV_TRIAL_SHIM=parts, MODU_GETITUNE_PRETRAINED="0", PYTHONUNBUFFERED="1")
+    if ENGINE.is_file():
+        env["MODU_GETITUNE_PYTHON"] = str(ENGINE)
+        env["MODU_ANOMALY_PYTHON"] = str(ENGINE)
+    env["VISION_AI_PYTHON"] = sys.executable
+    env.pop("PYTHONUTF8", None)
+    if utf8:
+        env["PYTHONUTF8"] = "1"
+    env.update(more)
+    return env
+
+
+def run(args, *, env=None, text_in=None, timeout=900, tail=14, cwd=REPO):
+    started = time.monotonic()
+    try:
+        done = subprocess.run([str(a) for a in args], cwd=cwd, env=env, input=(text_in or "").encode(),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        code, raw = done.returncode, done.stdout
+    except subprocess.TimeoutExpired as exc:
+        code, raw = "timeout", exc.stdout or b""
+    text = raw.decode("utf-8", "replace")
+    rows = [row for row in text.splitlines() if row.strip()]
+    for row in rows[-tail:]:
+        say("   |", row[:230])
+    say("   -> exit", code, "after %.1f s" % (time.monotonic() - started))
+    return code, text
+
+
+def certificate(folder):
+    import datetime
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    folder.mkdir(parents=True, exist_ok=True)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    names = x509.SubjectAlternativeName([x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
+    made = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(hours=1))
+            .not_valid_after(now + datetime.timedelta(days=1)).add_extension(names, False).sign(key, hashes.SHA256()))
+    (folder / "cert.pem").write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    (folder / "key.pem").write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    return folder / "cert.pem", folder / "key.pem"
+
+
+def answers(port):
+    context = ssl._create_unverified_context()
+    try:
+        with urllib.request.urlopen("https://localhost:%d/" % port, context=context, timeout=3) as page:
+            return page.status == 200
+    except OSError:
+        return False
+
+
+class Server:
+    def __init__(self, args, env, port, log):
+        self.port, self.log = port, Path(log)
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        self.out = self.log.open("ab")
+        self.process = subprocess.Popen([str(a) for a in args], cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=self.out, stderr=subprocess.STDOUT, creationflags=flags)
+
+    def ready(self, seconds=120):
+        started = time.monotonic()
+        while time.monotonic() - started < seconds:
+            if self.process.poll() is not None:
+                say("   server ended with", self.process.returncode, "after %.1f s" % (time.monotonic() - started))
+                return False
+            if answers(self.port):
+                say("   server answers after %.1f s" % (time.monotonic() - started))
+                return True
+            time.sleep(0.5)
+        say("   no answer in", seconds, "s")
+        return False
+
+    def tail(self, rows=14):
+        for row in self.log.read_text(encoding="utf-8", errors="replace").splitlines()[-rows:]:
+            say("   |", row[:230])
+
+    def stop(self, hard=False, seconds=60):
+        """Ctrl+Break is what a Windows service host sends; TerminateProcess is what a forced stop does."""
+        started = time.monotonic()
+        if self.process.poll() is None:
+            if hard or os.name != "nt":
+                self.process.kill() if hard else self.process.terminate()
+            else:
+                import signal
+                self.process.send_signal(signal.CTRL_BREAK_EVENT)
+            try:
+                self.process.wait(seconds)
+            except subprocess.TimeoutExpired:
+                say("   did not stop in", seconds, "s; terminated")
+                self.process.kill()
+                self.process.wait()
+        self.out.close()
+        say("   stopped (%s) with %s after %.1f s" % ("forced" if hard else "asked", self.process.returncode,
+                                                    time.monotonic() - started))
+
+
+def errors_in(log):
+    """Tracebacks of a server log: the exception and the last product line it came through, counted."""
+    rows = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
+    found, place, inside = collections.Counter(), "", False
+    for row in rows:
+        if "Traceback (most recent call last)" in row:
+            inside, place = True, ""
+            continue
+        if not inside:
+            continue
+        frame = re.match(r'\s*(?:\|\s*)?\s*File "([^"]+)", line (\d+), in (\S+)', row)
+        if frame:
+            path = frame[1].replace("\\", "/")
+            if "/backend/" in path and "site-packages" not in path:
+                place = "backend/" + path.split("/backend/", 1)[1] + ":" + frame[2] + " " + frame[3]
+        elif re.match(r"^[A-Za-z_][\w.]*(Error|Exception|Interrupt|Exit|Expired)\b", row):
+            kept = re.sub(r"[0-9a-f]{8,}", "<id>", row)
+            kept = re.sub(r"'[A-Z]:[^']*'", "'<path>'", kept)
+            found[(kept[:170], place)] += 1
+            inside = False
+    say("   exceptions in the server's log: %d kinds" % len(found))
+    for (what, where), count in found.most_common(30):
+        say("   %4d x %s  [%s]" % (count, what, where))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+def facts():
+    import platform
+    import stat
+    import tempfile
+    head("facts of this machine and Python")
+    say("system", platform.system(), platform.release(), platform.version(), "| Python", platform.python_version())
+    for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK", "O_PATH", "fwalk", "geteuid", "fchmod", "killpg", "getpgid",
+                 "setxattr", "statvfs", "getloadavg", "sched_getaffinity", "link", "symlink", "fork"):
+        say("  os.%-18s %s" % (name, hasattr(os, name)))
+    say("  socket.AF_UNIX       ", hasattr(socket, "AF_UNIX"))
+    say("  os.supports_dir_fd   ", len(os.supports_dir_fd), "functions; supports_fd", sorted(f.__name__ for f in os.supports_fd))
+    say("  rmtree refuses links ", shutil.rmtree.avoids_symlink_attacks)
+    say("  absolute path anchor ", repr(Path(tempfile.gettempdir()).anchor), "(backend/api/v2/inspection_folders.py absolute() accepts '/' only)")
+    folder = Path(tempfile.mkdtemp(prefix="facts-"))
+
+    def attempt(what, act):
+        try:
+            say("  %-66s %s" % (what, act() or "works"))
+        except BaseException as exc:
+            say("  %-66s %s: %s" % (what, type(exc).__name__, str(exc).replace(str(folder), "<folder>")[:110]))
+
+    a, b = folder / "a.txt", folder / "b.txt"
+    a.write_text("a")
+    b.write_text("b")
+    attempt("os.open() of a folder", lambda: os.close(os.open(folder, os.O_RDONLY)))
+    with b.open("rb"):
+        attempt("os.replace() onto a file another reader has open", lambda: os.replace(a, b))
+        attempt("delete of a file another reader has open", b.unlink)
+    inner = folder / "inner"
+    inner.mkdir()
+    (inner / "x").write_text("x")
+    with (inner / "x").open("rb"):
+        attempt("rename of a folder while a file in it is open", lambda: os.rename(inner, folder / "moved"))
+    os.chmod(b, 0o600)
+    say("  mode after chmod 0600                                             ", oct(stat.S_IMODE(b.stat().st_mode)))
+    attempt("symbolic link as this account", lambda: os.symlink(b, folder / "link"))
+    attempt("hard link", lambda: os.link(b, folder / "hard"))
+    deep = folder
+    for _ in range(12):
+        deep = deep / ("n" * 30)
+
+    def long_path():
+        deep.mkdir(parents=True)
+        (deep / "photo.png").write_text("x")
+        return "works at %d characters" % len(str(deep / "photo.png"))
+    attempt("path beyond 260 characters", long_path)
+    (folder / "Case.png").write_text("1")
+    say("  Case.png and case.png are the same file                           ", (folder / "case.png").exists())
+    for name in ("aux.png", "colon:name.png", "dot.", "space "):
+        attempt("file name %r" % name, lambda name=name: (folder / name).write_text("x") and "kept as %r" % sorted(
+            p.name for p in folder.iterdir() if p.is_file() and p.name not in ("a.txt", "b.txt", "link", "hard", "Case.png")))
+    attempt("Korean text to a redirected output without PYTHONUTF8", lambda: subprocess.run(
+        [sys.executable, "-c", "print('관리자')"], env=child_env(utf8=False), capture_output=True, text=True, encoding="utf-8",
+        errors="replace").stderr.strip().splitlines()[-1:] or "works")
+
+
+STEPS = ("", "fcntl", "fcntl,flags", "fcntl,flags,unix", "fcntl,flags,unix,ids", EVERY)
+
+
+def chain():
+    server = [sys.executable, "-m", "backend.team_server"]
+    head("first start as the installer does it, without PYTHONUTF8 and without any stand-in")
+    base = WORK / "chain"
+    run(server + ["init", "--data", base / "plain", "--admin", "admin"], env=child_env(utf8=False), text_in=PASSWORD + "\n")
+    cert, key = certificate(base / "tls")
+    dist = WEB / "dist"
+    say("web/dist exists:", dist.is_dir())
+    data = None
+    for parts in STEPS:
+        head("stand-ins: " + (parts or "none"))
+        folder = base / ("d-" + (parts.replace(",", "-") or "none"))
+        say(" init")
+        code, _ = run(server + ["init", "--data", folder, "--admin", "admin"], env=child_env(parts), text_in=PASSWORD + "\n",
+                      tail=6)
+        if code != 0:
+            if data is None:
+                continue
+            folder = data
+        else:
+            data = folder
+        say(" serve")
+        port = 8460
+        log = base / ("serve-%s.log" % (parts.replace(",", "-") or "none"))
+        up = Server(server + ["serve", "--data", folder, "--port", port, "--origin", "https://localhost:%d" % port,
+                              "--cert", cert, "--key", key], child_env(parts), port, log)
+        ok = up.ready()
+        if ok:
+            up.stop()
+        up.tail(8)
+        errors_in(log)
+
+
+def engine():
+    head("training engine with deploy/engine-cpu.txt")
+    lock = (REPO / "deploy/engine-cpu.txt").read_text(encoding="utf-8").replace("\\\n", " ")
+    rows = [row.strip() for row in lock.splitlines() if re.match(r"^[A-Za-z0-9]", row)]
+    torch = [row for row in rows if re.match(r"^(torch|torchvision)==", row)]
+    rest = [row for row in rows if row not in torch]
+    if not ENGINE.is_file():
+        run([sys.executable, "-m", "venv", REPO / ".team-engine"])
+    folder = WORK / "engine"
+    folder.mkdir(parents=True, exist_ok=True)
+    index = ["--index-url", "https://download.pytorch.org/whl/cpu"]
+    for name, wanted, extra in (("torch", torch, index), ("rest", rest, [])):
+        (folder / name).write_text("\n".join(wanted) + "\n", encoding="utf-8")
+        (folder / (name + "-free")).write_text("\n".join(row.split()[0] for row in wanted) + "\n", encoding="utf-8")
+        say(name, "with the hashes of the lock (as deploy/install does)")
+        run([ENGINE, "-m", "pip", "install", "--no-deps", "--require-hashes", "-r", folder / name, *extra], tail=8)
+        say(name, "with the same versions, hashes left out")
+        run([ENGINE, "-m", "pip", "install", "--no-deps", "--quiet", "-r", folder / (name + "-free"), *extra], tail=8)
+    run([ENGINE, "-m", "pip", "check"], tail=12)
+    run([ENGINE, "-c", "import torch, getitune, onnxruntime as o; print(torch.__version__, torch.cuda.is_available(), o.get_available_providers())"])
+
+
+def playwright(url, specs, junit, password, minutes=100):
+    env = dict(os.environ, MV_TEAM_URL=url, MV_TEAM_TEST_PASSWORD=password, PLAYWRIGHT_JUNIT_OUTPUT_NAME=str(junit), CI="1")
+    try:
+        done = subprocess.run(["node", "node_modules/@playwright/test/cli.js", "test", "-c", "playwright.team.config.ts",
+                               *specs, "--reporter=dot,junit"], cwd=WEB, env=env, timeout=minutes * 60,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        say("   playwright exit", done.returncode)
+    except subprocess.TimeoutExpired:
+        say("   playwright: stopped after", minutes, "minutes")
+    if not Path(junit).is_file():
+        say("   no result file")
+        return
+    counts, failed = collections.Counter(), []
+    for case in ET.parse(junit).getroot().iter("testcase"):
+        node = case.find("failure") if case.find("failure") is not None else case.find("error")
+        if node is not None:
+            counts["failed"] += 1
+            text = [row.strip() for row in re.sub(r"\x1b\[[0-9;]*m", "", node.text or "").splitlines() if row.strip()]
+            failed.append((case.get("classname"), case.get("name"), text))
+        elif case.find("skipped") is not None:
+            counts["skipped"] += 1
+        else:
+            counts["passed"] += 1
+    say("   RESULT passed %(passed)d, failed %(failed)d, skipped %(skipped)d" % collections.defaultdict(int, counts))
+    for spec, name, text in failed:
+        say("   FAILED %s :: %s" % (spec, name))
+        for row in [row for row in text if re.search(r"Error|Expected|Received|expect\(|locator|status|^>", row)][:8]:
+            say("        " + row[:220])
+
+
+def suite(name, parts, specs):
+    head("web/e2e-team on native Windows, stand-ins: %s" % (parts or "none"))
+    folder = WORK / ("suite-" + name)
+    cert, key = certificate(folder)
+    data = folder / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    port = 8471
+    idp = folder / "idp"
+    idp.mkdir(exist_ok=True)
+    secret = secrets.token_urlsafe(24)
+    (idp / "client-secret").write_text(secret, encoding="utf-8")
+    env = child_env(parts)
+    provider = subprocess.Popen([sys.executable, "-m", "backend.tests.oidc_provider", "--out", str(idp), "--host", "127.0.0.1",
+                                 "--client-id", "modu-team-e2e", "--client-secret=" + secret, "--redirect-uri",
+                                 "https://localhost:%d/api/session/sso/callback" % port], cwd=REPO, env=env,
+                                stdout=(folder / "idp.log").open("wb"), stderr=subprocess.STDOUT)
+    for _ in range(60):
+        if (idp / "port").is_file() and (idp / "port").read_text():
+            break
+        time.sleep(0.25)
+    if (idp / "port").is_file():
+        env.update(MODU_OIDC_ISSUER="https://127.0.0.1:" + (idp / "port").read_text().strip(),
+                   MODU_OIDC_CLIENT_ID="modu-team-e2e", MODU_OIDC_CLIENT_SECRET_FILE=str(idp / "client-secret"),
+                   MODU_OIDC_CA_FILE=str(idp / "cert.pem"), MODU_OIDC_NAME="사내 계정", MODU_OIDC_NEW_ACCOUNTS="approve")
+    else:
+        say("   the test sign-in provider did not start:", (folder / "idp.log").read_text(errors="replace")[-400:])
+    log = folder / "server.log"
+    up = Server([sys.executable, WEB / "e2e-assistant/serve.py", "--data", data, "--dist", WEB / "dist", "--port", port,
+                 "--origin", "https://localhost:%d" % port, "--cert", cert, "--key", key, "--no-provider"], env, port, log)
+    try:
+        if not up.ready():
+            up.tail(20)
+            errors_in(log)
+            return
+        playwright("https://localhost:%d" % port, specs, folder / "junit.xml", "fixture-password-123")
+    finally:
+        up.stop()
+        provider.kill()
+    errors_in(log)
+
+
+class Client:
+    def __init__(self, port, password):
+        import httpx
+        self.origin = "https://localhost:%d" % port
+        self.http = httpx.Client(base_url=self.origin, verify=False, timeout=60)
+        done = self.http.post("/api/session/login", json=dict(username="admin", password=password), headers={"Origin": self.origin})
+        done.raise_for_status()
+        jar = dict(row.split(";", 1)[0].split("=", 1) for row in done.headers.get_list("set-cookie"))
+        self.http.cookies.clear()
+        self.headers = {"Origin": self.origin, "X-CSRF-Token": jar["__Host-mv-csrf"],
+                        "Cookie": "; ".join("%s=%s" % pair for pair in jar.items())}
+
+    def ask(self, method, path, **kw):
+        done = self.http.request(method, "/api/v2" + path, headers=self.headers, **kw)
+        try:
+            return done.status_code, done.json()
+        except ValueError:
+            return done.status_code, done.text[:200]
+
+
+def family(pid):
+    import psutil
+    try:
+        return {p.pid: (p.create_time(), " ".join(Path(a).name if os.sep in a else a for a in p.cmdline()[:5]))
+                for p in psutil.Process(pid).children(recursive=True)}
+    except psutil.Error:
+        return {}
+
+
+def alive(members):
+    import psutil
+    left = []
+    for pid, (born, words) in members.items():
+        try:
+            if psutil.Process(pid).create_time() == born and psutil.Process(pid).is_running():
+                left.append("%s" % words)
+        except psutil.Error:
+            pass
+    return left
+
+
+def real():
+    parts = EVERY
+    server = [sys.executable, "-m", "backend.team_server"]
+    base = WORK / "real"
+    data = base / "data"
+    cert, key = certificate(base / "tls")
+    env = child_env(parts, MV_BACKUP_LOCK_WAIT="2")
+    port = 8480
+    serve = server + ["serve", "--port", port, "--origin", "https://localhost:%d" % port, "--cert", cert, "--key", key]
+    log = base / "server.log"
+    head("real entry point: init")
+    run(server + ["init", "--data", data, "--admin", "admin"], env=env, text_in=PASSWORD + "\n", tail=6)
+    head("real entry point: serve")
+    up = Server(serve + ["--data", data], env, port, log)
+    if not up.ready():
+        up.tail(25)
+        return
+    head("a second server and a backup on the same data folder while it runs (both must be refused)")
+    run(server + ["serve", "--port", port + 1, "--origin", "https://localhost:%d" % (port + 1), "--cert", cert, "--key", key,
+                  "--data", data], env=env, tail=4, timeout=60)
+    run([sys.executable, "-m", "backend.team_restore", "backup", data, base / "early.tar.gz"], env=env, tail=4, timeout=120)
+    head("first use in the browser on the real server: account, project, photos, training, one photo judged")
+    playwright(up_url := "https://localhost:%d" % port, ["e2e-team/team.spec.ts"], base / "junit.xml", PASSWORD, minutes=15)
+    try:
+        client = Client(port, PASSWORD)
+        status, listed = client.ask("GET", "/projects")
+        projects = listed.get("items") or listed.get("projects") or []
+        project = projects[0]["id"]
+        say("   projects:", status, len(projects))
+        for hard in (False, True):
+            head("stop during a training: " + ("forced (TerminateProcess)" if hard else "asked (Ctrl+Break)"))
+            status, job = client.ask("POST", "/projects/%s/training" % project, json={"speed": "precise"})
+            say("   training:", status, job.get("state"), job.get("code", ""), str(job.get("message", ""))[:120])
+            members = {}
+            for _ in range(180):
+                now = client.ask("GET", "/projects/%s/jobs/%s" % (project, job.get("id")))[1]
+                members = family(up.process.pid) or members
+                if now.get("state") == "running" and len(members) >= 1 and (now.get("progress") or 0) > 0.02:
+                    break
+                if now.get("state") in ("failed", "completed"):
+                    break
+                time.sleep(1)
+            say("   job:", now.get("state"), now.get("stage"), now.get("progress"), "| children:", [w for _, w in members.values()])
+            up.stop(hard=hard)
+            for wait in (0, 3, 12):
+                time.sleep(wait)
+                say("   children still running %d s later:" % wait, alive(members))
+            up = Server(serve + ["--data", data], env, port, log)
+            if not up.ready():
+                up.tail(20)
+                return
+            client = Client(port, PASSWORD)
+            time.sleep(3)
+            now = client.ask("GET", "/projects/%s/jobs/%s" % (project, job.get("id")))
+            say("   the same job after the restart:", now[0], now[1].get("state"), now[1].get("code") or now[1].get("error"))
+        head("registering a server folder with a Windows path")
+        share = base / "share" / "입고"
+        share.mkdir(parents=True)
+        revision = client.ask("GET", "/server/inspection-folders")[1].get("orderRevision")
+        say("  ", client.ask("POST", "/server/inspection-folders/roots",
+                             json=dict(path=str(share.parent), password=PASSWORD, orderRevision=revision)))
+        say("  ", client.ask("POST", "/server/inspection-folders", json=dict(name="입고", input=str(share))))
+        head("what the administrator's screen says about backups")
+        say("  ", str(client.ask("GET", "/server/backups"))[:300])
+    except Exception as exc:
+        say("   the journey broke:", type(exc).__name__, str(exc)[:300])
+    head("stop, then backup and restore")
+    up.stop()
+    archive = base / "backup.tar.gz"
+    code, _ = run([sys.executable, "-m", "backend.team_restore", "backup", data, archive], env=env, tail=14)
+    if code == 0:
+        code, _ = run([sys.executable, "-m", "backend.team_restore", "restore", base / "restored", archive], env=env, tail=20)
+    if code == 0:
+        again = Server(serve + ["--data", base / "restored"], env, port, base / "restored.log")
+        if again.ready():
+            say("   projects after the restore:", Client(port, PASSWORD).ask("GET", "/projects")[0])
+            again.stop()
+        else:
+            again.tail(20)
+    errors_in(log)
+
+
+if __name__ == "__main__":
+    WORK.mkdir(parents=True, exist_ok=True)
+    command, rest = sys.argv[1], sys.argv[2:]
+    if command == "suite":
+        only = rest[rest.index("--only") + 1:] if "--only" in rest else []
+        named = rest[:rest.index("--only")] if "--only" in rest else rest
+        suite(named[0], EVERY if named[1:] == ["all"] else ",".join(named[1:]), ["e2e-team/" + spec for spec in only])
+    else:
+        dict(facts=facts, chain=chain, engine=engine, real=real)[command]()

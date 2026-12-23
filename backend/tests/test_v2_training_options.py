@@ -94,10 +94,13 @@ def test_synthesis_crop_too_small_for_every_photo_rejected_before_reservation(se
 
 
 @pytest.mark.parametrize("model", ["patch_resnet18", "segnext_t"])
-def test_synthesis_target_is_not_a_paste_donor(server, model):
+def test_synthesis_target_is_not_a_paste_donor(server, model, monkeypatch):
     import json
+    from backend.api.v2 import routes
     from backend.tests.test_api_v2 import png
 
+    monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: "cpu")
+    monkeypatch.setattr(opts, "available", lambda name: name == opts.BACKBONES["patch_resnet18"][0])
     _, api = server
     pid = create(api, "합성용 양품", "segmentation")
     base = f"/api/v2/projects/{pid}"
@@ -316,7 +319,7 @@ def test_other_models(tmp_path, task):
         reply = requests.post(
             api.base + base + "/training/search",
             headers=api.headers,
-            json=dict(maxRuns=2, candidates=options),
+            json=dict(maxRuns=2, candidates=options, confirmations=["pretrained_required"]),
             timeout=420,
         )
         assert reply.status_code == 202, reply.text
