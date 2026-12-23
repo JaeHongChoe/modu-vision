@@ -67,7 +67,8 @@ def test_line_resend_follows_project_sampling(team, monkeypatch, percent):
     assert resend()["verdict"] == "재검"
     api.headers.update(login(api, "member"))
     look_line(api, base, decision)
-    other = api.put(endpoint, json=dict(revision=0, verdict="OK"))
+    # The number of stored answers is the same for everybody (ruling of 2026-12-23); what was said is not shown.
+    other = api.put(endpoint, json=dict(revision=1, verdict="OK"))
     other.raise_for_status()
     last = resend()
     assert (last["decisionId"], last["verdict"], last["reasons"]) == (decision, "합격", ["operator_decision"])

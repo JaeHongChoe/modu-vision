@@ -1804,7 +1804,7 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
 
 def told(request):
     """Whether the account asking is told how many photos wait for their second person (``access.plain_reader``)."""
-    return getattr(request.state, "plain_reader", None) is None
+    return getattr(getattr(request, "state", None), "plain_reader", None) is None
 
 
 def attach_undo_records(db, request, items):

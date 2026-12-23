@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import access, carried, decision_records, inspection, live_copies, review_claims, store
+from backend.tests.photo_shown import keep_line_photo, look_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401
@@ -50,10 +51,13 @@ def _restart(project, *, upgrade=False, service=False):
 
 
 def vote(other, base, run, verdict, revision=1):
-    item = f"second/inspection/{run_id(run)}-1/{revision}"
-    for action in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=700)):
-        other.post(base + "/review/actions", json=dict(item=item, **action)).raise_for_status()
-    return item
+    """The inspector's own verdict, which is stored as the second opinion. The photo is an ordinary re-check for them
+    (ruling of 2026-12-23): they open it and decide it; one that reads as a reject, by changing it."""
+    row = photo(other, run)
+    assert row["decisionRevision"] == revision, row
+    decide(other, run, terminal(other, run), 1, verdict, revision, override=row["verdict"] != "REVIEW",
+           visibleMs=700).raise_for_status()
+    return f"second/inspection/{run_id(run)}-1/{revision}"
 
 
 def later(api, base, name="renamed.png"):
@@ -368,17 +372,27 @@ def test_missing_journal_actor(reviewers):
     check(not passed(api, run), passed(api, run))
 
 
-# R6-14 (listed under C4): passes since the exits read one current verdict: a first pass that waits for its second person
-# counts as a re-check like a first reject the reader may not see yet; the strict mark is removed.
+def seen_by_the_second(person, run, first):
+    """The first verdict as the person sees it who can decide second (ruling of 2026-12-23): the current verdict like
+    everybody, a reject at once and a pass as a re-check, but not who said it, when, or that somebody did."""
+    row = photo(person, run)
+    now = row["decision"] or row["verdict"]
+    assert (now, row["reviewer"], row["reviewedAt"]) == ("REVIEW" if first == "OK" else "NG", None, None), row
+
+
+# R6-14 (listed under C4). Ruling of 2026-12-23: the current verdict and every count are the same for every reader, so
+# the numbers follow the first verdict for the second person as well; what was said stays hidden.
 def test_blind_review_count(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
     run, summary = first_pass(api, base)
-    before = other.get(run).raise_for_status().json()
-    decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
-    after = other.get(run).raise_for_status().json()
-    assert before["counts"] == after["counts"] and photo(other, run)["decision"] is None
-    check(before["reviewCount"] == after["reviewCount"], (before["reviewCount"], after["reviewCount"]))
+    for revision, first in enumerate(("OK", "NG")):
+        if first == "NG":
+            decide(api, run, summary, 1, first, revision, override=True).raise_for_status()
+        mine, theirs = (person.get(run).raise_for_status().json() for person in (api, other))
+        assert theirs["counts"] == mine["counts"] == {"REVIEW" if first == "OK" else "NG": 1}
+        assert theirs["reviewCount"] == mine["reviewCount"]
+        seen_by_the_second(other, run, first)
 
 
 # R6-15 (listed under C4): passes at this head. C2 removed the undo's look at other records, so an undo names
@@ -393,7 +407,7 @@ def test_other_undo_names_the_blind_decision(reviewers, first):
     decide(other, b, summary, 1, "NG", 1, override=True).raise_for_status()
     percent(api, base, 100)
     decide(api, a, terminal(api, a), 1, first, 0, visibleMs=700).raise_for_status()
-    assert photo(other, a)["decision"] is None
+    seen_by_the_second(other, a, first)
     undo(other, b, summary, 2).raise_for_status()
     assert not passed(other, b)
     previous = photo(other, b).get("previousDecision") or {}
@@ -495,7 +509,7 @@ def test_line_undo_names_the_blind_decision(reviewers, line, first):
         other.put(url, json=dict(revision=rev, verdict=value, **(STATED if value == "OK" else {}))).raise_for_status()
     percent(api, base, 100)
     decide(api, run, terminal(api, run), 1, first, 0, override=True, visibleMs=700).raise_for_status()
-    assert photo(other, run)["decision"] is None
+    seen_by_the_second(other, run, first)
     result = other.put(url, json=dict(revision=3, verdict=None)).raise_for_status().json()
     assert result["verdict"] == "재검"
     evidence = [r["overrideHistory"][-1].get("act", {}).get("held", {})
@@ -624,6 +638,8 @@ def test_revival_over_rejection(reviewers, line, agree, where):
         api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
         api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
         if agree:
+            keep_line_photo(project, "line-pass", png(dot=0))
+            look_line(other, base, "line-pass")   # the second person opens the photo
             other.put(url, json=dict(revision=2, verdict="OK", **STATED)).raise_for_status()
         api.put(url, json=dict(revision=2 + int(agree), verdict="NG")).raise_for_status()
     _restart(project)
@@ -741,7 +757,7 @@ def test_read_across_raise_and_decision(reviewers, monkeypatch):
     real = inspection.status
 
     def pause(*args, **kwargs):
-        if kwargs.get("reader") and not entered.is_set():
+        if not entered.is_set():   # the inspector's read is the first
             entered.set()
             assert release.wait(45)
         return real(*args, **kwargs)
@@ -760,7 +776,9 @@ def test_read_across_raise_and_decision(reviewers, monkeypatch):
     check(not seen["counts"].get("OK"), seen["counts"])
 
 
-@finding("Part B (C4): R6-27 가림 대상으로 배정되는 관리자가 첫 판정을 바로 읽습니다")
+# R6-27: closed by G7: while an account holds the second check, the first person's verdict, name and opinion are hidden
+# from it whatever its role; the strict mark is removed and the test stands as written. The current verdict of the
+# photo (불합격) is told to everybody (ruling of 2026-12-23).
 def test_blind_assignee_with_management_access(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -809,7 +827,9 @@ def test_undo_anothers_action_and_undo_again(reviewers, line):
     assert result["verdict"] == "불합격"
 
 
-def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
+def _under_both_first_votes(reviewers):
+    """What an inspector who can decide second gets under two opposite first votes: the queue, the order of the rows
+    and the photo they took. Every other statement about the two votes is asserted on the way."""
     api, other, base, _ = reviewers
     percent(api, base, 100)
     run = upload(api, base, ["a.png", "b.png"])
@@ -818,20 +838,34 @@ def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
     for revision, pair in enumerate([("OK", "NG"), ("NG", "OK")]):
         for pid, verdict in enumerate(pair, 1):
             decide(api, run, summary, pid, verdict, revision, override=True, visibleMs=700).raise_for_status()
-        queue = other.get(base + "/review?kind=second").raise_for_status().json()["items"]
-        assert len(queue) == 2 and all(item.get("blind") and "decision" not in item for item in queue)
+        # No second item for an inspector (ruling of 2026-12-23): a photo that waits is an ordinary re-check, and one
+        # that a person rejected reads as a reject at once.
+        assert not other.get(base + "/review?kind=second").raise_for_status().json()["items"]
+        queue = other.get(base + "/review?kind=inspection").raise_for_status().json()["items"]
+        assert [item["photoId"] for item in queue] == [str(pair.index("OK") + 1)]
+        assert all(not item.get("blind") and not item.get("decision") and not item.get("secondCheck") for item in queue)
         other.post(base + "/review/actions", json=dict(item=queue[0]["id"], action="claim")).raise_for_status()
         assert other.get(base + "/review?claimedOnly=true").status_code == 403
-        visible = other.get(base + "/review?kind=second").raise_for_status().json()["items"]
+        visible = other.get(base + "/review?kind=inspection").raise_for_status().json()["items"]
         claimed = [r for r in visible if r.get("claimedBy")]
-        assert len(claimed) == 1 and "decision" not in claimed[0]
+        assert len(claimed) == 1 and not claimed[0].get("decision")
         rows = other.get(run + "/rows?order=defect").raise_for_status().json()["items"]
-        assert all(not r.get("decision") and r["decisionRevision"] == revision + 1 for r in rows)
+        assert all(not r.get("decision") and not r.get("reviewer") and r["decisionRevision"] == revision + 1 for r in rows)
         assert all(not r.get("humanVerdict") and all(not e.get("decision") for e in r["overrideHistory"])
                    for r in ledger(other, base).values() if r.get("runId") == run_id(run))
         views.append(([r["photoId"] for r in queue], [r["id"] for r in rows], claimed[0]["photoId"]))
         other.post(base + "/review/actions", json=dict(item=queue[0]["id"], action="release")).raise_for_status()
-    assert views[0] == views[1]
+    return views
+
+
+def test_queue_claims_and_history_tell_nothing_said_under_both_first_votes(reviewers):
+    assert len(_under_both_first_votes(reviewers)) == 2
+
+
+@finding("Part B (C4): 첫 판정이 합격인지 불합격인지에 따라 두 번째 사람의 재검 목록이 달라집니다")
+def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
+    views = _under_both_first_votes(reviewers)
+    check(views[0] == views[1], views)
 
 
 # R6-28: its scenario is removed by C3 and C1. Kept (adjusted by the worker, listed in the report), asserting the
@@ -851,7 +885,9 @@ def test_history_limit_reaches_existing_repeats(reviewers):
     check(not any(counts), counts)
 
 
-@finding("Part B (C4): R6-29 라인 대기 합격은 결정 이력의 빈 항목과 새 번호만으로 알 수 있습니다")
+# R6-29: the emptied entries are no longer sent (the history is empty for a person who can still decide second), so the
+# strict mark is removed. The number of stored answers is still sent, because the answer has to name it: that something
+# was stored can be read from it (limit, listed in the report).
 def test_line_revision_before_second_opinion(reviewers, line):
     api, other, base, _ = reviewers
     url, _ = line

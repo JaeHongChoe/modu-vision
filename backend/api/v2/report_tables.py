@@ -690,7 +690,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             db.execute("begin")
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
             current = store.metadata(project)[0]
-        blind = getattr(request.state, "blind_reader", None)
+        blind = getattr(getattr(request, "state", None), "blind_reader", None)   # a report made by the server has no reader
         # The photos on which this account can still give the second opinion: the verdicts and the numbers of the report
         # are everybody's, what was said on these is left out.
         withheld = review_claims.hidden_checks(db, current, jid, blind) if spec.get("mode") != "sorting" else set()
