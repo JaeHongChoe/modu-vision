@@ -909,7 +909,8 @@ def _good_is_signed(row, history):
             and (said.get("event") != "decision" or bool(said.get("at") and said.get("revision"))))
 
 
-# The same for a query over ``mes.decisions``.
+# The same for a query over ``mes.decisions``. SQLite 3.45 finds no column of the outer query in the ORDER BY of a
+# subquery ("no such column: body"), so the entry is found by its key.
 ILLEGIBLE = f"""((json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
     (json_type(body,'$.overrideHistory')!='array' or exists(
         select 1 from json_each(body,'$.overrideHistory') where type!='object')
@@ -918,9 +919,11 @@ ILLEGIBLE = f"""((json_type(body,'$.overrideHistory') is not null and json_type(
         select json_type(value,'$.actor') is not 'text' or trim(json_extract(value,'$.actor'))=''
                or json_extract(value,'$.event')='decision' and (
                    coalesce(json_extract(value,'$.at'),'')='' or coalesce(json_extract(value,'$.revision'),0)=0)
-        from json_each(body,'$.overrideHistory') where type='object' order by
-            case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement')
-                 then coalesce(json_extract(value,'$.stands'),0) else 0 end desc, key desc limit 1)))
+        from json_each(body,'$.overrideHistory') where type='object' and key=coalesce(
+            case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement') then (
+                select max(key) from json_each(body,'$.overrideHistory')
+                where case when type='object' then json_extract(value,'$.stands') end) end,
+            (select max(key) from json_each(body,'$.overrideHistory') where type='object')))))
     or {field_evidence.ODD_ASSIGNMENT})"""
 
 
