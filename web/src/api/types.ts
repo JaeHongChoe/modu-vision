@@ -1145,7 +1145,7 @@ export interface Api {
     reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
-  /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
+  /** 기록한 확정을 되돌린다 (자동 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,
     runId: string,

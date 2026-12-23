@@ -2023,10 +2023,10 @@ def inspection_results(
             request.state.inspection_check_state = review_claims.read_after(
                 routes._project(request), request.state.inspection_check_state)
         if before is not None and (not awaitingSecond or after):
-            raise ApiV2Error(422, "invalid_filter", "두 사람 확인 대기의 이전 쪽은 첫 사진 번호로만 조회하십시오.")
+            raise ApiV2Error(422, "invalid_filter", "두 번째 확인 대기의 이전 쪽은 첫 사진 번호로만 조회하십시오.")
         if awaitingSecond:
             if verdict is not None or current or order != "id" or changedAfter is not None:
-                raise ApiV2Error(422, "invalid_filter", "두 사람 확인 대기는 전체 판정에서 사진 번호 순으로 읽으십시오.")
+                raise ApiV2Error(422, "invalid_filter", "두 번째 확인 대기는 전체 판정에서 사진 번호 순으로 읽으십시오.")
             # Only fetch image results for this page. A colleague can agree while
             # the list is open, so the cursor must survive removal of the last row.
             state = getattr(request.state, "inspection_check_state", {})

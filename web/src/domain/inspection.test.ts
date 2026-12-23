@@ -224,7 +224,7 @@ describe('검사 목록의 판정 출처', () => {
   });
   it('현재 확정의 두 번째 확인만 표시하고 재검토나 마감에는 붙이지 않는다', () => {
     const decision = row(3, { decision: 'NG', secondCheck: 'pending' });
-    expect(decisionStatus(decision, null)).toBe('불합격으로 확정 · 두 사람 확인 대기');
+    expect(decisionStatus(decision, null)).toBe('불합격으로 확정 · 두 번째 확인 대기');
     expect(decisionStatus({ ...decision, secondCheck: 'agreed' }, null, true)).toBe(
       '종류 확정 · NG · 두 사람 확인 동의',
     );
@@ -465,10 +465,10 @@ describe('필터와 기준', () => {
       machineWord: '합격',
     });
   });
-  it('두 사람 확인을 기다리는 합격은 합격 배지가 아니라 재검이며 낭독 문구도 같다', () => {
+  it('두 번째 확인을 기다리는 합격은 합격 배지가 아니라 재검이며 낭독 문구도 같다', () => {
     const pass = row(1, { verdict: 'OK', decision: 'OK', reviewer: 'A' });
     for (const [secondCheck, why] of [
-      ['pending', '두 사람 확인 대기'],
+      ['pending', '두 번째 확인 대기'],
       ['unmatched', '기록 대조 필요'],
     ] as const) {
       // 서버는 지금의 판정을 verdict와 decision에, 당시 판정을 recordedVerdict에 준다.
@@ -790,7 +790,7 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
 });
 
 describe('이어받은 판정과 재검토 필요', () => {
-  it('재검토가 필요한 사진은 기계 판정이 합격이어도 대기이고 검사는 끝난 것이 아니다', () => {
+  it('재검토가 필요한 사진은 자동 판정이 합격이어도 대기이고 검사는 끝난 것이 아니다', () => {
     const blocked = row(1, { needsReview: true, decisionSourceRun: null });
     expect(isPending(blocked)).toBe(true);
     expect(isCarried(blocked)).toBe(false);
@@ -1041,17 +1041,17 @@ it('확정을 되돌린 사진과 이전 버전 기록을 읽지 못한 사진�
   expect(previousDecisionLine(legacy, 'body', false)).toContain('합격으로 보지 않습니다.');
 });
 
-it('양품으로 정리했지만 불량 의견이 남은 사진은 이전 검사의 근거가 아니라 남은 의견을 말한다', () => {
+it('합격으로 정리했지만 불합격 의견이 남은 사진은 이전 검사의 근거가 아니라 남은 의견을 말한다', () => {
   const open = row(1, {
     needsReview: true,
     returnedFor: 'settlement_open',
     previousDecision: { sourceRun: 'abcdef', sourceSorting: false, decision: 'NG' },
   });
   expect(previousDecisionLine(open, 'row', false)).toBe(
-    '이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 다시 판정합니다.',
+    '이견 정리(합격)를 저장했습니다. 불합격 의견이 남아 있어 아직 합격이 아닙니다. 다시 판정합니다.',
   );
   expect(previousDecisionLine(open, 'body', false)).toContain(
-    '불량 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 양품으로 확인하면 합격이 됩니다.',
+    '불합격 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 합격으로 판정하면 합격이 됩니다.',
   );
   expect(decisionStatus(open, null)).toBe('재검토 필요');
 });

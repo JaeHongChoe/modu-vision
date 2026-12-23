@@ -783,7 +783,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             waiting = pid in unconfirmed and not blocked
             stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
-                     "두 사람 확인 대기" if waiting else
+                     "두 번째 확인 대기" if waiting else
                      "모델 사용 중지 · 원본 재검 필요" if blocked and details.get("modelInputIssue") else
                      "사진 형식 확인 필요" if blocked and details.get("inputIssue") else
                      "재검토 필요" if blocked else

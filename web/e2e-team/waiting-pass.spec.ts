@@ -137,11 +137,11 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await expect(row.locator('.vbadge')).toHaveText(badge);
       await expect(row.getByRole('button', { name: spoken })).toBeVisible();
     };
-    const waiting = /part\.png, 재검 · 두 사람 확인 대기$/;
+    const waiting = /part\.png, 재검 · 두 번째 확인 대기$/;
     await test.step('첫 사람의 합격: 배지와 낭독 문구는 재검, 판정은 보조 문구', async () => {
       await shown('재검', waiting);
       await expect(row).toContainText('합격으로 확정');
-      await expect(row).toContainText('두 사람 확인 대기');
+      await expect(row).toContainText('두 번째 확인 대기');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
     });
     await test.step('검사 담당자의 표도 같다', async () => {

@@ -60,7 +60,7 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
 
 /**
  * 한 장씩 확인 화면의 이어받은 판정과 재검토 필요 설명, 영역별 확인·해제.
- * 불량으로 확인한 영역은 그 사진에 대한 불량 의견이라 합격이던 사진이 재검 대기가 된다. 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
+ * 불량으로 확인한 영역은 그 사진에 대한 불합격 의견이라 합격이던 사진이 재검 대기가 된다. 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
  */
 export function CarryPanel({
   projectId,

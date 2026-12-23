@@ -371,7 +371,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   // 지금 할 일은 서버의 확인 대기 장수와 같다 (양품 이름표가 없는 이 프로젝트는 종류 분류라 재검이 없을 수 있다)
   const done = await api<{ reviewCount: number }>(`/projects/${id}/inspections/${started.body.id}`);
   const tally = today.locator('.op-stats > div');
-  await expect(tally.filter({ hasText: '재검 판정' })).toContainText(`${done.reviewCount}장`);
+  await expect(tally.filter({ hasText: '확인 대기' })).toContainText(`${done.reviewCount}장`);
   if (done.reviewCount < 3)
     await expect(tally.filter({ hasText: '종류 분류' })).toContainText(`${3 - done.reviewCount}장`);
 
