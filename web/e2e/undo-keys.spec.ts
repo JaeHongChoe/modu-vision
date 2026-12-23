@@ -221,6 +221,51 @@ for (const size of SIZES)
       await expect(nav(page)).toContainText('목록 위치');
     });
 
+    test('되돌린 뒤 남은 여덟 장은 되돌린 사진부터 정해진 순서로 열리고 하나씩 기록된다', async ({
+      page,
+    }) => {
+      await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
+      await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        '검사를 마쳤지만 확인할 사진이 남아 있습니다',
+        { timeout: 15_000 },
+      );
+      await page.getByRole('button', { name: '확인 시작', exact: true }).click();
+      await expect(number(page)).toHaveText('No. 13');
+      await expect(page.locator('.review-remaining')).toHaveText('남은 재검 8장');
+      const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
+      for (let i = 0; i < 4 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
+      expect(await pass(page)).toBe('No. 10');
+      await expect(number(page)).toHaveText('No. 20');
+      await page.keyboard.press('z');
+      const opened: string[] = [];
+      for (const [no, word] of [
+        ['No. 10', '불합격'],
+        ['No. 20', '불합격'],
+        ['No. 30', '불합격'],
+        ['No. 25', '불합격'],
+        ['No. 15', '불합격'],
+        ['No. 5', '불합격'],
+        ['No. 13', '처리 불가 마감'],
+        ['No. 26', '처리 불가 마감'],
+      ] as const) {
+        await expect(number(page), opened.join(' ')).toHaveText(no);
+        opened.push(no);
+        if (word === '불합격') {
+          await expect(reject).toBeEnabled();
+          await confirmKey(page, 'f');
+        } else {
+          await page.getByLabel('처리 불가 사유').fill('파일이 손상되어 다시 받습니다.');
+          await page.getByRole('button', { name: '불합격으로 마감' }).click();
+        }
+        await expect(line(page)).toContainText(`${no} · ${word}으로 확정해 서버에 기록했습니다.`);
+      }
+      await expect(page.locator('.review-remaining')).toHaveText('남은 재검 없음');
+      await expect(page.locator('.review-done')).toContainText('재검 사진을 모두 확정했습니다');
+      await expect(number(page)).toHaveText('No. 26');
+    });
+
     test('두 사람 확인: 되돌린 답의 사진이 열리고, 바로 누른 키는 어느 사진에도 답하지 않는다', async ({
       page,
     }) => {

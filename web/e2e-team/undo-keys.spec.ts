@@ -110,8 +110,8 @@ async function pass(page: Page) {
 }
 
 /** Z를 누른 직후 300 ms 동안 확정 키를 되풀이한다 */
-async function undoThenHammer(page: Page) {
-  await page.evaluate(async () => {
+async function undoThenHammer(page: Page, keys = ['p', 'f']) {
+  await page.evaluate(async (again) => {
     const press = (key: string) => {
       for (const type of ['keydown', 'keyup'])
         (document.activeElement ?? document.body).dispatchEvent(
@@ -126,11 +126,10 @@ async function undoThenHammer(page: Page) {
     press('z');
     const start = performance.now();
     while (performance.now() - start < 300) {
-      press('p');
-      press('f');
+      again.forEach(press);
       await new Promise((r) => setTimeout(r, 15));
     }
-  });
+  }, keys);
 }
 
 const digits = (no: string) => no.replace(/[^0-9]/g, '');
@@ -284,6 +283,44 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       expect(requests).toEqual([`DELETE ${digits(taken)}`]);
       expect(await pass(page)).toBe(taken);
       expect((await stored(alone.run, taken)).decision).toBe('OK');
+    });
+
+    await test.step('이견으로 남는 되돌리기: 첫 누름은 그 사진을 열고 묻기만 하며, 본 뒤의 두 번째 누름만 보낸다', async () => {
+      const decision = '**/photos/*/decision*';
+      // 그사이 다른 사람의 확정이 된 사진: 서버는 이 되돌리기가 다른 의견으로 남는다고 답한다
+      await page.route(decision, async (route) => {
+        if (route.request().method() === 'DELETE')
+          return route.fulfill({
+            status: 409,
+            contentType: 'application/json',
+            body: JSON.stringify({ code: 'revision_conflict', message: '' }),
+          });
+        const response = await route.fetch();
+        const body = await response.json();
+        const answer = JSON.stringify(body).replace(
+          '"undoRecords":"undo"',
+          '"undoRecords":"disagreement"',
+        );
+        expect(answer).toContain('"undoRecords":"disagreement"');
+        return route.fulfill({ response, body: answer });
+      });
+      const taken = await pass(page);
+      await expect(number(page)).not.toHaveText(taken);
+      await page.locator('.review[data-confirm-photo]').waitFor();
+      requests.length = 0;
+      const armed = line(page).locator('.decide-armed');
+      // 곧바로 이어 누른 Z와 P·F는 아무것도 보내지 않는다
+      await undoThenHammer(page, ['z', 'p', 'f']);
+      await expect(number(page)).toHaveText(taken);
+      await expect(armed).toContainText('기록하려면 한 번 더 누르십시오.');
+      expect(requests).toEqual([]);
+      await look(page, '5-dispute-asked');
+      await page.locator('.review[data-confirm-photo]').waitFor();
+      await page.waitForTimeout(600);
+      await page.keyboard.press('z');
+      await expect.poll(() => requests).toEqual([`DELETE ${digits(taken)}`]);
+      await expect(number(page)).toHaveText(taken);
+      await page.unroute(decision);
     });
 
     await test.step('두 번째 의견의 되돌리기: 기록 번호가 그대로여도 처음부터 다시 잰다', async () => {

@@ -205,6 +205,9 @@ export function ReviewMode({
   const [disputeArmed, setDisputeArmed] = useState<number | null>(null);
   /** 이견을 묻는 첫 누름이 그 사진을 연다: 사진이 바뀌어도 이 번호의 물음은 지우지 않는다. */
   const askedOn = useRef<number | null>(null);
+  /** 묻는 첫 누름이 막 연 사진: 0.4초 보인 뒤의 두 번째 누름만 이견으로 기록한다 */
+  const askedUnseen = useRef<number | null>(null);
+  const photoSeen = useRef(false);
   /** 담당자는 이견이 있는 사진에서 남길 판정과 사유를 기록한다 (이견 정리). */
   const manager = !project.access || project.access.actions.includes('manage');
   const settling = useSettleInspection(project.id, run.id);
@@ -332,13 +335,17 @@ export function ReviewMode({
   const undoOrDispute = useCallback(
     (target: InspectionRow) => {
       if (target.undoRecords === 'disagreement' && disputeArmed !== target.id) {
-        if (target.id !== rows[at]?.id) {
+        const moves = target.id !== rows[at]?.id;
+        askedUnseen.current = moves ? target.id : null;
+        if (moves) {
           askedOn.current = target.id;
           openPhoto(afterUndo(target.id));
         }
         setDisputeArmed(target.id);
         return true;
       }
+      if (askedUnseen.current === target.id && !photoSeen.current) return true;
+      askedUnseen.current = null;
       setDisputeArmed(null);
       if (!undo(target)) return false;
       openPhoto(afterUndo(target.id));
@@ -487,6 +494,7 @@ export function ReviewMode({
   // 두 번째 의견의 되돌리기는 기록 번호를 바꾸지 않으므로 번호만으로는 다시 재지 않는다.
   const confirmGate = useConfirmGate(gateShown && !undoing && rowKey !== null ? rowKey : null);
   closeGate.current = () => confirmGate.gate.hide();
+  photoSeen.current = confirmGate.open;
   useEffect(() => {
     if (!confirmGate.open) setArmed(null);
   }, [confirmGate.open]);

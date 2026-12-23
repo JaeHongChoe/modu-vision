@@ -346,7 +346,7 @@ test.describe('폴더 검사', () => {
       await page.waitForTimeout(200);
     }
     await expect(
-      page.getByText(/(합격|불합격)으로 확정해 서버에 기록했습니다\./).first(),
+      page.getByText(/(합격|불합격|처리 불가 마감)으로 확정해 서버에 기록했습니다\./).first(),
     ).toBeVisible({
       timeout: 10_000,
     });
