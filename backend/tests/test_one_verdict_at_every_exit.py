@@ -768,7 +768,7 @@ def test_that_a_first_opinion_waits_is_told_to_everyone_but_the_person_who_can_g
 
 def test_the_second_opinion_ends_the_hiding(twelve):
     case, readers = twelve
-    item = f"inspection/{run_id(case.run)}-3/1"
+    item = f"second/inspection/{run_id(case.run)}-3/1"
     for step in (dict(action="claim"), dict(action="decide", verdict="OK", visibleMs=600)):
         case.other.post(case.base + "/review/actions", json={"item": item, **step}).raise_for_status()
     done = [row for row in _photos(readers["decides second"], case.run)["items"] if row.get("secondCheck")]

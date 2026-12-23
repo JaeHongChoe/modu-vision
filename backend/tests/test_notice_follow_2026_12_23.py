@@ -330,6 +330,25 @@ def test_a_change_of_the_setting_for_more_records_than_one_step(on, stopped, rev
     assert (newest["kind"], newest["ended"], newest["standing"], len(newest["items"])) == ("setting", 8 * on, 8 * (not on), 8)
 
 
+def test_a_new_verdict_does_not_wait_behind_many_corrections(reviewers, line, monkeypatch):  # noqa: F811
+    case = PERSON(reviewers, line, monkeypatch)
+    announced(case)
+    many(case, 30)
+    percent(case.api, case.base, 100)
+    for _ in range(3):
+        decision_records.deliver(case.receiver.directory)
+    start = len(case.receiver.sent)
+    run = upload(case.api, case.base, ["later.png"])
+    terminal(case.api, run)
+    for _ in range(4):
+        decision_records.deliver(case.receiver.directory)
+    sent = [notice["decisionId"] for notice in case.receiver.sent[start:]]
+    assert f"{run_id(run)}-1" in sent and any(one.startswith(run_id(case.run)) for one in sent)
+    drain(case)
+    assert sum(notice["verdict"] == REVIEW and notice["decisionId"].startswith(run_id(case.run))
+               for notice in case.receiver.sent) == 30
+
+
 def test_the_message_to_people_has_the_number_and_the_list(reviewers, line, monkeypatch):  # noqa: F811
     from email import message_from_bytes, policy
 

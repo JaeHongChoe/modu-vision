@@ -151,6 +151,23 @@ Changed in the join:
 | `test_review_verdict_fixes_2026_12_18.py::test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_earlier_version` | the list says pass before the start converts the record | re-check, the pass in `recordedVerdict` | the ruling, with C1's `not_repeated` |
 | `test_crosscheck_paths.py`, the list of one person's line passes (V10) | a drawn pass stayed listed with the share at 0 | nothing listed while the check is off, all while it is on | C3 |
 
+Changed after the reviewer's check of the join:
+
+| Test | Before | Now | Rule |
+| --- | --- | --- | --- |
+| `test_opinions_2026_12_22.py`, `test_verdict_enumeration.py`, `test_undo_recorded_as_disagreement.py` | a person's statement before the one they took back counted again | it is history; they state it again | undo rule of 2026-12-23 |
+| `test_crosscheck_verdict_second_2026_12_19.py` (approval card of an undo), `test_crosscheck_paths.py::test_an_undo_never_...`, `test_crosscheck_verdict_round5_2026_12_22.py::test_disabled_reviewer_reject_manager_settlement_and_undo`, `test_waiting_pass_outputs_2026_12_22.py`, round 6 `line_to_folder[undone]` | the earlier good returned or waited | re-check until it is stated again | the same |
+| `test_crosscheck_review_guard_2026_12_20.py`, `test_review_pace_2026_12_20.py`, `test_verdict_merge_2026_12_22.py` | another verdict, lower counts or 403 for the person who can decide second | the verdict and counts of everybody; only what was said and the sign of the waiting check are absent | reader's role |
+| `test_crosscheck_resultcounts_2026_12_22.py::test_blind_repeat[NG]`, `::test_blind_archived_summary` (C10), `::test_blind_field_miss` (C8, skipped here) | the second person must not see that a reject exists | the reject counts as a reject for everybody; the marks of C8 and C10 are removed | reader's role |
+| same file, `test_raise_during_read` (C6) | strict expected failure | passes, mark removed, assertion untouched | ruling on the three older tests |
+| `test_inspection_carry.py::test_running_inspection_uses_new_target_on_next_photo` | the first photo reads pass after the target was changed | re-check `pass_rule_changed`, the pass in `recordedVerdict` | the ruling |
+| same file, `test_worker_carry_block_and_resolution` | a photo that waits shows the model's pass; a pass over a standing reject of the same picture is a pass | re-check in both, the pass in `recordedVerdict` and `당시 판정` | the ruling, `rejected_elsewhere` |
+| `test_operations_stage2.py`, `test_alert_mail.py`, the lists of alert types | without `passes_changed` | with it | correction notices |
+
+Only the setup changed in `test_inspection_carry.py::test_review_can_confirm_or_overturn_an_automatic_detection_reject` (its project had no model in the catalogue, which reads as settings that are lost), in `field_numbers` of the same file (two reads in one snapshot) and in `test_crosscheck_followup_2026_12_19.py::test_a_long_check_at_start_...` (the second project is made before the wait is shortened to 0.2 s, which a busy disk exceeds).
+
+`test_crosscheck_paths.py` lines 1264 to 1269 assert that a resend after the check was switched on is answered with the earlier pass. They stay as they are and change with the line-contract build (R14).
+
 Only the setup changed in `test_v2_operation_trends.py::test_trends_days_pareto_and_hold`, `test_waiting_pass_outputs_2026_12_22.py::test_webhook_retry_after_reject` and `::test_the_folder_of_a_copy_is_one_decision_that_takes_further_conditions`, and in `test_nothing_reads_a_line_record_before_it_is_compared[the check failed]`, which waits for the next try. Web: the settlement case of `e2e/adopt.spec.ts`, `reviewOpinion.test.ts`, `RunTimeline.test.ts`, `inspection.test.ts`.
 
 ## 8. What was run
@@ -203,3 +220,71 @@ For a photo both `verdict` and a person's `decision` become `REVIEW`; `decision`
 - New: the answer to a change, the approval card, an issued report, the direct confirmation of a held pass.
 
 **The list of the review.** `review_counts.py` does not exist at `59674d8dc` or here. `report_files.py:36-57` writes the evaluation file of a model report, which holds no verdict of an inspected photo. The other places were as described.
+
+## 10. An undo leaves its author no earlier statement
+
+Commit `8860755ba`. What a person said on a photo or a line record before the action they took back is history. There is no undo of an undo: pressed again, the button finds no action of the person that stands. The readers of the history through `opinions.read` and `opinions.reading`:
+
+| Reader | What changes |
+| --- | --- |
+| `verdicts.fold`, rule 12 (`opinions.defects_that_count`) | the author's earlier good no longer lifts a reject of someone else, and their earlier reject no longer holds the photo |
+| `verdicts.unsettled` (may a manager settle) | no disagreement is left when its one side was taken back with everything before it |
+| the settlement shown with a photo (`inspection.attach_settlements`) and with a line item (`review_queue`) | the same reading, so the button and the server agree |
+| agreement of the second person (`opinions.with_agreements`) | an agreement with a statement that is history is none; the photo waits again after the pass is stated again |
+| lists of what to confirm, counts, trends | the photo is a re-check until a new statement; no number is added for the earlier one |
+| `defect_counts` of the settlement author's sheet | not on this branch; after that merge it reads the same function |
+
+## 11. Correction notices
+
+`backend/api/v2/notice_follow.py`. The last notice a receiver holds says the current verdict. The three bounds:
+
+1. **Stored first, sent after.** What has to be compared is stored in the same step as the change: a person's word on a picture notes that picture by a trigger in the same transaction (`notice_look`), and a changed setting is its own note, because the ledger keeps the settings up to which every record was compared (`notice_place`). The notice rows themselves are not written inside the request of the change: catalogue and ledger are two files, and comparing 5,000 records would hold the project's lock. They are queued by the sender in steps of 200, each stored together with how far it came, and transported outside every lock. The tests stop the sender before it looked, after it queued, during the transport and after it sent, for every condition.
+2. **Many at once.** Measured on a workstation with a receiver that answers at once:
+
+| | 1 pass | 5,000 passes |
+| --- | --- | --- |
+| notices to the machine receiver | 1 | 5,000, one for each record |
+| messages to people | 1 mail | 1 mail with the number and the 20 newest, and the link to the whole list |
+| the request that changes the setting | 0.03 s | 0.02 to 0.04 s |
+| counting them for the warning | 0.004 s | 0.16 s |
+| longest hold of the project's lock by one step | 0.01 s | 0.03 to 0.04 s, 26 steps |
+| all notices queued after | 0.02 s | 0.6 to 0.9 s |
+
+   A receiver gets the corrections one at a time: 200 took 5.5 to 7.6 s, so 5,000 take about three minutes with a receiver that answers at once, and longer with a slower one. New verdicts take turns with them (`_next_notice`), so neither holds the other back for longer than one notice. The transport has no batches; none were added.
+3. **The upgrade.** `notice_follow.first_start(directory, change)` compares every record once at the first start of a version and tells each receiver one `passes_changed` with `ended`, `standing` and the address of the list. The manager sees the number and the list under operation. It works without a receiver as well. For the locks series: add the name of the change to `notice_follow.CHANGES`; nothing else is needed. Until the count is done, rejects are sent and no other notice of a record still to be compared.
+
+The warning before the setting is changed names the number of point 2 in both directions (`second_check_raise.preview`, field `notices`).
+
+Limits. What was told is known only where a notice address exists; a project with mail alone gets no message about a change of the setting. A pass sent before this version kept its notes can get one 재검 the receiver does not need. Naming another operating model corrects every automatic pass that was told. A pass of one person on the line with the check on is J6 and gets no notice before R14.
+
+## 12. The reader's role
+
+The current verdict and every count are the same for every reader. Kept from a person who can still decide second on a record: the first person's name, opinion, time, reasons and history, `recordedVerdict` and `당시 판정`, and the sign that a second person is awaited (`secondCheck`, the reason `second_check_pending`, the number of unconfirmed passes, the column `두 사람 확인`). A viewer, the first person, a manager and an administrator see all of it.
+
+| Place | Before | Now |
+| --- | --- | --- |
+| home summary, trends, drift, field summary, calibration, reject safety, freeze, copy | 403 for the second person | open, the same numbers |
+| inspection counts, photo list and its filters, CSV, search | verdict and number of a waiting photo differed | the same |
+| list of records, JSON, CSV, JSONL | the same | the same, without what was said |
+| reports for signature (made and downloaded) | 403 `blind_second_check` while a check is open | unchanged: a report names who said what |
+| review queue: kind `second`, `secondChecks`, list `awaitingSecond` | a person's own work | unchanged, for `rc-guard-1` |
+| approval cards of the assistant | verdict differed | the same verdict, without what was said |
+
+The help of the setting `앞선 판정을 가리고 확인` ended with "다른 화면에서는 첫 판정을 짐작할 수 있으므로 첫 판정을 모르는 확인을 보장하지는 않습니다." It now says: "두 번째로 확인할 수 있는 사람에게는 검사 결과와 판정 기록에서도 먼저 확인한 사람의 이름, 의견, 시각, 이력을 표시하지 않습니다. 현재 판정과 건수는 모든 사람에게 같습니다. 불합격은 바로 불합격으로, 합격은 두 번째 확인을 마칠 때까지 재검으로 표시하므로 첫 판정을 알 수 있습니다."
+
+## 13. The findings J1 to J14 of the reviewer's check of the join
+
+| Finding | State | Commit | Test (`test_crosscheck_join_2026_12_23.py` unless named) |
+| --- | --- | --- | --- |
+| J3 | closed, mark removed, assertion untouched | `0df736e21` | `test_undo_before_transport`; `test_check_and_publication_2026_12_23.py` |
+| J8 | closed | `6c5c3898b` | `test_restart_between_rename_and_receipt`; `test_interrupted_copies_2026_12_23.py` |
+| J12 | closed | `3b861dce8` | `test_reject_before_report_issue`; `test_check_and_publication_2026_12_23.py` |
+| J13 | closed | `0df736e21` | `test_raise_before_claim`; `test_check_and_publication_2026_12_23.py` |
+| J6, J6b | open, line-contract build R14 | mark names it | `test_line_single_good_after_raise`, `test_line_wait_after_switch_off` |
+| J1, J2, J5 | open here | settlement author's branch | marks stay until that merge |
+| J4, J9, J10, J11, J14 | open here | `fx-carried-1` | marks stay until that merge |
+| J7 | open here | `fx-copies-1` | mark stays until that merge |
+
+The case of a stale repeat and its copy shows rule C1: the first start ends the carried pass and moves its copy to the re-check folder with the reason `carried_pass_ended`.
+
+One defect found on the way: the first look at a newly trained model through the assistant failed, because the preview reads the ledger without the right to write and the field evidence registered its unit there (`test_assistant_product_journeys.py::test_draft_boxes_wait_for_human_then_train`; passes at `9e123be01`, failed here until `6aeba70e0`).

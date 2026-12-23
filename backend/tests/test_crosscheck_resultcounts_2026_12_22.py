@@ -108,8 +108,12 @@ def test_blind_repeat(team, monkeypatch, first):
     terminal(api, repeat)
     api.headers.update(login(api, "member"))
     original = api.get(run).raise_for_status().json()
-    assert original["counts"] == {"REVIEW": 1} and original["secondChecks"]["pending"] == 1
-    compare(api.get(repeat).raise_for_status().json()["counts"], original["counts"])
+    # Ruling of 2026-12-23: the current verdict and every count are the same for every reader. A reject is a reject.
+    assert original["counts"] == {"REVIEW" if first == "OK" else "NG": 1} and original["secondChecks"]["pending"] == 1
+    # Nothing is repeated of a decision that waits for its second person: that photo is asked anew, for every reader.
+    for who in ("member", "admin"):
+        api.headers.update(login(api, who))
+        assert api.get(repeat).raise_for_status().json()["counts"] == {"REVIEW": 1}
 
 
 @needs_progress
@@ -212,7 +216,6 @@ def test_disagreement_and_settlement(one, monkeypatch):
 
 
 @needs_progress
-@finding("C8 독립 확인자에게 현장 놓침 수로 첫 판정을 알립니다")
 def test_blind_field_miss(team, monkeypatch):
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -235,16 +238,14 @@ def test_blind_field_miss(team, monkeypatch):
     decide(api, run, summary, 1, "NG", 0).raise_for_status()
     assert api.get(url).raise_for_status().json()["progress"]["fieldMissed"] == 1
     api.headers.update(login(api, "member"))
-    assert api.get(run).json()["counts"] == {"REVIEW": 1}
-    assert api.get(base + "/operation-trends").status_code == 403
-    result = api.get(url)
-    if result.status_code != 403:
-        progress = result.raise_for_status().json().get("progress") or {}
-        compare(progress.get("fieldMissed") in (None, 0), True)
+    # Ruling of 2026-12-23: every number is the same for every reader; only what was said is kept from the second person.
+    assert api.get(run).json()["counts"] == {"NG": 1}
+    assert api.get(base + "/operation-trends").status_code == 200
+    assert api.get(url).raise_for_status().json()["progress"]["fieldMissed"] == 1
 
 
-@finding("C10 삭제 기록에서 독립 확인자가 첫 판정을 읽습니다")
 def test_blind_archived_summary(team, monkeypatch):
+    """C10, and the ruling of 2026-12-23: a deleted inspection gives every reader the counts it gave before."""
     app, api = team
     api.headers.update(login(api, "admin"))
     _, base, _ = goodbad(app.state.core, api, "삭제 기록 독립 확인")
@@ -255,12 +256,12 @@ def test_blind_archived_summary(team, monkeypatch):
     decide(api, run, terminal(api, run), 1, "NG", 0).raise_for_status()
     api.post(run + "/archive").raise_for_status()
     api.headers.update(login(api, "member"))
-    assert api.get(run).json()["counts"] == {"REVIEW": 1}
+    assert api.get(run).json()["counts"] == {"NG": 1}
     api.headers.update(login(api, "admin"))
     api.delete(run).raise_for_status()
     api.headers.update(login(api, "member"))
     rows = api.get(base + "/inspections?archive=deleted").raise_for_status().json()["items"]
-    compare([row["counts"] for row in rows if row["counts"].get("NG")], [])
+    assert [row["counts"] for row in rows] == [{"NG": 1}]
 
 
 def test_restored_undo_preserves_the_waiting_count(tmp_path, monkeypatch):

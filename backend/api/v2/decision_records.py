@@ -99,6 +99,7 @@ def _schema(db):
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc):  # another connection added it first
                     raise
+    db.execute("create index if not exists mes.outbox_turn on outbox(follow, id)")   # ``_next_notice``
     db.execute("create table if not exists mes.decision_revisions(id text primary key, revision integer not null)")
     db.execute("""create table if not exists mes.failed_alerts(
                id integer primary key, type text not null, body text not null,
@@ -1450,9 +1451,13 @@ def _next_notice(db, now, decisions):
                    and exists(select 1 from mes.notice_change_items i where i.verdict is null
                               and i.id=case when json_valid(o.body) then json_extract(o.body,'$.decisionId') end))
                """ if decisions else f" and {NOTICE_DECISION} is null"
-    while row := db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o,
-                         mes.hook h where (o.due<=? or o.due>?){only} order by o.id limit 1""",
-                            (now, now + DUE_HORIZON)).fetchone():
+    # A change can queue thousands of corrections (``notice_follow``). What people and the line decide meanwhile takes
+    # turns with them, so that neither holds the other back for longer than one notice.
+    turn = db.execute("select coalesce(max(id),0) & 1 from mes.delivery_attempts").fetchone()[0]
+    first = f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
+                where o.follow=? and (o.due<=? or o.due>?){only} order by o.id limit 1"""
+    while row := (db.execute(first, (turn, now, now + DUE_HORIZON)).fetchone()
+                  or db.execute(first, (1 - turn, now, now + DUE_HORIZON)).fetchone()):
         notice = json.loads(row[1])
         if _attempt_kind(notice) != "decision":
             return row

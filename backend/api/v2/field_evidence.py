@@ -985,6 +985,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
 
 def apply(project, model_id, state, facts):
     from . import decision_records, store
+    from .approval_revision import previewing
     config = configuration(model_id, facts, state)
     if not config or "project_dir" not in project:
         return facts
@@ -1000,14 +1001,16 @@ def apply(project, model_id, state, facts):
         if "waitingForReview" not in field:
             waiting = summarize(assignments(db, config["key"]))["waitingForReview"]
             field["waitingForReview"] = waiting
-            db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
-                          where key=? and json_type(body,'$.waitingForReview') is null""",
-                       (json.dumps(waiting), config["key"]))
+            if not previewing.get():   # a preview of the assistant opens the ledger to read only
+                db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
+                              where key=? and json_type(body,'$.waitingForReview') is null""",
+                           (json.dumps(waiting), config["key"]))
         gate = permission(config, field)
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
         field.pop("_otherStops", None)
-        register(db, config["key"], gate["verified"])
+        if not previewing.get():   # the next ordinary read registers it
+            register(db, config["key"], gate["verified"])
         registered, opened = db.execute("select count(*),coalesce(sum(verifiedOpened),0) from mes.field_units").fetchone()
         notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                             (config["key"],)).fetchone()
