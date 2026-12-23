@@ -237,8 +237,6 @@ def rebind_db(path, old, new):
         ).fetchall()
         encoded_root = json.dumps(old, ensure_ascii=True)[1:-1]
         for (table,) in tables:
-            if table in ("missed_defects", "missed_truths"):
-                continue  # An append-only record without paths; the tables refuse updates.
             t = identifier(table)
             columns = db.execute(f"pragma table_info({t})").fetchall()
             key = row_key(db, t, columns)

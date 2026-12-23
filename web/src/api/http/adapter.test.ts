@@ -838,7 +838,6 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
-      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;

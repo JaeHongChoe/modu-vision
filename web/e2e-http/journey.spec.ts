@@ -1,4 +1,4 @@
-import { resultInspection } from '../e2e/result-actions';
+import { relabelWrong, resultInspection } from '../e2e/result-actions';
 import type { ModelResultsResponse, ModelsResponse } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
 import type { AnomalyResults } from '../src/api/anomaly';
@@ -216,10 +216,8 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
 
   // 틀린 사진을 id로 처리: 서버에서 이름표가 옮겨진다. 결과는 학습할 때 고정한 자료의 값이라 숫자는 그대로이고
   // (model-manifests.md), 화면은 숫자가 학습 때 기록이라는 것과 바뀐 것은 다음 학습부터라는 것을 말한다.
-  // 놓친 불량은 다른 사람이 확정해야 바뀌므로 과검출 사진이 있을 때만 확인한다 (label-confirmation.spec.ts).
-  const relabel = page.getByRole('button', { name: '이름표 바꾸기' }).first();
-  if (await relabel.count()) {
-    await relabel.click();
+  if (ev.mistakes.length > 0) {
+    await relabelWrong(page, page.getByRole('button', { name: '이름표 바꾸기' }).first());
     await expect(page.locator('.wrong.fixed')).toHaveCount(1);
     await expect(page.locator('.wrong.fixed')).toContainText('다음 학습에 반영');
     await expect(page.locator('.usebar')).toContainText(

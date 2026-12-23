@@ -467,7 +467,8 @@ export function useMovePhotos(projectId: string) {
       target: string;
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
-    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions),
+      reason?: string | undefined;
+    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.reason),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -733,7 +734,9 @@ export function useResolveWrongPhoto(projectId: string) {
       wrongId: string;
       action: WrongAction;
       correction?: WrongPhoto['correction'];
-    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction),
+      /** 놓친 불량을 양품으로 바꿀 때 사람이 적은 사유 */
+      reason?: string;
+    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction, v.reason),
     onSuccess: (r) => {
       qc.setQueryData(keys.results(projectId), r);
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });

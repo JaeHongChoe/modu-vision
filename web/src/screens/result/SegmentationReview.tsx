@@ -25,8 +25,6 @@ import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { MaskCompare, useMaskLayers, type CompareShow } from '../../components/MaskCompare';
 import { PageHeading } from '../../components/PageHeading';
-import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
-import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { record as R } from '../../messages.record';
 import { useToast } from '../../components/Toast';
@@ -153,13 +151,7 @@ export function SegmentationReview({
         <div className="s4-grid">
           <div className="stack">
             <ClassTable facts={facts} />
-            <Photos
-              projectId={project.id}
-              facts={facts}
-              classes={classes}
-              maskClasses={maskClasses}
-              sizeOf={sizeOf}
-            />
+            <Photos facts={facts} classes={classes} maskClasses={maskClasses} sizeOf={sizeOf} />
           </div>
           <div className="s4-side">
             <PolicyCard
@@ -495,19 +487,16 @@ function photoOf(p: SegmentationPhoto): Photo {
 }
 
 function Photos({
-  projectId,
   facts,
   classes,
   maskClasses,
   sizeOf,
 }: {
-  projectId: string;
   facts: SegmentationResults;
   classes: readonly string[];
   maskClasses: (p: SegmentationPhoto) => string[];
   sizeOf: (p: SegmentationPhoto) => { width: number; height: number } | undefined;
 }) {
-  const { latest } = useLabelRequests(projectId);
   const groups = groupSegmentationPhotos(facts.photos);
   const flat = groups.flatMap((g) => g.items);
   const testCount = flat.filter((p) => p.split === 'test').length;
@@ -550,7 +539,6 @@ function Photos({
           group={g}
           startIndex={((index += g.items.length), index - g.items.length)}
           shown={shown}
-          requests={latest}
           onZoom={(p) => setZoom(flat.indexOf(p))}
         />
       ))}
@@ -570,34 +558,27 @@ function Photos({
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} />}
           controls={(_, ready) => (
-            <>
-              <PhotoLabelRequest
-                projectId={projectId}
-                photoId={row.photoId}
-                mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
-              />
-              <CompareControls
-                hasMask={Boolean(row.maskUrl)}
-                legacy={legacy}
-                classColors={classColors}
-                onClassColors={setClassColors}
-                ready={ready}
-                noAreas={
-                  row.defective === false &&
-                  row.score === 0 &&
-                  row.foundRegions?.length === 0 &&
-                  row.falseRegions.length === 0 &&
-                  row.missedRegions.length === 0
-                }
-                notice={ready ? layers.notice : null}
-                hasPrediction={Boolean(row.predictionUrl)}
-                hasFound={Boolean(row.foundRegions)}
-                show={show}
-                opacity={opacity}
-                onShow={setShow}
-                onOpacity={setOpacity}
-              />
-            </>
+            <CompareControls
+              hasMask={Boolean(row.maskUrl)}
+              legacy={legacy}
+              classColors={classColors}
+              onClassColors={setClassColors}
+              ready={ready}
+              noAreas={
+                row.defective === false &&
+                row.score === 0 &&
+                row.foundRegions?.length === 0 &&
+                row.falseRegions.length === 0 &&
+                row.missedRegions.length === 0
+              }
+              notice={ready ? layers.notice : null}
+              hasPrediction={Boolean(row.predictionUrl)}
+              hasFound={Boolean(row.foundRegions)}
+              show={show}
+              opacity={opacity}
+              onShow={setShow}
+              onOpacity={setOpacity}
+            />
           )}
           image={(photo) => {
             const p = row;
@@ -628,11 +609,9 @@ function PhotoGroup({
   group,
   startIndex,
   shown,
-  requests,
   onZoom,
 }: {
   group: SegmentationGroup;
-  requests: ReadonlyMap<string, LabelRequestView>;
   startIndex: number;
   shown: number;
   onZoom: (p: SegmentationPhoto) => void;
@@ -691,7 +670,6 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} />
-                <PhotoRequestState request={requests.get(p.photoId)} />
               </div>
             </article>
           );

@@ -161,9 +161,7 @@ def insert_photos(db, photos):
     )
 
 
-def insert_jobs(db, jobs, project=None, meta=None):
-    """Write job rows. With a project, the misses their results show are appended to the record in the same commit."""
-    raw = {jid: json.dumps(j) for jid, j in jobs.items()}
+def insert_jobs(db, jobs):
     db.executemany(
         "INSERT INTO jobs VALUES(?,?,?,?)",
         (
@@ -171,14 +169,11 @@ def insert_jobs(db, jobs, project=None, meta=None):
                 jid,
                 j.get("last_state") not in ("done", "stopped", "failed"),
                 j["kind"] == "import" and not j.get("finalized"),
-                raw[jid],
+                json.dumps(j),
             )
             for jid, j in jobs.items()
         ),
     )
-    if project is not None:
-        from . import missed_evidence
-        missed_evidence.scan(db, project, metadata(db)[0] if meta is None else meta, jobs, raw)
 
 
 def replace(db, project, state):
@@ -193,7 +188,7 @@ def replace(db, project, state):
             db.executemany(
                 "INSERT INTO parts VALUES(?,?)", ((pid, group[0]) for pid in group)
             )
-    insert_jobs(db, state["jobs"], project, state)
+    insert_jobs(db, state["jobs"])
     write_metadata(db, project, state)
 
 
@@ -201,8 +196,6 @@ def write_metadata(db, project, state):
     from .routes import _counts, _duplicates
 
     review_claims.reconcile_label_claims(db, state)
-    from .label_requests import settle
-    settle(db, state)
     counts = _counts(state, project)
     bins = {}
     for photo in state["photos"].values():

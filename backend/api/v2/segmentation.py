@@ -203,7 +203,6 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")
-            before = dict(photo)
             from .legacy_inputs import require_readable
             require_readable(photo)
             if body.pngBase64 is not None or body.maskClasses is not None:
@@ -217,8 +216,6 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
             photo.update(revision=body.revision + 1, reviewed=reviewed)
             if reviewed:
-                from .label_requests import refuse_missed_to_good
-                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)

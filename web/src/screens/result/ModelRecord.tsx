@@ -14,8 +14,6 @@ import { LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Pill } from '../../components/Tag';
 import { formatStampSeconds } from '../../domain/format';
-import type { LabelChanges } from '../../api/labelRequests';
-import { changes as LC, recorded as RM } from '../../messages.labelRequests';
 import { record as M } from '../../messages.record';
 
 /** 기록 없는 이전 모델: 서버가 legacyModel이라 했거나 학습 자료 기록(manifestDigest)이 없다. */
@@ -169,10 +167,6 @@ export function ModelRecord({
               : ''}
         </p>
       )}
-      {!!model.recordedMissesLeftOut && (
-        <p className="small">{RM.leftOut(model.recordedMissesLeftOut)}</p>
-      )}
-      {model.recordedMissesLeftOut === null && <p className="small muted">{RM.leftOutUnknown}</p>}
       {(failed || changesFailed) && (
         <div className="row small" role="alert">
           {failed && <span>{M.historyFailed}</span>}
@@ -224,7 +218,6 @@ export function ModelRecord({
                     <th scope="col">{M.colWhen}</th>
                     <th scope="col">{M.colWho}</th>
                     <th scope="col">{M.colPhotos}</th>
-                    <th scope="col">{LC.column}</th>
                     <th scope="col">{M.colResult}</th>
                   </tr>
                 </thead>
@@ -248,10 +241,6 @@ export function ModelRecord({
                             {M.excluded(M.exclusionCounts(e.exclusions))}
                           </span>
                         )}
-                        <RecordedMissLines misses={e.recordedMisses} />
-                      </td>
-                      <td>
-                        <LabelChangeCell changes={e.labelChanges ?? null} />
                       </td>
                       <td>
                         {summaryOf(e)}{' '}
@@ -275,59 +264,6 @@ export function ModelRecord({
         </details>
       )}
     </div>
-  );
-}
-
-/** 지금 이름표 대신 놓친 불량 기록으로 채점한 사진 수와 까닭. 뺀 사진이 아니라 센 사진이다. */
-export function RecordedMissLines({ misses }: { misses?: Reevaluation['recordedMisses'] }) {
-  if (!misses) return <span className="small muted note-line">{RM.notCompared}</span>;
-  const by = (reason: string) => misses.photos.filter((p) => p.reason === reason).length;
-  const reasons = (['good', 'removed', 'unlabelled', 'moved'] as const).flatMap((reason) => {
-    const n = by(reason);
-    return n ? [RM.reasons[reason](n)] : [];
-  });
-  const changed = misses.photos.filter((p) => p.reason).length;
-  return (
-    <>
-      {changed > 0 && (
-        <span className="small note-line">
-          {RM.title(changed)} ({reasons.join(' · ')})
-        </span>
-      )}
-      {misses.unreadable > 0 && (
-        <span className="small note-line">{RM.unreadable(misses.unreadable)}</span>
-      )}
-    </>
-  );
-}
-
-/** 앞선 결과와 달라진 이름표 수와 바꾼 사람. 이 기능 전의 결과에는 기록이 없으므로 0으로 적지 않는다. */
-export function LabelChangeCell({ changes }: { changes: LabelChanges | null }) {
-  const person = usePersonName();
-  if (!changes) return <span className="muted">{LC.notRecorded}</span>;
-  const name = (who: string | null | undefined) => (who ? person(who) : LC.unknown);
-  const lines = [
-    ...(changes.toGood ? [LC.toGood(changes.toGood)] : []),
-    ...(changes.toDefect ? [LC.toDefect(changes.toDefect)] : []),
-    ...changes.people.map((p) =>
-      p.confirmedBy
-        ? LC.confirmed(name(p.changedBy), name(p.confirmedBy), p.count)
-        : LC.direct(name(p.changedBy), p.count),
-    ),
-    ...(changes.renamed ? [LC.renamed(changes.renamed)] : []),
-    ...(changes.returned && changes.since === 'evaluation' ? [LC.returned(changes.returned)] : []),
-    ...(changes.openRequests ? [LC.waiting(changes.openRequests)] : []),
-  ];
-  return (
-    <>
-      {changes.changed ? LC.count(changes.changed, changes.compared) : LC.none(changes.compared)}
-      <span className="small muted note-line">{LC.since[changes.since]}</span>
-      {lines.map((line) => (
-        <span key={line} className="small note-line">
-          {line}
-        </span>
-      ))}
-    </>
   );
 }
 

@@ -64,8 +64,6 @@ export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
     exclusions: e.exclusions,
     coverage: e.coverage,
     partial: e.partial,
-    labelChanges: e.labelChanges ?? null,
-    recordedMisses: e.recordedMisses ?? null,
     metrics: e.metrics
       ? {
           total: e.metrics.total ?? null,

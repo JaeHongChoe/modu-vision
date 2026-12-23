@@ -14,13 +14,11 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
-import { list as LR } from '../../messages.labelRequests';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBook } from './DefectBook';
-import { LabelRequestList } from './LabelRequestList';
 
-type View = 'book' | 'requests' | 'agreement' | 'people';
+type View = 'book' | 'agreement' | 'people';
 const PERIODS = [7, 30, 90] as const;
 
 /** 프로젝트 설정에서 이름표 품질 화면으로 가는 줄 */
@@ -50,13 +48,7 @@ export function LabelQualityScreen() {
   usePageTitle(M.title, project.data?.name);
   const manage = !!project.data?.access?.actions.includes('manage') || !project.data?.access;
   const asked = params.get('view');
-  const requests = Boolean(useApi().labelRequests);
-  const views = [
-    'book' as const,
-    ...(requests ? (['requests'] as const) : []),
-    ...(manage ? (['agreement', 'people'] as const) : []),
-  ];
-  const view: View = views.find((v) => v === asked) ?? 'book';
+  const view: View = manage && (asked === 'agreement' || asked === 'people') ? asked : 'book';
   if (project.isPending) return <LoadingBlock />;
   if (project.error)
     return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
@@ -76,7 +68,7 @@ export function LabelQualityScreen() {
         </Card>
       ) : (
         <>
-          {views.length > 1 && (
+          {manage ? (
             <div className="seg-fit">
               <Segmented<View>
                 label={M.tabsLabel}
@@ -93,18 +85,17 @@ export function LabelQualityScreen() {
                     { replace: true },
                   )
                 }
-                options={views.map((v) => ({
+                options={(['book', 'agreement', 'people'] as const).map((v) => ({
                   value: v,
-                  label: v === 'requests' ? LR.tab : M.tabs[v],
+                  label: M.tabs[v],
                 }))}
               />
             </div>
+          ) : (
+            <p className="small muted">{M.managerOnly}</p>
           )}
-          {!manage && <p className="small muted">{M.managerOnly}</p>}
           {view === 'book' ? (
             <DefectBook projectId={id} editable={manage} />
-          ) : view === 'requests' ? (
-            <LabelRequestList projectId={id} />
           ) : (
             <Stats projectId={id} view={view} />
           )}

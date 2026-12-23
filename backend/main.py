@@ -114,24 +114,6 @@ from backend.contracts.context import (
 )
 
 
-# The older editor's routes keep their own labels, splits and backups in the project folder. A web project's labels
-# live in its catalogue, where a recorded miss, a second person's confirmation and the change history are enforced.
-OLDER_EDITOR = ('/api/annotations', '/api/dataset', '/api/class-rename', '/api/label-candidates', '/api/label-suggestions',
-                '/api/project/update', '/api/project/labelsets', '/api/project/retention', '/api/project/compatibility')
-OLDER_EDITOR_REFUSED = '웹 화면에서 관리하는 프로젝트입니다. 사진과 이름표는 웹 화면에서 변경하십시오.'
-
-
-def older_editor_write(path, method, project):
-    """A write through the older editor's routes into a project that the web catalogue owns."""
-    from pathlib import Path
-    from backend.api.v2.store import is_v2_project
-    return (method in ('POST', 'PUT', 'PATCH', 'DELETE') and bool(project)
-            and any(path == prefix or path.startswith(prefix + '/') for prefix in OLDER_EDITOR)
-            # Copying the project elsewhere changes nothing in it.
-            and not path.startswith('/api/dataset/operations/')
-            and is_v2_project(Path(project['project_dir'])))
-
-
 class ProjectContextMiddleware:
     """Freeze project/actor identity before the existing storage scopes run."""
     def __init__(self, app, project_app):
@@ -180,8 +162,6 @@ class ProjectContextMiddleware:
                         raise HTTPException(404, 'Unknown project')
                 if explicit and explicit.project_id != project['id']:
                     raise HTTPException(403, 'Explicit context project is not authorized')
-                if scope['type'] == 'http' and v2_project is None and older_editor_write(path, scope.get('method'), project):
-                    raise HTTPException(409, OLDER_EDITOR_REFUSED)
                 registry.register_project(project)
                 state['scoped_project'] = project
                 state['project_context'] = validated_local or registry.context(project, account)
