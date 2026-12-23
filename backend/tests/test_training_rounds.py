@@ -61,11 +61,19 @@ def test_a_round_that_finds_no_defect_is_never_kept(counts, kept):
     assert nothing_learned(seen) is (kept is None)
 
 
-def test_validation_photos_of_one_kind_do_not_decide_that_nothing_was_learned():
-    only_defects = rounds((2, 0), (0, 0), (0, 0), defects=4, goods=0)
-    assert not any(map(tells_nothing, only_defects))
-    assert kept_round(only_defects)["epoch"] == 2 and not nothing_learned(only_defects)
-    only_goods = rounds((0, 3), (0, 0), defects=0, goods=4)
+def test_with_defects_alone_only_a_round_that_finds_none_is_dropped():
+    """People often label only photos with a defect, so the validation photos may hold no good one."""
+    found = rounds((2, 0), (0, 0), (0, 0), defects=4, goods=0)
+    assert not any(map(tells_nothing, found))
+    assert kept_round(found)["epoch"] == 2 and not nothing_learned(found)
+    late = rounds((4, 0), (1, 0), (0, 0), defects=4, goods=0)
+    assert kept_round(late)["epoch"] == 3 and not nothing_learned(late)
+    none = rounds((4, 0), (4, 0), defects=4, goods=0)
+    assert kept_round(none) is None and nothing_learned(none)
+
+
+def test_validation_photos_without_a_defect_decide_nothing():
+    only_goods = rounds((0, 3), (0, 0), (0, 4), defects=0, goods=4)
     assert kept_round(only_goods) is None and not nothing_learned(only_goods)
     assert kept_round([]) is None and not nothing_learned([])
 

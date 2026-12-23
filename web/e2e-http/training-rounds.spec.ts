@@ -1,10 +1,11 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import type { ModelComparison } from '../src/api/training';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { ModelComparison, SearchJob } from '../src/api/training';
+import { progress } from '../src/messages.progress';
 import { rounds } from '../src/messages.rounds';
 import { png } from './images';
-import { api, untilWhileMoving, upload } from './site-helpers';
+import { api, confirmScratchStart, untilWhileMoving, upload } from './site-helpers';
 
 /**
  * 모든 사진에 같은 답을 내는 모델 (S151·S152). 진짜 백엔드와 CPU 학습 엔진으로 걷는다.
@@ -16,11 +17,12 @@ const SIZES = [
   { width: 1920, height: 1080 },
 ];
 
-async function capture(page: Page, name: string) {
+async function capture(page: Page, name: string, at?: Locator) {
   if (!CAPTURE) return;
   mkdirSync(CAPTURE, { recursive: true });
   for (const size of SIZES) {
     await page.setViewportSize(size);
+    await at?.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await page.screenshot({
       path: join(CAPTURE, `${name}-${size.width}.png`),
       animations: 'disabled',
@@ -86,6 +88,17 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
   await expect(note).toContainText(said);
   await expect(page.locator('.training-history tbody tr').first()).toContainText(said);
   await capture(page, 'failed-train');
+
+  // 문장이 가리키는 곳에 첫 모델 없이도 갈 수 있고, 거기에 설치 상태가 있다.
+  const entry = page.getByRole('region', { name: rounds.installed.title });
+  await expect(entry).toContainText(rounds.installed.lead);
+  await capture(page, 'failed-entry', entry);
+  await entry.getByRole('button', { name: '고급', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('고급 학습');
+  const list = page.locator('.model-choice');
+  const fast = list.locator('.model-card', { hasText: '빠른 분류' }).first();
+  await expect(fast).toBeVisible();
+  await capture(page, 'failed-models', fast);
 
   await page.goto('/');
   await expect(page.locator('#main section[aria-labelledby="home-training"]')).toContainText(said);
@@ -171,4 +184,75 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
   await expect(caution).not.toContainText(short(second.id));
   await caution.scrollIntoViewIfNeeded();
   await capture(page, 'compare-lower');
+});
+
+test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 칸에 머문다', async ({ page }) => {
+  test.setTimeout(900_000);
+  const id = await project('마지막 후보의 실패', true);
+  const { default: first } = await api<{ default: string }>(`/projects/${id}/training/catalogue`);
+  test.skip(first !== 'frozen_resnet18', '첫 후보가 끝까지 학습하려면 빠른 분류의 파일이 필요하다');
+  // 마지막 후보가 실패하고 자동 학습 전체가 끝나기까지는 잠깐이다. 그 사이의 진짜 응답을 볼 때까지 붙든다.
+  let hold = true;
+  let running: SearchJob | undefined;
+  await page.route(`**/projects/${id}/jobs/search_*`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as SearchJob;
+    const last = body.candidates.at(-1);
+    if (last?.jobId && last.state === 'training') running = body;
+    const ended = ['done', 'failed'].includes(body.state);
+    await route.fulfill({ response, json: hold && ended && running ? running : body });
+  });
+  await page.setViewportSize(SIZES[0]!);
+  await page.goto(`/p/${id}/train`);
+  await confirmScratchStart(page);
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  const { latestSearchId } = await untilWhileMoving(
+    '자동 학습 접수',
+    () => api<{ latestSearchId: string | null }>(`/projects/${id}`),
+    (p) => Boolean(p.latestSearchId),
+    (p) => String(p.latestSearchId),
+    60_000,
+  );
+  const ended = await untilWhileMoving(
+    '자동 학습',
+    () => api<SearchJob>(`/projects/${id}/jobs/${latestSearchId}`),
+    (j) => ['done', 'failed', 'stopped'].includes(j.state),
+    (j) => [j.state, ...j.candidates.map((c) => `${c.state}${c.progress?.epoch ?? ''}`)].join('|'),
+    600_000,
+  );
+  expect(ended.candidates.map((c) => c.state)).toEqual(['done', 'failed']);
+  const now = page.locator('ol.steps > li.now');
+  await expect(now).toContainText(progress.selecting);
+  // 붙든 동안 여러 번 다시 읽어도 앞 칸으로 돌아가지 않는다.
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(500);
+    await expect(now).toContainText('검증');
+  }
+  await capture(page, 'steps-last-failed');
+  hold = false;
+  await expect(page).toHaveURL(/\/result$/, { timeout: 60_000 });
+});
+
+test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 두 후보가 모두 모델로 끝난다', async ({
+  page,
+}) => {
+  test.setTimeout(900_000);
+  await page.setViewportSize(SIZES[0]!);
+  await page.goto('/');
+  await page.getByRole('button', { name: '샘플로 시작' }).click();
+  await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
+  const id = /\/p\/([^/]+)\//.exec(page.url())![1]!;
+  await page.goto(`/p/${id}/train`);
+  await confirmScratchStart(page);
+  await capture(page, 'sample-start');
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중/);
+  await capture(page, 'sample-running');
+  await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
+  const { latestSearchId } = await api<{ latestSearchId: string }>(`/projects/${id}`);
+  const search = await api<SearchJob>(`/projects/${id}/jobs/${latestSearchId}`);
+  expect(search.candidates.map((c) => c.state)).toEqual(['done', 'done']);
+  test.info().annotations.push({ type: 'sample', description: `${search.elapsedSeconds}s` });
+  await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
+  await capture(page, 'sample-result');
 });

@@ -43,7 +43,7 @@ index 113e7b131..3c56bb9bf 100644
      ]
  
 diff --git a/backend/tests/test_automatic_training.py b/backend/tests/test_automatic_training.py
-index 0bb645383..0d27d6ec3 100644
+index 0bb645383..f3d83d876 100644
 --- a/backend/tests/test_automatic_training.py
 +++ b/backend/tests/test_automatic_training.py
 @@ -5,6 +5,7 @@ from pathlib import Path
@@ -54,23 +54,37 @@ index 0bb645383..0d27d6ec3 100644
  from backend.tests.test_api_v2 import create, imported, server, wait
  from backend.tests.test_getitune_journey import live_daemon
  
-@@ -84,7 +85,7 @@ def test_budget_from_training_endpoint(tmp_path, budget):
+@@ -79,12 +80,18 @@ def test_single_training_and_automatic_fallback_keep_working(server):
+ 
+ 
+ @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
+-@pytest.mark.parametrize("budget", [2, 4])
+-def test_budget_from_training_endpoint(tmp_path, budget):
++@pytest.mark.parametrize("budget, photos", [(2, 160), (4, 40), (2, "sample")],
++                         ids=["2", "4", "few photos and no test photos"])
++def test_budget_from_training_endpoint(tmp_path, budget, photos):
      with live_daemon(tmp_path) as start:
          client, _ = start()
-         pid = create(client)
+-        pid = create(client)
 -        imported(client, pid, per_label=16 if budget == 2 else 12)
-+        imported_learnable(client, pid, per_label=160 if budget == 2 else 40)
++        few = photos == "sample"
++        if few:
++            # The product's own sample: 24 photos, so none is set aside as a test photo.
++            pid = client.post("/api/v2/sample-project").json()["id"]
++        else:
++            pid = create(client)
++            imported_learnable(client, pid, per_label=photos)
          base = f"/api/v2/projects/{pid}"
          body = dict(candidateBudget=budget)
          headers = {"Idempotency-Key": "one-click-normal"}
-@@ -103,8 +104,8 @@ def test_budget_from_training_endpoint(tmp_path, budget):
+@@ -103,8 +110,8 @@ def test_budget_from_training_endpoint(tmp_path, budget):
          assert project["latestAutoModelId"] == done["selectedModelId"]
          result = client.get(base + "/models/" + done["selectedModelId"] + "/results")
          assert result.status_code == 200, result.text
 -        assert result.json()["split"] == ("test" if budget == 2 else "val")
 -        assert result.json()["usedForSelection"] is (budget == 4)
-+        assert result.json()["split"] == "test"
-+        assert not result.json()["usedForSelection"]
++        assert result.json()["split"] == ("val" if few else "test")
++        assert result.json()["usedForSelection"] is few
  
  @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
  def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):

@@ -47,7 +47,7 @@ jobs:
           MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_GETITUNE_PRETRAINED: '0'
         run: |
-          files="backend/tests/test_scratch_sample_seeds.py backend/tests/test_sample_project.py backend/tests/test_training_rounds_engine.py"
+          files="backend/tests/test_scratch_sample_seeds.py backend/tests/test_sample_project.py backend/tests/test_training_rounds_engine.py backend/tests/test_automatic_training.py backend/tests/test_automatic_training_restart.py"
           if [ -z "$files" ]; then files=$(grep -l MODU_GETITUNE_PYTHON backend/tests/test_*.py | grep -v test_getitune_cuda.py | sort | tr '\n' ' '); fi
           echo "files: $files"
           python -m pytest $files -q --tb=short -rs --durations=40 -p no:cacheprovider \

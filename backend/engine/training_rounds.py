@@ -28,13 +28,14 @@ NOTHING_LEARNED = {FROM_NOTHING_EXIT: f"{REASON} {NEXT_FROM_NOTHING}", FROM_WEIG
 
 
 def tells_nothing(row):
-    """True when photos of both kinds were judged and the round found no defect, or called every photo a defect.
+    """True when the round found no defect, or called every photo a defect.
 
-    Validation photos of one kind alone cannot show this.
+    The first holds for validation photos that all have a defect too: such a model misses every one. The second needs
+    photos of both kinds, because with defects alone it cannot be told from a model that learned.
     """
-    if not row["defects"] or not row["goods"]:
-        return False
-    return row["missed"] == row["defects"] or (row["missed"], row["rejected"]) == (0, row["goods"])
+    found_none = row["defects"] > 0 and row["missed"] == row["defects"]
+    rejected_all = row["goods"] > 0 and row["missed"] == 0 and row["rejected"] == row["goods"]
+    return found_none or row["defects"] > 0 and rejected_all
 
 
 def kept_round(rounds):
@@ -47,5 +48,5 @@ def kept_round(rounds):
 
 
 def nothing_learned(rounds):
-    """True when rounds were validated on both kinds of photos and none of them tells the two kinds apart."""
+    """True when rounds were validated on photos with defects and none of them is worth keeping."""
     return bool(rounds) and all(tells_nothing(row) for row in rounds)

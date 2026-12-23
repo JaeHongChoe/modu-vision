@@ -115,7 +115,7 @@ def test_the_sample_recipe_fills_in_only_what_nobody_chose(tmp_path, monkeypatch
 @pytest.mark.skipif(not os.environ.get("MODU_GETITUNE_PYTHON"), reason="GetiTune engine required")
 @pytest.mark.parametrize("feature_model", [True, False], ids=["with the feature model", "without the feature model"])
 @pytest.mark.parametrize("budget", [1, 2], ids=["one training", "automatic"])
-def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, feature_model, budget):
+def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, record_property, feature_model, budget):
     from backend.api.v2.training_options import frozen_available
 
     if not feature_model:
@@ -135,7 +135,9 @@ def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, 
     response = client.post(base + "/training", headers=headers, json={"speed": "fast", "candidateBudget": budget})
     assert response.status_code == 202, response.text
     done = wait(client, sample.json()["id"], response.json()["id"], timeout=180 * budget)
-    print(f"sample training wall seconds: {time.monotonic() - start:.2f}")
+    seconds = f"{time.monotonic() - start:.2f}"
+    print("sample training wall seconds:", seconds)
+    record_property("sample training wall seconds", seconds)  # kept in the report file of a hosted run
     assert done["state"] == "done", done
     if budget == 1:
         assert done["modelId"] and done["device"] == "cpu", done
@@ -144,7 +146,5 @@ def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, 
         assert [row["state"] for row in done["candidates"]] == ["done"] * budget, done
     model = client.get(base).json()["latestModelId"]
     assert model
-    kept = client.get(f"{base}/models/{model}").json()
-    print("kept", json.dumps(kept.get("trainingOptions"), ensure_ascii=False))
     run = client.get(base + "/trainings").json()["items"][0]
     assert run["kind"] == ("quick" if budget == 1 else "automatic")

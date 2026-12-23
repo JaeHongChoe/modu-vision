@@ -75,10 +75,13 @@ def test_a_round_with_a_missed_defect_beats_the_round_that_rejects_everything(tm
 
 def test_validation_photos_of_one_kind_still_end_with_a_model(tmp_path):
     photos = [(GOOD, "OK", "train")] * 12 + [(DEFECT, "NG", "train")] * 12 + [(DEFECT, "NG", "val")] * 4
-    run, rounds = fit(tmp_path, photos, epochs=5, advanced=dict(seed=7, inputSize=64, batchSize=4))
+    run, rounds = fit(tmp_path, photos, epochs=40, patience=40,
+                      advanced=dict(seed=7, inputSize=64, batchSize=4, learningRate=.01))
     assert run.returncode == 0, (run.stdout + run.stderr)[-3000:]
     kept = json.loads((tmp_path / "model_meta.json").read_text(encoding="utf-8"))["checkpoint_selection"]
     assert (kept["defects"], kept["goods"]) == (4, 0) and rounds
+    # A round that finds none of the four defects is not the kept one.
+    assert kept["missed"] < 4
 
 
 def test_a_training_that_only_gives_one_answer_ends_as_failed_with_the_reason(tmp_path):

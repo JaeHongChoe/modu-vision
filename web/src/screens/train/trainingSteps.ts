@@ -21,7 +21,7 @@ export function stepItems(
   stopping = false,
 ): StepItem[] {
   const n = job.trainCount + job.validationCount;
-  // 실패한 작업은 단계를 알리지 않아 0으로 온다. 자동 학습에서는 그 후보가 끝난 것이므로 목록이 뒤로 가지 않는다.
+  // 실패한 작업은 어느 단계였는지 알리지 않아 학습 전 단계로 온다. 자동 학습에서는 그 후보가 끝난 것이므로 목록이 뒤로 가지 않는다.
   const failed = Boolean(auto && job.status === 'failed');
   const at = failed ? TRAINING_STAGE.done : job.stage;
   const finalCheck = Boolean(auto && auto.candidate === auto.total && at === TRAINING_STAGE.done);

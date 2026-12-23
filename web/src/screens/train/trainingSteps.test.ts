@@ -80,7 +80,7 @@ describe('학습 작업의 확인된 상태와 장수', () => {
     const now = (j: TrainingJob, at: typeof second) =>
       stepItems(j, false, at).findIndex((step) => step.state === 'now');
     const checking = { ...job, stage: 3 };
-    const failed = { ...job, stage: 0, status: 'failed' as const };
+    const failed = { ...job, stage: 1, status: 'failed' as const };
     // 마지막 후보: 검증 칸에 머문다. 끝난 학습 칸에 "완료"나 "준비 중"을 쓰지 않는다.
     expect([now(checking, second), now(failed, second)]).toEqual([3, 3]);
     const last = stepItems(failed, false, second);

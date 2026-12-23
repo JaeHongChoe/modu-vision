@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { ModelTimingStatus, TrainingCurves } from '../src/api/trainingInsight';
-import { writeFolder } from './images';
+import { colourImage, writeFolder } from './images';
 import { confirmScratchStart } from './site-helpers';
 
 /**
@@ -34,6 +34,8 @@ const shot = async (page: Page, name: string) => {
   await page.emulateMedia({ colorScheme: 'light' });
 };
 
+/** 사전 학습 파일 없이 사진 20장으로 배우는 데 필요한 회차. 회차가 적으면 남길 회차가 없어 실패로 끝난다. */
+const ROUNDS = 60;
 const ko = (n: number) => n.toLocaleString('ko-KR');
 
 let work: string;
@@ -61,7 +63,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   const projectId = /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '폴더 선택' }).click();
-  await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, 410));
+  await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, 410, colourImage));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
@@ -99,12 +101,14 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   );
   await expect(savedValidation).toContainText('시험 사진이나 현장 검사 결과와 다를 수 있습니다.');
 
-  // 2) 고급 설정으로 3회차 학습: 회차마다 손실과 검증 점수, 검증 사진 판정
+  // 2) 고급 설정으로 여러 회차 학습: 회차마다 손실과 검증 점수, 검증 사진 판정
   await page.goto(`/p/${projectId}/train/advanced/settings`);
   await confirmScratchStart(page);
   await main.locator('.model-card[title*="efficientnet_b0"]').click();
   await main.getByText('학습 설정 바꾸기').click();
-  await main.getByLabel('최대 회차').fill('3');
+  await main.getByLabel('최대 회차').fill(String(ROUNDS));
+  await main.getByLabel('개선 없이 기다릴 회차').fill('50');
+  await main.getByLabel('학습률').fill('0.01');
   await main.getByLabel('입력 크기', { exact: true }).selectOption('128');
   await main.getByLabel('한 번에 보는 사진 수').fill('4');
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
@@ -114,29 +118,32 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   const trained = models[0]?.id as string; // 최신 순
   const curves = await api<TrainingCurves>(`/projects/${projectId}/trainings/${trained}/curves`);
   const series = curves.series[0];
-  expect(series).toMatchObject({ method: 'epochs', state: 'done', totalEpochs: 3 });
-  expect(series?.points.map((p) => p.epoch)).toEqual([1, 2, 3]);
+  expect(series).toMatchObject({ method: 'epochs', state: 'done', totalEpochs: ROUNDS });
+  expect(series?.points.map((p) => p.epoch)).toEqual(
+    Array.from({ length: ROUNDS }, (_, i) => i + 1),
+  );
   expect(series?.points.every((p) => typeof p.trainLoss === 'number')).toBe(true);
   // 검증한 회차에는 엔진의 검증 점수와 검증 사진 판정 수가 함께 있다 (엔진은 몇 회차마다만 검증할 수 있다)
   const validated = series?.points.filter((p) => typeof p.missed === 'number') ?? [];
   expect(validated.length).toBeGreaterThan(0);
   expect(validated.every((p) => typeof p.accuracy === 'number')).toBe(true);
-  expect(validated.at(-1)?.epoch).toBe(3);
+  expect(validated.at(-1)?.epoch).toBe(ROUNDS);
 
   await page.goto(`/p/${projectId}/train`);
   await expect(card.getByLabel('볼 학습')).toContainText('고급 설정 학습 · 완료');
-  await expect(card.getByTestId('curve-progress')).toHaveText('3회 중 3회 기록');
+  await expect(card.getByTestId('curve-progress')).toHaveText(`${ROUNDS}회 중 ${ROUNDS}회 기록`);
   await expect(card.getByRole('slider', { name: /검증 점수 그림/ })).toBeVisible();
   await expect(card.getByRole('slider', { name: /검증 사진 판정 그림/ })).toBeVisible();
-  if (validated.length < 3)
+  if (validated.length < ROUNDS)
     await expect(
-      card.getByText(`학습 3회 중 ${validated.length}번 검증했습니다. 마지막 검증은 3회차입니다.`, {
-        exact: false,
-      }),
+      card.getByText(
+        `학습 ${ROUNDS}회 중 ${validated.length}번 검증했습니다. 마지막 검증은 ${ROUNDS}회차입니다.`,
+        { exact: false },
+      ),
     ).toBeVisible();
   await expect(
     card.getByText(
-      '3회차에는 불량 3장과 양품 3장으로 검증했습니다. 오분류는 판정 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.',
+      `${ROUNDS}회차에는 불량 3장과 양품 3장으로 검증했습니다. 오분류는 판정 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.`,
       { exact: true },
     ),
   ).toBeVisible();
@@ -151,11 +158,11 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await page.keyboard.press('Home');
   await expect(loss).toHaveAttribute('aria-valuetext', /^1회차 · 학습 손실 [\d.]+/);
   await card.getByText('회차별 값을 표로 보기').first().click();
-  await expect(card.locator('.cc-table').first().locator('tbody tr')).toHaveCount(3);
+  await expect(card.locator('.cc-table').first().locator('tbody tr')).toHaveCount(ROUNDS);
   await shot(page, 'curves-finished');
   // 다시 읽어도 그대로 (서버가 보관한 기록)
   await page.reload();
-  await expect(card.getByTestId('curve-progress')).toHaveText('3회 중 3회 기록');
+  await expect(card.getByTestId('curve-progress')).toHaveText(`${ROUNDS}회 중 ${ROUNDS}회 기록`);
 
   // 3) 처리 시간: 학습이 끝나면 서버가 재어 둔다
   await expect
@@ -189,7 +196,9 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await facts.getByRole('button', { name: '다시 측정' }).click();
   await expect(page.getByText('처리 시간을 다시 쟀습니다.')).toBeVisible({ timeout: 60_000 });
   await main.getByText('이 모델의 학습 곡선').first().click();
-  await expect(main.getByTestId('curve-progress').first()).toHaveText('3회 중 3회 기록');
+  await expect(main.getByTestId('curve-progress').first()).toHaveText(
+    `${ROUNDS}회 중 ${ROUNDS}회 기록`,
+  );
   await shot(page, 'model-timing');
 
   // 4) 패키지 화면: 운영 모델을 지정하지 않았으면 최근 모델의 패키지를 만든다

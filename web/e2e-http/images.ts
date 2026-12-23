@@ -122,6 +122,15 @@ export function partImage(seed: number, defect: boolean): Buffer {
 }
 
 /**
+ * 양품은 초록, 불량은 붉은 단색 사진. 사전 학습 파일이 없는 작은 모델도 가려 배운다. 짧은 자동 학습(5회차)은
+ * 종류마다 160장쯤 있어야 하고, 그보다 적으면 남길 회차가 없어 실패로 끝난다.
+ */
+export function colourImage(seed: number, defect: boolean): Buffer {
+  const [r, g, b] = defect ? ([200, 60, 50] as const) : ([110, 130, 60] as const);
+  return png(64, (x, y) => (x + y * 64 === seed % 4096 ? [0, 0, 0] : [r + (seed % 8), g, b]));
+}
+
+/**
  * dir/dataset/<이름표>/*.png 와 사진이 아닌 파일 하나. 반환: 올릴 폴더 경로.
  * labels: 이름표 폴더 이름들(기본 정상·불량). duplicate: 첫 이름표의 첫 사진을 다른 이름으로 한 번 더 넣는다.
  */
@@ -131,6 +140,7 @@ export function writeFolder(
   labels: readonly string[] = ['정상', '불량'],
   duplicate = false,
   seed = 100,
+  image = partImage,
 ): string {
   const root = join(dir, 'dataset');
   labels.forEach((label, li) => {
@@ -138,11 +148,11 @@ export function writeFolder(
     for (let i = 0; i < perLabel; i++)
       writeFileSync(
         join(root, label, `p${li}-${i + 1}.png`),
-        partImage(seed + li * 400 + i, li % 2 === 1),
+        image(seed + li * 400 + i, li % 2 === 1),
       );
   });
   if (duplicate && labels[0])
-    writeFileSync(join(root, labels[0], 'copy-of-first.png'), partImage(seed, false));
+    writeFileSync(join(root, labels[0], 'copy-of-first.png'), image(seed, false));
   writeFileSync(join(root, '메모.txt'), '사진이 아닌 파일 (서버가 제외해야 함)');
   return root;
 }
