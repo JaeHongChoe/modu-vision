@@ -11,7 +11,7 @@ from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.inspection_evidence import pixel_identity
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REJECT, REVIEW, floor  # noqa: F401  (fixture)
-from backend.tests.test_crosscheck_paths import line_pass
+from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line
 from backend.tests.test_crosscheck_verdict import png, stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, infer, later
@@ -182,7 +182,7 @@ def asked_with_its_picture(monkeypatch, before=lambda: None):
 
 
 @pytest.mark.parametrize("rejected", (True, False))
-def test_a_new_line_pass_of_the_same_picture_is_held(reviewers, monkeypatch, rejected):
+def test_a_new_line_pass_of_the_same_picture_is_held(reviewers, monkeypatch, line_passes, rejected):
     api, other, base, project = reviewers
     first = later(api, base, "first.png")
     if rejected:
@@ -190,14 +190,17 @@ def test_a_new_line_pass_of_the_same_picture_is_held(reviewers, monkeypatch, rej
     deleted(api, first)
     asked_with_its_picture(monkeypatch)
     line_pass(project, monkeypatch, png(dot=0), "one")
+    infer(api, base)   # the project's one line key, which every record of a request names
+    sent_by_the_only_line(project)
     assert ledger(api, base)["line-pass"]["verdict"] == (REVIEW if rejected else PASS)
 
 
-def test_a_line_pass_sent_again_is_held(reviewers, monkeypatch):
+def test_a_line_pass_sent_again_is_held(reviewers, monkeypatch, line_passes):
     api, _, base, project = reviewers
     asked_with_its_picture(monkeypatch)
     line_pass(project, monkeypatch, png(dot=0), "one")
     send = infer(api, base)
+    sent_by_the_only_line(project)
     assert send("one", name="part.png")["verdict"] == PASS
     first, _ = pair(reviewers)
     deleted(api, first)
@@ -206,7 +209,7 @@ def test_a_line_pass_sent_again_is_held(reviewers, monkeypatch):
     assert send("one", name="part.png")["verdict"] == REVIEW
 
 
-def test_a_line_pass_is_not_stored_in_a_ledger_that_was_just_exchanged(reviewers, monkeypatch):
+def test_a_line_pass_is_not_stored_in_a_ledger_that_was_just_exchanged(reviewers, monkeypatch, line_passes):
     """J2-11 on the line: the other ledger does not know the reject that an inspection holds."""
     api, other, base, project = reviewers
     first = later(api, base, "first.png")

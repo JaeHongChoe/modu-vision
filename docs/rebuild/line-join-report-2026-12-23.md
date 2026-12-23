@@ -410,3 +410,46 @@ A sound name gives the same text and the same revision as before. `readable_name
 - `backend/tests/test_operations_stage2.py`, the only test file changed: 65 passed, in three parts (`stage2-a.log` 18, `stage2-b.log` 33, `stage2-c.log` 14).
 - With `line_keys.py` of `ceb9dcd3e`, both new cases (name and error text) fail (`without.log`).
 - Not run: the other files that use `line_keys`, `test_line_key_review.py` among them. The case of a photo sent by a line with a damaged name is tested at `key_name`, not with a request.
+
+## 21. Fourth merge: the final head of the joined verdict branch
+
+`0ce1b9eca` merges `d07536ddf` into `5304ac1ff` and holds nothing but the merge. After it: `f7a5c75d9` and `0e58884b9` (tests), `7086e96cf` (line manual).
+
+**Resolved by hand (unlike git's own merge)**
+
+| File | What stands there now |
+| --- | --- |
+| `pass_stops.reason` | the join's question first (a damaged assignment is `UNMATCHED`), then `self._first(self._given(record), to_line)` |
+| `pass_stops._rejected` | the line half passes `catalogue=stops.state` and `deleted=deleted`; both halves answer `word.get("reason") or verdicts.CONFLICT` |
+| `line_answers.ABOUT_THE_PART` | also `deleted_inspection_reject`; git marks no conflict there |
+| `decision_records.dispatch` | imports `line_answers`, `operations_status` and `unstarted`; `line_answers.recover` stands inside the join's `unstarted.logged` block, so a failure there is logged for that project and stops no other |
+| `operations_status.py`, line 16 | the union, with `line_flights` and `unread_notices` |
+
+Kept as they were: the decorator `line_stops.announces` directly above `change_decision`, and the announcement in `carried.ensure`.
+
+**Hunks unlike both parents because git combined both sides**, read and not edited: in `backend/api/v2/` `calibration`, `carried`, `decision_reasons`,
+`drift`, `drift_watch`, `field_evidence`, `inspection`, `operation_trends`, `review_queue`, `verdicts`; `test_crosscheck_paths.py`, `test_operations_stage2.py`;
+`administrator.md`, `api-v2.md`; both generated type files (generated again on the server: equal to the merged text); `messages.line.ts`, `messages.operation.ts`.
+
+**One sentence about point b no longer describes the final head.** Without `catalogue` a person's line pass is still held for a reject of a deleted
+inspection. What fails without it is the end of that reject: the agreement of its author as the second person stands in the project's settings, and a line record
+would be held on. The test covers that case.
+
+**Tests.** New in `test_line_join_2026_12_23.py`: a person's pass of a line record is held at the list, the CSV and the resend, with the reason;
+the reject ends when its author agrees as the second person; a refusal for this reason makes the model's own record a re-check;
+a released pass is refused with 503 while the ledger is not compared, leaves no record, and the same request passes afterwards.
+Each guard was taken out once (`catalogue`, the reason, the entry of `ABOUT_THE_PART`, `to_line`, `_require_for_pass`): the named test fails each time.
+
+Set-up of four joined tests, no assertion changed: three cases of `test_deleted_reject_2026_12_23.py` need the pass path that this branch keeps closed
+(`line_passes`) and, for two of them, a record that names its line key. Before that the case "a reject holds the pass" passed for the wrong reason: nothing
+passed at all. `spoil` in `test_record_recovery_2026_12_23.py` also finds a name in the text that SQLite's `json_set` writes, which has no space.
+
+**Open, for a decision.** The author of a deleted inspection's reject passes the line record itself: the record stays a re-check, while the text shown says that
+the pass needs this person to judge the picture as good again. The rule of the joined branch counts only a word in a later inspection. That stricter rule is kept,
+and the line manual (6.4) says so. Either the author's word on a line record counts too, or line records get a text of their own.
+
+**Seen, not changed**
+
+- When a deleted inspection's reject stops the model's own pass, the line's answer names a general reason (`changed_evidence` or `conflicting_decisions`), not this one. The verdict is a re-check either way.
+- The exits of the line do not ask `pass_stops.starting`. No pass leaves the line today (`PASS_RELEASED` is false); it is a condition of the commit that opens the line.
+- By reading: a damaged fingerprint or line key of a kept reject (row R29) no longer ends in 500; the marked text is compared and the answer is a 409.

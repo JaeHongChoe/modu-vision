@@ -266,3 +266,30 @@ def test_a_line_that_was_refused_for_a_deleted_reject_leaves_a_record_that_is_no
     line_answers.keep_refusal(project, first["decisionId"], verdicts.DELETED_REJECT, data=png(dot=0))
     record = recorded(project, first)
     assert (record["verdict"], record["reasons"][-1]) == ("재검", verdicts.DELETED_REJECT), summary_of(record)
+
+
+def line_records(api, base):
+    rows = api.get(base + "/decisions?limit=1000").raise_for_status().json()["items"]
+    return {row["decisionId"] for row in rows if row.get("source") == "api"}
+
+
+def test_a_released_pass_is_not_given_while_the_ledger_is_not_compared(sender, monkeypatch):  # noqa: F811
+    """The record of a pass is stored as a re-check until the line has its answer. The question whether the ledger was
+    compared is asked about the answer: the request is refused, nothing of it stays, and it can be sent again."""
+    api, base, project, infer, _ = sender
+    record = line_inference.record_line
+    before = line_records(api, base)
+
+    def exchanged(*args, **kwargs):
+        with carried._guard:
+            carried._built.discard(carried._key(project))
+        return record(*args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(line_inference, "record_line", exchanged)
+        refused = infer("part")
+    assert (refused.status_code, refused.json()["code"]) == (503, carried.CHECK_RUNNING), refused.text
+    assert not line_answers._open
+    assert line_records(api, base) == before
+    again = infer("part").raise_for_status().json()
+    assert again["verdict"] == recorded(project, again)["verdict"] == "합격", summary_of(again)
