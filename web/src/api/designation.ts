@@ -25,15 +25,19 @@ export interface ValidationFacts {
   missed: number;
   /** 검출·분할만: 불량 위치를 찾지 못한 불량 사진 (사진은 불합격·재검이었을 수 있다). 놓친 불량과 따로 센다 */
   missedLocations?: number | null;
+  /** 불량을 양품으로 분류한 사진. 확신도가 낮아 재검으로 가는 사진도 포함한다. */
+  misclassifiedDefects?: number | null;
   /** 양품을 불량으로 본 사진 (모르면 null) */
   overcalls: number | null;
 }
 
 /**
  * missed_defects: 평가에서 놓친 불량이 있음. missed_locations: 놓친 불량은 없지만 위치를 찾지 못한 불량 사진이 있음(검출·분할).
- * no_defect_comparison: 비교할 검증 불량이 없거나 알 수 없음
+ * no_defect_comparison: 비교할 검증 불량이 없거나 알 수 없음.
+ * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
  */
-export type DesignationWarning = 'missed_defects' | 'missed_locations' | 'no_defect_comparison';
+export type DesignationWarning =
+  'missed_defects' | 'missed_locations' | 'no_defect_comparison' | 'held_out_not_recomputed';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
@@ -77,6 +81,7 @@ export interface DesignationPreview extends Pick<
   | 'regionRevision'
   | 'candidateTraining'
   | 'currentTraining'
+  | 'candidateHeldOut'
 > {
   classificationMode?: InspectionMode | null;
   passCriterion?: PassCriterion | null;
@@ -96,13 +101,13 @@ export interface DesignationPreview extends Pick<
   pretrainedRequired?: boolean;
 }
 
-/** 확인 창을 열 때의 운영 모델·정상 이름표·검사 영역. 그 사이에 바뀌었으면 서버가 거절한다. */
+/** 확인 창을 열 때의 운영 모델·양품 이름표·검사 영역. 그 사이에 바뀌었으면 서버가 거절한다. */
 export type DesignationInput = ServerDesignation;
 
 /** 서버와 같은 규칙: 놓친 불량이 있거나 비교할 불량이 없으면 경고하고 사유를 받는다 */
 export function designationWarning(facts: ValidationFacts | null): DesignationWarning | null {
   if (!facts || !facts.defects) return 'no_defect_comparison';
-  if (facts.missed) return 'missed_defects';
+  if (facts.missed || facts.misclassifiedDefects) return 'missed_defects';
   if (facts.missedLocations) return 'missed_locations';
   return null;
 }
@@ -123,7 +128,10 @@ export interface ApprovalBasis {
   reviewThreshold: number | null;
   regionRevision: number;
   regionEvaluation?: RegionEvaluation;
-  facts: Pick<ValidationFacts, 'defects' | 'missed' | 'split' | 'missedLocations'> | null;
+  facts: Pick<
+    ValidationFacts,
+    'defects' | 'missed' | 'split' | 'missedLocations' | 'misclassifiedDefects'
+  > | null;
   missRateTarget: number;
   fieldDefects?: number | null;
   fieldMissed?: number | null;

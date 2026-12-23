@@ -138,6 +138,23 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr')).toHaveCount(50);
   const scroller = table.locator('..');
   expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await expect(page.locator('.decision-position')).toContainText('최신 기록부터');
+  await expect(
+    table.locator('tbody tr').first().getByRole('button', {
+      name: 'CAM_00230.jpg · 결정 번호 d00229 · 상세 보기',
+    }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
+  await expect(page.locator('.decision-position')).toContainText('오래된 기록부터');
+  // 답한 판정은 그대로 두고, 지금 내보내면 재검이 되는 까닭을 옆에 적는다 (표와 상세)
+  const stopped = table.locator('tbody tr').filter({ hasText: 'CAM_00003.jpg' });
+  await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toBeVisible();
+  const why = /지금은 합격으로 내보내지 않습니다\. 검사 영역이 바뀐 뒤/;
+  await expect(stopped).toContainText(why);
+  await expect(table.getByText('지금은 합격으로 내보내지 않습니다.')).toHaveCount(1);
+  await stopped.getByRole('button', { name: /상세 보기|수정 이력 보기/ }).click();
+  await expect(page.getByRole('dialog')).toContainText(why);
+  await page.keyboard.press('Escape');
   const details = table.getByRole('button', {
     name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',
   });
@@ -237,7 +254,13 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
   await dialogHelp(page, '유지', '결정-통보');
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
+  // 같은 화면의 메일 알림 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  await expect(
+    page
+      .locator('[aria-labelledby="webhook-title"]')
+      .getByRole('definition')
+      .filter({ hasText: /^꺼짐$/ }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
 });
 
