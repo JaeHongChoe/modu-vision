@@ -63,10 +63,8 @@ import {
   inspectionOutlines,
   isCarried,
   isPending,
-  openReviewCount,
   previousDecisionLine,
   recheckReason,
-  runHeadline,
   reviewPrefetchCount,
   reviewRunStatus,
   reviewReason,
@@ -82,7 +80,10 @@ import { scorePercentText } from '../../domain/thresholdText';
 import { formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
-import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
+import { currentLast, latestRow, useDecisions } from './useDecisions';
+import { reviewClosing, reviewTally } from './reviewTally';
+import { ReviewWaits } from './ReviewWaits';
+import { reviewLeft as RL } from '../../messages.reviewleft';
 import { photoKey, type ConfirmToken } from './confirmGate';
 import {
   ConfirmGuardContext,
@@ -158,12 +159,13 @@ export function ReviewMode({
   const person = usePersonName();
   const team = useCapabilities().teamSettings;
   const runStatus = reviewRunStatus(run);
-  const headline = runHeadline(run);
   const notify = useDismissibleToast();
   const {
     last: recorded,
     clear,
     claimed,
+    visited,
+    leaving,
     saved,
     record,
     undo,
@@ -263,19 +265,22 @@ export function ReviewMode({
   const otherClaim = !!row && otherClaims.has(row.id);
   const locked = otherClaim || !!more?.syncError;
   const lastLocked = !!last && (otherClaims.has(last.rowId) || !!more?.syncError);
-  const loadedRemaining = rows.filter((r) => isPending(r) && !claimed.has(r.id)).length;
   const hasMore = more?.hasMore ?? false;
   const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
-  // 아직 읽지 않은 쪽이 있으면 읽은 줄만 세면 적게 보이므로 서버가 센 재검 수를 쓴다
-  // (요약을 받은 뒤에 보낸 확정은 빼서, 빠르게 확정하는 동안에도 수가 멈추지 않는다).
-  const remaining = remainingReview({
-    loaded: loadedRemaining,
+  // 지금 재검인 사진은 누가 무엇을 눌렀든 센다 (reviewTally). 아직 읽지 않은 쪽이 있으면 서버가 센 수를 쓴다.
+  const tally = reviewTally({
+    rows: rows.map((r) => latestRow(r, saved)),
+    sorting: run.mode === 'sorting',
+    answered: saved,
+    leaving,
+    otherClaims,
     hasMore: hasMore || more?.includesPending === false,
-    serverCount: openReviewCount(run),
+    run,
     summaryAt,
     sending,
     events,
   });
+  const remaining = tally.total;
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
   // 바로 읽는다. 빠르게 확정하면 기록 요청이 서버에 줄을 서므로, 끝에 가까워서야 읽으면 그 요청이 줄 뒤에서
@@ -322,18 +327,18 @@ export function ReviewMode({
   );
   const advance = useCallback(
     (decided: number) => {
-      const next = ahead(new Set(claimed).add(decided));
+      const next = ahead(new Set(visited).add(decided));
       if (next >= 0) go(next);
       else if (hasMore) setAdvancing(true);
     },
-    [ahead, claimed, go, hasMore],
+    [ahead, visited, go, hasMore],
   );
   useEffect(() => {
     if (!advancing) return;
-    const next = ahead(claimed);
+    const next = ahead(visited);
     if (next >= 0) go(next);
     else if (!hasMore) setAdvancing(false);
-  }, [advancing, ahead, claimed, go, hasMore]);
+  }, [advancing, ahead, visited, go, hasMore]);
 
   // 사진 보기: 서버가 원본 크기와 원본 해상도 조각을 주면 확대할 때 보이는 자리만 원본으로 받는다.
   const unsupported = row && unsupportedPhoto(row);
@@ -715,6 +720,9 @@ export function ReviewMode({
           {!check && !more?.syncError && (remaining > 0 || (!sorting && !inFlight && !undoing)) && (
             <span className="review-remaining">{RF.remaining(remaining)}</span>
           )}
+          {!check && !more?.syncError && tally.second > 0 && (
+            <span className="small muted">{RL.waiting(tally.second, remaining)}</span>
+          )}
           {!check && inFlight > 0 && (
             <span className="small muted" role="status">
               {RF.saving(inFlight)}
@@ -821,17 +829,13 @@ export function ReviewMode({
         )}
       </div>
 
-      {/* 처리 중이거나 자동 판정만 다시 확인한 경우에는 전체 재검 완료로 안내하지 않는다. */}
-      {!check &&
-        !more?.syncError &&
-        remaining === 0 &&
-        inFlight === 0 &&
-        !undoing &&
-        events.some((e) => e.delta < 0) &&
-        (headline === 'done' || headline === 'secondCheck') && (
-          <div className="review-done" role="status">
-            <div>
-              <b>{RF.doneTitle}</b>
+      {!check && !more?.syncError && !undoing && reviewClosing(run, tally, inFlight, events) && (
+        <div className={remaining ? 'review-done waiting' : 'review-done'} role="status">
+          <div>
+            <b>{remaining ? RL.closeTitle : RF.doneTitle}</b>
+            {remaining > 0 ? (
+              <ReviewWaits tally={tally} manager={manager} />
+            ) : (
               <p className="small">
                 {returnToToday
                   ? RF.doneToday
@@ -840,12 +844,13 @@ export function ReviewMode({
                     : RF.doneNext}
                 {team && ' ' + RF.doneTeam}
               </p>
-            </div>
-            <Button variant="primary" onClick={onClose}>
-              {returnToToday ? M.reviewToday : RF.doneBack}
-            </Button>
+            )}
           </div>
-        )}
+          <Button variant="primary" onClick={onClose}>
+            {returnToToday ? M.reviewToday : RF.doneBack}
+          </Button>
+        </div>
+      )}
       <div className="review-grid" ref={fit}>
         <div
           ref={confirmGate.viewport}

@@ -7,6 +7,7 @@ import { VerdictBadge } from '../../components/VerdictBadge';
 import { decisionStatus, rowVerdict, secondCheckText } from '../../domain/inspection';
 import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
+import { reviewLeft as RL } from '../../messages.reviewleft';
 import { limited } from '../../messages.access';
 import { runPages } from '../../messages.inspect';
 import { usePersonName } from '../TeamSession';
@@ -15,6 +16,14 @@ interface Props {
   projectId: string;
   run: InspectionRun;
 }
+
+/** 두 번째 확인을 기다리는 사진의 확정 단추를 누를 수 없는 이유 */
+export const pendingReason = (row: InspectionRow): string =>
+  row.decision !== 'REVIEW'
+    ? RF.savedTeam
+    : row.undoRecords === 'disagreement'
+      ? RL.othersPass
+      : RL.ownPass;
 
 /** 동의만 바뀌면 판정 번호는 그대로다. 한 장씩 확인의 순서를 바꾸지 않고 이 사진만 대조한다. */
 export function CurrentSecondCheck({ projectId, run, row }: Props & { row: InspectionRow }) {
@@ -67,7 +76,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
   return (
     <>
       <strong>{secondCheckText(check)}</strong>
-      {check === 'pending' && <> · {RF.savedTeam}</>}
+      {check === 'pending' && <> · {pendingReason(row)}</>}
       {check === 'agreed' && <> · {RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
     </>

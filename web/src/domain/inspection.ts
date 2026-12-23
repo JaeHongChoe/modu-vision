@@ -291,6 +291,10 @@ export function reviewReason({
 export const isPending = (row: InspectionRow): boolean =>
   row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null);
 
+/** 지금 판정이 재검인가. 두 번째 확인을 기다리는 합격처럼 이미 사람이 판정한 재검도 포함한다. */
+export const isRecheck = (row: InspectionRow, sorting: boolean): boolean =>
+  rowVerdict(row, sorting).tone === 'recheck';
+
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (
   rows: readonly InspectionRow[],

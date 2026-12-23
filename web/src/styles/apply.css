@@ -893,6 +893,11 @@ span[role='alert']:not([class]) {
   border-radius: var(--r);
   background: var(--pass-bg);
 }
+/* 재검이 남은 마침 안내: 끝났다는 색을 쓰지 않는다 */
+.review-done.waiting {
+  border-color: var(--review);
+  background: var(--review-bg);
+}
 .review-done p {
   margin: var(--s-1) 0 0;
 }

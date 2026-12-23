@@ -9,6 +9,7 @@ import type { TaskKind } from '../api/types';
 import { anomaly as A } from '../messages';
 import { anomalyBand } from './anomaly';
 import { reviewFlow as RF } from '../messages.review';
+import { reviewLeft as RL } from '../messages.reviewleft';
 import { carryNotice, watchHistory } from '../messages.inspect';
 import { scorePercentText } from './thresholdText';
 import {
@@ -113,6 +114,8 @@ export function passConfirmation(
   normal: string | null,
 ) {
   const key = RF.keyHint.pass;
+  const ownDefects = row.regionDecisions?.filter((r) => r.ownDefect && r.defectStands).length ?? 0;
+  if (ownDefects) return RF.passArmedRecheck(RL.ownDefect(ownDefects), key);
   if (row.returnedForDisagreement || row.needsReview || row.reason === 'legacy_model_inputs')
     return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, key);
   if (row.handoutStop) return RF.passArmedRecheck(row.handoutStop.message, key);
