@@ -69,7 +69,7 @@ export function ClaimEnded({
   if (elsewhere) return null;
   const next = ended.data?.next;
   return (
-    <Card className="claim-bar">
+    <Card className="claim-bar claim-ended">
       {name}
       <span role="status">
         {open === null || ended.isError ? M.noLongerMine : (ended.data?.cause ?? common.loading)}

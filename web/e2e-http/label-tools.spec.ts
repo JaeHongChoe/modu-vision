@@ -291,9 +291,16 @@ for (const viewport of [
       await undo(page).click();
       await expect(tool(page, '다각형')).toBeChecked();
       await expect(corners).toHaveCount(3);
-      await mask(page).focus();
+      // 돌아온 도형에 초점이 있어 Enter가 되돌리기 단추를 다시 누르지 않는다.
+      await expect(mask(page)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText('저장 전 1획')).toBeVisible();
+      // 초점이 편집 영역 밖에 있어도 Esc가 그리던 도형을 취소한다.
+      await click([0.6, 0.6]);
+      await expect(corners).toHaveCount(1);
+      await page.locator('.strip button[aria-pressed="true"]').focus();
+      await page.keyboard.press('Escape');
+      await expect(corners).toHaveCount(0);
       // 첫 꼭짓점만 누른 사각형도 같다.
       await page.keyboard.press('r');
       await click([0.7, 0.2]);

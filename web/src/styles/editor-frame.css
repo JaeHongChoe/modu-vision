@@ -276,6 +276,10 @@ main:has(> .data-screen .det) {
   font-size: var(--fs-sm);
   pointer-events: auto;
 }
+/* 사진의 일부만 볼 때는 오른쪽 아래에 전체 위치 그림(168px)이 있다 */
+.zs-notice > .reduced-photo.beside-map {
+  margin-right: 184px;
+}
 .reduced-photo p {
   margin: 0;
   max-width: 60ch;
@@ -678,4 +682,9 @@ main:has(> .reading-data .reading-editor) {
 /* 문자 읽기: 서버의 영역 초안을 불러오는 동안은 사진 위에서 고칠 수 없다 (useDraft) */
 .reading-editor[aria-busy='true'] .reading-main {
   pointer-events: none;
+}
+
+/* 맡은 확인이 끝난 막대: 글과 링크를 한 줄에 맞춘다 */
+.claim-bar.claim-ended {
+  align-items: center;
 }

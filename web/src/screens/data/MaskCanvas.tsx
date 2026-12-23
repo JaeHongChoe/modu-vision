@@ -385,6 +385,8 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     if (dropped) {
       setTool(dropped.tool);
       setDraft(dropped.points);
+      // 이어서 누르는 Enter·Esc는 되돌리기 단추가 아니라 돌아온 도형에 쓰인다.
+      stage.current?.focus({ preventScroll: true });
       return;
     }
     if (strokes.length === 0) return undoAccepted?.();
@@ -609,6 +611,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     if (e.defaultPrevented || e.repeat || e.altKey || isTyping(t)) return;
     if (t instanceof Element && t.closest('.maskedit, [role="alertdialog"], [role="menu"]')) return;
     const key = e.key.toLowerCase();
+    if (e.key === 'Escape' && draft.length > 0) {
+      e.preventDefault();
+      return setDraft([]);
+    }
     if (e.ctrlKey || e.metaKey) {
       if (key !== 's') return;
       e.preventDefault();

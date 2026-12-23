@@ -154,7 +154,7 @@ export function useReducedPhoto(options: Parameters<typeof useSeenAtFull>[0]) {
     },
     notice:
       asked && shown ? (
-        <div className="reduced-photo" role="alert">
+        <div className={`reduced-photo${asked.partial ? ' beside-map' : ''}`} role="alert">
           <p>{asked.partial ? M.partial : M.reduced(asked.percent)}</p>
           <Button
             size="sm"
