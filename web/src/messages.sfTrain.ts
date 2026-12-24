@@ -35,4 +35,7 @@ export const sfTrain = {
       ...(t.inputSize?.length ? [`입력 ${timing.inputValue(t.inputSize)}픽셀`] : []),
       `${ko(t.photos)}장의 중앙값`,
     ].join(' · '),
+  /** 모델 목록 아래에 한 번. 숫자와 떨어져 있으므로 어떤 시간인지 함께 말한다. */
+  measuredLeftOut:
+    '이 서버에서 측정한 판정 시간에는 사진 접수, 사본 저장, 기록 저장 시간이 들어 있지 않습니다. 실제 검사에서는 이보다 오래 걸립니다.',
 } as const;

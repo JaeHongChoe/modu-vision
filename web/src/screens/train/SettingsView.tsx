@@ -59,6 +59,7 @@ import {
 } from './SynthesisTraining';
 import { timing as TM } from '../../messages.timing';
 import { sfTrain as SF } from '../../messages.sfTrain';
+import '../../styles/curves.css';
 import { RetrySettings } from './RetrySettings';
 
 /** 설정해서 학습 화면의 입력 (다른 구역에 갔다 와도 남도록 화면 위에서 쥔다) */
@@ -659,7 +660,9 @@ function ModelChoice({
       <legend className="flabel">{M.modelChoice}</legend>
       <div className="model-cards">{basic.map(card)}</div>
       {unresolved && <p className="small muted">{M.licenceNotice}</p>}
-      {entries.some((m) => measured[m.model]) && <p className="small muted">{SF.leftOut}</p>}
+      {entries.some((m) => measured[m.model]) && (
+        <p className="small muted measured-note">{SF.measuredLeftOut}</p>
+      )}
       {experimental.length > 0 && (
         <Fold
           summary={M.experimentalFold(experimental.length)}

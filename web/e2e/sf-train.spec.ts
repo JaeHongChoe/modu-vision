@@ -48,7 +48,9 @@ test('모델 목록은 이 서버에서 잰 시간이 있으면 그 값을, 없�
   await expect(measured).not.toContainText('참고 속도');
   await expect(catalogue).toContainText('참고 속도 1.91ms/장');
   await expect(catalogue).toContainText('생성 사진 96×96');
-  await expect(page.getByText('실제 검사에서는 이보다 오래 걸립니다.')).toHaveCount(1);
+  await expect(
+    page.getByText('이 서버에서 측정한 판정 시간에는 사진 접수, 사본 저장, 기록 저장 시간이'),
+  ).toHaveCount(1);
   await measured.scrollIntoViewIfNeeded();
   await capture(page, 'settings-fake');
 });
@@ -61,4 +63,10 @@ test('모델의 처리 시간은 숫자 옆에서 포함하지 않은 일을 말
   await expect(median).toContainText('사진 접수, 사본 저장, 기록 저장 시간은 포함하지 않습니다.');
   await median.scrollIntoViewIfNeeded();
   await capture(page, 'timing-fake');
+  // 같은 표를 쓰는 패키지 화면
+  await page.goto('/p/recent-screw/operate/model/package?fake=fast');
+  await page.getByRole('button', { name: '패키지 만들기' }).click();
+  await expect(median).toContainText('실제 검사에서는 이보다 오래 걸립니다.');
+  await median.scrollIntoViewIfNeeded();
+  await capture(page, 'package-fake');
 });
