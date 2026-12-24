@@ -439,9 +439,8 @@ def derive(db, root, project_id, spec, pid, data=None):
                 if event["revision"] in notes:
                     event["closureReason"] = notes[event["revision"]]
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
-            from .photo_history import action
-            acts = {revision: action(body) for revision, body in db.execute(
-                "select revision,body from main.decision_actions where pid=? and revision>0", (pid,))}
+            from .photo_history import read_actions
+            acts = {revision: said for _, revision, said in read_actions(db, [pid])}
         for event in history:
             meta = acts.get(event["revision"])
             if meta is None:

@@ -287,6 +287,11 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   undoRecords?: 'undo' | 'disagreement' | null;
   /**
+   * 검사 이력에 해석할 수 없는 항목이 있는 사진. 서버는 불합격만 저장하고, 저장한 불합격은 되돌리지 않는다. 합격,
+   * 되돌리기, 이견 정리, 영역 확인, 합격에 대한 동의는 거절한다(record_unmatched).
+   */
+  rejectOnly?: boolean;
+  /**
    * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
    * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.
    */

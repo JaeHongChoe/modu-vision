@@ -404,7 +404,8 @@ def set_action(project, run, pid, revision, body):
 
 
 def test_a_reject_counts_as_one_before_whatever_its_action_says(reviewers):  # noqa: F811
-    """As ``opinions`` reads it: a reject stays one, also where a pass took it over and nothing else says so."""
+    """As ``opinions`` reads it: a reject stays one, also where a pass took it over and nothing else says so. (An action of a
+    kind nobody knows cannot be read: the photo is a re-check.)"""
     api, other, base, project = reviewers
     run = upload(api, base, ["a.png", "b.png"])
     summary = terminal(api, run)
@@ -414,7 +415,7 @@ def test_a_reject_counts_as_one_before_whatever_its_action_says(reviewers):  # n
         set_action(project, run, pid, 1, json.dumps(dict(kind="estimate", verdict="NG" if pid == 1 else "OK")))
     for reader in (api, other):
         rows = {row["id"]: row for row in reader.get(run + "/photos").raise_for_status().json()["items"]}
-        assert {pid: (row["decision"], row["rejectedBefore"]) for pid, row in rows.items()} == {1: ("OK", True), 2: ("OK", False)}
+        assert {pid: (row["decision"], row["rejectedBefore"]) for pid, row in rows.items()} == {1: ("REVIEW", True), 2: ("REVIEW", False)}
 
 
 def test_an_action_that_is_no_json_does_not_end_the_list_of_photos(reviewers):  # noqa: F811

@@ -21,7 +21,7 @@ import json
 import logging
 from pathlib import Path
 
-from . import verdicts
+from . import history_entries, verdicts
 
 ACTIONS = """create table if not exists decision_actions(
     pid integer not null, revision integer not null, body text not null, primary key(pid, revision))"""
@@ -36,13 +36,45 @@ def kept(alias, path):
     return f"case when json_valid({alias}.body) then json_extract({alias}.body,'$.{path}') end"
 
 
-def action(body):
-    """The action kept beside a row, or None: nobody can read it (no JSON, or without its kind)."""
+BASE = "base"   # row 0: the photo before anybody acted on it
+KINDS = frozenset(kind for kinds in history_entries.KINDS.values() for kind in kinds)
+
+
+def _once(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a name twice")   # which of the two was meant, nobody can say
+    return found
+
+
+def _no_number(word):
+    raise ValueError(word)   # NaN and Infinity are no JSON
+
+
+_decode = json.JSONDecoder(object_pairs_hook=_once, parse_constant=_no_number).decode
+
+
+def action(body, revision):
+    """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
+    where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
+    beside row 0, one of ``history_entries.KINDS`` beside any other. ``body``: the bytes of the text (``read_actions``).
+    A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
-        found = json.loads(body)
-    except (TypeError, ValueError):
+        found = _decode(body.decode())
+    except (AttributeError, RecursionError, ValueError):   # no text; nested too deep; no UTF-8, no JSON
         return None
-    return found if isinstance(found, dict) and isinstance(found.get("kind"), str) else None
+    kind = found.get("kind") if isinstance(found, dict) else None
+    known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
+    return found if known else None
+
+
+def read_actions(db, pids=None):
+    """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table."""
+    sql = "select pid,revision,case when typeof(body)='text' then cast(body as blob) end from main.decision_actions"
+    if pids is not None:
+        sql += " where pid in (select value from json_each(?))"
+    for pid, revision, body in db.execute(sql, () if pids is None else (json.dumps(list(pids)),)):
+        yield pid, revision, action(body, revision)
 
 
 NAMED = 1000   # damaged photos named in the log by one process
@@ -50,18 +82,13 @@ _named = set()
 
 
 def unreadable(db, pids=None, tables=None):
-    """The photos with an action in their history that nobody can read (``action``, here in SQL), on whatever row. It could
-    have been a dispute, an undo or a reject, so nothing that stands above it is proven: such a photo is a re-check until
-    somebody rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is.
+    """The photos with an action in their history that nobody can read (``action``), on whatever row. It could have been a
+    dispute, an undo or a reject, so nothing that stands above it is proven: such a photo is a re-check until somebody
+    rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is.
     ``pids`` None: of the whole inspection."""
     if "decision_actions" not in (_tables(db) if tables is None else tables) or pids is not None and not pids:
         return set()
-    sql = """select distinct pid from main.decision_actions a
-             where case when json_valid(a.body) then json_type(a.body,'$.kind') end is not 'text'"""
-    if pids is None:
-        found = {row[0] for row in db.execute(sql)}
-    else:
-        found = {row[0] for row in db.execute(sql + " and pid in (select value from json_each(?))", (json.dumps(list(pids)),))}
+    found = {pid for pid, _, said in read_actions(db, pids) if said is None}
     if found:
         file = next((row[2] for row in db.execute("pragma database_list") if row[1] == "main"), "")
         for pid in sorted(found):
@@ -185,16 +212,14 @@ class History:
         self.rows = ([tuple(r) for r in db.execute(
             "select revision,event,previous,decision,actor,at from main.decisions where pid=? order by revision", (pid,))]
             if "decisions" in tables else [])
-        metas = ({r[0]: action(r[1]) for r in db.execute(
-            "select revision,body from main.decision_actions where pid=?", (pid,))}
-            if "decision_actions" in tables else {})
+        metas = {revision: said for _, revision, said in read_actions(db, [pid])} if "decision_actions" in tables else {}
         notes = ({r[0] for r in db.execute("select revision from main.decision_notes where pid=?", (pid,))}
                  if "decision_notes" in tables else set())
         self.metas = metas
         self.damaged = {revision for revision, meta in metas.items() if meta is None}   # ``unreadable``
         mode, broken = spec.get("mode"), failed(row)
         base = metas.get(0)
-        self.base = base if base and base.get("kind") == "base" else (
+        self.base = base if base else (
             dict(kind="base", known=False, verdict=model_verdict(row)) if self.rows else base_of(db, pid, row, details, spec))
         self.facts = facts_of(details)
         self.regions = region_answers(db, pid, tables)

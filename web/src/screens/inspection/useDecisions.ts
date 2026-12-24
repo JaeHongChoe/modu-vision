@@ -6,7 +6,7 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
-import { canOverride, isCarried, isPending, rowVerdict } from '../../domain/inspection';
+import { canOverride, canUndo, isCarried, isPending, rowVerdict } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -235,7 +235,7 @@ export function useDecisions(
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
   const undo = useCallback(
     (row: InspectionRow) => {
-      if (row.decision === null || undoMutation.isPending) return false;
+      if (!canUndo(row) || undoMutation.isPending) return false;
       undoMutation.mutate(
         {
           rowId: row.id,

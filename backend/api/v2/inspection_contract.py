@@ -108,6 +108,9 @@ class InspectionPhoto(BaseModel):
     # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
     # for a person). None when no decision a person can act on stands.
     undoRecords: Literal["undo", "disagreement"] | None = None
+    # Nobody can read an action in the history of this photo: only a reject is stored on it, and that one stays. A pass, an
+    # undo, a settlement, an answer to a region and an agreement with a pass are refused (``record_unmatched``).
+    rejectOnly: bool = False
     # Somebody rejected this photo before, or people disagreed on it or a manager settled that, also when it was taken
     # back since. Never who nor how many. Whoever would pass it is asked once more.
     rejectedBefore: bool = False

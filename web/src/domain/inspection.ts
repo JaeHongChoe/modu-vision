@@ -519,7 +519,15 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
+  isPending(row) ||
+  isCarried(row) ||
+  canOverride(row) ||
+  row.settledPassAsks === true ||
+  (row.rejectOnly === true && row.decision !== 'NG');
+
+/** 되돌리기를 서버가 받는가. 이전 서버는 알려 주지 않으므로 받는 것으로 둔다. */
+export const canUndo = (row: InspectionRow): boolean =>
+  row.decision !== null && row.undoRecords !== null;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {

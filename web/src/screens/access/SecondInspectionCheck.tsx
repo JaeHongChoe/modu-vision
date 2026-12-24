@@ -48,6 +48,9 @@ interface Answer {
 export const recordsPass = (item: Pick<QueueItem, 'decision' | 'sorting'>, choice: Choice) =>
   choice === 'OK' || (choice === 'agree' && item.decision === 'OK' && !item.sorting);
 
+/** 선 불합격을 그대로 두는 답 */
+const confirmsReject = (choice: Choice) => choice === 'agree' || choice === 'NG';
+
 const photoOf = (projectId: string, item: QueueItem) => {
   const id = Number(target(projectId, item)?.state.photoId);
   const run = item.run ?? /^second\/inspection\/(.+)-\d+\//.exec(item.id)?.[1];
@@ -89,10 +92,13 @@ export function nextCheck(items: readonly QueueItem[], done: string): QueueItem 
 export function SecondInspectionCheck({
   projectId,
   item,
+  rejectOnly = false,
   onAnswered,
 }: {
   projectId: string;
   item: QueueItem;
+  /** 해석할 수 없는 항목이 있는 사진의 불합격: 서버는 그 불합격에 대한 동의만 저장한다 */
+  rejectOnly?: boolean;
   /** 이 사진에 답을 기록했다: 이 뒤의 사진 기록은 본인의 답으로 바뀐 것이다 */
   onAnswered?: () => void;
 }) {
@@ -339,14 +345,14 @@ export function SecondInspectionCheck({
           : key === 'd'
             ? 'disagree'
             : null;
-      if (choice === null) return;
+      if (choice === null || (rejectOnly && !confirmsReject(choice))) return;
       e.preventDefault();
       const token = guard && photo !== null ? guard.press(e, photo) : null;
       if (token) act(choice, token);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [act, blind, save.isSuccess, guard, photo, finished, last, undoLast]);
+  }, [act, blind, rejectOnly, save.isSuccess, guard, photo, finished, last, undoLast]);
   if (!access) return null;
   const line = last && lastPhoto && (
     <div className="review-last check-last small" role="status">
@@ -401,6 +407,7 @@ export function SecondInspectionCheck({
         { choice: 'agree', label: M.agree, key: M.agreeKey, primary: true },
         { choice: 'disagree', label: M.disagree, key: M.disagreeKey, primary: false },
       ];
+  const offered = rejectOnly ? choices.filter(({ choice }) => confirmsReject(choice)) : choices;
   return (
     <div className="stack">
       <p className="row between">
@@ -420,7 +427,7 @@ export function SecondInspectionCheck({
       )}
       <p>{blind ? M.blind.question : M.question}</p>
       <div className="row decide-buttons">
-        {choices.map(({ choice, label, key, primary }) => (
+        {offered.map(({ choice, label, key, primary }) => (
           <Button
             key={choice}
             variant={primary ? 'primary' : undefined}
@@ -459,12 +466,14 @@ export function SecondInspectionCheck({
           className="input"
           value={note}
           maxLength={1000}
-          aria-describedby={noteId + '-hint'}
+          aria-describedby={rejectOnly ? undefined : noteId + '-hint'}
           onChange={(e) => setNote(e.target.value)}
         />
-        <span className="hint" id={noteId + '-hint'}>
-          {C.noteHint}
-        </span>
+        {!rejectOnly && (
+          <span className="hint" id={noteId + '-hint'}>
+            {C.noteHint}
+          </span>
+        )}
       </div>
       <p className="small muted" role="status">
         {save.isPending
@@ -473,9 +482,11 @@ export function SecondInspectionCheck({
             ? RF.notInView
             : guard?.early
               ? M.tooEarly
-              : blind
-                ? M.blind.note
-                : M.disagreeNote}
+              : rejectOnly
+                ? M.rejectOnlyNote
+                : blind
+                  ? M.blind.note
+                  : M.disagreeNote}
       </p>
       <div>
         <LinkButton disabled={save.isPending || release.isPending} onClick={() => release.mutate()}>

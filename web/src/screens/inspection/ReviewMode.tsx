@@ -57,6 +57,7 @@ import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
   canDecide,
+  canUndo,
   decisionWord,
   watchPeriods,
   rowVerdict,
@@ -121,7 +122,7 @@ export function ReviewMode({
   ranked = false,
   rank,
   more,
-  check,
+  check: secondCheck,
   ownDecision = false,
   assignment,
   listLabel = M.filterAll,
@@ -190,6 +191,7 @@ export function ReviewMode({
   const [disputeArmed, setDisputeArmed] = useState<number | null>(null);
   const undoOrDispute = useCallback(
     (target: InspectionRow) => {
+      if (!canUndo(target)) return false;
       if (target.undoRecords === 'disagreement' && disputeArmed !== target.id) {
         setDisputeArmed(target.id);
         return true;
@@ -249,6 +251,9 @@ export function ReviewMode({
   const at = found >= 0 ? found : Math.min(index, Math.max(0, rows.length - 1));
   const listed = rows[at];
   const row = listed ? latestRow(listed, saved) : undefined;
+  /** 서버가 불합격만 저장하는 사진. 기다리는 합격에는 동의도 다른 의견도 받지 않으므로 확정 단추(불합격)를 둔다. */
+  const rejectOnly = row?.rejectOnly === true;
+  const check = rejectOnly && row?.decision !== 'NG' ? undefined : secondCheck;
   const period = row && periodFor(row);
   const normal = period?.normal ?? null;
   const changedNormal =
@@ -474,9 +479,11 @@ export function ReviewMode({
       : SC.reviewSecond(hasOverlay)
     : unavailable || locked
       ? SC.reviewUnavailable
-      : sorting
-        ? SC.reviewSorting(digitKeys, hasOverlay)
-        : SC.reviewBinary(hasOverlay);
+      : rejectOnly
+        ? SC.reviewRejectOnly(hasOverlay)
+        : sorting
+          ? SC.reviewSorting(digitKeys, hasOverlay)
+          : SC.reviewBinary(hasOverlay);
   useShortcuts(
     'review',
     imageFailed ? shortcutRows : [...shortcutRows, ...RK.rows],
@@ -599,7 +606,7 @@ export function ReviewMode({
         if (last && !lastLocked && undoOrDispute(last.row)) e.preventDefault();
       } else {
         const choice =
-          !sorting && key === 'p'
+          !sorting && key === 'p' && !rejectOnly
             ? choices[0]
             : !sorting && key === 'f'
               ? choices[1]
@@ -622,6 +629,7 @@ export function ReviewMode({
     undoOrDispute,
     decide,
     sorting,
+    rejectOnly,
     choices,
     last,
     lastLocked,
@@ -667,9 +675,11 @@ export function ReviewMode({
     <p className="small muted">
       {unavailable
         ? RF.unavailableKeys
-        : sorting
-          ? M.reviewKeysSorting(digitKeys, hasOverlay)
-          : RF.keys(hasOverlay)}
+        : rejectOnly
+          ? RF.rejectOnlyKeys(hasOverlay)
+          : sorting
+            ? M.reviewKeysSorting(digitKeys, hasOverlay)
+            : RF.keys(hasOverlay)}
     </p>
   );
   return (
@@ -694,9 +704,10 @@ export function ReviewMode({
           </h2>
           {period?.label && <span className="small">{period.label}</span>}
           {row.id === startId &&
-            isPending(row) &&
             !claimed.has(row.id) &&
-            (run.reviewClaims == null || run.reviewClaims[row.id] === 'mine') &&
+            (isPending(row)
+              ? run.reviewClaims == null || run.reviewClaims[row.id] === 'mine'
+              : rejectOnly && row.decision !== 'NG') &&
             assignment}
           {!check &&
             (!assignment || row.id !== startId) &&
@@ -909,14 +920,19 @@ export function ReviewMode({
               <Suspicion score={rank(row)} />
             )}
           </div>
-          <RecordedVerdict row={row} />
+          <RecordedVerdict row={row} reason={!rejectOnly} />
+          {rejectOnly && row.decision !== 'NG' && (
+            <p className="small" role="note">
+              {carryNotice.recheckReason.record_unmatched}
+            </p>
+          )}
           {!sorting && (check || isPending(row)) && <EarlierVerdict row={row} />}
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}
             </p>
           )}
-          {returned && (
+          {returned && !rejectOnly && (
             <p className="small" role="note">
               <strong>{returned}</strong>
             </p>
@@ -942,7 +958,7 @@ export function ReviewMode({
               </dd>
               {row.reason && !isAuditSample(row) && (
                 <>
-                  <dt>{returned ? RF.firstReasonTitle : RF.reasonTitle}</dt>
+                  <dt>{returned || rejectOnly ? RF.firstReasonTitle : RF.reasonTitle}</dt>
                   <dd>
                     {project.task === 'anomaly' &&
                     row.reason === 'low_confidence' &&
@@ -1025,6 +1041,7 @@ export function ReviewMode({
                       : i === 0
                         ? M.decideOk
                         : M.decideNg;
+                    if (rejectOnly && c.decision !== 'NG') return null;
                     const key = sorting
                       ? i < 9
                         ? String(i + 1)
@@ -1049,7 +1066,11 @@ export function ReviewMode({
                         aria-label={text}
                         aria-keyshortcuts={key}
                         aria-describedby={
-                          !sorting && i === 0 && armed === row.id ? 'decide-armed-note' : undefined
+                          rejectOnly
+                            ? 'reject-only-note'
+                            : !sorting && i === 0 && armed === row.id
+                              ? 'decide-armed-note'
+                              : undefined
                         }
                         title={!sorting && i === 0 && armed === row.id ? RF.passConfirm : undefined}
                         // 다음 사진이 이미 열려도 이전 사진을 누른 입력은 이어받지 않는다: 누르기 시작한 순간에
@@ -1062,6 +1083,11 @@ export function ReviewMode({
                     );
                   })}
                 </div>
+              )}
+              {rejectOnly && (
+                <p className="small" id="reject-only-note">
+                  {row.decision === 'NG' ? RF.rejectOnly.after : RF.rejectOnly.before}
+                </p>
               )}
               <div className="decide-status small" role="status">
                 {confirmGate.covered && rowPending && imageReady ? (
@@ -1086,14 +1112,17 @@ export function ReviewMode({
                         word,
                         person(row.reviewer),
                         formatTimeOfDay(row.reviewedAt),
-                        row.decision === 'REVIEW' ? (row.secondCheck ?? 'other') : null,
+                        row.decision === 'REVIEW'
+                          ? (!rejectOnly && row.secondCheck) || 'other'
+                          : null,
                       )}
                       <span className="saved-mark">
                         <CheckIcon size={14} /> {RF.saved}
                       </span>
                     </span>
+                    {!canUndo(row) && !rejectOnly && <span className="muted">{RF.noUndo}</span>}
                     <span className="muted">
-                      {team && !processFailed ? (
+                      {!canUndo(row) ? null : team && !processFailed ? (
                         <CurrentSecondCheck projectId={project.id} run={run} row={row} />
                       ) : (
                         RF.savedNote
@@ -1105,7 +1134,7 @@ export function ReviewMode({
                       </span>
                     )}
                     {/* 방금 확정한 사진이면 아래 '방금 확정' 줄의 되돌리기 하나만 둔다. */}
-                    {last?.rowId !== row.id && (
+                    {last?.rowId !== row.id && canUndo(row) && (
                       <>
                         <Button
                           size="sm"
@@ -1200,24 +1229,26 @@ export function ReviewMode({
                         : M.lastRecorded(M.rowNo(last.rowId), last.label)}
                   </span>
                   <span className="row">
-                    <Button
-                      size="sm"
-                      disabled={busy || lastLocked}
-                      title={
-                        lastLocked
-                          ? more?.syncError
-                            ? M.changedReviewFailed
-                            : M.otherUndo
-                          : undefined
-                      }
-                      aria-describedby={
-                        disputeArmed === last.rowId ? 'dispute-armed-last' : undefined
-                      }
-                      onClick={() => undoOrDispute(last.row)}
-                    >
-                      {last.row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}{' '}
-                      <kbd aria-hidden="true">Z</kbd>
-                    </Button>
+                    {canUndo(last.row) && (
+                      <Button
+                        size="sm"
+                        disabled={busy || lastLocked}
+                        title={
+                          lastLocked
+                            ? more?.syncError
+                              ? M.changedReviewFailed
+                              : M.otherUndo
+                            : undefined
+                        }
+                        aria-describedby={
+                          disputeArmed === last.rowId ? 'dispute-armed-last' : undefined
+                        }
+                        onClick={() => undoOrDispute(last.row)}
+                      >
+                        {last.row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}{' '}
+                        <kbd aria-hidden="true">Z</kbd>
+                      </Button>
+                    )}
                     {disputeArmed === last.rowId && (
                       <span className="decide-armed" id="dispute-armed-last">
                         {M.undoDisagreementArmed}
@@ -1279,6 +1310,7 @@ export function ReviewMode({
               sorting={sorting}
               regionMode={regionMode}
               locked={locked}
+              rejectOnly={rejectOnly}
               highlighted={highlightedRegion}
               onCompare={() => setArmed(null)}
               onHighlight={(index) => setHighlight({ rowId: row.id, index })}
@@ -1308,10 +1340,10 @@ export function ReviewMode({
           {/* 확정·되돌리기와 그 키 안내는 첫 확인의 것이다 (두 사람 확인은 자기 칸에 A·D를 둔다) */}
           {!check && !locked && (
             <>
-              {rowPending && !processFailed && imageReady && (
+              {rowPending && !processFailed && !rejectOnly && imageReady && (
                 <p className="small muted">{M.decideNote}</p>
               )}
-              {confirmed && (
+              {confirmed && canUndo(row) && (
                 <p className="small muted">
                   {row.undoRecords === 'disagreement'
                     ? M.undoDisagreementHint

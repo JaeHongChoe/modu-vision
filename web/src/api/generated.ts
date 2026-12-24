@@ -1954,6 +1954,7 @@ export type InspectionPhoto = {
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
+  rejectOnly?: boolean;
   rejectedBefore?: boolean;
   ownEarlierVerdict?: "OK" | "NG" | null;
   disputedDecision?: string | null;
