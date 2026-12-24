@@ -16,9 +16,7 @@ const EPSILON = 1e-6;
  * 도구 막대는 내려서 말하므로 109%에서 멈춘 사람이 모자라는 일도 없다.
  */
 export const neededScale = (pixels: number | null): number | null =>
-  pixels !== null && pixels > 0
-    ? Math.ceil((RECOGNISED_PX / pixels) * 100 - EPSILON) / 100
-    : null;
+  pixels !== null && pixels > 0 ? Math.ceil((RECOGNISED_PX / pixels) * 100 - EPSILON) / 100 : null;
 
 /**
  * 맞춤으로 연 사진에 대해 할 말. unseen: 가장 작은 불량이 보이지 않는다. hard: 알아보기 어렵다.

@@ -439,7 +439,9 @@ test.describe('브라우저 배율 50%', () => {
   });
 });
 
-test('필요한 배율이 1%로 떨어지지 않으면 올려 말하고, 그 수에 이르면 충분하다', async ({ page }) => {
+test('필요한 배율이 1%로 떨어지지 않으면 올려 말하고, 그 수에 이르면 충분하다', async ({
+  page,
+}) => {
   test.setTimeout(900_000);
   await label(null);
   await state(11);
@@ -447,7 +449,9 @@ test('필요한 배율이 1%로 떨어지지 않으면 올려 말하고, 그 수
   const run = await inspect({ 'eleven.png': photo(2400, 1800) });
   await open(page, run, 'eleven.png');
   // 12 ÷ 11 = 109.09%: 109%라고 말하면 그 배율에 이르러도 모자란다
-  await note(page).getByRole('button', { name: /^110%로 확대/ }).click();
+  await note(page)
+    .getByRole('button', { name: /^110%로 확대/ })
+    .click();
   await expect(page.locator('.review .zs-zoom')).toHaveText('110%');
   await page.waitForTimeout(1_000);
   await page.keyboard.press('0');
