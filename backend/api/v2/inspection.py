@@ -796,7 +796,7 @@ def record_stopped(project, root, recipe, *, without_copy=False):
             raise RuntimeError(f"The stop does not agree yet: {waiting} waiting, {unjudged} not judged, "
                                f"{missing} without a decision record"
                                + (f"; photos whose record raised: {left[:20]}" if left else "")) from cause
-    watch.clean_spool(root)
+        watch.clean_spool(root, db)
 
 
 def work(request, project, root):
@@ -904,8 +904,10 @@ def work(request, project, root):
             # Unusable inputs already have a processing error recorded during staging.
             # They can still correspond by filename to a previously rejected photo.
             # Not one without a picture (replaced or removed before it was read): its name is known to belong to another part as well.
-            unusable = db.execute("""select id,name from photos where json_extract(result,'$.processingError') is not null
-                                     and json_extract(result,'$.processingError') not in (?,?,?)
+            unusable = db.execute(f"""select id,name from photos
+                                     where json_extract(result,'$.processingError') is not null
+                                     and json_extract(result,'$.processingError')
+                                         not in ({",".join("?" * len(watch.WITHOUT_PHOTO))})
                                      and not exists(select 1 from evidence where pid=photos.id)""",
                                   watch.WITHOUT_PHOTO).fetchall()
             if unusable:

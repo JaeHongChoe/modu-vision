@@ -2884,6 +2884,8 @@ export const inspection = {
       '검사 전에 중지되었습니다. 모델이 판정하지 않은 사진이므로 사람이 판정합니다.',
     stopped_without_copy:
       '검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.',
+    kept_photo_unreadable:
+      '보관한 사진을 읽을 수 없어 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
     model_files_changed:
       '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
     model_files_unconfirmed:

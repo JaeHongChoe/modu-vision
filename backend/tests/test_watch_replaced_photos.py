@@ -759,6 +759,97 @@ def test_a_photo_that_waited_at_the_stop_can_be_judged_by_a_person(tmp_path, tmp
         assert not (folder.parent / ".spool").exists()
 
 
+@pytest.fixture
+def closed(monkeypatch):
+    """Names, of the folder of the kept copies or of one copy, that cannot be opened while they are in this set."""
+    names, original = set(), os.open
+
+    def refuse(name, *args, **kwargs):
+        if os.path.basename(name) in names:
+            raise OSError(errno.EIO, "read error")
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refuse)
+    return names
+
+
+@pytest.mark.parametrize("what", ["the folder of the copies", "one copy"])
+@pytest.mark.parametrize("mode", MODES)
+def test_a_kept_photo_that_cannot_be_read_for_a_while_is_inspected_afterwards(inbox, closed, mode, what):
+    """Row R157: an error that says nothing about the copy does not end in its deletion."""
+    inbox.publish(mode, 10)
+    inbox.scan(mode, 1000)
+    kept, = spooled(inbox)
+    closed.add(kept.name if what == "one copy" else ".spool")
+    inbox.publish(mode, 11)
+    for at in (1001, 1007, 1013, 1060):
+        inbox.scan(mode, at)
+    # It holds up none behind it: the next photo is inspected when only this copy cannot be read.
+    behind = [digest(11)] if what == "one copy" else []
+    assert digests(inbox) == behind and watch.superseded(inbox.db) == 1 and kept in spooled(inbox)
+    assert [row[0] for row in inbox.db.execute("select unread from watch_superseded")] == [1001.]
+    closed.clear()
+    inbox.scan(mode, 1060.9)
+    assert sorted(digests(inbox)) == sorted([digest(10), digest(11)]) and sorted(received(inbox)) == [1000., 1001.]
+    assert [result for _, result in inbox.photos()] == [None, None] and spooled(inbox) == []
+    assert watch.replaced_photos(inbox.db)["count"] == 0
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_kept_photo_that_cannot_be_read_for_too_long_is_recorded_and_its_copy_stays(inbox, closed, mode, caplog):
+    inbox.publish(mode, 10)
+    inbox.scan(mode, 1000)
+    first, = spooled(inbox)
+    inbox.publish(mode, 11)
+    closed.add(".spool")
+    inbox.scan(mode, 1001)  # the first waits as one whose name was taken, the second for its own quiet time
+    second, = set(spooled(inbox)) - {first}
+    for at in (1007, 1060.9):
+        inbox.scan(mode, at)
+    assert inbox.photos() == []
+    inbox.scan(mode, 1061.1)
+    assert len(inbox.photos()) == 1
+    inbox.scan(mode, 1067.1)
+
+    def expected(seen, copy):
+        return "part.png", dict(verdict="REVIEW", reason="kept_photo_unreadable",
+                                processingError="kept_photo_unreadable", receivedAt=seen, keptFile=copy.name)
+
+    recorded = [expected(1000., first), expected(1001., second)]
+    assert inbox.photos() == recorded and digests(inbox) == [None, None] and received(inbox) == [1000., 1001.]
+    closed.clear()
+    inbox.scan(mode, 1080)  # readable again: no record gets its picture afterwards, and none is inspected twice
+    watch.clean_spool(inbox.root, inbox.db)
+    assert inbox.photos() == recorded and not (inbox.root / "1").exists()
+    assert first.read_bytes() == picture(10) and second.read_bytes() == picture(11)
+    assert [caplog.text.count(copy.name) for copy in (first, second)] == [1, 1]
+    assert watch.superseded(inbox.db) == 0 and watch.replaced_photos(inbox.db)["count"] == 0
+    inbox.publish(mode, 12)
+    inbox.scan(mode, 1081)
+    inbox.scan(mode, 1087)
+    assert digests(inbox) == [None, None, digest(12)] and sorted(spooled(inbox)) == sorted([first, second])
+
+
+@pytest.mark.parametrize("ending", ["replaced", "stopped"])
+@pytest.mark.parametrize("answer", ["not found", "too large"])
+def test_an_answer_about_the_copy_ends_the_wait_at_once(inbox, answer, ending):
+    inbox.publish("rename", 10)
+    inbox.scan("rename", 1000)
+    kept, = spooled(inbox)
+    if answer == "not found":
+        kept.unlink()
+    limit = 10 if answer == "too large" else 10 ** 6
+    options = watch.Watch(folder="camera", publication="rename").model_dump()
+    if ending == "replaced":
+        inbox.publish("rename", 11)
+        watch.scan(inbox.root, inbox.db, inbox.folder, options, {".png"}, limit)
+    else:
+        watch.admit_stopped(inbox.root, inbox.db, options, limit, None)
+    (_, result), = inbox.photos()
+    assert result["reason"] == ("replaced_before_inspection" if ending == "replaced" else "stopped_without_copy")
+    assert "keptFile" not in result and watch.superseded(inbox.db) == 0 and kept not in spooled(inbox)
+
+
 def test_a_closed_record_has_a_state_of_its_own_and_moves_the_change_number(inbox, unsecured):
     """The two logs, decisions and closed records, give one growing number and one list of changes."""
     from backend.api.v2 import inspection_counts as counts

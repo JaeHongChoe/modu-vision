@@ -230,3 +230,106 @@ def test_a_ledger_that_does_not_open_ends_the_round_and_is_blamed_on_no_photo(qu
     assert (ended["state"], ended["total"], ended["counts"], ended["queueLength"]) == ("aborted", 3, {"REVIEW": 3}, 0)
     assert len(api.get(base + "/decisions").json()["items"]) == 3
     assert set(asked) == {1} and "photos whose record raised" not in caplog.text
+
+
+def closed_copies(root):
+    """Close the folder of the kept copies once the photo of ``quiet_watch`` is in it."""
+    copies = root / watch.SPOOL
+    until(lambda: copies.is_dir() and any(copies.iterdir()))
+    kept, = copies.iterdir()
+    copies.chmod(0)
+    if os.access(copies, os.R_OK):
+        copies.chmod(0o700)
+        pytest.skip("this process may read a closed folder")
+    return copies, kept
+
+
+def test_a_stop_waits_for_a_copy_that_cannot_be_read_and_keeps_the_picture(quiet_watch, tmp_path, monkeypatch, caplog):
+    """Row R157. The photo was recorded without its picture, and the copy, which was there all the time, was deleted."""
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    root = folder_of(tmp_path, run)
+    copies, kept = closed_copies(root)
+    try:
+        api.post(run + "/cancel").raise_for_status()
+        until(lambda: caplog.text.count("The photos waiting at the stop were not recorded") >= 3)
+        shown = api.get(run).json()
+        assert (shown["state"], shown["total"], shown["queueLength"]) == ("stopping", 0, 1)
+    finally:
+        copies.chmod(0o700)
+    until(lambda: inspection.ledger().get(root.name).state == "aborted")
+    ended = api.get(run).json()
+    assert (ended["total"], ended["processed"], ended["counts"], ended["queueLength"]) == (1, 1, {"REVIEW": 1}, 0)
+    row, = api.get(run + "/photos").json()["items"]
+    assert row["reason"] == watch.STOPPED and (root / "1").read_bytes() == picture(10)
+    assert api.get(run + "/photos/1/image").status_code == 200 and not copies.exists()
+
+
+def test_a_stop_ends_when_a_copy_cannot_be_read_for_too_long_and_leaves_the_copy(quiet_watch, tmp_path, monkeypatch,
+                                                                                 caplog):
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    monkeypatch.setattr(watch, "COPY_WAIT_SECONDS", .3)
+    root = folder_of(tmp_path, run)
+    copies, kept = closed_copies(root)
+    try:
+        api.post(run + "/cancel").raise_for_status()
+        until(lambda: inspection.ledger().get(root.name).state == "aborted")  # while the folder is still closed
+    finally:
+        copies.chmod(0o700)
+    ended = api.get(run).json()
+    assert (ended["total"], ended["processed"], ended["counts"], ended["queueLength"]) == (1, 1, {"REVIEW": 1}, 0)
+    assert ended["replacedPhotos"]["count"] == 0
+    page = api.get(run + "/photos")
+    row, = page.json()["items"]
+    assert (row["reason"], row["keptFile"]) == (watch.KEPT_UNREAD, kept.name) and str(root) not in page.text
+    assert "보관한 파일은 삭제하지 않았습니다" in row["reasonMessage"]
+    assert kept.read_bytes() == picture(10) and not (root / "1").exists() and caplog.text.count(kept.name) == 1
+    refused = api.post(run + "/photos/1/decision", json=dict(decision="OK"))
+    assert refused.status_code == 422 and refused.json()["code"] == "no_picture"
+    api.post(run + "/photos/1/handled", json=dict(note="다시 촬영함")).raise_for_status()
+    record, = api.get(base + "/decisions").json()["items"]
+    assert record["verdict"] == "재검" and record["reasons"] == [watch.KEPT_UNREAD]
+    assert api.get(run).json()["reviewCount"] == 0 and kept.exists()
+
+
+def test_a_live_inspection_goes_on_past_a_copy_that_cannot_be_read(quiet_watch, tmp_path, monkeypatch):
+    """The time is kept over a restart, the photo is recorded once it is over, and its copy outlives the stop."""
+    api, folder, base, run = quiet_watch
+    root = folder_of(tmp_path, run)
+    until(lambda: api.get(run).json()["queueLength"] == 1 and any((root / watch.SPOOL).glob("*")))
+    kept, = (root / watch.SPOOL).iterdir()
+    opened = os.open
+
+    def refuse(name, *args, **kwargs):
+        if name == kept.name:
+            raise OSError(errno.EIO, "read error")
+        return opened(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refuse)
+    (folder / "next.tmp").write_bytes(picture(20))
+    os.replace(folder / "next.tmp", folder / "part.png")
+
+    def since():
+        with inspection.connection(root) as db:
+            return [row[0] for row in db.execute("select unread from watch_superseded")]
+
+    until(lambda: any(since()))
+    first = since()
+    end_worker(api, root)
+    until(lambda: api.get(run).json()["state"] == "running" and root in inspection._workers)
+    assert since() == first and api.get(run).json()["total"] == 0
+    monkeypatch.setattr(watch, "COPY_WAIT_SECONDS", 0)
+    until(lambda: api.get(run).json()["processed"] == 1)
+    shown = api.get(run).json()
+    assert (shown["state"], shown["total"], shown["counts"], shown["queueLength"]) == ("running", 1, {"REVIEW": 1}, 1)
+    until(lambda: len(api.get(base + "/decisions").json()["items"]) == 1)
+    end_worker(api, root)
+    until(lambda: api.get(run).json()["state"] == "running" and root in inspection._workers)
+    api.post(run + "/cancel").raise_for_status()
+    until(lambda: inspection.ledger().get(root.name).state == "aborted")
+    ended = api.get(run).json()
+    assert (ended["total"], ended["processed"], ended["queueLength"]) == (2, 2, 0)
+    rows = {row["id"]: row["reason"] for row in api.get(run + "/photos").json()["items"]}
+    assert rows == {1: watch.KEPT_UNREAD, 2: watch.STOPPED} and (root / "2").read_bytes() == picture(20)
+    assert list((root / watch.SPOOL).iterdir()) == [kept] and kept.read_bytes() == picture(10)

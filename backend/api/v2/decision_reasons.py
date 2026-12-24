@@ -42,6 +42,7 @@ MESSAGES = {
     "removed_before_inspection": "검사하기 전에 파일이 폴더에서 없어져 이 사진을 검사하지 못했습니다.",
     "stopped_before_inspection": "검사 전에 중지되었습니다. 모델이 판정하지 않은 사진이므로 사람이 판정합니다.",
     "stopped_without_copy": "검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.",
+    "kept_photo_unreadable": "보관한 사진을 읽을 수 없어 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.",
     "capture_unproven": "촬영한 사진이 해당 부품의 것임을 장비가 증명할 수 없어 합격으로 답하지 않았습니다. 해당 부품을 확인하십시오.",
     "automatic_pass_suspended": "실험용 모델은 자동 합격을 보류하므로 불합격 후보가 없는 사진을 재검으로 보냈습니다.",
     "automatic_pass_override_revoked": "자동 합격 예외가 해제되어 재검으로 보냈습니다.",
