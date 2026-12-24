@@ -1,9 +1,11 @@
 """Public team listener, including every v2 method installed in the backend."""
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api import routes_training
 from backend.team_server import make_app
 
 
@@ -20,7 +22,10 @@ def team(tmp_path):
     accounts = app.state.accounts
     accounts.bootstrap('admin', PASSWORD)
     accounts.create_user('member', PASSWORD)
-    return app, TestClient(app, base_url=ORIGIN)
+    yield app, TestClient(app, base_url=ORIGIN)
+    # A started server keeps the lock of its data folder until its process ends. Here the process goes on with other tests.
+    for folder in [one for one in routes_training._FOLDER_LOCKS if Path(one).is_relative_to(tmp_path.resolve())]:
+        routes_training._FOLDER_LOCKS.pop(folder).close()
 
 
 def login(client, username):

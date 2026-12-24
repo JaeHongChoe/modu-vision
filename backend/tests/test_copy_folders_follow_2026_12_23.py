@@ -1034,10 +1034,23 @@ def test_the_status_can_be_read_when_the_settings_are_really_lost(floor):
 LEDGERS = {"lost": True, "an older one is put back": False}
 
 
+def loops_end(floor):
+    """The sender, the mail and the follow-up of this server make no more rounds. Where one of them writes while the file of
+    a ledger is taken away, the old file and the new one share the name of their journal: whoever ends first deletes the
+    journal of the other, which then ends with a disk I/O error."""
+    server = floor.api.app.state.core.state
+    server.inspection_shutdown.set()
+    for thread in server.inspection_threads:
+        thread.join(60)
+        assert not thread.is_alive(), thread.name
+    server.inspection_shutdown.clear()   # the rest of the server goes on
+
+
 def ledger_goes(floor, older, lost):
     assert carried.idle(30)   # nothing of the last decision is still being written while its file goes
     path = store.v2_dir(floor.project) / decision_records.FILE
     if lost:
+        loops_end(floor)
         for file in path.parent.glob(path.name + "*"):
             file.unlink()
     else:

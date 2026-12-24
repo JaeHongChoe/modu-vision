@@ -195,8 +195,7 @@ describe('가린 것이 없거나 제 상자 안에 있을 때', () => {
   it('덮은 것이 없으면 아무것도 빼지 않고, 드러난 부분이 달라져도 그렇다', () => {
     const { look } = page(STAGE);
     const net = newNet();
-    for (let n = 0; n < 20; n++)
-      expect(look(net, { ...STAGE, h: STAGE.h - n }).covers).toEqual([]);
+    for (let n = 0; n < 20; n++) expect(look(net, { ...STAGE, h: STAGE.h - n }).covers).toEqual([]);
   });
 
   it('제 상자가 담는 것은 그 상자만큼만 빠진다', () => {
