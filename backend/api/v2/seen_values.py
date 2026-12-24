@@ -2,12 +2,14 @@
 
 It is stored with the action, beside ``visibleMs``, and never changed afterwards. It decides nothing: no verdict, no
 refusal and no notice reads it. The page is its only source, so it says what a browser reported and proves nothing.
-Every key may be missing (a page that could not measure it, an API client, the assistant). An unknown key, a number
-outside its bounds or a longer list is refused, so the record of one decision stays small.
+Every key may be missing (a page that could not measure it, an API client). So that the record of one decision stays
+small, values with an unknown key, a number outside its bounds or a longer list are dropped as a whole: the decision is
+stored without them, a reject as well as a pass, and the log says that it happened (``fitting``).
 """
+import logging
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, WrapValidator, model_serializer
 from pydantic.json_schema import SkipJsonSchema
 
 # Browser pixels for one pixel of the original photo.
@@ -45,6 +47,15 @@ class Seen(BaseModel):
         return {key: value for key, value in serialise(self).items() if key in self.model_fields_set}
 
 
+def fitting(value, check):
+    """What decides nothing must not hold back a decision: values that do not fit count as not sent."""
+    try:
+        return check(value)
+    except ValidationError:
+        logging.getLogger(__name__).warning("The values of the screen did not fit; the decision is taken without them")
+        return None
+
+
 # The type of the field in a request. It is left out of the schema the assistant reads: only a page can say what was on
-# a screen, and a request of the assistant that names it is refused.
-Hidden = SkipJsonSchema[Seen | None]
+# a screen, and a request of the assistant that names it is refused (``decision_preview.request_decision``).
+Hidden = Annotated[SkipJsonSchema[Seen | None], WrapValidator(fitting)]

@@ -1191,13 +1191,13 @@ export function ReviewMode({
                   busy={settling.isPending}
                   error={settling.variables?.rowId === row.id ? settling.error : null}
                   asks={{
-                    guard,
+                    guard: checkGuard,
                     state: row.settlement,
                     held: otherClaim
                       ? { projectId: project.id, photo: `${run.id}-${row.id}` }
                       : null,
                   }}
-                  onSettle={(decision, reason, visibleMs) =>
+                  onSettle={(decision, reason, visibleMs, seen) =>
                     settling.mutate(
                       {
                         rowId: row.id,
@@ -1207,7 +1207,7 @@ export function ReviewMode({
                           revision: row.decisionRevision,
                           policyRevision: run.policyRevision,
                           visibleMs,
-                          seen: readSeen(decision === 'OK'),
+                          seen,
                         },
                       },
                       {

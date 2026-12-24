@@ -24,6 +24,14 @@ describe('가장 작은 불량에 필요한 배율', () => {
       expect(pixels * (scale - 0.01)).toBeLessThan(12);
     }
   });
+  it('1픽셀보다 작은 이름표는 1픽셀로 센다', () => {
+    for (const pixels of [0.5, 0.00012, 0.0001, 1e-12]) {
+      expect(neededScale(pixels)).toBe(12);
+      expect(sightAt(pixels, 5)).toBe('unseen');
+      expect(sightAt(pixels, 6)).toBe('hard');
+      expect(sightAt(pixels, 12)).toBeNull();
+    }
+  });
   it('크기를 알면 6과 12를 경계로 나눈다', () => {
     expect(sightAt(3, FITTED)).toBe('unseen');
     expect(sightAt(49, FITTED)).toBe('unseen');

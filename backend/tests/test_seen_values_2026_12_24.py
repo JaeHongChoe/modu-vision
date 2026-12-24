@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 
+from fastapi import HTTPException
 import pytest
 
-from backend.api.v2 import decision_records, store
+from backend.api.v2 import decision_records, seen_values, store
+from backend.assistant.runtime import approval_target
 from backend.tests.photo_shown import look
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass, terminal, upload  # noqa: F401
@@ -58,16 +60,68 @@ def test_no_value_changes_a_verdict(reviewers):  # noqa: F811
     assert "seen" not in rows[0]   # it is read in the record, not in the list of photos
 
 
-@pytest.mark.parametrize("wrong", [
-    dict(unknown=1), dict(scale=0), dict(scale=-1), dict(scale=1e9), dict(scale="big"), dict(shareSeenAtNeededScale=1.2),
-    dict(originalNotSeen="other"), dict(reasons=["part"] * 9), dict(reasons=["<b>"]), dict(reasons=["x" * 41]),
-    dict(betweenPressesMs=-1), dict(windowWidth=10**6), dict(devicePixelRatio=0), [], "text"])
-def test_anything_else_is_refused_and_nothing_is_recorded(reviewers, wrong):  # noqa: F811
+WRONG = [
+    dict(unknown=1), dict(scale=0), dict(scale=-1), dict(scale=1e9), dict(neededScale=120_000), dict(scale="big"),
+    dict(shareSeenAtNeededScale=1.2), dict(originalNotSeen="other"), dict(reasons=["part"] * 9), dict(reasons=["<b>"]),
+    dict(reasons=["x" * 41]), dict(betweenPressesMs=-1), dict(betweenPressesMs=86_400_001), dict(windowWidth=10**6),
+    dict(devicePixelRatio=0), [], "text"]
+
+
+def misfit(wrong):
+    return dict(SEEN, **wrong) if isinstance(wrong, dict) else wrong
+
+
+@pytest.mark.parametrize("wrong", WRONG)
+def test_values_that_do_not_fit_are_dropped_and_the_decision_is_stored(reviewers, caplog, wrong):  # noqa: F811
     api, _, base, _ = reviewers
-    run = upload(api, base, ["part.png"])
-    refused = press(api, run, "OK", dict(SEEN, **wrong) if isinstance(wrong, dict) else wrong)
-    assert refused.status_code == 422, refused.text
-    assert photo(api, run)["decision"] is None
+    run = upload(api, base, ["a.png", "b.png"])
+    for pid, verdict in ((1, "NG"), (2, "OK")):
+        terminal(api, run)
+        caplog.clear()
+        press(api, run, verdict, misfit(wrong), pid).raise_for_status()
+        entry, = history(api, base, run, pid)
+        assert (entry["decision"], entry["visibleMs"]) == (verdict, 700) and "seen" not in entry
+        # The log says that it happened, once, and nothing of what was sent.
+        line, = [row for row in caplog.records if row.name == seen_values.__name__]
+        assert line.getMessage() == "The values of the screen did not fit; the decision is taken without them"
+        assert not line.args and not line.exc_info
+
+
+@pytest.mark.parametrize("word", ["OK", "NG"])
+def test_a_second_check_is_stored_without_values_that_do_not_fit(waiting, word):  # noqa: F811
+    # An agreement keeps null for whatever was not sent; the record of a reject has no such key.
+    waiting.make("manager")
+    look(waiting.other, waiting.run, LIST)
+    for step in (dict(action="claim"),
+                 dict(action="decide", verdict=word, visibleMs=600, seen=misfit(dict(neededScale=120_000)))):
+        waiting.act(waiting.other, waiting.key(LIST), **step).raise_for_status()
+    row = photo(waiting.api, waiting.run, LIST)
+    if word == "OK":
+        kept = store.metadata(waiting.project)[0]["reviewResults"][waiting.key(LIST)]
+        assert row["secondCheck"] == "agreed" and kept["visibleMs"] == 600 and kept["seen"] is None
+    else:
+        entry = history(waiting.api, waiting.base, waiting.run, LIST)[-1]
+        assert row["verdict"] == "REVIEW" and entry["visibleMs"] == 600 and "seen" not in entry
+
+
+@pytest.mark.parametrize("word", ["OK", "NG"])
+def test_a_second_check_in_the_review_is_stored_without_values_that_do_not_fit(waiting, word):  # noqa: F811
+    press(waiting.other, waiting.run, word, misfit(dict(betweenPressesMs=86_400_001)), REVIEW, 1).raise_for_status()
+    if word == "OK":
+        kept = store.metadata(waiting.project)[0]["reviewResults"][waiting.key(REVIEW)]
+        assert kept["visibleMs"] == 700 and kept["seen"] is None
+    else:
+        entry = history(waiting.api, waiting.base, waiting.run, REVIEW)[-1]
+        assert entry["visibleMs"] == 700 and "seen" not in entry
+
+
+@pytest.mark.parametrize("seen", [SEEN, dict(neededScale=120_000), None])
+@pytest.mark.parametrize("verdict", ["OK", "NG"])
+def test_a_request_of_the_assistant_that_names_the_values_is_refused(verdict, seen):
+    with pytest.raises(HTTPException) as refused:
+        approval_target("review_inspection", dict(
+            project_id="p", jid="b" * 32, pid=1, body=dict(decision=verdict, seen=seen)))
+    assert refused.value.status_code == 422
 
 
 def test_the_second_persons_values_are_kept_and_the_first_persons_are_not_told(waiting):  # noqa: F811
@@ -94,16 +148,19 @@ def test_a_record_that_is_read_blind_has_no_values(waiting):  # noqa: F811
     assert history(waiting.api, waiting.base, first)[0]["seen"] == SEEN
 
 
-def test_a_settlement_of_a_manager_keeps_its_values(waiting):  # noqa: F811
+@pytest.mark.parametrize("decision", ["OK", "NG"])
+@pytest.mark.parametrize("sent,kept", [(SEEN, SEEN), (dict(SEEN, neededScale=120_000), None)])
+def test_a_settlement_of_a_manager_keeps_the_values_that_fit(waiting, decision, sent, kept):  # noqa: F811
     waiting.in_the_review("NG").raise_for_status()
     summary = terminal(waiting.api, waiting.run)
     row = photo(waiting.api, waiting.run, REVIEW)
     look(waiting.api, waiting.run, REVIEW)
     answer = waiting.api.post(f"{waiting.run}/photos/{REVIEW}/settlement", json=dict(
-        decision="NG", reason="두 의견을 비교했습니다.", revision=row["decisionRevision"],
-        policyRevision=summary["policyRevision"], visibleMs=900, seen=SEEN))
+        decision=decision, reason="두 의견을 비교했습니다.", revision=row["decisionRevision"],
+        policyRevision=summary["policyRevision"], visibleMs=900, seen=sent))
     assert answer.status_code == 200, answer.text
-    assert history(waiting.api, waiting.base, waiting.run, REVIEW)[-1]["seen"] == SEEN
+    entry = history(waiting.api, waiting.base, waiting.run, REVIEW)[-1]
+    assert entry["visibleMs"] == 900 and entry.get("seen") == kept
 
 
 def test_a_recovered_record_keeps_the_values(reviewers):  # noqa: F811

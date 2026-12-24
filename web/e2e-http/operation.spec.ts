@@ -548,7 +548,11 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   );
   await expect(review.locator('.decide-saved')).toHaveCount(0);
   await page.clock.resume();
-  await expect(review.getByText(/원본은 4,096 × 256픽셀입니다/)).toBeVisible();
+  // 가장 작은 불량의 크기를 모르는 프로젝트의 큰 사진: 줄어 보인다고 한 번 말하고 표시를 남긴다.
+  await expect(review.locator('.sight-note')).toContainText(
+    /사진이 화면에 맞게 \d+(\.\d)?%로 줄어 보입니다\. 작은 불량은 확대해야 보입니다\./,
+  );
+  await expect(review.locator('.sight-mark')).toHaveText(/^축소 표시/);
   const preview = review.getByRole('link', {
     name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
     exact: true,

@@ -237,6 +237,14 @@ test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 �
   await expect(card).toBeInViewport({ ratio: 1 });
   await page.waitForTimeout(1_500);
   await expect(card).toBeInViewport({ ratio: 1 });
+  // 화면 위에 붙은 머리글이 카드의 제목을 덮지 않는다
+  const title = card.getByRole('heading', { name: '찾아야 하는 가장 작은 불량 크기' });
+  expect(
+    await title.evaluate((e) => {
+      const { left, top } = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(left + 4, top + 2));
+    }),
+  ).toBe(true);
 
   await state(4);
   await known(4);

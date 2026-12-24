@@ -4,14 +4,17 @@ zoom at which that defect can be recognised.
 Two sources, and the smaller one counts (``pixels``):
 
 ``labelled``  Measured on the confirmed photos of a detection or segmentation project. A drawn box counts with its short
-              side, and the smallest of all boxes counts. A mask counts with the short side of the box around its
-              largest connected region, because its edge may leave crumbs of a pixel; the smallest photo counts. Each
+              side, and the smallest of all boxes counts. In a mask the largest connected region of each class counts,
+              with the short side of the box around it, if that is at least 3 pixels: the painted edge may leave crumbs.
+              Where no class reaches 3 pixels, the largest region of the photo counts. The smallest photo counts. A
+              small region beside a larger one of the same class is therefore not measured; the settings say so. Each
               photo is measured in its own pixels, nothing is scaled between photos of different resolutions. Other
               projects label whole photos: no size is known there.
 ``stated``    What a manager says must be found, in the settings of the project.
 
 The measured sizes are kept in a small file of the project (``smallest-defect.sqlite``), one row for each photo and
-revision of its label, so a mask is opened once. That file can be deleted at any time.
+revision of its label, so a mask is opened once. The name of its table stands for the rule above: sizes that were
+measured by another rule are not read. That file can be deleted at any time.
 """
 import base64
 from contextlib import closing
@@ -42,11 +45,14 @@ EXCLUSIONS.update(
 
 KEY = "smallestDefectPixels"
 FILE = "smallest-defect.sqlite"
+SIZES = "sizes_by_class"   # another name whenever ``mask_side`` measures differently
 # Opening masks stops after this many seconds. The answer says so (``complete``) and the next one goes on from there.
 BUDGET = 1.5
 # An answer that took t seconds to make is good for this many times t, although the project changed meanwhile: every
 # decision and claim counts the project's revision up, and only very few of them touch a label.
 KEEP = 20
+# A painted region with a shorter side may be a crumb of the edge.
+CRUMB = 3
 _answers = {}
 _guard = threading.Lock()
 
@@ -78,14 +84,19 @@ def box_side(box):
 
 
 def mask_side(png):
-    """The short side of the box around the largest connected region, or None for an empty mask."""
+    """The size of the smallest defect of a mask, or None for an empty one. Each class has a value of its own."""
     with Image.open(io.BytesIO(base64.b64decode(png))) as image:
-        found = (np.asarray(image) > 0).astype(np.uint8)
-    count, _, stats, _ = cv2.connectedComponentsWithStats(found, connectivity=8)
-    if count < 2:
+        values, painted = np.asarray(image), [value for value, count in enumerate(image.histogram()) if value and count]
+    largest = []   # of each class: (area, short side)
+    for value in painted:
+        found = (values == value).astype(np.uint8)
+        x, y, w, h = cv2.boundingRect(found)   # only this part is searched: large photos have several classes too
+        _, _, stats, _ = cv2.connectedComponentsWithStats(found[y:y + h, x:x + w], connectivity=8)
+        region = max(stats[1:], key=lambda row: row[cv2.CC_STAT_AREA])
+        largest.append((region[cv2.CC_STAT_AREA], min(region[cv2.CC_STAT_WIDTH], region[cv2.CC_STAT_HEIGHT])))
+    if not largest:
         return None
-    largest = max(stats[1:], key=lambda row: row[cv2.CC_STAT_AREA])
-    return float(min(largest[cv2.CC_STAT_WIDTH], largest[cv2.CC_STAT_HEIGHT]))
+    return float(min((side for _, side in largest if side >= CRUMB), default=max(largest)[1]))
 
 
 def smallest_box(db):
@@ -107,7 +118,7 @@ def smallest_mask(db, project):
     until = time.monotonic() + BUDGET
     best, complete = None, True
     with closing(_sizes(project)) as sizes, sizes:
-        known = {(pid, revision): side for pid, revision, side in sizes.execute("select photo,revision,side from sizes")}
+        known = {(pid, revision): side for pid, revision, side in sizes.execute(f"select photo,revision,side from {SIZES}")}
         for pid, name, revision in rows:
             if (pid, revision) not in known:
                 if time.monotonic() > until:
@@ -115,7 +126,7 @@ def smallest_mask(db, project):
                     continue
                 (png,) = db.execute("select json_extract(body,'$.maskPng') from photos where id=?", (pid,)).fetchone()
                 known[pid, revision] = side = mask_side(png) if png else None
-                sizes.execute("insert or replace into sizes values(?,?,?)", (pid, revision, side))
+                sizes.execute(f"insert or replace into {SIZES} values(?,?,?)", (pid, revision, side))
             side = known[pid, revision]
             if side is not None and (best is None or side < best[0]):
                 best = side, pid, name
@@ -125,12 +136,13 @@ def smallest_mask(db, project):
 def _sizes(project):
     path = store.v2_dir(project) / FILE
     # ``side`` null: an empty mask.
-    schema = "create table if not exists sizes(photo text primary key, revision integer, side real) without rowid"
+    schema = f"create table if not exists {SIZES}(photo text primary key, revision integer, side real) without rowid"
     for attempt in range(2):
         db = sqlite3.connect(path, timeout=5)
         try:
             db.execute("pragma synchronous=off")   # nothing here is lost for good: a mask is measured again
             db.execute(schema)
+            db.execute("drop table if exists sizes")   # one region for each photo, all classes together
             return db
         except sqlite3.DatabaseError as error:
             db.close()

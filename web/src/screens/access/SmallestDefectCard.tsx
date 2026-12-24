@@ -11,7 +11,14 @@ export const SMALLEST_DEFECT = 'smallest-defect';
 const FOLLOW_MS = 3_000;
 
 /** 프로젝트 설정: 찾아야 하는 가장 작은 불량의 크기. 검토 화면이 필요한 배율을 이 크기에서 셈한다. */
-export function SmallestDefectCard({ projectId }: { projectId: string }) {
+export function SmallestDefectCard({
+  projectId,
+  painted = false,
+}: {
+  projectId: string;
+  /** 불량을 영역으로 칠하는 프로젝트 */
+  painted?: boolean;
+}) {
   const id = useId();
   const card = useRef<HTMLDivElement>(null);
   const { data, error } = useSmallestDefect(projectId);
@@ -106,6 +113,7 @@ export function SmallestDefectCard({ projectId }: { projectId: string }) {
             M.measuring
           )}
         </p>
+        {painted && <p className="small muted">{M.notMeasured}</p>}
       </Card>
     </div>
   );

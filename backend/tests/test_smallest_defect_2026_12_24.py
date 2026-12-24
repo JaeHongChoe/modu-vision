@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 import io
+import sqlite3
 
 from PIL import Image, ImageDraw
 import pytest
@@ -39,15 +41,16 @@ def boxes(api, base, photo, *sizes, reviewed=True):
             json=dict(revision=revision, reviewed=reviewed, boxes=body)).raise_for_status()
 
 
-def paint(api, base, photo, size, *shapes, reviewed=True):
+def paint(api, base, photo, size, *shapes, reviewed=True, classes=("scratch",)):
+    """A shape may name its class as a fifth value: 1, the first one, or 2."""
     revision = next(row for row in api.get(base + "/photos").json()["items"] if row["id"] == photo).get("revision", 0)
     mask = Image.new("L", size)
     for shape in shapes:
-        ImageDraw.Draw(mask).rectangle(shape, fill=1)
+        ImageDraw.Draw(mask).rectangle(shape[:4], fill=shape[4] if len(shape) > 4 else 1)
     out = io.BytesIO()
     mask.save(out, "PNG")
     answer = api.put(f"{base}/photos/{photo}/mask", json=dict(
-        revision=revision, reviewed=reviewed, maskClasses=["scratch"], pngBase64=base64.b64encode(out.getvalue()).decode()))
+        revision=revision, reviewed=reviewed, maskClasses=list(classes), pngBase64=base64.b64encode(out.getvalue()).decode()))
     assert answer.status_code == 200, answer.text
 
 
@@ -83,6 +86,48 @@ def test_the_largest_region_of_a_mask_counts_and_of_these_the_smallest_photo(ser
     (store.v2_dir(project_of(app, base.rsplit("/", 1)[1])) / smallest_defect.FILE).write_bytes(b"no database" * 500)
     smallest_defect._answers.clear()
     assert ask(api, base)["labelled"]["pixels"] == 20
+
+
+def side(size, *shapes):
+    """Of a mask with these rectangles: (left, top, width, height, class)."""
+    mask = Image.new("L", size)
+    for x, y, w, h, value in shapes:
+        ImageDraw.Draw(mask).rectangle((x, y, x + w - 1, y + h - 1), fill=value)
+    out = io.BytesIO()
+    mask.save(out, "PNG")
+    return smallest_defect.mask_side(base64.b64encode(out.getvalue()))
+
+
+def test_each_class_of_a_mask_counts_with_its_largest_region():
+    stain, scratch = (10, 10, 60, 50, 1), (100, 10, 40, 4, 2)
+    assert side((200, 100), stain, scratch) == 4                         # a small one beside a large one of another class
+    assert side((200, 100), stain, (70, 10, 5, 50, 2)) == 5              # they touch: still two regions
+    assert side((200, 100), stain, (100, 10, 40, 4, 1)) == 50            # of the same class: not measured, the card says so
+    assert side((200, 100), stain, (100, 10, 1, 1, 1), (110, 10, 2, 2, 1)) == 50          # crumbs of the painted edge
+    assert side((200, 100), stain, (100, 10, 2, 9, 2)) == 50             # a class that is only a crumb does not count
+    assert side((200, 100), stain, (100, 10, 3, 9, 2)) == 3              # the limit itself counts
+    assert side((200, 100), (5, 5, 2, 30, 1)) == 2                       # the only region of the photo
+    assert side((200, 100), (5, 5, 2, 30, 1), (20, 5, 1, 9, 2)) == 2     # none reaches the limit: the largest one
+    assert side((200, 100)) is None
+
+
+def test_sizes_of_the_old_rule_are_measured_again(server):  # noqa: F811
+    app, api = server
+    base, ids = project(api, "segmentation", [(200, 100)])
+    api.post(base + "/labels", json={"name": "stain"}).raise_for_status()
+    paint(api, base, ids["0.png"], (200, 100), (10, 10, 69, 59, 1), (100, 10, 139, 13, 2), classes=("stain", "scratch"))
+    revision = next(iter(api.get(base + "/photos").json()["items"]))["revision"]
+    file = store.v2_dir(project_of(app, base.rsplit("/", 1)[1])) / smallest_defect.FILE
+    file.unlink(missing_ok=True)
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("create table sizes(photo text primary key, revision integer, side real) without rowid")
+        db.execute("insert into sizes values(?,?,50)", (ids["0.png"], revision))   # all classes as one: the stain
+    smallest_defect._answers.clear()
+    assert ask(api, base)["labelled"] == dict(pixels=4, photoId=ids["0.png"], photoName="0.png")
+    with closing(sqlite3.connect(file)) as db:
+        assert db.execute("select name from sqlite_master where type='table'").fetchall() == [(smallest_defect.SIZES,)]
+        assert db.execute(f"select photo, revision, side from {smallest_defect.SIZES}").fetchall() == [
+            (ids["0.png"], revision, 4)]
 
 
 def test_masks_that_take_too_long_are_measured_by_the_next_question(server, monkeypatch):  # noqa: F811

@@ -45,6 +45,11 @@ describe('확정과 함께 남기는 값', () => {
     expect(record.shareSeenAtNeededScale).toBeNull();
     expect(record.passWithoutEnlargement).toBeNull();
   });
+  it('서버가 받는 범위 안의 값만 남긴다', () => {
+    const record = seenRecord({ ...base, pixels: 0.0001, betweenPressesMs: 3 * 86_400_000 });
+    expect(record.neededScale).toBe(12);
+    expect(record.betweenPressesMs).toBe(86_400_000);
+  });
   it('불합격에는 확대 없이 합격을 남기지 않는다', () => {
     expect(seenRecord({ ...base, pass: false }).passWithoutEnlargement).toBeNull();
   });

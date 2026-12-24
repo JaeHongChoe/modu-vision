@@ -50,6 +50,9 @@ export function passedWithoutEnlargement(
   return !(seen && seen.share > 0);
 }
 
+/** 서버가 받는 두 누름 사이의 가장 긴 시간(24시간). 안내를 띄워 둔 채 더 지났으면 이 값을 남긴다. */
+const LONGEST_MS = 86_400_000;
+
 /** pixels: 가장 작은 불량. view는 그 크기에 필요한 배율로 물은 values()의 값이다. */
 export function seenRecord(input: {
   view: StageValues;
@@ -73,7 +76,8 @@ export function seenRecord(input: {
     overlayOn: input.overlay,
     adjusted: view.adjusted,
     reasons: [...input.reasons],
-    betweenPressesMs: input.betweenPressesMs,
+    betweenPressesMs:
+      input.betweenPressesMs === null ? null : Math.min(input.betweenPressesMs, LONGEST_MS),
     windowWidth: Math.round(view.window.width),
     windowHeight: Math.round(view.window.height),
     devicePixelRatio: view.devicePixelRatio,

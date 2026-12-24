@@ -77,7 +77,7 @@ def request_decision(name, args, target, body):
         return {"revision": _number(args.get("revision"), 1),
                 "policyRevision": _hex(args.get("policyRevision"), 64)}
     schema = {"review_inspection": Review, "review_region": RegionDecision, "confirm_line": LineConfirmation}[name]
-    _require(body.keys() <= schema.model_fields.keys())
+    _require(body.keys() <= schema.model_fields.keys() and "seen" not in body)   # what a page alone can say
     try:
         fields = schema.model_validate(body, strict=True).model_dump()
     except ValidationError:

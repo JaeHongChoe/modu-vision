@@ -171,6 +171,8 @@ test('프로젝트 설정에서 찾아야 하는 가장 작은 불량 크기를 
   await page.goto('/p/recent-screw/settings?fake=fast');
   const card = page.locator('#smallest-defect');
   await expect(card).toContainText('이름표에서 잰 크기가 없습니다.');
+  // 재지 않는 것은 불량을 영역으로 칠하는 프로젝트에서만 말한다.
+  await expect(card).not.toContainText('재지 않습니다');
   await expect(card).toContainText('필요한 배율은 브라우저 배율 100%를 기준으로 계산합니다.');
   const field = card.getByLabel('크기(원본 사진의 픽셀)');
   await field.fill('0.5');

@@ -62,6 +62,9 @@ export const smallestDefect = {
   browserZoom:
     '필요한 배율은 브라우저 배율 100%를 기준으로 계산합니다. 검토하는 동안 브라우저 배율을 100%로 두십시오.',
   labelled: (pixels: number) => `이름표 기준 가장 작은 불량: ${pixelText(pixels)} · `,
+  /** 영역 이름표: 재지 않는 것 (smallest_defect.py의 mask_side) */
+  notMeasured:
+    '같은 사진에서 같은 유형의 더 큰 불량 옆에 있는 작은 불량은 재지 않습니다. 더 작은 불량을 찾아야 하면 크기를 직접 정하십시오.',
   measuring: '이름표에서 가장 작은 불량을 재는 중입니다.',
   notLabelled: '이름표에서 잰 크기가 없습니다. 위치나 영역을 표시하고 확인한 사진이 있어야 잽니다.',
   invalid: '1에서 10,000 사이의 정수를 입력하십시오.',

@@ -280,7 +280,7 @@ I did not look at a real defect on a real photo or at a screen with a display sc
 | The eleven specs of `web/e2e` named below | hosted 51488759035 | 137 passed |
 | `web/e2e-http`: `stage-pages`, `review-state`, `line-review`, `viewer`, `line-confirm-click` | hosted 51489484868 | 18 passed |
 | `web/e2e-team`: `second-check`, `second-check-undo`, `line-review`, `waiting-pass` | hosted 51492719549 | 6 passed |
-| The backend test files that name `visibleMs`, with `test_secondcheck_undo_2026_12_24`, and `test_smallest_defect_2026_12_24` | hosted | not finished when this was written |
+| The 33 backend test files that name `visibleMs` (with `test_secondcheck_undo_2026_12_24`; one more only on the server, below) and `test_smallest_defect_2026_12_24` | hosted 51493919143, at `0a5a187ee`, which differs only in this report | 1,323 passed, 69 expected failures |
 | `test_review_security_third_fx_verdictout_1_2026_12_22` | server | 1 passed, 1 expected failure |
 | The two scripts that generate the types of the interface | server | no difference to the files in the branch |
 

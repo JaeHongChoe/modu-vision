@@ -507,7 +507,10 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     opinion={item.disagreement.opinion}
                     busy={settle.isPending}
                     error={settle.error}
-                    asks={{ guard, state: item.disagreement.settlement }}
+                    asks={{
+                      guard: { ...guard, seen: seenFrom },
+                      state: item.disagreement.settlement,
+                    }}
                     onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
                   />
                 )}

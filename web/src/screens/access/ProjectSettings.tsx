@@ -193,7 +193,7 @@ export function ProjectSettings() {
         )}
       <LabelQualityEntry projectId={id} />
       <RegionCard projectId={id} />
-      <SmallestDefectCard projectId={id} />
+      <SmallestDefectCard projectId={id} painted={project.data?.task === 'segmentation'} />
       {enabled &&
         api &&
         (members.error ? (

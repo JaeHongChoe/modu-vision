@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, useApi, useUndoInspection } from '../../api';
 import type { InspectionRow, SettlementState } from '../../api/inspection';
@@ -8,12 +8,14 @@ import { FormError } from '../../components/FormError';
 import { useToast } from '../../components/Toast';
 import { formatDateTime, formatTimeOfDay } from '../../domain/format';
 import { decisionWord } from '../../domain/inspection';
+import type { SeenRecord } from '../../domain/seenRecord';
 import { inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { ArmedNote } from './ArmedNote';
 import type { ConfirmToken } from './confirmGate';
 import { confirmButtonHandlers, usePendingPass, type ConfirmGuard } from './useConfirmGate';
+import { useSeenPass } from './useSeenPass';
 
 type Verdict = 'OK' | 'NG';
 
@@ -175,15 +177,19 @@ export function SettlePanel({
   busy: boolean;
   error?: unknown;
   asks: SettleAsks;
-  /** visibleMs: 합격으로 정리한 누름까지 사진이 보인 시간 (ms) */
-  onSettle: (decision: Verdict, reason: string, visibleMs?: number) => void;
+  /** visibleMs: 합격으로 정리한 누름까지 사진이 보인 시간 (ms). seen: 누른 순간 화면에 있던 것 */
+  onSettle: (decision: Verdict, reason: string, visibleMs?: number, seen?: SeenRecord) => void;
 }) {
   const [choice, setChoice] = useState<Verdict | null>(null);
   const [reason, setReason] = useState('');
   /** 합격 정리의 첫 누름을 받았다: 무엇이 기록되는지 읽은 뒤 한 번 더 눌러야 기록한다 */
   const [armed, setArmed] = useState(false);
-  const passReady = usePendingPass(armed ? 1 : null);
+  const pendingPass = usePendingPass(armed ? 1 : null);
   const { guard, state, held } = asks;
+  // 첫 확정과 같은 사유(일부만 봄, 원본을 보지 못함)도 이 안내에서 말한다. 합격 정리는 사유가 없어도 한 번 더 묻는다.
+  const disarm = useCallback(() => setArmed(false), []);
+  const seenPass = useSeenPass(guard.seen ?? null, armed, disarm);
+  const passReady = pendingPass && seenPass.ready;
   useEffect(() => {
     if (!guard.open) setArmed(false);
   }, [guard.open]);
@@ -199,9 +205,10 @@ export function SettlePanel({
   const pass = choice === 'OK';
   const settlePass = (token: ConfirmToken) => {
     if (!ready || !pass || !passReady) return;
-    if (!armed) return setArmed(true);
+    const pressed = seenPass.press(true, true);
+    if (pressed.ask) return setArmed(true);
     setArmed(false);
-    onSettle('OK', reason.trim(), token.visibleMs);
+    onSettle('OK', reason.trim(), token.visibleMs, pressed.seen);
   };
   if (held)
     return (
@@ -217,7 +224,7 @@ export function SettlePanel({
       onSubmit={(e) => {
         e.preventDefault();
         // 불합격은 한 번에 기록한다. 합격은 아래 단추의 확정 보호를 거친 누름만 받는다.
-        if (ready && !pass) onSettle(choice, reason.trim());
+        if (ready && !pass) onSettle(choice, reason.trim(), undefined, seenPass.record(false));
       }}
     >
       <h3 id={title}>{M.settle.title}</h3>
@@ -273,7 +280,10 @@ export function SettlePanel({
         </Button>
       </div>
       {armed ? (
-        <ArmedNote id={hint + '-armed'} text={M.settle.passArmed(state?.rejects ?? 0)} />
+        <ArmedNote
+          id={hint + '-armed'}
+          text={seenPass.notice(M.settle.passArmed(state?.rejects ?? 0), RF.passButton)}
+        />
       ) : (
         <div className="small muted" role="status">
           {pass && guard.covered ? RF.notInView : pass && guard.early ? RF.tooEarly : null}
