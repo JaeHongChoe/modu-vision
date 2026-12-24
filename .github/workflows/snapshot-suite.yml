@@ -50,7 +50,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         env:
-          MV_PROCS: '1'
+          MV_PROCS: '3'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run

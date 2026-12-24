@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -13,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    access, inspection, inspection_counts, pass_stops, report_cover, report_evaluation, report_files, report_first_page,
-    report_tables, store,
+    access, inspection, inspection_counts, inspection_evidence, pass_stops, photo_history, report_cover, report_evaluation,
+    report_files, report_first_page, report_tables, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.tests.test_api_v2 import create, imported, relabel, server, train  # noqa: F401
@@ -214,50 +215,169 @@ def test_when_one_person_was_enough(changes, now, span, off):
     assert report_first_page.one_person_was_enough(state, *map(at, span)) is off
 
 
-@pytest.mark.parametrize("draw, value, enough", [
-    (29, 30, False), (30, 30, True), (99, 99, True), (0, 1, False), (99, 100, False), (0, 0, True), (None, 30, False), (None, 0, True)])
-def test_a_pass_an_earlier_version_had_not_drawn_stood(draw, value, enough):
-    at = "2026-12-24T10:00:00+00:00"
-    assert report_first_page.one_person_was_enough(dict(secondCheckPercent=value), at, None, draw) is enough
-    # The share was lowered or raised later: what counts is whether the pass stood at any time.
-    later = dict(secondCheckPercent=100, accessHistory=[
-        dict(event="second_check_percent", at="2026-12-24T11:00:00+00:00", previous=value, current=100)])
-    assert report_first_page.one_person_was_enough(later, at, None, draw) is enough
+def cut_record(at, *changes):
+    """A record of the project's access that was cut at its limit: its first entry is of ``at``."""
+    changes = [dict(event="second_check_percent", at=when, previous=before, current=after) for when, before, after in changes]
+    return [dict(event="assign", at=at)] * (access.HISTORY_LIMIT - len(changes)) + changes
 
 
-def test_a_setting_from_before_a_cut_record_proves_nothing():
+def test_a_setting_that_cannot_be_known_is_neither_on_nor_off():
     at = lambda clock: f"2026-12-24T{clock}:00+00:00"  # noqa: E731
-    other = [dict(event="assign", at=at("12:00"))] * (access.HISTORY_LIMIT - 1)
-    state = dict(secondCheckPercent=100, accessHistory=other + [
-        dict(event="second_check_percent", at=at("13:00"), previous=0, current=100)])
-    assert report_first_page.one_person_was_enough(state, at("10:00"), at("11:00")) is False
-    assert report_first_page.one_person_was_enough(state, at("10:00")) is True   # off from 12:00 to 13:00 at least
+    enough = report_first_page.one_person_was_enough
+    state = dict(secondCheckPercent=100, accessHistory=cut_record(at("12:00"), (at("13:00"), 0, 100)))
+    assert enough(state, at("10:00"), at("11:00")) is None
+    assert enough(state, at("10:00")) is True   # off from 12:00 to 13:00 at least
+    assert enough(state, at("14:00")) is False
+    assert enough(dict(secondCheckPercent=100, accessHistory=cut_record(at("12:00"))), at("10:00")) is None
+    assert enough(dict(secondCheckPercent=100, accessHistory=cut_record("no time")), at("14:00")) is None
+    # A time that cannot be read: of the pass, of what came after it, of the change of the setting.
+    switched = lambda when: dict(secondCheckPercent=100, accessHistory=[  # noqa: E731
+        dict(event="second_check_percent", at=when, previous=0, current=100)])
+    assert enough(switched(at("12:00")), "no time") is enough(switched(at("12:00")), None) is None
+    assert enough(switched(at("12:00")), at("10:00"), "no time") is None
+    assert enough(switched("no time"), at("10:00")) is None
+    # The setting was the same all along: no time is needed.
+    assert enough(dict(secondCheckPercent=100), "no time") is False
+    assert enough(dict(secondCheckPercent=0), "no time", at("11:00")) is True
 
 
-def test_passes_an_earlier_version_had_not_drawn_are_taken_back(reviewers):  # noqa: F811
-    """The check stood at 1 to 99 %: a pass that was not drawn stood then and waits now."""
+CANNOT_TELL = "당시 합격이었는지 확인할 수 없는 재검 사진이"
+
+
+@pytest.mark.parametrize("unknown", ["cut record", "time of the pass", "time of the setting"])
+def test_a_pass_nobody_can_say_of_whether_it_stood_has_a_line_of_its_own(reviewers, unknown, tmp_path):  # noqa: F811
+    """This version recorded the passes. Photos 1 and 2 are known to have stood, of 3 to 5 nobody can say."""
+    api, _, base, project = reviewers
+    run = upload(api, base, [f"{n}.png" for n in range(1, 7)])
+    summary = terminal(api, run)
+    for pid in range(1, 6):
+        decide(api, run, summary, pid, "OK", 0).raise_for_status()
+    for pid in (1, 2):   # passes of the released version stood whatever the setting was
+        as_released(project, run, pid)
+    second_check(api, base, 100)
+    tables = report(api, project, run)
+    assert "합격 5장을" in said(tables, TAKEN_BACK)[0] and said(tables, CANNOT_TELL) == []
+    later = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+    if unknown == "cut record":
+        with store.transaction(project) as state:
+            state["accessHistory"] = cut_record(later)
+    elif unknown == "time of the setting":
+        with store.transaction(project) as state:
+            for entry in state["accessHistory"]:
+                if entry["event"] == "second_check_percent":
+                    entry["at"] = "no time"
+    else:
+        with inspection.connection(inspection.home(project) / run_id(run)) as db:
+            db.execute("update decisions set at='no time' where pid in (3,4,5)")
+    tables = report(api, project, run)
+    rows = photos(tables)
+    assert "합격 2장을" in said(tables, TAKEN_BACK)[0] and said(tables, SENT_BACK) == []
+    sentence, = said(tables, CANNOT_TELL)
+    marked = [pid for pid, row in rows.items() if row.get(pass_stops.RECORDED_HEADING) == report_first_page.UNTOLD]
+    assert marked == [3, 4, 5]
+    assert sentence.endswith(f"{CANNOT_TELL} 3장 있습니다(당시 판정 ‘합격 여부 확인 불가’). 이 사진은 위의 합격 수에 넣지 않았습니다.")
+    assert {rows[pid]["현재 판정"] for pid in marked} == {"재검"}
+    assert tables.cover.notes.index(sentence) == tables.cover.notes.index(said(tables, TAKEN_BACK)[0]) + 1
+    page, cells = written(tables, tmp_path)
+    assert sentence in page and any(sentence in cell for cell in cells)
+
+
+def test_a_pass_nobody_can_say_of_is_not_counted_among_the_photos_sent_back(reviewers):  # noqa: F811
+    """Taken back by hand afterwards: it stands in the line of its own only, and that line names no sentence above it."""
+    api, _, base, project = reviewers
+    second_check(api, base, 100)
+    run = upload(api, base, ["a.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "OK", 0).raise_for_status()
+    undo_at(api, run, summary, 1, 1)
+    assert said(report(api, project, run), CANNOT_TELL) == []   # the record is whole: it had only waited
+    with store.transaction(project) as state:
+        state["accessHistory"] = cut_record((datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat())
+    tables = report(api, project, run)
+    sentence, = said(tables, CANNOT_TELL)
+    assert " 1장 있습니다" in sentence and "위의" not in sentence
+    assert said(tables, TAKEN_BACK) == said(tables, SENT_BACK) == []
+    row = photos(tables)[1]
+    assert row[pass_stops.RECORDED_HEADING] == report_first_page.UNTOLD
+    assert row[pass_stops.HEADING] == reason_message("decision_undone")
+
+
+def as_released(project, run, pid, *rows):
+    """The history of a photo as the released version of 2026-12-17 wrote it: rows without an action beside them.
+    ``rows``: (event, previous, decision, actor, at)."""
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        photo_history.schema(db)
+        db.execute("delete from decision_actions where pid=?", (pid,))
+        if rows:
+            db.execute("delete from decisions where pid=?", (pid,))
+            for revision, (event, previous, decision, actor, at) in enumerate(rows, 1):
+                db.execute("insert into decisions values(?,?,?,?,?,?,?)", (pid, revision, event, previous, decision, actor, at))
+            _, _, decision, actor, at = rows[-1]
+            db.execute("update photos set decision=?,reviewer=?,reviewedAt=? where id=?",
+                       (decision, actor if decision else None, at if decision else None, pid))
+
+
+@pytest.mark.parametrize("share", [1, 30, 99, 100])
+def test_every_pass_of_the_released_version_stood_and_is_taken_back(reviewers, share):  # noqa: F811
+    """In the release of 2026-12-17 the second check held no pass back, at any setting: its papers said 합격 and the file
+    went to the pass folder. A pass this version recorded under the same setting waited from the start."""
     api, _, base, project = reviewers
     run = upload(api, base, [f"{n}.png" for n in range(1, 7)])
     summary = terminal(api, run)
     second_check(api, base, 100)
     for pid in range(1, 7):
         decide(api, run, summary, pid, "OK", 0).raise_for_status()
-    draws = {pid: report_first_page.earlier_draw(run_id(run), pid, 1) for pid in range(1, 6)}
-    share = max(1, max(draws.values()))
-    stood = {pid for pid, draw in draws.items() if draw >= share}
-    assert stood and len(stood) < 5, draws   # the share is chosen so that some were drawn and some were not
     with store.transaction(project) as state:
         state["secondCheckPercent"] = share
         state["accessHistory"] = [e for e in state["accessHistory"] if e["event"] != "second_check_percent"]
     assert said(report(api, project, run), TAKEN_BACK) == []   # this version recorded them: they waited from the start
-    with inspection.connection(inspection.home(project) / run_id(run)) as db:
-        db.execute("delete from decision_actions where pid<6")   # the rows as the earlier version wrote them
+    for pid in range(1, 6):
+        as_released(project, run, pid)
     tables = report(api, project, run)
     sentence, = said(tables, TAKEN_BACK)
-    assert f"합격 {len(stood)}장을" in sentence, (sentence, draws, share)
+    assert "합격 5장을" in sentence, sentence
     rows = photos(tables)
-    assert {pid for pid in rows if rows[pid].get(pass_stops.RECORDED_HEADING) == "합격"} >= stood
+    assert {rows[pid].get(pass_stops.RECORDED_HEADING) for pid in range(1, 6)} == {"합격"}
     assert {rows[pid]["처리 상태"] for pid in rows} == {"두 사람 확인 대기"}
+
+
+@pytest.mark.parametrize("action", ["none", "frozen", "unverified"])
+def test_a_pass_of_the_released_version_stood_until_the_next_row(reviewers, action):  # noqa: F811
+    """However this version keeps the row of the earlier one, the pass counts, also when something came after it."""
+    api, other, base, project = reviewers
+    second_check(api, base, 100)
+    run = upload(api, base, ["a.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "OK", 0).raise_for_status()
+    as_released(project, run, 1)
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        meta = dict(frozen=dict(kind=verdicts.LEGACY, state=dict(decision="OK")),
+                    unverified=dict(kind=verdicts.DECIDE, verdict="OK", unverified=True)).get(action)
+        if meta:
+            db.execute("insert into decision_actions values(1,1,?)", (json.dumps(meta),))
+    assert "합격 1장을" in said(report(api, project, run), TAKEN_BACK)[0]
+    decide(other, run, summary, 1, "NG", 1, override=True).raise_for_status()   # the next row, by this version
+    decide(api, run, summary, 1, "OK", 2, override=True).raise_for_status()
+    tables = report(api, project, run)
+    assert photos(tables)[1]["현재 판정"] == "재검" and "합격 1장을" in said(tables, TAKEN_BACK)[0]
+
+
+def test_a_pass_the_released_version_took_over_from_another_inspection_is_not_counted(reviewers):  # noqa: F811
+    """That version wrote it as the first decision, with the time of the other inspection, and an undo of it cleared the
+    mark of where it came from."""
+    api, _, base, project = reviewers
+    run = upload(api, base, ["a.png", "b.png"])
+    summary = terminal(api, run)
+    for pid in (1, 2):
+        decide(api, run, summary, pid, "OK", 0).raise_for_status()
+        undo_at(api, run, summary, pid, 1)
+    now = datetime.now(timezone.utc)
+    before, here, after = (now - timedelta(days=1)).isoformat(), now.isoformat(), (now + timedelta(seconds=1)).isoformat()
+    as_released(project, run, 1, ("decision", None, "OK", "inspector", before), ("undo", "OK", None, "inspector", after))
+    as_released(project, run, 2, ("decision", None, "OK", "inspector", here), ("undo", "OK", None, "inspector", after))
+    tables = report(api, project, run)
+    assert [photos(tables)[pid]["현재 판정"] for pid in (1, 2)] == ["재검", "재검"]
+    assert "합격 1장을" in said(tables, TAKEN_BACK)[0]   # the second photo; its pass was given in this inspection
 
 
 def test_a_pass_an_earlier_version_left_without_a_history_is_taken_back(reviewers):  # noqa: F811
@@ -489,6 +609,42 @@ def test_a_good_and_a_defect_opinion_are_a_disagreement_in_whatever_order_they_c
     assert dict(tables.cover.facts)["의견이 달랐던 사진"] == "1장 · 이 가운데 담당자가 이견을 정리한 사진 0장", changed(tables)
     page, cells = written(tables, tmp_path)
     assert "의견이 달랐던 사진" in cells and "의견이 달랐던 사진" in page
+
+
+DISPUTED = "의견이 달랐던 사진"
+
+
+@pytest.mark.parametrize("story, disputed", [
+    # One person undid and decided again, or one took theirs back and another decided: nobody disagreed.
+    ((("OK", "inspector"), (None, "inspector"), ("OK", "inspector")), False),
+    ((("NG", "inspector"), (None, "inspector"), ("OK", "inspector")), False),
+    ((("OK", "inspector"), (None, "inspector"), ("NG", "inspector")), False),
+    ((("OK", "inspector"), (None, "inspector"), ("OK", "lead")), False),
+    # Two people said the opposite of each other, also when the first of them had undone something before.
+    ((("OK", "inspector"), ("NG", "lead")), True),
+    ((("NG", "inspector"), ("OK", "lead")), True),
+    ((("OK", "inspector"), (None, "inspector"), ("NG", "inspector"), ("OK", "lead")), True),
+])
+@pytest.mark.parametrize("frozen", [False, True])
+def test_who_undid_and_decided_again_in_the_released_version_disagreed_with_nobody(reviewers, story, disputed, frozen):  # noqa: F811
+    """The rows as the released version wrote them, without actions; ``frozen``: this version has already kept what they
+    left (``photo_history.keep_frozen``)."""
+    api, _, base, project = reviewers
+    run = upload(api, base, ["a.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "OK", 0).raise_for_status()
+    start, rows, before = datetime.now(timezone.utc), [], None
+    for place, (decision, who) in enumerate(story):
+        rows.append(("decision" if decision else "undo", before, decision, who, (start + timedelta(seconds=place)).isoformat()))
+        before = decision
+    as_released(project, run, 1, *rows)
+    if frozen:
+        with inspection.connection(inspection.home(project) / run_id(run)) as db:
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            history = photo_history.History(db, 1, photo_history.row_of(db, 1), inspection_evidence.read(db, 1) or {}, spec)
+            assert history.keep_frozen() is any(decision is None for decision, _ in story)
+    line = dict(report(api, project, run).cover.facts).get(DISPUTED)
+    assert line == ("1장 · 이 가운데 담당자가 이견을 정리한 사진 0장" if disputed else None)
 
 
 def test_an_answer_of_the_second_check_list_shows_the_verdict_it_disagrees_with(reviewers):  # noqa: F811

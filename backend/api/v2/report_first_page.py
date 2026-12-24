@@ -4,7 +4,6 @@ The tables behind the first page keep the rows. A sentence here counts rows of t
 the first page never says more than the tables of the same file show."""
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import Counter
 from datetime import datetime, timezone
@@ -24,6 +23,7 @@ def in_zone(text, zone):
 # ---------------------------------------------------------------- passes that are none any more
 
 PASS = "합격"
+UNTOLD = "합격 여부 확인 불가"   # ‘당시 판정’ of a pass nobody can say of whether it stood
 DISPUTED_HERE = "이 검사에서 두 사람의 의견이 달라 다시 확인해야 합니다."
 # The state of a photo whose result is not used any more, as its row says it (‘처리 상태’).
 MODEL_STOPPED = "모델 사용 중지 · 원본 재검 필요"
@@ -46,66 +46,60 @@ def _moment(value):
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
-def earlier_draw(run, pid, revision):
-    """The place of a decision (0 to 99) in the draw of an earlier version, which asked a second person about a share of
-    the decisions only: at N % those whose place is below N. The place follows from the decision's own name."""
-    return int(hashlib.sha256(f"inspection/{run}-{pid}/{revision}".encode()).hexdigest(), 16) % 100
-
-
-def one_person_was_enough(state, start, end=None, draw=None):
+def one_person_was_enough(state, start, end=None):
     """Did a pass that one person gave at ``start`` stand at some time until ``end`` (None: now)? It did while the
-    two-person check was off. While it stood at 1 to 99 %, a pass that an earlier version recorded stood when that
-    version had not drawn it (``draw``: ``earlier_draw``); this version reads such a setting as on for every pass, so a
-    pass it recorded itself (``draw`` None) waited from the start.
+    two-person check was off; 1 to 99 % is read as on for every pass (``review_claims.percent``). Only for a pass this
+    version recorded: in the released earlier version the check held no pass back (``TakenBack``).
 
     Read from the changes of the setting the project keeps (``access.audit``); without one the setting never changed.
-    Nothing is known from before the first entry of a record that was cut at its limit, and a time that cannot be read
-    proves nothing: False."""
-    history, changes = state.get("accessHistory") or [], []
-    for entry in history:
-        if entry.get("event") == access.PERCENT_EVENT:
-            at = _moment(entry.get("at"))
-            if at is None:
-                return False
-            changes.append((at, entry))
-    start, end = _moment(start), None if end is None else _moment(end)
-    known = _moment(history[0].get("at")) if len(history) >= access.HISTORY_LIMIT else None
-    if start is None or known is None and len(history) >= access.HISTORY_LIMIT:
-        return False
+    None: nobody can say. Nothing is known from before the first entry of a record that was cut at its limit, and a time
+    that cannot be read gives no order; neither matters when the setting was the same all along."""
+    history = state.get("accessHistory") or []
+    changes = [(_moment(entry.get("at")), entry) for entry in history if entry.get("event") == access.PERCENT_EVENT]
+    cut = len(history) >= access.HISTORY_LIMIT
+    known = _moment(history[0].get("at")) if cut else None
 
-    def stood(value):
-        return (review_claims.percent(dict(secondCheckPercent=value)) == 0
-                or draw is not None and type(value) is int and 0 < value < 100 and draw >= value)
+    def off(value):
+        return review_claims.percent(dict(secondCheckPercent=value)) == 0
 
-    # The setting before the first change that is kept, then after each change, up to the setting of now.
-    spans = [(known, stood(changes[0][1].get("previous", 0)))] if changes else []
-    spans += [(at, stood(entry.get("current", 0))) for at, entry in changes[:-1]]
-    spans.append((changes[-1][0] if changes else known, stood(state.get("secondCheckPercent", 0))))
-    for index, (since, enough) in enumerate(spans):
-        until = spans[index + 1][0] if index + 1 < len(spans) else None
-        if enough and (until is None or until > start) and (end is None or since is None or since < end):
+    # (since when, off?): the setting before the first change that is kept, then after each change, up to that of now.
+    spans = [(known, off(changes[0][1].get("previous", 0)))] if changes else []
+    spans += [(at, off(entry.get("current", 0))) for at, entry in changes[:-1]]
+    spans.append((changes[-1][0] if changes else known, off(state.get("secondCheckPercent", 0))))
+    if end is None and spans[-1][1]:
+        return True   # it stands under the setting of now
+    if not cut and len({enough for _, enough in spans}) == 1:
+        return spans[0][1]
+    since, until = _moment(start), None if end is None else _moment(end)
+    if since is None or end is not None and until is None or cut and known is None or any(at is None for at, _ in changes):
+        return None
+    for index, (begins, enough) in enumerate(spans):
+        ends = spans[index + 1][0] if index + 1 < len(spans) else None
+        if enough and (ends is None or ends > since) and (until is None or begins is None or begins < until):
             return True
-    return False
+    return None if cut and since < known else False
 
 
 class TakenBack:
     """Which photos of one inspection were a pass in it and are re-check now, which others wait for a person again, and
-    of which the result itself is not used any more (``withdrawn``). A photo is in one of the three at most.
+    of which the result itself is not used any more (``withdrawn``). Of some passes nobody can say whether they stood
+    (``untold``). A photo is in one of the four at most.
 
     A photo was a pass here when the inspection itself passed it (no hold of an earlier inspection on it), or when a
-    person passed it in this inspection and that pass stood: one person was enough (the two-person check was off, or an
-    earlier version had not drawn the pass for it), or a second person agreed, or a manager settled it as good. A pass
-    that has only waited for its second person was re-check from the start, and a decision taken over from another
-    inspection was given there: neither is counted here."""
+    person passed it in this inspection and that pass stood: one person was enough (the two-person check was off), or a
+    second person agreed, or a manager settled it as good. In the released earlier version one person's pass stood at
+    every setting: the second check was shown beside the verdict and held no pass back. A pass that has only waited for
+    its second person was re-check from the start, and a decision taken over from another inspection was given there:
+    neither is counted here. ``created``: when the inspection was created."""
 
-    def __init__(self, db, state, run, histories):
-        self.state, self.run, self.histories = state, run, histories
+    def __init__(self, db, state, run, histories, created=None):
+        self.state, self.run, self.histories, self.created = state, run, histories, _moment(created)
         tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
         self.actions = {}
         if "decision_actions" in tables:
             for pid, revision, body in db.execute("select pid,revision,body from decision_actions"):
                 self.actions[pid, revision] = json.loads(body)
-        self.passes, self.others, self.reasons, self.waiting = [], [], {}, set()
+        self.passes, self.untold, self.others, self.reasons, self.waiting = [], [], [], {}, set()
         self.withdrawn = dict.fromkeys((MODEL_STOPPED, INPUT_REFUSED), 0)
 
     def read(self, pid, automatic, value, final, waiting, details):
@@ -117,8 +111,9 @@ class TakenBack:
         if final != "REVIEW" and not waiting:
             return
         blocked = details.get("needsReview")
-        if self._inspection_passed(pid, automatic, details) or self._person_passed(pid, value, waiting, details):
-            self.passes.append(pid)
+        stood = self._inspection_passed(pid, automatic, details) or self._person_passed(pid, value, waiting, details)
+        if stood is not False:
+            (self.untold if stood is None else self.passes).append(pid)
             if waiting:
                 self.waiting.add(pid)
         elif blocked:
@@ -144,24 +139,40 @@ class TakenBack:
         return base.get("known", True) is not False and not base.get("source")
 
     def _person_passed(self, pid, value, waiting, details):
-        rows = self.histories.get(pid) or []
-        if not rows:   # an earlier version kept a decision without a history, and asked no second person about it
+        """True, False, or None: a person passed it, and nobody can say whether one person was enough then."""
+        rows, stood = self.histories.get(pid) or [], False
+        if not rows:   # an earlier version kept a decision without a history
             return value.get("decision") == "OK" and not details.get("sourceRun")
         for index, row in enumerate(rows):
             if row["decision"] != "OK" or row["event"] not in ("decision", "settlement"):
                 continue
-            kind = self.actions.get((pid, row["revision"]), {}).get("kind")
-            if kind == verdicts.CARRIED or kind is None and row["revision"] == 1 and details.get("sourceRun"):
-                continue   # taken over; an earlier version wrote that as a decision
+            action = self.actions.get((pid, row["revision"]), {})
+            kind = action.get("kind")
+            # A row without an action of its own was written by an earlier version, or stands for a decision that version
+            # left without a history (``photo_history``: no action, what was left frozen, or ``unverified``).
+            earlier = kind in (None, verdicts.LEGACY) or bool(action.get("unverified"))
+            if kind == verdicts.CARRIED or earlier and self._taken_over(row, details):
+                continue
+            if earlier:
+                return True   # it stood until the next row, whatever the two-person check was set to
             last = index + 1 == len(rows)
-            # A row without an action of its own was written by an earlier version (``photo_history``).
-            draw = earlier_draw(self.run, pid, row["revision"]) if kind in (None, verdicts.LEGACY) else None
             until = None if last else rows[index + 1]["at"]
-            if one_person_was_enough(self.state, row["at"], until, draw) or self._agreed(pid, row):
+            enough = one_person_was_enough(self.state, row["at"], until)
+            if enough or self._agreed(pid, row):
                 return True
             if row["event"] == "settlement" and not (last and waiting):
                 return True
-        return False
+            if enough is None:
+                stood = None
+        return stood
+
+    def _taken_over(self, row, details):
+        """An earlier version wrote a decision taken over from another inspection as the first decision, and forgot where
+        it came from with the next action. Nobody decides in an inspection before it was created."""
+        if row["revision"] != 1:
+            return False
+        at = _moment(row["at"])
+        return bool(details.get("sourceRun")) or at is not None and self.created is not None and at < self.created
 
     def _agreed(self, pid, row):
         results = self.state.get("reviewResults")
@@ -171,16 +182,18 @@ class TakenBack:
 
     def tell(self, recorded, stopped):
         """Fill the two columns the sentences point to. ``recorded``: what was said at the time; ``stopped``: why the
-        photo is no pass now. Returns the three numbers of the first page, the last one by the state of the rows."""
+        photo is no pass now. Returns the numbers of the first page, the last one by the state of the rows."""
         stopped.update({pid: dict(message=reason) for pid, reason in self.reasons.items()})
-        for pid in self.passes:
+        recorded.update(dict.fromkeys(self.untold, UNTOLD))
+        for pid in [*self.passes, *self.untold]:
             recorded.setdefault(pid, PASS)
             # A pass that waits for its second person says so in the state of its row, as at every exit; it is no stop.
             if pid not in stopped and pid not in self.waiting:   # taken back by hand, and nothing else holds the photo
                 undone = (self.histories.get(pid) or [dict(event=None)])[-1]["event"] == "undo"
                 stopped[pid] = dict(message=reason_message("decision_undone" if undone else "changed_evidence"))
-        passes = set(self.passes)
-        return dict(taken_back=len(passes), sent_back=len(set(self.others) | set(stopped) - passes),
+        passes = {*self.passes, *self.untold}
+        return dict(taken_back=len(self.passes), untold=len(self.untold),
+                    sent_back=len(set(self.others) | set(stopped) - passes),
                     withdrawn={state: count for state, count in self.withdrawn.items() if count})
 
 
@@ -190,6 +203,10 @@ def taken_back_notes(returned):
     notes = []
     if taken_back:
         notes.append(f"판정한 뒤의 변경으로 합격 {taken_back:,}장을 재검으로 표시했습니다. 당시 판정과 이유는 ‘사진별 판정’에 있습니다.")
+    if untold := (returned or {}).get("untold"):
+        above = " 이 사진은 위의 합격 수에 넣지 않았습니다." if taken_back else ""
+        notes.append(f"판정 당시의 두 사람 확인 설정을 알 수 없어 당시 합격이었는지 확인할 수 없는 재검 사진이 {untold:,}장 "
+                     f"있습니다(당시 판정 ‘{UNTOLD}’).{above}")
     if sent_back:
         notes.append(f"이견, 되돌린 판정, 앞선 검사의 판정 등 판정 기록의 사유로 사람이 다시 확인해야 하는 사진이 {sent_back:,}장 있습니다. "
                      "사진별 이유는 ‘사진별 판정’의 이유 열에 있습니다.")
@@ -211,8 +228,9 @@ class Disputes:
     """The disagreements of one inspection, told as the history holds them (``decision_actions``): the rows of
     ‘판정 변경 이력’ get the verdict that was disputed, the opinion against it, the settled verdict and the lead's
     reason, and the first page counts photos, not answers. Counted is every photo on which two opinions stood against
-    each other at some time (``verdicts.unsettled``), in whatever order they came: a reject after a pass too. A row an
-    earlier version wrote without its action stays as it is."""
+    each other at some time (``verdicts.unsettled``), in whatever order they came: a reject after a pass too. One person
+    who took a decision back and decided again is none. A row an earlier version wrote without its action stays as it
+    is."""
 
     def __init__(self, db, state, run, spec, histories, human, changes):
         self.db, self.state, self.run = db, state, run
@@ -260,7 +278,8 @@ class Disputes:
         from .decision_records import ODD
 
         try:
-            said = opinions.with_agreements(self._history(pid).actions(), self.run, pid, self.state)
+            history = self._history(pid)
+            said = opinions.with_agreements(_plain(history), self.run, pid, self.state)
             return any(verdicts.unsettled(dict(events=said[:end])) for end in range(2, len(said) + 1))
         except ODD:   # a history that cannot be interpreted says nothing here; its pass is held elsewhere
             return False
@@ -296,6 +315,17 @@ class Disputes:
     def _rejected_before(self, pid, revision):
         return any(verdicts.objects(event) for event in self._history(pid).actions()
                    if event["kind"] == verdicts.REGION or event["rev"] < revision)
+
+
+def _plain(history):
+    """The actions of a photo, in which a decision of an earlier version is a decision. After an undo of that version the
+    last of its rows is kept as what it left (``photo_history``, ``LEGACY``), and read as an open dispute even when it is
+    a plain decision. Here it is what its row says: that person's opinion, which disagrees only with someone else's."""
+    decided = {revision: decision for revision, event, _, decision, _, _ in history.rows
+               if event == "decision" and decision is not None}
+    return [dict(event, kind=verdicts.DECIDE, verdict=decided[event["rev"]], unverified=True,
+                 sorting=bool(event.get("sorting") or (event.get("state") or {}).get("sorting")))
+            if event["kind"] == verdicts.LEGACY and event["rev"] in decided else event for event in history.actions()]
 
 
 # ---------------------------------------------------------------- figures of the training time

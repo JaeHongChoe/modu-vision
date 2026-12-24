@@ -795,7 +795,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             with decision_records.connection(store.v2_dir(project)) as ledger:
                 unconfirmed, stopped, heading = _standing(project, db, spec, jid, current, ledger)
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
-        taken = report_first_page.TakenBack(db, current, jid, histories)
+        taken = report_first_page.TakenBack(db, current, jid, histories, spec.get("createdAt"))
         for raw in db.execute("select * from photos order by id"):
             pid = raw["id"]
             stored = raw["decision"]

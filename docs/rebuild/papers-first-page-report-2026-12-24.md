@@ -9,13 +9,21 @@ New logic is in `backend/api/v2/report_first_page.py`. The backend tests are in 
 | Point | Commit | Test (in the test file, unless another file is named) |
 | --- | --- | --- |
 | P1 (a): photos whose result was withdrawn have a sentence and a number of their own | `56c249d6f` | `test_passes_whose_model_was_stopped_have_a_sentence_and_a_number_of_their_own` |
-| P1 (b): a pass that a partial two-person check had not drawn counts as a pass that stood | `2d596f049` | `test_passes_an_earlier_version_had_not_drawn_are_taken_back`, `test_a_pass_an_earlier_version_had_not_drawn_stood`, `test_a_pass_an_earlier_version_left_without_a_history_is_taken_back`, `test_a_setting_from_before_a_cut_record_proves_nothing` |
+| P1 (b): a pass that a partial two-person check had not drawn counts as a pass that stood. Corrected by Q1 below | `2d596f049` | `test_a_pass_an_earlier_version_left_without_a_history_is_taken_back`; the other tests are replaced by those of Q1 and Q3 |
 | P2: two opinions against each other are a disagreement in whatever order they came | `9123fdb79` | `test_a_good_and_a_defect_opinion_are_a_disagreement_in_whatever_order_they_came` (both orders) |
 | P3: what was inspected outside the chosen period is counted in records | `6e923639a` | `test_what_was_inspected_outside_the_period_is_counted_in_records`, `SheetFigures.test.tsx` |
 | P4: the evaluation sheet page and the line of the saved ledger file were looked at. The look found that the file was named `project_…` when the ledger page was opened directly; the name now comes from the project list as well | `cd8bb7837` | `web/e2e/line.spec.ts` (결정 기록: yyyy-mm-dd 기간 …), section 4 |
 | P5: the first page says when nobody can tell whether something changed | `2db4ce15d` | `test_a_model_whose_training_kept_no_record_says_that_a_change_cannot_be_told`, `test_the_page_of_a_deleted_model_says_that_a_change_cannot_be_told` |
 | P6: the values of the four tiles stay the same after a label change | `871f70147` | `test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_training_time` |
 | Small: 한 사람 이상이 불합격으로 판정했습니다 | `ec8ab0030` | `test_a_settlement_and_a_dispute_are_told_with_their_verdicts_and_the_leads_reason` |
+
+**Third round.** The branch was examined again at `1e330f501` and came back with three points.
+
+| Point | Commit | Test |
+| --- | --- | --- |
+| Q1: every pass of the released version stood until the next row, whatever its second check was set to. This corrects P1 (b) | `0a364182e` | `test_every_pass_of_the_released_version_stood_and_is_taken_back` (1, 30, 99 and 100 %), `test_a_pass_of_the_released_version_stood_until_the_next_row` (no action, frozen, `unverified`), `test_a_pass_the_released_version_took_over_from_another_inspection_is_not_counted` |
+| Q2: one person who undid and decided again disagreed with nobody | `e63aac05d` | `test_who_undid_and_decided_again_in_the_released_version_disagreed_with_nobody` (seven histories, each before and after this version has kept the rows) |
+| Q3 (a): the passes of which nobody can say whether they stood have a line of their own and a mark in their rows | `e8a268190` | `test_a_pass_nobody_can_say_of_whether_it_stood_has_a_line_of_its_own` (cut record, time of the pass, time of the setting), `test_a_pass_nobody_can_say_of_is_not_counted_among_the_photos_sent_back`, `test_a_setting_that_cannot_be_known_is_neither_on_nor_off` |
 
 ## 1. Points, places and tests
 
@@ -31,17 +39,17 @@ Two kinds of photo are never counted as "taken back":
 - a pass that has only ever waited for its second person,
 - a decision taken over from another inspection.
 
-**A partial two-person check.** An earlier version let the check stand at 1 to 99 % and drew a share of the passes. A pass that was not drawn stood and was handed out; this version reads such a setting as on, so the pass waits now. **The kept records tell which passes those are, so they are counted** (`one_person_was_enough`, `earlier_draw`):
+**Passes of the released version.** In the release of 2026-12-17 the second check held no pass back, at any setting, 100 % too. Its report, its CSV and its pass folder took the verdict from the decision alone; the open second check stood in a column beside it. Under this version the same passes wait for a second person, so they are passes that were taken back.
 
-- The draw follows from the inspection, the photo and the number of the decision, so it can be repeated today.
-- The project keeps every change of the setting with its time.
-- The released earlier version wrote no action beside a decision, and this version always does. A pass with an action was therefore given while the setting already read as on. It waited from the start and is not counted.
+- A row without an action of its own is from that version. The history shows it in three forms: no action, a row that was kept frozen (`LEGACY`), or an action marked `unverified`, which stands for a decision without a history. Such a pass stood until the next row, whatever the setting was.
+- A decision taken over from another inspection stays excluded. The released version wrote it as the first decision and cleared the mark of its origin with the next action. The branch therefore also excludes a first decision that is older than the inspection itself, because nobody can decide in an inspection before it exists. One case remains: a decision that was made in the other inspection after this one had been created, and was then taken over and undone. It is counted as given here.
+- A row with an action is from this version, or from a build of 2026-12-20 to 2026-12-23. It is read by the setting: 1 to 99 % counts as on for every pass. Those builds still drew a share of the passes, and a pass they had not drawn stood; it is not counted. They were never released.
 
-Two limits remain. Unreleased builds of 2026-12-19 to 2026-12-23 wrote actions and still drew; a pass from such a build under a partial check is not counted. The project keeps the last 10,000 changes of access; about a time before the first kept entry nothing is claimed.
+**Passes of which nobody can say.** For a row with an action the setting at that time decides. It cannot be known when the pass is older than the first entry of a record that was cut at 10,000 entries, or when the time of the pass, of the next row or of a change of the setting cannot be read. These photos are in no other number. They have a line directly below the passes, and their rows say 합격 여부 확인 불가 in 당시 판정. The line appears only when the answer is really open: when the kept record is whole and the setting was the same all along, no time is needed to answer. A photo that also has another proof of a pass (a second person agreed) is counted as a pass.
 
-**A result that was withdrawn** (a stopped model, a picture format that cannot be read) is neither of the two. Such photos have a third sentence with their own number, broken down by the state their row shows in 처리 상태. The report counts exactly the rows with these states.
+**A result that was withdrawn** (a stopped model, a picture format that cannot be read) is none of these. Such photos have a sentence with their own number, broken down by the state their row shows in 처리 상태. The report counts exactly the rows with these states.
 
-Photos that only went back to a person have their own sentence and their own number. The three numbers count different photos and are never added. `report_tables.py:798` creates the reader, `:873` fills the columns 당시 판정 and 지금 합격으로 내보내지 않는 이유, and `report_cover.py:1085` writes the sentences. Every photo of the first sentence has 당시 판정 and a reason in its row. For a pass that waits for its second person the reason is the state 두 사람 확인 대기, as at every other exit of the product. For every other photo it is in the column 지금 합격으로 내보내지 않는 이유.
+Photos that only went back to a person have their own sentence and their own number. The numbers count different photos and are never added. `report_tables.py:798` creates the reader, `:873` fills the columns 당시 판정 and 지금 합격으로 내보내지 않는 이유, and `report_cover.py:1085` writes the sentences. Every photo of the first sentence has 당시 판정 and a reason in its row. For a pass that waits for its second person the reason is the state 두 사람 확인 대기, as at every other exit of the product. For every other photo it is in the column 지금 합격으로 내보내지 않는 이유.
 
 | Case of the task | Test |
 | --- | --- |
@@ -49,7 +57,7 @@ Photos that only went back to a person have their own sentence and their own num
 | (b) a pass, then the two-person check is switched on | `test_a_pass_that_waits_since_the_check_was_switched_on_is_taken_back` |
 | (c) both kinds | `test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers` |
 | a pass that only waited | `test_a_pass_that_has_only_waited_for_its_second_person_was_never_taken_back` |
-| when one person was enough | `test_when_one_person_was_enough` (8 cases) |
+| when one person was enough | `test_when_one_person_was_enough` (8 cases), `test_a_setting_that_cannot_be_known_is_neither_on_nor_off` |
 
 In case (c) the two waiting rejects of the earlier inspection are repeated as 불합격 in the later one, so that inspection has one photo sent back and not three. This is how the product already repeats a reject; no rule was changed.
 
@@ -77,7 +85,7 @@ One meaning of the table did not change: 당시 판정 can still say 합격 for 
 
 ### S337. Settlement and dispute are told completely (`c022972fe`)
 
-`report_first_page.Disputes` rewrites the rows of 판정 변경 이력 from what the record of each action holds, and adds the column 사유 when a lead gave a reason. The first page counts disputed photos by the rule of `verdicts.unsettled`: a good and a defect opinion of two people stood against each other at some time, or a dispute was open. The order does not matter, so a pass that somebody rejects on the review page counts as well as a reject that somebody passes. A person who changes their own mind is no disagreement. A photo stays counted when an opinion is taken back later, because the line says 달랐던. Tests: `test_a_settlement_and_a_dispute_are_told_with_their_verdicts_and_the_leads_reason` and `test_an_answer_of_the_second_check_list_shows_the_verdict_it_disagrees_with`.
+`report_first_page.Disputes` rewrites the rows of 판정 변경 이력 from what the record of each action holds, and adds the column 사유 when a lead gave a reason. The first page counts disputed photos by the rule of `verdicts.unsettled`: a good and a defect opinion of two people stood against each other at some time, or a dispute was open. The order does not matter, so a pass that somebody rejects on the review page counts as well as a reject that somebody passes. A person who changes their own mind is no disagreement. This holds for the rows of the released version too: after an undo the product keeps the last such row frozen and reads it as an open dispute. For this line a frozen decision is what its row says, one person's opinion (`_plain`). `opinions.py` was not changed, so the review page still reads it as before. A photo stays counted when an opinion is taken back later, because the line says 달랐던. Tests: `test_a_settlement_and_a_dispute_are_told_with_their_verdicts_and_the_leads_reason` and `test_an_answer_of_the_second_check_list_shows_the_verdict_it_disagrees_with`.
 
 **Why the walk's third disputed photo was not matched.** The line of second-check records reads only the answers given in the second-check list. In the walk, an inspector rejected the photo and the lead passed it directly on the review page. That is a dispute in the history, but it writes no answer of the list, so the old line could not see it. The first test above repeats this course: the photo is counted as disputed while the line of the list is absent. I repeated the course; I did not read the walk's own data.
 
@@ -108,6 +116,8 @@ N, M and K stand for numbers.
 | Sentence or label | Where and when |
 | --- | --- |
 | 판정한 뒤의 변경으로 합격 N장을 재검으로 표시했습니다. 당시 판정과 이유는 ‘사진별 판정’에 있습니다. | inspection report; N passes of this inspection are re-check now |
+| 판정 당시의 두 사람 확인 설정을 알 수 없어 당시 합격이었는지 확인할 수 없는 재검 사진이 N장 있습니다(당시 판정 ‘합격 여부 확인 불가’). 이 사진은 위의 합격 수에 넣지 않았습니다. | inspection report; N passes of which nobody can say whether they stood. The second sentence appears only when the sentence about passes stands above |
+| 합격 여부 확인 불가 | 사진별 판정, 당시 판정; the same photos |
 | 이견, 되돌린 판정, 앞선 검사의 판정 등 판정 기록의 사유로 사람이 다시 확인해야 하는 사진이 N장 있습니다. 사진별 이유는 ‘사진별 판정’의 이유 열에 있습니다. | inspection report; N photos went back to a person without having been a pass here |
 | 판정 결과를 더 이상 쓰지 않아 원본을 다시 확인해야 하는 사진이 N장 있습니다(모델 사용 중지 · 원본 재검 필요 M장, 사진 형식 확인 필요 K장). 사진별 상태는 ‘사진별 판정’의 처리 상태 열에 있습니다. | inspection report; the result of N photos was withdrawn. Only the states that occur are named |
 | 이 검사에서 두 사람의 의견이 달라 다시 확인해야 합니다. | reason column; an open dispute of this inspection |
@@ -155,6 +165,7 @@ I built a synthetic day on the development server, with generated pictures and t
 | Model report, one label corrected after training | 학습 당시 이름표 before the four figures and the first chart; 학습 후 사진 1장의 이름표나 파일이 바뀌었습니다 … 평가 사진 가운데 바뀌었거나 삭제된 사진은 1장입니다; 이 모델을 현재 이름표로 다시 평가하지 않았습니다 |
 | The same model, evaluated again | The same mark and sentence; 마지막 평가 (time and zone) · 시험 사진 6장 중 6장 사용 · 불량 사진 4장 중 놓친 불량 0장 · 과검출 0장 · 재검 6장. The training-time figures count 3 defect photos, the later line 4 |
 | Inspection of ten photos with all three sentences | 합격 3장을 재검으로 표시했습니다; 판정 기록의 사유로 사람이 다시 확인해야 하는 사진이 2장; 원본을 다시 확인해야 하는 사진이 3장 있습니다(모델 사용 중지 · 원본 재검 필요 2장, 사진 형식 확인 필요 1장); 의견이 달랐던 사진 3장, among them a pass that another person rejected |
+| Third round: inspection report of 15 photos with all four lines, opened at 1366x768 and 1920x1080 | 합격 4장을 재검으로 표시했습니다; directly below it 당시 합격이었는지 확인할 수 없는 재검 사진이 5장 있습니다(당시 판정 ‘합격 여부 확인 불가’). 이 사진은 위의 합격 수에 넣지 않았습니다; then 2장 and 3장 of the two other lines. The four photos are the released version's, one of them undone and decided again; the line 의견이 달랐던 사진 counts 2장 and not that one. In the table exactly five rows say 합격 여부 확인 불가 in 당시 판정, on two lines of the cell. At both sizes the page is 1,118 wide, each of the four lines stands on one line and nothing scrolls sideways |
 | Evaluation sheet page, 1366x768 and 1920x1080 | The four tiles stand in one row with equal width (224) and height (114). Each text needs two lines; nothing is cut. 사진 구분 says 양품으로 확인 72장 가운데 12장은 삭제한 검사에만 기록이 있어 검사 화면에서 다시 열 수 없습니다 on one line of the column 설명. With a period chosen, 평가 근거 begins with 고른 기간 밖에 같은 모델과 기준의 검사 기록 130건이 있습니다(사람 확인 전 0건). The page does not scroll sideways |
 | 결정 기록 page after a download, both sizes | The line under the buttons (판정 기준 분류 …_결정 기록 2026-12-24_2026-12-24_0223.csv · 46건) and the message at the bottom right (… 파일을 내려받았습니다.) each stand on one line, with a project name of 17 characters. The page does not scroll sideways |
 | First inspection: three passes given before the two-person check was switched on, one open dispute, one dispute settled as good, one reject that waits | 합격 3장을 재검으로 표시했습니다; 다시 확인해야 하는 사진이 1장; 의견이 달랐던 사진 2장 · 이견을 정리한 사진 1장; 합격으로 정리한 이견 1장 (사진 번호 5). The table shows 당시 판정 합격 and the state 두 사람 확인 대기 for the three, and the reason of the dispute for the one |
@@ -167,38 +178,43 @@ The first pages of the XLSX files say the same sentences in the first sheet. The
 
 I also measured the first page in print layout. One A4 page has room for 1,024 units. The tallest page was the first inspection with 966 (898 without the new lines); the model report evaluated again had 838 (720 without). Every page fits on one sheet.
 
-The second round was measured in the same way: the inspection with all three sentences takes 960, the evaluation sheet with a chosen period 877 and the model report without a training record 776 of 1,024 units.
+The second round was measured in the same way: the inspection with all three sentences takes 960, the evaluation sheet with a chosen period 877 and the model report without a training record 776 of 1,024 units. In the third round the inspection with all four lines takes 990.
 
-Looking at the captures led to five corrections before the final code:
+Looking at the captures led to six corrections before the final code:
 
 1. The three waiting passes showed the wrong reason 판정 근거가 달라져 …. The reason is now their state 두 사람 확인 대기.
 2. Two labels were so long that they pushed the list together and made the page longer. They are shorter now.
 3. The tile 처음 재검 called inspection records photos.
 4. When the later evaluation misses defects, the first tile is already the figure of that evaluation, while the sentence called every figure one of the training time. The sentence now leaves that figure out.
 5. The saved ledger file was called `project_…` when the ledger page was opened directly (second round).
+6. The new line was a little too long and broke inside its last word. It is shorter now (third round).
 
 ## 5. What ran
 
-Nothing was run on the Mac. The whole backend suite was not run. What ran is my own test file and the existing tests of the reports, the evaluation sheet, the two-person check and the verdict at every exit, 34 files together. "Server" is the development server, "hosted" is GitHub Actions. All backend and web results are of the final code unless the row says otherwise.
+Nothing was run on the Mac. The whole backend suite was not run. What ran is my own test file and the existing tests of the reports, the evaluation sheet, the two-person check and the verdict at every exit, 34 files together. "Server" is the development server, "hosted" is GitHub Actions. Each row names the round or the code it is of.
 
 | Lane | What | Result |
 | --- | --- | --- |
-| Hosted | the 34 files | open |
-| Hosted | `mvg web` | open |
-| Hosted | `mvg http` (`evaluation-sheet.spec.ts`) | open |
-| Server | `test_papers_first_page_2026_12_24.py` | 46 passed |
-| Server | `test_api_v2_reports.py`, `test_api_v2_report_cover.py`, `test_legacy_model_inputs.py` | 99 passed |
-| Server | `test_evaluation_sheets.py`, `test_evaluation_sheet_basis.py`, `test_crosscheck_resultcounts_2026_12_22.py` | 146 passed, 1 expected failure |
-| Server | the new and changed tests against the code of `807fbaa7c` | 12 failed, as they must; see below |
-| Server | Playwright `line.spec.ts` and `trends.spec.ts` (`-g "결정 기록\|검색"`) | 6 passed; the 결정 기록 test fails with the code before `cd8bb7837` (the name began with `project`) |
-| Server | vitest `src/screens/operation src/screens/help` (before `cd8bb7837`) and `src/api src/domain` (final) | 244 and 1,179 passed; type check and lint without errors |
-| Server | `web/e2e-http/evaluation-sheet.spec.ts` | 7 passed, 1 failed; see below |
+| Hosted, final code | the 34 files | open |
+| Hosted, `1e330f501` | the same 34 files, in one process | open |
+| Server, third round | `test_papers_first_page_2026_12_24.py` | 63 passed |
+| Server, third round | `test_api_v2_reports.py`, `test_api_v2_report_cover.py` | 89 passed |
+| Server, third round | the new tests without their repair | Q1 7 of 8 fail, Q2 8 of 14, Q3 5 of 5; see below |
+| Hosted, second round | `mvg web` (type check, lint, unit tests, build) | run 51498206839 succeeded |
+| Hosted, second round | `mvg http` (`evaluation-sheet.spec.ts`) | run 51498763333: 8 passed, 0 failed |
+| Server, second round | `test_evaluation_sheets.py`, `test_evaluation_sheet_basis.py`, `test_crosscheck_resultcounts_2026_12_22.py` | 146 passed, 1 expected failure |
+| Server, second round | the tests of that round against the code of `807fbaa7c` | 12 failed, at least one per point |
+| Server, second round | Playwright `line.spec.ts` and `trends.spec.ts` (`-g "결정 기록\|검색"`) | 6 passed; the 결정 기록 test fails with the code before `cd8bb7837` (the name began with `project`) |
+| Server, second round | vitest `src/screens/operation src/screens/help` (before `cd8bb7837`) and `src/api src/domain` (after it) | 244 and 1,179 passed; type check and lint without errors |
+| Server, second round | `web/e2e-http/evaluation-sheet.spec.ts` | 7 passed, 1 failed; see below |
 
-**Each test fails without its repair.** I ran the tests of the second round against the code of `807fbaa7c`, to which I had added only the names they ask for. Every point has at least one failure, and the reject-after-pass order of P2 fails while the other order passes, as before. P6 has no repair in the code; for it I let one figure of the first page change with the label, and the test found it. The browser test of the file name failed with the code before `cd8bb7837`.
+The third round changed no web file, so the web results of the second round hold.
+
+**Each test fails without its repair.** For each point of the third round I ran its tests with the code of the commit before it. The tests that pass there as well are the cases both versions answer alike: a check at 1 %, where the old draw had taken none of the five photos, and the histories in which two people really disagreed. P6 of the second round has no repair in the code; for it I let one figure of the first page change with the label, and the test found it.
 
 **The first round** ran on the code of `d2192f0d2`: hosted run 51461210987, 35 files, 1,138 passed, 0 failed, 33 expected failures; hosted web run 51466295560 succeeded; the whole vitest on the server, 217 files, 2,163 passed.
 
-**One browser test fails now and then, and I did not repair it.** It is `web/e2e-http/evaluation-sheet.spec.ts:195`, "부품 번호가 없는 불량 사진은 프로젝트에 한 장씩 찍는다고 확인한 동안만 센다", at line 261. It failed again in this round. After the click the page still shows the stored sheet with the same words, so the test goes on too early. The wait of `ft-evalsheet-1` is a condition and comes before this branch.
+**One browser test fails now and then, and I did not repair it.** It is `web/e2e-http/evaluation-sheet.spec.ts:195`, "부품 번호가 없는 불량 사진은 프로젝트에 한 장씩 찍는다고 확인한 동안만 센다", at line 261. It failed once on the server in this round and passed in the hosted run. After the click the page still shows the stored sheet with the same words, so the test goes on too early. The wait of `ft-evalsheet-1` is a condition and comes before this branch.
 
 ## 6. At the merge
 
@@ -232,7 +248,7 @@ Six places need care:
 5. **`ft-regionalign-1`** changes the same line of `report_tables.py` (a conflict). Both stay: `report_first_page.SECOND_ANSWERS` as the label, and its lines about 현재 검사 영역.
 6. **`ft-evalsheet-1`** conflicts in `docs/manual/evaluation-sheet.md`. The lines of this branch with 건 and 검사 기록 win, and its sentence about `확인 대기` is added: 합격으로 확정했어도 지금 합격을 보류한 사진은 `확인 대기`에 들어갑니다. In `evaluation_sheets.py` `classify` keeps its own form there, and `good_in_deleted_runs` stays.
 
-`check_was_off` is now `one_person_was_enough`; no other branch uses it. `report_first_page.Disputes` takes the project state and the inspection id as well.
+`check_was_off` is now `one_person_was_enough`, which answers None when nobody can say; no other branch uses it. `report_first_page.TakenBack` takes the time the inspection was created as well. `report_first_page.Disputes` takes the project state and the inspection id as well.
 
 ## 7. Left for later
 
