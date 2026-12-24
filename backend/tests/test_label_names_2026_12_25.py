@@ -6,13 +6,16 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from backend.api.v2 import designation, label_names, missed_evidence, moves, store, training_options
+from backend.api.v2 import designation, missed_evidence, moves, store, training_options
 from backend.assistant.write_preview import LABEL_UNAVAILABLE, preview as write_preview
 from backend.tests.test_api_v2 import folder_drop, move_photos, photos, relabel, server, wait  # noqa: F401
-from backend.tests.test_crosscheck_verdict import DESIGNATED, project_of
+from backend.tests.test_crosscheck_verdict import (
+    DESIGNATED, decide, goodbad, held_pass, project_of, stand_in, terminal, upload,
+)
 
 LABELS = ["양품", "균열", "오염"]
-ADMIN = dict(id="u", username="admin", is_admin=True)
+MODEL = "job_sample"
+ADMIN = dict(id="u", username="admin", administrator=True)
 
 
 def rename(client, base, old, new):
@@ -45,19 +48,19 @@ def bare(server):  # noqa: F811
 def measured(bare):
     """The operating model passed two of 30 photos with 균열."""
     app, client, pid, base, project = bare
-    root = Path(project["models_dir"]) / "model"
+    root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
     (root / "model_meta.json").write_text(json.dumps(dict(classes=LABELS)), encoding="utf-8")
     with store.transaction(project) as state:
-        store.add_job(state, "model", "training", last_state="done")
-        state["jobs"]["model"]["frozenResults"] = dict(split="test", total=160, confusion=dict(
+        store.add_job(state, MODEL, "training", last_state="done")
+        state["jobs"][MODEL]["frozenResults"] = dict(split="test", total=160, confusion=dict(
             labels=LABELS, cells=[[100, 0, 0], [2, 28, 0], [0, 0, 30]]))
-        state.update(activeModelId="model", designationHistory=[dict(DESIGNATED)])
+        state.update(activeModelId=MODEL, designationHistory=[dict(DESIGNATED, modelId=MODEL)])
     return bare
 
 
 def facts(project):
-    found = designation.stored_pass_facts(project, store.read_state(project), "model")
+    found = designation.stored_pass_facts(project, store.read_state(project), MODEL)
     return found["missed"], found["defects"]
 
 
@@ -128,9 +131,9 @@ def test_a_recorded_miss_comes_back_under_a_name_that_no_history_explains(bare):
     app, client, pid, base, project = bare
     missed = next(p for p in photos(client, pid)["items"] if p["label"] == "균열")
     with store.transaction(project) as state:
-        store.add_job(state, "model", "training", last_state="done")
+        store.add_job(state, MODEL, "training", last_state="done")
         row = dict(photoId=missed["id"], truth="균열", prediction="양품")
-        state["jobs"]["model"]["frozenResults"] = dict(split="test", total=1, mistakes=[dict(row, photo=dict(id=missed["id"]))])
+        state["jobs"][MODEL]["frozenResults"] = dict(split="test", total=1, mistakes=[dict(row, photo=dict(id=missed["id"]))])
     picture = store.photo_path(project, store.read_state(project)["photos"][missed["id"]]).read_bytes()
     rename(client, base, "균열", "금").raise_for_status()
     with moves.journaled(project), store.transaction(project) as state:
@@ -147,8 +150,9 @@ def test_names_that_nothing_knows_stay_free(bare):
     _, client, _, base, project = bare
     for old, new in (("균열", "임시"), ("오염", "균열"), ("임시", "오염")):
         rename(client, base, old, new).raise_for_status()
-    state = store.read_state(project)
-    assert label_names.history(state)[0] == {"균열": ["오염"], "오염": ["임시"]}
+    from backend.api.v2 import label_names
+    # 오염 is a label again, and no longer an earlier name of 균열.
+    assert label_names.history(store.read_state(project))[0] == {"균열": [], "오염": ["임시"]}
     rename(client, base, "오염", "얼룩").raise_for_status()
     create(client, base, "오염").raise_for_status()
     assert label_names.history(store.read_state(project))[0]["얼룩"] == ["임시"]
@@ -158,7 +162,7 @@ def test_a_deleted_label_comes_back_and_nobody_else_takes_its_name(measured):
     _, client, _, base, project = measured
     create(client, base, "긁힘").raise_for_status()
     with store.transaction(project) as state:
-        state["jobs"]["model"]["evaluation"] = dict(confusion=dict(labels=["긁힘"], cells=[[1]]))
+        state["jobs"][MODEL]["evaluation"] = dict(confusion=dict(labels=["긁힘"], cells=[[1]]))
     client.delete(base + "/labels", params=dict(label="긁힘")).raise_for_status()
     refused(rename(client, base, "양품", "긁힘"), "긁힘")
     create(client, base, "긁힘").raise_for_status()
@@ -206,8 +210,48 @@ def test_a_renamed_good_label_of_then_is_no_defect_of_the_record():
 
 def test_a_result_in_another_form_does_not_stop_a_rename(measured):
     _, client, _, base, project = measured
-    (Path(project["models_dir"]) / "model" / "model_meta.json").write_text("{", encoding="utf-8")
+    (Path(project["models_dir"]) / MODEL / "model_meta.json").write_text("{", encoding="utf-8")
     with store.transaction(project) as state:
-        state["jobs"]["model"]["evaluations"] = [None, 3, dict(metrics=dict(photos="x", perClass=[1, "파손"]))]
+        state["jobs"][MODEL]["evaluations"] = [None, 3, dict(metrics=dict(photos="x", perClass=[1, "파손"]))]
     refused(create(client, base, "파손"), "파손")
     rename(client, base, "오염", "얼룩").raise_for_status()
+
+
+def test_a_defect_class_of_a_detector_keeps_its_name_too(server):  # noqa: F811
+    app, client = server
+    pid = client.post("/api/v2/projects", json=dict(name="위치", task="detection")).json()["id"]
+    base = f"/api/v2/projects/{pid}"
+    for name in ("긁힘", "찍힘"):
+        create(client, base, name).raise_for_status()
+    with store.transaction(project_of(app, pid)) as state:
+        store.add_job(state, MODEL, "training", last_state="done")
+        state["jobs"][MODEL]["evaluation"] = dict(perClass={"긁힘": dict(found=1), "찍힘": dict(found=0)})
+    rename(client, base, "긁힘", "흠집").raise_for_status()
+    refused(rename(client, base, "찍힘", "긁힘"), "긁힘")
+    refused(create(client, base, "긁힘"), "긁힘")
+    rename(client, base, "흠집", "긁힘").raise_for_status()
+
+
+def test_an_excluded_miss_is_asked_for_under_the_present_name(bare):
+    _, client, pid, base, project = bare
+    missed = next(p for p in photos(client, pid)["items"] if p["label"] == "균열")
+    with store.transaction(project) as state:
+        store.add_job(state, "model", "training", last_state="done")
+        state["jobs"]["model"]["frozenResults"] = dict(split="test", total=1, mistakes=[
+            dict(photoId=missed["id"], photo=dict(id=missed["id"]), truth="균열", prediction="양품")])
+    client.post(base + "/photos/exclude", json=dict(ids=[missed["id"]])).raise_for_status()
+    rename(client, base, "균열", "금").raise_for_status()
+    asked = client.patch(base, json=dict(normalLabel="금"))
+    assert asked.status_code == 409 and asked.json()["details"]["unsettledMisses"] == 1, asked.text
+
+
+def test_a_photo_sent_from_an_inspection_is_proposed_under_the_present_name(server, monkeypatch):  # noqa: F811
+    app, client = server
+    pid, base, _ = goodbad(app, client, "보낸 사진")
+    stand_in(monkeypatch, held_pass)
+    run = upload(client, base, ["part.png"])
+    decide(client, run, terminal(client, run), 1, "NG", 0).raise_for_status()
+    rename(client, base, "NG", "긁힘").raise_for_status()
+    sent = client.post(base + "/field/candidates", json=dict(
+        decisionId=run.rsplit("/", 1)[1] + "-1", decisionRevision=1))
+    assert sent.status_code < 300 and sent.json()["proposedLabel"] == "긁힘", sent.text

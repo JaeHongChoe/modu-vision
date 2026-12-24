@@ -113,7 +113,7 @@ def test_recorded_miss_survives_class_changes(missed, change):
         save_good_label(client, base, None).raise_for_status()
         target = "OK"
         response = relabel(client, base, photo, target)
-    if refused(response):
+    if refused(response, "label_name_used" if change == "reuse" else "label_confirmation_required"):
         return
     if change == "sorting":
         reply = save_good_label(client, base, target)

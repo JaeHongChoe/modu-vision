@@ -209,7 +209,7 @@ def test_defect_label_may_not_take_a_former_name_of_the_good_label(server):
     imported(api, pid, per_label=4, offset=500)
     api.patch(base + "/labels", params={"label": "OK"}, json={"name": "양품"}).raise_for_status()
     refused = api.patch(base + "/labels", params={"label": "NG"}, json={"name": "OK"})
-    assert refused.status_code == 409 and refused.json()["code"] == "label_exists"
+    assert refused.status_code == 409 and refused.json()["code"] == "label_name_used"
     assert {p["label"] for p in store.read_state(project)["photos"].values()} == {"양품", "NG"}
 
 
