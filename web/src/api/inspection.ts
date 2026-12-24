@@ -298,6 +298,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
+  handled?: { note: string; by: string; at: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */
   decisionSourceRun?: string | null;
   decisionSourcePhotoId?: number | null;

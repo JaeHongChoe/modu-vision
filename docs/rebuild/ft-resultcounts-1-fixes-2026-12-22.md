@@ -398,3 +398,183 @@ C9의 웹 시험은 요약이 응답보다 먼저 온 경우를 그대로 넣어
 - 백엔드 전체 묶음은 돌리지 않았습니다. 지시대로 파일을 골라 돌렸습니다.
 - 확인 대기 수를 고친 뒤 실제 서버 브라우저는 세 파일만 다시 돌렸고, 팀 서버 브라우저와 웹 빌드는 다시 돌리지 않았습니다.
 - 첫 화면에서 세지 못한 프로젝트를 보이는 줄은 그려진 화면으로 확인하지 않았습니다.
+
+## Round after the live walk (2026-12-24)
+
+작은 공장의 하루를 사람처럼 걸은 점검(머리 `23885b822`)에서 온 네 가지입니다. 한 가지에 커밋 하나씩, 정한 순서대로 넣었고 마지막에 시험만 바꾼 커밋이 둘 있습니다. 확정, 되돌리기, 정리의 경로와 `verdicts.py`, `carried.py`, `decision_records.py`는 바꾸지 않았습니다. 느슨하게 한 시험은 없습니다.
+
+| 순서 | 커밋 | 내용 |
+|---|---|---|
+| 1 | `52746817f` | S162, S229, S291: 한 장씩 확인의 `확인 대기`와 저장 중 표시 |
+| 2 | `0301a106e` | S334: 삭제한 검사에 남은 합격 |
+| 3 | `cafa93b14` | S336: 다른 모델을 지정한 뒤의 두 문장과 이전 모델의 놓친 불량 |
+| 4 | `8d534b1a9` | S325: 삭제한 검사의 사진도 센다는 말 |
+| 시험 | `5e4811587`, `3b53cc1db` | 2, 3, 4를 진짜 백엔드에서 두 크기로 확인하는 시험 두 개. 뒤의 것은 짧은 학습의 결과에 기대지 않게 고침 |
+
+### 1. 한 장씩 확인 (S162, S229, S291)
+
+저장 중 표시는 이제 "이 사진에 대한 내 요청이 가는 중"만 뜻합니다. 답이 무엇이든, 실패해도, 답이 오면 끝납니다. 머리의 수는 지금 재검인 사진을 모두 셉니다.
+
+| 파일 | 자리 | 무엇 |
+|---|---|---|
+| `web/src/screens/inspection/useDecisions.ts` | `decisionMarks`, `sent` | 표시를 순수 함수 하나로 옮김(보냄, 기록됨, 실패, 되돌림, 목록이 바뀜). 답을 받기 전의 두 번째 누름은 `sent`가 막음 |
+| `web/src/screens/inspection/reviewTally.ts` (새 파일) | `waitOf`, `reviewTally`, `reviewClosing` | 재검인 사진을 세고 누구를 기다리는지 나눔. 마침 안내를 보일 때를 정함 |
+| `web/src/screens/inspection/ReviewWaits.tsx` (새 파일) | 전체 | 마침 안내의 줄 |
+| `web/src/screens/inspection/ReviewMode.tsx` | 266-336, 717, 824-848 | 위의 함수를 부르는 줄만 바꿈. 되돌리기와 `이전` 단추는 건드리지 않음 |
+| `web/src/screens/inspection/SecondCheckNotice.tsx` | `pendingReason` | 확정 단추를 누를 수 없는 이유 |
+| `web/src/domain/reviewOpinion.ts` | `passConfirmation` | 자신이 불량으로 확인한 영역을 먼저 말함 |
+| `web/src/domain/inspection.ts` | `isRecheck` | 재검인지 묻는 한 곳 |
+| `web/src/messages.reviewleft.ts` (새 파일), `web/src/styles/apply.css` 895 | | 문구, 마침 안내의 색 |
+
+정한 대로 하면서 고른 것입니다.
+
+- 불합격은 누르는 순간 수에서 빠지고 옆에 `판정 N장 저장 중`이 나옵니다. 합격은 답이 올 때까지 셉니다. 두 사람 확인 중에는 합격이 재검을 끝내지 않기 때문입니다.
+- 머리의 문장은 예시의 "다른 사람의 확인" 대신 "두 번째 사람의 확인"이라고 합니다. 그 합격을 직접 확인할 수 있는 담당자가 읽어도 맞는 말입니다.
+- 두 번째 의견을 낼 수 있는 검사자에게는 몇 장이 두 번째 확인을 기다리는지 말하지 않습니다. 앞선 판정이 있음을 알리게 되기 때문입니다. 자신이 합격으로 확정한 사진만 나눠 말합니다.
+- 판정을 기록했으나 재검으로 남은 사진은 다음 사진으로 저절로 열리지 않습니다. 열면 다시 판정할 수 있고 수에는 들어 있습니다.
+- 재검을 다 읽지 않은 긴 목록에서는 서버가 센 수(`reviewCount`)를 씁니다.
+
+시험: `useDecisions.test.ts`(재검으로 답한 합격, 기다리는 불합격, 다른 의견, 저장 실패, 되돌리기, 빠른 두 번 누름), `reviewTally.test.tsx` 11개, `web/e2e-team/review-waiting.spec.ts`(여섯 장, 두 크기, 사진마다 1초 뒤 서버의 재검 수와 머리의 수를 견줌, 자신의 합격에 두 번째 확인을 보내면 409, 두 번째 사람의 동의와 다른 의견).
+
+받아들인 뒤 고친 것: 마침 안내는 검사 요약의 재검 수가 목록의 수보다 많으면 나오지 않습니다. 다른 사람이 돌려보낸 사진은 요약보다 늦게 오므로, 그 사이에 옛 수로 끝났다고 말하지 않기 위해서입니다. 요약이 자신의 불합격보다 늦으면 안내가 그만큼 늦게 나옵니다. 다 읽지 않은 목록에도 같은 조건을 씁니다.
+
+### 2. 삭제한 검사에 남은 합격 (S334)
+
+| 파일 | 자리 | 무엇 |
+|---|---|---|
+| `backend/api/v2/operation_trends.py` | `_waiting_passes`, `_deleted_reviews` | 전체 합계에서 기다리는 합격을 빼던 규칙을 함수 하나로 옮겨 삭제한 검사에도 같은 규칙을 씀 |
+| `backend/api/v2/second_check_raise.py` 87-96, `review_queue.py` 158 | `preview`, `RaisePreview.deleted` | 켜기 전 안내의 수 |
+| `backend/api/v2/field_evidence.py` 760, 1085 | `_deleted_second_checks` | 운영 현황이 말할 원인의 수. `deletedReview`가 참일 때만 냄 |
+| `web/src/messages.deleted.ts` (새 파일), `messages.access.ts` 8, 166, 174 | | 문구 |
+| `web/src/screens/operation/OperationOverview.tsx` 1034 | `Todo` | 원인을 아는 경우의 문장 |
+
+이 합격을 재검으로 바꾸는 규칙은 그대로이고, 문장은 두 사람 확인을 끄라고 하지 않습니다.
+
+시험: `test_passes_of_a_deleted_inspection_that_wait_are_counted_and_named_before_the_switch`, `test_a_deleted_run_whose_passes_wait_for_a_second_person_names_that_cause`, `messages.second.test.ts`, `web/e2e-team/second-check-switch.spec.ts`(켜기 전 안내), `web/e2e-http/operation-after-changes.spec.ts`(켠 뒤의 두 화면).
+
+운영 현황의 원인 문장은 현장 근거가 실제로 막힌 경우에만 나옵니다. 그 합격보다 뒤에 온 사진에서 불량을 확인한 경우입니다. 그렇지 않으면 `삭제한 검사의 확인 대기 N장` 줄만 나옵니다. 앞선 판과 같은 조건입니다.
+
+### 3. 다른 모델을 지정한 뒤 (S336)
+
+이전 운영 모델의 줄은 **새 집계 규칙 없이** 만들었습니다. 모델별 합계(`mes.trend_totals`)의 `held`와 `held_ng`를 지금 모델이 아닌 모델에 대해 더한 수입니다. 비운영 검사는 이 합계에 들어가지 않으므로 여기 있는 모델은 모두 판정할 때 운영 모델이었습니다.
+
+| 파일 | 자리 | 무엇 |
+|---|---|---|
+| `backend/api/v2/operation_trends.py` | `EarlierModels`, `_earlier_models` | 조회 기간에 이전 모델이 보류 중 합격으로 본 장수와 그중 사람이 불합격으로 확정한 장수 |
+| `web/src/messages.designated.ts` (새 파일) | `designatedModel` | 모델의 이름과 지정 시각, 빠진 기록, 이전 모델의 줄 |
+| `web/src/screens/operation/useOperatingModel.ts` (새 파일) | `operatingModelOf` | 지정 이력에서 번호와 마지막 지정 시각을 읽음. 이력을 읽지 못하면 시각을 말하지 않음 |
+| `web/src/messages.operation.ts` 11, 600 | `field` | 한 자리 |
+| `web/src/messages.trends.ts` 1, 159 | `hold.none` | 한 자리 |
+| `TrendsScreen.tsx` 698-735, `TrendsSummary.tsx` 106, `PartialTrends.tsx` 39, `PassCriterionCard.tsx` 224, 272, `OperationOverview.tsx` 105, 162 | | 그리는 자리. 읽지 못한 기록이 있어 표를 접어 둔 때에도 이전 모델이 놓쳤을 불량은 접기 전에 보임 |
+
+시험: `test_a_miss_of_the_model_before_stays_in_the_report_after_another_is_designated`(기간 밖, 비운영, 모델이 불량으로 본 사진은 세지 않음), `messages.designated.test.ts`, `PartialTrends.test.tsx`, `TrendsSummary.test.tsx`, `web/e2e-http/operation-after-changes.spec.ts`. `web/e2e/trends.spec.ts:464`의 정규식은 문장이 바뀐 만큼만 고쳤습니다.
+
+### 4. 삭제한 검사도 센다는 말 (S325)
+
+`operation_trends.py`의 `_deleted_photos`가 `deletedPhotos`를 냅니다. 전체 검사 장수(`totals.total`)와 같은 조건으로 센 그 일부입니다. `messages.trends.ts` 27과 `TrendsSummary.tsx` 67에서 말합니다. 시험은 `test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_evidence`에 더한 두 줄, `TrendsSummary.test.tsx`, `operation-after-changes.spec.ts`입니다. 설명서는 `administrator.md` 294와 `inspector.md` 86에 적었습니다.
+
+### 새 문장과 나오는 경우
+
+| 화면 | 문장 | 나오는 경우 |
+|---|---|---|
+| 한 장씩 확인, 머리 | `확인 대기 6장` 옆에 `이 중 3장은 두 번째 사람의 확인을 기다립니다` | 일부가 두 번째 확인을 기다림 |
+| 같은 자리 | `모두 두 번째 사람의 확인을 기다립니다` | 남은 재검이 모두 그럼 |
+| 마침 안내 | `직접 확정할 사진을 모두 확인했습니다` / `재검 사진 N장이 남아 있습니다.` | 이 사람이 확정할 것은 없고 재검은 남음 |
+| 마침 안내의 줄 | `두 번째 사람의 확인을 기다리는 사진 N장: 처음 판정한 사람이 아닌 다른 사람이 ‘오늘’에서 확인합니다.` | 기다리는 합격이 있음 |
+| 〃 | `의견이 갈린 사진 N장: 프로젝트 담당자가 해당 사진의 ‘이견 정리’에서 남길 판정을 정합니다.` | 의견이 갈림, 담당자가 아닌 사람 |
+| 〃 | `의견이 갈린 사진 N장: 해당 사진을 열고 ‘이견 정리’에서 남길 판정을 기록하십시오.` | 의견이 갈림, 담당자 |
+| 〃 | `판정을 기록했으나 재검으로 남은 사진 N장: 해당 사진을 열어 이유를 확인하십시오.` | 다른 까닭으로 재검에 남음 |
+| 〃 | `합격으로 확정한 뒤 재검이 된 사진 N장: 해당 사진을 열어 이유를 확인하십시오.` | 합격이 뒤에 재검이 되었고 여기서 다시 확정할 수 없음 |
+| 〃 | `다른 사람이 맡아 확인하는 사진 N장` | 다른 사람이 맡음 |
+| 확정 단추 아래 | `직접 합격으로 확정한 사진입니다. 두 번째 확인은 다른 사람이 해야 하므로 여기에서 다시 확정할 수 없습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.` | 자신의 합격이 기다림 |
+| 〃 | `다른 사람이 합격으로 확정한 사진이므로 여기에서 다시 확정할 수 없습니다. 두 번째 확인은 ‘오늘’에서 맡아 진행하십시오.` | 다른 사람의 합격이 기다림 |
+| 합격 확정 전 | `이 사진에서 직접 불량으로 확인하신 영역이 N곳 있습니다. 그 확인이 남아 있는 동안에는 합격으로 확정해도 재검으로 유지됩니다.` | 자신이 불량으로 확인한 영역이 있음 |
+| 프로젝트 설정, 두 사람 확인을 켜기 전 | `이 중 N건은 삭제한 검사의 기록이므로 해당 검사에서 확인할 수 없고, 재검으로 남습니다.` (전부이면 `이 중 N건 모두 …`) | 재검이 되는 합격에 삭제한 검사의 것이 있음 |
+| 운영 현황, 지금 할 일 | `두 사람 확인을 켠 상태에서는 한 사람이 합격으로 확정한 사진도 두 번째 확인을 마쳐야 합격입니다. 삭제한 검사에 두 번째 확인을 받을 수 없는 합격이 N장 있어 현장 근거를 모두 반영할 수 없습니다. 관리자와 삭제 전 백업을 확인하십시오. 복구할 수 없으면 프로젝트 담당자가 다른 모델을 검증한 뒤 지정하십시오.` | 그 합격이 현장 근거를 막음 |
+| 운영 현황, 자동 합격 기준 | `현재 운영 모델(번호 · 시각 지정)에 대해 현장에서 확인한 불량 부품이 아직 없습니다. 놓친 불량은 미측정입니다.` / `… 불량 부품 N개 중 놓친 불량은 M개입니다.` | 언제나. 이력을 읽지 못하면 시각이 빠짐 |
+| 운영 추이, 보류 기간 대조 | `최근 7일 동안 자동 합격을 보류한 상태에서 현재 운영 모델(번호 · 시각 지정)이 합격으로 판단한 사진이 없습니다.` | 지금 모델의 기록이 기간에 없음 |
+| 위의 두 문장 뒤 | `이전 운영 모델의 기록은 이 수에 포함하지 않습니다.` | 이전에 다른 운영 모델이 있었음 |
+| 운영 현황의 운영 추이 칸, 운영 추이 | `이전 운영 모델의 보류 기간 대조: 합격으로 판단한 사진 N장 중 M장을 사람이 불합격으로 확정했습니다.` (둘 이상이면 `이전 운영 모델 2개의 …`) | 기간에 이전 모델이 보류 중 합격으로 본 사진이 있음. M이 1 이상이면 붉은 글씨 |
+| 운영 추이, 안내 | `삭제한 검사의 결정 기록도 포함합니다.` | 언제나 |
+| 운영 현황의 운영 추이 칸 | `삭제한 검사 N장 포함` | 기간에 삭제한 검사의 사진이 있음 |
+
+### At the merge
+
+숫자는 `23885b822`의 줄 번호입니다. 새 파일은 겹치지 않습니다. 생성 파일 `apiTypes.ts`와 `web/src/api/generated.ts`는 합친 뒤 다시 만듭니다. 검토와 예행용 가지(`xg-*`, `vw-*`, `int-*`, `ci-*`, `ds-releaselock-1`)는 적지 않았습니다.
+
+| 파일 | 바꾼 자리 | 바꾸는 다른 가지 |
+|---|---|---|
+| `ReviewMode.tsx` | 66, 69, 85, 161, 166, 266-278, 325-336, 717, 824-834, 843-848 | `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `rc-perf-1`, `fx-secondcheck-1`, `rc-guard-1`, `fx-smallrows-1`, `au-copy-1`. 가장 가까운 줄은 앞의 넷의 82, 94, 168, 861-863 |
+| `useDecisions.ts` | 1-51, 112-294의 대부분 | `rc-explain-1`, `rc-perf-1`, `fx-evalinput-1`, `fx-evalsplit-1`: 아래 |
+| `SecondCheckNotice.tsx` | 9, 18, 70 | `rc-explain-1`, `rc-guard-1`, `fx-secondcheck-1`, `fx-evalinput-1`, `fx-evalsplit-1` |
+| `domain/reviewOpinion.ts` | 11, 115 | `rc-explain-1`, `rc-perf-1`, `fx-secondcheck-1`, `fx-evalinput-1`, `fx-evalsplit-1`. `fx-secondcheck-1`은 `passConfirmation`을 다시 씀: 자신이 확인한 불량을 먼저 말하는 갈래를 그 안의 첫 갈래로 옮길 것 |
+| `domain/inspection.ts` | 293 | `au-copy-1`, `rc-explain-1`, `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `fx-evalinput-1`, `fx-evalsplit-1` |
+| `styles/apply.css` | 895 | `rc-explain-1`, `rc-perf-1`, `fx-secondcheck-1`, `fx-evalinput-1`, `fx-evalsplit-1` |
+| `field_evidence.py` | 759, 1067 | `ds-driftgate-1`, `ds-driftsimple-1`, `ds-linecontract-1`, `ds-partcheck-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `fx-linehard-1`, `fx-verdictout-1`, `fx-winline-1`, `rc-drift-1`, `rc-explain-1`, `rc-line-1`, `rc-astra-1`, `lk-series-1` |
+| `operation_trends.py` | 391, 403, 421, 454-489, 525-536, 546, 555 | `au-copy-1`, `rc-guard-1`, `fx-secondcheck-1`, `ft-evalsheet-1`, `ft-lineorig-1`, `ft-regionalign-1`, `rc-regionalign-1`, `ds-linecontract-1`, `fx-linehard-1`, `fx-winline-1`, `rc-drift-1`, `rc-astra-1` |
+| `review_queue.py` | 158 | `rc-guard-1`, `fx-secondcheck-1` 등 여러 가지. 모델에 항목 하나를 더함 |
+| `second_check_raise.py` | 87, 90, 96 | `fx-verdictout-1`, `rc-drift-1` |
+| `response_models.py` | 519 | `rc-guard-1`, `fx-secondcheck-1` 등. 항목 하나 |
+| `messages.access.ts` | 8, 166, 174 | `au-copy-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-admin-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-labelio-1`, `fx-secondlabel-1` |
+| `messages.operation.ts` | 11, 600-603 | `au-copy-1`, `rc-explain-1` 등 열여섯 가지 이상. 가장 가까운 줄은 `au-copy-1`의 544와 649라 글자로 겹치지 않음 |
+| `messages.trends.ts` | 1, 27, 159-160 | `au-copy-1`의 18, 69 |
+| `OperationOverview.tsx` | 65, 86, 105, 162, 1034 | `au-copy-1`, `ds-simple-1`, `ft-evalsheet-1`, `ft-lineorig-1`, `ft-linetime-1`, `fx-deploy-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `rc-explain-1`, `rc-perf-1` |
+| `TrendsScreen.tsx` | 40, 43, 698, 725, 735 | `au-copy-1`, `ft-evalsheet-1` |
+| `PassCriterionCard.tsx` | 8, 140, 143, 224, 272 | `fx-evalsplit-1`, `ft-regionalign-1`, `rc-regionalign-1` |
+| `api/passEvidence.ts` 88, 156, `api/projectAccess.ts` 122, `api/fake/access.ts` 182 | 항목 하나씩 | 앞은 `au-copy-1`, `fx-evalsplit-1`; 가운데는 `rc-guard-1`, `fx-secondcheck-1` 등; 뒤는 `rc-guard-1`, `fx-secondcheck-1` |
+| `administrator.md` 294, `inspector.md` 86 | 문장을 더함 | 설명서를 고치는 가지 대부분 |
+| `test_crosscheck_resultcounts_2026_12_22.py` 477, `test_field_evidence.py` 103, `test_v2_operation_trends.py` 314, 435, 445 | 시험을 더함 | `au-copy-1`과 `ft-evalsheet-1`; `ds-driftgate-1`, `rc-guard-1`, `fx-secondcheck-1` 등; `ft-lineorig-1`, `fx-verdictout-1` |
+| `PartialTrends.tsx`, `TrendsSummary.tsx`, `useDecisions.test.ts`, `messages.second.test.ts`, `web/e2e/trends.spec.ts` | | 없음 |
+
+**사진 없는 기록의 닫기(`useDecisions.ts`).** 네 가지(`rc-explain-1`, `rc-perf-1`, `fx-evalinput-1`, `fx-evalsplit-1`)가 `close`를 더하며, 없어진 `setClaimed`, `setInFlight`, `settle`, `setSaved`, `release`를 부릅니다. 합칠 때는 `sent.current`로 두 번째 누름을 막고 `mark({type:'sent'})`, `mark({type:'stored'})`, `mark({type:'failed'})`를 부르십시오. 닫기가 성공해도 표시가 끝나야 합니다. 끝나지 않으면 S162가 돌아옵니다. `sent`에는 `OK`가 아닌 `choice`를 넘기고, 성공과 실패의 답 모두에서 `sent.current`를 지우십시오. 또 `isRecheck`(`domain/inspection.ts`)는 `isPending`처럼 닫은 기록을 빼야 합니다(`!row.handled`). 빠지면 닫은 기록이 `확인 대기`에 계속 남고 `합격으로 확정한 뒤 재검이 된 사진`으로 적히며, 형식 검사는 이것을 알리지 않습니다. 그래서 이 조건과 `reviewTally.test.tsx`의 시험을 이 브랜치에 미리 넣었습니다. `handled`는 이 브랜치에 없던 항목이라 네 가지와 같은 자리에 같은 글자로, 없어도 되는 항목으로 더했습니다(`web/src/api/inspection.ts`). 이 브랜치의 서버는 아직 보내지 않습니다.
+
+**되돌리기 단추(`fx-undokeys-1`).** 읽기 전용 규칙이 이깁니다. 이 창에서 판정한 사진을 `이전`으로 다시 열면 재검으로 남았더라도 `P`와 `F`를 받지 않고, 바꾸려면 되돌립니다. 목록에서 연 사진은 지금처럼 판정할 수 있습니다. 자리는 `ReviewMode.tsx`의 `rowPending`이며, `이전`으로 연 사진(`opened.from !== null`)에 `!visited.has(row.id)`를 더하고 그쪽 `awaitingList`에는 `claimed` 대신 `visited`를 넘깁니다.
+
+**첫 화면의 쪽 세기(`home_summary.py`, `siteHttp.ts` 283).** 이 브랜치의 코드는 바꾸지 않았습니다. 규칙은 하나여야 합니다: **서버가 지나간 프로젝트마다 자리 하나.**
+
+- 지금 이 브랜치는 쪽을 먼저 자르고, 웹은 `items + uncounted`를 셉니다. 자른 프로젝트는 둘 중 하나에 꼭 들어가므로 두 수가 같습니다.
+- `fx-verdictout-1`의 반복은 요약을 만들지 못한 프로젝트를 건너뛰고 다음 프로젝트로 그 자리를 채웁니다. 이때 서버는 `limit + 건너뛴 수`만큼 지나가고 웹은 `limit`만큼만 옮깁니다. `leave_out`은 그 요청에서만 빼므로 다음 쪽의 목록에는 다시 들어 있습니다. 잃는 프로젝트는 없지만 건너뛴 수만큼 다음 쪽에 또 오고, 웹의 `Map`이 지웁니다.
+- 이쪽에 필요한 것: 쪽을 먼저 자르고(`islice(started, offset, offset + limit)`), 요약을 만들지 못한 프로젝트도 자리를 차지하게 하고, 답에 지나간 수 `places`를 넣습니다. 웹은 `(p) => p.places ?? p.items.length + (p.uncounted?.length ?? 0)`로 셉니다. `leave_out`과 `stoppedProjects`는 그대로 둡니다. 바쁜 프로젝트(`settings_changing`)를 잡는 갈래는 `except Exception`보다 앞에 있어야 합니다. 그렇지 않으면 `uncounted`에 이름이 나오지 않습니다.
+- `places`는 목록에서 꺼낸 프로젝트의 수입니다. 요약이 없는(`None`) 프로젝트(`home_summary.py` 115, 119, 178)도 셉니다. `items + uncounted + stopped`로 대신할 수 없습니다. 이 경로의 `items`를 세는 다른 곳도 모두 `places`를 씁니다.
+- 건너뛰는 반복을 남긴다면 바쁜 프로젝트도 `seen`에 넣고, `len(seen) == limit` 확인을 그 갈래 뒤에도 거치게 해야 합니다. 지금 이 브랜치의 갈래는 `continue`로 끝나 그 확인을 건너뜁니다.
+- 증명할 시험: 프로젝트 103개, 첫 쪽 안에 하나는 바쁘고 하나는 요약에서 예외. 서버 시험은 `offset`을 `places`만큼 옮겨 모두 읽었을 때 나머지 101개가 `items`에 **겹침 없이** 한 번씩 오는지, 바쁜 것은 `uncounted`에, 예외가 난 것은 `stoppedProjects`에 있는지 봅니다. 웹 시험은 첫 쪽의 `items`가 98개, `uncounted`가 1개, `places`가 100일 때 다음 쪽을 `offset=100`으로 읽는지 봅니다(`siteFolders.test.ts`의 183-207 옆).
+
+### 실행
+
+| 범위 | 실행 | 머리 | 결과 |
+|---|---|---|---|
+| 웹 형식, 문법, 단위 시험, 빌드 | 51466757541 | `3b53cc1db` | 통과 |
+| 팀 서버 `second-check-switch`, `review-waiting` | 51464841018 | `3b53cc1db` | 2 통과 |
+| 실제 서버 `operation-after-changes` | 51465677375 | `3b53cc1db` | 1 통과 |
+| 백엔드 8개 파일 | 51459810611 | `5e4811587` | 314 통과, 예상 실패 1 |
+| 실제 서버 `operation-after-changes`, `review-state`, `today-single`, `trends`, `region`, `operation-reentry` | 51455655386 | `5e4811587` | 23 통과 |
+| 가짜 서버 `trends`, `project-access`, `evidence`, `field-evidence`, `apply`, `review-state` | 51463449912 | `5e4811587` | 77 통과 |
+| 팀 서버 5개 파일 | 51452344185 | `5e4811587` | 6 통과, 1 실패(아래) |
+| 가짜 서버 10개 파일(`review-dwell`, `review-steady`, `review-volume`, `second-check`, `clock-independence` 등 포함) | 51448154051 | `cafa93b14` | 108 통과 |
+| 팀 서버 `review-waiting`, `second-check`, `waiting-pass`, `review-claude-guard` | 51445433491 | `52746817f` | 6 통과 |
+
+위는 모두 호스팅 장비의 실행입니다. `5e4811587` 뒤에는 시험 파일 둘만 바뀌었고, `cafa93b14` 뒤의 제품 변경은 4번입니다. 빠른 연속 확정(`review-state.spec.ts:439`)은 시험을 바꾸지 않고 통과합니다.
+
+실패 한 건은 새 시험의 약점이었습니다. 짧게 학습한 모델이 양품을 모두 불량으로 보아 재검이 0장이었습니다. 켜기 전의 안내를 보는 시험은 모든 사진을 사람에게 보내게 했고, 보류된 합격이 필요한 `operation-after-changes`는 그런 모델이 나올 때까지 다른 사진으로 새 프로젝트에서 다시 시작합니다(최대 여섯 번). 기대하는 문장과 수는 그대로입니다. 고친 뒤 개발 서버에서 둘 다 세 번씩 돌려 모두 통과했고, 호스팅 장비에서도 통과했습니다.
+
+개발 서버에서는 형식 검사와 고른 시험만 돌렸습니다(3번 뒤 `test_field_evidence.py`와 `test_v2_operation_trends.py` 98 통과).
+
+### 눈으로 본 것
+
+개발 서버에서 1366x768과 1920x1080으로 보았고, 그림은 저장소에 넣지 않고 지웠습니다.
+
+- **한 장씩 확인, 두 사람 확인을 켠 상태.** 여섯 장 중 세 장을 합격으로 확정: `확인 대기 6장`, `이 중 3장은 두 번째 사람의 확인을 기다립니다`. 머리는 한 줄이고 사진의 위치(위에서 284)와 크기가 첫 장부터 그대로입니다. 나머지를 불합격으로 확정: `확인 대기 3장`, `모두 두 번째 사람의 확인을 기다립니다`와 마침 안내. 자신의 합격을 다시 열면 단추 아래에 이유가 나옵니다. 두 번째 사람(1366만 봄): `의견이 갈린 사진 2장: …`. 마침 안내가 나오면 사진이 그만큼 아래로 내려갑니다. 확정할 것이 끝난 뒤이고 앞선 판의 안내도 같은 자리였습니다.
+- **삭제한 뒤.** 운영 현황 `삭제한 검사 6장 포함`, 운영 추이 `삭제한 검사의 결정 기록도 포함합니다.`
+- **켜기 전.** `합격 5건이 재검이 됩니다. 한 사람이 확정한 합격 5건은 두 번째 확인을 기다립니다. 이 중 5건 모두 삭제한 검사의 기록이므로 해당 검사에서 확인할 수 없고, 재검으로 남습니다.`
+- **켠 뒤.** 운영 현황에 원인 문장, `삭제한 검사의 확인 대기 5장`, `확인 대기 중 5장은 삭제한 검사의 기록입니다.`
+- **다른 모델을 지정한 뒤.** 두 화면에 붉은 글씨로 `이전 운영 모델의 보류 기간 대조: 합격으로 판단한 사진 6장 중 1장을 사람이 불합격으로 확정했습니다.` 자동 합격 기준과 운영 추이의 두 문장은 새 모델의 번호와 지정 시각을 말합니다.
+
+### 남긴 것
+
+- 첫 화면의 쪽 세기는 합칠 때의 일입니다(위).
+- `deletedPhotos`와 기다리는 합격의 수는 추이를 읽을 때마다 삭제한 검사의 기록을 훑습니다. 삭제한 검사가 아주 많은 프로젝트에서 걸리는 시간은 재지 않았습니다.
+- 한 장씩 확인에서 자신의 합격을 다시 열면 `당시 판정 합격` 아래에 `확정함: 재검 · 이름 · 시각`이 나옵니다. 앞선 판부터 있던 문장이고 지금 판정을 말하지만, 사람이 재검으로 확정했다고 읽힐 수 있습니다. 이번 네 가지에 없어 고치지 않았습니다.
+- 운영 현황의 `삭제한 검사로 집계 보류`(`E.field.deletedCount`) 뒤에 마침표가 없어 다음 문장과 붙어 읽힙니다. 앞선 판부터 그렇습니다.
+- 백엔드 전체 묶음은 돌리지 않았습니다.
+
+개발 서버에서 시작한 프로세스는 모두 끝났고 작업 폴더를 지웠습니다. `/tmp/ft-resultcounts-1/`에는 앞선 절이 적은 실행 기록만 남아 있습니다.

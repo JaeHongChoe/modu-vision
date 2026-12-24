@@ -86,7 +86,8 @@ export function reviewTally(input: {
 
 /**
  * 마침 안내를 보일 때인가. 처리 중이거나 자동 판정만 다시 확인한 경우, 이 사람이 확정할 사진이나 저장 중인
- * 판정이 남은 경우에는 보이지 않는다. 재검이 없다는 안내는 검사 요약도 그렇다고 할 때만 한다.
+ * 판정이 남은 경우에는 보이지 않는다. 검사 요약이 목록보다 많은 재검을 세면 다른 사람이 돌려보낸 사진을 아직
+ * 읽지 못한 것이므로, 목록이나 요약을 다시 읽어 맞을 때까지 기다린다.
  */
 export function reviewClosing(
   run: InspectionRun,
@@ -95,6 +96,7 @@ export function reviewClosing(
   events: readonly DecisionEvent[],
 ): boolean {
   if (tally.mine > 0 || inFlight > 0 || !events.some((e) => e.delta <= 0)) return false;
+  if (run.reviewCount > tally.total) return false;
   const headline = runHeadline(run);
   if (headline === 'done' || headline === 'secondCheck') return true;
   return (

@@ -84,6 +84,16 @@ describe('머리의 확인 대기 수', () => {
     });
   });
 
+  it('사진 없이 남아 처리 완료로 닫은 기록은 확인 대기도, 합격 뒤 재검도 아니다', () => {
+    const closed = row(1, { handled: { note: '원본 없음', by: 'one', at: '2026-12-24T00:00:00Z' } });
+    expect(tally([closed, row(2)])).toMatchObject({ total: 1, mine: 1, stopped: 0 });
+    expect(tally([closed], { answered: answered(closed) })).toMatchObject({
+      total: 0,
+      kept: 0,
+      stopped: 0,
+    });
+  });
+
   it('다 읽지 않은 목록에서는 서버가 센 재검 전체를 쓰고, 기다리는 합격을 따로 빼지 않는다', () => {
     const rows = [passed(1), row(2)];
     const server = { reviewCount: 23, unconfirmedPassCount: 3 };
@@ -122,6 +132,12 @@ describe('마침 안내', () => {
     expect(reviewClosing(run(), left, 0, [])).toBe(false);
     expect(reviewClosing(run({ state: 'running', reviewCount: 2 }), left, 0, done)).toBe(false);
     expect(reviewClosing(run({ processed: 5, reviewCount: 2 }), left, 0, done)).toBe(false);
+  });
+
+  it('검사 요약이 목록보다 많은 재검을 세면 목록을 다시 읽을 때까지 보이지 않는다', () => {
+    expect(left.total).toBe(2);
+    expect(reviewClosing(run({ reviewCount: 3 }), left, 0, done)).toBe(false);
+    expect(reviewClosing(run({ reviewCount: 2 }), left, 0, done)).toBe(true);
   });
 
   it('재검이 없다는 안내는 검사 요약도 그렇다고 할 때만 한다', () => {
