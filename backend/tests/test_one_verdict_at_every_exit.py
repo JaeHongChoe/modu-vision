@@ -1724,6 +1724,7 @@ WAYS_OUT = {
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
+    "line_inference._asked_before_it_leaves": (line_answer, line_resend),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
     "line_inference.confirm_line": (line_list,),
     "line_inference.settle_line": (line_list,),
@@ -1978,12 +1979,7 @@ def test_every_condition_is_asked_of_every_kind_of_pass_or_says_why_not(conditio
         assert stops._asked(lambda: stops._first(pass_stops.Pass(*kind))) == (pass_stops.UNREADABLE if asked else None), kind
 
 
-AT_ITS_TURN = pytest.mark.xfail(strict=True, raises=AssertionError, reason="fx-linehard-1 at its turn")
-
-
-@pytest.mark.parametrize("exit", (
-    line_notice, line_list,
-    pytest.param(line_answer, marks=AT_ITS_TURN), pytest.param(line_resend, marks=AT_ITS_TURN)))
+@pytest.mark.parametrize("exit", (line_notice, line_list, line_answer, line_resend))
 def test_a_named_condition_reaches_every_exit_of_a_line_pass(exit, reviewers, line, monkeypatch, later_condition):
     api, _, base, project = reviewers
     enable_scoring(monkeypatch, project)   # the operating model passes this photo by itself
