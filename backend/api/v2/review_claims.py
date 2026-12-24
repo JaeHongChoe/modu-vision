@@ -168,7 +168,7 @@ def photo_basis(state, jid, pid, revision):
     """``basis_of`` the latest second opinion on an inspected photo, up to decision ``revision`` (an undo can let an
     earlier decision stand). None without one."""
     found = _latest_opinion(state, jid, pid, revision)
-    return found and basis_of(found)
+    return None if found is None else basis_of(found)
 
 
 def agreed_by(db, state, jid, pid, revision, user):
