@@ -262,7 +262,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
     elif sampled:
         field_evidence.refresh(db, item, previous)
     elif rules:
-        field_evidence.recount_withdrawals(db, dict.fromkeys(rules))
+        field_evidence.recount_withdrawals(db, field_evidence.only_record(db, item, rules))
     from . import operation_trends
     operation_trends.record(db, item)
     return queued

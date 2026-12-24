@@ -1113,13 +1113,18 @@ def _count_again(db, key, since):
     return totals
 
 
-def _count_one(db, key, since, identifier):
+def _count_one(db, key, since, identifier, reads=True):
     """The count after one record of the rule was written: by what this record changes, and anew only where nothing is kept.
+    ``reads`` False: the rule had the record until now, and has it no more.
     """
     def read_again(identifiers):
         return [(row, word(row)) for row in _assignments(db, "id in (select value from json_each(?))", (json.dumps(identifiers),))]
 
     (row, said), = read_again([identifier])
+    if not reads:
+        if since:
+            return _count_again(db, key, since)   # whether its unit was there before the model's return is not kept by record
+        said = dict(said, seen=False)
     return field_tally.change(db, key, since, row, said, read_again) or _count_again(db, key, since)
 
 
@@ -1149,7 +1154,8 @@ def _since(db, key, fallback=None):
 
 
 def recount_withdrawals(db, affected):
-    """One recount per changed rule, without emitting an operator or line event.
+    """One recount per changed rule, without emitting an operator or line event. ``affected``: for each rule its settings, or
+    ``only_record`` where one record was written and nothing else.
 
     Rebuild every changed summary before evaluating cross-rule stops. A withdrawal
     can remove a favorable confirmation or make a previous miss unmeasurable.
@@ -1159,7 +1165,9 @@ def recount_withdrawals(db, affected):
             _behind(db, key)
         return
     for key, fallback in affected.items():
-        _keep(db, key, _count_again(db, key, _since(db, key, fallback)))
+        one = (fallback or {}).get("onlyRecord")
+        since = _since(db, key, fallback)
+        _keep(db, key, _count_one(db, key, since, *one) if one else _count_again(db, key, since))
     _policies(db, {json.loads(key)[0] for key in affected})
 
 
@@ -1182,6 +1190,13 @@ def rules_of(db, found, model):
     if isinstance(found, dict) and _names_a_model(found.get("key")):
         return {found["key"]}
     return {key for key, in db.execute("select key from mes.field_summary where json_extract(key,'$[0]')=?", (model,))}
+
+
+def only_record(db, item, rules):
+    """For ``recount_withdrawals``: of these rules only the record ``item``, as it is written now, has changed. Its assignment
+    may name none (``rules_of``), so that every rule of its model reads it: none of them is counted anew for it."""
+    reading = rules_of(db, item.get("fieldAssignment"), item.get("modelId"))
+    return {rule: dict(onlyRecord=(item["decisionId"], rule in reading)) for rule in rules}
 
 
 def finish(db):
@@ -1243,7 +1258,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
     config = item.get("fieldReviewPolicy") or a["config"]
     _keep(db, key, _count_one(db, key, config.get("reentryAt"), item["decisionId"]))
     if others:   # the record was one of another rule, or its assignment did not say of which
-        recount_withdrawals(db, dict.fromkeys(others))
+        recount_withdrawals(db, only_record(db, item, others))
     _announce(db, item, before, read(db, key), missed=new_miss, reviewed_at=reviewed_at)
 
 

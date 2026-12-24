@@ -315,3 +315,47 @@ def test_the_next_decision_of_a_person_ends_it(tmp_path):
         decision_records.save(db, decided(item, "NG", "2026-12-24T03:00:00+00:00"))
         same(db, cfg["key"], None)
         assert field_evidence.read(db, cfg["key"])["missed"] == 1
+
+
+@pytest.mark.parametrize("since", [None, SINCE], ids=["first service", "a model that came back"])
+@pytest.mark.parametrize("seed", range(4))
+def test_a_record_that_names_no_rule_is_counted_by_what_it_changes_under_every_rule(tmp_path, monkeypatch, seed, since):
+    """A record whose assignment names no rule is read by every rule of its model. Damaged in the ledger, damaged by the
+    writing, named again, or of the other rule now: every act leaves both counts as the definition gives them. No act counts
+    a rule anew. Only for a model that came back can that be needed (``field_tally.change``)."""
+    pick = random.Random(seed)
+    rules = [dict(config(n=0), reentryAt=since, key=json.dumps(["m", name])) for name in ("one", "two")]
+    whole, anew, again = {}, [], field_evidence._count_again
+    monkeypatch.setattr(field_evidence, "_count_again", lambda *args: anew.append(args[1]) or again(*args))
+    with decision_records.connection(tmp_path) as db:
+        for number in range(1, 25):
+            cfg = rules[number % 2]
+            item = dict(waiting(cfg, number), fieldAssignment=assignment(cfg, pick, number, since), photoHash=f"photo-{pick.randrange(12)}")
+            whole[item["decisionId"]] = item["fieldAssignment"]
+            decision_records.save(db, of_line(item) if pick.random() < .5 else item)
+        assert sorted(set(anew)) == sorted(cfg["key"] for cfg in rules) and len(anew) == 2
+        counted = 0
+        for step in range(120):
+            name = pick.choice(sorted(whole))
+            item = json.loads(db.execute("select body from mes.decisions where id=?", (name,)).fetchone()[0])
+            damage = pick.choice(["no key", "a number", "a text", "nothing", "the other rule", "whole", "whole"])
+            found = dict(whole[name])
+            if damage == "no key":
+                found.pop("key")
+            elif damage in ("a number", "the other rule"):
+                found["key"] = 7 if damage == "a number" else next(cfg["key"] for cfg in rules if cfg["key"] != found["key"])
+            found = {"a text": "a text", "nothing": None}.get(damage, found)
+            item["fieldAssignment"] = found
+            if damage in ("no key", "a number", "a text") and pick.random() < .5:   # nobody counted this; the act that follows does
+                db.execute("update mes.decisions set body=? where id=?", (json.dumps(item), name))
+            word = None if item["humanVerdict"] and pick.random() < .3 else pick.choice(["OK", "NG"])
+            try:
+                item = (acted(item, pick.choice("ab"), word) if item["source"] == "api"
+                        else decided(item, word, f"2026-12-24T{step // 60:02}:{step % 60:02}:00+00:00"))
+            except ApiV2Error:
+                pass   # said already, or nothing of theirs to take back: written as it is
+            decision_records.save(db, item)
+            for cfg in rules:
+                same(db, cfg["key"], since)
+            counted += damage != "whole"
+        assert counted and (since or len(anew) == 2)
