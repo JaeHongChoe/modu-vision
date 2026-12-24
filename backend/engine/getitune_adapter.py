@@ -66,8 +66,8 @@ def train(spec, callback, cancelled):
         recipe = dict(paths=paths,tileSize=256,overlap=32,merge="max",epochs=1,device=device,
                       pretrained=True,backbone="resnet18.a1_in1k", autoBackbone=not options.get("advanced"))
     elif spec["task"] == "segmentation":
-        from backend.engine.segmentation_geometry import measure
-        samples = json.loads((Path(spec["dataset_path"])/"samples.json").read_text(encoding="utf-8"))
+        from backend.engine.segmentation_geometry import measure, read_samples
+        samples = read_samples(spec["dataset_path"])
         advanced = options.get("advanced") or {}
         if patch:
             geometry = {}

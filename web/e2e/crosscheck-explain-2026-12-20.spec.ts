@@ -25,6 +25,7 @@ test('오판정 목록에서 지도와 사진의 잘림과 투명도가 일치�
 test('두 사람 확인에서 모델이 본 곳을 표시하지 않습니다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 15000 });
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
@@ -54,6 +55,7 @@ test('재검에서 지도 조절에 초점이 있으면 확정하지 않고 사�
 }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
@@ -85,6 +87,7 @@ for (const visible of [true, false]) {
   }) => {
     await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(
       '검사를 마쳤지만 확인할 사진이 남아 있습니다',

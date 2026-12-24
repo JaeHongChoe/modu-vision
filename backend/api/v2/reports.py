@@ -24,7 +24,12 @@ router = APIRouter(prefix="/projects/{project_id}")
 _pending = set()
 _guard = threading.Lock()
 WORKERS = 2
-REWRITES = 3   # how often a report is written again because its inspection changed meanwhile, before it takes the lock
+REWRITES = 2   # how often a report is written again because its inspection changed meanwhile: three writings in all
+KEPT_CHANGING = "kept_changing"
+
+
+class KeptChanging(RuntimeError):
+    """What decides the passes of the report changed during every writing. Nothing is stored."""
 
 
 class ReportStatus(BaseModel):
@@ -80,7 +85,15 @@ def view(project, row):
                         createdAt=routes._iso(row["created_ns"]), issuedAt=issued(row),
                         downloadUrls=downloads,
                         error="보고서 생성이 중단되었습니다." if row["state"] == "interrupted" else
-                              "보고서를 생성하지 못했습니다." if row["state"] == "failed" else None)
+                              _failure(jid) if row["state"] == "failed" else None)
+
+
+def _failure(jid):
+    payload = next((e["payload"] for e in reversed(ledger().events(jid)) if e["event"] == "fail"), None) or {}
+    if payload.get("reason") == KEPT_CHANGING:
+        return ("보고서를 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 발행하지 않았습니다. "
+                "잠시 후 다시 생성하십시오.")
+    return "보고서를 생성하지 못했습니다."
 
 
 def _write(stage, title, tables):
@@ -100,7 +113,7 @@ def _inspection_report(request, project, jid, target, stage, publish):
             _write(stage,tables.cover.title,tables)
             if issue(tables,publish):
                 return
-    raise RuntimeError("The inspection kept changing while its report was written")
+    raise KeptChanging("What decides the passes of the inspection kept changing while its report was written")
 
 
 def generate(request, project, jid, spec):
@@ -126,12 +139,13 @@ def generate(request, project, jid, spec):
                 report_files.write_evaluation_csv(stage / "report.csv", tables)
                 _write(stage,"모델 결과 보고서",tables)
                 publish()
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).exception("Could not generate v2 report %s",jid)
         for path in (stage, published):
             if path is not None:
                 shutil.rmtree(path,ignore_errors=True)
-        book.transition(jid,book.get(jid).revision,"fail")
+        book.transition(jid,book.get(jid).revision,"fail",
+                        dict(reason=KEPT_CHANGING) if isinstance(exc,KeptChanging) else None)
     finally:
         with _guard:
             _pending.discard(jid)

@@ -1034,7 +1034,10 @@ async def execute(project, options, stage, operation, *, folder_request=None):
     else:
         receiving.advance(project, jid, stage, "waiting")
     try:
-        result = await operation(jid)
+        try:
+            result = await operation(jid)
+        finally:    # also after an error that came when the photos were stored
+            await run_in_threadpool(inspection_folders.record_import, folder_request, project, options, jid)
     except BaseException:
         if receiving.view(project, jid):
             receiving.finish(project,jid,False)

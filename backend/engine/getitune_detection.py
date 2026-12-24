@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from backend.engine import model_files
+from backend.engine import model_files, training_files
 from backend.engine.checkpoint_paths import trusted_job_dir
 
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
@@ -143,7 +143,8 @@ class Detector:
         classes = self.meta["classes"]
         counts = {c: dict(found=0, missed=0, false=0) for c in classes}
         mistakes = []
-        recipe = json.loads((self.root / "getitune-input.json").read_text(encoding="utf-8"))
+        recipe = training_files.recipe(self.project["project_dir"], json.loads(
+            (self.root / "getitune-input.json").read_text(encoding="utf-8")), ("val",))
         rows = recipe["rows"]
         oriented_rows = []
         total = 0

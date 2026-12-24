@@ -363,15 +363,8 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
                     if c in classes:
                         lut[i + 1] = classes.index(c) + 1
                 mask.point(lut).save(tmp / (pid + "-mask.png"))
-            rows.append(
-                [
-                    str(root / (pid + ".png")),
-                    str(root / (pid + "-mask.png")),
-                    p["split"],
-                    pid,
-                    p["name"],
-                ]
-            )
+            # Names inside this folder: it is read where the project lies then (segmentation_geometry.read_samples).
+            rows.append([pid + ".png", pid + "-mask.png", p["split"], pid, p["name"]])
         (tmp / "samples.json").write_text(
             json.dumps(dict(rows=rows, classes=["background", *classes])),
             encoding="utf-8",
@@ -382,12 +375,26 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     return root
 
 
+def samples(source):
+    """The input a training is about to read. One whose files are not all there starts no training."""
+    from backend.engine.segmentation_geometry import MissingInput, read_samples
+
+    try:
+        return read_samples(source)
+    except MissingInput as exc:
+        raise ApiV2Error(409, "training_input_missing", str(exc)) from None
+
+
 def model_root(project, model_id):
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
+    from backend.engine.training_files import MissingPicture
     from .training_options import finish_evidence
-    finish_evidence(project, root, "segmentation")
+    try:
+        finish_evidence(project, root, "segmentation")
+    except MissingPicture as exc:
+        raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
     if not root or not (root / "segmentation-results.json").is_file():
         raise not_found("영역 분할 모델")
     return root

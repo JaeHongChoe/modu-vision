@@ -674,6 +674,11 @@ span[role='alert']:not([class]) {
 .compare-feedback {
   scroll-margin-top: calc(2 * var(--header-h) + var(--s-3));
 }
+/* 모델 이름이 한 자씩 접히지 않게 한다. 넘치는 폭은 표의 틀 안에서 가로로 넘긴다. */
+.comparison-summary th:first-child {
+  min-width: 14em;
+  word-break: keep-all;
+}
 .comparison-summary th.num {
   word-break: keep-all;
   overflow-wrap: normal;
@@ -736,12 +741,18 @@ span[role='alert']:not([class]) {
 }
 
 /* 검사 실행: 확인할 사진이 먼저, 나머지는 접힘 */
+/* 안내의 길이가 바뀌어도 ‘확인 시작’은 오른쪽 위 같은 자리에 있다. 긴 안내는 단추 옆에서 줄을 바꾼다. */
 .review-start {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: var(--s-4);
-  flex-wrap: wrap;
+}
+.review-start > div {
+  flex: 1;
+  min-width: 0;
+}
+.review-start > .btn {
+  flex: none;
 }
 .run-fold > .body {
   display: grid;

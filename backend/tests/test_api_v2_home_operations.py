@@ -75,6 +75,8 @@ def test_folder_registration_permissions_and_paths(team, tmp_path, tmp_path_fact
     assert admin.get(path).json()["orderRevision"] == last["orderRevision"]
     project = admin.post("/api/v2/projects", headers=auth, json={"name": "Camera"}).json()["id"]
     folders = admin.get(f"/api/v2/projects/{project}/inspection-folders").json()
+    # A link has taken the place of the folder, so the folder itself cannot be opened.
+    assert folders.pop("inputs") == [dict(name="new", path=str(source), unreadable=True, training=False, output=True)]
     assert folders == {"input": ["new"], "output": ["new"], "outputNames": {"new": "판정 보관"}}
     assert admin.patch(f"{path}/{added.json()['id']}", headers=auth, json={"name": "new"}).json()["outputName"] == "판정 보관"
     run = f"/api/v2/projects/{project}/models/unused/inspections/watch"

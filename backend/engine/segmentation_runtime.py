@@ -114,7 +114,8 @@ def evaluate(root, recipe, cancelled, validation_only=False):
             pred, confidence = runtime.run(im)
             elapsed = time.monotonic() - start
             row = compare(np.asarray(mask), pred, recipe["classes"], confidence)
-        project_root = Path(image).parent.parent
+        # The input lies directly in the project's v2 folder, or one level below it when a region is hidden.
+        project_root = next((p for p in Path(image).parents if p.name == "v2"), Path(image).parent.parent)
         key = save_mask(project_root, root.name, overlay(pred, recipe["classes"]))
         rows.append(dict(inferenceSeconds=elapsed, photoId=pid, name=name, split=split, width=pred.shape[1],
                          height=pred.shape[0], maskClasses=recipe["classes"][1:],

@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 
 from backend.api.v2 import model_manifests, store
 from backend.api.v2.errors import ApiV2Error
-from backend.engine import model_files, patch_runtime
+from backend.engine import model_files, patch_runtime, training_files
 
 
 def read(root, filename):
@@ -85,8 +85,11 @@ def results(project, model_id):
             and job["splitCounts"].get("test")
             and not any(r["split"] == "test" for r in rows)
         ):
-            recipe = read(root, "getitune-input.json")
-            test = [r for r in recipe["rows"] if r[2] == "test"]
+            try:
+                recipe = training_files.recipe(project["project_dir"], read(root, "getitune-input.json"), ("test",))
+            except training_files.MissingPicture as exc:
+                raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
+            test = recipe["rows"]
             for row in test:
                 sources = row[:2] if project["task"] == "segmentation" else row[:1]
                 if not all(

@@ -118,7 +118,13 @@ export function ResultRegion({
         {isError ? copy.areaUnknown : copy.areaLoading}
       </p>
     );
-  if (!data?.regionMismatch && !data?.regionHold) return null;
+  if (!data?.regionMismatch && !data?.regionHold)
+    // 확인을 마친 뒤에도 문장의 자리를 비워 두어 아래의 숫자와 단추가 움직이지 않게 합니다.
+    return compact && data ? (
+      <span className="small result-region-kept" aria-hidden="true">
+        {copy.areaChecking}
+      </span>
+    ) : null;
   return (
     <div
       className={data.regionHold ? 'warn result-region' : 'warn info result-region'}

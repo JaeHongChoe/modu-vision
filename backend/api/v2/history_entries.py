@@ -158,9 +158,11 @@ LINE_ACT_OPTIONAL = dict(
 def _recovered(entry, place):
     """The reject that a start wrote into a line record nobody could read (``record_recovery.line_record``, from 17fa023ab of
     2026-12-23 until 2026-12-24): the one line entry whose ``event`` is ``decision``. It is the first of its history, names
-    nobody, and is a reject like any other: nobody can take it back alone."""
-    return (place == 1 and entry["event"] == "decision" and entry.get("actor", "") is None and entry.get("previous", "") is None
-            and entry.get("decision") == "NG" and entry.get("act") == dict(kind=DECIDE, verdict="NG"))
+    nobody, and is a reject like any other: nobody can take it back alone. It has the keys that start wrote and no other:
+    always its time, a ``reason`` that says nothing, and no word of a second person (J6-8)."""
+    return (place == 1 and timed(entry.get("at")) and type(entry.get("revision")) is int
+            and entry == dict(actor=None, at=entry["at"], revision=1, event="decision", decision="NG", previous=None, reason=None,
+                              act=dict(kind=DECIDE, verdict="NG")))
 
 
 def of_line(entry, place):
@@ -262,7 +264,7 @@ def supports_good(row):
     """Does the good that a person gave on this record hold by its own history? Whoever counts or uses a person's good asks
     this, since the record says ``humanVerdict`` whatever became of its history: what the reader does not take is no evidence
     for anything. (A person's reject is never asked: it counts, also where its history is damaged.) A record of a line is
-    asked for what stands on it, which reads every entry by ``of_line``."""
+    asked for what stands on it, which reads every entry by ``of_line`` (a history that is no list is one it does not take)."""
     if row.get("source") != "api":
         return legible(row)
     from .verdicts import line
