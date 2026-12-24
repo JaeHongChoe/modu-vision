@@ -160,7 +160,6 @@ export const reviewFlow = {
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
-  checkingSecond: '두 사람 확인 상태를 불러오고 있습니다.',
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',

@@ -5990,6 +5990,7 @@ export interface Operations {
     query: {
       revision: number;
       policyRevision: string;
+      records?: "undo" | "disagreement" | null;
     };
     responses: {
       "200": InspectionPhoto;

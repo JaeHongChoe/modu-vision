@@ -241,6 +241,7 @@ export function SecondInspectionCheck({
       const left = await api.undoInspection(projectId, at.run, at.id, {
         revision: row.decisionRevision,
         policyRevision: run.policyRevision,
+        records: 'undo',
       });
       // 되돌리기는 끝났다. 다시 맡지 못해도 되돌린 사실을 알린다.
       let opened: QueueItem | null = null;

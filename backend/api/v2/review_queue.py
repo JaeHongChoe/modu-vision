@@ -981,11 +981,12 @@ def own_agreement(db, state, jid, pid, user, *, agreed=None):
     return found if agreed else None
 
 
-def undo_agreement(request, project_id, jid, pid, revision, expected_policy):
+def undo_agreement(request, project_id, jid, pid, revision, expected_policy, records=None):
     """The second person takes back their agreement, the latest entry of the photo (``own_agreement``). The photo is what
     it was before the answer: the first person's decision waits for a second person, who may be the same one again. The
     answer stays on record with who took it back and when (``review_claims.undone_answers``). True when it was; False: there is
-    no such agreement, and the undo is one like any other (``inspection.change_decision``)."""
+    no such agreement, and the undo is one like any other (``inspection.change_decision``). ``records``: what the caller
+    expects of it (``review_claims.require_records``)."""
     project, user = routes._project(request), inspection.actor(request)
     root = inspection.context(request, jid)
 
@@ -1006,6 +1007,7 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy):
                 raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
             if revision != inspection.decision_revision(db, dict(id=pid)):
                 raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
+            review_claims.require_records(records, verdicts.UNDO)
             if check := decision_records.check_before_save.get():
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))   # as in ``second_in_review``
         with field_reviews.transaction(project) as state:
@@ -1022,6 +1024,15 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy):
         request.state.inspection_check_state = store.metadata(project)[0]
     live_copies.settle(project, join=True)
     return True
+
+
+def expected_records(request, jid, pid, revision):
+    """What an undo that does not say it (``undo_inspection``) is taken to expect. Taking an agreement back leaves the
+    number of the photo as it was, so the same request sent twice passes that check and would be a disagreement with the
+    first person: from somebody who took their agreement back at this number only an undo is expected. Else None: every
+    other undo gives the photo a new number, and a repeat is refused by it."""
+    state = store.metadata(routes._project(request))[0]
+    return "undo" if review_claims.took_back(state, jid, pid, revision, inspection.actor(request)) else None
 
 
 def _act(project_id, request, body, *, take=False):
