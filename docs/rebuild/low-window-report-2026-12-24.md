@@ -1,6 +1,6 @@
 # Report: the whole photo and the verdict buttons in view together (branch `fx-lowwindow-1`, 2026-12-24)
 
-Rows S169, S166, S205, S219, S236, S237 and the room for S170. Base: `fx-secondcheck-1` at `483f32f8d` with `fx-stage-1` at `7991e488d` merged into it (`6685ce68d`); "before" below means that merge. After my work both branches were merged again, each with a merge commit of its own and without a conflict: the stage at `fafbafe41`, then the second check at `4c1eb8729`. The first review sent `52e7a9cae` back for one point (section 1). The second round ended at the code `8a9405dee`. The third round gives the whole class one rule in the gate (section 11); its code is `839be065d`, and this report follows it. Line numbers in sections 2 and 7 are those of `8a9405dee` unless section 11 is named.
+Rows S169, S166, S205, S219, S236, S237 and the room for S170. Base: `fx-secondcheck-1` at `483f32f8d` with `fx-stage-1` at `7991e488d` merged into it (`6685ce68d`); "before" below means that merge. After my work both branches were merged again, each with a merge commit of its own and without a conflict: the stage at `fafbafe41`, then the second check at `4c1eb8729`. The first review sent `52e7a9cae` back for one point (section 1). The second round ended at the code `8a9405dee`. The third round gives the whole class one rule in the gate (section 11); its code is `839be065d`. Two more commits follow: `927c6f396` (section 12) and, after the examiner's reading of it, `a5e16bf17` (section 13), which is the final code. Line numbers in sections 2 and 7 are those of `8a9405dee`, those in section 11 are of `839be065d` unless a later commit is named.
 
 A person who passes a part must have had the whole photo in front of them, and the button they press must not move under their hand. Before this branch a pass was taken while half of the photo was off the screen, in a window of 911x412 the verdict buttons were not on the screen at all, and the buttons moved when the text above them had another number of lines.
 
@@ -156,7 +156,7 @@ Files that only my branch changes: `confirmGate.ts`, `useFitHeight.ts`, their te
 - `rc-explain-1`: its line `otherPhoto={otherPhoto}` has to go into the moved `ExplanationControls`.
 - `rc-perf-1` and `rc-explain-1`: in the closure form keep their `withoutPhoto` branch and my `guard.point(rowKey, { reject: true })`; keep their block `row.handled` beside `row.partCheck`.
 - `ft-resultcounts-1`: only the imports conflict. Its closing box with the class `waiting` keeps its words in low windows; my rule hides the words only without that class. Its height should be looked at once, because the box has a fixed height of 188 px (64 px below 560 px) and scrolls beyond that.
-- `au-copy-1` and `fx-undokeys-1`: no conflict in this file.
+- `au-copy-1`: no conflict in this file. `fx-undokeys-1` had none before the third round; since then it has three (section 11).
 
 **`LineReview.tsx`** (`fx-linehard-1`, `ft-lineorig-1`, `au-copy-1`, `fx-winline-1`), changed with the coordinator's permission: `:18` import; `:156` third argument `'f'` of `useConfirmGate`; `:437` the condition under which a button is off; `:441-443` `{ reject: !pass }`; `:473` the sentence. The trial merge with `fx-winline-1` has two conflicts, and the base has the same two without me; the other three have none.
 
@@ -164,9 +164,9 @@ Files that only my branch changes: `confirmGate.ts`, `useFitHeight.ts`, their te
 
 **From the examiner's trial merges with the heads of now:**
 
-- `fx-stagepages-1`: conflicts in `useConfirmGate.ts` (import), `ReviewMode.tsx` (the moved block) and `SecondInspectionCheck.tsx` (the whole block of answers). Its side has the old condition without `{ reject }`; taking it would hold rejects back. Keep my block and carry its `passNotice` text into it.
+- `fx-stagepages-1` (as it was then; today's five files are in section 11): conflicts in `useConfirmGate.ts` (import), `ReviewMode.tsx` (the moved block) and `SecondInspectionCheck.tsx` (the whole block of answers). Its side has the old condition without `{ reject }`; taking it would hold rejects back. Keep my block and carry its `passNotice` text into it.
 - `rc-explain-1` and the two branches on it: beside what stands above, conflicts in the preload, in the map and `imageSrc`, in `decidedLine`, in `SecondInspectionCheck.test.ts` and in `SecondCheckNotice.tsx`.
-- `fx-undokeys-1`: no conflict, but its `photoSeen` and `undoWaits` (`ReviewMode.tsx:509` and `:511` there) read `confirmGate.open`, which means the **whole** photo with my branch. An undo that waits for the photo would then wait while a part is hidden, and the sentence would speak of a pass. **Rule, decided by the coordinator: an undo asks the strict question only when what it lets stand is a pass; otherwise it asks the question of a reject (a part in view). A refused undo gets a sentence of its own.** The builder or that branch's author builds it at the merge. Run `low-window.spec` after that merge, because the branch changes `SettlePanel`.
+- `fx-undokeys-1`: beside the conflicts of section 11, its `photoSeen` and `undoWaits` (`ReviewMode.tsx:509` and `:511` there) read `confirmGate.open`, which means the **whole** photo with my branch. An undo that waits for the photo would then wait while a part is hidden, and the sentence would speak of a pass. **Rule, decided by the coordinator: an undo asks the strict question only when what it lets stand is a pass; otherwise it asks the question of a reject (a part in view). A refused undo gets a sentence of its own.** The builder or that branch's author builds it at the merge. Run `low-window.spec` after that merge, because the branch changes `SettlePanel`.
 - **A trap without a conflict:** a new child of `.review-side` outside `.review-info` does not shrink and pushes the buttons out of the column in a low window. New text belongs into `.review-info`.
 - A new button in the side column is checked by `low-window.spec:450`, `:516` and `:569` only in the states these tests open. A new state needs a line there.
 
@@ -261,9 +261,9 @@ It lives in `confirmGate.ts` (`LastAct`, without React) and `useConfirmGate.ts` 
 
 - **`QUESTION_READ_MS`** is not in the tree I am built on. It exists on `fx-labeledit-1` (`web/src/components/useReducedPhoto.tsx:12`, 1000 ms). I defined it with the same value beside `MIN_DWELL_MS`; the two must become one at the merge.
 - **An act counts when it is sent**, not when the server has answered. If the server refuses, the place still belongs to that act until the pointer moves.
-- **A touch that was taken after the wait** makes the place free for that control. Otherwise the second press of a pass that asks twice would be refused again, without end.
+- **A touch that was taken after the wait** makes the place free for that control, since `a5e16bf17` only until another photo is opened. Otherwise the second press of a pass that asks twice would be refused again, without end.
 - **A refused press takes back the armed state** of a pass. Otherwise the armed pass would wait behind another sentence.
-- **Agreement** ("동의") is one act by the name of the control, as the task lists it, although it stands for a pass on one photo and a reject on the next. Three agreements in a row stay fast. Whether that should differ is a decision, not a fault I can prove.
+- **Agreement** ("동의") was one act by the name of the control at `839be065d`. Since `927c6f396` it is the act of the verdict it records (section 12).
 
 The sentences are in `messages.lowwindow.ts`. For touch the sentence does not speak of moving the pointer: "… 단추를 확인한 뒤 다시 누르십시오." The approval card speaks of the request: "방금 누른 단추와 다른 단추가 …".
 
@@ -275,7 +275,7 @@ The sentences are in `messages.lowwindow.ts`. For touch the sentence does not sp
 | Second check (`SecondInspectionCheck.tsx`) | yes | both answers in both forms, "되돌리기" | `.check-status`; at the end of the check below the line of the last answer |
 | Settlement (`SettlePanel.tsx`) | yes | settling as pass and as reject, "이견 정리 되돌리기" | `.decide-status` of the page it stands on |
 | Line review (`LineReview.tsx`) | yes | both verdicts, "확정 되돌리기", the settlement | `.decide-status` |
-| Assistant's timeline (`RunTimeline.tsx`) | yes | approving and rejecting a request. Two approvals that record different verdicts are different acts; approvals of requests without a verdict are the same act | below the two buttons |
+| Assistant's timeline (`RunTimeline.tsx`) | yes | approving and rejecting a request. Since `a5e16bf17` an approval is the act of its tool and its verdict, so two requests without a verdict are two acts when their tools differ | below the two buttons |
 
 Buttons that record no verdict and take none back are not part of it: next photo, close, "맡기 해제", to today.
 
@@ -318,7 +318,7 @@ The full hosted browser run was not repeated in this round. The review by kinds 
 
 ### What I looked at
 
-The sentence at full size at 1366x768 and 1920x1080 in the first review and in the second check, and the side column at 1366x668 and 911x412. It is wholly in view, three lines (two at 911x412), above the line of the last record. A script compared the boxes of all buttons of the column before and after the refusal at 1366x768, 1366x668, 1920x1080, 1920x980 and 911x412: none moves. In the stacked layout (1000x900) the verdict buttons stay, and what is below the sentence moves down: "확정 되돌리기" by 28 px, in the second check "되돌리기" by 32 px. The other refusals there do the same. I also looked at the line review at 820x700 with the undo laid over the verdict: right. On the approval card the picture showed that the sentence can lie below the edge of the assistant's panel. It is now scrolled into view there, which can move the card's buttons by the height of the sentence; the test checks that it is wholly in view, and I did not take that picture again.
+The sentence at full size at 1366x768 and 1920x1080 in the first review and in the second check, and the side column at 1366x668 and 911x412. It is wholly in view, three lines (two at 911x412), above the line of the last record. A script compared the boxes of all buttons of the column before and after the refusal at 1366x768, 1366x668, 1920x1080, 1920x980 and 911x412: none moves. In the stacked layout (1000x900) the verdict buttons stay, and at `839be065d` what is below the sentence moved down: "확정 되돌리기" by 28 px, in the second check "되돌리기" by 32 px. Repaired in `927c6f396` (section 12). I also looked at the line review at 820x700 with the undo laid over the verdict: right. On the approval card the picture showed that the sentence can lie below the edge of the assistant's panel. It is now scrolled into view there, which can move the card's buttons by the height of the sentence; the test checks that it is wholly in view, and I did not take that picture again.
 
 ### For the merges
 
@@ -333,3 +333,125 @@ The sentence at full size at 1366x768 and 1920x1080 in the first review and in t
 - A new control that records or takes back a verdict needs `takes` and `acted`. For buttons that do not use `confirmButtonHandlers` nothing forces this.
 
 My hunks in the callers: `ReviewMode.tsx` `:91-116`, `:223`, `:434`, `:477-484`, `:562`, `:1101-1103`, `:1125`, `:1185`, `:1196`, `:1246`, `:1273`, `:1347`, `:1378`; `CarryPanel.tsx` `:76-112`; `SettlePanel.tsx` `:35-46`, `:96-142`, `:205-241`, `:293`; `LineReview.tsx` `:30`, `:159-191`, `:447-457`, `:516`; `SecondInspectionCheck.tsx` `:141-144`, `:291-304`, `:373-401`, `:464-486`; `RunTimeline.tsx` `:672`, `:704`, `:805-829`. In `workscreen.css` the block on `.place-note`. In the invented data `inspection.ts` and `index.ts` (`?review=kinds-N`); without that word nothing changes.
+
+### What `927c6f396` and `a5e16bf17` change for the merges
+
+Trial merges of `a5e16bf17`; the lines are its lines.
+
+| Branch | Conflicts |
+| --- | --- |
+| `fx-stagepages-1` at `2d114d2f1` | five files: `SecondInspectionCheck.tsx` 2, `LineReview.tsx` 2, `ReviewMode.tsx` 3, `SettlePanel.tsx` 3, `useConfirmGate.ts` 1 |
+| `fx-undokeys-1` at `0cd99977f` | two files: `SecondInspectionCheck.tsx` 1, `ReviewMode.tsx` 3 |
+
+- **`SettlePanel.tsx` with `fx-stagepages-1`.** What must survive of my side:
+  - in `settlePass`, `acted('settle:OK')` directly before `onSettle('OK', reason.trim(), token.visibleMs, pressed.seen)`, after the return for `pressed.ask`;
+  - in `onSubmit`, `if (!ready || pass || !guard.takes('settle:NG')) return;`, then `acted('settle:NG')`, then its `onSettle(choice, reason.trim(), undefined, seenPass.record(false))`;
+  - the imports of both sides, with `acted`;
+  - without a conflict, so to be checked by eye: the effect that disarms on `!guard.open || guard.refused`, and the class `settle-form` with `data-keep-clear` on the form. The room of section 13 hangs on that class.
+- **`SecondInspectionCheck.tsx` with both branches**: keep `acted(answerAct(item, choice))` before `save.mutate` (`:315`) and `act: answerAct(item, choice)` at the buttons (`:475`). With `fx-stagepages-1` the first stands after `if (pressed.ask) return setArmed(true)`. `.check-status` (`:493`) holds `<PlaceNote>` first and then the other sentences, each in a `<span>`. A sentence that a branch adds there needs a `<span>` too, or it loses its place in the side-by-side layout.
+- **`useConfirmGate.ts`**: `lastAct.turned()` in the layout effect of the photo (`:121`) is new. `takes` no longer calls `setEarly(false)`. The two changes cancel out in the numbering: `takes(kind.act)` `:234`, the returned object `:248-256`, `kind: PointedPress` `:308`, as given above for `839be065d`.
+- **`data-place={LW.samePlace}`** at `.decide-status` in `ReviewMode.tsx` (`:1195`) and `LineReview.tsx` (`:456`) and at `.check-status` keeps the line free. If a merge drops it, only the stacked tests of `same-place.spec` notice.
+- `fx-labeledit-1`: nothing changes.
+
+## 12. After the third round: the act of an agreement, and the stacked layout (`927c6f396`)
+
+**What an act is, for every page: what the press records.** "동의" with a pass is the same act as "합격", "동의" with a reject the same as "불합격", in a review by kinds the kind. Agreeing with a pass after agreeing with a reject at the same place is refused, and the other way round; three agreements that record the same verdict stay fast.
+
+**"다른 의견" is one act of its own, whatever the first verdict was**: `dispute`, the same as "다른 의견으로 기록" in the first review. It records a different opinion and never a pass. The function is `answerAct` in `SecondInspectionCheck.tsx`.
+
+**The stacked layout.** The room for the sentence is there before the sentence is, as high as the sentence needs at that width: one line at 1000 px, two at 420 px. The sentence is laid into it, so nothing below moves when it appears or goes. It costs an empty line under the verdict buttons. It covers the first review, the second check, the line review and the marked areas below them. A photo with a settlement form has no such room since `a5e16bf17` (section 13). A refusal also no longer removes the sentence of a press that came too early, because its going would move the buttons too.
+
+What still moves there, or cannot be seen:
+
+- The sentence of the **second press of a pass** moves what is below it when it comes and goes, as before. A refused press ends that waiting. So when a pass was armed with the key and the pointer then presses another control at the old place, the undo button moves up as that sentence goes.
+- **The approval card** has no reserved line. When its sentence would lie below the edge of the assistant's panel, the panel scrolls and the card's two buttons move with it (section 11). I left it, because a reserved line would stand in every card.
+- **At 420x800** with the verdict buttons at the lower edge of the window, the sentence is below that edge until one scrolls. Seen in the picture. A touch at the same place is then refused until the sentence has been in view, or until another place is touched. Scrolling to it would move the buttons, which the decision rules out.
+
+**The invented data** marked rejects in the page's own list of second checks, also in a project that shows the first verdict. The server does that only for people who must not see it (`review_queue.py:631`). The page then went on with rejects only and left a pass out. `web/src/api/fake/access.ts` now does as the server does. The product was right.
+
+### Tests
+
+- Unit: `SecondInspectionCheck.test.ts`, 1 new, `answerAct`.
+- Browser, `same-place.spec.ts`, now 18 tests:
+  - "동의는 기록하는 판정의 일이다": five checks in the form that shows the first verdict; pass to reject and reject to pass are refused with the sentence and taken after a move; one change is answered with the key `A` and taken at once; after the key the pointer is taken without a move, because the last act was not the pointer's;
+  - the second check without the first verdict: reject to pass refused, pass to reject refused, the key `F` taken; at 1366x668, 1920x980 and stacked 1000x900;
+  - three answers with the same verdict at one place are three records, in both forms;
+  - no button of the column moves in the stacked layout at 1000x900, 820x1180 and 420x800 (first review).
+- Team server: `line-review` compares the row of "확정 되돌리기" at 820x700 before and after the sentence. I did not run that comparison on the old head.
+
+**Seen to fail on `384e8ac27`** (with the corrected list of the invented data): the test on agreements, the three stacked ones and the stacked second check; the undo moved by 28 px, at 420x800 by 48 px, in the second check by 32 px.
+
+### What ran
+
+Nothing ran on the Mac. All rows are the code `927c6f396`. The whole http run on it was stopped for the final code.
+
+| Where | What | Result |
+| --- | --- | --- |
+| Hosted, run 51513695139 | the whole browser set | 602 passed, 1 failed, 53 skipped |
+| Hosted, run 51514894738 | the whole team set | 80 passed, 1 failed, 2 skipped |
+| Development server | `same-place`, `second-check`, `low-window`, `crosscheck`, `review-claude-guard` | 65 passed |
+| Development server | all unit tests; `tsc`, `eslint` | 2209 passed; no error |
+| Development server | team server: `line-review` | 1 passed |
+| Development server | `training-state`; team server: `admin-setup` (the two files with a hosted failure) | 5 passed; 14 passed |
+
+The two failures are the known ones named in section 13.
+
+**What I looked at**: 1000x900 before and after the sentence in the first review and before it in the second check, and 420x800 in the first review.
+
+The lines for the merges are in section 11, "What `927c6f396` and `a5e16bf17` change for the merges".
+
+## 13. After the examiner's reading of `927c6f396` (`a5e16bf17`, the final code)
+
+**N1. An approval is the act of its tool and its verdict.** Before, every approval without a verdict was the same act, so the approval of an undo was taken at the place where a training had just been approved. `approvalAct` in `RunTimeline.tsx` now holds `item.tool` and the verdict. Approvals of one tool with one verdict stay fast.
+
+**N2. No line is kept free when the photo has a settlement form.** The three rules in `workscreen.css` now apply only to a column without `.settle-form`. At 390x844 and 420x800 the whole photo and the button "이견 정리 기록" fit into the window together again, and the pass is settled with two clicks. At 820x700 about 31 of the button's 40 px are in view. When the sentence appears, the form moves down; a second press under the unmoved pointer records nothing.
+
+**F1. What a touch was allowed after reading the sentence is forgotten when another photo is opened.** `LastAct` keeps the recorded act and the acts taken after reading apart, and `turned()` clears the second. The second press of a pass on the same photo is still taken.
+
+What remains:
+
+- **After a refusal on a photo with a settlement form**, the sentence stays and takes its two lines. At 390x844 and 420x800 the button of the pass is then again below the window while the whole photo is in view. It ends with going to another photo and back, or with any recording press that is taken. I left it, because a sentence that goes by itself would move the form up under the pointer.
+- **At 390x844 the sentence of the second press of such a pass** lies below the edge of the window; the button itself says "한 번 더 누르면 합격으로 정리". This was so before.
+- **F1 between two photos that both could not be drawn**: the gate sees no change of photo there, so the permission stays. Nothing on such a photo gives a pass with two presses; it concerns only "다른 의견으로 기록".
+
+### Tests
+
+- Unit: `RunTimeline.test.ts` 1 new (two tools without a verdict, one tool with two verdicts, one tool with one verdict); `confirmGate.test.ts` 1 new, the examiner's order.
+- Browser, `same-place.spec.ts`, now 24 tests, 6 new:
+  - two requests of different tools without a verdict at 1366x768 and 1920x1080: the button of the second card comes under the unmoved pointer without any added style; not taken, the sentence wholly in view; taken after the pointer left. The invented assistant could not show this; it has the new scene `?assistant=approvals`. The request in the test is sixteen lines long, so that the panel is full at 1920x1080 as well;
+  - settling to a pass by click at 390x844 and at 420x800;
+  - at 420x800 three presses under the unmoved pointer while the sentence moves the form: nothing recorded;
+  - touch: the examiner's order of F1 in the page.
+- The statements that no button moves for a photo without a form are unchanged.
+
+**Seen to fail on the product code of `927c6f396`** (the four changed product files put back, with the new tests): both new unit tests and five of the six new browser tests, each at the statement it is there for. The sixth, the three presses while the form moves, passes there as well: it guards something that was right.
+
+### What ran on `a5e16bf17`
+
+Nothing ran on the Mac.
+
+| Where | What | Result |
+| --- | --- | --- |
+| Hosted, run 51522898807 | the whole browser set | 608 passed, 1 failed, 53 skipped |
+| Hosted, run 51524531753 | the whole team set | 80 passed, 1 failed, 2 skipped |
+| Hosted, run 51526452268 | the whole http set, all 80 files | 438 passed, 2 failed, 8 skipped |
+| Development server | all unit tests; `tsc`, `eslint`, formatting | 2211 passed; no error |
+| Development server | `same-place`, `low-window`, `second-check`, `adopt`, `review-steady` | 88 passed |
+| Development server | team server: `line-review`, `second-check` | 4 passed |
+| Development server | http: `criterion-change`; the journey named below, on the processor | 20 passed; 1 passed |
+| Development server | http: the case of `trends` named below, four times | 3 passed, 1 failed |
+
+The four hosted failures:
+
+- **Browser**: `training-state.spec.ts`, "불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다". Known, repaired on `ds-simple-1`.
+- **Team**: `admin-setup.spec.ts`, "관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같고, 구성원은 승인 정보를 읽기만 한다". Known, repaired on `fx-signin-1`.
+- **Http**: `journey.spec.ts`, "이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기록된 자동 합격 예외 허용". The hosted machine has no engine for this training, so it never ends there; the base fails the same way (run 51168269356). It passes on the development server.
+- **Http**: `trends.spec.ts`, "운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같고, 결정 기록을 사진 이름으로 찾는다". **Not known before: a race in the test itself.** On the development server the failing repeat gives the cause: "route.fulfill: Route is already handled!" at `trends.spec.ts:628`. The test takes its routes away (`unrouteAll`) while its own handler is still fetching the project, and then answers a request that is already handled. The page it opens is the operation page, and nothing this branch changed since `384e8ac27` is shown there. I did not run it on the base, and I left the test as it is. It needs a repair of its own: wait for the last answer before the routes go.
+
+An http run on `927c6f396` (51517388070) was cancelled by the next run with seven of its eight parts finished. In it `criterion-change.spec.ts`, "기준 완화 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 지키고 새 모델에 적용하지 않는다", ended with "409 Conflict" while its helper created a project on the server, before any page was opened. It did not come again in the whole run on the final code or on the development server. I did not find its cause.
+
+### What I looked at
+
+- With a settlement form: 390x844 after the first press of the pass, 420x800 before it and with the sentence of a refusal, 820x700 before it. Right, apart from what "What remains" names.
+- Without one: 820x1180 and 1000x900, before and after the sentence: "확정 되돌리기" stays where it is; the test compares the places at both sizes.
+- The approval card with the sentence at 1920x1080 and 1366x768: the sentence is wholly in view under the two buttons; at 1366x768 the buttons stay where they were.

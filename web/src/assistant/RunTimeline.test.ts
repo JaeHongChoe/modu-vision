@@ -6,6 +6,7 @@ import { approvalAct, RunTimeline } from './RunTimeline';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 import { approvalPreview } from './approvalPreview';
 import { call, failed, ok } from './testEvents';
+import { LastAct, QUESTION_READ_MS } from '../screens/inspection/confirmGate';
 import type { RunState, ServerEvent } from './types';
 
 it('승인은 작업과 판정이 모두 같을 때만 같은 일이다', () => {
@@ -15,6 +16,58 @@ it('승인은 작업과 판정이 모두 같을 때만 같은 일이다', () => 
   expect(act('review_inspection', { decision: 'NG', pid: 1 })).toBe(
     act('review_inspection', { decision: 'NG', pid: 2 }),
   );
+  // 같은 되돌리기라도 다른 의견으로 기록되면 다른 일이고, 값의 순서는 상관없다
+  expect(act('undo_inspection', { pid: 1, review: { recordedAs: 'undo' } })).not.toBe(
+    act('undo_inspection', { pid: 2, review: { recordedAs: 'disagreement' } }),
+  );
+  expect(act('새 작업', { a: 1, b: { c: 1, d: 2 } })).toBe(
+    act('새 작업', { b: { d: 2, c: 1 }, a: 1 }),
+  );
+  expect(act('새 작업', { a: 1 })).not.toBe(act('새 작업', { a: 2 }));
+});
+
+const classTo = (to: string) => ({
+  photo_id: 'p_1',
+  classChange: { unit: 'photo', photoCount: 1, changes: [{ from: null, to, count: 1 }] },
+});
+it.each<[string, object, object]>([
+  ['watch_control', { jid: 'a', action: 'pause' }, { jid: 'a', action: 'resume' }],
+  ['anomaly_auto_ok', { model_id: 'm', enabled: false }, { model_id: 'm', enabled: true }],
+  [
+    'review_prelabel',
+    { photo_id: 'p_1', job_id: 'j', action: 'reject' },
+    { photo_id: 'p_1', job_id: 'j', action: 'accept' },
+  ],
+  ['patch_photo', classTo('불량'), classTo('양품')],
+])('%s: 반대되는 두 승인은 같은 자리에서 이어서 받지 않는다', (tool, first, second) => {
+  for (const [one, other] of [
+    [first, second],
+    [second, first],
+  ]) {
+    let now = 0;
+    const last = new LastAct(() => now);
+    last.down('touch', 100, 100);
+    last.click(1);
+    last.acted(approvalAct({ tool, target: one! }, true));
+    const next = approvalAct({ tool, target: other! }, true);
+    last.down('touch', 100, 100);
+    expect(last.refuses(next)).toBe('touch');
+    last.shown(true);
+    now = QUESTION_READ_MS - 1;
+    expect(last.refuses(next)).toBe('touch');
+    now = QUESTION_READ_MS;
+    expect(last.refuses(next)).toBeNull();
+  }
+});
+
+it('대상이 같아도 요청한 값이 다르면 다른 승인이다', () => {
+  const act = (value: string) =>
+    approvalAct(
+      { tool: 'start_training', target: {}, writeValues: [{ path: 'body.epochs', value }] },
+      true,
+    );
+  expect(act('10')).not.toBe(act('20'));
+  expect(act('10')).toBe(act('10'));
 });
 
 it('답변에서 사용한 토큰 0개와 토큰 수 미확인, 추정치와 이전 기록을 구별한다', () => {

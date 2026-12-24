@@ -42,7 +42,7 @@ export const kindAct = (kind: string) => 'kind:' + kind;
 export const placeNoteShown = (on: boolean) => lastAct.shown(on);
 
 /** 가려졌는지 다시 살피는 간격. 다른 창이 사진을 덮는 일은 브라우저가 알려 주지 않는다. */
-const COVER_CHECK_MS = 150;
+export const COVER_CHECK_MS = 150;
 /** 사진 칸의 가로와 세로에 고르게 놓는 점의 수. 바깥 점은 칸의 네 변에 닿는다. */
 const GRID = 5;
 /** 변에서 들여 놓는 거리(px): 사진 칸의 둥근 모서리는 칸의 일부로 잡히지 않는다. */

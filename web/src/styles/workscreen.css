@@ -428,6 +428,13 @@ main:has(.inspection .review-grid) {
   .review .review-side:has(> .review-info) .decide-status > .place-note ~ * {
     order: 4;
   }
+  /* 안내가 나와도 설명이 먼저 줄어든다: 가장 낮은 창에서 이견 정리 칸이 접혀 단추가 보이지 않게 되지 않는다. */
+  .review .review-side:has(> .review-info) .decide-status > .place-note ~ .muted {
+    flex: 0 20 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
   .review .review-side > .carry-panel {
     order: 5;
     flex: 0 20 auto;

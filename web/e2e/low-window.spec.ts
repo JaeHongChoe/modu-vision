@@ -340,6 +340,51 @@ for (const screen of SCREENS) {
   });
 }
 
+for (const [width, height] of [
+  [911, 412],
+  [1366, 668],
+] as const)
+  test(`${width}×${height} 마감과 이견 정리가 함께 있는 사진: 누름을 받지 않았다는 안내가 나와도 정리 단추가 사진과 함께 보인다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await startRun(page, ',decided-elsewhere');
+    await page.getByRole('button', { name: '확인 시작' }).click();
+    await page.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
+    await page.getByRole('button', { name: '불합격으로 마감' }).click();
+    await page.keyboard.press('Escape');
+    await page
+      .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
+      .getByRole('button')
+      .click();
+    const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
+    await record.click();
+    await record.hover();
+    const box = (await record.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.click(x, y);
+    const settle = page.getByRole('form', { name: '이견 정리' });
+    await settle.getByLabel('정리 사유').fill('표면 얼룩으로 판단합니다.');
+    await settle.getByRole('radio', { name: '불합격', exact: true }).focus();
+    await page.keyboard.press('Space');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const submit = settle.getByRole('button', { name: '이견 정리 기록' });
+    await expect(submit).toBeEnabled();
+    const before = (await settle.boundingBox())!.height;
+    // 기록한 자리에 정리 단추를 잠시 놓고 눌러 안내를 띄운 뒤, 단추를 제자리로 돌려놓는다
+    const moved = await page.addStyleTag({
+      content: `.settle-form button[type=submit] { position: fixed; z-index: 99; left: ${x - 40}px; top: ${y - 16}px }`,
+    });
+    await page.mouse.click(x, y);
+    await expect(page.locator('.place-note')).toBeVisible();
+    await moved.evaluate((node) => (node as Element).remove());
+    await expect(submit).toBeInViewport({ ratio: 0.95 });
+    await wholly(settle.getByLabel('정리 사유'));
+    await wholly(parts(page).photo);
+    expect(await settle.evaluate((node) => node.scrollTop)).toBe(0);
+    expect((await settle.boundingBox())!.height).toBeGreaterThan(before - 5);
+  });
+
 /**
  * 같은 자리를 다시 눌러 다른 판정이 되지 않는다(S166). 보통 사진에서 '합격으로 확정'이 놓이는 자리에는, 옆 칸이 어떤
  * 상태이든 합격을 주는 단추 말고는 아무 단추도 겹치지 않는다. 기록하거나 되돌리는 단추를 하나하나 적지 않고 옆 칸과

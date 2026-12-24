@@ -352,6 +352,10 @@ async function openSettlement(page: Page) {
   await page.getByLabel('처리 불가 사유').fill('파일 손상');
   await p.close.click();
   for (let i = 0; i < 20 && !(await p.pass.isVisible()); i++) await page.keyboard.press(']');
+  // 좁은 창에서는 마감 단추를 누르느라 내려간 만큼 사진이 창 밖에 걸쳐 있을 수 있다
+  await page
+    .locator('.review-image')
+    .evaluate((photo) => photo.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await ready(page);
   await page.keyboard.press('Escape');
   await page
@@ -536,6 +540,38 @@ test.describe('터치', () => {
     expect(await under(page, pass)).toBe('불합격으로 확정');
     await page.touchscreen.tap(...pass);
     await expect(p.last).toContainText(`${third} · 불합격`);
+  });
+
+  test('알림이 안내를 덮은 동안은 읽은 시간으로 세지 않는다', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 668 });
+    await startRun(page, '&record=auto-pass-open');
+    const p = parts(page);
+    for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
+    await ready(page);
+    const spot = await middle(page, '불합격으로 확정');
+    await page.touchscreen.tap(...spot);
+    await expect(p.last).toContainText('불합격');
+    await page.addStyleTag({ content: SWAPPED });
+    await ready(page);
+    await page.touchscreen.tap(...spot);
+    await expect(p.status).toHaveText(LW.samePlaceTouch);
+    // 알림과 같은 표시를 단 상자를 안내 위에 놓는다
+    await page.locator('.place-note').evaluate((note) => {
+      const b = note.getBoundingClientRect();
+      const over = document.createElement('div');
+      over.id = 'over';
+      over.setAttribute('data-over-photo', '');
+      over.style.cssText = `position:fixed;z-index:99;pointer-events:none;left:${b.x}px;top:${b.y}px;width:${b.width}px;height:10px`;
+      document.body.append(over);
+    });
+    await page.waitForTimeout(1500);
+    await page.touchscreen.tap(...spot);
+    await expect(p.status).toHaveText(LW.samePlaceTouch);
+    await expect(page.locator('.decide-armed')).toHaveCount(0);
+    await page.locator('#over').evaluate((node) => node.remove());
+    await page.waitForTimeout(1300);
+    await page.touchscreen.tap(...spot);
+    await expect(page.locator('.place-note')).toHaveCount(0);
   });
 
   test('안내를 읽고 누른 합격의 첫 누름은 다른 사진으로 이어지지 않는다', async ({ page }) => {
