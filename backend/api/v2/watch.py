@@ -555,6 +555,9 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             if isinstance(exc, UndecodablePhoto) and unchanged(exc.photo):
                 return
             if row["spool"] and _says_nothing(exc):
+                if row["unread"] is None:  # the wait for the copy is one failed read, however often it is tried
+                    db.execute("update arrivals set attempts=attempts+1,seen=? where name=?",
+                               (_waiting_since(row, quiet), relative))
                 if not _waited_out(db, "arrivals", "name", row, now):
                     return
                 failure, kept = KEPT_UNREAD, row["spool"]
