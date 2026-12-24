@@ -28,7 +28,7 @@ UNAVAILABLE = "바꿀 내용을 확인할 수 없습니다. 대상을 다시 읽
 GOOD_LABEL_ON_PAGE = ("이 이름표에는 확인 요청이 열렸거나 모델이 찾지 못한 불량으로 남은 사진이 있어 도우미가 양품 이름표로 지정할 수 없습니다. "
                       "‘사진과 이름표’ 화면에서 사진 수를 확인하고 직접 지정하십시오.")
 LABEL_IN_USE = "사용 중인 이름표는 삭제할 수 없습니다. 사진과 이름표에서 사용 중인 사진을 확인하십시오."
-LABEL_UNAVAILABLE = "이름표를 바꾸지 않았습니다. 등록된 이름과 새 이름이 겹치지 않는지 확인하십시오."
+LABEL_UNAVAILABLE = "이름표를 바꾸지 않았습니다. 새 이름이 등록된 이름이나 다른 이름표가 쓰던 이름과 겹치지 않는지 확인하십시오."
 ROLES = {"good": "양품", "defect": "불량"}
 # The names the screens use (web/src/messages.synthetic.ts, web/src/messages.enhancement.ts).
 KINDS = {"scratch": "긁힘", "crack": "균열", "spot": "반점", "stain": "얼룩", "chip": "깨짐", "dent": "눌림",
@@ -187,6 +187,18 @@ def check_good_label(core, user, project_id, label):
         raise HTTPException(exc.status, GOOD_LABEL_ON_PAGE) from None
 
 
+def check_new_label(core, user, project_id, label):
+    """The rule of the page and the route: a new label takes no name that was another label's."""
+    from backend.api.v2 import label_names, store
+    from backend.api.v2.errors import ApiV2Error
+
+    project, state = _state(core, user, project_id)
+    try:
+        label_names.refuse_other(project, state, [store.clean_label(label)])
+    except ApiV2Error as exc:
+        raise HTTPException(exc.status, LABEL_UNAVAILABLE) from None
+
+
 def _label_request(core, user, project_id, body):
     """Each photo with its label now and the proposed one, checked by the same rules as the route."""
     from backend.api.v2 import access, label_requests
@@ -215,7 +227,7 @@ def _label_request(core, user, project_id, body):
 
 def _label_change(core, user, name, args):
     """Count exactly the references the label routes will touch, including boxes and mask classes."""
-    from backend.api.v2 import access, routes, segmentation, store
+    from backend.api.v2 import access, label_names, routes, segmentation, store
     from backend.api.v2.errors import ApiV2Error
 
     try:
@@ -250,6 +262,7 @@ def _label_change(core, user, name, args):
                 segmentation.require_classes([new])
             if new == old or store.find_label(state, new) not in (None, old):
                 raise HTTPException(409, LABEL_UNAVAILABLE)
+            label_names.refuse_other(project, state, [new], old)
             lines = [f"이름표 이름 · {_quote(old)} → {_quote(new)}", affected]
             if normal:
                 lines.append("새 이름표도 양품으로 사용합니다.")
@@ -336,6 +349,7 @@ def preview(core, user, name, args, upload=None):
     elif name == "ask_label_confirmation":
         lines = _label_request(core, user, project_id, body)
     elif name == "create_label":
+        check_new_label(core, user, project_id, _parse(_LabelBody, body).name)
         lines = [f"이름표 {josa(_quote(_parse(_LabelBody, body).name.strip()), '을/를')} 추가합니다.",
                  "사진의 이름표는 바뀌지 않습니다."]
     elif name == "create_project":

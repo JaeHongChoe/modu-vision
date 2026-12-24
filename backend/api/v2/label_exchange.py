@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import yaml
 
 from backend.assistant.catalogue import policy
-from . import inspection_folders, labelme, receiving, routes, segmentation, store
+from . import inspection_folders, label_names, labelme, receiving, routes, segmentation, store
 from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
 from .errors import ApiV2Error
 from .original_input import require_original
@@ -680,6 +680,10 @@ def attach_labels(request, project, state, jid, payload, targets):
     """Commit under the same project lock as the repeated preview. No existing photo is an import undo target."""
     started = time.time_ns()
     routes._refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
+    label_names.add(project, state, sorted({
+        cls for annotation in payload.values()
+        for cls in [*(box["cls"] for box in annotation.get("boxes", [])), *annotation.get("maskClasses", [])]
+        if cls not in state.get("labels", [])}))
     for path, annotation in payload.items():
         photo = state["photos"][targets[path]]
         photo.update(annotation, revision=photo["revision"] + 1)

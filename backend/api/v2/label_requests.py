@@ -285,8 +285,10 @@ def refuse_good_class(project, state, label, confirmed=None):
     if project["task"] != "classification" or is_good(project, state, dict(label=label)):
         return []
     refuse_unread(project)
+    labels = store.all_labels(state)
     with photo_pages.connection(project) as db:
-        photos = {pid: json.loads(body) for pid, body in db.execute("SELECT id,body FROM excluded_photos")} if db.execute(
+        photos = {pid: missed_evidence.renamed(state, json.loads(body), labels)
+                  for pid, body in db.execute("SELECT id,body FROM excluded_photos")} if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='excluded_photos'").fetchone() else {}
     photos.update(state["photos"])
     chosen = {pid: photo for pid, photo in photos.items() if (photo.get("label") or "").casefold() == label.casefold()}

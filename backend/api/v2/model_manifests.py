@@ -95,7 +95,8 @@ def seal_legacy_photo(project, photo):
 def freeze(project, state, options, *, edit_baseline=None):
     snapshot = {key: state[key] for key in ("photos", "labels", "normal_label", "normal_aliases", "explicit_roles",
                 "review_threshold", "missRateTarget", "targetReviewShare", "customSplit", "enhancementRecipe", "fieldHoldout",
-                "directionEnabled", "variant", "autoOkOverride", "passRuleRevision", "fieldFrozenAt") if key in state}
+                "directionEnabled", "variant", "autoOkOverride", "passRuleRevision", "fieldFrozenAt", "labelRenames")
+                if key in state}
     from .inspection_region import APPLIED, applied, place_photo
     if applied(state):
         snapshot[APPLIED] = applied(state)

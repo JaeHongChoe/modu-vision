@@ -1889,7 +1889,7 @@ export const assistant = {
     },
     labelUnavailable: {
       title: '이름표를 바꾸지 않았습니다',
-      body: '사진과 이름표에서 등록된 이름을 확인하십시오. 새 이름은 다른 이름표와 겹치지 않아야 합니다.',
+      body: '사진과 이름표에서 등록된 이름을 확인하십시오. 새 이름은 다른 이름표의 현재 이름이나 이전 이름과 겹치지 않아야 합니다.',
     },
     normalLabelMissing: {
       title: '양품 이름표를 찾을 수 없습니다',

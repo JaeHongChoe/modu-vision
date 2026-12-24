@@ -38,7 +38,7 @@ from backend.api.v2 import anomaly, detection, durations, import_files, moves, p
 from backend.api.v2.errors import ApiV2Error, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
-from . import duplicate_labels, field_settings, missed_evidence
+from . import duplicate_labels, field_settings, label_names, missed_evidence
 from . import training_history, training_curves, model_timing
 from . import inspection_region
 from . import approval_revision
@@ -1004,6 +1004,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         folder_names = {}
         from . import missed_evidence
         evidence, recorded_defects = missed_evidence.load(project, state, db), 0
+        returned = set()  # Classes a recorded miss brings back are no new labels.
         try:
             for position, ((relative, _), (label, name, upload)) in enumerate(zip(entries, planned)):
                 receiving.advance(project, jid, "indexing", "indexing")
@@ -1052,8 +1053,6 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                     if (first_normal and label_key(label) == label_key(first_normal)
                             and label.casefold() != first_normal.casefold()):
                         label = first_normal
-                    if label_key(label) not in labels_seen:
-                        store.label_taken(state, label)  # a new label that reuses an old name of the normal label
                     label = labels_seen.setdefault(label_key(label), label)
                 folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
                 if project["task"] in ("detection","segmentation"):
@@ -1097,6 +1096,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                     # The same picture was recorded as a missed defect. Another copy cannot arrive as a good photo.
                     label = missed_evidence.recorded_label(project, state, record)
                     label = labels_seen.setdefault(label_key(label), label) if label else None
+                    returned.add(label)
                     folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
                     recorded_defects += 1
                 if folder not in folder_names:
@@ -1147,6 +1147,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                     if missed_evidence.confirmed(project, photo) and not missed_evidence.shows_defect(
                             project, state, record, photo):
                         missed_evidence.restore_marks(state, record, photo)
+                        returned.update([*(box["cls"] for box in photo["boxes"]), *(photo.get("maskClasses") or [])])
                         recorded_defects += 1
                 added.append(photo_id)
                 received_paths.append(relative.as_posix())
@@ -1163,6 +1164,8 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             imported_classes = {*state.get("labels", []), *(p["label"] for p in state["photos"].values() if p["label"])}
             if project["task"] != "anomaly" and any(label_key(label) not in existing_labels for label in imported_classes):
                 _refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
+                label_names.add(project, state, sorted(
+                    label for label in imported_classes - returned if label_key(label) not in existing_labels), db)
             receiving.advance(project, jid, "committing", "indexing")
             job_id = jid
             _link_source(request, project)
@@ -1437,6 +1440,7 @@ def _bulk_move(request, project, body):
         label = store.canonical_label(state, store.clean_label(body.label)) if body.label else None
         if project["task"] == "classification" and label and label not in store.all_labels(state):
             _refuse_while_busy(request, project, "이름표를 추가")
+            label_names.add(project, state, [label])
         if project["task"] == "anomaly" and (label not in ("good","defect",None) or
                 label == "good" and any(state["photos"][pid].get("labelmeShapes") for pid in selected)):
             raise ApiV2Error(422,"invalid_role","위치를 표시한 사진은 불량으로 지정하십시오.")
@@ -1541,6 +1545,8 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
         _refuse_while_busy(request, project, "이름표를 바꿀", photo_edit=True)
         if label and label not in store.all_labels(state):
             _refuse_while_busy(request, project, "이름표를 추가")
+            if project["task"] == "classification":
+                label_names.add(project, state, [label])
         _record_corrections(request, project, state, [photo_id], label, reason)
         store.move_photo(project, state, photo_id, label)
         photo = state["photos"][photo_id]
@@ -1641,8 +1647,8 @@ def _create_label(request: Request, project: dict, name: str) -> dict:
         if store.find_label(state, name) is not None:
             raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {store.find_label(state, name)}")
         _refuse_while_busy(request, project, "이름표를 만들")
+        label_names.add(project, state, [name])
         state.setdefault("labels", []).append(name)
-        store.label_taken(state, name)
         store.write_state(project, state)
         return {"labels": store.all_labels(state), "counts": _counts(state, project), **_roles(project, state)}
 
@@ -1671,11 +1677,7 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
         other = store.find_label(state, new)
         if other is not None and other != old:
             raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {other}")
-        if project["task"] == "classification" and store.normal_names(state):
-            from .verdict import project_normal_classes
-            # An earlier name of the good label still means good: a defect label may not take it.
-            if project_normal_classes([new], state) and not project_normal_classes([old], state):
-                raise ApiV2Error(409, "label_exists", "양품 이름표가 전에 쓰던 이름입니다. 다른 이름을 입력하십시오.")
+        label_names.refuse_other(project, state, [new], old)
         _refuse_while_busy(request, project, "이름표 이름을 바꿀")
         from . import label_requests
         if project["task"] == "classification" and label_requests.is_good(project, state, dict(label=new)):
@@ -1744,6 +1746,7 @@ def delete_label(project_id: str, label: str, request: Request):
             from .designation import _actor
             store.set_normal_label(state, None, actor=_actor(request))  # the role goes with its label
             state["explicit_roles"] = True
+        state.setdefault("labelRenames", []).append([name, None])
         store.write_state(project, state)
         return {"labels": store.all_labels(state), "counts": _counts(state, project), **_roles(project, state)}
 
@@ -3636,6 +3639,8 @@ def _photo_reindex(request, *, preview):
                     label = by_folder.get(path.parent.name) or store.clean_label(path.parent.name)
                     if project["task"] == "classification" and label not in existing_labels:
                         _refuse_while_busy(request, project, "이름표를 추가")
+                        label_names.add(project, state, [label])
+                        existing_labels.add(label)
                 elif path.parent != (store.photos_dir(project) if project["task"] in ("detection","segmentation") else store.unlabeled_dir(project)):
                     raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
                 try:
@@ -3746,7 +3751,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         # original thresholds and evaluation, and publish this evidence as a separate record.
         state.update(labels=list(dict.fromkeys([*store.all_labels(live), *(p["label"] for p in included.values() if p.get("label"))])),
                      normal_label=store.normal_label(live),
-                     normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live))
+                     normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live),
+                     labelRenames=live.get("labelRenames", []))
     options = {"evaluationOf": job["manifestDigest"]}
     if project["task"] == "classification":
         options["normalRevision"] = live.get("normalRevision", 0)

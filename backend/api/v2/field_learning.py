@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
-from . import (decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models,
-               review_claims, routes, store)
+from . import (decision_records, evaluation_jobs, inspection, label_names, model_manifests, photo_pages, receiving,
+               response_models, review_claims, routes, store)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -280,6 +280,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                reviewer=photo.get("reviewer"),reviewedAt=photo.get("reviewedAt"),sentBy=actor,flagged=body.flagged)
     with store.project_lock(project):
         state=store.read_state(project)
+        if project["task"] == "classification":  # The label of now, not the class name of the model or of that day.
+            proposed = label_names.present(state, proposed)
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")

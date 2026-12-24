@@ -1,6 +1,6 @@
 # The second person for labels, and the request to change a label (2026-12-24)
 
-Branch `JaeHongChoe/fx-secondlabel-1`, on top of `JaeHongChoe/ft-labelask-1` at 665c57706. First half (sections 1 to 5, at 8b383f74c): rows S283, S284, S286, S287, S288, S297 and S298. After the examiner's entry: section 6. Second half (sections 7 to 11): rows S193, S289, S295, S296, S299 and the expert's answer of S297. After the examination of the second half: section 12, with rows S355 and S356. After the acceptance: section 13, with rows R143 to R145 and R148. The record of misses and the good label: section 14, with row R169. Where a later section differs from an earlier one, the later one counts. Nothing was merged or pushed to `main`.
+Branch `JaeHongChoe/fx-secondlabel-1`, on top of `JaeHongChoe/ft-labelask-1` at 665c57706. First half (sections 1 to 5, at 8b383f74c): rows S283, S284, S286, S287, S288, S297 and S298. After the examiner's entry: section 6. Second half (sections 7 to 11): rows S193, S289, S295, S296, S299 and the expert's answer of S297. After the examination of the second half: section 12, with rows S355 and S356. After the acceptance: section 13, with rows R143 to R145 and R148. The record of misses and the good label: section 14, with row R169, and section 15. Where a later section differs from an earlier one, the later one counts. Nothing was merged or pushed to `main`.
 
 Two people look at a label in two places. In the *second check* (`두 사람 확인`) the second person marks the photo without seeing the first person's label, and then agrees or rejects. In a *label change request* (`이름표 변경 확인`) one person asks for a label to be changed and a different person settles it. Before this branch both could end with a defect that nobody had looked at closely, or with a found defect that disappeared without a word.
 
@@ -188,7 +188,7 @@ Small hunks in files that waiting branches change too:
 
 | Place | What it does |
 | --- | --- |
-| `backend/api/v2/routes.py:2208` and `backend/api/v2/routes.py:2222` | A training stores reviewers and importers apart. |
+| `backend/api/v2/routes.py:2219` and `backend/api/v2/routes.py:2233` | A training stores reviewers and importers apart. |
 | `backend/api/v2/report_tables.py:128` | The line of the importer in the model report and its table file. |
 | `web/src/screens/access/ProjectSettings.tsx:52` and `web/src/screens/access/ProjectSettings.tsx:1455` | The sentence at the switch. |
 | `web/src/screens/StartScreen.tsx:10` and `web/src/screens/StartScreen.tsx:231` | The answers in `오늘`. |
@@ -264,7 +264,7 @@ Small hunks in files that waiting branches change too:
 - `web/e2e-team/second-label.spec.ts:50`: the bar may show the scale rounded or rounded down until then. After the merge only `Math.floor` is right.
 - Until that merge, `100%로 보기` in a browser window shrunk below 100 % sets `data-zoom` 1, which counts as less. The person then has to zoom further, and the sentence says so with the counted scale. On that branch Shift+0 goes to the counted 100 %.
 
-**ds-simple-1** (330018d93) conflicts in `backend/api/v2/routes.py:1912`: keep its line `device = …` and the third argument `project["task"]` of this branch.
+**ds-simple-1** (330018d93) conflicts in `backend/api/v2/routes.py:1923`: keep its line `device = …` and the third argument `project["task"]` of this branch.
 
 **fx-undokeys-1, fx-stagepages-1, fx-lowwindow-1, fx-secondcheck-1, rc-guard-1** conflict in the import line of `review_queue.py` (keep the names of both sides), in one entry of `tool_help.py` (keep their new text of `review_action` and the entries of the label requests beside it) and in one paragraph of `docs/rebuild/api-v2.md` (keep their first line and the lines about label requests). All three come from the base ft-labelask-1; they need no knowledge of this branch.
 
@@ -524,7 +524,7 @@ One commit per point. The examiner's three small points, the scale in a shrunken
 
 *What stays true after the change,* with a test for each: the photo is still listed as a miss, counts as a defect in the next evaluation, is left out of training and carried into the held-out photos, and a second person can agree that it is good, with its label unchanged.
 
-*Three readers took such a photo as good,* already before this change. They now ask one function, the one training asks: `backend/api/v2/missed_evidence.py:879`.
+*Three readers took such a photo as good,* already before this change. They now ask one function, the one training asks: `backend/api/v2/missed_evidence.py:995`.
 
 | Reader | Line for the merges | Now |
 | --- | --- | --- |
@@ -543,21 +543,21 @@ One commit per point. The examiner's three small points, the scale in a shrunken
 
 `label_requests.is_good` answers for a label or for a photo of an evaluation; its callers with a photo of today ask the record beside it. The test finds calls of the three functions. It does not see a place that reads the field `normal_label` of the state directly; those I read by hand, and none of them looks at a photo.
 
-**The numbers of an evaluation stored with a model** (R145, a commit of its own before the change of the good label). They are read by class name under the good label of today, so the misses on a class that became good were gone from them, already before this branch. Now one function puts them back until they are settled: `backend/api/v2/missed_evidence.py:917`. A photo that the model passed in this evaluation, and that nobody has settled, counts among the defects and the missed ones, and not among the overcalls. When it is settled, the numbers follow the good label of today, as before.
+**The numbers of an evaluation stored with a model** (R145, a commit of its own before the change of the good label). They are read by class name under the good label of today, so the misses on a class that became good were gone from them, already before this branch. Now one function puts them back until they are settled: `backend/api/v2/missed_evidence.py:1036`. A photo that the model passed in this evaluation, and that nobody has settled, counts among the defects and the missed ones, and not among the overcalls. When it is settled, the numbers follow the good label of today, as before.
 
 | Place | Lines for the merges |
 | --- | --- |
-| Result page, also of a deleted model; through it the candidate of the designation and the report | `routes.py`: `backend/api/v2/routes.py:2825`, `backend/api/v2/routes.py:2741` |
+| Result page, also of a deleted model; through it the candidate of the designation and the report | `routes.py`: `backend/api/v2/routes.py:2836`, `backend/api/v2/routes.py:2752` |
 | Criterion for the automatic pass, and through it the forecast, the inspection and the line | `designation.py`: `backend/api/v2/designation.py:910`, `backend/api/v2/designation.py:946`, `backend/api/v2/designation.py:958` |
 | Model list, and the test photos in the designation | `training_options.py`: `backend/api/v2/training_options.py:1476`, `backend/api/v2/training_options.py:1478`, `backend/api/v2/training_options.py:1507`, `backend/api/v2/training_options.py:1661`, `backend/api/v2/training_options.py:1666`, `backend/api/v2/training_options.py:1683` |
 | The line of the report that pairs the counts of one assessment | `report_tables.py`: `backend/api/v2/report_tables.py:397` |
 | Which photos the expected work and the photo rows of the report count as good | `report_tables.py`: `backend/api/v2/report_tables.py:243`, `backend/api/v2/report_tables.py:254` |
 
-The readers do not share one place, so the test holds the list: `backend/tests/test_stored_misses_2026_12_24.py:221`. A new hand-out fails there.
+The readers do not share one place, so the test holds the list: `backend/tests/test_stored_misses_2026_12_24.py:242`. A new hand-out fails there.
 
 - *The automatic pass* is the test that matters most: enough defects, all judged rightly, two unsettled misses on the class that became good. Without the function the criterion is met at once. With it the criterion is held, still held after the first settlement, and met after the second.
 - *The expected work* I found only by looking at the page: beside `6 / 24장` the third card still said `시험 양품 15장 중 6장이 불합격 후보입니다` about the same six photos. It reads the rows of the report, so these keep the misses too.
-- *The groups of the wrong photos* use the same rule now (`backend/api/v2/missed_evidence.py:951`). Until now they used the good label of the training. That contradicted the numbers as soon as a miss was settled, or when the model also had wrong photos of the other class. **This changes a decision of an earlier commit:** the good label of the training decides the groups only while the project has no good label. An unsettled miss stays in its group.
+- *The groups of the wrong photos* use the same rule now (`backend/api/v2/missed_evidence.py:1072`). Until now they used the good label of the training. That contradicted the numbers as soon as a miss was settled, or when the model also had wrong photos of the other class. **This changes a decision of an earlier commit:** the good label of the training decides the groups only while the project has no good label. An unsettled miss stays in its group.
 - *What the report still shows by today's label:* the operating verdict of each photo. A kept miss has the verdict the model would give now, `불합격`, while `놓친 불량` counts it.
 - *What I left.* "Missed" can stay below the number of unsettled misses when the good label did not change: a wrong answer below the criterion goes to a person, and the page has always counted it only under `불량을 양품으로 오분류`. That second number is never below the number of unsettled misses of this evaluation, and the criterion reads both. Misses found only by a later comparison are not in these numbers, as before. If a stored evaluation has no photo of any class that is a defect today, it has no numbers at all, as before; the automatic pass is held then.
 - *My earlier message was wrong in one point:* the model list did not change for a model with a recorded training input, because it reads the roles of the training. It did change for older models without that record.
@@ -647,9 +647,9 @@ These two test files had not been among those I ran for the second half and for 
 
 ## 14. The record knows what the page counts (R169, 3cc21020b)
 
-**The rule.** What the result page counts as a miss of a model under today's good label is in the record, for every model whose evaluation is stored. The good label the model was trained with counts beside it, as before. Both are read in `backend/api/v2/missed_evidence.py:170`.
+**The rule.** What the result page counts as a miss of a model under today's good label is in the record, for every model whose evaluation is stored. The good label the model was trained with counts beside it, as before. Both are read in `backend/api/v2/missed_evidence.py:184`.
 
-**What was wrong.** The mark of a reading did not say under which good label it was made. A model read without one was never read again. Now the mark names the good label with its earlier names (`backend/api/v2/missed_evidence.py:120`), so choosing, changing or renaming it makes every mark out of date. The commit of the change reads all evaluations again; a reader who comes first does the same.
+**What was wrong.** The mark of a reading did not say under which good label it was made. A model read without one was never read again. Now the mark names the good label with its earlier names (`backend/api/v2/missed_evidence.py:123`), so choosing, changing or renaming it makes every mark out of date. All evaluations are read again before the change is stored (until section 15: in its commit); a reader who comes first does the same.
 
 *One thing is simpler now.* Such misses were worked out at each reading and stored only with a confirmed change (`store_live`, section 13). They are stored rows like all others, and that function is gone.
 
@@ -659,24 +659,24 @@ These two test files had not been among those I ran for the second half and for 
 - It holds for every model, also for one trained with another good label: when the good label changes from A to B, its photos of A that it called B are misses from then on, as the page says.
 - Not read again: comparisons, and evaluations repeated with today's labels. Their numbers were stored with the good label of that moment, and the page shows those.
 
-**Open: the number asked at the choice.** While a project only sorts, one person may move a missed photo to the class that later becomes the good label. The choice then goes through without a question, because the refusal counts the misses under the good label before the change. Nothing is lost: tried once, the miss is recorded with the choice, stays open for two people, and counts and trains as a defect. Asking for these photos too would mean reading all evaluations under the new label before the change, which doubles the last column of the table below. I left it.
+**Open: the number asked at the choice.** While a project only sorts, one person may move a missed photo to the class that later becomes the good label. The choice then goes through without a question, because the refusal counts the misses under the good label before the change. Nothing is lost: tried once, the miss is recorded with the choice, stays open for two people, and counts and trains as a defect. Asking for these photos too needed a second reading of all evaluations when this was written. Since section 15 they are read before the change anyway, so it would cost no further reading. It is row R178 and not built here.
 
 **After an update.** Nothing tells a model that was read without a good label from one that was read with it: the old mark has the same form for both. So each model of a project that has a good label is read once more. Projects without a good label and the other tasks are not. Only rows are added; the tables refuse changes and deletions as before, and an agreement of two people still outweighs an older miss.
 
 **Cost,** measured on the development server under its usual load; each evaluation has up to 300 photos and its own training input:
 
-| Stored evaluations | Photos in the project | Held at the start | Read after the start | A save meanwhile | Choosing or changing the good label |
-| --- | --- | --- | --- | --- | --- |
-| 10 | 2,000 | under 0.01 s | 0.2 s | 0.2 s | 0.2 s |
-| 100 | 2,000 | 0.03 s | 1.0 s | 0.3 s | 0.9 s |
-| 1,000 | 2,000 | 0.17 s | 8.8 s | 1.3 s | 5.7 s |
-| 100 | 20,000 | 0.02 s | 4.6 s | 1.2 s | 4.8 s |
+| Stored evaluations | Photos in the project | Held at the start | Read after the start | A save meanwhile | Choosing or changing the good label, 3cc21020b: the person and everybody else wait | The same since section 15: everybody else waits |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 | 2,000 | under 0.01 s | 0.2 s | 0.2 s | 0.2 s | 0.2 s |
+| 100 | 2,000 | 0.03 s | 1.0 s | 0.3 s | 0.9 s | 0.4 s |
+| 1,000 | 2,000 | 0.17 s | 8.8 s | 1.3 s | 5.7 s | 3.0 s |
+| 100 | 20,000 | 0.02 s | 4.6 s | 1.2 s | 4.8 s | 1.4 s |
 
-The time goes into the training inputs, so it grows with the photos of the project: about 5 ms for each evaluation at 2,000 photos and 45 ms at 20,000. By that, 1,000 evaluations with 20,000 photos would take about 45 s (calculated, not measured). This could hold a start, so it runs after it (`backend/api/v2/missed_evidence.py:426`, started in `backend/main.py:361`), 20 evaluations at a time. The last column is the price of each later change of the good label: the person waits that long, and so does everybody who saves something in this project meanwhile.
+The time goes into the training inputs, so it grows with the photos of the project: about 5 ms for each evaluation at 2,000 photos and 45 ms at 20,000. By that, 1,000 evaluations with 20,000 photos would take about 45 s (calculated, not measured). This could hold a start, so it runs after it (`backend/api/v2/missed_evidence.py:534`, started in `backend/main.py:361`), 20 evaluations at a time. The last two columns are the price of each later change of the good label. They were measured in different runs; section 15 compares both versions in one run.
 
 *Until that reading ends:*
 
-- Nobody alone makes a defect good. The change of a photo's label and the change of the good label are refused (409 `missed_defects_unread`, `backend/api/v2/label_requests.py:197`): `업데이트한 뒤 저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 불량을 양품으로 바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.` I did not look at this sentence on a page; it comes as the ordinary message of a refused save.
+- Nobody alone makes a defect good. The change of a photo's label and the change of the good label are refused (409 `missed_defects_unread`, `backend/api/v2/label_requests.py:197`): `저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 사진을 양품으로 바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.` (The sentence of section 15; it named the update before.)
 - Other saves go on and leave the evaluations to that reading.
 - Whoever needs the whole record (training, evaluation, export, the check of a photo) reads the rest at once and waits for it, so nothing is worked out from half a record.
 - If the reading fails or the service stops, the next reader or the next start does the rest.
@@ -716,3 +716,91 @@ Not run: the whole backend suite, the other page tests, `mvg web` (no file under
 **For the merges.** Tried with `git merge-tree` against 17 waiting branches: this commit adds no conflict. In `backend/main.py` it is one call after `duplicate_labels.start_filling`.
 
 **Processes.** None of mine is left, on this Mac or on the development server; the copy of this worktree there is removed.
+
+## 15. A change of the good label holds nobody (after the examination of bf90de984)
+
+**What was wrong.** Since R169 the commit of a changed good label read every stored evaluation. The project was locked meanwhile, so a photo that arrived on the line got its answer after its deadline, and every save waited. Above 30 seconds others ended with `database is locked`.
+
+**What happens now (a64b38796).** Of the two ways in the task I took the second: the evaluations are read before the lock is taken.
+
+1. The request checks everything as before. If evaluations still have to be read under the new good label, it ends there and has written nothing (`require_read`, `backend/api/v2/missed_evidence.py:421`).
+2. They are read while the project and the catalogue are free (`_read_ahead`, line 461).
+3. The request starts again, repeats every check, counts the misses again under the lock, and stores the new good label and the misses found in one commit. What another person stored meanwhile is read in that commit.
+
+It holds for a choice, for a change and for a new name of the good label (`reads_first`, `backend/api/v2/routes.py:570` and `:1662`). To take the good label away reads nothing, because without one no result shows a new miss.
+
+*Why this way:* the misses are in the record from the commit on, so no refusal is needed while it is read, and nobody is kept from making an ordinary photo good. The price: the person who changes the good label waits for the reading as before. Everybody else does not.
+
+*The points of the task:*
+
+- **No moment in between.** The new good label and its misses are in one commit. Until then the old good label holds, with its own complete record.
+- **What one person can still do while the evaluations are read:** what the good label of that moment allows. At a *first* choice there is none yet, so a photo that the reading will show as a miss can be moved to the class that is about to become good. The change then records the miss, and the photo counts and trains as a defect until two people settle it. This is the same as moving it just before the choice (R178); one of the 15 tests holds it.
+- **The number asked at the choice** is counted under the lock in the same step that stores the change. What is still unread under the good label in force is recorded first, also when the label is only taken away.
+- **A reading that fails** does not stop the change. The results it could not read stay marked as unread. The next person who would make such a miss good is refused, and the miss is then in the record.
+- **After an update** the reading runs as before. New: if the good label is renamed while it runs, it reads again under the new name. Before, the next reader had to do that.
+
+*One rule to know for R186:* a good label that loses an earlier name (another label takes that name) does not cause a new reading, `_covers`, line 129. With two real classes behind one name this is the case R186 is about. The names are still compared in one place, `_good_names`.
+
+**Times,** first choice of a good label through the request of the page, all three versions in the same run on the development server under its usual load. "Held" is the longest time another thread waited for the project.
+
+| Stored evaluations | Photos | Before R169 (05f0a7329): held | R169 (bf90de984): held | Now: held | Now: the person waits |
+| --- | --- | --- | --- | --- | --- |
+| 10 | 2,000 | 0.18 s | 0.21 s | 0.19 s | 0.33 s |
+| 100 | 2,000 | 0.68 s | 1.19 s | 0.40 s | 1.63 s |
+| 1,000 | 2,000 | 1.95 s | 9.42 s | 2.96 s | 10.80 s |
+| 100 | 20,000 | 1.44 s | 5.84 s | 1.40 s | 7.26 s |
+
+The change to the other label straight after it, in the same order of rows: held 0.19, 0.28, 3.20 and 1.34 s before R169; 0.95, 1.08, 7.13 and 6.05 s with R169; 0.19, 0.31, 1.99 and 1.13 s now.
+
+*With 1,000 evaluations the first choice still holds the project about one second longer than before R169.* That commit writes 9,668 misses, and before R169 it wrote none. Nothing is read in it. One run for each number, so differences of some tenths mean nothing.
+
+**The sentence (30df4480f)** is now `저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 사진을 양품으로 바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.` I looked at it on the board and in the enlarged photo, each at 1366x768 and 1920x1080: one line, nothing cut off. For these pictures the test page gave the answer of the server; that the server says exactly this is a test of its own.
+
+**A fault of R169 found on the way (30ac88726).** The hosted run 51608937992 failed in two existing cases, `test_designation_checks_training_and_current_normal_roles[2-0]` and `[0-1]`. The model list shows how many defects a model missed under the good label *of its training*. Since R169 that number also counted photos that are misses only under a later good label, so it differed from the same number in the designation (4 and 2 in the test). The test trains a model, and it failed only when that model had called good photos defective:
+
+| Version | Runs | The model called good photos defective | Failed |
+| --- | --- | --- | --- |
+| before R169 | 4 | 0 | 0 |
+| bf90de984 | 4 | 2 | 2 |
+| with P1, before this repair | 4 | 1 | 1 |
+| after the repair, 30ac88726 | 12 | 3 | 3, further down |
+| with the test corrected as well, bcad09499 | 12 | 7 | 0 |
+
+*Further down:* the same test then makes `OK` the good label again. With such a model the server asks for the number of missed photos first (409 `good_label_waiting`), which is R145 and right. The test did not answer; now it does (bcad09499).
+
+The number of the training now stays as it was (`backend/api/v2/missed_evidence.py:1056`, one line in `backend/api/v2/training_options.py:1626`). The numbers of today count these photos as before. The new test for it does not depend on what a model learns: `test_the_numbers_of_the_training_do_not_grow_with_a_later_good_label`.
+
+**Tests.** `backend/tests/test_good_label_change_waits_for_nobody_2026_12_24.py`, 15 cases with a reading that stands still until the test lets it go. The assertions are on the lock and on the catalogue, not on a clock. On bf90de984 14 fail, among them all that the task names. The one that passes there is a result that somebody stores during the reading.
+
+| Taken back | Failed of 15 |
+| --- | --- |
+| The commit uses what was read before (it reads again under the lock) | 9 |
+| Taking the good label away reads nothing | 2 |
+| What is unread under the good label in force is recorded first | 1 |
+| A result stored during the reading is read in the commit | 1 |
+| The reading after a start goes on under a new name | 1 |
+
+Changed expectation of an existing test: `test_the_first_start_after_an_update_reads_them_after_the_start` asked only for `잠시 뒤 다시 시도하십시오` in the message and now asks for the whole sentence. In `test_designation_checks_training_and_current_normal_roles` the second change of the good label is made with `change_good`, which confirms the number, instead of a plain `PATCH`. No other expectation changed.
+
+**Runs.**
+
+| Lane | Head | Run | Result |
+| --- | --- | --- | --- |
+| `mvg pytest`, 28 files: the 27 of section 14 and the new one | 3f7a8e3ed | 51608937992 | 673 passed, 2 failed (above), 6 skipped |
+| `mvg pytest`, 30 files: the same and two more that read the numbers of the training | 30ac88726 | 51616604447 | 683 passed, 0 failed, 6 skipped |
+| `mvg http`, the 12 files of the task | 3f7a8e3ed | 51611744377 | 87 passed, 0 failed |
+| `mvg browser`, the 7 files of the task | 3f7a8e3ed | 51615450410 | 41 passed, 0 failed |
+| `mvg http`: `missed-counts`, `evaluation-figures` | 30ac88726 | 51620169355 | 13 passed, 0 failed |
+| development server: the new file; the seven cases with the good label and the stored numbers; the record and the label requests | a64b38796 and 30df4480f, before their commit | none | 15, 39 and 102 passed |
+| development server: the same files | 30ac88726 | none | 34, 70 and 53 passed |
+| `mvg team`: `good-label`, `label-confirmation` | bcad09499 | 51622986760 | 2 passed, 0 failed |
+
+The two page lanes ran on 3f7a8e3ed, before the repair 30ac88726. After it I repeated only the two page files that show these numbers, not the green lanes.
+
+Not run: the whole backend suite, `mvg web` (no file under `web` changed), `mvg assistant`, the other files of `mvg team`, and the hosted backend files again at bcad09499, which changes one line of one test.
+
+*For the update notes:* the sentence of section 14 stays right. The reading after an update is unchanged.
+
+**Not touched,** as the task says: `line_inference.py` and the line's limit (R181), a locked catalogue answering 500 (R180), the number asked at the choice (R178), M2 and M3.
+
+**Processes.** Three measuring processes of mine on the development server did not end by themselves after a fault in my script; I stopped them by their numbers. None of mine is left, on this Mac or on the development server; the copy of this worktree there is removed.

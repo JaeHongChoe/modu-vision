@@ -30,7 +30,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
-from . import access, moves, photo_approval, photo_pages, photo_tags, store
+from . import access, missed_evidence, moves, photo_approval, photo_pages, photo_tags, store
 from .errors import ApiV2Error, not_found
 from .original_input import INPUT_GUIDANCE, stored_issue
 
@@ -360,12 +360,12 @@ def _restore_record(project, state, photo) -> list[str]:
     (never dropped: the annotation comes back whole). Returns the labels or classes listed again."""
     task = project["task"]
     added = []
+    photo.update(missed_evidence.renamed(state, photo))
     if task == "classification" and photo.get("label") is not None:
         label = store.find_label(state, photo["label"])
         if label is None:
             label = photo["label"]
             state.setdefault("labels", []).append(label)
-            store.label_taken(state, label)
             added.append(label)
         photo["label"] = label
         photo["storageFolder"] = store.class_folder(label)

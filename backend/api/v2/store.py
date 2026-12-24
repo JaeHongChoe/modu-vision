@@ -246,10 +246,12 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
         return  # Re-saving the current choice must preserve its earlier names.
     if state.get("activeModelId") or label != state.get("normal_label") or state.get("normal_aliases"):
         invalidate_normal_role(state, actor)
+    from . import label_names
+    label_names.keep_aliases(state)
     if label:
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
-    state["normal_aliases"] = []
+    state["normal_aliases"] = label_names.history(state)[0].get(label, [])
 
 
 DEFAULT_MISS_RATE_TARGET = .05
@@ -279,21 +281,12 @@ def review_threshold(state: dict) -> float:
     return DEFAULT_REVIEW_THRESHOLD if value is None else float(value)
 
 
-def label_taken(state: dict, name: str) -> None:
-    """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
-    aliases = state.get("normal_aliases", [])
-    state["normal_aliases"] = [a for a in aliases if label_key(a) != label_key(name)]
-    if aliases != state["normal_aliases"]:
-        invalidate_normal_role(state, "server")
-
-
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     """Update the label and move existing files through the catalogue's recovery journal."""
     from .moves import apply
     selected = [pid for pid, photo in state["photos"].items() if photo["label"] == old]
     was_normal = normal_label(state) == old
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
-    label_taken(state, new)
     if was_normal:
         aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))

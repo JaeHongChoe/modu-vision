@@ -34,7 +34,7 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 from pathlib import Path
 
-from . import store
+from . import label_names, store
 from .errors import ApiV2Error
 
 SUPPORTED = ("classification", "anomaly", "detection", "segmentation")
@@ -835,7 +835,8 @@ def shows_defect(project, state, record, photo):
             # Which class was good at that time cannot be read: only the recorded defect itself is certainly one.
             recorded = renamed(state, record.truth).get("label")
             return bool(recorded) and label.casefold() == recorded.casefold()
-        return label.casefold() not in record.good and label not in verdict.project_normal_classes([label], state)
+        own = {name.casefold() for name in label_names.names_of(state, label)}  # Under any name it had, or has.
+        return not own & set(record.good) and label not in verdict.project_normal_classes([label], state)
     if not record.placed:
         return False  # Whether the marks are still in the recorded place cannot be told: two people have to look.
     if task == "segmentation":
@@ -848,22 +849,10 @@ def shows_defect(project, state, record, photo):
 
 # ---------------------------------------------------------------- the photos as evaluations must see them
 
-def present_name(state, name, names=None):
-    """A recorded class under its present name. Renames made before they were logged leave the old name."""
-    names = store.all_labels(state) if names is None else names
-    if name in names:
-        return name
-    current = name
-    for old, new in state.get("labelRenames") or []:
-        if old == current:
-            current = new
-    return current if current in names else name
-
-
-def renamed(state, photo):
+def renamed(state, photo, names=None):
     """The marks of an older record with today's class names."""
-    names = store.all_labels(state)
-    name = lambda value: present_name(state, value, names)
+    names = store.all_labels(state) if names is None else names
+    name = lambda value: label_names.present(state, value, names)
     photo = dict(photo)
     if photo.get("label"):
         photo["label"] = name(photo["label"])
