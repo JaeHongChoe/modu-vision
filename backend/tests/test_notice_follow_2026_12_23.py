@@ -22,6 +22,7 @@ from backend.tests.test_one_verdict_at_every_exit import (
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
+from backend.tests.whole_records import drawn
 
 
 @contextmanager
@@ -97,6 +98,9 @@ def many(case, count):
         at, body = db.execute("select at,body from mes.decisions where id=?", (case.record_id,)).fetchone()
         for index, identifier in enumerate(ids[1:], 2):
             row = dict(json.loads(body), decisionId=identifier, rowId=index, name=f"part-{index}.png", pixels=f"picture-{index}")
+            for entry in row["overrideHistory"]:
+                if "pid" in entry:   # the entries are those of its own photo
+                    entry["pid"] = index
             db.execute("insert or replace into mes.decisions(id,at,body) values(?,?,?)", (identifier, at, json.dumps(row, ensure_ascii=False)))
             db.execute("insert into mes.notice_told(id,verdict,sure,pixels) values(?,'합격',1,?)", (identifier, row["pixels"]))
     return ids
@@ -311,7 +315,7 @@ def caught_by_one_person(case):
         assert not field_evidence.permission(rule, field_evidence.read(db, rule["key"]))["reviewAllNormal"]
         db.execute("delete from mes.outbox")
         db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',json(?)) where id=?",
-                   (json.dumps(dict(config=rule, wouldPass=True, automaticPass=True)), case.record_id))
+                   (json.dumps(drawn(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)), case.record_id))
 
 
 def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches(reviewers, line, monkeypatch):  # noqa: F811

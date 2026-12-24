@@ -423,7 +423,7 @@ def input_status(identifier, model, active, last, since, interval, state, *, now
 def watch_sources(project, active, archives, default, *, now):
     items = []
     for root in sorted(inspection.home(project).glob("[!.]*")):
-        if root.name in archives or root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.name in archives or root.is_symlink() or not store.run_file(root):
             continue
         try:
             item = _watch_source(project, root, active, default, now)
@@ -514,6 +514,8 @@ def save_reviewed_criterion(project_id: str, request: Request, body: ReviewedCri
 def _copies_of_stopped(project):
     from . import live_copies
 
+    if unstarted.ledger_lost(project):
+        return live_copies.left_by_receipts(project)
     try:
         return live_copies.issues(project)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):
