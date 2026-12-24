@@ -7,6 +7,9 @@ export * from 'playwright/test';
 /** 제품이 요청하지 않는 주소. shared-test.spec.ts만 이 주소를 불러 길목이 남아 있는지 본다. */
 export const STANDING_ROUTE = '**/standing-route-of-the-browser-specs';
 
+/** 창과 창 묶음마다 공통 길목을 두는 함수 */
+const holds = new WeakMap<BrowserContext | Page, () => Promise<unknown>>();
+
 /**
  * 창이 첫 길목(route)을 둘 때 아무 요청과도 맞지 않는 길목 하나를 함께 두어 끝까지 남긴다.
  *
@@ -15,15 +18,27 @@ export const STANDING_ROUTE = '**/standing-route-of-the-browser-specs';
  *
  * 창을 열 때 미리 두지 않는 까닭: 가로채기를 켜는 순간 브라우저가 기억한 사진을 버리고 캐시를 끈다. 미리 켜 두면 도중에 둔
  * 사진 길목이 이미 받은 사진에 듣지 않고, 길목을 쓰지 않는 시험도 캐시 없이 돌게 된다.
+ *
+ * `unrouteAll`은 부른 쪽의 길목만 거둔다. 그래서 거두기 전에 다른 쪽(창이면 창 묶음, 창 묶음이면 그 안의 창들)이 먼저
+ * 길목을 하나 두어, 가로채기가 꺼지는 순간이 없다.
  */
-function keepOneRoute(target: BrowserContext | Page) {
+function keepOneRoute(target: BrowserContext | Page, others: () => (BrowserContext | Page)[]) {
   const route = target.route.bind(target);
+  const unrouteAll = target.unrouteAll.bind(target);
   let standing: ReturnType<typeof route> | undefined;
-  target.route = async (...args) => {
-    await (standing ??= route(STANDING_ROUTE, (asked) =>
+  const hold = () =>
+    (standing ??= route(STANDING_ROUTE, (asked) =>
       asked.fulfill({ contentType: 'text/plain', body: 'standing' }),
     ));
+  holds.set(target, hold);
+  target.route = async (...args) => {
+    await hold();
     return route(...args);
+  };
+  target.unrouteAll = async (options) => {
+    if (standing) await Promise.all(others().map((other) => holds.get(other)?.()));
+    standing = undefined;
+    await unrouteAll(options);
   };
 }
 
@@ -34,8 +49,8 @@ export const test = base.extend<object, object>({
       const open = browser.newContext.bind(browser);
       browser.newContext = async (options) => {
         const context = await open(options);
-        keepOneRoute(context);
-        context.on('page', keepOneRoute);
+        keepOneRoute(context, () => context.pages());
+        context.on('page', (page) => keepOneRoute(page, () => [context]));
         return context;
       };
       await use(browser);

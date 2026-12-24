@@ -33,3 +33,21 @@ test('어떻게 연 창이든 한 번짜리 길목을 쓴 뒤에 공통 길목�
     await context.close();
   }
 });
+
+test('길목을 모두 거두어도 공통 길목은 남고, 그 뒤의 한 번짜리 길목을 쓴 뒤에도 남는다', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  // 길목을 둔 적이 없으면 거두어도 새로 생기지 않는다
+  await page.unrouteAll({ behavior: 'wait' });
+  expect(await answer(page)).not.toBe('standing');
+  for (const target of [page, context, page]) {
+    await target.route('**/used-once', (route) => route.abort(), { times: 1 });
+    await target.unrouteAll({ behavior: 'wait' });
+    expect(await answer(page)).toBe('standing');
+    await target.route('**/used-once', (route) => route.abort(), { times: 1 });
+    await page.evaluate(() => fetch('/used-once').catch(() => undefined));
+    expect(await answer(page)).toBe('standing');
+  }
+});
