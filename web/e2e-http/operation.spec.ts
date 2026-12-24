@@ -576,8 +576,19 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(pixel).toHaveAttribute('data-state', 'off');
   await expect(coords).toHaveText('X — · Y —');
   const verdict = review.locator('.review-verdict');
-  await expect(verdict).toHaveText(/^분류 · (갑|을)$/);
-  const otherPrediction = (await verdict.innerText()).includes('갑') ? '을' : '갑';
+  // 학습 사진과 전혀 다른 사진이라 확신도가 학습마다 다르다. 60%보다 낮으면 서버는 종류 대신 재검으로 답한다.
+  // 재검이면 그 이유가 확신도뿐인지 서버 기록으로 확인하고, 어느 쪽이든 아래에서 사람이 종류를 확정한다.
+  const [wideRow] = (
+    await api<InspectionPage>(`/projects/${id}/inspections/${wideRun.body.id}/photos?limit=10`)
+  ).items;
+  const { prediction, confidence, reason } = wideRow!;
+  console.log(`[operation] 넓은.png: ${prediction} ${confidence} ${wideRow!.verdict} ${reason}`);
+  expect(['갑', '을']).toContain(prediction);
+  const unsure = confidence! < 0.6;
+  expect(wideRow!.verdict).toBe(unsure ? 'REVIEW' : null);
+  if (unsure) expect(reason).toBe('low_confidence');
+  await expect(verdict).toHaveText(unsure ? '재검' : `분류 · ${prediction}`);
+  const otherPrediction = prediction === '갑' ? '을' : '갑';
   await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toContainText('분류 · 갑');
   await expect(review.getByText(/1–2 종류로 확정/)).toBeVisible();
   await expect(review.getByText(/100%여도 틀릴 수 있습니다/)).toBeVisible();
@@ -640,12 +651,13 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('.drift-categories')).toContainText('갑');
 
   // 넓은 사진에서 실제로 나온 예측의 반대쪽도 확인한다. 앞서 검사한 한 장의 표시용 예측만
-  // 바꾼다. 예측이 갑이든 을이든 1을 한 번 누르면 서버에 갑으로 기록되어야 한다.
+  // 바꾼다. 확신도가 낮아 재검인 때에도 종류가 보이게 한다. 예측이 갑이든 을이든 1을 한 번 누르면 서버에 갑으로 기록되어야 한다.
   await page.route(`**/inspections/${started.body.id}/photos?*`, async (route) => {
     const response = await route.fetch();
     const rows: InspectionPage = await response.json();
     for (const item of rows.items) {
-      if (item.name === '운영0.png') item.prediction = otherPrediction;
+      if (item.name === '운영0.png')
+        Object.assign(item, { prediction: otherPrediction, verdict: null });
     }
     await route.fulfill({ response, json: rows });
   });

@@ -163,3 +163,29 @@ def test_a_photo_whose_record_raises_keeps_no_other_from_being_recorded(quiet_wa
     ended = terminal(api, run)
     assert (ended["state"], ended["total"], ended["counts"], ended["queueLength"]) == ("aborted", 3, {"REVIEW": 3}, 0)
     assert len(api.get(base + "/decisions").json()["items"]) == 3
+
+
+def test_a_ledger_that_does_not_open_ends_the_round_and_is_blamed_on_no_photo(quiet_watch, monkeypatch, caplog):
+    """The other half of the rule: a file that does not open is not the fault of the photo that met it. The round ends
+    there and is made again."""
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    for number in (2, 3):
+        (folder / f"more{number}.png").write_bytes(picture(10 * number))
+    until(lambda: api.get(run).json()["queueLength"] == 3)
+    original, closed, asked = decision_records.run_record, [1], []
+
+    def raises(db, root, project_id, spec, pid, *args):
+        if closed:
+            asked.append(pid)
+            raise sqlite3.OperationalError("unable to open database file")
+        return original(db, root, project_id, spec, pid, *args)
+
+    monkeypatch.setattr(decision_records, "run_record", raises)
+    api.post(run + "/cancel").raise_for_status()
+    until(lambda: len(asked) >= 3)
+    closed.clear()
+    ended = terminal(api, run)
+    assert (ended["state"], ended["total"], ended["counts"], ended["queueLength"]) == ("aborted", 3, {"REVIEW": 3}, 0)
+    assert len(api.get(base + "/decisions").json()["items"]) == 3
+    assert set(asked) == {1} and "photos whose record raised" not in caplog.text

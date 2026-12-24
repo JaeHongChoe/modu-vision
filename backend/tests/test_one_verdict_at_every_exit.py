@@ -46,6 +46,7 @@ from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import (  # noqa: F401  (fixtures)
     STATED, Receiver, line, percent, second_person,
 )
+from backend.tests.whole_records import drawn
 
 PASS, REVIEW, REJECT = "합격", "재검", "불합격"
 DEFECT, GOOD = dict(verdict="NG"), dict(verdict="OK", visibleMs=600, **STATED)
@@ -1243,7 +1244,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
         independentDefects=30, independentMisses=0, missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded"),
         store.metadata(case.project)[0])
     case.record(lambda row: row.update(
-        fieldAssignment=dict(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)))
+        fieldAssignment=drawn(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)))
     with decision_records.connection(directory) as db:
         db.execute("insert or replace into mes.field_summary(key,body) values(?,?)", (rule["key"], json.dumps(
             dict(field_evidence.empty(), caught=field_evidence.needed(0, 0, rule["target"])))))
@@ -1471,7 +1472,8 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
     elif start == "the check failed":
         rebuild = carried.rebuild
         monkeypatch.setattr(carried, "rebuild", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("busy")))
-        carried.start_check(project, wait=30)
+        with pytest.raises(sqlite3.OperationalError):   # the start of the project is told
+            carried.start_check(project, wait=30)
         day = datetime.now(timezone.utc)
         for path in ("/decisions", "/decision-search", "/operation-trends", "/decision-summary?" + urlencode(
                 dict(start=(day - timedelta(hours=1)).isoformat(), end=(day + timedelta(hours=1)).isoformat()))):
