@@ -17,6 +17,8 @@ from .errors import ApiV2Error
 
 router = APIRouter(prefix="/review/questions")
 access.ROUTES.update({"expert_questions": "label", "expert_answers": "read", "expert_answer_read": "read"})
+EXCLUSIONS["expert_questions"] = "사진에 남긴 질문은 확정하는 사람이 사진 화면에서 직접 읽습니다."
+EXCLUSIONS["expert_answers"] = "받은 답은 물은 사람이 화면에서 직접 읽습니다."
 EXCLUSIONS["expert_answer_read"] = "받은 답을 읽었다는 표시는 물은 사람이 화면에서 직접 남깁니다."
 
 

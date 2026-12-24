@@ -115,6 +115,9 @@ def catalogue(spec):
             for field in ("previewToken", "folder"):
                 options["properties"].pop(field)
             schema["properties"]["options"] = options
+        if name == "review_action":
+            # The page reports the scale at which a person saw the photo; no card can state it for them.
+            schema["properties"]["body"]["properties"].pop("reducedScale")
         entries[name] = dict(
             policy, path=path, method=method.upper(), schema=schema, id=op["operationId"]
         )

@@ -30,6 +30,7 @@ access.ROUTES.update({
     "label_check": "review", "submit_label_check": "review", "agree_label_check": "review",
     "label_quality": "manage", "label_quality_settings": "manage", "label_checks_waiting": "manage",
 })
+EXCLUSIONS["label_checks_waiting"] = "두 사람 확인을 켜기 전에 설정 화면이 기다릴 이름표의 수를 보여 줍니다."
 EXCLUSIONS["agree_label_check"] = "내가 찾은 불량을 이름표에 더할지는 맡은 사람이 사진을 보며 화면에서 직접 고릅니다."
 
 SUPPORTED = ("classification", "anomaly", "detection", "segmentation")
