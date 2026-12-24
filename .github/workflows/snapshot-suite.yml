@@ -109,7 +109,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_backup.py' 'backend/tests/test_acceptance_load.py' 'backend/tests/test_allowed_folders.py' 'backend/tests/test_assistant_route_metadata.py' 'backend/tests/test_compare_readings.py' 'backend/tests/test_e08_backup_recovery.py' 'backend/tests/test_generated_recipe_multiclass_export.py' 'backend/tests/test_history_entries_d_2026_12_24.py' 'backend/tests/test_legacy_model_inputs.py' 'backend/tests/test_operations_criterion.py' 'backend/tests/test_team_contents_names_2026_12_23.py' 'backend/tests/test_upgrade_precheck_unread_2026_12_24.py' 'backend/tests/test_web_api_generator.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_disk_faults.py' 'backend/tests/test_acceptance_route_matrix.py' 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_backup_lock_wait_2026_12_19.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_e08_import_recovery.py' 'backend/tests/test_history_entries_b_2026_12_24.py' 'backend/tests/test_history_entries_line_2026_12_24.py' 'backend/tests/test_line_key_review.py' 'backend/tests/test_server_care_systemd_2026_12_22.py' 'backend/tests/test_unreadable_evidence_2026_12_23.py' 'backend/tests/test_upgrade_return_2026_12_22.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
