@@ -525,6 +525,8 @@ def line_events(item):
     """The line record's history as actions. Entries of earlier versions are read as what they were when
     that is certain; an undo or disagreement entry that cannot be read so ends in a ``legacy`` action that
     keeps what was stored (``legacyState``)."""
+    from . import history_entries
+
     history = item.get("overrideHistory") or []
     events = []
     barrier = item.get("legacyState")
@@ -541,6 +543,13 @@ def line_events(item):
             # An entry that cannot be read at all: what it did is unknown, so the record waits for a person
             # (it is never read as if nothing had happened).
             events.append(dict(event, kind=LEGACY, state=None))
+            continue
+        if not history_entries.of_line(entry, index + 1):
+            # No version wrote this (``history_entries``). Where it is a reject it stays one, of its author if it names
+            # one; otherwise it is an entry that cannot be read.
+            event.update(rev=index + 1, actor=entry["actor"] if history_entries.says(entry.get("actor")) else None)
+            events.append(dict(event, kind=DECIDE, verdict="NG") if entry.get("decision") == "NG" and entry.get("event") in (None, "decision", "settlement")
+                          else dict(event, kind=LEGACY, state=None))
             continue
         kind = entry.get("event")
         act = entry.get("act")
@@ -604,11 +613,13 @@ def line(item, *, source_stands=True, contradicted=False):
     entry: a pass on a rejected record may be stored as a decision or as a disagreement with the reject."""
     out = _line_stands(item, source_stands=source_stands, contradicted=contradicted)
     base = line_base(item)
+    if out["verdict"] == LABEL["OK"] and out["humanVerdict"] and not _signed(out["standing"]):
+        out.update(verdict=LABEL["REVIEW"], reasons=[LEGACY_HELD], humanVerdict=None, lineSecondCheck=None)
     if out["verdict"] == LABEL["OK"]:
         reason = (FIRST_ANSWER_UNKNOWN if first_answer_unknown(item) else
                   CAPTURE_UNPROVEN if capture_unproven(item) else None)
         if reason:
-            out.update(verdict=LABEL["REVIEW"], reasons=[reason])
+            out.update(verdict=LABEL["REVIEW"], reasons=[reason], carriedDecision=None, decisionSourceRun=None)
             if reason == FIRST_ANSWER_UNKNOWN:
                 out["humanVerdict"] = None   # no verdict of a person confirms a record nobody can place
     if base["verdict"] == LABEL["NG"]:
@@ -619,7 +630,19 @@ def line(item, *, source_stands=True, contradicted=False):
     return out
 
 
+def _signed(standing):
+    """Does a person's pass that stands on a line record say who gave it and when, and who agreed and when? A settled one
+    rests on the other goods as well: two people outweigh a reject (rule 12)."""
+    from .history_entries import says, timed
+
+    behind = [event for event in (standing["decision"], standing["agreed"]) if event is not None]
+    if behind and behind[0]["kind"] == SETTLE:
+        behind += [event for event in standing["events"] if says_good(event) and event["rev"] not in standing["undone"]]
+    return all(says(event.get("actor")) and timed(event.get("at")) for event in behind)
+
+
 CAPTURE_FIELD = "capture"   # what ``capture_unproven`` reads, for a query that loads single fields of a record
+CAPTURE_FIELDS = f"'source',json_extract(body,'$.source'),'{CAPTURE_FIELD}',json_extract(body,'$.{CAPTURE_FIELD}')"
 
 
 def capture_unproven(item):
@@ -779,6 +802,11 @@ def _line_stands(item, *, source_stands, contradicted):
             out.update(verdict="재검", reasons=[standing["returned"].get("reason") or SOURCE_CHANGED],
                        carriedDecision=None, decisionSourceRun=None, copyState="withdrawn")
     return out
+
+
+def passed_unproven(item):
+    """A person passed such a record: their opinion is kept, and it is no pass and no good part in any count."""
+    return item.get("humanVerdict") == "OK" and capture_unproven(item)
 
 
 def _last_pending(events, before):

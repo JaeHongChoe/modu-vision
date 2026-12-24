@@ -378,7 +378,7 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     def registered(*args, **kwargs):
         fd = os.open(tmp_path, os.O_RDONLY)
         try:
-            yield tmp_path, fd
+            yield inspection.registry.OpenedFolder((tmp_path, fd))
         finally:
             os.close(fd)
 
@@ -389,7 +389,6 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     # The folder registration is checked first and is not what this test is about.
     monkeypatch.setattr(inspection.registry, "registered", registered)
     monkeypatch.setattr(inspection.registry, "registry", registry)
-    monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)
     base = f"/api/v2/projects/{pid}"
     if api.get(base).json()["activeModelId"] != second:
         _designate(api, pid, second).raise_for_status()

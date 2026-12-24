@@ -2,7 +2,8 @@
 
 The commissioning tool opens a short window for one run with the line key, renews it while it runs and
 closes it at the end. While the window is open, a line request that names the run is answered exactly as
-production would answer that photo at that moment, without audit sampling, and is recorded here, apart from
+production would answer that photo at that moment, without audit sampling and without the release rule that keeps every
+pass from a production line (``line_answers.PASS_RELEASED``): a trial can answer pass. It is recorded here, apart from
 production: it never enters the decision history that verdicts derive from, field evidence, the review
 queue, statistics, drift or exports. A request that names a run without a live window is answered 재검
 (``commissioning_closed``), never pass, so a gateway left in commissioning mode makes every part a recheck.

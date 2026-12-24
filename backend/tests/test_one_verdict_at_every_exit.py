@@ -174,6 +174,20 @@ def without_basis(case):
     followed(case)
 
 
+MASKED = dict(revision=1, include=[], exclude=[dict(kind="rect", points=[[0, 0], [.5, .5]], handling="mask", reason="지그")])
+
+
+def judged_masked(case):
+    """The region did not change: the same place was hidden when the model passed the photo."""
+    case.settings(**{inspection_region.KEY: MASKED})
+    region = inspection_region.receipt({inspection_region.KEY: MASKED})
+    case.record(lambda row: row["passBasis"].update(region=region["digest"]))
+    with inspection.connection(case.root) as db:
+        db.execute("update run set spec=json_set(spec,'$.policyState.inspectionRegion',json(?))", (json.dumps(MASKED),))
+        db.commit()
+    followed(case)
+
+
 def unreadable(case):
     def broken(*args):
         raise OSError("the store of the hold cannot be read")
@@ -285,6 +299,10 @@ STATES = {
     "no good label": (Case.automatic, lambda case: case.settings(normalLabelRequired=True), (REVIEW, REVIEW, "normal_label_required")),
     "another inspection region": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: dict(
         revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), (REVIEW, REVIEW, inspection_region.CHANGED_REASON)),
+    "something is hidden from the model now": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: MASKED}),
+                                               (REVIEW, REVIEW, inspection_region.HIDDEN_REASON)),
+    "judged with the same place hidden, by an earlier version": (
+        Case.automatic, judged_masked, (REVIEW, REVIEW, inspection_region.HIDDEN_REASON)),
     "the evaluation no longer allows it": (Case.automatic, not_evaluated, (REVIEW, REVIEW, "pass_candidate_held")),
     "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
     "the hold cannot be read": (Case.automatic, unreadable, (REVIEW, None, pass_stops.UNREADABLE)),
@@ -389,13 +407,18 @@ def followed_copy(case):
             os.close(descriptor)
 
     starts, run = (PASS, REVIEW), case.root.name
+    original = case.root / "1"   # only the photo that was judged goes into the pass folder
+    photo = original.read_bytes() if original.is_file() else b"photo"
     with mock.patch.object(live_copies, "_output", output):
         for start in starts:
             (target / f"from-{start}" / start).mkdir(parents=True)
-            (target / f"from-{start}" / start / "1-followed.png").write_bytes(b"photo")
+            (target / f"from-{start}" / start / "1-followed.png").write_bytes(photo)
             with decision_records.connection(store.v2_dir(case.project)) as db:
                 db.execute("begin immediate")
-                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}")
+                # As every publication writes it: a file goes into the pass folder only of the folder it was put in.
+                place = target.stat()
+                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}",
+                                 output=f"{place.st_dev}:{place.st_ino}")
                 live_copies.published(db, run, f"from-{start}")
         with decision_records.connection(store.v2_dir(case.project)) as db:
             said, = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
@@ -1254,7 +1277,8 @@ def _file_rows(case):
 
 
 def _notice_rows(case):
-    """``fx-linehard-1`` owns the notices of the line's own answers; every decision notice is made by ``_published``."""
+    """Every decision notice is made by ``_published``; that of a line record says nothing about people, not even an opinion
+    (``decision_records.for_line``)."""
     while case.receiver.queued():
         case.receiver.deliver(due=True)
     return [n for n in _of_record(case.receiver.sent) if "verdict" in n]
@@ -1267,7 +1291,10 @@ def test_a_good_on_a_photo_not_proven_to_show_its_part_leaves_as_an_opinion(rows
     case = _good_on_an_unproven_photo(reviewers, line, monkeypatch)
     left = rows(case)
     assert left and all(row["verdict"] == REVIEW and row.get("humanVerdict") is None for row in left)
-    assert _entries(left[-1:]) == [] and left[-1]["overrideHistory"][-1]["opinion"] == "OK"
+    if rows is _notice_rows:
+        assert not any({"overrideHistory", "humanVerdict"} & set(row) for row in left)
+    else:
+        assert _entries(left[-1:]) == [] and left[-1]["overrideHistory"][-1]["opinion"] == "OK"
     with decision_records.connection(case.directory) as db:
         kept = json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
     assert kept["humanVerdict"] == "OK" and kept["overrideHistory"][-1]["decision"] == "OK"
@@ -1312,8 +1339,7 @@ def _evidence_counts(case):
 
 @pytest.mark.parametrize("count", (
     lambda case: today(case.api, case.base)["passed"], _confirmed_today, _trend_counts,
-    _change_watch_counts,
-    pytest.param(_evidence_counts, marks=pytest.mark.xfail(strict=True, reason="field_evidence counts the stored word: rc-line-1")),
+    _change_watch_counts, _evidence_counts,
 ), ids=("today", "confirmed today", "trends", "change watch", "field evidence"))
 def test_a_good_on_a_photo_not_proven_to_show_its_part_is_counted_nowhere(count, reviewers, line, monkeypatch):
     case = _good_on_an_unproven_photo(reviewers, line, monkeypatch, modelVerdict="NG")
@@ -1386,7 +1412,8 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
     elif start == "the check failed":
         rebuild = carried.rebuild
         monkeypatch.setattr(carried, "rebuild", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("busy")))
-        carried.start_check(project, wait=30)
+        with pytest.raises(sqlite3.OperationalError):   # the start of the project is told
+            carried.start_check(project, wait=30)
         day = datetime.now(timezone.utc)
         for path in ("/decisions", "/decision-search", "/operation-trends", "/decision-summary?" + urlencode(
                 dict(start=(day - timedelta(hours=1)).isoformat(), end=(day + timedelta(hours=1)).isoformat()))):
@@ -1668,6 +1695,25 @@ def line_answer(case):
     return case.new_answer()
 
 
+def _row(answer):
+    row = answer.raise_for_status().json()
+    if stop := _stop(row):
+        assert row["reasons"] == [stop] and [detail["code"] for detail in row["reasonDetails"]] == [stop], row
+    return row["verdict"], _stop(row), row.get("recordedVerdict")
+
+
+def line_decision(case):
+    """A person confirms the pass: the answer they read is the row of the list."""
+    row, = _list_rows(case)
+    revision = len(row["overrideHistory"])
+    if row["humanVerdict"] == "OK" and _stop(row) != "drift_hold":   # said once; what was refused can be said again
+        case.api.put(case.confirm, json=DEFECT | dict(revision=revision)).raise_for_status()
+        revision += 1
+    answer = case.api.put(case.confirm, json=GOOD | dict(revision=revision))
+    assert _row(answer)[:2] == line_list(case)
+    return _row(answer)[0]
+
+
 def line_resend(case):
     answer = case.send()
     return answer.json()["verdict"] if answer.is_success else REVIEW   # refused: no pass left
@@ -1692,7 +1738,7 @@ def approval_card(case, tool, revision, *, who="admin", **more):
     return decision_preview(app.state.core, user, tool, target)["review"]
 
 
-ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder, followed_copy), (line_notice, line_answer, line_resend)
+ON_PHOTOS, ON_THE_LINE = (notice, sorted_folder, live_folder, followed_copy), (line_notice, line_answer, line_resend, line_decision)
 # Every function of the product through which a stored pass leaves or is shown, and the exits above that go through it.
 # ``test_every_way_out_has_a_row`` finds them in the code: a new one without a row here fails.
 WAYS_OUT = {
@@ -1707,6 +1753,7 @@ WAYS_OUT = {
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
     "live_copies._compare": (followed_copy,),
+    "live_copies._correct": (followed_copy,),   # moves nothing: the list says where a file lies, and the comparison follows
     "live_copies._record": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
@@ -1724,9 +1771,11 @@ WAYS_OUT = {
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
-    # They answer the person who has just decided on a screen, not the line: the record as it now stands.
-    "line_inference.confirm_line": (line_list,),
-    "line_inference.settle_line": (line_list,),
+    "line_inference.automatic_pass_stop": (line_answer, line_resend),
+    # The one step that both answers to a person take: the record as it now stands.
+    "decision_records.stands_now": (line_decision,),
+    "line_inference.confirm_line": (line_decision,),
+    "line_inference.settle_line": (line_decision,),
 }
 
 
@@ -1748,7 +1797,8 @@ def test_every_way_out_has_a_row():
             if ({"Stops", "handout_stops", "stopped_passes", "current_verdicts", "standing_verdicts", "copy_verdict", "copy_file"}
                     & {name for name, _ in called}
                     or ("post", "webhook_transport") in called
-                    or any(isinstance(node, ast.Name) and node.id == "LineDecision" for answer in answers for node in ast.walk(answer))):
+                    or any(isinstance(node, ast.Name) and node.id in ("LineAnswer", "LineDecision", "LineConfirmed")
+                           for answer in answers for node in ast.walk(answer))):
                 found.add(f"{file.stem}.{part.name}")
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
@@ -1900,7 +1950,7 @@ def test_an_undo_brings_no_pass_of_a_line_record_back(reviewers, line, monkeypat
     assert row["recordedVerdict"] == PASS and row["humanVerdict"] is None, row
 
 
-def test_a_line_pass_taken_over_by_an_earlier_version_says_why_it_is_none(reviewers, monkeypatch):
+def test_a_line_pass_taken_over_by_an_earlier_version_says_why_it_is_none(reviewers, line_passes, monkeypatch):
     """Before the comparison of the first start the entry ``not_repeated`` stops it, after it the record says so itself."""
     from backend.tests.test_review_verdict_third_2026_12_19 import carried_line_pass
 
@@ -1923,8 +1973,12 @@ def test_a_line_pass_taken_over_by_an_earlier_version_says_why_it_is_none(review
 # whole list (the tests above and below), whatever is in it.
 LOOKED = "a person looked at the part and decided; a change of the model or the settings says nothing about that"
 IN_THE_RECORD = "the record itself says re-check then (``verdicts.line``), in every list as well"
-ASKED_BY_THE_LINE = "the entry ``line`` asks it, from the policy kept with the answer"
+ASKED_BY_THE_LINE = "the entry ``line_basis`` asks it, from the numbers kept with the answer"
+BY_A_NEW_REQUEST = "the entry ``line`` asks it: could a new request with this photo pass by itself"
+WHEN_THE_LINE_ASKS = LOOKED + "; the line that sent the photo is refused all the same (``Condition.to_line``)"
 OF_THE_LINE = "the question of a line answer; the entries of an inspected photo ask the same one by one"
+BEFORE_ITS_COPY = "nobody waits for it: its copy and its notice are made under the locks the writer of the stop takes"
+NOTHING_NAMED = "an inspected photo names no part and is the answer to no request"
 NOT_REPEATED = "no pass is taken over from another record (C1): the entry ``not_repeated`` stands first and stops each"
 THE_ONLY_COPY = "a line answer has no inspection: the record of the ledger is the only copy, and none is a pass without it"
 OF_ITS_OWN = "it rests on no other record"
@@ -1942,16 +1996,17 @@ NOT_ASKED = {
     "unlinked_reject": REPEATS,
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
-    "inspection_region": JUDGED_BY,
-    "change_watch": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "inspection_region": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "capture": {**REPEATS, photo_own: NOTHING_NAMED, photo_person: NOTHING_NAMED},
+    "refused": {**REPEATS, photo_own: NOTHING_NAMED, photo_person: NOTHING_NAMED},
+    "line_basis": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
-    "stored_evaluation": JUDGED_BY,
-    "region_evaluated": JUDGED_BY,
-    "field_evidence": JUDGED_BY,
-    "rejected_elsewhere": {
-        **REPEATS,
-        line_own: "the answer is taken back when somebody rejects the picture, and compared again at each resend",
-        line_person: "not asked today: a later reject of the same picture elsewhere is for fx-linehard-1 at its turn"},
+    "change_watch": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
+    "being_written": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: BEFORE_ITS_COPY, photo_person: LOOKED},
+    "stored_evaluation": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
+    "region_evaluated": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
+    "field_evidence": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
+    "rejected_elsewhere": REPEATS,
 }
 
 
@@ -1978,19 +2033,56 @@ def test_every_condition_is_asked_of_every_kind_of_pass_or_says_why_not(conditio
         assert stops._asked(lambda: stops._first(pass_stops.Pass(*kind))) == (pass_stops.UNREADABLE if asked else None), kind
 
 
-AT_ITS_TURN = pytest.mark.xfail(strict=True, raises=AssertionError, reason="fx-linehard-1 at its turn")
-
-
-@pytest.mark.parametrize("exit", (
-    line_notice, line_list,
-    pytest.param(line_answer, marks=AT_ITS_TURN), pytest.param(line_resend, marks=AT_ITS_TURN)))
+@pytest.mark.parametrize("exit", (line_notice, line_list, line_answer, line_resend, line_decision))
 def test_a_named_condition_reaches_every_exit_of_a_line_pass(exit, reviewers, line, monkeypatch, later_condition):
     api, _, base, project = reviewers
     enable_scoring(monkeypatch, project)   # the operating model passes this photo by itself
     keys = iter(("one", "two"))
-    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1],
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1], confirm=line[0],
                            new_answer=lambda: line[1](next(keys)).raise_for_status().json()["verdict"])
     if exit is not line_list and exit(case) != PASS:
         pytest.fail("the exit does not say pass before the condition is there", pytrace=False)
     later_condition()
     assert exit(case) == ((REVIEW, LATER) if exit is line_list else REVIEW)
+
+
+@pytest.mark.parametrize("exit", (line_notice, line_list, line_answer, line_resend, line_decision))
+def test_a_reject_nobody_can_link_to_its_photo_holds_the_line_at_every_exit(exit, reviewers, line, monkeypatch):
+    """R85: only ``pass_stops`` knows it. The first answer and a request that is sent again say what the ledger says."""
+    api, _, base, project = reviewers
+    enable_scoring(monkeypatch, project)
+    keys = iter(("one", "two"))
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1], confirm=line[0],
+                           new_answer=lambda: line[1](next(keys)).raise_for_status().json()["verdict"])
+    if exit is not line_list and exit(case) != PASS:
+        pytest.fail("the exit does not say pass before the reject is there", pytrace=False)
+    unlinked_reject(case)
+    assert exit(case) == ((REVIEW, "unlinked_reject") if exit is line_list else REVIEW)
+
+
+@pytest.mark.parametrize("held", (False, True))
+def test_the_answer_to_a_settlement_is_the_current_verdict(held, reviewers, line, monkeypatch, later_condition):
+    """The author of the defect settles the disagreement with their own good: a pass, unless something stops it now."""
+    api, other, base, _ = reviewers
+    api.put(line[0], json=dict(revision=0, **DEFECT)).raise_for_status()
+    other.put(line[0], json=dict(revision=1, **TAKEN_BACK)).raise_for_status()
+    if held:
+        later_condition()
+    answer = api.put(line[0].replace("/confirmation", "/settlement"), json=dict(revision=2, verdict="OK", reason="다시 확인"))
+    assert _row(answer) == ((REVIEW, LATER, PASS) if held else (PASS, None, None))
+    assert line_list(SimpleNamespace(api=api, base=base)) == _row(answer)[:2]
+
+
+def test_a_line_is_refused_a_persons_pass_after_a_change_and_then_every_exit_says_so(reviewers, line, monkeypatch):
+    """A person's pass stands in every list when the model is held later. The line that asks for it again is refused all the
+    same, and from then on the record says at every exit what the line was told, until a person decides it anew."""
+    api, _, base, project = reviewers
+    receiver = Receiver(monkeypatch, project)
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=receiver, send=line[1], confirm=line[0])
+    assert line_decision(case) == line_resend(case) == line_notice(case) == PASS
+    hold(project)
+    assert line_list(case) == (PASS, None) and line_notice(case) == PASS
+    refused = case.send().raise_for_status().json()
+    assert (refused["verdict"], refused["reasons"]) == (REVIEW, ["drift_hold"])
+    assert line_list(case) == (REVIEW, "drift_hold") and line_notice(case) == REVIEW
+    assert line_decision(case) == PASS and line_list(case) == (PASS, None)

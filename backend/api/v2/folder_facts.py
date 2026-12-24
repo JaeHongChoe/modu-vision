@@ -51,8 +51,8 @@ _asked_lock = Lock()
 
 
 class _Question:
-    def __init__(self, path, allowed, suffixes=None):
-        self.path, self.allowed, self.suffixes = path, allowed, suffixes
+    def __init__(self, path, allowed, own, suffixes=None):
+        self.path, self.allowed, self.own, self.suffixes = path, allowed, own, suffixes
         self.at = time.monotonic()
         self.done = Event()
         self.identity = None      # of the opened folder
@@ -62,11 +62,11 @@ class _Question:
 
     def answer(self):
         try:
-            with folders.open_directory(self.path, "input", allowed=self.allowed) as (_, fd):
+            with folders.open_directory(self.path, "input", allowed=self.allowed, own=self.own) as (_, fd):
                 self.identity = folders._identity(fd)
                 self.failed = False
                 until = time.monotonic() + COUNT_SECONDS
-                for photo in _entries(fd, self.suffixes) if self.suffixes else ():
+                for photo in _entries(fd, self.suffixes, self.own.refuse) if self.suffixes else ():
                     self.beyond = photo and self.photos == COUNT_PHOTOS
                     if self.beyond or time.monotonic() >= until:
                         self.more = True
@@ -78,8 +78,10 @@ class _Question:
                 _report(exc, "A server folder could not be read.")
 
 
-def _entries(fd, suffixes):
-    """One value for every entry below this folder, true for a photo: the files ``inspection.folder_sources`` reads."""
+def _entries(fd, suffixes, check):
+    """One value for every entry below this folder, true for a photo: the files ``inspection.folder_sources`` reads.
+    ``check`` refuses a folder as it does there."""
+    check(fd)
     below = []
     with os.scandir(fd) as entries:
         for entry in entries:
@@ -92,18 +94,18 @@ def _entries(fd, suffixes):
         except FileNotFoundError:
             continue    # removed since the listing, as in a folder that a line empties
         try:
-            yield from _entries(inside, suffixes)
+            yield from _entries(inside, suffixes, check)
         finally:
             os.close(inside)
 
 
-def _ask(path, allowed, suffixes=None):
+def _ask(path, allowed, own, suffixes=None):
     with _asked_lock:
         waiting = _asked.get(path, [])
         same = [question for question in waiting if (question.suffixes is None) == (suffixes is None)]
         if same and (time.monotonic() - same[-1].at < JOIN_SECONDS or len(waiting) >= OPEN_QUESTIONS):
             return same[-1]
-        question = _Question(path, allowed, suffixes)
+        question = _Question(path, allowed, own, suffixes)
         if len(waiting) >= OPEN_QUESTIONS:
             return question     # not asked, so it is never answered
         _asked[path] = [*waiting, question]
@@ -144,7 +146,8 @@ def inputs(request, project, rows):
         recorded = db.execute("select at from training_recorded").fetchone()[0]
     # Without a record, "not imported" is known only for a project that is younger than the records.
     unrecorded = False if _created(project) >= recorded else None
-    questions = [_ask(row["input"], allowed) for row in rows]
+    own = folders.own_folders(request)
+    questions = [_ask(row["input"], allowed, own) for row in rows]
     until = time.monotonic() + ANSWER_SECONDS
     result = []
     for row, question in zip(rows, questions):
@@ -176,7 +179,7 @@ def count_photos(request, name, suffixes):
         if row is None or row["input"] is None:
             raise not_found("등록 폴더")
         allowed = folders.roots(request, db)
-    question = _ask(row["input"], allowed, suffixes)
+    question = _ask(row["input"], allowed, folders.own_folders(request), suffixes)
     finished = question.done.wait(COUNT_SECONDS + 0.5)
     photos, more, unreadable = question.photos, question.more or not finished, question.failed
     if unreadable:

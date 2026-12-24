@@ -430,6 +430,9 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
     return L.decisions.settlement(
       sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
     );
+  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
+  if (typeof event.decision !== 'string' && event.event !== 'undo' && event.opinion === 'OK')
+    return event.event === 'settlement' ? L.decisions.settlementOpinion : L.decisions.goodOpinion;
   // 라인 판정의 되돌림에는 별도 event 없이 이전 판정과 명시적인 null이 남는다.
   if (
     event.event === 'undo' ||
@@ -439,8 +442,6 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
   )
     return L.decisions.undo;
   if (event.closureReason) return I.closedFailure;
-  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
-  if (event.decision === undefined && event.opinion === 'OK') return L.decisions.goodOpinion;
   if (typeof event.decision !== 'string') return L.decisions.unknownChange;
   return L.decisions.decision(
     sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),

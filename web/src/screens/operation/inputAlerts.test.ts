@@ -88,6 +88,22 @@ it('이름과 번호 앞 여덟 글자가 같은 장비의 라인 입력 경고�
   });
 });
 
+it('판정에는 답하지만 사진 도착을 기록하지 못한 라인을 알린다', () => {
+  const row = {
+    id: 'first',
+    state: 'running' as const,
+    inputStopped: false,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+    activityIssue: '이 라인의 최근 사진 도착 시각을 기록하지 못했습니다.',
+  };
+  const status = { activeModelId: null, watches: [], lineKeys: [row] };
+  expect(inputAlerts(status).map((a) => a.text)).toEqual([`라인 first · ${row.activityIssue}`]);
+  expect(inputAlerts({ ...status, lineKeys: [{ ...row, activityIssue: null }] })).toEqual([]);
+});
+
 it('중지 사유는 남기고 권한과 관계없이 재개하라고 하던 안내는 분리한다', () => {
   const row = {
     id: 'first',

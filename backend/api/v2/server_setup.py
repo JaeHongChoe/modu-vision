@@ -444,7 +444,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             current = operations_status.status(project)
             issues = _project_alerts(project, current.get("activeModelId"))
             stopped = len(operations_status.stopped_inputs(current))
-        except (OSError, ValueError, KeyError, sqlite3.Error):
+        except (OSError, ValueError, KeyError, sqlite3.Error, ApiV2Error):
             alerts.incomplete = True
             alerts.unavailableProjects.append(AlertProject(id=project["id"], name=project["name"]))
             continue
@@ -481,15 +481,16 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             alerts.incomplete = True
     alerts.projectsWithIssues = len(alerts.affectedProjects)
     files = registry.status()
+    needed = [item for item in files["items"] if item["required"]]  # an optional file asks nothing of anybody
     return AdminSummary(
         users=users,
         storage=StorageOverview(totalBytes=total, freeBytes=free, minimumFreeBytes=minimum, lowSpace=free < minimum),
         backup=backup_overview(root, accounts is not None),
         alerts=alerts,
         pretrained=PretrainedOverview(
-            enabled=files["enabled"], total=len(files["items"]),
-            approved=sum(item["state"] == "approved" for item in files["items"]),
-            states={item["task"]: item["state"] for item in files["items"]},
+            enabled=files["enabled"], total=len(needed),
+            approved=sum(item["state"] == "approved" for item in needed),
+            states={item["task"]: item["state"] for item in needed},
         ),
     )
 

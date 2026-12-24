@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from . import (decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models,
-               review_claims, routes, store)
+               routes, store)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -167,9 +167,8 @@ def _restore(event, records):
 
 def _unsettled_truth(project, state, frozen):
     """The frozen photos whose decision waits for its second person now: frozen by an earlier version, or
-    drawn since by a higher percentage. Their stored truth is one person's word."""
-    if not review_claims.checking(state):
-        return set()
+    drawn since by a higher percentage. Their stored truth is one person's word. With the check on or off, those whose own
+    record supports the decision no longer (``decision_records.unmatched``)."""
     waiting = set()
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
     with decision_records.reading(store.v2_dir(project)) as db:

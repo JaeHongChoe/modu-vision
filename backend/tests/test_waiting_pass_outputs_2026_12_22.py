@@ -196,8 +196,9 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         return 503 if len(sent) == 1 else 200
 
     monkeypatch.setattr(decision_records.webhook_transport, "post", post)
-    item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK",
-                pixels="p")
+    said = dict(pid=1, revision=1, event="decision", previous=None, decision="OK", actor="first", at="2026-01-01T00:00:00+00:00")
+    item = dict(decisionId="one-1", runId="one", rowId=1, source="run", time="2026-01-01T00:00:00+00:00", verdict="합격",
+                humanVerdict="OK", pixels="p", overrideHistory=[said])   # a person's pass is only sent with who gave it
     (tmp_path / "inspections" / "one").mkdir(parents=True)
     receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
     receipt.execute("create table photos(name text, decision text)")
@@ -207,7 +208,8 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         decision_records.save(db, item)
     decision_records.deliver(tmp_path)
     with decision_records.connection(tmp_path) as db:
-        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG"))
+        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG",
+                                       overrideHistory=[said, dict(said, revision=2, previous="OK", decision="NG")]))
         db.execute("update mes.outbox set due=? where attempts=1", (time.time() + 30,))
     decision_records.deliver(tmp_path)
     with decision_records.connection(tmp_path) as db:
@@ -327,7 +329,8 @@ def test_a_line_pass_is_not_notified_while_a_resend_of_it_is_refused(reviewers, 
     receiver.status = 503
     receiver.deliver()
     monkeypatch.setattr(line_inference, "automatic_pass_held", lambda *args: "pass_candidate_held")
-    assert send().status_code == 409
+    refused = send().raise_for_status().json()
+    assert (refused["verdict"], refused["reasons"]) == ("재검", ["pass_candidate_held"])
     receiver.status = 204
     receiver.deliver(due=True)
     one, two = receiver.sent

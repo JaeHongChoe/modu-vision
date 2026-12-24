@@ -424,3 +424,90 @@ Other reasons for a start that is off would have been hidden too:
 | hosted run 51475589602, `655f7cbbe` | `mvg http`: start-folders, watch-markers, apply, line, folders, operation, lifecycle, work-layout | 43 passed |
 
 Merges: no new conflict; `StartView.tsx` with `fx-smallrows-1` and `WatchStartView.tsx` with `au-copy-1` merge cleanly. The lines given for these two files in section 21 move: `StartView.tsx` 40-46, 156-157, 270, 290, 295, 316, 359, 384-394; `WatchStartView.tsx` 27-33, 217, 348, 373-392. No process of mine is left running, and my working copy on the development server is removed.
+
+## 24. Fourth round
+
+Two commits on top of `4e26f406c`: `c3d7ff429`, and `46ed83436`, which corrects a fault of the first (see "What ran"). They answer the examiner's R3 and the three smaller points the coordinator decided with it.
+
+**1. The settings are said beside the button** (`WatchStartView.tsx` 389-398, text in `watchSettings.ts` and `arrivalRule` in `messages.folders.ts`). A person can start without scrolling to steps 2 to 4, so the start row says in one line what the start will do, composed from the values as they stand. With the preset values:
+
+> 사진이 들어오는 방식: 기본, 5초 동안 바뀌지 않으면 판정 · 판정한 사진을 복사할 폴더: 복사하지 않음
+
+| Way of arrival | What the line says makes a file be judged |
+| --- | --- |
+| 기본 | 5초 동안 바뀌지 않으면 판정 |
+| 이름 바꾸기 | 임시 이름 패턴(\*.tmp\*)과 맞지 않는 파일이 5초 동안 바뀌지 않으면 판정 |
+| 완료 표시 | 완료 표시 파일을 확인한 뒤 5초 동안 바뀌지 않으면 판정 |
+
+- The conditions are those of `scan` in `watch.py`: every way keeps the waiting time, and with 완료 표시 it begins only when the marker was found.
+- The names of the two items are the title of step 2 and the label of the choice in step 4, so each fact has one wording on the page.
+- Two things of `scan` are not in the line. The preset pattern `*.tmp*` is skipped in the other two ways as well; the line names the pattern only where a person can change it. The number of tries is left out; a photo that never opens goes to 재검.
+- The line, and the general sentence about errors, are there only while the values and the folder allow a start. Otherwise the row gives only the reason. A message that the model may not be used is always shown.
+
+**2. The removed copy folder** (`WatchStartView.tsx` 379-388). The reason, and 복사하지 않음으로 변경 when no copy folder is left, moved from step 4 into the row. They are in one place only; the choice in step 4 still asks to choose again.
+
+**3. The running inspection** (`StartView.tsx` 158-178). The box is above the cards of the folder inspection, where the storage error is. Its text and its button are the same.
+
+**4. The record of an import** (`inspection_folders.py`, `record_import`, 498-508). The reading of the job is inside the guarded part, with the same three kinds of error. An answer of the store that there is no such job is still passed over without a log entry, as before; that is a preview or an import that stored nothing. `test_an_import_stays_finished_when_its_job_cannot_be_read_for_the_record` makes the reading fail in three ways; each time the import answers 200, has its photo, and is not marked as failed. The folder then carries no mark of the training photos, and a disk or database error is in the log.
+
+### Changed expectations
+
+| Where | Change | Equal or stricter |
+| --- | --- | --- |
+| `folder-choice.spec.ts`, "시작 막대: …", four sizes: the list of the folders | two copy folders instead of none, so that a copy folder can be chosen | equal: the assertions on the five input folders are the same |
+| the same, every folder that can be used, live page | the new line also has to be wholly in view and uncovered | stricter |
+| the same, every other folder, and the folder page | the new line must not be there | stricter |
+| the same, new part | exact text for the three ways, with and without a copy folder; a number out of range; the removed copy folder with its reason, its button and the start that is off; the running inspection above the cards. The parts named must be wholly in view and uncovered, except for the number, where the text is checked | stricter |
+
+No other expectation changed. The unit test `watchSettings.test.ts` (2 cases) and the backend test of point 4 are new.
+
+### What ran
+
+| Where | What | Result |
+| --- | --- | --- |
+| development server, the state of `c3d7ff429` | format, lint and types of the web part; unit tests of the inspection screens and `operationApproval` | clean; 55 passed |
+| development server, the same | the tests on imports and photos in `test_start_folders_2026_12_24.py` | 12 passed |
+| development server, the same | `folder-choice.spec.ts`, `line.spec.ts` and the four cases of the temporary spec for the look | 21 passed |
+| hosted run 51482511519, `c3d7ff429` | `mvg web` | **failed**: 1 of 2068 unit tests, `src/styles/hygiene.test.ts > 전역 스타일 위생 > className 문자열이 정의되지 않은 클래스를 쓰지 않는다` |
+| hosted run 51483376476, `c3d7ff429` | `mvg browser`: folder-choice, line | 17 passed |
+| hosted run 51485370088, `c3d7ff429` | `mvg pytest`: the 28 files that reach `inspection_folders.py` | 634 passed, 11 skipped, 1 expected failure, 1 failed: `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`, the installer test that is known to fail on the hosted machines |
+| hosted run 51487663227, `c3d7ff429` | `mvg http`: line, start-folders, apply | 4 passed |
+| development server, the state of `46ed83436` | format, lint and types; all unit tests; `folder-choice.spec.ts` | clean; 2068 passed; 12 passed |
+| hosted run 51489937859, `46ed83436` | `mvg web` (types, lint, unit tests, build) | passed |
+| hosted run 51490481509, `46ed83436` | `mvg browser`: folder-choice, line | 17 passed |
+
+The failure of the first commit was mine: the new line had a class name that no style sheet defines, and my own run had left out the style tests. `46ed83436` removes the class, and the browser spec finds the line by its text. The page looks the same, because the class had no style. Nothing in the backend changed after `c3d7ff429`, so the backend run and the real-server run were not repeated.
+
+The whole backend set is started by the coordinator on the new head.
+
+### What I looked at
+
+Development server, example data, 1366x650 and 1920x1080, each with and without the assistant panel: nothing chosen, the three ways of arrival, a copy folder with a name of 30 characters, the removed copy folder with another one left and with none left, and the running inspection. The numbers are pixels from the top of the window.
+
+| Window | What I saw |
+| --- | --- |
+| 1366x650 with the panel | 기본: the line is one row of text. 이름 바꾸기 with the long copy folder, and 완료 표시 with a copy folder: two rows of text; the start row begins at 549 and the button is at 576 to 624, wholly in view. The folder choice (510 to 550) is readable; its lower border touches the row. |
+| 1366x650 without the panel | 기본 and 완료 표시: one row of text, the start row begins at 569. 이름 바꾸기 with the long copy folder: two rows of text, 549. |
+| 1366x650, copy folder removed | The reason is red, the start is off. With the panel and no copy folder left, 복사하지 않음으로 변경 is under the reason and the row begins at 553; the choice is free. |
+| 1920x1080, with and without the panel | Every sentence is one row of text, the row begins at 999 and the button is at 1016 to 1064. It covers a part of step 2 until the page is scrolled. The reason and its button are side by side. |
+
+- **Covered at 1366x650 until the page is scrolled:** the path under the choice, and, when the line has two rows, also the line "선택한 폴더 …". The name is in the choice itself, in full.
+- **The running inspection at 1366x650:** the box is at 356 to 471 and pushes the cards down to 503. The folder choice is then under the row until the page is scrolled, while the row already says how many photos the chosen folder has. At 1920x1080 everything is in view.
+- My first version was four lines high when the copy folder was gone, and covered half of the folder choice. That is why the general sentence is left out while the start is off.
+
+The pictures stay on the development server, outside the repository, until the merge.
+
+### Manual text proposed
+
+For `docs/manual/administrator.md`, the part on the registered folders, after step 6. The file is not edited here.
+
+> **네트워크 드라이브가 복구된 뒤에도 응답하지 않는다고 나올 때** 서버에서 폴더가 열리는데도 검사 시작 화면에 `이 폴더가 응답하지 않아 검사를 시작할 수 없습니다.`가 계속 나오면 `폴더 다시 확인`을 한 번 더 누르십시오. 그래도 같으면 진행 중인 작업을 확인한 뒤 서비스를 다시 시작하십시오. 서버는 폴더마다 확인 요청을 최대 6개까지 기다립니다. 연결이 끊긴 동안 보낸 요청 6개가 끝나지 않고 남아 있으면 그 폴더를 새로 확인하지 않습니다.
+
+The button on the page is called 폴더 다시 확인 (`folderFacts.recheck`); the task called it 연결 상태 확인, so the text uses the name on the page.
+
+### At the merge
+
+- No new conflict: the branch still has the ones known from section 21 and before, `inspection.py` with `rc-admin-1` and `fx-deploy-1`, and `copy-result.spec.ts` with `au-copy-1`. `inspection_folders.py`, `StartView.tsx` and `WatchStartView.tsx` merge without a conflict with every waiting branch that changes them.
+- Section 21: the function `folder_id` that has to be deleted once with `rc-drift-1` is still the one before `record_import`.
+- Section 23: its sentence that one reason is still only in step 4 no longer holds. Of its line numbers these moved: `StartView.tsx` 156-178, 291, 311, 316, 337, 358, 383-393; `WatchStartView.tsx` 27-33, 40, 85-86, 220, 341, 366-405.
+- No process of mine is left running, and my working copy on the development server is removed.

@@ -319,6 +319,21 @@ def test_a_folder_that_cannot_be_opened_has_no_number(site, monkeypatch, case):
     assert counted(api, project, "닫힌 폴더") == dict(photos=None, photosMore=False, unreadable=True, tooMany=False)
 
 
+def test_a_folder_with_the_products_data_below_it_has_no_number(site, monkeypatch):
+    """The inspection refuses such a folder (``folder_sources``), so the page may not offer its photos."""
+    _, api, admin, shares = site
+    source = shares / "1라인 입고 사진"
+    files(source, ("1.png",))
+    files(source / "연결된 폴더", ("2.png",))
+    register(admin, source, "1라인 입고")
+    project = create(api)
+    assert counted(api, project, "1라인 입고")["photos"] == 2
+    mounted, holds = os.stat(source / "연결된 폴더"), inspection_folders._Own.holds
+    monkeypatch.setattr(inspection_folders._Own, "holds",
+                        lambda self, fd: os.path.samestat(os.fstat(fd), mounted) or holds(self, fd))
+    assert counted(api, project, "1라인 입고") == dict(photos=None, photosMore=False, unreadable=True, tooMany=False)
+
+
 def test_only_an_administrator_sees_the_path(team, tmp_path_factory, monkeypatch):  # noqa: F811
     app, admin = team
     shares = tmp_path_factory.mktemp("shares") / "공유 폴더"

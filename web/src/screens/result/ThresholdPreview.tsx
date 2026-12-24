@@ -316,7 +316,7 @@ function PreviewBody({
         ? M.noDefectPhotos
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.missed, opened_.defects, '검증 불량'),
+          : M.tileMissed(opened_.missed, opened_.defects),
       photos: cells.defect.pass,
       worseWhenUp: true,
     },

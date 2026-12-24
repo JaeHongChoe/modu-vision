@@ -17,6 +17,8 @@ from backend.tests.test_crosscheck_verdict import goodbad, held_pass, project_of
 from backend.tests.test_team_assistant import BASE, session, wait  # noqa: F401
 from backend.tests.test_team_server import login
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 pytest_plugins = ["backend.tests.test_team_server"]
 
 

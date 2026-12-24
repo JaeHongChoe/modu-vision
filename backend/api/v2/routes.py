@@ -17,17 +17,19 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 from collections import Counter
 import time
 import unicodedata
 import uuid
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from backend.member_allowances import charge
-from .paging import Limit, Offset, project_page
+from .paging import Limit, Offset, visible_projects
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
@@ -311,7 +313,7 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         criterion = designation.operating_criterion(project, state, active)
         roles["validationPolicy"] = designation.describe_field_policy(policy, criterion)
     if roles.get("validationPolicy") and state.get(inspection_region.KEY):
-        roles["validationPolicy"]["regionRevision"] = state[inspection_region.KEY]["revision"]
+        roles["validationPolicy"]["regionRevision"] = inspection_region.revision(state)
     if facts := roles.get("validationPolicy"):
         roles["validationPolicy"] = dict(facts, releaseRevision=_release_revision(state, facts))
     return roles
@@ -325,16 +327,22 @@ def _thumbnail_url(project: dict, photo_id: str) -> str:
 
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
+    from . import unstarted
     from .access import role
     rows = []
     actor = getattr(request.state, "team_actor", None)
-    for project in project_page(request, offset, limit):
-        state = store.read_state(project)
-        if role(state, actor):
-            if training_history.needs_refresh(project, state):
-                training_history.refresh_latest(request, project)
-                state = store.read_state(project)
-            rows.append(_project_view(project, state, actor, request=request))
+    for project in islice(visible_projects(request), offset, None):
+        try:
+            state = store.read_state(project)
+            if role(state, actor):
+                if training_history.needs_refresh(project, state):
+                    training_history.refresh_latest(request, project)
+                    state = store.read_state(project)
+                rows.append(_project_view(project, state, actor, request=request))
+        except sqlite3.DatabaseError as exc:   # it is left out of the list; the first page names it
+            unstarted.say(store.v2_dir(project), "The project list goes on without a project", exc)
+        if len(rows) == limit:
+            break
     return {"items": rows}
 
 
@@ -2995,6 +3003,7 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
                 result.setdefault(key, value)
         except (OSError, ValueError, SyntaxError):
             logging.getLogger(__name__).exception("Prediction preview unavailable")
+    await run_in_threadpool(inspection_region.recheck, project, result)
     if result.get("verdict") == "OK" and drift_watch.overlaps(
             (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
         result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
@@ -3011,7 +3020,11 @@ def _predict(request: Request, project: dict, model_id: str, data: bytes, name: 
         sidecar = root / "model_meta.json"
         if sidecar.is_symlink() or not sidecar.is_file() or json.loads(sidecar.read_text(encoding="utf-8")).get("enhancement") != spec:
             raise ApiV2Error(409, "enhancement_mismatch", "학습에 기록된 화질 개선 레시피를 확인하십시오.")
-    model_input, region = inspection_region.prepare(project, data, policy_state)
+    try:
+        model_input, region = inspection_region.prepare(project, data, policy_state)
+    except inspection_region.READ_ERRORS:
+        logging.getLogger(__name__).exception("Inspection region unavailable")
+        return inspection_region.unreadable(model_id, name)
     result = inspection_region.finish(_predict_model(request, project, model_id, model_input, name, policy_state=policy_state, runtime=runtime), region)
     if (project["task"] == "classification" and not result.get("processingError")
             and (policy_state or store.metadata(project)[0]).get("normalLabelRequired")):
@@ -3617,7 +3630,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
 
 
 def _check_evaluation_region(state, expected):
-    if expected is not None and inspection_region.current(state)["revision"] != expected:
+    if expected is not None and inspection_region.revision(state) != expected:
         raise ApiV2Error(409, "region_changed",
                          "검사 영역이 바뀌어 평가 결과를 저장하지 않았습니다. 최신 판을 확인한 뒤 다시 평가하십시오.")
 

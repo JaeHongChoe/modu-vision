@@ -1115,7 +1115,10 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   const copyLine = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
   await expect(copyLine).toContainText('모두 41장');
   await expect(copyLine).not.toContainText(/[0-9a-f]{32}/);
-  const snapshots = readdirSync(inspectOut()).filter((d) => !d.startsWith('.'));
+  // 등록한 결과 폴더에는 서버가 넣은 확인 파일이 함께 있다
+  const written = readdirSync(inspectOut()).filter((d) => !d.startsWith('.'));
+  expect(written).toContain('modu-vision-folder.txt');
+  const snapshots = written.filter((d) => d !== 'modu-vision-folder.txt');
   expect(snapshots).toHaveLength(1);
   // 사람이 여는 폴더: 프로젝트_검사 시각_검사 이름_복사 시각 (32자 식별자가 아니다)
   expect(snapshots[0]).toMatch(

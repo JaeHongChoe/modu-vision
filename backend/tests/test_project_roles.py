@@ -240,7 +240,7 @@ def test_schema_project_denials(assigned_session, method, template, name):
     from backend.api.v2.scope import not_found_body
     client, pid, headers, assigned, shared, foreign = assigned_session
     path = re.sub(r"\{[^}]+}", "1", template.replace("{project_id}", pid))
-    if name in ("infer", "line_commissioning_window"):
+    if name in ("infer", "line_commissioning_window", "line_answer_not_delivered"):
         assert client.post(path, headers=headers).status_code == 401
     elif assigned is None or name == "activate_model" or ROUTES[name] not in allowed_actions(assigned):
         response = client.request(method, path, headers=headers, json={})
@@ -369,9 +369,11 @@ def test_line_key_is_only_accepted_for_its_own_project_inference(team):
                 operations.update((method, template) for method in methods)
     inference = projects + "/{project_id}/models/{model_id}/infer"
     commissioning = projects + "/{project_id}/line-commissioning"
-    assert {("post", inference), ("post", commissioning)} <= operations
+    undelivered = projects + "/{project_id}/line-answers/not-delivered"
+    line_only = {("post", inference), ("post", commissioning), ("post", undelivered)}
+    assert line_only <= operations
     for method, template in sorted(operations):
-        if (method, template) in (("post", inference), ("post", commissioning)):
+        if (method, template) in line_only:
             continue
         path = re.sub(r"\{[^}]+}", "1", template.replace("{project_id}", ids[0]))
         assert client.request(method, path, headers=headers).status_code == 401, (method, template)
