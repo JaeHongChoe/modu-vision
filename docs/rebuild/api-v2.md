@@ -127,6 +127,7 @@ type ApiError = {code: string, message: string}
 | 409 | `idempotency_conflict` | 이미 쓴 Idempotency-Key를 다른 사진 묶음에 다시 씀 |
 | 409 | `project_open`, `project_outside_root` | 기존 데스크톱 화면이 연 프로젝트, 서버 프로젝트 폴더 밖의 프로젝트 지우기 |
 | 409 | `model_stale` | 학습 입력과 당시 평가 기록이 모두 없는 기존 모델의 결과 요청 |
+| 409 | `photo_integrity` | 저장된 평가가 없는 모델을 고정된 학습 사진으로 평가할 때 사진이 없거나 해시가 다름. `details.evaluationPhoto`가 사진 이름이고 `details.changed`가 `photo`(고정된 사진) 또는 `original`(보관한 원본)이다. 가린 영역이 있는 학습 입력은 원본의 해시를 확인하고 다시 가려 화소를 비교한다. 평가는 저장하지 않는다 |
 | 409 | `model_not_ready`, `job_finished`, `import_not_finished` | 끝나지 않은(또는 중지된) 학습을 모델로 사용, 끝난 작업 중지 |
 | 422 | `not_enough_labels`, `not_enough_photos` | 이름표 2개 미만, 사진 2장 미만인 이름표(빈 이름표 포함) |
 | 422 | `invalid_request`, `invalid_label`, `invalid_path`, `no_files`, `no_images`, `unreadable` | 잘못된 본문·이름표·상대경로, 사진 없음, 읽을 수 없는 이미지 |

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { ManifestEvaluation, PhotoResponse, RegionModelStatus } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, trainFast, upload } from './site-helpers';
+import { api, backend, call, token, trainFast, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 검사 영역 (2-A). 합성 양품/불량 분류 프로젝트를 학습해 운영 모델로 지정한 뒤, 화면에서 검사 영역과
@@ -83,25 +83,55 @@ test('검사 영역: 현재 사진을 읽지 못하면 그리기와 저장을 �
   await expect(page.getByText('검사 영역 1 · 사각형', { exact: true })).toBeVisible();
 });
 
+/**
+ * 전제 확인: 영역을 그리지 않은 지금, 모델이 이 양품 사진을 합격 후보로 보는가. 후보가 아닌 사진은 확신도가 낮아 재검이
+ * 되므로, 그 뒤에 읽는 재검 사유는 검사 영역에 대해 아무것도 말하지 않는다.
+ */
+async function requirePassCandidate(id: string, modelId: string, what: string, photo: Buffer) {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(photo)]), 'candidate.png');
+  const response = await fetch(`${backend()}/api/v2/projects/${id}/models/${modelId}/predict`, {
+    method: 'POST',
+    headers: { 'X-Vision-Token': token() },
+    body: form,
+  });
+  const answer = (await response.json()) as Record<string, unknown>;
+  expect(
+    answer,
+    `시험의 전제가 서지 않았습니다: 학습한 모델이 ${what} 사진을 합격 후보로 보지 않습니다 (확신도 ${String(answer.confidence)}).`,
+  ).toMatchObject({ prediction: '정상', heldModelGood: true });
+}
+
+/**
+ * 학습해 운영 모델로 지정한 분류 프로젝트. 학습할 때마다 같은 모델이 나온다.
+ * 서버는 새로 들어온 사진을 무작위 사진 번호의 순서로 학습·검증·시험에 나눈다. 한 번에 모두 올리면 학습하는 사진이 매번
+ * 달라져 확신도와 합격 기준도 달라지므로, 이름표마다 한 장씩 올려 나누는 순서를 정한다.
+ */
 async function designatedProject(name: string) {
   const { id } = await api<{ id: string }>('/projects', {
     name,
     task: 'classification',
     variant: 'goodbad',
   });
-  await upload(
-    id,
-    Array.from({ length: 30 }, (_, i) => ({
-      name: `${i}.png`,
-      path: `${i < 15 ? '정상' : '불량'}/${i}.png`,
-      buffer: partImage(i + 70, i >= 15),
-    })),
-  );
+  const each = 20;
+  for (let i = 0; i < each; i++)
+    await upload(
+      id,
+      [false, true].map((defect) => {
+        const n = defect ? each + i : i;
+        return {
+          name: `${n}.png`,
+          path: `${defect ? '불량' : '정상'}/${n}.png`,
+          buffer: partImage(500 + n, defect),
+        };
+      }),
+    );
   // 사진 화면을 거치지 않는 시험 준비에서도 정상 역할을 학습 전에 확정한다.
   const roles = await api(`/projects/${id}`, { normalLabel: '정상' }, 'PATCH');
   expect(roles).toMatchObject({ normalLabel: '정상' });
   const modelId = await trainFast(id);
   await api(`/projects/${id}/models/${modelId}/active`, { reason: name }, 'PUT');
+  await requirePassCandidate(id, modelId, '양품', partImage(104, false));
   return { id, modelId };
 }
 
@@ -564,7 +594,10 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   page,
 }) => {
   test.setTimeout(900_000);
-  const { id } = await designatedProject('가린 영역 시험');
+  const { id, modelId } = await designatedProject('가린 영역 시험');
+  // 아래에서 가리는 곳을 칠한 같은 사진도 합격 후보여야 가린 뒤의 재검 사유가 가림 때문이다.
+  const hidden = partImage(104, false, [0.8, 0.1, 0.95, 0.3]);
+  await requirePassCandidate(id, modelId, '가린 곳을 칠한 양품', hidden);
   await page.setViewportSize({ width: 1366, height: 768 });
 
   const verdicts = async (runId: string) =>
@@ -766,24 +799,9 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
   page,
 }) => {
   test.setTimeout(600_000);
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '다시 평가한 불량 사진',
-    task: 'classification',
-    variant: 'goodbad',
-  });
+  const { id, modelId: model } = await designatedProject('다시 평가한 불량 사진');
   const base = `/projects/${id}`;
-  await upload(
-    id,
-    Array.from({ length: 40 }, (_, i) => ({
-      name: `${i}.png`,
-      path: `${i < 20 ? '정상' : '불량'}/${i}.png`,
-      buffer: partImage(i + 70, i >= 20),
-    })),
-  );
-  await api(base, { normalLabel: '정상' }, 'PATCH');
-  const model = await trainFast(id);
   const path = `${base}/models/${model}`;
-  await api(path + '/active', { reason: '다시 평가 시험' }, 'PUT');
   const photos = async () =>
     (await api<{ items: PhotoResponse[] }>(base + '/photos?limit=100')).items;
   const first = await api<ManifestEvaluation>(path + '/evaluations', {});
@@ -792,7 +810,10 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
     (call) =>
       call.prediction === '정상' && before.some((p) => p.id === call.photoId && p.label === '정상'),
   );
-  expect(candidate).toBeDefined();
+  expect(
+    candidate,
+    '시험의 전제가 서지 않았습니다: 학습한 모델이 시험 분할의 양품을 한 장도 양품으로 예측하지 않습니다.',
+  ).toBeDefined();
   const selected = before.find((p) => p.id === candidate!.photoId)!;
   await api(
     `${base}/photos/${selected.id}`,

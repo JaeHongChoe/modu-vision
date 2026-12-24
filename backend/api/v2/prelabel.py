@@ -18,6 +18,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
+from backend.engine import training_files
 from backend.engine.getitune_detection import Detector
 from . import detection, photo_pages, prelabel_metrics as metrics, store
 from .errors import ApiV2Error, not_found
@@ -306,11 +307,9 @@ def calibration_rows(project, detector):
     manifest = (detector.root / "getitune-input.json").read_bytes()
     training = set()
     validation = []
-    recipe = json.loads(manifest)
+    recipe = training_files.recipe(project["project_dir"], json.loads(manifest), ("train", "val"))
     snapshot_digests = recipe.get("snapshotDigests", {})
     for name, truth, split, pid, _ in recipe["rows"]:
-        if split not in ("train", "val"):
-            continue
         path = Path(name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("검증 사진 경로를 확인하십시오.")
@@ -463,14 +462,16 @@ def run(project, jid, detector):
             propose(project, jid, entry, detector)
     except Interrupted:
         pass
-    except Exception:
+    except Exception as exc:
         LOG.exception("Prelabel job %s failed", jid)
+        reason = (str(exc) if isinstance(exc, training_files.MissingPicture) else
+                  "검증 또는 사진 처리에 실패했습니다. 모델과 사진을 확인하십시오.")
         with store.project_lock(project), connection(project) as db:
             entry = store.job_entry(project, jid)
             if entry["last_state"] in ("failed", "stopped"):
                 return
             if not entry.get("cancelRequested"):
-                finish(db, jid, entry, "failed", "검증 또는 사진 처리에 실패했습니다. 모델과 사진을 확인하십시오.")
+                finish(db, jid, entry, "failed", reason)
                 return
     with store.project_lock(project), connection(project) as db:
         entry = store.job_entry(project, jid)

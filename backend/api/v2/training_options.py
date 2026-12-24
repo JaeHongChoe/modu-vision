@@ -1299,10 +1299,12 @@ def finish_evidence(project, root, task):
         if task == "segmentation":
             from backend.engine.segmentation_runtime import evaluate
 
+            from backend.engine import training_files
+
             recipe = json.loads(
                 (root / "getitune-input.json").read_text(encoding="utf-8")
             )
-            evaluate(root, recipe, Event())
+            evaluate(root, training_files.recipe(project["project_dir"], recipe, ("val", "test")), Event())
         else:
             from backend.engine.getitune_adapter import anomaly_evidence
 
@@ -1338,7 +1340,9 @@ def configure(request, project, source, state, advanced, config, validation_only
             )["categories"]
         ]
     elif project["task"] == "segmentation":
-        samples = json.loads((source / "samples.json").read_text(encoding="utf-8"))
+        from .segmentation import samples as read_input
+
+        samples = read_input(source)
         names = samples["classes"]
     if advanced.model in PATCH_MODELS and project["task"]=="classification":
         if advanced.synthesis and len(names)==1 and names == defaults.get("normal_classes"):

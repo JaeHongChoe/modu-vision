@@ -1879,10 +1879,12 @@ def _duration_basis(request, project, state, speed):
 
 
 @router.get("/projects/{project_id}/training/estimate", responses=output.json_response(output.TrainingEstimateResponse), openapi_extra=policy("read"))
-def training_estimate(project_id: str, request: Request, speed: Literal["fast","precise"]="fast"):
+def training_estimate(project_id: str, request: Request, speed: Literal["fast","precise"]="fast", measuredTimes: bool = False):
     project = _project(request)
     if project["task"] == "image_enhancement":
         return dict(estimatedSeconds=None, basis=None)
+    if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
+        return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
     basis = _duration_basis(request, project, state, speed)
     from backend.engine.training_recipes import initialization
@@ -2148,6 +2150,8 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
             raise ApiV2Error(422, "not_enough_photos", f"이름표마다 사진이 두 장 이상 있어야 합니다: {', '.join(small)}")
         store.assign_splits(state)
     source = inspection_region.training_source(project, state, source)
+    if project["task"] == "segmentation":
+        segmentation.samples(source)
 
     if not any(job["kind"] == "import" and (job.get("revision") or job.get("kept")) for job in state["jobs"].values()):
         raise ApiV2Error(409, "import_not_finished", "사진 가져오기가 아직 끝나지 않았습니다.")
@@ -2294,7 +2298,9 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
             "cancel": {"requested": requested, "exitConfirmed": bool(cancel.get("exit_confirmed")),
                        "reservationReleased": bool(cancel.get("reservation_released"))}}
     if state == "queued":
+        from . import waiting_trainings
         view["waitReason"] = status.get("wait_reason")
+        view.update(waiting_trainings.ahead(request, job_id))
     if state == "done":
         view["modelId"] = job_id
     if error:
@@ -2569,10 +2575,13 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     model got wrong, by photo id, after such a change. Raises ApiV2Error from the engine."""
     from backend.api.routes_evaluation import _matches_source_dataset, run_or_load_evaluation
     from backend.engine.getitune_runtime import classifier
+    from backend.engine.training_files import MissingPicture
     if project["task"] == "detection":
         from backend.engine.getitune_detection import Detector
         try:
             return Detector(project, model_id).saved_evaluation(override)
+        except MissingPicture as exc:
+            raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
         except (OSError, ValueError, RuntimeError) as exc:
             raise ApiV2Error(502, "engine_error", str(exc)) from None
     model = classifier(model_id, Path(project["models_dir"]))
@@ -2593,6 +2602,7 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         from .automatic_training import evaluation_rows
         result = model.evaluate(source, rows=evaluation_rows(project, entry))
     elif model:
+        rows = None
         if not _matches_source_dataset(model.root, source, "classification"):
             if search.get("automatic"):
                 raise ApiV2Error(409, "search_running",
@@ -2600,11 +2610,17 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
             if entry.get("validationOnly"):
                 raise ApiV2Error(409, "validation_only_candidate",
                                  "후보 시험에서 학습·검증 사진만으로 만든 모델이라 시험 사진 평가가 없습니다.")
-            raise ApiV2Error(404, "dataset_changed", "학습 이후 데이터가 바뀌었습니다.")
+            from .automatic_training import rows_after_a_move
+            rows = rows_after_a_move(project, model, entry)
+            if rows is None:
+                raise ApiV2Error(404, "dataset_changed", "학습 이후 데이터가 바뀌었습니다.")
         kept = store.job_entry(project, model_id).get("evaluation")
         if kept:
             return kept
-        result = model.evaluate(source)
+        try:
+            result = model.evaluate(source, rows=rows, project_dir=project["project_dir"])
+        except MissingPicture as exc:
+            raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
     else:
         result = _engine(run_or_load_evaluation, job_id=model_id, source_dataset_path=source,
                          local_device=_server_device(request))

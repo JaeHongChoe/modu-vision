@@ -1,5 +1,5 @@
 """Project decision ledger and transactional webhook outbox."""
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 import csv
 from datetime import date, datetime, time as midnight, timedelta, timezone
@@ -25,7 +25,10 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store, verdicts
+from . import (
+    alert_retries, field_evidence, field_reviews, history_entries, leaving, notice_body, record_recovery, review_claims,
+    routes, store, verdicts,
+)
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
@@ -224,7 +227,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
     if item.get("modelId"):
         db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
-    previous = {}
+    previous, rules = {}, set()
     sampled = field_evidence.countable(field_evidence.assigned(item))
     if sampled:
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
@@ -238,6 +241,15 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], field_state)
             if item["fieldReviewPolicy"].get("driftHeld") and item.get("overrideHistory"):
                 item["driftReviewHeld"] = True
+    elif evidence:
+        # No evidence, or of no rule. What the count had of the record until now goes with it, and a miss that a person
+        # confirmed stays in it as long as the record says so (``field_evidence.feared``).
+        old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
+        old = (record_recovery.readable(old[0]) if old else None) or {}
+        rules = {rule for record in (old, item) for rule in field_evidence.rules_of(
+            db, record.get("fieldAssignment"), record.get("modelId"))}
+        rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
+        db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
     item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
@@ -253,9 +265,8 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
         pass   # nothing is counted, and nothing taken out of the count
     elif sampled:
         field_evidence.refresh(db, item, previous)
-    elif kept := db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],)).fetchone():
-        db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-        field_evidence.recount_withdrawals(db, {kept[0]: {}})
+    elif rules:
+        field_evidence.recount_withdrawals(db, field_evidence.only_record(db, item, rules))
     from . import operation_trends
     operation_trends.record(db, item)
     return queued
@@ -884,6 +895,7 @@ def _ledger_bound(bound):
 @router.get("/decisions", openapi_extra=policy("read"), responses={200: {
     "model": DecisionPage, "content": {"text/csv": {"schema": {"type": "string"}},
                                       "application/x-ndjson": {"schema": {"type": "string"}}}}})
+@leaving.complete
 def decisions(project_id: str, request: Request,
               start: str | None = Query(None, description=BOUND_FORMAT + " Inclusive."),
               end: str | None = Query(None, description=BOUND_FORMAT + " Exclusive."),
@@ -923,9 +935,10 @@ def decisions(project_id: str, request: Request,
             filters.append(f"({order},id) {comparison} (?,?)")
             args.extend(cursor)
         where = " where " + " and ".join(filters) if filters else ""
-        rows = [json.loads(row[0]) for row in db.execute(
+        bodies = [row[0] for row in db.execute(
             "select body from mes.decisions" + where + f" order by {order}{direction},id{direction} limit ?",
             (*args,limit+1))]
+    rows = [json.loads(body) for body in bodies]
     if reviewedOnly and format == "json":
         from . import photo_pages
         # Look up only the visible page by digest. The freeze transaction checks
@@ -942,7 +955,7 @@ def decisions(project_id: str, request: Request,
                     row["reservedTraining"] = digest in training or db.execute(
                         "SELECT 1 FROM photos WHERE digest=? LIMIT 1", (digest,)
                     ).fetchone() is not None
-    return decision_response(request, project, rows, limit, format)
+    return decision_answer(request, project, rows, limit, format, bodies)
 
 
 _uninterpreted = set()   # the records named in the log by this process
@@ -1124,6 +1137,15 @@ def _cannot_be_matched(row, state):
     return [record_recovery.UNMATCHED] if unmatched(row, state) else None
 
 
+def _somebody_differs(row, state):
+    """R116: the start could not enter yet what an earlier version kept beside the history (``opinions.different``)."""
+    from . import opinions, verdicts
+
+    if row.get("humanVerdict") and not (row["humanVerdict"] == "NG" and not row.get("sorting")) and row.get("verdict") not in (
+            "재검", "REVIEW") and opinions.not_entered(row, state() if callable(state) else state):
+        return [verdicts.CONFLICT]
+
+
 def _waits_for_second_person(row, state):
     if (row.get("source") in ("run", "watch") and row.get("humanVerdict") == "OK"
             and row.get("verdict") not in ("재검", "REVIEW")
@@ -1145,7 +1167,7 @@ def _line_says_otherwise(row, state):
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``.
-PASS_CONDITIONS = (_cannot_be_matched, _waits_for_second_person, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _line_says_otherwise)
 
 
 def pass_held(row, state):
@@ -1267,9 +1289,9 @@ def require_unmasked_document(project, state, reader):
 OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason")   # what the record keeps for the server's own later questions
 
 
-def _stops(project, rows, modes):
+def _stops(project, rows, modes, moment=None):
     """``{decision: stop}`` of the stored passes that are none now (``pass_stops``). Asked of the records as they are
-    kept, before anything in them is changed for the reader."""
+    kept, before anything in them is changed for the reader. ``moment``: the rows leave as a file (``leaving``)."""
     from . import pass_stops
 
     directory, found = store.v2_dir(project), {}
@@ -1281,9 +1303,9 @@ def _stops(project, rows, modes):
             passes.append(row)
     if not passes:
         return found
-    state = store.metadata(project)[0]
-    with connection(directory) as db:
-        stops = pass_stops.Stops(project, state, db)
+    state = moment.state if moment else store.metadata(project)[0]
+    with nullcontext(moment.ledger) if moment else connection(directory) as db:
+        stops = moment.stops if moment else pass_stops.Stops(project, state, db)
         for row in passes:
             if pass_held(row, state) is None and (code := stops.reason(row)):
                 found[row["decisionId"]] = pass_stops.shown(code, row.get("fieldAssignment"))
@@ -1318,7 +1340,19 @@ def stands_now(project, state, db, record):
     return _held_now(row, stop)
 
 
-def decision_response(request, project, rows, limit, format):
+def decision_answer(request, project, rows, limit, format, bodies=()):
+    """The page, or the file. ``bodies``: the text of ``rows`` as the ledger keeps it. A file is complete, and compared
+    once more with it, before its first byte is sent."""
+    if format == "json":
+        return decision_response(request, project, rows, limit, format)
+    with leaving.moment(project, records=dict(zip((row["decisionId"] for row in rows[:limit]), bodies))) as moment:
+        response = decision_response(request, project, rows, limit, format, moment)
+        if not moment.holds():
+            raise leaving.Changed
+        return response
+
+
+def decision_response(request, project, rows, limit, format, moment=None):
     """Use the same page and display policy for browsing, searching and downloading."""
     from . import pass_stops
 
@@ -1331,7 +1365,7 @@ def decision_response(request, project, rows, limit, format):
     reader = getattr(request.state, "review_reader", None)
     blind = getattr(request.state, "blind_reader", None)
     review_state = store.metadata(project)[0] if blind else None
-    stops = _stops(project, rows, modes)
+    stops = _stops(project, rows, modes, moment)
     for row in rows:
         restore_sorting(row, directory, modes)
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history

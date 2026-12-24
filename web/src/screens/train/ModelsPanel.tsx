@@ -2,7 +2,7 @@ import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReadin
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
 import { Fragment, useCallback, useId, useRef, useState, type Ref } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import {
   ApiError,
@@ -13,6 +13,7 @@ import {
   type ModelList,
   type ModelListItem,
   type Project,
+  useApi,
   useProject,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -58,8 +59,10 @@ import { ComparisonView } from './ComparisonView';
 import { ModelRecord, isLegacyModel, stageText } from '../result/ModelRecord';
 import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
+import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { DesignationHistory } from '../operation/DesignationHistory';
+import { operatePath } from '../operation/paths';
 import { timing as T } from '../../messages.timing';
 import { ModelTimingDetails, TimingCell } from './ModelTimingView';
 import { ModelCurves } from './TrainingCurves';
@@ -78,6 +81,7 @@ export function ModelsPanel({
   const [holdout, setHoldout] = useState<
     { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
   >(null);
+  const field = useApi().field;
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
   // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
@@ -173,6 +177,11 @@ export function ModelsPanel({
     lead = M.compareLatest;
   if (missingRecords.some((item) => picked.includes(item.id))) hint = M.compareMissingRecord;
   else if (mixed) hint = M.compareDifferent;
+  // 같은 비교 묶음의 상대가 없을 때: 고정한 평가 사진의 비교는 묶음이 달라도 할 수 있다.
+  const fixedPhotos =
+    !!field &&
+    !canCompare &&
+    (mixed || !hasComparisonGroup(all) || (picked.length === 1 && !hasComparison(all, picked[0]!)));
   const latestId = selected ?? all.find((i) => i.searchId === null)?.id ?? null;
   const narrow = useNarrow(960);
   const support = seesSupportIds(project);
@@ -250,6 +259,12 @@ export function ModelsPanel({
             </>
           )}
           {hint && <span className="small muted">{hint}</span>}
+          {fixedPhotos && (
+            <span className="small muted" data-testid="compare-fixed-photos">
+              <Link to={operatePath(project.id, 'model/field')}>{sfResult.fixedPhotos.link}</Link>{' '}
+              {sfResult.fixedPhotos.note}
+            </span>
+          )}
         </div>
       )}
       {compare.isPending && (

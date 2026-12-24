@@ -1179,7 +1179,8 @@ def measure_cover(*, project, model_id, entry, result, generated, document, pers
 
 
 def fmt_pct(value):
-    return "미측정" if value is None else f"{value * 100:.1f}%"
+    """A stored ratio (0 to 1) with the same guard as ``percent``: never "100.0%" while an error is left."""
+    return percent(value, 1)
 
 
 def paired(title, axis, rows, unit, stage, *, digits=1, similarity=False):
@@ -1188,7 +1189,8 @@ def paired(title, axis, rows, unit, stage, *, digits=1, similarity=False):
         for when, value, tone in (("전", before, "muted"), ("후", after, "accent")):
             label = f"{name} {when}" if stage == "복원" else f"{name} {stage} {when}"
             bars.append(Bar(label, [(f"{stage} {when}", value, tone)] if value is not None else [],
-                            text=f"{value:.{digits}f}{unit}" if value is not None else "미측정"))
+                            text="미측정" if value is None else percent(value, 100) if unit == "%"
+                            else f"{value:.{digits}f}{unit}"))
     return Chart(title, axis, unit, bars or [Bar("평가", [], text="미측정")],
                  similarity_axis=similarity,
                  legend=legend((f"{stage} 전", "muted"), (f"{stage} 후", "accent")))

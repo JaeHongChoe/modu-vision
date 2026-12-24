@@ -101,11 +101,22 @@ SINCE = {
 
 def basis(recipe, item):
     """What an inspected photo was judged by and when it arrived, as its record keeps it. None when the inspection
-    does not say (an earlier version), which is never filled in from the present."""
+    does not say (an earlier version), which is never filled in from the present. The versions from 5c7b68e00 (2026-12-09)
+    until the result itself kept the time wrote it into the photo's sample assignment alone, as ``receivedAt``, never later
+    than ``assignedAt`` beside it (R124). It is when the photo arrived, with two exceptions where the writer had no such time
+    and took the inspection's ``createdAt``. A photo that a watch read only at a second attempt has the start of the watch:
+    earlier than the photo, so every release since then stops the pass, one too many at most. An uploaded photo has the end
+    of its upload: later than the photo by the upload, and a stop is missed only where a hold ended in between; the published
+    version and those before it knew no hold, so none ended before their inspections were made. Without an assignment
+    nothing says the time, and ``createdAt`` is not taken for it."""
     frozen = recipe.get("policyState")
-    if not isinstance(frozen, dict) or item.get("receivedAt") is None:
+    received = item.get("receivedAt")
+    if received is None:
+        times = [field_evidence.assigned(item).get(name) for name in ("receivedAt", "assignedAt")]
+        received = times[0] if all(type(time) in (int, float) for time in times) and 0 < times[0] <= times[1] else None
+    if not isinstance(frozen, dict) or received is None:
         return None
-    return dict(receivedAt=item["receivedAt"], task=recipe.get("task"), createdAt=recipe.get("createdAt"),
+    return dict(receivedAt=received, task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
                 passRuleRevision=frozen.get("passRuleRevision", 0), modelFingerprint=item.get("modelFingerprint"),
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
@@ -162,7 +173,8 @@ class Stops:
         self.project = project if not project or project.get("models_dir") else dict(
             project, models_dir=str(Path(project["project_dir"]) / "models"))
         self.state, self.ledger = state, ledger
-        self._known = {}
+        self._known, self._reads = {}, {}
+        self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
 
     @property
     def unread(self):
@@ -246,8 +258,23 @@ class Stops:
 
     def once(self, key, read):
         if key not in self._known:
+            self._reads[key] = read
             self._known[key] = read()
         return self._known[key]
+
+    def asked_again(self, state, ledger):
+        """Once more, at the end of what leaves the system (``leaving``): is the answer to all that was asked once for
+        its passes still the same? The files of the model are among it, whoever changed them. ``state`` and
+        ``ledger`` as they are now. The number of questions does not grow with the number of passes."""
+        before = self.state, self.ledger, self._known, self._reads
+        self.state, self.ledger, self._known, self._reads = state, ledger, {}, {}
+        try:
+            return all(self.once(key, read) == before[2][key] for key, read in before[3].items() if key in before[2])
+        except Exception:   # what cannot be read now is not "the same"
+            logging.exception("What decides the passes of a file could not be compared at its end")
+            return False
+        finally:
+            self.state, self.ledger, self._known, self._reads = before
 
     def _kept(self, run, pid):
         from . import inspection
@@ -422,7 +449,8 @@ def _line(stops, given):
 def _being_written(stops, given):
     from . import line_inference, line_stops
 
-    return line_inference.STOP_UNCONFIRMED if line_stops.waiting(stops.project) else None
+    announced = stops.once("being written", lambda: line_stops.waiting(stops.project))
+    return line_inference.STOP_UNCONFIRMED if announced else None
 
 
 def _stored_evaluation(stops, given):
@@ -465,6 +493,8 @@ def _rejected(stops, given):
         # new request is; a person has looked at this photo.
         identifier, own = given.record["decisionId"], given.by == OWN
         seen = stops.ledger.execute("select pixels from mes.line_words where id=?", (identifier,)).fetchone()
+        stops.pictures.update(seen or ())
+        stops.names.update([given.record.get("name")] if own else ())
         word = carried.standing(stops.ledger, seen and seen[0], given.record.get("name") if own else None, trial=False,
                                 sorting=False, line=identifier, state=stops.state if own else None,
                                 catalogue=stops.state, deleted=deleted)
@@ -474,6 +504,7 @@ def _rejected(stops, given):
         known = stops.ledger.execute("select pixels from mes.photo_decisions where run=? and pid=?", given.photo).fetchone()
         pixels = known[0] if known else None
     pixels = pixels or picture(store.v2_dir(stops.project) / "inspections" / given.photo[0] / str(given.photo[1]))
+    stops.pictures.add(pixels)
     word = carried.standing(stops.ledger, pixels, None, trial=False, sorting=False, exclude=given.photo,
                             state=None if given.by == PERSON else stops.state, catalogue=stops.state, deleted=deleted)
     return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None

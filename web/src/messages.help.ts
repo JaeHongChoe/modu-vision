@@ -21,6 +21,7 @@ export const pages = [
   { slug: 'glossary', title: '용어집' },
   { slug: 'line-connection', title: '라인 연결' },
   { slug: 'commissioning', title: '라인 시운전 기록' },
+  { slug: 'line-response', title: '라인 응답 시간' },
   { slug: 'references', title: '설치와 평가 참고 자료' },
   { slug: 'where-the-model-looked', title: '모델이 본 곳' },
 ] as const;

@@ -734,12 +734,18 @@ def _refuse_conflicts(conflicts):
                      details=[c["photoId"] for c in conflicts])
 
 
-def _masked_file(source, target, region):
+def masked_photo(source, region):
+    """The picture that stands in a masked training input. Whoever changes these steps changes what a frozen photo of
+    an earlier manifest is compared with (``model_manifests.frozen_difference``)."""
     from PIL import Image, ImageOps
     with Image.open(source) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")
+    return geometry.mask_image(image, region)
+
+
+def _masked_file(source, target, region):
     # Lossless, upright and without EXIF: the same pixels prepare() gives the model at inference.
-    geometry.mask_image(image, region).save(target, format="PNG")
+    masked_photo(source, region).save(target, format="PNG")
 
 
 def applied(state):
@@ -766,7 +772,11 @@ def training_source(project, state, source):
     if project["task"] == "classification":
         return source
     source = Path(source)
-    key = hashlib.sha256(f"{source.resolve()}\n{geometry.digest(region)}".encode()).hexdigest()[:40]
+    # The drawn defects of a segmentation input lie beside the photos. They are the truth, not a photo: nothing is
+    # painted on them. A copy of an earlier version did paint them, so it is not taken again.
+    drawn = "-mask.png" if project["task"] == "segmentation" else None
+    key = hashlib.sha256("\n".join(
+        [str(source.resolve()), geometry.digest(region), *([drawn] if drawn else [])]).encode()).hexdigest()[:40]
     inputs = store.v2_dir(project) / "family-inputs"
     inputs.mkdir(exist_ok=True)
     dest = inputs / f"region-{key}"
@@ -780,7 +790,7 @@ def training_source(project, state, source):
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            if path.suffix.lower() in IMAGE_SUFFIXES:
+            if path.suffix.lower() in IMAGE_SUFFIXES and not (drawn and path.name.endswith(drawn)):
                 _masked_file(path, target, region)
             else:
                 try:

@@ -8,6 +8,7 @@ measurement itself (reference file, matching, tolerance, picture size) are gone 
 the history of this file up to bc5400b1c."""
 import json
 import shutil
+from functools import partial
 
 import cv2
 import numpy as np
@@ -16,7 +17,7 @@ import pytest
 from backend.api.v2 import acceleration, inspection_region as region, routes, training_options
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_region_hidden import (COVER, HIDDEN, KEEP, MODEL, activate, camera_root, encoded, evaluation,  # noqa: F401
-                                              inspect, operating, part, unreadable)  # noqa: F401
+                                              inspect, line, operating, part, unreadable)  # noqa: F401
 
 MASK = dict(COVER, points=[[.51, .37], [.64, .63]])
 MOVED = part(shift=(.1, 0))
@@ -105,6 +106,8 @@ def test_16_bit_input_is_refused_on_the_single_photo_check(operating):
 def test_16_bit_input_is_recorded_as_a_recheck(operating, source, camera_root, monkeypatch):
     activate(operating[3])
     shutil.rmtree(camera_root / "input", ignore_errors=True)
+    if source == "line":   # a request with neither a key nor a part number is refused and leaves no record
+        monkeypatch.setattr("backend.tests.test_region_hidden.line", partial(line, key="deep"))
     assert inspect(operating, source, "deep.png", DEEP, camera_root, monkeypatch) == ("재검", "unsupported_depth")
 
 

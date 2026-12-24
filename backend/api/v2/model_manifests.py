@@ -150,6 +150,35 @@ def freeze(project, state, options, *, edit_baseline=None):
     return digest
 
 
+def frozen_difference(project, photo, path, region):
+    """Whether the frozen file at ``path`` is the photo that its manifest names: None, or what is not as it was,
+    "photo" or "original". ``region``: the one of that manifest (``APPLIED``), never the project's of today.
+
+    A manifest holds the digests of the originals. Without a masking region the file is a second name of one, so its
+    bytes are compared. With one it is a painted copy: the kept original is painted again, and what the evaluation
+    reads from the file has to be the same picture, pixel for pixel."""
+    from io import BytesIO
+    from PIL import Image
+    from .inspection_region import geometry, masked_photo
+
+    if not region or not geometry.has_mask(region):
+        return None if store.sha256_file(path) == photo["sha256"] else "photo"
+    original = object_path(project, photo["sha256"])
+    if original.resolve() != original or not original.is_file():
+        return "original"
+    data = original.read_bytes()
+    if digest_bytes(data) != photo["sha256"]:
+        return "original"
+    painted = masked_photo(BytesIO(data), region)
+    try:
+        with Image.open(path) as image:
+            same = (image.getexif().get(0x0112, 1) == 1 and (image.mode, image.size) == (painted.mode, painted.size)
+                    and image.tobytes() == painted.tobytes())
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        same = False
+    return None if same else "photo"
+
+
 def directory(project, digest):
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")

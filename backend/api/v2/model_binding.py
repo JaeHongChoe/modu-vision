@@ -19,6 +19,7 @@ Every other part of the product that asks whether a model file changed asks here
 All compare the same identity. The reason a caller reports is ``REASON``, with its own sentence; ``pass_stop`` names its
 reason itself.
 """
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import logging
@@ -143,6 +144,26 @@ def matches(project, model_id, noted):
     """Whether the model is still the one whose identity was noted. False when either identity is unknown, so while
     its files are being replaced as well."""
     return bool(noted) and model_files.same(noted, fingerprint(project, model_id))
+
+
+@contextmanager
+def changing(project):
+    """Around a change of the files of a model that can be the operating one, made by the program itself.
+
+    It holds the reservation of the ledger, which a file holds while it becomes visible in a pass folder
+    (``live_copies``: the last look at the verdict and the rename are one step in it). So the files change before that
+    look, which then sees it, or after the rename. Only for the change itself, a rename: a line waits for its answer
+    meanwhile. A change by hand holds nothing; the next comparison finds it (``docs/manual/limits.md``)."""
+    from . import decision_records
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        yield   # an earlier kind of project, or one without a record: nothing is published
+        return
+    with decision_records.connection(directory) as db:
+        db.commit()
+        db.execute("begin immediate")
+        yield
 
 
 def pass_stop(state, record, current):
