@@ -668,9 +668,11 @@ function WriteValues({
   );
 }
 
-/** 승인 카드의 단추가 하는 일. 판정을 기록하는 승인은 판정이 다르면 다른 일이다. */
-const approvalAct = (item: ApprovalItem, approve: boolean) =>
-  approve ? `approve:${String(item.target.verdict ?? item.target.decision ?? '')}` : 'decline';
+/** 승인 카드의 단추가 하는 일. 작업이 다르거나, 같은 작업이라도 기록하는 판정이 다르면 다른 일이다. */
+export const approvalAct = (item: Pick<ApprovalItem, 'tool' | 'target'>, approve: boolean) =>
+  approve
+    ? `approve:${item.tool}:${String(item.target.verdict ?? item.target.decision ?? '')}`
+    : 'decline';
 
 function Approval({
   item,

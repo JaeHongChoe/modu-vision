@@ -2,11 +2,20 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
 import { expect, it } from 'vitest';
-import { RunTimeline } from './RunTimeline';
+import { approvalAct, RunTimeline } from './RunTimeline';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 import { approvalPreview } from './approvalPreview';
 import { call, failed, ok } from './testEvents';
 import type { RunState, ServerEvent } from './types';
+
+it('승인은 작업과 판정이 모두 같을 때만 같은 일이다', () => {
+  const act = (tool: string, target = {}) => approvalAct({ tool, target }, true);
+  expect(act('start_training')).not.toBe(act('undo_inspection'));
+  expect(act('confirm_line', { verdict: 'NG' })).not.toBe(act('confirm_line', { verdict: 'OK' }));
+  expect(act('review_inspection', { decision: 'NG', pid: 1 })).toBe(
+    act('review_inspection', { decision: 'NG', pid: 2 }),
+  );
+});
 
 it('답변에서 사용한 토큰 0개와 토큰 수 미확인, 추정치와 이전 기록을 구별한다', () => {
   const answer = (usage: ServerEvent['usage'], usageSource?: ServerEvent['usageSource']) =>

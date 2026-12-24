@@ -344,8 +344,8 @@ test('동의는 기록하는 판정의 일이다: 합격에 대한 동의와 불
   await expect(page.getByText('이번에 5장을 확인했습니다.')).toBeVisible();
 });
 
-test('이견 정리: 다른 의견을 기록한 자리에 정리 단추가 놓여도 받지 않는다', async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 980 });
+/** 다른 사람이 확정한 사진에 다른 의견을 기록해 이견 정리를 연다. 다른 의견을 기록한 자리를 돌려준다. */
+async function openSettlement(page: Page) {
   await startRun(page, ',decided-elsewhere');
   const p = parts(page);
   // 이 장면에서는 처음 마감하는 사진을 다른 사람이 먼저 확정한다
@@ -366,10 +366,16 @@ test('이견 정리: 다른 의견을 기록한 자리에 정리 단추가 놓�
   await page.mouse.click(...spot);
   const settle = page.getByRole('form', { name: '이견 정리' });
   await settle.getByLabel('정리 사유').fill('표면 얼룩으로 판단합니다.');
+  const submit = settle.getByRole('button', { name: '이견 정리 기록' });
+  return { p, settle, submit, spot };
+}
+
+test('이견 정리: 다른 의견을 기록한 자리에 정리 단추가 놓여도 받지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 980 });
+  const { p, settle, submit, spot } = await openSettlement(page);
   await page.addStyleTag({
     content: `.settle-form button[type=submit] { position: fixed; z-index: 99; left: ${spot[0] - 40}px; top: ${spot[1] - 16}px }`,
   });
-  const submit = settle.getByRole('button', { name: '이견 정리 기록' });
   // 라디오는 키로 고른다: 포인터는 그 자리에 있다
   for (const choice of ['합격', '불합격']) {
     await settle.getByRole('radio', { name: choice, exact: true }).focus();
@@ -382,6 +388,60 @@ test('이견 정리: 다른 의견을 기록한 자리에 정리 단추가 놓�
   await page.mouse.move(spot[0] + 20, spot[1]);
   await page.mouse.click(...spot);
   await expect(settle).toHaveCount(0);
+});
+
+/** 사진 전체와 정리 단추가 겨우 함께 들어오는 좁은 창 */
+for (const [width, height] of [
+  [390, 844],
+  [420, 800],
+] as const)
+  test(`${width}×${height}: 이견을 합격으로 정리하는 단추가 사진 전체와 함께 보여 누를 수 있다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const { settle, submit } = await openSettlement(page);
+    await settle.getByRole('radio', { name: '합격', exact: true }).check();
+    // 사진 전체가 머리글 바로 아래에 보이도록 옮긴다
+    await page.locator('.review-image').evaluate((photo) => {
+      photo.scrollIntoView({ block: 'start', behavior: 'instant' });
+      const bar = document.querySelector('.op-tabs')!.getBoundingClientRect().bottom;
+      window.scrollBy({ top: photo.getBoundingClientRect().top - bar, behavior: 'instant' });
+    });
+    await expect(submit).toBeEnabled();
+    await expect(submit).toBeInViewport({ ratio: 0.9 });
+    const spot = await middle(page, '이견 정리 기록');
+    // 알림이 단추를 가리고 있으면 비켜날 때까지 기다린다
+    await expect.poll(() => under(page, spot)).toBe('이견 정리 기록');
+    await page.mouse.click(...spot);
+    const again = settle.getByRole('button', { name: '한 번 더 누르면 합격으로 정리' });
+    await expect(again).toBeEnabled();
+    await page.mouse.click(...spot);
+    await expect(settle).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '마지막 이견 정리' })).toBeVisible();
+  });
+
+test('420×800: 안내가 나와 이견 정리 양식이 움직여도 같은 자리를 다시 누르면 기록하지 않는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  const { p, settle, submit, spot } = await openSettlement(page);
+  await settle.getByRole('radio', { name: '불합격', exact: true }).focus();
+  await page.keyboard.press('Space');
+  // 정리 단추가 다른 의견을 기록한 자리에 오게 한다. 양식은 그대로 두어 안내가 나오면 함께 움직인다
+  const at = await middle(page, '이견 정리 기록');
+  await page.addStyleTag({
+    content: `.settle-form button[type=submit] { position: relative; z-index: 1; left: ${spot[0] - at[0]}px }`,
+  });
+  await page.evaluate((by) => window.scrollBy({ top: by, behavior: 'instant' }), at[1] - spot[1]);
+  await expect(submit).toBeEnabled();
+  expect(await under(page, spot)).toBe('이견 정리 기록');
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.click(...spot);
+    await expect(p.status).toContainText(LW.samePlace);
+    await page.waitForTimeout(300);
+  }
+  await expect(settle).toBeVisible();
+  await expect(submit).toBeEnabled();
 });
 
 test('종류를 고르는 검사: 마감한 자리에 종류가 놓여도 기록되지 않는다', async ({ page }) => {
@@ -477,6 +537,35 @@ test.describe('터치', () => {
     await page.touchscreen.tap(...pass);
     await expect(p.last).toContainText(`${third} · 불합격`);
   });
+
+  test('안내를 읽고 누른 합격의 첫 누름은 다른 사진으로 이어지지 않는다', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 668 });
+    await startRun(page, '&record=auto-pass-open');
+    const p = parts(page);
+    for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
+    await ready(page);
+    const spot = await middle(page, '불합격으로 확정');
+    const first = await p.heading.innerText();
+    await page.touchscreen.tap(...spot);
+    await expect(p.last).toContainText(`${first} · 불합격`);
+    await page.addStyleTag({ content: SWAPPED });
+    await ready(page);
+    await page.touchscreen.tap(...spot);
+    await expect(p.status).toHaveText(LW.samePlaceTouch);
+    await page.waitForTimeout(1100);
+    await page.touchscreen.tap(...spot);
+    await expect(page.locator('.decide-armed')).toBeVisible();
+    const armed = await p.heading.innerText();
+    await page.keyboard.press(']');
+    await expect(p.heading).not.toHaveText(armed);
+    await ready(page);
+    await expect(p.pass).toBeEnabled();
+    expect(await under(page, spot)).toBe('합격으로 확정');
+    await page.touchscreen.tap(...spot);
+    await expect(p.status).toHaveText(LW.samePlaceTouch);
+    await expect(page.locator('.decide-armed')).toHaveCount(0);
+    await expect(p.last).toContainText(`${first} · 불합격`);
+  });
 });
 
 test('도우미의 승인 카드: 방금 승인한 자리의 거절은 받지 않는다', async ({ page }) => {
@@ -510,3 +599,39 @@ test('도우미의 승인 카드: 방금 승인한 자리의 거절은 받지 �
   await page.mouse.click(...spot);
   await expect(card).toHaveCount(0);
 });
+
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+] as const)
+  test(`${width}×${height} 도우미의 승인 카드: 판정이 없는 두 요청도 작업이 다르면 다른 일이다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/p/recent-screw/result?fake=fast&assistant=approvals');
+    const toggle = page.locator('.assistant-toggle');
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    const dock = page.locator('[data-assistant-panel]');
+    const request = dock.getByLabel('도우미에게 요청');
+    const card = dock.locator('.tl-card.approval');
+    // 도우미 칸이 가득 차면 새 카드는 늘 같은 아래 끝에 놓인다
+    await request.fill(Array(16).fill('작업을 진행해 주십시오.').join('\n'));
+    await request.press('Enter');
+    await expect(card).toContainText('사진 제외');
+    const approve = card.getByRole('button', { name: '승인하고 실행' });
+    await expect(approve).toBeEnabled();
+    await approve.hover();
+    const spot = await middle(page, '승인하고 실행');
+    await page.mouse.click(...spot);
+    await expect(card).toContainText('스냅샷 만들기');
+    // 다음 요청의 승인 단추가 저절로 같은 자리에 온다
+    await expect.poll(() => under(page, spot)).toBe('승인하고 실행');
+    await page.mouse.click(...spot);
+    await expect(card).toContainText(LW.approvalSamePlace);
+    await expect(card.locator('.place-note')).toBeInViewport({ ratio: 1 });
+    await expect(card).toContainText('스냅샷 만들기');
+    await page.mouse.move(spot[0] + 60, spot[1] - 60);
+    await approve.click();
+    await expect(card).toHaveCount(0);
+    await expect(dock).toContainText('두 작업을 마쳤습니다.');
+  });

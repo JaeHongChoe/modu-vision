@@ -63,8 +63,12 @@ export class LastAct {
   private pointer: { type: string; x: number; y: number; left: boolean } | null = null;
   /** 지금 처리하는 입력이 포인터의 누름인가 */
   private pointed = false;
-  /** taken: 이 자리에서 받는 일 (같은 일과, 안내를 읽은 뒤 받은 터치) */
-  private last: { taken: Set<string>; press: NonNullable<LastAct['pointer']> } | null = null;
+  /** read: 이 사진에서 안내를 읽은 뒤 받은 터치의 일. 기록한 일(act)과 함께 이 자리에서 받는다 */
+  private last: {
+    act: string;
+    read: Set<string>;
+    press: NonNullable<LastAct['pointer']>;
+  } | null = null;
   /** 받지 않았다는 안내가 보이기 시작한 때 */
   private said: number | null = null;
 
@@ -93,8 +97,12 @@ export class LastAct {
 
   /** act를 기록했거나 되돌렸다. */
   acted(act: string) {
-    this.last =
-      this.pointed && this.pointer ? { taken: new Set([act]), press: this.pointer } : null;
+    this.last = this.pointed && this.pointer ? { act, read: new Set(), press: this.pointer } : null;
+  }
+
+  /** 다른 사진이 열렸다: 앞 사진에서 안내를 읽고 받은 터치는 잊고, 마지막으로 기록한 일의 자리만 남긴다. */
+  turned() {
+    this.last?.read.clear();
   }
 
   /** 받지 않았다는 안내가 보이기 시작했거나 사라졌다. */
@@ -105,13 +113,14 @@ export class LastAct {
   /** 지금의 누름을 act로 받지 않으면 누른 포인터의 종류, 받으면 null */
   refuses(act: string): 'mouse' | 'touch' | null {
     const { last, pointer } = this;
-    if (!this.pointed || !pointer || !last || last.taken.has(act)) return null;
+    if (!this.pointed || !pointer || !last) return null;
+    if (last.act === act || last.read.has(act)) return null;
     if (pointer.type !== 'touch') return last.press.left ? null : 'mouse';
     if (Math.hypot(pointer.x - last.press.x, pointer.y - last.press.y) > TOUCH_PLACE_PX)
       return null;
     if (this.said === null || this.now() - this.said < QUESTION_READ_MS) return 'touch';
-    // 안내를 읽고 누른 단추다: 한 번 더 눌러야 하는 합격의 두 번째 누름도 받는다.
-    last.taken.add(act);
+    // 안내를 읽고 누른 단추다: 이 사진에서는 한 번 더 눌러야 하는 합격의 두 번째 누름도 받는다.
+    last.read.add(act);
     return null;
   }
 }

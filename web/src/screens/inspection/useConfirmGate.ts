@@ -118,6 +118,7 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   // 사진이 바뀌면 그리기 전에 바로 가린다: 이전 사진에 묶인 입력이 새 사진에 닿지 않는다.
   useLayoutEffect(() => {
     g.hide();
+    lastAct.turned();
     setEarly(false);
     setCovered(false);
     setRefused(null);

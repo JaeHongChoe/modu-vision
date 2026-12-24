@@ -632,18 +632,19 @@ main:has(.inspection .review-grid) {
     order: -2;
   }
   /* 방금 기록한 자리의 누름을 받지 않았다는 안내(.place-note)의 자리를 그 문장의 길이만큼 미리 비워 둔다. 아래에는
-     되돌리기와 영역 확인, 이견 정리의 단추가 있고, 안내가 나와도 움직이지 않아야 한다. */
-  .review .review-side [data-place] {
+     되돌리기와 영역 확인의 단추가 있고, 안내가 나와도 움직이지 않아야 한다. 이견을 정리하는 사진에는 비워 두지 않는다:
+     합격으로 정리하려면 사진 전체와 정리 단추가 한 화면에 들어와야 하는데, 좁은 창에서는 그 한 줄이 단추를 밀어낸다. */
+  .review .review-side:not(:has(.settle-form)) [data-place] {
     position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--s-2);
   }
-  .review .review-side [data-place]::after {
+  .review .review-side:not(:has(.settle-form)) [data-place]::after {
     content: attr(data-place);
     visibility: hidden;
   }
-  .review .review-side [data-place] > .place-note {
+  .review .review-side:not(:has(.settle-form)) [data-place] > .place-note {
     position: absolute;
     inset: auto 0 0;
   }

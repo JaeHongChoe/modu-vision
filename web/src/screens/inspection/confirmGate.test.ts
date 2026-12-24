@@ -270,6 +270,28 @@ describe('LastAct: 방금 기록한 자리의 다른 단추', () => {
     expect(last.refuses('undo')).toBe('touch');
   });
 
+  it('forgets a touch taken after the reading time when another photo is opened', () => {
+    // 불합격을 터치로 기록했고, 다음 사진의 합격은 안내를 읽은 뒤의 첫 누름으로만 받았다 (한 번 더 눌러야 한다)
+    const { c, last } = after('NG', 'touch');
+    last.turned();
+    last.down('touch', 100, 100);
+    expect(last.refuses('OK')).toBe('touch');
+    last.shown(true);
+    c.tick(QUESTION_READ_MS);
+    last.down('touch', 100, 100);
+    expect(last.refuses('OK')).toBeNull();
+    last.shown(false);
+    // 같은 사진의 두 번째 누름은 받는다
+    last.down('touch', 100, 100);
+    expect(last.refuses('OK')).toBeNull();
+    // 키로 다른 사진을 열었다: 그 자리는 다시 마지막으로 기록한 불합격의 자리다
+    last.key();
+    last.turned();
+    last.down('touch', 100, 100);
+    expect(last.refuses('OK')).toBe('touch');
+    expect(last.refuses('NG')).toBeNull();
+  });
+
   it('starts the reading time again when the sentence went out of view', () => {
     const { c, last } = after('OK', 'touch');
     last.shown(true);
