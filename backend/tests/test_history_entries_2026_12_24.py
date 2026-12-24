@@ -89,6 +89,13 @@ SUPPORTS = {   # with the check on
     # Whatever the check says: only the author of the reject takes it back.
     "another record": {*ANOTHER, ("rests", "act", ABSENT), ("rests", "act.unverified", "true")},   # a first row can be a repeat (its author never said it)
 }
+# The pass stands with the check off, and its good is no evidence for the model: the reject of the first person still counts as
+# a miss (``opinions.defect_opinion_stands``), since its author did not take it back in their own name, and it is not two
+# people with a name who said good in so many words after it.
+STILL_A_MISS = {
+    "settled": SUPPORTS["settled"] - {("supports", "at", "null")},   # who said it is known, only not when
+    "undone by another": ANOTHER,
+}
 
 
 def put(entry, name, value):
@@ -376,9 +383,10 @@ def every_value(plant, story, index, setting):
             now = seen(plant, runs[0])
             # With the check on the second person of the changed record agreed with somebody else, so that one waits too.
             own = stands if change is runs[0] else reads and not (setting and (place, name, said) in ANOTHER)
+            counts = own and (place, name, said) not in STILL_A_MISS.get(story, ())
             expected = passes if stands else BESIDE[:much] if own else held
             if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
-                    or confirmed(plant, change) != own):
+                    or confirmed(plant, change) != counts):
                 different.append((history[index]["event"], name, said, "stands" if stands else "waits", now, confirmed(plant, change)))
     assert not different, "\n".join(map(str, (len(different), *different[:60])))
 

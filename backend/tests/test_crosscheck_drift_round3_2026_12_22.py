@@ -357,13 +357,7 @@ def test_miss_bound_and_corrections(tmp_path):
         assert field.summarize([dict(item, needsSecondCheck=True)])["missed"] == 1
         assert field.summarize([item, dict(item, decisionSourceRun="original")])["missed"] == 1
         for verdict in (None, "NG", "OK"):
-            if verdict:
-                confirm(db, item, verdict)
-            else:       # the person takes their reject back
-                item["overrideHistory"].append(dict(item["overrideHistory"][0], event="undo", revision=2, previous="NG", decision=None,
-                                                    act=dict(kind="undo", target=1)))
-                item["humanVerdict"] = None
-                ledger.save(db, item)
+            confirm(db, item, verdict)
             assert field.read(db, key).get("_otherMisses", 0) == int(verdict == "NG")
 
 

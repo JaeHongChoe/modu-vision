@@ -405,4 +405,5 @@ def test_which_word_the_second_person_agreed_with(plant, setting):
         write(plant.project, run, other)
         state = cases.seen(plant, run)[3:]
         assert state == cases.ALONE[int(bool(setting))], state
-        assert cases.confirmed(plant, run) == int(not setting)
+        # Not the author of the reject says good here: it is still a miss, and the good no evidence (``STILL_A_MISS``).
+        assert cases.confirmed(plant, run) == 0

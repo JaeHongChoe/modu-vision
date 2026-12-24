@@ -51,7 +51,7 @@ def said(human):
 def store_row(db, n, human, *, model="NG", prediction="bad", score=.9, mark=False, **assignment):
     given = drawn(**{**dict(key='["m"]', config=dict(modelId="m"), rejected=True, sampled=True, receivedAt=1.), **assignment})
     body = dict(decisionId=f"d{n}", source="api", modelId="m", humanVerdict=human, modelVerdict=model, prediction=prediction,
-                score=score, photoHash=f"photo-{n}", time=AT, verdict="재검", fieldAssignment=given,
+                score=score, photoHash=f"photo-{n}", time=AT, verdict="재검", initialVerdict="재검", fieldAssignment=given,
                 overrideHistory=said(human))
     db.execute("insert into mes.decisions(id,at,body) values(?,?,?)",
                (f"d{n}", AT, json.dumps(unproven(body) if mark else body)))
@@ -109,7 +109,7 @@ def test_the_evidence_of_a_gate_does_not_count_a_good_and_counts_a_reject(tmp_pa
     with ledger.connection(tmp_path) as db:
         cfg = dict(opened(db), percent=percent)
         before = field.read(db, cfg["key"])
-        item = unproven(inspect(db, cfg, "one", group="its own part", passed=True, score=.9))
+        item = dict(unproven(inspect(db, cfg, "one", group="its own part", passed=True, score=.9)), initialVerdict="재검")
         confirm(db, item, "OK")
         after = field.read(db, cfg["key"])
         assert [after[n] for n in names] == [before[n] for n in names]

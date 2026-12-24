@@ -40,6 +40,8 @@ def say(item, verdict, at, revision=None):
     entry = dict(pid=item.get("rowId", 1), event="decision", previous=None, decision=verdict, actor="first", at=at)
     while revision and len(history) < revision - 1:
         history.append(dict(entry, event="undo", revision=len(history) + 1, decision=None))
+    if verdict is None:   # the person takes their last decision back
+        entry.update(event="undo", previous=history[-1]["decision"], act=dict(kind="undo", target=len(history)))
     history.append(dict(entry, revision=len(history) + 1))
     if item.get("source") == "api":   # an entry of a line record names no photo, and a decision has no ``event``
         history[:] = [{key: value for key, value in entry.items() if key != "pid" and value != "decision"} for entry in history]

@@ -207,10 +207,10 @@ def test_a_stored_manager_exception_is_not_even_read_into_the_controls():
 
 
 def _evidence_row(stream, verdict=None, *, photo, would_pass=False, automatic=False):
-    assignment = dict(bundle="unit-7", group="part-7", stream=stream, config={}, excluded=False,
+    assignment = dict(bundle="unit-7", group="part-7", stream=stream, key='["m"]', config=dict(modelId="m"), excluded=False,
                       wouldPass=would_pass, automaticPass=automatic, approximate=False, photoScore=.9, assignedAt=0)
-    return dict(fieldAssignment=assignment, photoHash=photo, humanVerdict=verdict,
-                overrideHistory=[dict(at="2026-12-17T00:00:00", decision=verdict)] if verdict else [])
+    return dict(fieldAssignment=assignment, photoHash=photo, rowId=1, humanVerdict=verdict, overrideHistory=[dict(
+        pid=1, event="decision", revision=1, previous=None, decision=verdict, actor="first", at="2026-12-17T00:00:00Z")] if verdict else [])
 
 
 def test_a_part_that_also_passed_unsampled_is_not_counted_as_a_caught_defect():
