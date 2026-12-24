@@ -171,7 +171,8 @@ def test_empty_claim_can_be_taken_again(plant):
     except TypeError:
         errors = "TypeError"
     try:
-        result = plant.second.post(plant.base + "/review/actions", json=dict(item=item, action="claim")).status_code
+        # Under the number their own list gives: the inspector is not told that this is a second check.
+        result = plant.second.post(plant.base + "/review/actions", json=dict(item=f"inspection/{key(run)}", action="claim")).status_code
     except TypeError:
         result = "TypeError"
     check(not errors and result == 200, (errors, result))
@@ -590,7 +591,7 @@ def test_another_value_where_a_claim_names_the_owner(plant):
     item = f"second/inspection/{key(run)}/1"
     from fastapi.exceptions import ResponseValidationError
 
-    action = dict(item=item, action="claim")
+    action = dict(item=f"inspection/{key(run)}", action="claim")   # the number their own list gives (``take``)
     path = plant.base + "/review/actions"
     owner = plant.second.post(path, json=action).raise_for_status().json()["claimedBy"]
     assert isinstance(owner, str) and owner

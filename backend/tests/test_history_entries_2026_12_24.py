@@ -11,6 +11,7 @@ import pytest
 
 from backend.api.v2 import carried, field_evidence, history_entries
 from backend.tests.test_carried_decisions import ledger, photo
+from backend.tests.test_crosscheck_join_recheck_2_2026_12_23 import take
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import views, write
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
@@ -266,10 +267,9 @@ def undone_by_another(plant):
 
 
 def second_says(plant, run, verdict):
-    item, = [row["id"] for row in plant.second.get(plant.base + "/review").json()["items"]
-             if row["id"].startswith(f"second/inspection/{key(run)}/")]
-    for step in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=500, note="scratch")):
-        plant.second.post(plant.base + "/review/actions", json=dict(step, item=item)).raise_for_status()
+    """The second person's opinion. The inspector is not told that a pass waits: their list has it as an ordinary re-check."""
+    take(plant, run)
+    says(plant.second, run, verdict).raise_for_status()
 
 
 def settles(plant, run):

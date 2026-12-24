@@ -76,8 +76,8 @@ def take(plant, run):
     under the number of the second check, which they are not told."""
     listed = [i["id"] for i in plant.second.get(plant.base + "/review").raise_for_status().json()["items"]]
     assert f"inspection/{key(run)}" in listed and not any(i.startswith("second/") for i in listed), listed
-    plant.second.post(plant.base + "/review/actions",
-                      json=dict(item=f"inspection/{key(run)}", action="claim")).raise_for_status()
+    return plant.second.post(plant.base + "/review/actions",
+                             json=dict(item=f"inspection/{key(run)}", action="claim")).raise_for_status().json()
 
 
 def test_claim_with_no_time(plant):

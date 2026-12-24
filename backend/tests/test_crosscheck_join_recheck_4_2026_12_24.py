@@ -7,6 +7,7 @@ import pytest
 
 from backend.api.v2 import carried, decision_records, field_evidence, inspection, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
+from backend.tests.test_crosscheck_join_recheck_2_2026_12_23 import take
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, later
@@ -207,7 +208,7 @@ def test_a_different_person_takes_a_released_claim(plant, cause):
     run = inspected(plant, ("first", "OK"))
     item = f"second/inspection/{key(run)}/1"
     action = dict(item=item, action="claim")
-    previous = plant.second.post(base + "/review/actions", json=action).raise_for_status().json()["claimedBy"]
+    previous = take(plant, run)["claimedBy"]   # the inspector is not told that this is a second check
     with store.transaction(plant.project) as state:
         claim = state["reviewClaims"][item]
         if cause == "empty":
