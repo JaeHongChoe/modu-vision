@@ -482,7 +482,7 @@ export function SecondInspectionCheck({
         {save.error && <FormError>{save.error.message}</FormError>}
         {line}
       </div>
-      <div className="stack check-more">
+      <div className="stack">
         <div className="field">
           <label className="flabel" htmlFor={noteId}>
             {C.note}
