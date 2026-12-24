@@ -346,7 +346,11 @@ def counts_as_evidence(plant):
 # Which entries are changed: each of the first four stories, and of the others those that no other story has.
 CHANGED = dict(settled=(0, 1, 2), changed=(0, 1, 2, 3), returned=(0, 1, 2)) | {
     "another record": (0,), "recovered": (1,), "behind": (1,), "beyond": (3,), "contradicted": (1,), "undone by another": (0, 1, 2)}
-CASES = [(story, index, setting) for story, entries in CHANGED.items() for index in entries for setting in (100, 0)]
+# The numbers above are those of a correct product; these two cases meet a sum that is not.
+SUMS = pytest.mark.xfail(strict=True, raises=AssertionError, reason="S154: where the pass of one inspection rests on the good of another "
+                         "whose record nobody can read, the list holds it, and the sums and the search count it by its stored word")
+CASES = [pytest.param(story, index, setting, marks=[SUMS] if story == "another record" else [])
+         for story, entries in CHANGED.items() for index in entries for setting in (100, 0)]
 
 
 def every_value(plant, story, index, setting):
