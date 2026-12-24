@@ -231,7 +231,9 @@ def evaluation_answers(task, state, source=None):
     elif task == "detection":
         defective = {pid for pid, photo in photos.items() if photo.get("boxes")}
     else:
-        defective = {pid for pid, photo in photos.items() if photo.get("defectPixels", 0) > 0}
+        defective = {pid for pid, photo in photos.items() if photo.get("defectPixels")}
+    # A recorded miss counts as a defect even if its label has the good role today.
+    defective |= {pid for pid, photo in photos.items() if photo.get("recordedMiss")}
     return EvaluationAnswers(task, source, frozenset(photos), frozenset(defective),
                              frozenset(name.casefold() for name in good))
 
@@ -442,14 +444,19 @@ def check_approval(project, model_id, state, expected_revision):
             gate = runtime.metadata.get("passGate")
             if len(normal) != 1 or (gate is not None and gate.get("normalClass") not in normal):
                 raise ApiV2Error(409, "normal_label_changed",
-                                 "정상 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
+                                 "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
     if pass_context(project, model_id, state).get("regionHold"):
         raise ApiV2Error(409, "limitation_changed",
                          "현재 검사 영역에서 시험 사진 전체를 다시 평가하고 놓친 불량이 없어야 자동 합격 기준을 낮추거나 예외를 허용할 수 있습니다.")
 
 
 def approval(state, key):
-    """An old, unscoped exception is usable only where the region has never been edited."""
+    """The stored approval under ``key``, or None. No stored release (a manager exception or an early release of
+    one evaluation) is returned in any model type: none is an authority (exception_policy), so no rule or gate that asks
+    for one can find it. An old, unscoped record of another kind is usable only where the region was never edited."""
+    from .exception_policy import RELEASE_KEYS
+    if key in RELEASE_KEYS:
+        return None
     record = state.get(key)
     if record and record.get("ruleRevision", 0) != state.get("passRuleRevision", 0):
         return None

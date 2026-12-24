@@ -69,6 +69,8 @@ import { EditorStrip } from './EditorStrip';
 import { KeyHelp, boxKeyRows } from './KeyHelp';
 import { BoxExitGuard } from './BoxExitGuard';
 import { useHoldEditor } from './useOrganize';
+import { useClaimedPhoto } from '../access/ExpertSlot';
+import { useRemovedMarks } from '../access/removedMarks';
 import { clockText, useBoxEdits, type SaveStatus } from './useBoxEdits';
 import { FOOTBAR_RESERVE, useFitHeight } from './useFitHeight';
 import { useStageSize } from './useStageSize';
@@ -202,6 +204,17 @@ export function DetectionEditor({
     stagePx: stageSize.read,
   });
   const boxes = photo ? edits.boxesOf(photo.id) : [];
+  // 이 사진의 불량 표시를 지우는 요청을 맡았으면 지울 표시로 확대하고 윤곽을 표시 바깥에 그린다.
+  const removed = useRemovedMarks(
+    photo?.id,
+    pixelSize &&
+      boxes.map((b) => ({
+        x: (b.x * pixelSize.width) / 100,
+        y: (b.y * pixelSize.height) / 100,
+        width: (b.w * pixelSize.width) / 100,
+        height: (b.h * pixelSize.height) / 100,
+      })),
+  );
   const selectedBox = boxes.find((b) => b.id === sel) ?? null;
   const cls =
     selectedBox?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
@@ -220,10 +233,28 @@ export function DetectionEditor({
     (!photo?.inputIssue && !assisting && !image.ready);
   const missingReview = hasPrelabel && (!review.view || review.query.isError);
   const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
-  const stageLocked = unavailable || separateDrafts;
+  const stageLocked = unavailable || separateDrafts || removed.locked;
   const editingProposal = Boolean(review.editBox);
   useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
+  useClaimedPhoto(photo?.id, {
+    shown: image.ready,
+    unsaved: edits.pending || editingProposal,
+    revision: (photo && annotations[photo.id]?.revision) ?? 0,
+  });
   const locked = stageLocked || editingProposal;
+  // 그리는 사이에 이름표 확인 요청이 열려 저장이 거절되면, 고칠 수는 없어도 거절된 변경은 되돌릴 수 있다.
+  const undoLocked =
+    locked &&
+    !(
+      photo &&
+      status.kind === 'error' &&
+      status.code === 'label_request_open' &&
+      status.photoId === photo.id &&
+      edits.hasChanges(photo.id) &&
+      !unavailable &&
+      !separateDrafts &&
+      !editingProposal
+    );
   useEffect(() => {
     if (!editingProposal) return;
     // E로 제안 수정을 시작할 때 이전에 고른 사람 박스로 키 입력이 가지 않게 한다.
@@ -247,10 +278,14 @@ export function DetectionEditor({
     classes,
     activeClass: cls,
     canLabel,
-    blocked: Boolean(unavailable || assisting || editingProposal),
+    blocked: Boolean(unavailable || assisting || editingProposal || removed.locked),
     selectedBoxId: selectedBox?.id ?? null,
     upcoming: () => list.slice(listIndex + 1).filter((p) => !p.inputIssue && !reviewed(p.id)),
     hasLabels: boxes.length > 0,
+    savedLabels: (id: string, revision: number) => {
+      const saved = annotations[id];
+      return saved?.revision === revision ? saved.boxes.length : ('unknown' as const);
+    },
     reviewed: photo ? reviewed(photo.id) : false,
     settle: async () => {
       if (!photo || !(await edits.flush(photo.id))) return null;
@@ -502,7 +537,7 @@ export function DetectionEditor({
       const key = e.key.toLowerCase();
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
         e.preventDefault();
-        if (!locked) undoStep(key === 'y' || e.shiftKey);
+        if (!undoLocked) undoStep(key === 'y' || e.shiftKey);
         return;
       }
       if (mod || e.altKey || e.repeat || (assisting && e.key === 'N')) return;
@@ -664,7 +699,7 @@ export function DetectionEditor({
             canRedo={edits.canRedo(photo.id)}
             undoSteps={edits.undoSteps(photo.id)}
             redoSteps={edits.redoSteps(photo.id)}
-            disabled={Boolean(locked)}
+            disabled={Boolean(undoLocked)}
           />
           {/* 좁은 화면: 종류 선택만 사진 위에 고정하고 나머지 편집 막대는 사진 아래로 내린다 */}
           <div className="det-toolbar">{chips}</div>
@@ -708,6 +743,9 @@ export function DetectionEditor({
             }}
           >
             <ZoomStage
+              key={removed.stageKey}
+              initialFrame={removed.frame}
+              toolbarEnd={removed.steps}
               image={pixelSize}
               src={renditions.base}
               baseLongSide={renditions.baseLongSide}
@@ -727,12 +765,12 @@ export function DetectionEditor({
                 ) : null)
               }
               {...image.stage}
-              rememberKey={'detection-editor:' + photo.id}
+              rememberKey={removed.framed ? undefined : 'detection-editor:' + photo.id}
               adjustScope="detection-editor"
               onGestureStart={clearGesture}
             >
               <div
-                className={`stage${hideBoxes ? ' boxes-hidden' : ''}`}
+                className={`stage${hideBoxes ? ' boxes-hidden' : ''}${removed.on ? ' marks-outside' : ''}`}
                 ref={stage}
                 role="group"
                 aria-label={M.stageAria(photo.file)}

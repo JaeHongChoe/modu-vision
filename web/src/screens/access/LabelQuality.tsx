@@ -14,11 +14,14 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
+import { list as LR } from '../../messages.labelRequests';
+import { extra as X, imported as IM } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBook } from './DefectBook';
+import { LabelRequestList } from './LabelRequestList';
 
-type View = 'book' | 'agreement' | 'people';
+type View = 'book' | 'requests' | 'agreement' | 'people';
 const PERIODS = [7, 30, 90] as const;
 
 /** 프로젝트 설정에서 이름표 품질 화면으로 가는 줄 */
@@ -48,7 +51,13 @@ export function LabelQualityScreen() {
   usePageTitle(M.title, project.data?.name);
   const manage = !!project.data?.access?.actions.includes('manage') || !project.data?.access;
   const asked = params.get('view');
-  const view: View = manage && (asked === 'agreement' || asked === 'people') ? asked : 'book';
+  const requests = Boolean(useApi().labelRequests);
+  const views = [
+    'book' as const,
+    ...(requests ? (['requests'] as const) : []),
+    ...(manage ? (['agreement', 'people'] as const) : []),
+  ];
+  const view: View = views.find((v) => v === asked) ?? 'book';
   if (project.isPending) return <LoadingBlock />;
   if (project.error)
     return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
@@ -68,7 +77,7 @@ export function LabelQualityScreen() {
         </Card>
       ) : (
         <>
-          {manage ? (
+          {views.length > 1 && (
             <div className="seg-fit">
               <Segmented<View>
                 label={M.tabsLabel}
@@ -85,17 +94,18 @@ export function LabelQualityScreen() {
                     { replace: true },
                   )
                 }
-                options={(['book', 'agreement', 'people'] as const).map((v) => ({
+                options={views.map((v) => ({
                   value: v,
-                  label: M.tabs[v],
+                  label: v === 'requests' ? LR.tab : M.tabs[v],
                 }))}
               />
             </div>
-          ) : (
-            <p className="small muted">{M.managerOnly}</p>
           )}
+          {!manage && <p className="small muted">{M.managerOnly}</p>}
           {view === 'book' ? (
             <DefectBook projectId={id} editable={manage} />
+          ) : view === 'requests' ? (
+            <LabelRequestList projectId={id} />
           ) : (
             <Stats projectId={id} view={view} />
           )}
@@ -250,9 +260,21 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                 {data.recent.map((r) => (
                   <tr key={r.item}>
                     <th scope="row" className="lq-file">
-                      {r.photoName ?? r.photoId}
+                      {r.photoAvailable === false ? (
+                        (r.photoName ?? r.photoId)
+                      ) : (
+                        <Link
+                          to={`/p/${encodeURIComponent(projectId)}/data?photo=${encodeURIComponent(r.photoId)}`}
+                        >
+                          {r.photoName ?? r.photoId}
+                        </Link>
+                      )}
                     </th>
-                    <td>{person(r.firstReviewer) || S.none}</td>
+                    <td>
+                      {r.imported
+                        ? IM.by(person(r.firstReviewer))
+                        : person(r.firstReviewer) || S.none}
+                    </td>
                     <td>{person(r.secondReviewer)}</td>
                     <td className="num">
                       <Pill tone={r.below ? 'bad' : 'ok'}>{scoreText(r.overall, r.threshold)}</Pill>
@@ -268,6 +290,11 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                         <span className="small muted">
                           {' '}
                           · {r.reasons.map((c) => REASONS[c].name).join(', ')}
+                        </span>
+                      ) : null}
+                      {r.extraMarks && r.secondOnly ? (
+                        <span className="lq-note small">
+                          {X.recorded[r.extraMarks](r.secondOnly)}
                         </span>
                       ) : null}
                       {r.note ? <span className="lq-note small">{r.note}</span> : null}
@@ -440,7 +467,12 @@ function People({
                 {data.people.map((p) => (
                   <tr key={p.person}>
                     <th scope="row">{person(p.person)}</th>
-                    <td className="num">{num(p.confirmed)}</td>
+                    <td className="num">
+                      {num(p.confirmed)}
+                      {(p.imported ?? 0) > 0 && (
+                        <div className="small muted">{IM.count(p.imported ?? 0)}</div>
+                      )}
+                    </td>
                     <td className="num">{num(p.confirmedRecent)}</td>
                     <td className="num">{num(p.labels)}</td>
                     <td className="num">{num(p.secondChecks)}</td>

@@ -169,6 +169,8 @@ def view(project, pid, photo):
         maskUrl=url + "/mask",
         labelMeUrl=url + "/mask/labelme",
         maskClasses=photo.get("maskClasses", []),
+        # The palette may retain classes after their last pixel was erased.
+        **({"defectPixels": photo["defectPixels"]} if "defectPixels" in photo else {}),
         **{k: photo[k] for k in ("width", "height", "revision", "reviewed")},
     )
 
@@ -198,9 +200,12 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             _refuse_while_busy(request, project, "마스크를 수정", photo_edit=True)
             from .access import check_photo_claim
             check_photo_claim(request, state, photo_id)
+            from .label_requests import identity, refuse_open
+            refuse_open(state, [photo_id], identity(request))
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")
+            before = dict(photo)
             from .legacy_inputs import require_readable
             require_readable(photo)
             if body.pngBase64 is not None or body.maskClasses is not None:
@@ -214,6 +219,8 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
             photo.update(revision=body.revision + 1, reviewed=reviewed)
             if reviewed:
+                from .label_requests import refuse_missed_to_good
+                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)

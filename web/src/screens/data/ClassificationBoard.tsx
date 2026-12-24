@@ -1,3 +1,5 @@
+import { GoodLabelWaitingNote } from '../access/GoodLabelWaitingNote';
+import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
@@ -21,6 +23,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
+  GoodLabelWaiting,
   useAddLabel,
   useAnomalyGroup,
   useDeleteLabel,
@@ -78,8 +81,6 @@ import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
 import { useOrganizeContext } from './useOrganize';
-import { UploadPanel } from './UploadPanel';
-import type { Uploader } from './useUpload';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
 // 아주 좁은 화면은 이동과 나머지 동작을 같은 서랍에 둔다.
@@ -134,7 +135,7 @@ interface BoardProps {
   dataset: ClassificationDataset;
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
-  uploader: Uploader;
+  uploading: boolean;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
   onImport: (files: File[]) => void;
   onReadError: () => void;
@@ -210,18 +211,19 @@ export function ClassificationBoard({
   project,
   dataset,
   base,
-  uploader,
+  uploading,
   onPick,
   onImport,
   onReadError,
 }: BoardProps) {
-  /** 학습 준비·점검·정상 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
+  /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
   const organize = useOrganizeContext();
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
   const { setNormal, saveNormal } = normal;
+  const wantedNormal = setNormal.variables?.label;
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -240,7 +242,9 @@ export function ClassificationBoard({
   const binLoading = filtered ? Boolean(organize?.loadingBins) : loadBin.isPending;
   const work = organize?.work ?? null;
   const remove = useRemovePhotos(projectId);
-  const [reviewDuplicates, setReviewDuplicates] = useState(false);
+  // 학습 시작 전 점검이 이름표가 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
+  const openedWithDuplicates = new URLSearchParams(location.search).get('duplicates') === '1';
+  const [reviewDuplicates, setReviewDuplicates] = useState(openedWithDuplicates);
   const addLabel = useAddLabel(projectId);
   const renameLabel = useRenameLabel(projectId);
   const deleteLabel = useDeleteLabel(projectId);
@@ -429,6 +433,8 @@ export function ClassificationBoard({
     },
   };
 
+  /** 놓친 불량을 양품으로 옮기려다 거절된 사진: 확인을 요청하고, 나머지는 그다음에 옮긴다 */
+  const [asking, setAsking] = useState<(AskBatch & { moveRest: () => void }) | null>(null);
   const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
     if (moving || binLoading || work?.busy) return;
     const real = ids.filter((id) => binOf.get(id) !== target);
@@ -458,7 +464,19 @@ export function ClassificationBoard({
           if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
         },
         onError: (err) => {
-          if (isRevisionConflict(err)) {
+          const missed =
+            err instanceof ApiError && err.code === 'label_confirmation_required'
+              ? real.filter((id) => err.details?.includes(id) && revisions[id] !== undefined)
+              : [];
+          if (missed.length && label) {
+            const rest = real.filter((id) => !missed.includes(id));
+            setAsking({
+              photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
+              label: label.name,
+              rest: rest.length,
+              moveRest: () => rest.length > 0 && moveTo(rest, target, label),
+            });
+          } else if (isRevisionConflict(err)) {
             setZoom(null);
             setRetryMove({
               ids: real,
@@ -564,7 +582,7 @@ export function ClassificationBoard({
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
   const busy =
     moving !== null ||
-    uploader.busy ||
+    uploading ||
     group.isPending ||
     binLoading ||
     setNormal.isPending ||
@@ -704,9 +722,15 @@ export function ClassificationBoard({
 
   return (
     <>
-      {/* 올리는 중·끝난 뒤에는 진행과 요약. 남은 허용량 줄은 아래 사진 추가 칸 안에 둔다 */}
-      <UploadPanel uploader={uploader} allowance={false} />
-      {uploader.state.phase !== 'running' && (
+      {asking && (
+        <AskLabelDialog
+          projectId={project.id}
+          batch={asking}
+          onClose={() => setAsking(null)}
+          onSent={asking.moveRest}
+        />
+      )}
+      {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">
             <FolderIcon />
@@ -1024,14 +1048,22 @@ export function ClassificationBoard({
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {setNormal.isError && (
-                <p className="small" role="alert">
-                  {setNormal.error instanceof ApiError
-                    ? setNormal.error.code === 'policy_changed'
-                      ? M.normalConflict
-                      : setNormal.error.message
-                    : M.normalFailed}
-                </p>
+              {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
+                <GoodLabelWaitingNote
+                  waiting={setNormal.error}
+                  label={wantedNormal}
+                  onConfirm={(misses) => saveNormal(wantedNormal, misses)}
+                />
+              ) : (
+                setNormal.isError && (
+                  <p className="small" role="alert">
+                    {setNormal.error instanceof ApiError
+                      ? setNormal.error.code === 'policy_changed'
+                        ? M.normalConflict
+                        : setNormal.error.message
+                      : M.normalFailed}
+                  </p>
+                )
               )}
             </div>
           )}

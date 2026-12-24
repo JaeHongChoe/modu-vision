@@ -87,11 +87,22 @@ def read_legacy(project: dict) -> dict:
     return data
 
 
+def preview_state(project: dict) -> dict:
+    """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
+    from .photo_pages import preview_connection, metadata, records
+
+    with project_lock(project), preview_connection(project) as db:
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+
+
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        finish_partitions(db,project,state)
+        from .approval_revision import previewing
+        if not previewing.get():
+            finish_partitions(db,project,state)
         return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
@@ -211,7 +222,7 @@ def normal_names(state: dict) -> Optional[List[str]]:
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
     state["normalRevision"] = state.get("normalRevision", 0) + 1
-    invalidate_pass_exceptions(state, actor, "정상 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+    invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
 
 
@@ -235,10 +246,33 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
         return  # Re-saving the current choice must preserve its earlier names.
     if state.get("activeModelId") or label != state.get("normal_label") or state.get("normal_aliases"):
         invalidate_normal_role(state, actor)
+    from . import label_names
+    label_names.keep_aliases(state)
     if label:
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
-    state["normal_aliases"] = []
+    state["normal_aliases"] = label_names.history(state)[0].get(label, [])
+
+
+DEFAULT_MISS_RATE_TARGET = .05
+
+
+def miss_rate_target(state: dict) -> float:
+    """The miss-rate target in force: the project's own, but never looser than the shipped default.
+
+    A manager may tighten it freely. A looser value (stored by an earlier version) is not honored: it would open
+    automatic pass on less evidence than the default asks for."""
+    value = state.get("missRateTarget")
+    return DEFAULT_MISS_RATE_TARGET if value is None else min(float(value), DEFAULT_MISS_RATE_TARGET)
+
+
+def require_target_within_default(value) -> None:
+    """Refuse a miss-rate target looser than the shipped default, for everyone."""
+    if value is not None and value > DEFAULT_MISS_RATE_TARGET + 1e-12:
+        raise ApiV2Error(422, "miss_rate_target_too_loose",
+                         f"불량을 놓칠 수 있는 비율의 목표는 기본값({DEFAULT_MISS_RATE_TARGET:.0%})보다 느슨하게 정할 수 없습니다. "
+                         f"{DEFAULT_MISS_RATE_TARGET:.0%} 이하의 값을 입력하십시오.",
+                         details={"maximum": DEFAULT_MISS_RATE_TARGET})
 
 
 def review_threshold(state: dict) -> float:
@@ -247,21 +281,12 @@ def review_threshold(state: dict) -> float:
     return DEFAULT_REVIEW_THRESHOLD if value is None else float(value)
 
 
-def label_taken(state: dict, name: str) -> None:
-    """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
-    aliases = state.get("normal_aliases", [])
-    state["normal_aliases"] = [a for a in aliases if label_key(a) != label_key(name)]
-    if aliases != state["normal_aliases"]:
-        invalidate_normal_role(state, "server")
-
-
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     """Update the label and move existing files through the catalogue's recovery journal."""
     from .moves import apply
     selected = [pid for pid, photo in state["photos"].items() if photo["label"] == old]
     was_normal = normal_label(state) == old
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
-    label_taken(state, new)
     if was_normal:
         aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
@@ -435,7 +460,7 @@ def edit_job(project, jid):
         entry = job_entry(project,jid)
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db,{jid:entry})
+        photo_pages.insert_jobs(db,{jid:entry},project)
 
 
 def metadata(project):

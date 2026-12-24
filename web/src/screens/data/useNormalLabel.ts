@@ -51,14 +51,17 @@ export function useNormalLabel(
     const found = names.length >= 2 ? recognisedNormalLabel(names) : null;
     if (!found) return;
     autoNormal.current = true;
-    setNormal.mutate(found);
+    setNormal.mutate({ label: found });
   }, [projectId, project, dataset, setNormal]);
-  const saveNormal = (value: string) => {
+  const saveNormal = (value: string, misses?: number) => {
     autoNormal.current = true;
-    setNormal.mutate(value || null, {
-      onSuccess: (saved) =>
-        declineNormal(projectId, value === '' && saved.normalLabelCleared === undefined),
-    });
+    setNormal.mutate(
+      { label: value || null, misses },
+      {
+        onSuccess: (saved) =>
+          declineNormal(projectId, value === '' && saved.normalLabelCleared === undefined),
+      },
+    );
   };
   return { setNormal, saveNormal };
 }
