@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { accelerationService } from './acceleration';
 import { createFakeAcceleration } from './fake/acceleration';
 import { Http } from './http/client';
+import { sessionReuseText } from '../domain/sessionReuse';
 import { acceleration as X } from '../messages.acceleration';
 
 describe('가속 실행 · 서버 주소', () => {
-  it('상태·확인·취소·적용·해제를 모델의 가속 실행 주소로 보낸다', async () => {
+  it('상태·확인·취소·이전 적용 기록 삭제를 모델의 가속 실행 주소로 보낸다', async () => {
     const calls: string[] = [];
     const bodies: unknown[] = [];
     const f = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -17,7 +18,6 @@ describe('가속 실행 · 서버 주소', () => {
     await api.status('p 1', 'm/1');
     await api.startCheck('p 1', 'm/1', 'openvino');
     await api.cancelCheck('p 1', 'm/1', 'acc_1');
-    await api.apply('p 1', 'm/1', 'openvino', 'acc_1');
     await api.release('p 1', 'm/1');
     const base = '/projects/p%201/models/m%2F1/acceleration';
     expect(calls).toEqual([
@@ -25,13 +25,8 @@ describe('가속 실행 · 서버 주소', () => {
       `POST ${base}/checks`,
       `POST ${base}/checks/acc_1/cancel`,
       `PUT ${base}`,
-      `PUT ${base}`,
     ]);
-    expect(bodies).toEqual([
-      { runtime: 'openvino' },
-      { runtime: 'openvino', checkId: 'acc_1' },
-      { runtime: null },
-    ]);
+    expect(bodies).toEqual([{ runtime: 'openvino' }, { runtime: null }]);
   });
 });
 
@@ -45,7 +40,7 @@ describe('가속 실행 · 가짜 서버', () => {
     throw new Error('확인이 끝나지 않았습니다');
   }
 
-  it('통과한 확인을 적용하고 되돌리며 이력을 남긴다', async () => {
+  it('확인은 측정 기록만 남기고 판정 방식을 바꾸지 않는다', async () => {
     vi.useFakeTimers();
     const api = createFakeAcceleration({ scene: [], speedUp: 10, photos: 12 });
     const started = await api.startCheck('p', 'm', 'openvino');
@@ -57,24 +52,18 @@ describe('가속 실행 · 가짜 서버', () => {
     const check = view.checks?.[0];
     expect(check?.state).toBe('passed');
     expect(check?.counts?.lenient).toBe(0);
-    const applied = await api.apply('p', 'm', 'openvino', check?.id ?? '');
-    expect(applied.applied).toMatchObject({ runtime: 'openvino', active: true });
-    const released = await api.release('p', 'm');
-    expect(released.applied).toBeNull();
-    expect(released.events?.map((e) => e.action)).toEqual(['released', 'applied']);
+    expect(view.earlierApproval).toBeNull();
+    expect(view.events).toEqual([]);
     vi.useRealTimers();
   });
 
-  it('완화된 판정이 있으면 거절하고 적용할 수 없다', async () => {
+  it('완화된 판정이 있으면 기준을 충족하지 못한 이유를 남긴다', async () => {
     vi.useFakeTimers();
     const api = createFakeAcceleration({ scene: ['refuse'], speedUp: 10, photos: 8 });
     await api.startCheck('p', 'm', 'openvino');
     const check = (await finished(api)).checks?.[0];
     expect(check?.state).toBe('refused');
     expect(check?.reasons).toContain('lenient_verdict');
-    await expect(api.apply('p', 'm', 'openvino', check?.id ?? '')).rejects.toMatchObject({
-      code: 'check_not_passed',
-    });
     vi.useRealTimers();
   });
 
@@ -91,16 +80,23 @@ describe('가속 실행 · 가짜 서버', () => {
     expect(X.report.reasons[check?.reasons?.[0] ?? '']).toBeTruthy();
   });
 
-  it('판정 기준이 바뀐 적용은 기준 실행으로 판정하는 상태로 보인다', async () => {
-    const api = createFakeAcceleration({ scene: ['stale'], speedUp: 1 });
-    const view = await api.status('p', 'm');
-    expect(view.applied).toMatchObject({ active: false, problem: 'criterion_changed' });
-    expect(X.problem[view.applied?.problem ?? '']).toContain('판정 기준');
-    await expect(api.apply('p', 'm', 'openvino', view.checks?.[0]?.id ?? '')).rejects.toMatchObject(
-      {
-        code: 'check_outdated',
-      },
-    );
+  it('이전 버전의 적용 기록은 쓰지 않는다고 알리고 지울 수 있다', async () => {
+    const api = createFakeAcceleration({ scene: ['earlier'], speedUp: 1 });
+    expect((await api.status('p', 'm')).earlierApproval).toMatchObject({
+      runtime: 'openvino',
+      reason: 'measurement_only',
+    });
+    const removed = await api.release('p', 'm');
+    expect(removed.earlierApproval).toBeNull();
+    expect(removed.events?.map((e) => e.action)).toEqual(['released', 'applied']);
+  });
+
+  it('구조로 확인하지 못한 모델은 연산 이름과 함께 사진마다 새로 준비한다고 알린다', () => {
+    const text = (refused: string[]) => sessionReuseText({ state: 'not_shown', refused });
+    expect(text(['RandomNormalLike'])).toContain('(RandomNormalLike)');
+    expect(text(['graph'])).not.toContain('graph');
+    for (const refused of [['RandomNormalLike'], ['graph'], ['engine']])
+      expect(text(refused)).toContain('사진마다 모델을 새로 준비해 판정합니다');
   });
 });
 
@@ -124,7 +120,7 @@ describe('가속 실행 · 문구', () => {
     expect(X.report.speedup(0)).toContain('미만');
     expect(X.report.speedup(undefined)).toBe('—');
   });
-  it('서버가 주는 거절·전환 이유를 모두 문장으로 옮긴다', () => {
+  it('서버가 주는 기준 미충족 이유를 모두 문장으로 옮긴다', () => {
     for (const code of [
       'criterion_changed',
       'lenient_verdict',
@@ -139,20 +135,6 @@ describe('가속 실행 · 문구', () => {
       'initialisation_failed',
     ])
       expect(X.report.reasons[code], code).toMatch(/(니다|십시오)\.$/);
-    for (const code of [
-      'criterion_changed',
-      'check_superseded',
-      'check_unreadable',
-      'model_files_changed',
-      'runtime_version_changed',
-      'device_changed',
-      'graph_not_checked',
-      'run_failed',
-    ]) {
-      expect(X.problem[code], code).toMatch(/(니다|십시오)\.$/);
-      expect(X.fallbackReasons[code], code).toBeTruthy();
-      expect(X.fallbackReasons[code], code).not.toContain('십시오');
-    }
     expect(X.device({ kind: 'gpu', index: 0, name: 'NVIDIA GPU' })).toBe(
       'GPU 0 (CUDA 번호) · NVIDIA GPU',
     );

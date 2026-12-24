@@ -15,7 +15,7 @@ import { FormError } from '../../components/FormError';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
@@ -64,6 +64,9 @@ import { area as A, operation as O, overview as M } from '../../messages.operati
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
 import { rejectSafetyKey } from '../../api/calibration';
+import { overviewAnchors, todayFigures as T } from '../../messages.sfAdmin';
+import { OPERATION_ANCHORS } from '../admin/summaryLinks';
+import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 
 const H = O.history;
 import { reviewEntryState } from '../inspection/useReviewEntry';
@@ -74,6 +77,7 @@ import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
+import { DesignateDialog } from './DesignateDialog';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -81,6 +85,7 @@ import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
 import { useOverviewTrends } from '../../api/trendsHooks';
+import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
@@ -165,6 +170,10 @@ export function OperationOverview({ project }: { project: Project }) {
       />
     </PassSettings>
   );
+  // 관리 요약의 할 일은 알림이나 상태 칸을 바로 연다.
+  const settled = !models.isPending && !status.isPending;
+  useSettingsAnchor(OPERATION_ANCHORS.notices, settled, 'start');
+  useSettingsAnchor(OPERATION_ANCHORS.status, settled, 'start');
   const operate = project.access?.actions.includes('operate') ?? true;
   const navigate = useNavigate();
   const latest = items.find((model) => model.id === project.latestModelId) ?? items[0];
@@ -214,19 +223,31 @@ export function OperationOverview({ project }: { project: Project }) {
           active={false}
         />
       )}
+    </>
+  );
+  // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.
+  const notices = (
+    <div
+      key={project.id}
+      id={OPERATION_ANCHORS.notices}
+      className="op-notices"
+      role="group"
+      aria-label={overviewAnchors.notices}
+      tabIndex={-1}
+    >
       <OperationalNotices
-        key={project.id}
         project={project}
         status={status}
         activeId={models.isSuccess && !changed ? activeId : undefined}
         held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
       />
-    </>
+    </div>
   );
   if (models.isLoading)
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <LoadingBlock text={M.loading} />
       </section>
     );
@@ -234,6 +255,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <ReadFailure block error={models.error} message={M.modelsFailed} onRetry={refreshModel} />
         <TrendsLink project={project} />
         {criterion}
@@ -243,6 +265,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         {project.task === 'enhancement' ? (
           <RestorationStep project={project} sharedWarning={!!storageNotice} />
         ) : trainingInProgress(project) || lastDeletedModel(project) ? (
@@ -286,6 +309,7 @@ export function OperationOverview({ project }: { project: Project }) {
           </WarningBox>
         </div>
       )}
+      {notices}
       {!activeId && <TrendsLink project={project} />}
       <Todo
         project={project}
@@ -649,6 +673,7 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
+  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -689,6 +714,27 @@ function OperationalNotices({
           />
         )
       )}
+      {current?.modelFilesChangedAt && activeId && (
+        <WarningBox
+          tone="warn"
+          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
+          body={M.alerts.storage.model_files_changed}
+        >
+          {(project.access?.canDesignate ?? true) && (
+            <Button size="sm" onClick={() => setAgain(activeId)}>
+              {O.designateAgain}
+            </Button>
+          )}
+        </WarningBox>
+      )}
+      <DesignateDialog
+        projectId={project.id}
+        modelId={again}
+        onClose={() => {
+          setAgain(null);
+          void status.refetch();
+        }}
+      />
       {current?.unlinkedRejects && (
         <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
       )}
@@ -1330,7 +1376,7 @@ function Status({
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
-      <h2 id="op-status" className="h3">
+      <h2 id="op-status" className="h3" tabIndex={-1}>
         {M.state.title}
       </h2>
       <InputWarnings
@@ -1636,7 +1682,8 @@ function Inputs({
                         ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
-          </span>
+          </span>{' '}
+          <LineResponseLink projectId={project.id} />
         </p>
       )}
     </Card>
@@ -1745,11 +1792,23 @@ function TodayFigures({
           )}
         </div>
       )}
-      <div className={c.sorted > 0 ? 'stat-row op-stats with-sorting' : 'stat-row op-stats'}>
+      <div
+        className={
+          'stat-row op-stats' +
+          (c.sorted > 0 ? ' with-sorting' : '') +
+          (c.trial > 0 ? ' with-trial' : '')
+        }
+      >
         <div>
           <b>{n(c.inspected)}</b>
-          <span>{M.today.inspected}</span>
+          <span>{T.operating}</span>
         </div>
+        {c.trial > 0 && (
+          <div>
+            <b>{n(c.trial)}</b>
+            <span>{T.trial}</span>
+          </div>
+        )}
         <div>
           <b>{n(c.pass)}</b>
           <span>{M.today.pass}</span>
@@ -1774,9 +1833,8 @@ function TodayFigures({
         </div>
       </div>
       <p className="small muted">
-        {M.today.note}
-        {c.trial > 0 &&
-          ` ${lowerBound ? M.today.partialTrial(c.trial) : M.today.trial(c.trial)}`}{' '}
+        {c.trial > 0 && T.apart + ' '}
+        {M.today.note}{' '}
         <Link
           className="link"
           to={

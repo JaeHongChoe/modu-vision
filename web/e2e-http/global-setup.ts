@@ -220,6 +220,18 @@ print(json.dumps({"Cookie":"__Host-mv-session=" + auth["token"],"X-CSRF-Token":a
       120_000,
     );
 
+    // 설치 설정에서 이관한 복사 폴더는 관리자가 한 번 확인해야 사본을 넣는다 (업데이트 뒤의 첫 순서)
+    const registry = `${backendUrl}/api/v2/server/inspection-folders`;
+    const listed = await fetch(registry, { headers: folderHeaders });
+    const { items } = (await listed.json()) as { items: { id: string; output: string | null }[] };
+    for (const { id } of items.filter((f) => f.output)) {
+      const done = await fetch(`${registry}/${id}/confirm-output`, {
+        method: 'POST',
+        headers: folderHeaders,
+      });
+      if (!done.ok) throw new Error(`복사 폴더를 확인하지 못했습니다: ${await done.text()}`);
+    }
+
     // 웹: HTTP 어댑터로 빌드(임시 폴더)하고, 토큰을 붙여 주는 개발 프록시로 서빙한다.
     process.env.VITE_API = 'http';
     // 작은 시험 폴더로도 여러 묶음 업로드(진행·실패 묶음 다시 보내기·취소)를 걷도록 묶음을 25장으로 줄인다.

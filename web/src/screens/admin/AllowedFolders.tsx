@@ -50,9 +50,7 @@ function Problem({ error }: { error: unknown }) {
             <span>{M.inUseRuns}</span>
             <ul className="folder-roots">
               {error.inspections.map((run, index) => (
-                <li key={index}>
-                  {M.inUseRun(run.project, run.watch, run.folders.join(', '), run.importing)}
-                </li>
+                <li key={index}>{M.inUseRun(run)}</li>
               ))}
             </ul>
           </div>
@@ -69,7 +67,7 @@ function Problem({ error }: { error: unknown }) {
  * 관리 · 서버 폴더 · 등록할 수 있는 경로. 설치 설정의 경로는 고정으로 보이고, 관리자가 추가한 경로만 해제할 수 있다.
  * 경로의 검사(절대 경로, 존재, 읽기 권한, 심볼릭 링크, 운영체제·데이터 폴더, 겹침)는 서버가 한다.
  */
-export function AllowedFolders({ locked }: { locked: boolean }) {
+export function AllowedFolders({ locked, readOnly }: { locked: boolean; readOnly: boolean }) {
   const list = useServerFolders();
   const add = useAddAllowedFolder();
   const remove = useRemoveAllowedFolder();
@@ -79,9 +77,11 @@ export function AllowedFolders({ locked }: { locked: boolean }) {
   const [removing, setRemoving] = useState<AllowedFolder | null>(null);
   const password = useRef<HTMLInputElement>(null);
   const rows = list.data?.allowedFolders ?? [];
+  const review = list.data?.grantsReview;
+  const waiting = rows.some((row) => row.pending);
   const unknown = list.isError || list.isFetching;
   const busy = add.isPending || remove.isPending;
-  const disabled = locked || busy || !list.isSuccess;
+  const disabled = locked || busy || readOnly || !list.isSuccess;
   const entered = path.trim();
   const canAdd = !disabled && !!entered && entered === path;
 
@@ -97,6 +97,12 @@ export function AllowedFolders({ locked }: { locked: boolean }) {
         {M.title}
       </h2>
       <p className="small muted">{M.lead}</p>
+      {review && !unknown && (
+        <p className={waiting ? 'warn small' : 'small muted'}>
+          {M.review(review.result, formatDateTime(review.at) ?? '', review.kept, review.waiting)}
+          {waiting && ' ' + M.reviewWaiting}
+        </p>
+      )}
       {notice && (
         <div className="row warn okk" role="status">
           <span>{notice}</span>
@@ -107,7 +113,9 @@ export function AllowedFolders({ locked }: { locked: boolean }) {
           <Problem error={remove.error} />
         </div>
       )}
-      {list.isSuccess && rows.length === 0 && <p className="muted">{M.empty}</p>}
+      {list.isSuccess && rows.length === 0 && (
+        <p className="muted">{readOnly ? M.emptyReadOnly : M.empty}</p>
+      )}
       {rows.length > 0 && (
         <div className="table-scroll">
           <table className="data-table" aria-labelledby="allowed-folders-title">
@@ -194,88 +202,93 @@ export function AllowedFolders({ locked }: { locked: boolean }) {
         </div>
       )}
 
-      <h3 className="h4">{M.addTitle}</h3>
-      <p className="small muted">{M.addLead}</p>
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canAdd || !list.data?.orderRevision || !password.current?.value) return;
-          reset();
-          const secret = password.current.value;
-          add.mutate(
-            { path, password: secret, orderRevision: list.data.orderRevision, pendingId },
-            {
-              onSuccess: (row) => {
-                if (password.current) password.current.value = '';
-                setPath('');
-                setPendingId(undefined);
-                setNotice(
-                  (row.path !== path.replace(/\/+$/, '') ? M.resolved(path, row.path) + ' ' : '') +
-                    M.addedNotice(row.path, row.writable ?? false),
-                );
-              },
-              onError: (error) => {
-                if (error instanceof ApiError && error.code === 'folder_list_changed')
-                  void list.refetch();
-                if (password.current) password.current.value = '';
-              },
-            },
-          );
-        }}
-      >
-        <div className="field">
-          <label htmlFor="allowed-folder-path">{M.path}</label>
-          <input
-            id="allowed-folder-path"
-            className="input mono"
-            required
-            spellCheck={false}
-            autoComplete="off"
-            placeholder={M.pathPlaceholder}
-            value={path}
-            disabled={disabled}
-            aria-invalid={entered !== path}
-            aria-describedby={entered !== path ? 'allowed-folder-path-error' : undefined}
-            onChange={(event) => {
+      {!readOnly && (
+        <>
+          <h3 className="h4">{M.addTitle}</h3>
+          <p className="small muted">{M.addLead}</p>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!canAdd || !list.data?.orderRevision || !password.current?.value) return;
               reset();
-              setPendingId(undefined);
-              setPath(event.target.value);
+              const secret = password.current.value;
+              add.mutate(
+                { path, password: secret, orderRevision: list.data.orderRevision, pendingId },
+                {
+                  onSuccess: (row) => {
+                    if (password.current) password.current.value = '';
+                    setPath('');
+                    setPendingId(undefined);
+                    setNotice(
+                      (row.path !== path.replace(/\/+$/, '')
+                        ? M.resolved(path, row.path) + ' '
+                        : '') + M.addedNotice(row.path, row.writable ?? false),
+                    );
+                  },
+                  onError: (error) => {
+                    if (error instanceof ApiError && error.code === 'folder_list_changed')
+                      void list.refetch();
+                    if (password.current) password.current.value = '';
+                  },
+                },
+              );
             }}
-          />
-          {entered !== path && (
-            <span className="form-error" role="alert" id="allowed-folder-path-error">
-              {A.folders.pathSpace}
-            </span>
-          )}
-        </div>
-        <div className="field">
-          <label htmlFor="allowed-folder-password">{M.password}</label>
-          <input
-            id="allowed-folder-password"
-            ref={password}
-            className="input"
-            type="password"
-            required
-            autoComplete="current-password"
-            disabled={disabled}
-            aria-describedby="allowed-folder-password-hint"
-          />
-          <span className="hint" id="allowed-folder-password-hint">
-            {M.passwordHint}
-          </span>
-        </div>
-        {add.isError && (
-          <div role="alert" className="form-error">
-            <Problem error={add.error} />
-          </div>
-        )}
-        <div>
-          <Button type="submit" variant="primary" disabled={!canAdd}>
-            {add.isPending ? M.adding : pendingId ? M.approve : M.add}
-          </Button>
-        </div>
-      </form>
+          >
+            <div className="field">
+              <label htmlFor="allowed-folder-path">{M.path}</label>
+              <input
+                id="allowed-folder-path"
+                className="input mono"
+                required
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={M.pathPlaceholder}
+                value={path}
+                disabled={disabled}
+                aria-invalid={entered !== path}
+                aria-describedby={entered !== path ? 'allowed-folder-path-error' : undefined}
+                onChange={(event) => {
+                  reset();
+                  setPendingId(undefined);
+                  setPath(event.target.value);
+                }}
+              />
+              {entered !== path && (
+                <span className="form-error" role="alert" id="allowed-folder-path-error">
+                  {A.folders.pathSpace}
+                </span>
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="allowed-folder-password">{M.password}</label>
+              <input
+                id="allowed-folder-password"
+                ref={password}
+                className="input"
+                type="password"
+                required
+                autoComplete="current-password"
+                disabled={disabled}
+                aria-describedby="allowed-folder-password-hint"
+              />
+              <span className="hint" id="allowed-folder-password-hint">
+                {M.passwordHint}
+              </span>
+            </div>
+            {add.isError && (
+              <div role="alert" className="form-error">
+                <Problem error={add.error} />
+              </div>
+            )}
+            <div>
+              <Button type="submit" variant="primary" disabled={!canAdd}>
+                {add.isPending ? M.adding : pendingId ? M.approve : M.add}
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
 
       <ConfirmDialog
         open={removing !== null}

@@ -268,7 +268,16 @@ def test_commission_with_broker(tmp_path, broker):
         async with broker.running():
             path = os.environ.get("MODU_COMMISSION_SAMPLE")
             await exercise(tmp_path, "modbus-client", broker.config, Path(path) if path else None)
-    asyncio.run(verify())
+    try:
+        asyncio.run(verify())
+    except AssertionError as error:
+        # The report names no field of a notification: show what the broker got and why the gateway lost it.
+        log = (tmp_path / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        error.add_note("\n".join([
+            *(f"broker {at} trigger={m['trigger']} sequence={m['sequence']} late={m['late']} waiting={rows}"
+              for at, m, (*_, rows) in zip(broker.arrived, broker.messages, broker.received)),
+            *(line for line in log if "MQTT" in line or " result=" in line or "commissioning mode" in line)]))
+        raise
 
 
 @pytest.mark.parametrize("corrupt", ["tag", "pass", "reject-1", "reject-3", "recheck-1", "recheck-2"])

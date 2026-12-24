@@ -9,8 +9,10 @@ import pytest
 from backend.api.v2 import decision_records, designation, line_inference, store
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import goodbad
+from backend.tests.test_operating_model import named_files
 from backend.tests.test_team_server import login, team  # noqa: F401
-from backend.tests.test_waiting_pass_outputs_2026_12_22 import around
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 class Finding(AssertionError):
@@ -34,7 +36,7 @@ def line_site(team, monkeypatch):
     keys = [api.post(base + "/inference-keys", json={"name": title}).raise_for_status().json()
             for title in ("첫 번째", "두 번째")]
     api.cookies.clear()
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0, "split": "test"})
 
     def send(request, *, part="P", image=0, key=0, **params):
         return api.post(base + "/models/operating/infer",
@@ -44,8 +46,8 @@ def line_site(team, monkeypatch):
     return send, project, keys
 
 
-def good(*args):
-    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"])
+def good(request, project, model_id, *args):
+    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"], **named_files(project, model_id))
 
 
 def bad(*args):
@@ -57,13 +59,12 @@ def ledger(project):
         return [json.loads(row[0]) for row in db.execute("select body from mes.decisions")]
 
 
-@finding("X17: the server does not enforce the remaining time or wait for acceptance")
 def test_expired_before_commit(line_site, monkeypatch):
     send, project, _ = line_site
 
     def slow(*args):
         time.sleep(.05)
-        return good()
+        return good(*args)
 
     monkeypatch.setattr(line_inference, "evaluate", slow)
     answer = send("expired", remainingMs=1).raise_for_status().json()
@@ -72,7 +73,6 @@ def test_expired_before_commit(line_site, monkeypatch):
     require("합격" not in (item["verdict"], answer["verdict"]), (item["verdict"], answer["verdict"]))
 
 
-@finding("X18: another line gets the first line's pass after a restart")
 def test_line_key_change_does_not_replay_previous_pass(line_site, monkeypatch):
     send, project, keys = line_site
     monkeypatch.setattr(line_inference, "evaluate", good)
@@ -84,13 +84,15 @@ def test_line_key_change_does_not_replay_previous_pass(line_site, monkeypatch):
     assert send("same-1-1", image=1, key=1).status_code == 409
     other = send("same-1-1", key=1)
     if other.status_code == 409:
+        require(other.json()["code"] == "idempotency_conflict", other.text)
         return
     reply = other.raise_for_status().json()
     require(reply["verdict"] != "합격" or reply["decisionId"] != first["decisionId"],
             (keys[0]["id"] != keys[1]["id"], len(ledger(project))))
 
 
-@finding("X19: a new request for the same physical code can pass over an unresolved reject")
+@finding("X19, not in this round: a new request for the same physical code can pass over an unresolved reject. It needs the "
+         "origin of the number, which comes with the part identity work after the line branches are merged")
 def test_new_exposure_same_code(line_site, monkeypatch):
     send, project, _ = line_site
     monkeypatch.setattr(line_inference, "evaluate", bad)
@@ -102,7 +104,6 @@ def test_new_exposure_same_code(line_site, monkeypatch):
     require(again["verdict"] != "합격", [m["verdict"] for m in ledger(project)])
 
 
-@finding("X20: an evaluated reject is not recoverable after an interrupted commit")
 def test_restart_after_detecting_reject(line_site, monkeypatch):
     send, project, _ = line_site
     seen = []
@@ -128,7 +129,6 @@ def test_restart_after_detecting_reject(line_site, monkeypatch):
             (reply["verdict"], [m["verdict"] for m in ledger(project)]))
 
 
-@finding("X20: late model rejection is thrown away after the timeout answer")
 def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
     send, project, _ = line_site
     release, completed = threading.Event(), threading.Event()
@@ -161,18 +161,20 @@ def test_a_pass_the_ledger_holds_never_leaves_also_as_the_first_answer(line_site
                    ("f" * 32 + "-1", "f" * 32))
     first = send("after", part="Q", image=1).raise_for_status().json()
     assert (first["verdict"], first["reasons"]) == ("재검", ["unlinked_reject"]) and first["changedAfterFirstReply"] is None
-    for request, part, image in (("before", "P", 0), ("after", "Q", 1)):
+    # The line was told of the first pass. Of the second it was told a re-check from the start, so nothing changed after it.
+    for request, part, image, told in (("before", "P", 0, "합격"), ("after", "Q", 1, None)):
         again = send(request, part=part, image=image).raise_for_status().json()
         assert (again["verdict"], again["reasons"], again["partId"]) == ("재검", ["unlinked_reject"], part)
-        assert again["changedAfterFirstReply"]["firstVerdict"] == "합격"
+        assert (again["changedAfterFirstReply"] or {}).get("firstVerdict") == told
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("delete from mes.unlinked_words")
     assert send("before").raise_for_status().json()["verdict"] == "합격"   # the record itself was not changed
 
 
-# X21: a webhook retry could deliver the original pass after its correction
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
-    tmp_path = around(tmp_path)   # a pass is only sent when its project can be asked whether it stands
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import around
+
+    tmp_path = around(tmp_path)   # no pass is sent for a ledger without its project
     sent = []
 
     def receiver(url, data, headers):

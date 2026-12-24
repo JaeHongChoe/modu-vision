@@ -122,7 +122,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(installer.trim().split('\n').at(-1)).toMatch(/설치를 마쳤습니다.*HTTPS.*deploy\/run/);
   });
 
-  it('가속 안내는 양쪽 처리 실패와 분류 변경, 속도 저하, 재확인 거절을 구분한다', () => {
+  it('가속 안내는 양쪽 처리 실패와 분류 변경, 속도 저하, 이전 측정을 구분한다', () => {
     const section = read('administrator').split('### 검사 실행 가속')[1]?.split('\n##')[0] ?? '';
     const steps = parseMarkdown(section).find((block) => block.kind === 'list');
     expect(steps?.ordered).toBe(true);
@@ -137,7 +137,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(reasons).toContainEqual(expect.stringMatching(/90% 미만/));
     expect(reasons?.some((reason) => reason.includes('엄격해진'))).toBe(false);
     expect(section).toMatch(/1배 미만.*느렸/);
-    expect(section).toMatch(/재확인.*거절.*기준 실행/);
+    expect(section).toMatch(/측정 결과를 판정에 쓰지 않습니다/);
+    expect(section).toMatch(/재확인.*충족하지 못하면.*이전 측정/);
     expect(section).toMatch(/CPU.*GPU용 실행 프로그램.*CPU용 실행 환경/);
   });
 

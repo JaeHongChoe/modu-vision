@@ -15,12 +15,16 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from backend import team_upgrade_precheck
-from backend.api.v2 import carried, decision_records, line_inference, store
+from backend.api.v2 import carried, decision_records, line_answers, line_inference, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 def photo(api, run, pid=1):
@@ -185,9 +189,10 @@ def forget_index(project):
 
 def as_an_earlier_release_answered(earlier):
     """A line pass that repeats a person's pass, as releases before C1 answered it: no rule against it was asked, when the
-    record was written or at the last look before the answer."""
+    record was written or at the last look before the answer, and passes left the line route."""
+    earlier.setattr(line_answers, "PASS_RELEASED", True)
     earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
-    earlier.setattr(line_inference, "_asked_before_it_leaves", lambda project, answer, **_: answer)
+    earlier.setattr(line_inference, "_pass_refused", lambda *_, **__: None)
 
 
 def earlier_runs(api, base, monkeypatch):

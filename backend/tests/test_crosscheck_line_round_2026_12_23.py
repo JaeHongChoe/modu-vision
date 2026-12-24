@@ -12,11 +12,6 @@ class Finding(AssertionError):
     pass
 
 
-def finding(reason):
-    return pytest.mark.xfail(strict=True, raises=Finding, reason=reason)
-
-
-@finding("R1: a line response passes despite the gateway's unproven capture")
 @pytest.mark.parametrize("stage", ["first", "replay", "restart"])
 def test_no_pass_on_wire(line_site, monkeypatch, stage):
     send, project, _ = line_site
@@ -31,7 +26,6 @@ def test_no_pass_on_wire(line_site, monkeypatch, stage):
         raise Finding(stage)
 
 
-@finding("R2: a line photo loses its capture qualification before field accounting")
 def test_line_photo_keeps_its_origin(line_site, monkeypatch):
     send, project, _ = line_site
     monkeypatch.setattr(line_inference, "evaluate", good)
@@ -79,7 +73,6 @@ def settled(line_site, team, monkeypatch):
     return decide
 
 
-@finding("R3: the line receives a person's decision history")
 @pytest.mark.parametrize("channel", ["replay", "notice"])
 def test_confirmation_stays_on_server(settled, channel):
     message = settled("NG", channel)
@@ -88,7 +81,6 @@ def test_confirmation_stays_on_server(settled, channel):
         raise Finding(channel)
 
 
-@finding("R1: a person's OK escapes on a line record")
 @pytest.mark.parametrize("channel", ["replay", "notice"])
 def test_a_person_cannot_release_a_line_pass(settled, channel):
     if settled("OK", channel)["verdict"] == "합격":

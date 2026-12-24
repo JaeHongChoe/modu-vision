@@ -122,6 +122,7 @@ export const summary = {
       backup_overdue: '예정된 시간 안에 백업이 끝나지 않음',
       low_disk_space: '데이터 디스크 여유 공간 부족',
       designation_removed: '운영 모델 지정 해제',
+      model_files_changed: '운영 모델 파일 변경',
     } as Record<string, string>,
   },
   pretrained: {

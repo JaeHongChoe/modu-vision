@@ -3,6 +3,7 @@
  * 용어는 messages.ts 머리말의 용어집을 따른다 (놓친 불량 / 과검출 / 재검 / 합격 / 불합격 / 확신도 / 검증 사진).
  */
 import type { OutcomeCounts } from './api/evaluationCharts';
+import { shareText } from './domain/resultDecision';
 import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
 import { num } from './domain/num';
@@ -99,6 +100,7 @@ export const evalCharts = {
     passed: '자동 합격 양품',
   },
   tileOf: (n: number, of: number, what: string) => `${what} ${num(of)}장 중 ${pct(n, of)}`,
+  tileMissed: (n: number, of: number) => `검증 불량 ${num(of)}장 중 ${shareText(n, of)}`,
   tileReviewSplit: (good: number, defect: number) => `양품 ${num(good)}장 · 불량 ${num(defect)}장`,
   delta: (d: number) =>
     d === 0
@@ -108,7 +110,7 @@ export const evalCharts = {
   photoCount: (n: number) => `${num(n)}장`,
 
   missedCost: (missed: number, defects: number) =>
-    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${num(missed)}장(${pct(missed, defects)})이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
+    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${num(missed)}장(${shareText(missed, defects)})이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
   missedCostTitle: (n: number) => `자동 합격을 허용하면 불량 ${num(n)}장이 합격 처리됩니다`,
   missedListTitle: '합격 처리되는 불량 사진',
   noMissed: '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',

@@ -218,6 +218,7 @@ def test_webhook_payload_of_waiting_pass(reviewers, monkeypatch):
     check("합격" not in rows, rows)
 
 
+@pytest.mark.usefixtures("line_passes")
 def test_old_named_part_replay(reviewers, monkeypatch):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
@@ -241,7 +242,7 @@ def test_old_named_part_replay(reviewers, monkeypatch):
         # And it carried a person's pass, which this release does not (C1; adjusted by the worker).
         as_an_earlier_release_answered(patch)
         prior = send().raise_for_status().json()
-    assert prior["partId"] == "sample" and prior["carriedDecision"]["sourceRun"] == run_id(run)
+    assert prior["partId"] == "sample" and prior["decisionSourceRun"] == run_id(run)
     assert prior["verdict"] == "합격"
     _restart(project, upgrade=True)
     replay = send()

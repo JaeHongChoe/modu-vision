@@ -6,6 +6,7 @@ import pytest
 
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.api.v2 import field_tally
 from backend.api.v2.history_entries import timed
 
 
@@ -839,11 +840,13 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         original = evidence._recount
         recounts = []
 
+        whole = evidence._count_again
+
         def recount(*args):
             recounts.append(args[1])
-            return original(*args)
+            return whole(*args)
 
-        monkeypatch.setattr(evidence, "_recount", recount)
+        monkeypatch.setattr(evidence, "_count_again", recount)
 
         def add(i, visual, *, rejected=False):
             ident = f"photo-{i:04d}"
@@ -857,7 +860,8 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
 
         first = add(0, "0000")
         other = add(1, "00ff")
-        assert other["fieldAssignment"]["newBundle"]
+        assert other["fieldAssignment"]["newBundle"] and recounts == [cfg["key"]]   # the first photo of the rule
+        recounts.clear()
         # A group takes at most BUNDLE_PHOTO_CAP photos (the real cap is on): these views fill the first one.
         for i in range(2, evidence.BUNDLE_PHOTO_CAP + 1):
             view = add(i, "000f", rejected=i % 2 == 0)
@@ -868,24 +872,19 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         assert not recounts
         assert evidence.read(db, cfg["key"])["approximateUnits"]
         confirm(db, other, "NG")
-        assert recounts and evidence.read(db, cfg["key"])["missed"] == 1
-        recounts.clear()
-        # With answers to count, the first photo that ties this bundle to the full one is replayed, whoever answers it.
-        # The later photos of the bundle tie nothing new.
+        assert not recounts and evidence.read(db, cfg["key"])["missed"] == 1   # nor does a decision (R117)
+        # The first photo that ties this bundle to the full one changes the count, whoever answers it (``add`` compares it with
+        # the count of all records). The later photos of the bundle tie nothing new.
         tie = add(26, "000f", rejected=True)["fieldAssignment"]
         assert (tie["bundle"], tie["linkedBundles"]) == (other["fieldAssignment"]["bundle"], [first["fieldAssignment"]["bundle"]])
-        assert recounts
-        recounts.clear()
         assert add(27, "000f", rejected=True)["fieldAssignment"]["bundle"] == tie["bundle"]
-        assert not recounts
         add(28, "000f")
-        assert recounts
         confirm(db, other, None)
         add(29, "000f")
+        assert not recounts
         cfg["reentryAt"] = other["fieldAssignment"]["assignedAt"]
-        recounts.clear()
         add(30, "000f", rejected=True)
-        assert recounts
+        assert recounts   # what is kept was counted for another date
 
 
 def test_matching_keeps_exact_then_visual_priority_and_scope_after_index_upgrade(tmp_path):
@@ -1026,6 +1025,7 @@ def _store(db, ident, change, **fields):
     change(row["fieldAssignment"])
     row.update(fields)
     db.execute("update mes.decisions set body=? where id=?", (json.dumps(row), ident))
+    field_tally.drop(db, row["fieldAssignment"]["key"])   # written past the count, which keeps what it read of each record
     return row
 
 
@@ -1036,8 +1036,8 @@ def _store(db, ident, change, **fields):
     (lambda a: a.pop("excluded"), False),
 ], ids=("no automaticPass", "automaticPass is a text", "no wouldPass", "no excluded"))
 def test_a_waiting_candidate_with_a_damaged_assignment_is_kept_and_stops_no_other(tmp_path, change, counted):
-    """One damaged record beside sound ones. Nothing raises, the photo stays within reach until a person has decided it, and the
-    sound records count as if it was not there. Where only ``automaticPass`` is missing its verdict says that it waits."""
+    """One damaged record beside sound ones. Nothing raises, the photo stays within reach until a person has decided it, and it
+    holds back the catches of the others until then: losing the assignment makes no rule more favorable (J6-4)."""
     with ledger.connection(tmp_path) as db:
         cfg, _ = _held_again(db)
         confirm(db, json.loads(db.execute("select body from mes.decisions where id='a'").fetchone()[0]), "OK")
@@ -1050,8 +1050,8 @@ def test_a_waiting_candidate_with_a_damaged_assignment_is_kept_and_stops_no_othe
         confirm(db, _reject(db, cfg, "c", group="part-c"), "NG")
         data = evidence.read(db, cfg["key"])
         assert data == evidence._recount(db, cfg["key"], None)
-        assert data["caught"] == before + (not counted)
-        assert (data.get("waitingForReview") or {}).get("decisionId") == ("other-1" if counted else None)
+        assert data["caught"] == before
+        assert (data.get("waitingForReview") or {}).get("decisionId") == "other-1"
         db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격') where id='other-1'")
         # A sound pass that nobody was asked about waits for nobody; one that cannot be read is held (``legible``).
         assert evidence.pending_run_review(db, "other", {}) is not counted

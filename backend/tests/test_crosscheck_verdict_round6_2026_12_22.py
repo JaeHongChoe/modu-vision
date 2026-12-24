@@ -546,7 +546,7 @@ def test_named_repeat_can_be_decided_after_upgrade(reviewers, monkeypatch):
     with monkeypatch.context() as earlier:
         as_an_earlier_release_answered(earlier)
         item = infer(api, base)("old", "part.png")
-    assert item["verdict"] == "합격" and item["carriedDecision"]["sourceRun"] == run_id(run)
+    assert item["verdict"] == "합격" and item["decisionSourceRun"] == run_id(run)
     identifier = item["decisionId"]
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=json_set(body,'$.partId','sample') where id=?", (identifier,))

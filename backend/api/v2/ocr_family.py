@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from backend.assistant.catalogue import policy
+from backend.engine import model_files
 from . import routes, store
 from .display_names import model_number, model_reference
 from .errors import ApiV2Error
@@ -130,11 +131,7 @@ def assets():
 
 
 def read(project, model):
-    return json.loads(
-        (Path(project["models_dir"]) / model / "recipe.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    return model_files.settings(Path(project["models_dir"]) / model / "recipe.json")
 
 
 def installed_pair(detector, recognizer):
@@ -328,12 +325,12 @@ def create_reader(project_id: str, request: Request, body: Reader):
                 for pid, original in evidence.items()
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
+            from . import designation, model_binding
             store.add_job(fresh, model, "training", last_state="done", ocr=True)
             for sample in body.calibration:
                 fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
                     revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts
                 )
-            from . import designation
             designate = not fresh.get("activeModelId") and designation.can_designate(
                 fresh, getattr(request.state, "team_actor", None)
             )
@@ -341,7 +338,8 @@ def create_reader(project_id: str, request: Request, body: Reader):
             if expected is not None and expected != ("1" if designate else "0"):
                 raise ApiV2Error(412, "revision_changed", "운영 리더 지정 상태나 지정 권한이 바뀌어 리더를 만들지 않았습니다.")
             if designate:
-                designation.record_designation(project, fresh, request, model, origin="reader")
+                designation.record_designation(project, fresh, request, model, origin="reader",
+                                               files=model_binding.identity(project, model))
     except BaseException:
         shutil.rmtree(root)
         raise

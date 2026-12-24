@@ -266,6 +266,7 @@ class Site:
             Path(self.decoder).touch()
             self.camera["camera"]["ffmpeg"] = self.decoder
         self.ntp(True)
+        self.running = {}
         self.collector(camera="up")
 
     def ntp(self, synchronized):
@@ -278,12 +279,16 @@ class Site:
     def collector(self, *, age=0.0, **values):
         data = {"camera": "up", "kind": "ffmpeg", "trigger": "free", "lastError": None, "frames": 120,
                 "delivered": 4, "updatedAt": time.time() - age, **values}
-        self.collector_status.write_text(json.dumps(data), encoding="utf-8")
+        self._status(self.collector_status, data, age)
 
     def gateway(self, *, age=0.0, **values):
         data = {"mode": self.settings["mode"], "connected": True, "linkError": None, "heartbeatAge": .1,
                 "updatedAt": time.time() - age, **values}
-        self.gateway_status.write_text(json.dumps(data), encoding="utf-8")
+        self._status(self.gateway_status, data, age)
+
+    def _status(self, path, data, age):
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.running[path] = None if age else data
 
     def write(self):
         site, camera = self.folder / "site.toml", self.folder / "camera.toml"
@@ -294,6 +299,12 @@ class Site:
     def check(self, monkeypatch, *, camera=True):
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
         site, camera_file = self.write()
+        if os.name == "nt":
+            # Each check starts PowerShell there, so a few checks take longer than a status file counts as
+            # current. A running service keeps writing its file; one written with an age stays stale.
+            for path, data in self.running.items():
+                if data is not None:
+                    path.write_text(json.dumps({**data, "updatedAt": time.time()}), encoding="utf-8")
         rows, failed = run(Context(site, camera_file if camera else None, self.key))
         return {name: (status, detail) for name, status, detail in rows}, failed
 
@@ -523,7 +534,7 @@ def test_plc_states_from_the_gateway_status_file(line_pc, monkeypatch):
         site.settings["mode"] = mode
         rows, failed = site.check(monkeypatch)
         _expect(rows, "plc", "pass", "게이트웨이를 시작한 뒤")
-        assert not failed
+        assert not failed, rows
 
 
 def test_spool_faults(line_pc, monkeypatch, tmp_path):

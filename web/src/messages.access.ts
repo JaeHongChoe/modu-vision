@@ -244,7 +244,9 @@ export const settings = {
 
   copies: {
     summary: '합격 사본 확인 이력',
-    note: '합격 폴더에 없던 사본의 조치 내용을 봅니다.',
+    note: '합격 폴더에 없던 사본과 등록 해제한 폴더에 남은 사본의 조치 내용을 봅니다.',
+    removed: (folder: string, file: string) =>
+      `등록 해제한 폴더 '${folder}'에서 꺼낸 사본 · ${file}`,
     lead: '프로젝트 접근 이력에 남은 최근 최대 10,000건 중 확인 기록을 최신순으로 표시합니다.',
     failed: '합격 사본 확인 이력을 읽지 못했습니다.',
     empty: '보관된 이력에 합격 사본을 확인한 기록이 없습니다.',
