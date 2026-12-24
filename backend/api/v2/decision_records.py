@@ -1281,14 +1281,17 @@ def _stops(project, rows, modes):
     return found
 
 
-def _held_now(row, stop):
-    """A shown record with its current verdict: re-check and the reason of ``stop``, when there is one. A sample assignment
-    that says nothing, or that was taken back, is shown as none."""
-    from . import pass_stops
-
-    assignment = field_evidence.assigned(row)
+def _sample_shown(row, assignment):
+    """A sample assignment that says nothing, or that was taken back, is shown as none. ``assignment``: as the record holds
+    it (``assigned``), read before anything of it is hidden from the reader (``hide_pending_prediction``)."""
     if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
         row["fieldAssignment"] = None
+
+
+def _held_now(row, stop):
+    """A shown record with its current verdict: re-check and the reason of ``stop``, when there is one."""
+    from . import pass_stops
+
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
@@ -1301,7 +1304,9 @@ def stands_now(project, state, db, record):
     from . import pass_stops
 
     stop = pass_stops.shown(pass_stops.Stops(project, state, db).reason(record), record.get("fieldAssignment"))
-    return _held_now(dict(record), stop)
+    row = dict(record)
+    _sample_shown(row, field_evidence.assigned(row))
+    return _held_now(row, stop)
 
 
 def decision_response(request, project, rows, limit, format):
@@ -1351,6 +1356,7 @@ def decision_response(request, project, rows, limit, format):
         assignment = field_evidence.assigned(row)
         if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
+        _sample_shown(row, assignment)
         _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None)
         model_id = row["modelId"]
         if row.get("modelDisplayName"):

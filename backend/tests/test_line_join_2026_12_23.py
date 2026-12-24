@@ -507,6 +507,9 @@ def test_a_change_of_a_line_record_is_noted_once_and_only_when_it_is_written(sen
                    sent_again=again,
                    a_photo=lambda: decide_photo(api, later(api, base, "again.png"), "OK").raise_for_status())
     assert {name: noted(change) for name, change in changes.items()} == dict.fromkeys(changes, [])
+    said = vote(api, base, first, None, 2).raise_for_status().json()   # the answer to a person is the row of the list
+    assert decision_records.sample_unreadable(recorded(project, first))
+    assert said["fieldAssignment"] is None and listed(api, base, first)["fieldAssignment"] is None
 
 
 def test_nothing_is_counted_or_taken_out_of_the_count_without_evidence(sender, monkeypatch):  # noqa: F811
