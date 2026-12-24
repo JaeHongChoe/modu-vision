@@ -1710,7 +1710,7 @@ def announce(directory, identifier):
     if (directory / FILE).is_file():
         with connection(directory) as db:
             db.execute("begin immediate")
-            restored_passes.agreement(db, identifier, True)
+            restored_passes.agreement(db, identifier, False)
             row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
             if row:
                 queue_notice(db, identifier, row[0])
@@ -1725,6 +1725,8 @@ def agreement_stored(directory, identifier):
     try:
         if (directory / FILE).is_file():
             with connection(directory) as db:
+                if not restored_passes.marked(db, identifier):
+                    return
                 db.execute("begin immediate")
                 restored_passes.agreement(db, identifier, True)
                 row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()

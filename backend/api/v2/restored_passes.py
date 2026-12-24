@@ -96,7 +96,6 @@ def mark(db, runs):
         except sqlite3.DatabaseError as exc:
             logging.getLogger(__name__).warning("The inspection %s was read up to photo %s only (%s)", path.parent.name,
                                                 photos[-1][0] if photos else 0, type(exc).__name__)
-            continue
         for pid, in photos:
             _add(db, f"{path.parent.name}-{pid}", said.get(pid, set()))
         # (A backup of a restored server on which no photo arrived yet: this one goes on above the numbers of that one.)
@@ -164,7 +163,8 @@ def lying(db, folder, fd):
     """The latest change time (nanoseconds) among what lay in this input folder when the project first looked into it after its
     restore: a file up to it lay there. 0: the project was never restored. None: a part of the folder cannot be read, so nobody
     knows, and the next look is the first one. Another folder under the same name is a new one (its file number)."""
-    return 0
+    if not floor(db):
+        return 0
     key = folder, str(os.fstat(fd).st_ino)
     row = db.execute("select latest from mes.restored_folders where folder=? and inode=?", key).fetchone()
     if row:
@@ -202,7 +202,13 @@ def waits(db, identifier, body):
     row = db.execute("select said,agreed from mes.restored_records where id=?", (identifier,)).fetchone()
     if row is None or row[1]:
         return False
-    return not _decided(record_recovery.readable(body) or {}) - {tuple(word) for word in json.loads(row[0])}
+    history = (record_recovery.readable(body) or {}).get("overrideHistory")
+    acts = [(entry.get("revision", place), entry, entry["act"]) for place, entry in enumerate(history, 1)
+            if isinstance(entry, dict) and isinstance(entry.get("act"), dict)] if isinstance(history, list) else []
+    undone = [act.get("target") for _, _, act in acts if act.get("kind") == verdicts.UNDO]
+    new = {(str(entry.get("actor")), entry["at"]) for revision, entry, act in acts if revision not in undone
+           and act.get("kind") in (verdicts.DECIDE, verdicts.AGREE, verdicts.SETTLE)}
+    return not new - {tuple(word) for word in json.loads(row[0])}
 
 
 def marked(db, identifier):

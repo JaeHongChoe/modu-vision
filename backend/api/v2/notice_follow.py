@@ -425,7 +425,7 @@ def corrected(directory):
     from . import decision_records
 
     with decision_records.connection(directory) as db:
-        return not db.execute("select 1 from mes.hook where url is not null").fetchone() or not (
+        return not db.execute("select 1 from mes.hook").fetchone() or not (
             db.execute("select 1 from mes.notice_told where verdict in (?,?) limit 1", PASS).fetchone()
             or db.execute("select 1 from mes.outbox where follow=1 and attempts=0 limit 1").fetchone())
 
