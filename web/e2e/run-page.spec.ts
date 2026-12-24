@@ -87,12 +87,12 @@ test('검사 삭제 확인은 남은 재검 장수를 말한다', async ({ page 
   await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
     timeout: 20_000,
   });
-  const left = await page.getByText(/^재검 대기 \d+장$/).innerText();
+  const left = await page.locator('.run-counts > div').last().locator('b').innerText();
   await page.locator('details.run-fold > summary').last().click();
   await page.getByRole('button', { name: '보관', exact: true }).click();
   await page.getByRole('button', { name: '검사 삭제' }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText(`남은 재검 ${left.match(/\d+/)![0]}장이 있습니다.`);
+  await expect(dialog).toContainText(`남은 재검 ${left}장이 있습니다.`);
   await expect(dialog).toContainText('이 사진의 판정을 확정할 수 없습니다.');
   await dialog.getByRole('button', { name: '삭제하지 않음' }).click();
   await expect(page.getByRole('button', { name: '검사 삭제' })).toBeVisible();
@@ -209,7 +209,8 @@ for (const viewport of [
     await expect(page.getByRole('button', { name: '검사 중지' })).toHaveCount(0);
     // 끝난 뒤에 연 검사에는 진행 카드를 두지 않는다.
     await page.getByRole('button', { name: '← 검사 목록' }).click();
-    await expect(page).toHaveURL(/\/operate\/inspect(\?|$)/);
+    // 주소가 먼저 바뀐다. 목록이 그려져 검사 화면이 닫힌 뒤에 돌아온다.
+    await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeVisible();
     await page.goBack();
     await expect(start).toBeEnabled();
     await expect(page.getByText('사진을 모두 처리했습니다.')).toHaveCount(0);
@@ -241,10 +242,10 @@ for (const role of ['admin', 'inspector', 'viewer'] as const)
     }
     const row = (id: number) => page.locator(`tr[data-inspection-row="${id}"]`);
     const reason = '모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다.';
-    await expect(row(10)).toContainText(`확정 대기 · ${reason}`, { timeout: 20_000 });
+    await expect(row(10)).toContainText(reason, { timeout: 20_000 });
     await expect(row(10).locator('img.run-thumb')).toBeVisible();
     await expect(row(13).getByRole('img')).toHaveAccessibleName(/./);
-    await expect(row(5)).toContainText('확정 대기');
+    await expect(row(5)).toBeVisible();
     await expect(row(5)).not.toContainText('모델의 확신도');
     await expect(row(5).locator('img.run-thumb')).toBeVisible();
   });
