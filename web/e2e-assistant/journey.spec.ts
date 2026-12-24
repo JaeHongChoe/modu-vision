@@ -75,11 +75,21 @@ async function toolsSpan(page: Page): Promise<[number, number]> {
 }
 
 // Every assistant action that changes stored data waits for a card listing exactly what it will write.
+/**
+ * 사람처럼 승인 단추를 화면에 두고 누른다. 단추 줄이 화면에 나온 뒤 0.4초가 지나야 켜지는데,
+ * Playwright의 click은 켜지기를 먼저 기다리고 그다음에 스크롤하므로 화면 밖의 단추를 끝없이 기다린다.
+ */
+async function pressApprove(card: Locator) {
+  const button = card.getByRole('button', { name: '승인하고 실행' });
+  await button.scrollIntoViewIfNeeded({ timeout: 30000 });
+  await button.click({ timeout: 30000 });
+}
+
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
   await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
-  await card.getByRole('button', { name: '승인하고 실행' }).click();
+  await pressApprove(card);
 }
 
 async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하게') {
@@ -91,7 +101,7 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   const value = values.locator('dl > div').filter({ hasText: '학습 방식' }).locator('bdi');
   await expect(value).toBeVisible();
   await expect(value).toHaveText(speed);
-  await card.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
+  await pressApprove(card);
 }
 
 async function ask(page: Page, text: string) {
@@ -788,6 +798,8 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(card.getByRole('button', { name: '거절' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeFocused();
+      // 카드가 화면에 나온 뒤 0.4초 동안은 키보드로도 승인을 받지 않는다.
+      await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeEnabled();
       await page.keyboard.press('Enter');
       await expect(panel.getByRole('heading', { name: '도우미의 답변' }).last()).toBeVisible({
         timeout: 60000,
