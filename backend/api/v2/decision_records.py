@@ -955,7 +955,7 @@ def decisions(project_id: str, request: Request,
                     row["reservedTraining"] = digest in training or db.execute(
                         "SELECT 1 FROM photos WHERE digest=? LIMIT 1", (digest,)
                     ).fetchone() is not None
-    return decision_response(request, project, rows, limit, format, bodies)
+    return decision_answer(request, project, rows, limit, format, bodies)
 
 
 _uninterpreted = set()   # the records named in the log by this process
@@ -1340,19 +1340,20 @@ def stands_now(project, state, db, record):
     return _held_now(row, stop)
 
 
-def decision_response(request, project, rows, limit, format, bodies=()):
-    """Use the same page and display policy for browsing, searching and downloading. ``bodies``: the text of ``rows`` as
-    the ledger keeps it. A file is complete, and compared once more with it, before its first byte is sent."""
+def decision_answer(request, project, rows, limit, format, bodies=()):
+    """The page, or the file. ``bodies``: the text of ``rows`` as the ledger keeps it. A file is complete, and compared
+    once more with it, before its first byte is sent."""
     if format == "json":
-        return _decision_response(request, project, rows, limit, format)
+        return decision_response(request, project, rows, limit, format)
     with leaving.moment(project, records=dict(zip((row["decisionId"] for row in rows[:limit]), bodies))) as moment:
-        response = _decision_response(request, project, rows, limit, format, moment)
+        response = decision_response(request, project, rows, limit, format, moment)
         if not moment.holds():
             raise leaving.Changed
         return response
 
 
-def _decision_response(request, project, rows, limit, format, moment=None):
+def decision_response(request, project, rows, limit, format, moment=None):
+    """Use the same page and display policy for browsing, searching and downloading."""
     from . import pass_stops
 
     directory = store.v2_dir(project)

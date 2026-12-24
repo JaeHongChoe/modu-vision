@@ -645,5 +645,5 @@ def search_decisions(project_id: str, request: Request,
         found = [(item, body) for (body,) in db.execute(
             "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
             + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
-    return decision_records.decision_response(
+    return decision_records.decision_answer(
         request, project, [item for item, _ in found], limit, format, [body for _, body in found])
