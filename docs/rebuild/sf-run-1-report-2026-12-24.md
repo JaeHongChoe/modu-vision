@@ -233,6 +233,7 @@ section; nothing had to be changed. The two sentences the examiner named are cor
 |---|---|---|
 | Hosted, run 51604267018, commit `c4ac036c9` | `mvg team` with second-check, waiting-pass, review-claude-guard | 5 passed, 0 failed, 0 skipped |
 | Hosted, run 51605376580, commit `c4ac036c9` | `mvg browser` with run-page, review-steady, progress-time, narrow, apply, viewer, project-access, second-check, work-layout | 99 passed, 0 failed, 0 skipped |
+| Hosted, run 51607417307, the same pages and tests with this report | `mvg web`: typecheck, lint, unit tests, build | passed |
 | Development server, the same pages and tests | `run-page.spec.ts` | 18 passed, 0 failed, 0 skipped |
 | Development server, earlier condition of R1 put back | the two new cases of R1 | 2 failed as intended |
 

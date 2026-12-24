@@ -40,7 +40,7 @@ import { ReviewClaim } from '../inspection/ReviewClaim';
 import { CarryMarker } from '../inspection/CarryPanel';
 import { AppliedRegion, ReviewedRegion } from '../inspection/InspectionRegionNotice';
 import { WatchHistory } from '../inspection/WatchHistory';
-import { RunReadError, RunReadNotice } from '../inspection/RunReadError';
+import { LinkedReadNotice, RunReadError, RunReadNotice } from '../inspection/RunReadError';
 import { keepsPage } from '../inspection/keepRead';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
@@ -50,6 +50,7 @@ import { useFitHeight } from '../data/useFitHeight';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { useReviewRows } from '../inspection/useRunRows';
 import { useReviewEntry, useReviewReturn } from '../inspection/useReviewEntry';
+import { useStartWait } from '../inspection/useStartWait';
 import { formatRunName, formatShortId } from '../../domain/format';
 import { modelOpinion } from '../../domain/reviewOpinion';
 import { watchHistory } from '../../messages.inspect';
@@ -550,7 +551,7 @@ function ClaimedInspection({
   const readOnly = project.access && !project.access.actions.includes('inspect');
   return (
     <>
-      {error && <RunReadNotice error={error} onRetry={retry} tabs={false} />}
+      <LinkedReadNotice error={error} onRetry={retry} />
       {readOnly ? (
         <ReadOnlyInspectionPhoto project={project} run={run.data} row={row} />
       ) : (
@@ -766,14 +767,16 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
     reviewing: active !== null,
   });
   const first = list.firstPending;
-  useReviewEntry(list.rows, first, setActive);
+  const startWait = useStartWait(run, list);
+  useReviewEntry(list.rows, startWait ? undefined : first, setActive);
   const openRow = useReviewReturn(active, setActive);
   const inspect = project.access?.actions.includes('inspect');
-  // 재검과 불합격 목록은 따로 답한다. 판정이 바뀐 사진이 잠시 어느 쪽에도 없으면 마지막으로 찾은 행을 보인다.
+  // 재검과 불합격 목록은 따로 답한다. 판정이 바뀐 사진이 잠시 어느 쪽에도 없으면
+  // 다시 읽는 동안에만 마지막으로 찾은 행을 보인다. 다 읽어도 없으면(읽은 쪽 뒤에 있으면) 예전 판정을 보이지 않고 닫는다.
   const found = active === null ? undefined : list.rows.find((r) => r.id === active);
   const [lastFound, setLastFound] = useState<InspectionRow>();
   if (found && found !== lastFound) setLastFound(found);
-  const opened = found ?? (lastFound?.id === active ? lastFound : undefined);
+  const opened = found ?? (list.refreshing && lastFound?.id === active ? lastFound : undefined);
   if (!inspect && opened)
     return (
       <ReadOnlyInspectionPhoto
@@ -824,9 +827,12 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
         <strong>{inspection.needsAttention(run.reviewCount)}</strong>
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
         {inspect && first && !list.error && !list.loading && (
-          <Button variant="primary" onClick={() => setActive(first.id)}>
+          <Button variant="primary" disabled={startWait} onClick={() => setActive(first.id)}>
             {inspection.reviewStart}
           </Button>
+        )}
+        {inspect && first && !list.error && !list.loading && startWait && (
+          <p className="small muted">{inspection.reviewLoading}</p>
         )}
       </div>
       {run.trial && <p className="small">{operation.trial.note}</p>}

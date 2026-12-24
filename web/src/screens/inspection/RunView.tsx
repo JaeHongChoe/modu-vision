@@ -10,6 +10,7 @@ import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
+import { useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedRegion } from './InspectionRegionNotice';
@@ -174,7 +175,8 @@ function Run({
   const open = openReviewCount(run);
   const pendingStart = open > 0;
   const first = list.firstPending;
-  useReviewEntry(list.rows, first, setReview);
+  const startWait = useStartWait(run, list);
+  useReviewEntry(list.rows, startWait ? undefined : first, setReview);
   const openRow = useReviewReturn(review, setReview);
   const [page, setPage] = useState(0);
   const [carriedView, setCarriedView] = useState<CarriedView>('with');
@@ -429,8 +431,8 @@ function Run({
               total={run.reviewCount}
               allClaimed={list.allClaimed}
               hasProcessingFailure={list.hasProcessingFailure}
-              disabled={!first || !!list.pendingError}
-              loading={!first && !list.pendingError && list.pendingLoading}
+              disabled={!first || startWait || !!list.pendingError}
+              loading={startWait || (!first && !list.pendingError && list.pendingLoading)}
               onStart={() => {
                 if (!first) return;
                 if (carriedView === 'only') {

@@ -14,6 +14,8 @@ export interface RunFaults {
   refuse: Partial<Record<Watched, { code: string; message: string }>>;
   /** 응답을 화면에 주기 전에 고친다. */
   change: Partial<Record<Watched, (value: never, ...args: never[]) => unknown>>;
+  /** 가짜 서버 대신 답한다. 예시 자료에 없는 검사(종류 분류)의 확정을 받을 때 쓴다. */
+  instead: Partial<Record<Watched, (...args: never[]) => unknown>>;
   /** 요청한 시각 (ms) */
   asked: Record<Watched, number[]>;
 }
@@ -31,6 +33,7 @@ export function createFakeApi(options: FakeOptions) {
     api,
     refuse: {},
     change: {},
+    instead: {},
     asked: { getInspection: [], getProject: [], listInspectionRows: [], decideInspection: [] },
   };
   window.runFaults = faults;
@@ -43,7 +46,7 @@ export function createFakeApi(options: FakeOptions) {
         faults.asked[watched].push(performance.now());
         const refused = faults.refuse[watched];
         if (refused) throw new ApiError(refused.code, refused.message);
-        const answer: unknown = await value.apply(target, args);
+        const answer: unknown = await (faults.instead[watched] ?? value).apply(target, args);
         const change = faults.change[watched];
         return change ? change(answer as never, ...args) : answer;
       };

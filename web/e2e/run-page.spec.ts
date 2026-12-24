@@ -108,7 +108,7 @@ const heading = (page: Page) => page.locator('.review h2').first();
 
 /**
  * 확인을 연 채 연결이 끊겼다가 돌아온다. 보던 사진이 그대로여야 한다. 안내는 운영 탭 줄에서는 단추를 옮기지 않고,
- * 탭이 없는 링크 화면(`linked`)에서는 확인 위에 자기 줄을 차지한다.
+ * 탭이 없는 링크 화면(`linked`)에서는 확인 위에 자기 줄을 차지한다. 연결이 돌아올 때는 어느 화면에서도 단추가 움직이지 않는다.
  */
 async function dropDuringReview(page: Page, linked = false) {
   const photo = await heading(page).innerText();
@@ -133,10 +133,15 @@ async function dropDuringReview(page: Page, linked = false) {
   await expect(notice).toBeVisible();
   await expect(page.locator('.review')).toBeVisible();
   await expect(page.getByText('불러오지 못했습니다', { exact: true })).toHaveCount(0);
+  // 확정하면 다음 사진으로 넘어가 옆 칸의 글이 달라진다. 연결이 돌아오기 직전의 자리와 견준다.
+  const shown = await heading(page).innerText();
+  const during = await reject.boundingBox();
   await setConnection(page, true);
   await notice.getByRole('button', { name: '다시 시도' }).click();
   await expect(notice).toHaveCount(0);
   await expect(page.locator('.review')).toBeVisible();
+  await expect(heading(page)).toHaveText(shown);
+  expect(await reject.boundingBox()).toEqual(during);
 }
 
 test('연결이 끊겨도 열어 둔 확인을 닫지 않는다: 관리자', async ({ page }) => {
@@ -163,41 +168,159 @@ test('연결이 끊겨도 링크로 연 사진을 닫지 않는다', async ({ pa
   await dropDuringReview(page, true);
 });
 
-test('1366×768에서 연결 안내는 링크로 연 사진의 문장과 단추를 가리지 않는다', async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await setAssistant(page, true);
+/**
+ * 종류를 고르는 검사로 바꾸어 링크로 연 사진을 본다. 예시 자료에는 그런 검사가 없으므로 종류의 확정은 시험이 받아 적는다
+ * (`document.body.dataset.decided`).
+ */
+async function openLinkedKinds(page: Page, count: number) {
   await startFolderRun(page);
   await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
     timeout: 20_000,
   });
+  await page.evaluate((n) => {
+    const { api, change, instead } = window.runFaults;
+    const classes = Array.from({ length: n }, (_, i) => `종류 ${i + 1}`);
+    change.getInspection = (run: object) => ({ ...run, mode: 'sorting', classes });
+    instead.decideInspection = (async (...args: Parameters<typeof api.decideInspection>) => {
+      document.body.dataset.decided = (document.body.dataset.decided ?? '') + `[${args[3]}]`;
+      return { ...(await api.decideInspection(args[0], args[1], args[2], 'NG', args[4])) };
+    }) as never;
+  }, count);
   await openLinkedPhoto(page, '5');
   await expect(heading(page)).toContainText('No. 5');
-  await setConnection(page, false);
-  const notice = page.getByRole('alert').filter({ hasText: KEPT });
-  await expect(notice).toBeVisible({ timeout: 20_000 });
-  const covered = () =>
-    notice.evaluate((alert) => {
-      const box = alert.getBoundingClientRect();
-      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      const under: string[] = [];
-      while (texts.nextNode()) {
-        const text = texts.currentNode;
-        if (!text.textContent?.trim() || alert.contains(text)) continue;
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        for (const r of range.getClientRects())
-          if (r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom)
-            under.push(text.textContent.trim());
-      }
-      return under;
+  await expect(page.locator('.decide-btn.kind')).toHaveCount(count);
+  await expect(page.locator('.decide-btn.kind').first()).toBeEnabled();
+}
+
+for (const viewport of [
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+])
+  for (const count of [4, 12])
+    test(`연결 안내가 나타나고 사라지는 순간에 고르지 않은 종류가 확정되지 않는다: ${viewport.width}, 종류 ${count}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await setAssistant(page, false);
+      await openLinkedKinds(page, count);
+      const kinds = page.locator('.decide-btn.kind');
+      const places = () =>
+        kinds.evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+        );
+      const middle = (box: { x: number; y: number; width: number; height: number }) =>
+        [box.x + box.width / 2, box.y + box.height / 2] as const;
+      const decided = () => page.evaluate(() => document.body.dataset.decided ?? '');
+      /**
+       * 안내의 역할이 바뀌어 그려진 바로 그때, 멈춰 있는 포인터의 자리를 누른다. 손이 떨려 2픽셀 움직인 것으로 한다.
+       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 누른다. 처음 자리에 있던 단추의 이름을 돌려준다.
+       */
+      const pressWhen = (
+        role: 'alert' | 'status',
+        [x, y]: readonly [number, number],
+        then?: string,
+      ) =>
+        page.evaluate(
+          ([wanted, left, top, next]) =>
+            new Promise<string>((resolve) => {
+              const press = (at: Element, clientX: number, clientY: number) => {
+                const init = { bubbles: true, cancelable: true, clientX, clientY, detail: 1 };
+                for (const type of ['pointermove', 'pointerdown', 'pointerup', 'click'])
+                  at.dispatchEvent(new PointerEvent(type, { ...init, pointerType: 'mouse' }));
+              };
+              const look = () => {
+                if (!document.querySelector(`.run-read-notice [role="${wanted}"]`))
+                  return requestAnimationFrame(look);
+                const at = document.elementFromPoint(left, top)!;
+                press(at, left + 2, top);
+                const other = document.querySelector(`.decide-btn[aria-label="${next}"]`);
+                if (other) {
+                  const box = other.getBoundingClientRect();
+                  press(other, box.x + box.width / 2, box.y + box.height / 2);
+                }
+                resolve(at.closest('button')?.getAttribute('aria-label') ?? '');
+              };
+              look();
+            }),
+          [role, x, y, then ?? ''] as const,
+        );
+
+      const before = await places();
+      const photo = await heading(page).innerText();
+      // 아래 줄의 종류를 고르려고 포인터를 올려 둔다. 안내가 나타나면 윗줄의 종류가 그 밑으로 내려온다.
+      const labels = await kinds.evaluateAll((all) =>
+        all.map((b) => b.getAttribute('aria-label')!),
+      );
+      const target = middle(before[2]!);
+      await page.mouse.move(...target);
+      await page.evaluate((refused) => {
+        window.runFaults.refuse = { getInspection: refused };
+      }, UNREACHABLE);
+      // 그 누름은 버리고, 고른 종류로 옮겨 누르면 곧바로 받는다.
+      expect(await pressWhen('alert', target, labels[2])).toBe(labels[0]);
+      await expect.poll(decided).toBe('[종류 3]');
+      await expect(heading(page)).not.toHaveText(photo);
+      await expect(kinds.first()).toBeEnabled();
+
+      // 연결이 돌아와도 단추는 제자리에 있다. 그 순간의 누름은 고른 종류로 받는다.
+      const during = await places();
+      const aimed = middle(during[1]!);
+      await page.mouse.move(...aimed);
+      await page.evaluate(() => {
+        window.runFaults.refuse = {};
+      });
+      expect(await pressWhen('status', aimed)).toBe(labels[1]);
+      await expect.poll(decided).toBe('[종류 3][종류 2]');
+      expect((await places()).map((box) => box.y)).toEqual(during.map((box) => box.y));
+      await expect(page.locator('.run-read-notice')).toHaveText(/최신 내용을 다시 불러왔습니다\.$/);
     });
-  expect(await covered()).toEqual([]);
-  await expect(page.locator('.review .held-note').first()).toContainText('자동 합격 보류 중');
-  await page.locator('.review').getByText('근거 보기').first().click({ trial: true });
-  // 확정 단추는 안내가 있어도 첫 화면에 다 보인다.
-  for (const name of ['합격으로 확정', '불합격으로 확정'])
-    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
-});
+
+for (const open of [false, true])
+  test(`1366×768에서 연결 안내는 링크로 연 사진의 문장과 단추를 가리지 않는다: 도우미 칸 ${open ? '열림' : '닫힘'}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await setAssistant(page, open);
+    await startFolderRun(page);
+    await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
+      timeout: 20_000,
+    });
+    await openLinkedPhoto(page, '5');
+    await expect(heading(page)).toContainText('No. 5');
+    await setConnection(page, false);
+    const notice = page.getByRole('alert').filter({ hasText: KEPT });
+    await expect(notice).toBeVisible({ timeout: 20_000 });
+    const covered = () =>
+      notice.evaluate((alert) => {
+        const box = alert.getBoundingClientRect();
+        const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const under: string[] = [];
+        while (texts.nextNode()) {
+          const text = texts.currentNode;
+          if (!text.textContent?.trim() || alert.contains(text)) continue;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          for (const r of range.getClientRects())
+            if (
+              r.right > box.left &&
+              r.left < box.right &&
+              r.bottom > box.top &&
+              r.top < box.bottom
+            )
+              under.push(text.textContent.trim());
+        }
+        return under;
+      });
+    expect(await covered()).toEqual([]);
+    await expect(page.locator('.review .held-note').first()).toContainText('자동 합격 보류 중');
+    await page.locator('.review').getByText('근거 보기').first().click({ trial: true });
+    // 확정 단추는 안내가 있어도 첫 화면에 다 보인다.
+    for (const name of ['합격으로 확정', '불합격으로 확정'])
+      await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  });
 
 /**
  * 재검 `left`장만 남긴 검사를 연다. 남은 재검이 없어지면 검사 상태가 바뀌어 목록을 다시 읽는다.
@@ -298,6 +421,38 @@ test('다른 사람이 불합격으로 확정해도 보기 전용의 사진은 �
   await expect(photo.locator('.review-verdict')).toContainText('불합격');
 });
 
+test('다른 사람이 확정한 사진이 읽은 불합격 목록에 없으면 보기 전용의 사진을 닫는다', async ({
+  page,
+}) => {
+  const id = await openWithLateRejects(page, 'viewer', 1);
+  await page
+    .locator('.inspector-results tbody tr', { hasText: '확정 대기' })
+    .getByRole('button')
+    .click();
+  await expect(page.locator('.review-verdict')).toContainText('재검');
+  await page.evaluate(async (runId) => {
+    const { api, change } = window.runFaults;
+    const run = await api.getInspection('recent-screw', runId);
+    const { items } = await api.listInspectionRows('recent-screw', runId, { verdict: 'REVIEW' });
+    const row = items.find((r) => r.decision === null)!;
+    // 그 사진은 불합격 목록의 다음 쪽에 있다.
+    change.listInspectionRows = (
+      rows: { items: { id: number }[] },
+      ...args: { verdict?: string }[]
+    ) =>
+      args[2]?.verdict === 'NG'
+        ? { ...rows, items: rows.items.filter((r) => r.id !== row.id), nextCursor: 10_000 }
+        : rows;
+    await api.decideInspection('recent-screw', runId, row.id, 'NG', {
+      revision: row.decisionRevision,
+      policyRevision: run.policyRevision,
+    });
+  }, id);
+  await expect(page.locator('.review')).toHaveCount(0, { timeout: 25_000 });
+  await expect(page.locator('.inspector-results tbody tr').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: '더 보기' })).toBeVisible();
+});
+
 test('없는 검사는 두 역할이 같은 문장과 목록으로 가는 단추를 본다', async ({ page }) => {
   for (const role of ['admin', 'inspector']) {
     await openFaultApp(page, `/p/recent-screw/operate/inspect/run-none?fake=fast&role=${role}`);
@@ -365,6 +520,92 @@ for (const viewport of [
     await expect(start).toBeEnabled();
     await expect(page.getByText('사진을 모두 처리했습니다.')).toHaveCount(0);
   });
+
+/**
+ * 진행 중인 검사를 연다. 목록에는 불량 가능성이 가장 낮은 재검 두 장만 있다. 검사가 끝나면 볼 재검의 번호를 순서대로 돌려준다.
+ */
+async function openEnding(page: Page, role: 'admin' | 'inspector') {
+  await openFaultApp(page, `/p/recent-screw/operate/inspect?fake=fast&role=${role}`);
+  await page.getByRole('link', { name: '검사', exact: true }).first().waitFor();
+  return page.evaluate(async () => {
+    const { api, change } = window.runFaults;
+    const run = await api.startInspection('recent-screw', { kind: 'folder', folder: '2라인 입고' });
+    while ((await api.getInspection('recent-screw', run.id)).state !== 'completed')
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    const { items } = await api.listInspectionRows('recent-screw', run.id, {
+      verdict: 'REVIEW',
+      order: 'defect',
+    });
+    change.getInspection = (value: { total: number }) => ({
+      ...value,
+      state: 'running',
+      processed: value.total - 1,
+    });
+    change.listInspectionRows = (rows: { items: object[] }) => ({
+      ...rows,
+      items: rows.items.slice(-2),
+    });
+    history.pushState({ key: 'ending', idx: 9 }, '', location.pathname + '/' + run.id);
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+    return items.filter((row) => row.decision === null).map((row) => row.id);
+  });
+}
+const WAITING = '확인할 사진을 불러오는 중입니다. 잠시 후 확인을 시작할 수 있습니다.';
+
+for (const role of ['admin', 'inspector'] as const) {
+  test(`검사가 끝나면 목록을 다시 읽은 뒤에 첫 재검부터 확인을 시작한다: ${role}`, async ({
+    page,
+  }) => {
+    const ids = await openEnding(page, role);
+    expect(ids.length).toBeGreaterThan(2);
+    const start = page.getByRole('button', { name: '확인 시작', exact: true });
+    await expect(start).toBeEnabled();
+    await page.evaluate(() => {
+      const { change } = window.runFaults;
+      const answered = new Promise((resolve) =>
+        addEventListener('list-answers', resolve, { once: true }),
+      );
+      delete change.getInspection;
+      change.listInspectionRows = async (rows: object) => {
+        await answered;
+        return rows;
+      };
+    });
+    await expect(page.getByText(/36장 중 36장|36 \/ 36장/).first()).toBeVisible();
+    await expect(start).toBeDisabled();
+    await expect(page.getByText(WAITING)).toBeVisible();
+    const waiting = await start.boundingBox();
+    await page.waitForTimeout(1_500);
+    await expect(start).toBeDisabled();
+    await page.evaluate(() => dispatchEvent(new Event('list-answers')));
+    await expect(start).toBeEnabled();
+    await expect(page.getByText(WAITING)).toHaveCount(0);
+    expect(await start.boundingBox()).toEqual(waiting);
+    await start.click();
+    await expect(heading(page)).toContainText(new RegExp(`No\\. ${ids[0]}(?!\\d)`));
+  });
+
+  test(`끝난 뒤의 목록을 읽지 못하면 기다림을 끝내고 오류를 보인다: ${role}`, async ({ page }) => {
+    const ids = await openEnding(page, role);
+    const start = page.getByRole('button', { name: '확인 시작', exact: true });
+    await expect(start).toBeEnabled();
+    await page.evaluate((refused) => {
+      window.runFaults.change = {};
+      window.runFaults.refuse = { listInspectionRows: refused };
+    }, UNREACHABLE);
+    const error = page.getByRole('alert').filter({ hasText: UNREACHABLE.message });
+    await expect(error).toBeVisible();
+    await expect(page.getByText(WAITING)).toHaveCount(0);
+    // 관리자의 단추는 꺼져 있고, 검사자의 단추는 오류가 있는 동안 없다.
+    if (role === 'admin') await expect(start).toBeDisabled();
+    else await expect(start).toHaveCount(0);
+    await setRefused(page, {});
+    await error.getByRole('button', { name: '다시 시도' }).click();
+    await expect(start).toBeEnabled();
+    await start.click();
+    await expect(heading(page)).toContainText(new RegExp(`No\\. ${ids[0]}(?!\\d)`));
+  });
+}
 
 for (const role of ['admin', 'inspector', 'viewer'] as const)
   test(`검사한 사진 목록은 작은 사진과 재검 이유를 보이고 표본 확인 사진의 이유는 감춘다: ${role}`, async ({
