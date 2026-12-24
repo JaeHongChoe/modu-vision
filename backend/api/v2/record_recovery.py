@@ -194,8 +194,9 @@ def line_record(db, identifier, stub, fact):
     if rejected:
         at = now()
         item.update(humanVerdict="NG", verdict=verdicts.LABEL["NG"], reasons=[DAMAGED], reasonDetails=reason_details([DAMAGED]),
-                    overrideHistory=[dict(actor=None, at=at, revision=1, event="decision", decision="NG", previous=None,
-                                          reason=None, act=dict(kind=verdicts.DECIDE, verdict="NG"))])
+                    # As a line decision is written: it has no ``event`` (``history_entries.LINE_KINDS``).
+                    overrideHistory=[dict(actor=None, at=at, revision=1, decision="NG", previous=None,
+                                          act=dict(kind=verdicts.DECIDE, verdict="NG"))])
     return item
 
 

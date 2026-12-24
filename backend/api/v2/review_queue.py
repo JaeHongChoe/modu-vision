@@ -210,8 +210,9 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
     CASE WHEN json_type(body,'$.sourceDecisionChanged')='object' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='OK' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
-    CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
-         THEN json_extract(body,'$.initialReasons[0]') ELSE json_extract(body,'$.reasons[0]') END AS reason,
+    CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending' THEN json_extract(body,'$.initialReasons[0]')
+         WHEN json_extract(body,'$.verdict')='합격' THEN '{verdicts.LEGACY_HELD}'
+         ELSE json_extract(body,'$.reasons[0]') END AS reason,
     CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
          WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN coalesce(json_extract(body,'$.overrideHistory[#-1].act.verdict'),
@@ -221,6 +222,10 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          THEN json_extract(body,'$.overrideHistory[#-1].opinion') END AS opinion,
     CASE WHEN json_extract(body,'$.source')='api' AND (json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}'
               OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
+# The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
+# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``).
+_LINE_WAITS = f"""source='api' AND basis IS NOT NULL AND (json_extract(body,'$.verdict')='재검'
+    OR json_extract(body,'$.verdict')='합격' AND {decision_records.history_entries.UNSUPPORTED_GOOD})"""
 UNREADABLE = "unreadable"  # ``basis`` of a record whose kept photo cannot be read: decided like ``part``
 
 
@@ -250,8 +255,7 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                    json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
                    {_LINE_COLUMNS}
             FROM mes.decisions
-            WHERE source='api' AND basis IS NOT NULL
-              AND json_extract(body,'$.verdict')='재검'""")
+            WHERE {_LINE_WAITS}""")
         _unreadable_photos(db)
         db.execute("DETACH DATABASE mes")
         return
@@ -283,7 +287,7 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                                    WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
                     THEN body END AS whole
         FROM mes.decisions
-        WHERE (source='api' AND basis IS NOT NULL AND json_extract(body,'$.verdict')='재검')
+        WHERE ({_LINE_WAITS})
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
                OR whole IS NOT NULL))""", (second_checks, second_checks))

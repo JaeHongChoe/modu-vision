@@ -43,7 +43,7 @@ import sqlite3
 import threading
 import time
 
-from . import approval_revision, decision_records, inspection_evidence, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, history_entries, inspection_evidence, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
 
@@ -88,6 +88,12 @@ LINE_RESTATE = ("json_extract(body,'$.source')='api' and (json_extract(body,'$.i
 # The word of such a reject on its picture is no part of the record: a ledger put back can hold one that fell behind.
 LINE_REJECTED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.initialVerdict')='불합격' "
                  "and json_array_length(body,'$.overrideHistory')>0")
+# A reject that a start wrote into a damaged line record in the form of 2026-12-23 (``history_entries.of_line``): until
+# 2026-12-24 it was read as an entry nobody can read, so the pass of one other person ended it.
+LINE_RECOVERED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.overrideHistory[0].event')='decision'")
+# A pass of a person on a line record: at each start those are derived again whose own history does not support it.
+LINE_GOOD = ("json_extract(body,'$.source')='api' and json_extract(body,'$.humanVerdict')='OK' "
+             "and json_extract(body,'$.verdict')='합격'")
 # Every photo record that still says it took a pass over from another record (``end_carried_passes``).
 PHOTO_REPEAT = ("json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.decisionSourceRun') is not null "
                 "and json_extract(body,'$.verdict') not in ('불합격','재검')")
@@ -200,6 +206,8 @@ def schema(db):
             db.execute(f"create index if not exists mes.decisions_line_unlinked on decisions(id) where {LINE_UNLINKED}")
             db.execute(f"create index if not exists mes.decisions_line_restate on decisions(id) where {LINE_RESTATE}")
             db.execute(f"create index if not exists mes.decisions_line_rejected on decisions(id) where {LINE_REJECTED}")
+            db.execute(f"create index if not exists mes.decisions_line_recovered on decisions(id) where {LINE_RECOVERED}")
+            db.execute(f"create index if not exists mes.decisions_line_good on decisions(id) where {LINE_GOOD}")
             db.execute(f"create index if not exists mes.decisions_photo_repeat on decisions(id) where {PHOTO_REPEAT}")
         except sqlite3.OperationalError:
             # A record that cannot be read as JSON. The same records are then found by reading them all.
@@ -2486,6 +2494,8 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
         _recheck(project, deleted, gone, unchanged, unreadable, words)
     _restate(project, deleted)
     adopt_lines(project, deleted)
+    with decision_records.connection(directory) as db:
+        decision_records.field_evidence.recount_unsupported(db)
     list_single_line_passes(project, state)
 
 
@@ -2574,11 +2584,13 @@ def _relines(project, db, deleted):
 
 
 def _restate(project, deleted):
-    """At every start, derived again: the line records that no write of this version leaves (``LINE_RESTATE``), and
-    those first answered with a reject that people acted on, with their word on the picture (``line_words``)."""
+    """At every start, derived again: the line records that no write of this version leaves (``LINE_RESTATE``,
+    ``LINE_RECOVERED``) or whose history does not support their pass, and those first answered with a reject that people acted on, with their word on the picture
+    (``line_words``)."""
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
-        queries = [f"select id,body from mes.decisions where {which}" for which in (LINE_RESTATE, LINE_REJECTED)]
+        queries = [f"select id,body from mes.decisions where {which}" for which in (
+            LINE_RESTATE, LINE_REJECTED, LINE_RECOVERED, f"{LINE_GOOD} and {history_entries.UNSUPPORTED_GOOD}")]
         if all(db.execute(query + " limit 1").fetchone() is None for query in queries):
             return
         db.execute("begin immediate")

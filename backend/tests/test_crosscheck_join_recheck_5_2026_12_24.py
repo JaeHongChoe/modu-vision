@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, field_evidence, history_entries, line_inference, store
+from backend.api.v2 import carried, decision_records, field_evidence, history_entries, store
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as line_cases
 from backend.tests.test_carried_decisions import ledger, run_id
@@ -21,7 +21,6 @@ from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_unreadable_evidence_2026_12_23 import inspect
 
 
-@finding("J5-8 재검으로 보류한 합격이 확인한 양품 수에 들어갑니다")
 def test_what_a_recount_takes_for_a_confirmed_good(plant, monkeypatch):
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *args: (set(), set(), True))
     run = agreed(plant)
@@ -41,7 +40,6 @@ def test_what_a_recount_takes_for_a_confirmed_good(plant, monkeypatch):
     check(kept == again == 0, (kept, again))
 
 
-@finding("J5-4 집계할 수 없는 approximate 값에 설정 변경이 멈춥니다")
 def test_assignment_recount_on_a_change_of_settings(plant):
     run = agreed(plant)
     row = stored(plant.project, key(run))
@@ -55,7 +53,7 @@ def test_assignment_recount_on_a_change_of_settings(plant):
     check(result == 200, result)
 
 
-@finding("J5-2 원장에 없는 후속 판정이 같은 이름의 불합격을 끝냅니다")
+@finding("J5-2, R105: 원장에 없는 후속 판정이 같은 이름의 불합격을 끝냅니다")
 def test_a_later_record_missing_from_the_ledger(reviewers):
     api, other, base, project = reviewers
     first, _ = inspect(api, base, ("part.png", 90))
@@ -75,7 +73,7 @@ def test_a_later_record_missing_from_the_ledger(reviewers):
     check(seen == "reject", seen)
 
 
-@finding("J5-3 일부 이력용 표시가 원장에 있으면 파이썬과 SQL이 다르게 읽습니다")
+@finding("J5-3, R106: 일부 이력용 표시가 원장에 있으면 파이썬과 SQL이 다르게 읽습니다")
 def test_a_full_record_with_a_summary_flag(plant):
     percent(plant.manager, plant.base, 0)
     run = inspected(plant, ("first", "OK"))
@@ -88,7 +86,6 @@ def test_a_full_record_with_a_summary_flag(plant):
     check(seen[0] == seen[1] and seen[3:5] == ("재검", "REVIEW"), seen)
 
 
-@finding("J5-5 생성 시험의 표본 목록에 제품이 쓰는 키가 빠졌습니다")
 def test_assignment_keys_the_product_writes(plant):
     run = agreed(plant)
     assignment = stored(plant.project, key(run))["fieldAssignment"]
@@ -96,7 +93,6 @@ def test_assignment_keys_the_product_writes(plant):
     check(not missing, missing)
 
 
-@finding("J5-6 생성 시험의 라인 목록에 실제 기록한 검토 시간이 빠졌습니다")
 def test_line_keys_the_product_writes(reviewers, line):
     api, _, base, project = reviewers
     url, _ = line
@@ -108,21 +104,13 @@ def test_line_keys_the_product_writes(reviewers, line):
     check(not missing, missing)
 
 
-@finding("J5-7 생성 시험의 라인 이력에 불일치와 정산이 없습니다")
 def test_line_kinds_the_generated_cases_reach(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
     percent(api, base, 0)
-    original = stored(project, line_cases.LINE)
-    generated = set()
-    with book(project) as db:
-        for setting, steps in line_cases.STORIES.values():
-            row = deepcopy(original)
-            for who, word in steps:
-                event = line_inference.line_action(row, who, word, percent=setting, decision_id=line_cases.LINE)
-                generated.add(event["act"]["kind"])
-                row["overrideHistory"].append(event)
-                carried.derive_line(db, row)
+    # (Set-up changed by the author of the repair: a settlement and a start are no ``line_action``, so the stories say their
+    # entries themselves, and the generated test compares each history with them.)
+    generated = {kind for _, _, kinds in line_cases.STORIES.values() for _, kind in kinds}
     line_cases.act_on(other, url, 0, "NG")
     line_cases.act_on(api, url, 1, "OK")
     api.put(url.rsplit("/", 1)[0] + "/settlement", json=dict(revision=2, verdict="OK", reason="checked")).raise_for_status()
@@ -194,7 +182,6 @@ def test_query_on_one_hundred_thousand_rows():
             assert odd == 0
 
 
-@finding("J5-1 복구 코드가 기록한 라인 불합격을 일반 합격 한 번이 끝냅니다")
 def test_line_reject_written_by_recovery(reviewers, line):
     from backend.tests.test_record_recovery_2026_12_23 import damage
 
@@ -250,7 +237,7 @@ def test_older_line_undo_as_a_disagreement():
     assert history_entries.of_line(entry, 2)
 
 
-@finding("J5-2 원장 행이 사라진 뒤 같은 이름의 후속 검사에 합격이 남습니다")
+@finding("J5-2, R105: 원장 행이 사라진 뒤 같은 이름의 후속 검사에 합격이 남습니다")
 def test_same_name_after_an_earlier_good_is_held(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import words
@@ -269,7 +256,6 @@ def test_same_name_after_an_earlier_good_is_held(reviewers, monkeypatch):
     check(seen == ["재검", "합격"], seen)
 
 
-@finding("J5-9 이전 버전이 쓴 다른 사람의 철회 뒤 새 판정도 계속 재검입니다")
 def test_photo_undo_as_a_disagreement_before_the_name_changed(plant):
     """5b70b5e1f kept 'undo' in decisions and 'disagree' in decision_actions for the other person's undo."""
     percent(plant.manager, plant.base, 0)

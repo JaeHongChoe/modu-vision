@@ -120,11 +120,22 @@ def accepted(entry, place, *, photo=None, graded=True):
     if "act" not in entry:
         return True
     act = entry["act"]
-    return (isinstance(act, dict) and isinstance(act.get("kind"), str) and act["kind"] in KINDS[entry["event"]]
+    return (isinstance(act, dict) and isinstance(act.get("kind"), str)
+            and (act["kind"] in KINDS[entry["event"]] or _undo_of_another(entry, act))
             and all(key in act for key in _NEEDS.get(act["kind"], ()))
             and all(good(act[key], entry, graded) for key, good in ACT_OPTIONAL.items() if key in act)
             # A decision says the same in both places, or nothing stood after it.
             and (act["kind"] not in (DECIDE, SETTLE) or entry["decision"] in (None, act["verdict"])))
+
+
+def _undo_of_another(entry, act):
+    """The versions from 5b70b5e1f (2026-12-19) on called the entry ``undo`` when a person pressed undo on what somebody else
+    had decided, and their act said what it was: a disagreement with it. (7e21e2b8e gave it its name; the lines without that
+    commit wrote it until 2026-12-22.) It is read as one, by its ``act``, and takes nothing back. They wrote what was disputed in both places, that nothing stood afterwards, and which action it was
+    about; a repeated decision, which is no action of the photo, has none."""
+    return (entry["event"] == "undo" and act["kind"] == DISAGREE and act.get("via") == "undo" and entry["decision"] is None
+            and entry["previous"] is not None and act.get("verdict") == entry["previous"]
+            and (entry["revision"] > 1 if "target" not in act else type(act["target"]) is int))
 
 
 # The same for a record of a production line, whose history has a form of its own: a decision has no ``event``, a second
@@ -133,18 +144,32 @@ LINE_KINDS = {None: (DECIDE, AGREE), "undo": (UNDO, DISAGREE), "disagreement": (
 LINE_OPTIONAL = dict(
     opinion=lambda value: value is None or value in VERDICTS, secondCheck=lambda value: value in ("pending", "agreed", "disagreed"),
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
-    partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str))
+    partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
+    visibleMs=lambda value: type(value) is int and value >= 0,
+    # After an undo: whose decision stands again, and since when.
+    restored=lambda value: isinstance(value, dict) and value.keys() == {"actor", "at"} and all(
+        value[key] is None or good(value[key]) for key, good in (("actor", says), ("at", timed))))
 LINE_ACT_OPTIONAL = dict(
     verdict=lambda value: value in VERDICTS, via=lambda value: value in VIA, pending=lambda value: isinstance(value, bool),
     confirms=lambda value: value is True, sampleUnreadable=lambda value: value is True,
     held=lambda value: value is None or isinstance(value, dict))
 
 
+def _recovered(entry, place):
+    """The reject that a start wrote into a line record nobody could read (``record_recovery.line_record``, from 17fa023ab of
+    2026-12-23 until 2026-12-24): the one line entry whose ``event`` is ``decision``. It is the first of its history, names
+    nobody, and is a reject like any other: nobody can take it back alone."""
+    return (place == 1 and entry["event"] == "decision" and entry.get("actor", "") is None and entry.get("previous", "") is None
+            and entry.get("decision") == "NG" and entry.get("act") == dict(kind=DECIDE, verdict="NG"))
+
+
 def of_line(entry, place):
     """Is this an entry of a line record that some version of the program wrote? Every version since the first (2026-12-03)
     gives it the number of its place. ``actor`` and ``at`` as in ``accepted``: null is nobody's word, and no pass rests on
     it (``verdicts.line``)."""
-    if not isinstance(entry, dict) or not isinstance(entry.get("event"), str | None) or entry.get("event") not in LINE_KINDS:
+    if not isinstance(entry, dict) or not isinstance(entry.get("event"), str | None):
+        return False
+    if entry.get("event") not in LINE_KINDS and not _recovered(entry, place):
         return False
     if type(entry.get("revision")) is not int or entry["revision"] != place:
         return False
@@ -157,7 +182,7 @@ def of_line(entry, place):
     if "act" not in entry:
         return entry.get("event") != "settlement"   # always had one
     act = entry["act"]
-    if not isinstance(act, dict) or act.get("kind") not in LINE_KINDS[entry.get("event")]:
+    if not isinstance(act, dict) or act.get("kind") not in LINE_KINDS.get(entry.get("event"), (DECIDE,)):
         return False
     target = act.get("target")
     return (all(good(act[key]) for key, good in LINE_ACT_OPTIONAL.items() if key in act)
@@ -233,6 +258,18 @@ def legible(row):
     return said is not None and signed(said)
 
 
+def supports_good(row):
+    """Does the good that a person gave on this record hold by its own history? Whoever counts or uses a person's good asks
+    this, since the record says ``humanVerdict`` whatever became of its history: what the reader does not take is no evidence
+    for anything. (A person's reject is never asked: it counts, also where its history is damaged.) A record of a line is
+    asked for what stands on it, which reads every entry by ``of_line``."""
+    if row.get("source") != "api":
+        return legible(row)
+    from .verdicts import line
+
+    return line(row)["humanVerdict"] == "OK"
+
+
 def checked_entry(history):
     """The history entry a second person checks: the person's decision that stands. That is the last entry,
     or, when the last one let an earlier decision stand, that decision (marked ``stands`` by ``decision_records.derive``)."""
@@ -255,9 +292,15 @@ UNREAD = f"""case when coalesce(json_extract(body,'$.overrideHistory'),'[]')<>'[
         then {FUNCTION}(json_extract(body,{",".join(f"'$.{key}'" for key in _READ)})) else 0 end"""
 
 
+# A person's good that its own record does not support (``supports_good``), of the whole record.
+UNSUPPORTED = "good_unsupported"
+UNSUPPORTED_GOOD = f"case when json_extract(body,'$.humanVerdict')='OK' then {UNSUPPORTED}(body) else 0 end"
+
+
 def register(db):
     """The one reader for the queries of this connection. SQL has no twin of it that could say something else."""
     db.create_function(FUNCTION, 1, _unread, deterministic=True)
+    db.create_function(UNSUPPORTED, 1, _unsupported, deterministic=True)
 
 
 def _unread(raw):
@@ -265,3 +308,10 @@ def _unread(raw):
         return int(not legible(dict(zip(_READ, json.loads(raw)))))
     except (RecursionError, ValueError):
         return 1   # Python reads no such number, and no such record either (``record_recovery.readable``)
+
+
+def _unsupported(raw):
+    try:
+        return int(not supports_good(json.loads(raw)))
+    except (RecursionError, ValueError):
+        return 1
