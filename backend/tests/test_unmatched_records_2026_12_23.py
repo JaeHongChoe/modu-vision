@@ -20,6 +20,7 @@ from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, per
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
+from backend.tests.test_join_copy_folders_2026_12_23 import confirms_again, shown_elsewhere
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_verdict_enumeration import _copy
@@ -581,7 +582,10 @@ def test_an_undo_of_the_decision_that_ended_the_wait_brings_it_back(floor, monke
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
 def test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands(floor, monkeypatch, check):  # noqa: F811
     """J3-14: the ledger that is put back is from after the decision and from before the damage. Everything about the pass
-    can be read in it. A start that has to write the record from the damaged inspection asks for a person again."""
+    can be read in it, and the record is a pass again. Its file stays in 재검 until a person confirms the photo again: the
+    program cannot tell a file that it moved there for the damage alone from one that a later decision took out of 합격,
+    because the ledger that would say so is the one that was replaced. A start that has to write the record from the damaged
+    inspection asks for a person again."""
     monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(
         fieldConfig=config("model"), reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=True))
     part = floor.copied("sorted")
@@ -598,13 +602,21 @@ def test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands(floor,
     floor.check(part, REVIEW)
     rewritten(floor, part, "an older ledger is put back", older)
     for _ in range(2):
-        floor.check(part, PASS)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.said(part) == PASS
+        assert floor.files(part.run) == [(part.pid, REVIEW)]
+        shown_elsewhere(floor, REVIEW)
         assert stored(place, part.run)["fieldAssignment"] == whole and not entry(floor.api, floor.base, part.run)
         _restart(floor.project, service=True)
         a_round_of_the_loop(floor.project)
     rewritten(floor, part, "its record is gone", None)
-    floor.check(part, REVIEW)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
     assert decision_records.sample_unreadable(stored(place, part.run))
+    shown_elsewhere(floor, REVIEW)   # the pass is only held: with the finding closed the file would go back when that ends
+    rewritten(floor, part, "an older ledger is put back", older)
+    shown_elsewhere(floor, REVIEW)
+    confirms_again(floor, part, checked=bool(check))
 
 
 def without_its_key(project):

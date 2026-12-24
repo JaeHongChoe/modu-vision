@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import decision_records, drift_watch, inspection, live_copies, pass_stops, store
+from backend.tests.test_carried_decisions import photo
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixture)
     KINDS, PASS, REJECT, REVIEW, floor, folders, team,
 )
@@ -623,14 +624,110 @@ def waiting(floor):
         return db.execute("select target from mes.live_copy_returns where state in ('pending','failed')").fetchall()
 
 
+def presses_pass(person, part):
+    """합격 as the photo's page sends it (``useDecisions.record``): with ``override`` only on a verdict of the program that
+    nobody confirmed yet. False: the page has the button off for this person (``canDecide``)."""
+    row = photo(person, part.run, part.pid)
+    pending = row.get("needsReview") is True or row["verdict"] == "REVIEW" and row["decision"] is None
+    carried = bool(row.get("decisionSourceRun")) and row.get("needsReview") is not True
+    nobody = row["decision"] is None and not row.get("processingError") and row["verdict"] in ("OK", "NG")
+    if not (pending or carried or nobody or row.get("settledPassAsks") is True):
+        return False
+    flag = dict(override=True) if nobody and not pending and not carried else {}
+    answer = decide(person, part.run, part.summary, part.pid, "OK", row["decisionRevision"], visibleMs=700, **flag)
+    assert answer.status_code == 200, answer.text
+    return True
+
+
+def takes_back(person, part):
+    """The one button of a photo that a person confirmed. Returns what the page says it records."""
+    row = photo(person, part.run, part.pid)
+    answer = person.delete(f"{part.run}/photos/{part.pid}/decision",
+                           params=dict(revision=row["decisionRevision"], policyRevision=part.summary["policyRevision"]))
+    assert answer.status_code == 200, answer.text
+    return row["undoRecords"]
+
+
+def shown_elsewhere(floor, folder):
+    assert folders(floor) == [folder] and not waiting(floor)
+    item, = findings(floor)
+    assert (item["state"], item["place"], item["target"]) == ("elsewhere", folder, PASS)
+
+
+def confirms_again(floor, part, checked=False):
+    """What a person can do on the page. A pass of the program is confirmed with one press. A person's pass is taken back
+    first, by the one who gave it. With the check by a second person the file waits for that person."""
+    if not presses_pass(floor.api, part):
+        refused = decide(floor.api, part.run, part.summary, part.pid, "OK", photo(floor.api, part.run, part.pid)["decisionRevision"],
+                         visibleMs=700)
+        assert (refused.status_code, refused.json()["code"]) == (409, "already_decided")
+        assert takes_back(floor.api, part) == "undo"
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.said(part) == REVIEW and PASS not in folders(floor)
+        assert presses_pass(floor.api, part)
+    if checked:
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.said(part) == REVIEW and PASS not in folders(floor)
+        floor.second(part, "OK")
+    floor.check(part, PASS)
+
+
 def stays_until_a_person_confirms(floor, part, folder):
     for again in (a_round, a_start, a_round):
         live_copies._compare_at.clear()
         again(floor.project)
-        assert folders(floor) == [folder] and not waiting(floor)
-        item, = findings(floor)
-        assert (item["state"], item["place"], item["target"]) == ("elsewhere", folder, PASS)
-    floor.say(part, "OK", floor.other, override=True)
+        shown_elsewhere(floor, folder)
+    confirms_again(floor, part)
+
+
+def lies_elsewhere(floor, part):
+    """The decision that moved the file is lost with the ledger: the record is a pass, the file lies in 재검."""
+    older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
+    file, = floor.out.rglob("*.png")
+    (there := file.parent.with_name(REVIEW)).mkdir(exist_ok=True)
+    file.rename(there / file.name)
+    _put_back(older, store.v2_dir(floor.project) / decision_records.FILE)
+    _restart(floor.project)
+    live_copies._compare_at.clear()
+    a_start(floor.project)
+    shown_elsewhere(floor, REVIEW)
+
+
+@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
+def test_the_file_of_an_open_finding_moves_when_its_pass_is_confirmed_on_the_page(floor, check):  # noqa: F811
+    """What each person's page has for a photo that is a person's pass and has the finding ``elsewhere``. ``_queue`` moves
+    the file then, although the photo was a pass before as well. With the check on it moves with the second person."""
+    percent(floor.api, floor.base, check)
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    if check:
+        floor.second(part, "OK")
+    floor.check(part, PASS)
+    lies_elsewhere(floor, part)
+    confirms_again(floor, part, checked=bool(check))
+
+
+def test_one_press_moves_the_file_of_an_open_finding_when_the_program_gave_the_pass(floor, monkeypatch):  # noqa: F811
+    part = a_pass_of_the_model(floor, monkeypatch)
+    lies_elsewhere(floor, part)
+    assert presses_pass(floor.api, part)
+    floor.check(part, PASS)
+
+
+def test_another_person_leaves_the_file_of_an_open_finding_to_the_manager(floor):  # noqa: F811
+    """The page of anybody but the one who gave the pass records another opinion. A manager settles it, and
+    one more person says good, as after every such opinion."""
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    lies_elsewhere(floor, part)
+    assert not presses_pass(floor.other, part)
+    assert takes_back(floor.other, part) == "disagreement"
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.said(part) == REVIEW and folders(floor) == [REVIEW]
+    floor.settle(part, "OK")
+    floor.check(part, REVIEW)   # the settlement alone lifts no other opinion (``verdicts``, rule 2)
+    assert presses_pass(floor.other, part)
     floor.check(part, PASS)
 
 
