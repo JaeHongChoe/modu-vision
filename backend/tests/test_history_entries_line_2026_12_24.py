@@ -164,9 +164,9 @@ def test_every_value_in_every_entry_of_a_line_record(plant, line, story):  # noq
         return ledger(plant.manager, plant.base)[LINE]["verdict"], sent
 
     assert seen(record) == ("합격", "합격") and not asked_for(plant), record
-    # A line record has no inspection to be written again from, so a decision after an odd entry ends the wait. It is safe to:
-    # the decision was written over the whole history of its day, and says itself when somebody's reject stood against it.
-    last = max(index for index, (_, kind) in enumerate(kinds) if kind in ("decide", "settle"))
+    # A line record has no inspection to be written again from. An entry nobody can read could have been a reject, so no
+    # person's good ends its wait: a settlement does, with two people's good behind it.
+    settled = len(kinds) - 1 if kinds[-1] == SETTLE else 0
     different, listed = [], set()
     for place, entry in enumerate(history):
         for name in KEYS:
@@ -175,7 +175,7 @@ def test_every_value_in_every_entry_of_a_line_record(plant, line, story):  # noq
                 put(row["overrideHistory"][place], name, value)
                 stands = same(row, record) or (place, name, said) not in WAITS.get(story, ()) and (
                     taken(entry, name, said) and not (place == BEHIND.get(story) and (name, said) in SILENT)
-                    or place < last and place != BEHIND.get(story))
+                    or place < settled and place != BEHIND.get(story))
                 if (now := seen(row)) != (("합격",) * 2 if stands else ("재검",) * 2):
                     different.append((place, name, said, "stands" if stands else "waits", now))
                 # The review list, once for each key with a value that is refused, and once with one that is taken.
@@ -225,7 +225,7 @@ def test_a_reject_that_a_start_wrote_is_a_reject_of_nobody_in_both_forms(plant, 
             record = stored(plant.project, LINE)
             assert (record["verdict"], record["humanVerdict"]) == ("재검", None), (form, record)
             assert send().raise_for_status().json()["verdict"] == "재검" and asked_for(plant)
-            assert words() in (["reject"], ["review"]), (form, words())   # the picture is held for every other part
+            assert words() == ["disputed"], (form, words())   # the picture is held for every other part
             assert send("another").raise_for_status().json()["verdict"] != "합격"
             _restart(plant.project, **again)
         act_on(plant.second, url, 2, "OK")
@@ -266,7 +266,8 @@ def test_an_undo_of_another_person_in_its_old_form_takes_nothing_back(plant, lin
 @pytest.mark.parametrize("ending", ["a reject", "a start"])
 def test_what_ends_the_wait_of_a_good_whose_history_cannot_be_read(plant, line, ending):  # noqa: F811
     """The record is stored as a pass, so an OK of anybody is the word it already has (row R81), and an undo finds nothing it
-    could take back. A reject and then an OK end it, or a start and then an OK."""
+    could take back. After a reject or a start an OK is taken, and is a different opinion: nobody can say that the entry was
+    no reject, so a manager settles it."""
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 
     url, _ = line
@@ -286,4 +287,67 @@ def test_what_ends_the_wait_of_a_good_whose_history_cannot_be_read(plant, line, 
         act_on(plant.first, url, 1, "NG")
         assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "불합격"
     act_on(plant.first, url, len(stored(plant.project, LINE)["overrideHistory"]), "OK")
+    assert stored(plant.project, LINE)["overrideHistory"][-1]["event"] == "disagreement"
+    assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "재검" and asked_for(plant)
+    tell(plant, url, 0, (("manager", "settle"),))
     assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "합격" and not asked_for(plant)
+
+
+STORIES_KEPT = {   # a line record that waits, and whether a reject of a person is still in it
+    "a different opinion": ((("second", "NG"), ("first", "OK")), True),
+    "a second person's reject": ((("first", "OK"), ("second", "NG")), True),
+    "settled as good with one good": ((("second", "NG"), ("first", None), ("manager", "settle")), True),
+    "a pass that waits for its second person": ((("first", "OK"),), False),
+    "a reject its author took back": ((("second", "NG"), ("second", None)), False),
+}
+
+
+@pytest.mark.parametrize("lost", ["the record", "the record and its word on the picture"])
+@pytest.mark.parametrize("story", STORIES_KEPT)
+def test_a_reject_nobody_settled_survives_the_recovery_of_its_record(plant, line, story, lost):  # noqa: F811
+    """J6-1. The record waits, and its row is lost. The start writes the reject back as the one of nobody while a word
+    against passing stands, by the index or, without it, by the trends: then each person's good is a different opinion and a manager settles
+    it. Where nothing of a reject is left a person's good is enough."""
+    from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+
+    url, send = line
+    steps, kept = STORIES_KEPT[story]
+    tell(plant, url, 100 if "second person" in story else 0, steps)
+    assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "재검"
+    for again in (1, 2):   # also the reject of nobody, disputed and lost once more
+        damage(plant.project, LINE)
+        with book(plant.project) as db:
+            assert db.execute("select word from mes.line_words where id=?", (LINE,)).fetchone()[0] == ("disputed" if kept else "review")
+            if lost != "the record":
+                db.execute("delete from mes.line_words where id=?", (LINE,))
+        _restart(plant.project, service=True)
+        history = stored(plant.project, LINE)["overrideHistory"]
+        assert [(entry["actor"], entry["decision"]) for entry in history] == ([(None, "NG")] if kept else [])
+        if not kept:
+            break
+        percent(plant.manager, plant.base, 0)
+        for person in (plant.first, plant.second, plant.manager):
+            act_on(person, url, len(stored(plant.project, LINE)["overrideHistory"]), "OK")
+            assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "재검" and asked_for(plant)
+        assert send().raise_for_status().json()["verdict"] == "재검"
+    percent(plant.manager, plant.base, 0)
+    tell(plant, url, 0, (("manager", "settle"),) if kept else (("first", "OK"),))
+    assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "합격" and not asked_for(plant)
+
+
+@pytest.mark.parametrize("lost", ["the record", "the record and the index"])
+def test_a_reject_beside_a_good_survives_the_recovery_of_a_photo(plant, lost):  # noqa: F811
+    """The same question to an inspected photo, whose inspection keeps the whole history."""
+    from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+    from backend.tests.test_record_recovery_2026_12_23 import key
+    from backend.tests.test_settled_agreement_2026_12_23 import inspected, says
+
+    run = inspected(plant, ("second", "NG"), ("first", "OK"))
+    damage(plant.project, key(run), index=lost != "the record")
+    _restart(plant.project, service=True)
+    with book(plant.project) as db:
+        assert db.execute("select decision from mes.photo_decisions where run=?", (key(run).rpartition("-")[0],)).fetchall() == [("NG",)]
+        assert db.execute("select count(*) from mes.photo_disputes where run=?", (key(run).rpartition("-")[0],)).fetchone()[0] == 1
+    for person in (plant.first, plant.manager):
+        says(person, run, "OK", override=True).raise_for_status()
+        assert ledger(plant.manager, plant.base)[key(run)]["verdict"] == "재검"

@@ -94,11 +94,18 @@ SINCE = {
 
 def basis(recipe, item):
     """What an inspected photo was judged by and when it arrived, as its record keeps it. None when the inspection
-    does not say (an earlier version), which is never filled in from the present."""
+    does not say (an earlier version), which is never filled in from the present. The versions from 5c7b68e00 (2026-12-09)
+    until the result itself kept the time wrote it into the photo's sample assignment alone, as ``receivedAt``, never later
+    than ``assignedAt`` beside it: it is the same moment (R124). Without an assignment nothing says it: the inspection's
+    ``createdAt`` was read after the photos had been received, and for a watch long before."""
     frozen = recipe.get("policyState")
-    if not isinstance(frozen, dict) or item.get("receivedAt") is None:
+    received = item.get("receivedAt")
+    if received is None:
+        times = [field_evidence.assigned(item).get(name) for name in ("receivedAt", "assignedAt")]
+        received = times[0] if all(type(time) in (int, float) for time in times) and 0 < times[0] <= times[1] else None
+    if not isinstance(frozen, dict) or received is None:
         return None
-    return dict(receivedAt=item["receivedAt"], task=recipe.get("task"), createdAt=recipe.get("createdAt"),
+    return dict(receivedAt=received, task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
                 passRuleRevision=frozen.get("passRuleRevision", 0),
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))

@@ -49,8 +49,9 @@ from .verdicts import DELETED_REJECT
 
 # 5: every photo and line record derived from its whole history again (verdicts); 6: no pass is carried;
 # 7: whoever undoes has no earlier statement on the item either; 8: the inspections, the ledger and the index are
-# compared in every direction (record_recovery).
-VERSION = 8
+# compared in every direction (record_recovery); 9: a line record that waits says whether a word against passing stands in it
+# (``line_word``).
+VERSION = 9
 SOURCE_CHANGED = "source_decision_changed"
 CONFLICT = "conflicting_decisions"
 SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
@@ -667,9 +668,16 @@ def _deleted(project):
 
 def line_word(item, out):
     """What a line record says against passing the same picture elsewhere: ``reject`` while a person's
-    reject stands on it, ``review`` while a person's action left it waiting for a person (an undo, a
-    disagreement, a pass that waits for its second person), else None. The verdict of a record whose first
-    answer was a reject says nothing about people: there their words themselves are read."""
+    reject stands on it, ``disputed`` while it waits for a person and somebody's word against passing stands that they did
+    not take back and nobody settled, ``review`` while a person's action left it waiting without one (an undo, a pass that waits for its
+    second person), else None. Elsewhere the last two weigh alike; a start that has to write the record again knows by
+    them whether a person's good can end the wait (``record_recovery.line_record``, J6-1). The verdict of a record whose
+    first answer was a reject says nothing about people: there their words themselves are read."""
+    word = _line_word(item, out)
+    return "disputed" if word == "review" and out["standing"]["objections"] else word
+
+
+def _line_word(item, out):
     if verdicts.line_base(item)["verdict"] == verdicts.LABEL["NG"]:
         return verdicts.word_after_reject(item, out["standing"])
     if out.get("humanVerdict") == "NG":
@@ -1013,7 +1021,7 @@ def freeze_line(item):
     """An earlier version's history entry that cannot be read as an action (an undo, which recorded what
     stood after it, not what it took back): what that version stored stands from the last entry of the
     earlier version on (``verdicts.LEGACY``), and never as a pass."""
-    history = [entry for entry in item.get("overrideHistory") or []]
+    history = verdicts.line_history(item)
     if item.get("legacyState") or not history:
         return False
     older = [index for index, entry in enumerate(history) if not (isinstance(entry, dict) and entry.get("act"))]
@@ -1033,7 +1041,7 @@ def _mark_return(db, item, reason, at=None):
     if item.get("sourceDecisionChanged"):
         return False
     at = at or datetime.now(timezone.utc).isoformat()
-    item["sourceDecisionChanged"] = dict(reason=reason, at=at, revision=len(item.get("overrideHistory") or []),
+    item["sourceDecisionChanged"] = dict(reason=reason, at=at, revision=len(verdicts.line_history(item)),
                                          carriedDecision=item.get("initialCarriedDecision") or item.get("carriedDecision"))
     if (item.get("photoHash") and db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone()
             and db.execute("select 1 from mes.field_images where digest=?", (item["photoHash"],)).fetchone()):
@@ -1167,7 +1175,11 @@ def settle_line(db, project, item, *, deleted=(), contradicted=False, alert=True
         store_line(db, project, item, out, source=source, alert=alert and returned is not None, was_pass=was_pass,
                    decided=False)
     else:
-        _follow_word(db, project, item, out)   # the record says the same; what the index says of it may not
+        _follow_word(db, project, item, out)   # the record says the same; what the index and the trends say of it may not
+        if out["standing"]["objections"]:
+            from .operation_trends import record as tell_trends
+
+            tell_trends(db, item)
     return out
 
 
@@ -2085,20 +2097,26 @@ def ensure(project, *, stop=None, announce=False):
         _mine.comparing = True
         try:
             from . import inspection
-            # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
-            if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
-                _unindexed.clear()   # the indexes over the ledger can be made now
-            record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
-            # No pass is carried: what an earlier version carried becomes a re-check before anything is
-            # counted again (``end_carried_passes``).
-            state = _catalogue(project)
-            deleted = inspection.deleted_run_ids(state) if state is not None else ()
-            end_carried_passes(project, deleted)
-            gaps = ()
+            # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
+            with decision_records.field_evidence.together():
+                # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
+                if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
+                    _unindexed.clear()   # the indexes over the ledger can be made now
+                record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
+                # No pass is carried: what an earlier version carried becomes a re-check before anything is
+                # counted again (``end_carried_passes``).
+                state = _catalogue(project)
+                deleted = inspection.deleted_run_ids(state) if state is not None else ()
+                end_carried_passes(project, deleted)
+                gaps = ()
+                if (store.v2_dir(project) / decision_records.FILE).is_file():
+                    with decision_records.connection(store.v2_dir(project)) as db:
+                        gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
+                rebuild(project, full=full, progress=progress, gaps=gaps)
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
-                    gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
-            rebuild(project, full=full, progress=progress, gaps=gaps)
+                    db.execute("begin immediate")
+                    decision_records.field_evidence.finish(db)
         except BaseException:
             if full:
                 with _guard:
@@ -2535,8 +2553,6 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
         _recheck(project, deleted, gone, unchanged, unreadable, words)
     _restate(project, deleted)
     adopt_lines(project, deleted)
-    with decision_records.connection(directory) as db:
-        decision_records.field_evidence.recount_unsupported(db)
     list_single_line_passes(project, state)
 
 
@@ -2677,9 +2693,9 @@ def _reline(project, db, rows, deleted):
     at = datetime.now(timezone.utc).isoformat()
     for identifier, body in rows:
         item = json.loads(body)
-        if not isinstance(item.get("overrideHistory") or [], list):
-            continue
         before = json.dumps(item, sort_keys=True)
+        if not isinstance(item.get("overrideHistory") or [], list):
+            item["overrideHistory"] = verdicts.line_history(item)   # one entry nobody can read, so that a person can add theirs
         if item.get("overrideHistory"):
             _first_answer_kept(db, item, rejected)
         moved = json.dumps(item, sort_keys=True) != before

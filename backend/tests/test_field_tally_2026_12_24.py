@@ -1,0 +1,199 @@
+"""R117: the count of a rule changes by what one record changes, and is always what a count of all its records gives."""
+import json
+import random
+
+import pytest
+
+from backend.api.v2 import decision_records, field_evidence, field_tally
+from backend.tests.test_field_evidence import config
+
+SINCE = 5000.
+
+
+def same(db, key, since):
+    """What is stored, what its parts give, and the definition."""
+    stored = json.loads(db.execute("select body from mes.field_summary where key=?", (key,)).fetchone()[0])
+    assert stored == field_evidence._recount(db, key, since)
+
+
+def assignment(cfg, pick, number, since):
+    stream = pick.choice(["audit", "held", "held", "unsampled", "unsampled", "rejected"])
+    at = 1000. * number if since else 1000. + number
+    settings = dict(cfg, driftHeld=pick.random() < .1, dense=pick.random() < .1)
+    return dict(
+        key=cfg["key"], config=settings, bundle=f"unit-{pick.randrange(14)}", group=pick.choice([None, None, None, "lot-1", "lot-2"]),
+        scope="run", visual="", seed="00", draw=.5, stream=stream, excluded=pick.random() < .08, wouldPass=pick.random() < .5,
+        suspended=False, percent=5., assignedAt=at, receivedAt=at, auditDeadline=at + 86400 if stream == "audit" else None,
+        linkedBundles=[f"unit-{pick.randrange(20)}"] if pick.random() < .15 else [], approximate=pick.random() < .5,
+        automaticPass=pick.random() < .7, photoScore=pick.choice([None, .4]), sampled=True, rejected=False, newBundle=True)
+
+
+def decided(item, word, at):
+    """``word`` None: the last decision is taken back."""
+    history = item["overrideHistory"]
+    act = dict(kind="decide", verdict=word) if word else dict(kind="undo", target=len(history))
+    entry = dict(event="decision" if word else "undo", revision=len(history) + 1, pid=1, actor="a", at=at, decision=word,
+                 previous=item.get("humanVerdict"), act=act)
+    return dict(item, overrideHistory=[*history, entry], humanVerdict=word,
+                verdict={"OK": "합격", "NG": "불합격", None: "재검"}[word])
+
+
+@pytest.mark.parametrize("since", [None, SINCE], ids=["first service", "a model that came back"])
+@pytest.mark.parametrize("seed", range(6))
+def test_the_count_after_every_record_is_the_count_of_all_of_them(tmp_path, monkeypatch, seed, since):
+    pick, cfg = random.Random(seed), dict(config(n=0), reentryAt=since)
+    items, anew = {}, []
+    again = field_evidence._count_again
+    monkeypatch.setattr(field_evidence, "_count_again", lambda *args: anew.append(args[1]) or again(*args))
+    with decision_records.connection(tmp_path) as db:
+        for step in range(160):
+            at = f"2026-12-24T{step // 60:02}:{step % 60:02}:00+00:00"
+            if not items or pick.random() < .45:
+                number = len(items) + 1
+                name = f"{pick.randrange(10**6):06}-{number}"
+                item = dict(decisionId=name, time=at, modelId="m", source="run", reasons=[], verdict="재검", humanVerdict=None, runId="run",
+                            rowId=number, photoHash=f"photo-{pick.randrange(60)}", overrideHistory=[],
+                            fieldAssignment=assignment(cfg, pick, number, since))
+                if pick.random() < .1:
+                    item["decisionSourceRun"] = "another"
+            else:
+                item = json.loads(db.execute("select body from mes.decisions where id=?", (pick.choice(list(items)),)).fetchone()[0])
+                word = None if item["humanVerdict"] and pick.random() < .3 else pick.choice(["OK", "NG"])
+                item = decided(item, word, at)
+                db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
+                if word and pick.random() < .4:
+                    db.execute("insert into mes.field_checks values(?,?,?)", (item["decisionId"], cfg["key"], pick.choice([None, at])))
+            items[item["decisionId"]] = item
+            decision_records.save(db, item)
+            same(db, cfg["key"], since)
+        assert len(anew) == 1   # the first record of the rule: nothing was kept yet
+        rule, sums = db.execute("select rule,sums from mes.field_tallies").fetchone()
+        parts = lambda: (sorted(db.execute("select place,sums,old from mes.field_tally_units")),  # noqa: E731
+                         db.execute("select sums from mes.field_tallies").fetchone())
+        kept = parts()
+        again(db, cfg["key"], since)
+        assert [json.loads(s) for _, s, _ in kept[0]] == [json.loads(s) for _, s, _ in parts()[0]]
+        assert json.loads(kept[1][0]) == json.loads(parts()[1][0])
+
+
+def waiting(cfg, number, **more):
+    """A photo of its own that was held for a person."""
+    return dict(decisionId=f"p-{number:06}", time=f"2026-12-24T00:00:00.{number:06}+00:00", modelId="m", source="run", reasons=[],
+                verdict="재검", humanVerdict=None, runId="run", rowId=number, photoHash=f"photo-{number}", overrideHistory=[],
+                fieldAssignment=dict(
+                    key=cfg["key"], config=cfg, bundle=f"unit-{number}", group=None, scope="run", visual="", seed="00", draw=.5,
+                    stream="held", excluded=False, wouldPass=False, suspended=False, percent=5., assignedAt=1., receivedAt=1.,
+                    linkedBundles=[], approximate=True, automaticPass=False, photoScore=None, newBundle=True), **more)
+
+
+def test_a_start_counts_each_rule_once_and_repairs_what_differs(tmp_path, monkeypatch):
+    cfg, counted = config(n=0), []
+    again = field_evidence._count_again
+    monkeypatch.setattr(field_evidence, "_count_again", lambda *args: counted.append(args[1]) or again(*args))
+    with decision_records.connection(tmp_path) as db:
+        with field_evidence.together():
+            for number in range(1, 40):
+                decision_records.save(db, decided(waiting(cfg, number), "NG", "2026-12-24T01:00:00+00:00"))
+            assert not counted and field_evidence.read(db, cfg["key"])["caught"] == 0
+        field_evidence.finish(db)
+        assert counted == [cfg["key"]] and field_evidence.read(db, cfg["key"])["caught"] == 39
+        assert not db.execute("select 1 from mes.field_behind").fetchone()
+        same(db, cfg["key"], None)
+        db.execute("update mes.field_summary set body=json_set(body,'$.caught',500)")
+        field_evidence.finish(db)
+        assert field_evidence.read(db, cfg["key"])["caught"] == 39
+        assert not field_evidence.permission(cfg, field_evidence.read(db, cfg["key"]))["verified"]
+        gate = json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])
+        assert gate["reviewAllNormal"] and gate["independentDefects"] == 39
+
+
+def test_parts_that_do_not_give_the_count_are_not_used(tmp_path, monkeypatch, caplog):
+    cfg = config(n=0)
+    monkeypatch.setattr(field_tally, "build", lambda *args: {})
+    with decision_records.connection(tmp_path) as db:
+        for number in (1, 2):
+            decision_records.save(db, decided(waiting(cfg, number), "NG", "2026-12-24T01:00:00+00:00"))
+            same(db, cfg["key"], None)
+    assert "counted anew each time" in caplog.text
+
+
+def test_what_opened_or_missed_in_a_start_is_told_once(tmp_path):
+    cfg = config(n=0)
+    with decision_records.connection(tmp_path) as db:
+        with field_evidence.together():
+            for number in range(1, 98):
+                decision_records.save(db, decided(waiting(cfg, number), "NG", "2026-12-24T01:00:00+00:00"))
+        field_evidence.finish(db)
+        assert not field_evidence.permission(cfg, field_evidence.read(db, cfg["key"]))["reviewAllNormal"]
+        kinds = [json.loads(body)["type"] for body, in db.execute("select body from mes.field_notices order by id")]
+        assert kinds == ["field_gate_opened"]
+        with field_evidence.together():
+            for number in range(98, 101):
+                item = waiting(cfg, number)
+                item["fieldAssignment"].update(stream="audit", wouldPass=True, automaticPass=True, auditDeadline=9e9)
+                decision_records.save(db, decided(item, "NG", "2026-12-24T01:00:00+00:00"))
+        field_evidence.finish(db)
+        kinds = [json.loads(body)["type"] for body, in db.execute("select body from mes.field_notices order by id")]
+        assert kinds == ["field_gate_opened", *["field_pass_miss"] * 3]
+        field_evidence.finish(db)
+        assert db.execute("select count(*) from mes.field_notices").fetchone()[0] == 4
+
+
+# ------------------------------------------- an assignment that cannot be read makes no rule more favorable (J6-4, J6-5)
+
+KEYS = ("key", "config", "bundle", "group", "stream", "excluded", "wouldPass", "linkedBundles", "assignedAt", "receivedAt",
+        "auditDeadline", "approximate", "automaticPass", "photoScore", "reason", "passAuthority", "reentryEvidence", "withdrawn")
+FAVORABLE = ("caught", "confirmedGood", "auditCaught", "auditEligibleCaught", "auditGood", "unsampledGood")
+
+
+@pytest.mark.parametrize("stream", ["audit", "held", "unsampled"])
+@pytest.mark.parametrize("word, passes", [("NG", True), ("NG", False), ("OK", True), (None, True)])
+def test_a_record_that_loses_its_assignment_only_takes_away(tmp_path, stream, word, passes):
+    cfg, now = config(n=0), 2_000_000.
+    with decision_records.connection(tmp_path) as db:
+        for number in range(1, 6):
+            item = waiting(cfg, number)
+            item["fieldAssignment"].update(assignedAt=now, receivedAt=now)
+            if number == 3:
+                item["fieldAssignment"].update(stream=stream, wouldPass=passes, auditDeadline=now + 86400 if stream == "audit" else None)
+                item = decided(item, word, "2026-12-24T01:00:00+00:00") if word else item
+            else:
+                item = decided(item, "NG" if number % 2 else "OK", "2026-12-24T01:00:00+00:00")
+            decision_records.save(db, item)
+        name, whole = "p-000003", field_evidence._recount(db, cfg["key"], None)
+        body, = db.execute("select body from mes.decisions where id=?", (name,)).fetchone()
+        for key in KEYS:
+            for value in (None, "", 7, [], {}, "gone"):
+                item = json.loads(body)
+                if value == "gone":
+                    item["fieldAssignment"].pop(key, None)
+                else:
+                    item["fieldAssignment"][key] = value
+                if field_evidence.complete(item["fieldAssignment"]):
+                    continue
+                db.execute("update mes.decisions set body=? where id=?", (json.dumps(item), name))
+                found = field_evidence._recount(db, cfg["key"], None)
+                assert all(found[count] <= whole[count] for count in FAVORABLE), (key, value, found)
+                assert found["missed"] >= whole["missed"] and found["observedPassMiss"] >= whole["observedPassMiss"], (key, value, found)
+                stop = [field_evidence.stop_reason([count], .05, at) for count in (whole, found) for at in (now + 1, now + 90000)]
+                assert all(after or not before for before, after in zip(stop[:2], stop[2:])), (key, value, stop)
+
+
+def test_the_next_decision_of_a_person_ends_it(tmp_path):
+    cfg = config(n=0)
+    with decision_records.connection(tmp_path) as db:
+        item = waiting(cfg, 1)
+        item["fieldAssignment"].update(stream="audit", wouldPass=True, automaticPass=True, auditDeadline=9e9)
+        item = decided(item, "NG", "2026-12-24T01:00:00+00:00")
+        decision_records.save(db, item)
+        damaged = json.loads(json.dumps(item))
+        damaged["fieldAssignment"].pop("key")
+        db.execute("update mes.decisions set body=?", (json.dumps(damaged),))
+        field_evidence.finish(db)
+        assert field_evidence.read(db, cfg["key"])["missed"] == 1   # a confirmed miss of a rule of this model
+        decision_records.save(db, dict(decided(item, "OK", "2026-12-24T02:00:00+00:00"), fieldAssignment=None))
+        same(db, cfg["key"], None)
+        assert field_evidence.read(db, cfg["key"])["missed"] == 0 and not field_evidence.read(db, cfg["key"])["observedPassMiss"]
+        decision_records.save(db, decided(item, "NG", "2026-12-24T03:00:00+00:00"))
+        same(db, cfg["key"], None)
+        assert field_evidence.read(db, cfg["key"])["missed"] == 1

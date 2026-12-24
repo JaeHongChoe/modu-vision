@@ -22,7 +22,7 @@ Kinds of action (``kind``):
 - ``region``: a person's answer to one region of an inspected photo (``evidenceHash``): a defect (``verdict`` NG) or
   no defect (none). It is no row of the photo's history: ``photo_history`` puts it at its place among the actions.
 - ``legacy``: an entry written by an earlier version whose meaning cannot be recovered. What that version
-  stored after it (``state``) stands, never as a pass.
+  stored after it (``state``) stands, never as a pass. ``plain``: the entry itself was a plain decision (``opinions``).
 
 The rules (a defective part is never passed; more review is acceptable):
 
@@ -136,7 +136,7 @@ def objects(event):
                 and not event.get("sorting"))
     if kind == LEGACY:
         state = event.get("state") or {}
-        return ((state.get("decision") == "NG" and not state.get("sorting"))
+        return bool(event.get("unread")) or ((state.get("decision") == "NG" and not state.get("sorting"))
                 or state.get("humanVerdict") == "NG" or state.get("verdict") == "불합격")
     return False
 
@@ -271,7 +271,8 @@ def fold(events):
                 current = dict(current, kind="returned", decision=None, agreed=None, by=event, over=over)
         elif kind == LEGACY:
             state = event.get("state") or {}
-            objections = {_key(state.get("reviewer") or event.get("actor"), event): event} if objects(event) else {}
+            objections = {_key(None if event.get("unread") else state.get("reviewer") or event.get("actor"), event):
+                          event} if objects(event) else {}
             current = dict(current, kind="legacy", decision=None, agreed=None, by=event)
         if settled is not None and (event is settled or current["kind"] == "disputed"):
             against = _defects_that_count(said[:said.index(event) + 1])
@@ -522,13 +523,21 @@ def _legacy_photo(out, state, base):
 
 # ------------------------------------------------------------------ line records
 
+def line_history(item):
+    """The entries of a line record. A history that is no list is one entry that nobody can read (J6-6)."""
+    history = item.get("overrideHistory")
+    return history if isinstance(history, list) else [] if history is None else [history]
+
+
 def line_events(item):
     """The line record's history as actions. Entries of earlier versions are read as what they were when
     that is certain; an undo or disagreement entry that cannot be read so ends in a ``legacy`` action that
-    keeps what was stored (``legacyState``)."""
+    keeps what was stored (``legacyState``). An entry that nobody can read (``unread``) could have been a reject: it is
+    a word of nobody against passing, which no person's good ends and a manager settles, as the reject of nobody that a
+    start writes for a record it could not read. (A line record has no inspection to be written again from.)"""
     from . import history_entries
 
-    history = item.get("overrideHistory") or []
+    history = line_history(item)
     events = []
     barrier = item.get("legacyState")
     for index, entry in enumerate(history):
@@ -536,21 +545,18 @@ def line_events(item):
         rev = entry.get("revision") if readable and type(entry.get("revision")) is int else index + 1
         event = dict(rev=rev, actor=entry.get("actor") if readable else None,
                      at=entry.get("at") if readable else None, seq=None)
+        unread = not history_entries.of_line(entry, index + 1)   # no version wrote this
         if barrier and index + 1 == barrier.get("revision"):
-            events.append(dict(event, kind=LEGACY, state=barrier.get("state") or {},
-                               previous=entry.get("previous") if readable else None))
+            said = not unread and entry.get("event") is None and entry.get("secondCheck") != "disagreed"
+            events.append(dict(event, kind=LEGACY, state=barrier.get("state") or {}, unread=unread,
+                               previous=entry.get("previous") if readable else None, plain=entry.get("decision") if said else None))
             continue
-        if not readable:
-            # An entry that cannot be read at all: what it did is unknown, so the record waits for a person
-            # (it is never read as if nothing had happened).
-            events.append(dict(event, kind=LEGACY, state=None))
-            continue
-        if not history_entries.of_line(entry, index + 1):
-            # No version wrote this (``history_entries``). Where it is a reject it stays one, of its author if it names
-            # one; otherwise it is an entry that cannot be read.
-            event.update(rev=index + 1, actor=entry["actor"] if history_entries.says(entry.get("actor")) else None)
-            events.append(dict(event, kind=DECIDE, verdict="NG") if entry.get("decision") == "NG" and entry.get("event") in (None, "decision", "settlement")
-                          else dict(event, kind=LEGACY, state=None))
+        if unread:
+            # Where it is a reject it stays one, of its author if it names one.
+            event.update(rev=index + 1, actor=entry["actor"] if readable and history_entries.says(entry.get("actor")) else None)
+            rejected = readable and entry.get("decision") == "NG" and entry.get("event") in (None, "decision", "settlement")
+            events.append(dict(event, kind=DECIDE, verdict="NG") if rejected
+                          else dict(event, actor=None, kind=LEGACY, state=None, unread=True))
             continue
         kind = entry.get("event")
         act = entry.get("act")
@@ -691,6 +697,8 @@ def word_after_reject(item, standing):
     for event in standing["objections"].values():
         if event["kind"] != LEGACY:
             words.add("review" if event["kind"] == DISAGREE else "reject")
+        elif event.get("unread"):
+            words.add("review")
         elif "NG" in ((event.get("state") or {}).get("humanVerdict"), (event.get("state") or {}).get("decision")):
             words.add("reject")   # an earlier version kept a person's reject; its first answer is nobody's word
     if words:

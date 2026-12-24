@@ -279,7 +279,16 @@ def test_each_named_cause_is_needed():
 
 AGREED = [name for name in FILES if with_answer(name, "agree")]
 OBJECTED = [name for name in FILES if with_answer(name, "disagree")]
-TIMED = [name for name in FILES if any(why.endswith("knows the time") for _, _, _, why in compared(name))]
+
+
+def by_assignment(name):
+    """The passes of the model whose time of arrival stands in the photo's sample assignment alone."""
+    return [(now, why) for record, _, now, why in compared(name) if not is_line(record) and (why == "model" or "knows the time" in why)
+            and record["inspection"]["photos"][0]["result"].get("receivedAt") is None
+            and (record["ledger"].get("fieldAssignment") or {}).get("receivedAt") is not None]
+
+
+TIMED = [name for name in FILES if by_assignment(name)]
 AGAIN = ("first OK; first undo; first OK", "first NG; first undo; first OK", "first OK; first undo; second OK")
 
 
@@ -292,10 +301,14 @@ def test_an_agreement_of_an_earlier_version_is_one(name):
     assert not left(name, "unmatched, answered agree")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="F4 (R124): " + FAULTS["pass_basis_unknown, its assignment knows the time"])
 @pytest.mark.parametrize("name", TIMED)
 def test_a_pass_of_the_model_stands_by_the_time_of_its_assignment(name):
     assert not left(name, "pass_basis_unknown, its assignment knows the time")
+    assert (PASS, "model") in by_assignment(name)
+
+
+def test_six_versions_kept_the_time_in_the_assignment_alone():
+    assert len(TIMED) == 6
 
 
 @pytest.mark.parametrize("name", OBJECTED)
@@ -306,7 +319,6 @@ def test_a_different_opinion_of_an_earlier_version_holds_the_pass(name):
             assert asked(record)["toSettle"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="F3 (R114): a frozen plain decision is no dispute")
 @pytest.mark.parametrize("name", [name for name in FILES if any("; ".join(r["told"]) in AGAIN and not is_line(r)
                                                                 and "act" not in r["ledger"]["overrideHistory"][0]
                                                                 and photo_now(r)[1] == "legacy_history" for r in corpus(name))])
