@@ -1,4 +1,6 @@
+import { particle } from './domain/josa';
 import { num } from './domain/num';
+import { recheckPart } from './messages.inspect';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
  * 기존 용어는 바꾸지 않고 이 파일에서만 더한다.
@@ -10,7 +12,8 @@ export const shape = {
 
 export const lineReview = {
   independent: '모델의 판단은 표시하지 않습니다. 사진을 확대해 전체를 확인한 뒤 판정하십시오.',
-  notice: '장비에 이미 보낸 응답은 바뀌지 않습니다.',
+  notice:
+    '장비에 이미 보낸 응답은 바뀌지 않습니다. 같은 요청을 다시 보내면 판정이 달라질 수 있습니다. 이미 내보낸 부품이 있는지 확인하십시오.',
   next: '다음 사진 확인',
   done: '직접 확인할 라인 재검 사진이 더 없습니다.',
   unavailable:
@@ -19,7 +22,41 @@ export const lineReview = {
   reload: '최신 상태 확인',
   stale: '판정이 바뀌었습니다. 최신 상태를 다시 확인하십시오.',
   saved: (ok: boolean) => (ok ? '합격으로 확정했습니다.' : '불합격으로 확정했습니다.'),
+  /** 두 사람 확인 대상인 라인 사진: 한 사람의 합격은 다른 사람이 확인할 때까지 재검으로 남는다. */
+  savedPending:
+    '합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 남습니다.',
+  savedDisagreed:
+    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 판정한 사람이 판정을 바꾸거나 담당자가 이견을 정리할 때까지 합격으로 처리하지 않습니다.',
+  /** 사진이 해당 부품의 것임을 증명할 수 없는 기록: 양품 의견은 남지만 합격이 되지 않는다. */
+  savedOpinion: '의견을 저장했습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  savedCheck:
+    '부품을 직접 확인한 기록을 남겼습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
   more: (n: number) => `확인 대기 ${num(n)}장`,
+  /** 사진을 보관하지 않은 라인 기록: 부품을 직접 확인하고 판정한다. */
+  noPhoto: {
+    tag: '사진 없음',
+    title: '사진이 보관되지 않은 기록입니다',
+    lead: '이 기록에는 볼 수 있는 사진이 없습니다. 아래 정보로 부품을 찾아 직접 확인한 뒤 판정하십시오.',
+    automatic: '라인에 자동으로 답한 판정',
+    reason: '재검이 된 사유',
+    part: '부품 번호',
+    received: '접수 시각',
+    unknown: '기록 없음',
+    /** 보관한 사진을 읽을 수 없는 기록: 사진 없는 기록과 똑같이 부품을 직접 확인하고 판정한다. */
+    unreadableTag: '사진을 읽을 수 없음',
+    unreadableTitle: '보관한 사진을 읽을 수 없는 기록입니다',
+    unreadableLead:
+      '보관한 사진이 손상되었거나 검사 당시의 사진과 달라 표시할 수 없습니다. 아래 정보로 부품을 찾아 직접 확인한 뒤 판정하십시오.',
+    /** 이 기록을 보낸 라인 키. 이 정보를 저장하기 전의 기록에는 없다. */
+    sender: '보낸 라인 키',
+    senderNamed: (name: string, id: string) => `${name} (키 번호 ${id})`,
+    senderNumber: (id: string) => `키 번호 ${id}`,
+    rule: '불합격은 바로 확정할 수 있습니다. 합격은 부품을 직접 확인했음을 표시하고 확인한 내용을 적어야 확정할 수 있습니다.',
+    checked: '부품을 직접 확인했습니다',
+    noteLabel: '확인한 내용',
+    noteHint: '확인한 방법과 결과를 적으십시오. 판정 기록과 CSV에 남습니다.',
+    required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
+  },
   list: '대기 목록 보기',
   listTitle: '라인 재검 대기 목록',
   close: '대기 목록 닫기',
@@ -81,8 +118,8 @@ export const reviewFlow = {
   /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 누르기 */
   passArmed: (key: string) =>
     `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
-  passArmedRecheck: (key: string) =>
-    `이전 검사 이후 판정 근거가 바뀐 사진입니다. 이전 판정을 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedRecheck: (reason: string, key: string) =>
+    `${reason} 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passArmedCarried: (key: string) =>
     `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
@@ -90,8 +127,10 @@ export const reviewFlow = {
   passArmedUnknown: (key: string) =>
     `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passArmedIndependent: (key: string) =>
-    `모델 판정 없이 합격으로 확정합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+    `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passConfirm: '한 번 더 누르면 합격으로 확정',
+  /** 사진이 보인 지 0.4초가 지나기 전에 누른 확정은 받지 않는다 */
+  tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
@@ -115,7 +154,7 @@ export const reviewFlow = {
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (추가 확인 안내가 뜨면 사진을 다시 보고 한 번 더 누르십시오) · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
   machine: (word: string) => `기계 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
@@ -131,7 +170,7 @@ export const reviewFlow = {
 export const runStart = {
   /** 검사 목록의 번호 앞 6자리: 이어받은 판정 문구가 가리키는 번호와 맞춰 볼 수 있다 */
   runIdTitle: (id: string) => `검사 번호 ${id}`,
-  startTitle: (n: number) => `재검 ${num(n)}장`,
+  startTitle: (n: number, total = n) => recheckPart(n, total),
   startNote: (sorting: boolean, hasProcessingFailure: boolean) => {
     const task = sorting
       ? '사진을 한 장씩 보고 종류를 확정합니다.'
@@ -264,14 +303,31 @@ export const approvalTargets = {
   more: (n: number, rest: number) => `전체 ${num(n)}장 중 나머지 ${num(rest)}장 보기`,
   partial: (n: number) => `불러온 ${num(n)}장만 화면에서 보기`,
   open: '사진과 이름표 열기',
+  excluded: '제외한 사진 열기',
   missingImage: '미리 보기 불가',
   show: '화면에서 보기',
 } as const;
 
 /** 도우미 패널 */
 export const assistantUx = {
-  introOne: '요청을 적으면 도우미가 대신 진행합니다. 삭제는 승인 뒤에만 실행합니다.',
+  introOne:
+    '요청을 적으면 도우미가 대신 진행합니다. 자료나 설정을 바꾸는 작업은 건마다 승인을 받습니다.',
   moreInfo: '자세히',
   attach: '사진 첨부',
   attachOpen: '사진 첨부 열기',
+} as const;
+
+/** 결과 화면: 놓친 불량의 이름표를 양품으로 바꾸기 전 확인 */
+export const relabelGood = {
+  bulk: (n: number) =>
+    `선택한 사진 ${n}장에 모델이 놓친 불량이 포함되어 있습니다. 모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다.`,
+  title: (good: string) => `놓친 불량의 이름표를 '${good}'${particle(good, '으로/로')} 바꿉니다`,
+  body: (defect: string, good: string) =>
+    `이 사진은 지금 '${defect}' 사진입니다. '${good}'${particle(good, '으로/로')} 바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, 다음 학습부터 양품으로 쓰입니다.`,
+  when: '사진을 크게 보고 실제로 양품이며 처음 이름표가 잘못 붙었다고 확인한 때에만 바꾸십시오. 판단이 어려우면 바꾸지 말고 담당자에게 확인을 요청하십시오.',
+  reason: '바꾸는 사유',
+  reasonHint: '예: 확대해 보니 이물이 아니라 조명 반사임. 두 글자 이상 적어야 바꿀 수 있습니다.',
+  minReason: 2,
+  keep: '바꾸지 않음',
+  confirm: (good: string) => `'${good}'${particle(good, '으로/로')} 변경`,
 } as const;
