@@ -5,7 +5,7 @@ import { expect, test, type Page } from './zz-old-shared';
 const answer = (page: Page) =>
   page.evaluate(async () => (await fetch('/standing-route-of-the-browser-specs')).text());
 
-test('OLD 어떻게 연 창이든 한 번짜리 길목을 쓴 뒤에 공통 길목이 남고, 길목을 두기 전에는 없다', async ({
+test('old 어떻게 연 창이든 한 번짜리 길목을 쓴 뒤에 공통 길목이 남고, 길목을 두기 전에는 없다', async ({
   page,
   browser,
 }) => {
@@ -35,7 +35,7 @@ test('OLD 어떻게 연 창이든 한 번짜리 길목을 쓴 뒤에 공통 길�
   }
 });
 
-test('OLD 길목을 모두 거두어도 공통 길목은 남고, 그 뒤의 한 번짜리 길목을 쓴 뒤에도 남는다', async ({
+test('old 길목을 모두 거두어도 공통 길목은 남고, 그 뒤의 한 번짜리 길목을 쓴 뒤에도 남는다', async ({
   page,
   context,
 }) => {
@@ -51,4 +51,28 @@ test('OLD 길목을 모두 거두어도 공통 길목은 남고, 그 뒤의 한 
     await page.evaluate(() => fetch('/used-once').catch(() => undefined));
     expect(await answer(page)).toBe('standing');
   }
+});
+
+test('old 길목을 모두 거두는 동안 일하던 처리 하나가 먼저 끝나도 나머지는 제 답을 보낸다', async ({ page }) => {
+  await page.goto('/');
+  const release: (() => void)[] = [];
+  for (const name of ['first', 'second'])
+    await page.route('**/working-' + name, async (route) => {
+      await new Promise<void>((done) => release.push(done));
+      await route.fulfill({ contentType: 'text/plain', body: name });
+    });
+  const ask = (name: string) =>
+    page.evaluate(async (path) => (await fetch(path)).text(), '/working-' + name);
+  const first = ask('first');
+  await expect.poll(() => release.length).toBe(1);
+  const second = ask('second');
+  await expect.poll(() => release.length).toBe(2);
+  const emptied = page.unrouteAll({ behavior: 'wait' });
+  release[0]!();
+  expect(await first).toBe('first');
+  // 가로채기가 꺼졌다면 이 왕복 뒤에는 둘째 요청이 이미 웹 서버로 갔다
+  await page.evaluate(() => fetch('/').then((answered) => answered.text()));
+  release[1]!();
+  await emptied;
+  expect(await second).toBe('second');
 });

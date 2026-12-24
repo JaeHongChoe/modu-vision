@@ -51,3 +51,29 @@ test('길목을 모두 거두어도 공통 길목은 남고, 그 뒤의 한 번�
     expect(await answer(page)).toBe('standing');
   }
 });
+
+test('길목을 모두 거두는 동안 일하던 처리 하나가 먼저 끝나도 나머지는 제 답을 보낸다', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const release: (() => void)[] = [];
+  for (const name of ['first', 'second'])
+    await page.route('**/working-' + name, async (route) => {
+      await new Promise<void>((done) => release.push(done));
+      await route.fulfill({ contentType: 'text/plain', body: name });
+    });
+  const ask = (name: string) =>
+    page.evaluate(async (path) => (await fetch(path)).text(), '/working-' + name);
+  const first = ask('first');
+  await expect.poll(() => release.length).toBe(1);
+  const second = ask('second');
+  await expect.poll(() => release.length).toBe(2);
+  const emptied = page.unrouteAll({ behavior: 'wait' });
+  release[0]!();
+  expect(await first).toBe('first');
+  // 가로채기가 꺼졌다면 이 왕복 뒤에는 둘째 요청이 이미 웹 서버로 갔다
+  await page.evaluate(() => fetch('/').then((answered) => answered.text()));
+  release[1]!();
+  await emptied;
+  expect(await second).toBe('second');
+});
