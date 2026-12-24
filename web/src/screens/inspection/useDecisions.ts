@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
+  useCloseInspectionRecord,
   useDecideInspection,
   useUndoInspection,
   type InspectionRow,
@@ -67,6 +68,19 @@ export function currentLast(last: LastDecision | null, rows: readonly Inspection
     : null;
 }
 
+/**
+ * 누른 단추가 아니라 서버가 저장한 것. 저장한 뒤의 문장과 되돌리기 단추는 이 값만 따른다.
+ * disagreement: 다른 사람의 판정과 달라 다른 의견으로 남았다. review: 기록했지만 사진은 재검으로 돌아갔다.
+ * waiting: 이 사람의 합격이 남았으나 지금 판정은 재검이다(두 번째 확인, 내보낼 수 없는 합격).
+ */
+export function storedAs(
+  recorded: InspectionRow,
+  choice: string,
+): 'decided' | 'waiting' | 'disagreement' | 'review' {
+  if (recorded.needsReview) return recorded.disputedOpinion === choice ? 'disagreement' : 'review';
+  return recorded.decision === 'REVIEW' ? 'waiting' : 'decided';
+}
+
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
 export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;
@@ -110,6 +124,7 @@ export function useDecisions(
   notify: (message: string) => () => void,
 ) {
   const decide = useDecideInspection(projectId, run.id);
+  const closeMutation = useCloseInspectionRecord(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
   /** 방금 기록한 확정 (Z로 되돌릴 수 있다) */
   const [last, setLast] = useState<LastDecision | null>(null);
@@ -193,14 +208,16 @@ export function useDecisions(
         .then(
           (recorded) => {
             settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
-            if (recorded.needsReview && recorded.disputedOpinion === choice.decision)
-              // 다른 사람의 불합격이 남아 있어 합격은 확정이 아니라 다른 의견으로 기록되었다.
-              notify(M.decidedAsDisagreement);
+            // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
+            const stored = storedAs(recorded, choice.decision);
+            if (stored === 'disagreement')
+              notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
+            if (stored === 'review') notify(`${M.rowNo(row.id)} · ${M.decidedStaysReview}`);
             if (rowNotice.current?.id === row.id) {
               rowNotice.current.dismiss();
               rowNotice.current = null;
             }
-            if (request === order.current)
+            if (request === order.current && (stored === 'decided' || stored === 'waiting'))
               setLast({ rowId: row.id, label: choice.label, row: recorded });
             setSaved((m) => new Map(m).set(row.id, recorded));
           },
@@ -215,6 +232,30 @@ export function useDecisions(
         );
     },
     [claimed, decide, notify, release, settle],
+  );
+
+  /** 사진 없이 남은 기록을 닫는다. 판정이 아니므로 '방금 확정'과 되돌리기에는 남기지 않는다. */
+  const close = useCallback(
+    (row: InspectionRow, note: string) => {
+      if (claimed.has(row.id)) return;
+      setClaimed((c) => new Set(c).add(row.id));
+      setInFlight((s) => new Set(s).add(row.id));
+      closeMutation.mutateAsync({ rowId: row.id, note }).then(
+        (closed) => {
+          settle(row.id, -1);
+          setSaved((m) => new Map(m).set(row.id, closed));
+        },
+        (e: unknown) => {
+          settle(row.id, 0);
+          release(row.id);
+          rowNotice.current = {
+            id: row.id,
+            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+          };
+        },
+      );
+    },
+    [claimed, closeMutation, notify, release, settle],
   );
 
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
@@ -272,8 +313,9 @@ export function useDecisions(
     inFlight: inFlight.size,
     events,
     record,
+    close,
     undo,
     undoing: undoMutation.isPending,
-    busy: decide.isPending || undoMutation.isPending,
+    busy: decide.isPending || closeMutation.isPending || undoMutation.isPending,
   };
 }

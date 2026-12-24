@@ -145,7 +145,11 @@ export function watchPeriods(
   };
 }
 
-/** 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다. */
+/**
+ * 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다.
+ * 한 사람이 할 일의 길이일 뿐 '재검' 건수가 아니다. 화면의 재검 건수는 언제나 reviewCount다. 사진을 판정하는
+ * 검사자에게는 서버가 나눈 수를 보내지 않으므로 둘이 같다.
+ */
 export const openReviewCount = (
   run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount'>,
 ): number => run.reviewCount - (run.unconfirmedPassCount ?? 0);
@@ -153,10 +157,12 @@ export const openReviewCount = (
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
   const open = runs.filter(
-    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && openReviewCount(r) > 0,
+    (r) => !r.deletedAt && (!r.archivedAt || r.pendingFieldReview) && r.reviewCount > 0,
   );
   const first = open.sort(
     (a, b) =>
+      // 첫 판정이 남은 검사를 두 번째 확인만 남은 검사보다 먼저 연다.
+      Number(!openReviewCount(a)) - Number(!openReviewCount(b)) ||
       Number(!!a.trial) - Number(!!b.trial) ||
       (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
       b.id.localeCompare(a.id),
@@ -164,8 +170,10 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
   return {
     first,
     runs: open.length,
-    total: open.reduce((n, r) => n + openReviewCount(r), 0),
-    trialCount: open.reduce((n, r) => n + (r.trial ? openReviewCount(r) : 0), 0),
+    total: open.reduce((n, r) => n + r.reviewCount, 0),
+    /** total 가운데 두 번째 사람의 확인만 남은 합격 (판정하는 검사자에게는 알리지 않으므로 0) */
+    waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
+    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
   };
 }
 
@@ -281,7 +289,7 @@ export function reviewReason({
 
 /** 행이 재검 대기인가 (사람이 아직 확정하지 않았다) */
 export const isPending = (row: InspectionRow): boolean =>
-  row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null);
+  !row.handled && (row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null));
 
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (
@@ -331,7 +339,9 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'conflicting_decisions' ||
     row.returnedFor === 'source_decision_waiting' ||
     row.returnedFor === 'settlement_open' ||
+    row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
+    row.returnedFor === 'deleted_inspection_reject' ||
     row.returnedFor === 'carried_pass_ended'
   )
     return reasons[row.returnedFor];
@@ -365,6 +375,8 @@ export function previousDecisionLine(
     return kind === 'row' ? N.rowSettlementOpen : N.recheckBody(N.recheckReason.settlement_open);
   if (row.returnedFor === 'region_defect')
     return kind === 'row' ? N.rowRegionDefect : N.recheckBody(N.recheckReason.region_defect);
+  if (row.returnedFor === 'record_behind')
+    return kind === 'row' ? N.rowRecordBehind : N.recheckBody(N.recheckReason.record_behind);
   const p = row.previousDecision;
   if (
     !p ||
@@ -386,6 +398,7 @@ export function previousDecisionLine(
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
 export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
+  if (row.handled) return M.handledStatus;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);
@@ -481,8 +494,23 @@ const UNJUDGED = new Set([
   'multiple_frames',
   'engine_error',
   'too_large',
+  'replaced_before_inspection',
+  'removed_before_inspection',
+  'stopped_without_copy',
+  'kept_photo_unused',
   'model_evidence_unavailable',
 ]);
+
+const WITHOUT_PHOTO = new Set([
+  'replaced_before_inspection',
+  'removed_before_inspection',
+  'stopped_without_copy',
+  'kept_photo_unused',
+]);
+
+/** 사진 없이 남은 기록. 판정할 수 없어 사람은 부품을 어떻게 처리했는지 적고 닫기만 한다 (판정이 아니다). */
+export const isWithoutPhoto = (row: InspectionRow): boolean =>
+  Boolean(row.reason && WITHOUT_PHOTO.has(row.reason));
 
 export const isProcessingFailed = (row: InspectionRow): boolean =>
   Boolean(row.processingError || (row.reason && UNJUDGED.has(row.reason)));
@@ -500,7 +528,7 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row);
+  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {

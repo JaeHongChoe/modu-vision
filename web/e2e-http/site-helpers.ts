@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
-import { png } from './images';
+import { partImage, png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
 export const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
@@ -281,6 +281,53 @@ export async function confirmScratchStart(page: Page, waitMs = 15_000) {
   // 고급 화면에서는 일부러 시작할 수 없는 설정과 진행 중인 후보도 검사한다.
   const start = screen.getByRole('button', { name: '학습 시작', exact: true });
   if (!advanced && (await start.count())) await expect(start).toBeEnabled({ timeout: waitMs });
+}
+
+/**
+ * 분류 모델이 사진 한 장을 두고 하는 말을 읽는 시험의 학습 사진. 이 사진으로 학습하면 언제나 같은 모델이 나온다.
+ * 서버는 새로 들어온 사진을 무작위 사진 번호의 순서로 학습·검증·시험에 나눈다. 한 번에 모두 올리면 학습하는 사진이 매번
+ * 달라져 확신도와 합격 기준도 달라지므로, 이름표마다 한 장씩 올려 나누는 순서를 정한다.
+ */
+export async function uploadGoodAndBad(id: string, good = '양품', bad = '불량') {
+  const each = 20;
+  for (let i = 0; i < each; i++)
+    await upload(
+      id,
+      [false, true].map((defect) => {
+        const n = defect ? each + i : i;
+        return {
+          name: `${n}.png`,
+          path: `${defect ? bad : good}/${n}.png`,
+          buffer: partImage(500 + n, defect),
+        };
+      }),
+    );
+}
+
+/**
+ * 전제 확인: 모델이 이 양품 사진들을 합격 후보로 보는가. 후보가 아니면 재검이 아니라 불합격이거나 확신도가 낮아 재검이므로,
+ * 그 뒤에 읽는 재검 장수와 사유는 시험하려는 것에 대해 아무것도 말하지 않는다.
+ */
+export async function requirePassCandidates(
+  id: string,
+  modelId: string,
+  photos: Record<string, Buffer>,
+  good = '양품',
+) {
+  for (const [what, photo] of Object.entries(photos)) {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(photo)]), 'candidate.png');
+    const response = await fetch(`${backend()}/api/v2/projects/${id}/models/${modelId}/predict`, {
+      method: 'POST',
+      headers: { 'X-Vision-Token': token() },
+      body: form,
+    });
+    const answer = (await response.json()) as Record<string, unknown>;
+    expect(
+      answer,
+      `시험의 전제가 서지 않았습니다: 학습한 모델이 ${what} 사진을 합격 후보로 보지 않습니다 (확신도 ${String(answer.confidence)}).`,
+    ).toMatchObject({ prediction: good, heldModelGood: true });
+  }
 }
 
 /** 학습을 시작하고 끝날 때까지 기다린다. 끝난 모델 id를 돌려준다. */

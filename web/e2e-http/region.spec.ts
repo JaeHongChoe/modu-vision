@@ -1,12 +1,21 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { ManifestEvaluation, PhotoResponse, RegionModelStatus } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, trainFast, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  trainFast,
+  upload,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 /**
- * 진짜 백엔드의 검사 영역 (2-A). 합성 양품/불량 분류 프로젝트를 학습해 운영 모델로 지정한 뒤, 화면에서 검사 영역과 가리는
- * 제외 영역을 그려 저장한다. 서버가 새 판을 기록하고 운영 모델의 자동 합격을 보류하며, 모델이 보는 사진은 서버가
- * 가린 곳을 회색으로 칠해 만든다. 다시 평가하면 놓침 여부를 별도로 확인한다. 사진은 모두 시험이 만든 합성 PNG다.
+ * 진짜 백엔드의 검사 영역 (2-A). 합성 양품/불량 분류 프로젝트를 학습해 운영 모델로 지정한 뒤, 화면에서 검사 영역과
+ * 제외 영역을 그려 저장한다. 서버가 새 판을 기록하고 운영 모델의 자동 합격을 보류한다. 다시 평가하면 놓침 여부를 별도로
+ * 확인한다. 가린 곳이 있는 프로젝트에는 다시 평가해도 자동 합격이 없고, 모델이 보는 사진은 서버가 회색으로 칠해 만든다. 사진은 모두 시험이 만든 합성 PNG다.
  */
 
 type RegionState = {
@@ -14,6 +23,18 @@ type RegionState = {
   activeModel: RegionModelStatus | null;
   history: { revision: number; note: string | null; activeModelId: string | null }[];
 };
+
+/** MV_SHOTS에 폴더를 주면 화면을 저장한다. */
+async function shot(page: Page, name: string) {
+  const folder = process.env.MV_SHOTS;
+  if (!folder) return;
+  mkdirSync(folder, { recursive: true });
+  await page.screenshot({
+    path: join(folder, `${name}.png`),
+    fullPage: true,
+    animations: 'disabled',
+  });
+}
 
 const stage = (page: Page) => page.getByTestId('region-stage');
 
@@ -69,25 +90,20 @@ test('검사 영역: 현재 사진을 읽지 못하면 그리기와 저장을 �
   await expect(page.getByText('검사 영역 1 · 사각형', { exact: true })).toBeVisible();
 });
 
+/** 학습해 운영 모델로 지정한 분류 프로젝트. 영역을 그리기 전에 양품 사진이 합격 후보인지 확인한다. */
 async function designatedProject(name: string) {
   const { id } = await api<{ id: string }>('/projects', {
     name,
     task: 'classification',
     variant: 'goodbad',
   });
-  await upload(
-    id,
-    Array.from({ length: 30 }, (_, i) => ({
-      name: `${i}.png`,
-      path: `${i < 15 ? '정상' : '불량'}/${i}.png`,
-      buffer: partImage(i + 70, i >= 15),
-    })),
-  );
+  await uploadGoodAndBad(id, '정상');
   // 사진 화면을 거치지 않는 시험 준비에서도 정상 역할을 학습 전에 확정한다.
   const roles = await api(`/projects/${id}`, { normalLabel: '정상' }, 'PATCH');
   expect(roles).toMatchObject({ normalLabel: '정상' });
   const modelId = await trainFast(id);
   await api(`/projects/${id}/models/${modelId}/active`, { reason: name }, 'PUT');
+  await requirePassCandidates(id, modelId, { 양품: partImage(104, false) }, '정상');
   return { id, modelId };
 }
 
@@ -128,7 +144,7 @@ test('분류 모델에는 자동 합격 예외 확인란이 없고 서버도 직
   });
 });
 
-test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모델의 자동 합격을 보류하며, 다시 평가한 결과와 가린 곳을 확인한다', async ({
+test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모델의 자동 합격을 보류하며, 다시 평가한 결과를 확인한다', async ({
   page,
 }) => {
   test.setTimeout(900_000);
@@ -167,16 +183,11 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await revisit.getByRole('button', { name: '운영', exact: true }).click();
   await expect(revisit).toHaveURL(/\/operate/);
 
-  // 부품이 있는 가운데를 검사 영역으로, 오른쪽 위 모서리를 가리는 제외 영역으로
+  // 부품이 있는 가운데를 검사 영역으로, 오른쪽 위 모서리를 가리지 않는 제외 영역으로
   await page.getByRole('button', { name: '검사 영역 □' }).click();
   await drag(page, [0.12, 0.08], [0.88, 0.92]);
   await page.getByRole('button', { name: '제외 영역 □' }).click();
   await drag(page, [0.8, 0.1], [0.87, 0.25]);
-  await page
-    .locator('.rg-ex')
-    .getByRole('radio', { name: /가리고 검사하지 않음/ })
-    .check();
-  await page.locator('.rg-ex').getByLabel('가리는 사유').fill('고정 지그 자리');
   // 최소 불량 사진 수는 30장보다 적게 정할 수 없다: 낮추는 저장을 시험하려고 먼저 높여 둔다.
   const raised = await api<{ passCriterionRevision: string }>(`/projects/${id}/operations-status`);
   await api(
@@ -217,7 +228,6 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   });
   await page.getByLabel('변경 메모 (선택)').fill('시험용 영역');
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
   await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
 
@@ -236,7 +246,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(firstTab.getByLabel('최소 불량 사진 수')).toHaveAttribute('placeholder', '60');
   await firstTab.close();
   const saved = await api<RegionState>(`/projects/${id}/inspection-region`);
-  expect(saved.region).toMatchObject({ revision: 1, masked: true });
+  expect(saved.region).toMatchObject({ revision: 1, masked: false });
   expect(saved.region.include).toHaveLength(1);
   expect(saved.region.exclude).toHaveLength(1);
   expect(saved.activeModel).toMatchObject({ evaluated: false, passesHeld: true });
@@ -364,9 +374,6 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     '이 검사 영역으로 평가하지 않은 모델입니다',
   );
   await expect(exported.getByTestId('package-contract')).toContainText('판 1 · 평가 전');
-  await expect(exported.getByTestId('package-contract')).toContainText(
-    '가린 곳의 불량은 검사하지 않습니다.',
-  );
   await expect(exported.locator('.package-ready')).not.toContainText(
     '비운영 검사 · 현장 판정 아님',
   );
@@ -426,7 +433,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(exported.getByText('저장 평가의 불량 비교 결과가 미측정입니다.')).toHaveCount(0);
   await exported.setViewportSize({ width: 1366, height: 768 });
   await exported.goto(`/p/${id}/operate/inspect`);
-  const masking = '검사 영역 판 1 · 모델은 가린 곳을 볼 수 없습니다.';
+  const masking = '검사 영역 판 1 · 사진 전체를 함께 판정합니다.';
   await expect(exported.getByText(masking)).toBeVisible();
   await exported.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
   const detail = exported.locator('.inspection .model-note summary').first();
@@ -448,16 +455,6 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(exported.getByText(masking)).toBeVisible();
   await exported.getByRole('radio', { name: /^전체/ }).check({ force: true });
   await exported.getByRole('button', { name: /검사\.png/ }).click();
-  await exported.getByRole('button', { name: '가린 곳과 원본 비교' }).click();
-  const dialog = exported.getByRole('dialog');
-  await expect(dialog).toContainText('회색 부분은 모델이 볼 수 없습니다.');
-  await expect(dialog.locator('img').first()).toHaveAttribute('src', /modelInput=true/);
-  await exported.keyboard.press('f');
-  await exported.keyboard.press(']');
-  await expect(dialog).toContainText('가린 곳도 직접 확인하십시오.');
-  await expect(dialog.locator('img').first()).not.toHaveAttribute('src', /modelInput=true/);
-  await exported.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
   await expect(exported.getByRole('button', { name: '목록으로' })).toBeVisible();
   const runId = exported.url().split('/').at(-1);
   const rows = await api<{ items: { decision: string | null }[] }>(
@@ -497,7 +494,6 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await revised.getByRole('button', { name: '패키지 만들기' }).click();
   const ready = revised.locator('.package-ready');
   await expect(ready).toContainText('영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다.');
-  await expect(ready).toContainText('가린 곳의 불량은 검사하지 않습니다.');
   await expect(ready).not.toContainText('이 검사 영역으로 평가하지 않은 모델입니다');
   await expect(revised.getByTestId('package-contract')).toContainText(
     '판 1 · 양품 이름표 변경 후 재평가 필요',
@@ -536,7 +532,6 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await page.getByRole('button', { name: '제외 영역 □' }).click();
   await drag(page, [0.2, 0.2], [0.3, 0.3]);
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByRole('alert')).toContainText('다른 사람이');
   await expect(page.getByRole('button', { name: '검사 영역 저장' })).toBeDisabled();
   await expect(page.locator('.rg-ex')).toHaveCount(2);
@@ -565,6 +560,130 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(page.locator('.rg-side')).not.toContainText(
     /자동 합격을 보류|자동 합격 보류 중|불량 위치를 알려/,
   );
+});
+
+test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 때와 검사할 때 말하고, 합격 후보를 재검과 그 이유로 답한다', async ({
+  page,
+}) => {
+  test.setTimeout(900_000);
+  const { id, modelId } = await designatedProject('가린 영역 시험');
+  // 아래에서 가리는 곳을 칠한 같은 사진도 합격 후보여야 가린 뒤의 재검 사유가 가림 때문이다.
+  const hidden = partImage(104, false, [0.8, 0.1, 0.95, 0.3]);
+  await requirePassCandidates(id, modelId, { '가린 곳을 칠한 양품': hidden }, '정상');
+  await page.setViewportSize({ width: 1366, height: 768 });
+
+  const verdicts = async (runId: string) =>
+    (
+      await api<{ items: { name: string; verdict: string | null; reason: string | null }[] }>(
+        `/projects/${id}/inspections/${runId}/photos`,
+      )
+    ).items;
+
+  await page.goto(`/p/${id}/settings/region`);
+  await expect(page.getByText('자동 합격이 없습니다')).toHaveCount(0);
+  await page.getByRole('button', { name: '제외 영역 □' }).click();
+  await drag(page, [0.8, 0.1], [0.95, 0.3]);
+  const area = page.locator('.rg-ex');
+  await expect(area).not.toContainText('자동 합격이 없습니다');
+  await area.getByRole('radio', { name: /가리고 검사하지 않음/ }).check();
+  await expect(area.getByRole('status')).toHaveText(
+    '가린 곳이 있으면 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보내 사람이 확인합니다.',
+  );
+  await area.getByLabel('가리는 사유').fill('고정 지그 자리');
+  await expect(page.locator('.rg-save')).toContainText('가린 곳이 있는 동안 자동 합격이 없습니다.');
+  await shot(page, '1-drawn');
+  await page.getByRole('button', { name: '검사 영역 저장' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('자동 합격 없이 합격 후보를 모두 재검으로 보냅니다.');
+  await shot(page, '2-confirm');
+  await confirm.getByRole('button', { name: '가린 채로 저장' }).click();
+  await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
+  const status = page.locator('.rg-side');
+  await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
+  await expect(status).toContainText('검사 영역에서 가림을 해제하십시오.');
+  await shot(page, '3-saved');
+
+  // 모델이 보는 사진은 서버가 회색으로 칠한 입력이다
+  await page.getByLabel('모델이 보는 사진').check();
+  await expect(page.getByText('서버가 만든 모델 입력입니다.')).toBeVisible();
+  await page.getByLabel('모델이 보는 사진').uncheck();
+
+  // 다시 평가해도 열리지 않는다
+  await page.getByRole('button', { name: '운영 모델 다시 평가' }).click();
+  await expect(status).toContainText('현재 영역에서 다시 평가한 시험 사진', { timeout: 600_000 });
+  await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
+  const after = await api<RegionState>(`/projects/${id}/inspection-region`);
+  expect(after.activeModel).toMatchObject({
+    evaluated: true,
+    approvalBlockedBy: 'inspection_region_hidden',
+  });
+  await shot(page, '4-reevaluated');
+
+  await page.goto(`/p/${id}/settings`);
+  await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(
+    '가린 곳이 있어 자동 합격이 없습니다.',
+  );
+  await page.goto(`/p/${id}/result`);
+  await expect(page.getByTestId('decision-strip')).toContainText(
+    '가린 곳이 있어 자동 합격이 없습니다.',
+  );
+  await shot(page, '5-result');
+  await page.goto(`/p/${id}/operate`);
+  await expect(page.locator('[aria-labelledby="op-status"]')).toContainText(
+    '가린 곳이 있어 자동 합격이 없습니다.',
+  );
+  await shot(page, '6-operate');
+  await page.goto(`/p/${id}/operate/model/package`);
+  await page.getByRole('button', { name: '패키지 만들기' }).click();
+  await expect(page.locator('.package-ready')).toContainText(
+    '가린 곳이 있어 자동 합격이 없습니다.',
+  );
+  await expect(page.locator('.package-ready')).toContainText('가린 곳의 불량은 검사하지 않습니다.');
+  await shot(page, '7-package');
+
+  await page.goto(`/p/${id}/operate/inspect`);
+  await expect(
+    page.getByText('가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보냅니다.'),
+  ).toBeVisible();
+  await shot(page, '8-inspect');
+  await page.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '사진 선택' }).click();
+  await (
+    await chooser
+  ).setFiles([
+    { name: '양품.png', mimeType: 'image/png', buffer: partImage(104, false) },
+    { name: '불량.png', mimeType: 'image/png', buffer: partImage(105, true) },
+  ]);
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
+  const runId = page.url().split('/').at(-1)!;
+  await expect
+    .poll(async () => (await verdicts(runId)).filter((row) => row.verdict).length, {
+      timeout: 60_000,
+    })
+    .toBe(2);
+  const rows = await verdicts(runId);
+  expect(rows.find((row) => row.name === '양품.png')).toMatchObject({
+    verdict: 'REVIEW',
+    reason: 'inspection_region_hidden',
+  });
+  expect(rows.filter((row) => row.verdict === 'OK')).toHaveLength(0);
+
+  await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
+  await page.getByRole('button', { name: /양품\.png/ }).click();
+  await expect(page.getByText(/가린 곳이 있는 프로젝트라 합격 후보를 재검/).first()).toBeVisible();
+  await shot(page, '9-recheck');
+  await page.getByRole('button', { name: '가린 곳과 원본 비교' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('회색 부분은 모델이 볼 수 없습니다.');
+  await expect(dialog.locator('img').first()).toHaveAttribute('src', /modelInput=true/);
+  await page.keyboard.press('f');
+  await page.keyboard.press(']');
+  await expect(dialog).toContainText('가린 곳도 직접 확인하십시오.');
+  await expect(dialog.locator('img').first()).not.toHaveAttribute('src', /modelInput=true/);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('검사 영역은 파일 이름순으로 마지막 사진까지 열고 다른 쪽을 다시 읽어도 초안이 남는다', async ({
@@ -652,24 +771,9 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
   page,
 }) => {
   test.setTimeout(600_000);
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '다시 평가한 불량 사진',
-    task: 'classification',
-    variant: 'goodbad',
-  });
+  const { id, modelId: model } = await designatedProject('다시 평가한 불량 사진');
   const base = `/projects/${id}`;
-  await upload(
-    id,
-    Array.from({ length: 40 }, (_, i) => ({
-      name: `${i}.png`,
-      path: `${i < 20 ? '정상' : '불량'}/${i}.png`,
-      buffer: partImage(i + 70, i >= 20),
-    })),
-  );
-  await api(base, { normalLabel: '정상' }, 'PATCH');
-  const model = await trainFast(id);
   const path = `${base}/models/${model}`;
-  await api(path + '/active', { reason: '다시 평가 시험' }, 'PUT');
   const photos = async () =>
     (await api<{ items: PhotoResponse[] }>(base + '/photos?limit=100')).items;
   const first = await api<ManifestEvaluation>(path + '/evaluations', {});
@@ -678,7 +782,10 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
     (call) =>
       call.prediction === '정상' && before.some((p) => p.id === call.photoId && p.label === '정상'),
   );
-  expect(candidate).toBeDefined();
+  expect(
+    candidate,
+    '시험의 전제가 서지 않았습니다: 학습한 모델이 시험 분할의 양품을 한 장도 양품으로 예측하지 않습니다.',
+  ).toBeDefined();
   const selected = before.find((p) => p.id === candidate!.photoId)!;
   await api(
     `${base}/photos/${selected.id}`,

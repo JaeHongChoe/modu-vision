@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .decision_reasons import DecisionReason
 from .progress_estimate import InspectionPace
-from .watch import DuplicateFrames
+from .watch import DuplicateFrames, ReplacedPhotos
 
 
 class PatchCandidate(BaseModel):
@@ -65,6 +65,13 @@ class AppliedInspectionRegion(BaseModel):
     whole: bool
 
 
+class HandledRecord(BaseModel):
+    """How a person closed a record without a picture. It is not a verdict and enters no rate."""
+    note: str
+    by: str
+    at: str
+
+
 class InspectionPhoto(BaseModel):
     appliedNormalLabel: str | None = None
     """Normal label in the policy that admitted this photo. It can change within a watch."""
@@ -80,8 +87,12 @@ class InspectionPhoto(BaseModel):
     returnedForDisagreement: bool = False
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
-                         "decision_undone", "legacy_history", "settlement_open", "region_defect"] | None = None
+                         "decision_undone", "legacy_history", "record_behind", "settlement_open",
+                         "region_defect", "deleted_inspection_reject"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
+    # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
+    settledPassAsks: bool = False
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.
@@ -119,6 +130,8 @@ class InspectionPhoto(BaseModel):
     reasonMessage: str | None = None
     processingError: str | None = None
     closureReason: str | None = None
+    # A record without a picture that a person closed: what happened to the part. Never a verdict.
+    handled: HandledRecord | None = None
     boxes: list[dict] | None = None
     regions: list[dict] | None = None
     readings: list[dict] | None = None
@@ -180,8 +193,12 @@ class InspectionStatus(BaseModel):
     reviewCount: int
     # The second part of reviewCount alone. Absent when there is none, and for a reader who must not know it.
     unconfirmedPassCount: int | None = None
-    # Changes on every photo decision or undo, including confirmation of the machine verdict.
+    # Changes on every photo decision or undo, including confirmation of the machine verdict, and when a record
+    # without a picture is closed as handled (which is no decision).
     decisionVersion: int = 0
+    # Records without a picture that a person closed: ``verdict=HANDLED&current=true`` lists them. They stay in
+    # ``counts.REVIEW``, ``processed`` and ``total`` and are not in ``reviewCount``.
+    handledCount: int = 0
     # Status reads include the size of this run's second-opinion history, independent of photo updates.
     secondCheckVersion: int | None = None
     secondChecks: InspectionSecondChecks | None = None
@@ -200,6 +217,8 @@ class InspectionStatus(BaseModel):
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
     duplicateFrames: DuplicateFrames | None = None
+    # Counted in total, processed and REVIEW too, but never inspected.
+    replacedPhotos: ReplacedPhotos | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None
     archivedAt: str | None = None
@@ -229,6 +248,8 @@ class InspectionCopy(BaseModel):
     snapshot: str
     # 하위 폴더마다(합격·불합격·재검 또는 종류) 복사한 사진 수
     copied: dict[str, int] = {}
+    # 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수
+    regionHeld: int = 0
 
 
 class InspectionList(BaseModel):

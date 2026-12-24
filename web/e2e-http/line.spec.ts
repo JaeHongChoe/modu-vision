@@ -9,8 +9,15 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { partImage } from './images';
-import { api, call, detectionImage, shot, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  detectionImage,
+  shot,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드의 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보.
@@ -51,14 +58,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     name: 'e2e 실시간',
     task: 'classification',
   });
-  await upload(
-    id,
-    Array.from({ length: 24 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 12 ? 'OK' : 'NG') + '/' + i + '.png',
-      buffer: partImage(i + 40, i >= 12),
-    })),
-  );
+  await uploadGoodAndBad(id, 'OK', 'NG');
   const model = await trainFast(id);
   // 실시간 검사는 운영 모델로만 시작한다
   await api(`/projects/${id}/models/${model}/active`, { reason: '실시간 검사 시험' }, 'PUT');

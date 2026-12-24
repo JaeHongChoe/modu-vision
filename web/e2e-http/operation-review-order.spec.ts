@@ -1,7 +1,14 @@
 import { expect, test } from '@playwright/test';
 import type { ArchivedInspection, InspectionPage } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열고 비운영 검사 수를 표시합니다', async ({
   page,
@@ -13,18 +20,14 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
     normalLabel: '양품',
   });
   const base = '/projects/' + id;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const model = await trainFast(id);
   await api(base + '/models/' + model + '/active', { reason: '검사 순서 대조' }, 'PUT');
   const second = await trainFast(id);
   expect(second).not.toBe(model);
+  // 두 모델이 '부품.png'를 합격 후보로 보아야 그 사진이 재검이다.
+  await requirePassCandidates(id, model, { '운영 검사의 부품': partImage(90, false) });
+  await requirePassCandidates(id, second, { '비운영 검사의 부품': partImage(91, false) });
   const inspect = async (modelId: string, trial: boolean) => {
     const form = new FormData();
     // 원본을 읽을 수 없는 한 장은 예측값에 관계없이 사람이 확인해야 한다.

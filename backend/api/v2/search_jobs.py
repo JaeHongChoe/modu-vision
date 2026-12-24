@@ -161,7 +161,7 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
-                for k in ("normal_label", "review_threshold", "autoOkOverride")
+                for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
             entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
             save(project, jid, entry)
@@ -416,7 +416,7 @@ def recover(app):
             continue
         try:
             resumable = recover_project(directory, resume=True)
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover searches in %s", directory)
             continue
         if not resumable:

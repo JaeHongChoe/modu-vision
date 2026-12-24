@@ -306,9 +306,9 @@ def test_today_reads_pending_work_without_initializing_unused_stores(server):
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1}
     assert summary["items"][0]["id"] == "photo/pending"
-    # The first request of a project compares its records with its inspections and leaves the mark of that in the
-    # ledger (carried.require_ready); the pre-label tables stay unused.
-    assert stores() == (True, [])
+    # The first request of a project compares its records with its inspections. Where there is nothing to store, the
+    # ledger is not made for it; the pre-label tables stay unused.
+    assert stores() == (False, [])
 
     # A later inspection must be visible on the next read, even after an empty first read. Its kept photo is
     # stored with it: a record whose kept photo cannot be read is counted with the records without a photo.
@@ -319,7 +319,7 @@ def test_today_reads_pending_work_without_initializing_unused_stores(server):
         db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
         db.execute("insert into mes.field_images values(?,?)", (sha256(kept).hexdigest(), kept))
         decision_records.save(db, dict(decisionId="pending", source="api", name="part.png", verdict="재검",
-                                       fieldImageAvailable=True, photoHash=sha256(kept).hexdigest(),
+                                       modelVerdict="REVIEW", fieldImageAvailable=True, photoHash=sha256(kept).hexdigest(),
                                        time="2026-01-01T00:00:00Z", reasons=[]))
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1, "line": 1}

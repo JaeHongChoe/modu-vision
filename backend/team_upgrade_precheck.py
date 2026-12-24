@@ -9,6 +9,20 @@ import sys
 import unicodedata
 
 
+# Operating-system trees: an allowed folder may be neither inside one nor contain one (that refuses "/" and "/var").
+SYSTEM_TREES = tuple(Path(item) for item in (
+    "/proc", "/sys", "/dev", "/etc", "/boot", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/usr",
+    "/run", "/var/run", "/var/lib", "/var/log", "/var/cache", "/var/spool", "/var/mail", "/root", "/snap",
+    "/lost+found"))
+# Shared top-level folders hold unrelated data: allow a folder inside them, not the folder itself.
+TOO_BROAD = frozenset(Path(item) for item in ("/home", "/tmp", "/var", "/var/tmp", "/mnt", "/media", "/opt", "/srv"))
+
+
+def one_line(path):
+    """A folder path without control characters or line breaks. Shared with the server's own check."""
+    return not any(ord(ch) < 32 or 127 <= ord(ch) < 160 or ch in "\u2028\u2029" for ch in path)
+
+
 def readable_review(text):
     """Shared with administration. This precheck must also run from stdin before the upgrade."""
     # Whitespace, format controls, combining marks and the blank Hangul and braille fillers
@@ -289,8 +303,70 @@ def single_person_line_passes(project_dir):
         return 0  # An unreadable ledger is reported by the upgrade itself, never guessed at here.
 
 
+def service_setting(data, name):
+    """The upgrade runs in a terminal. The service that starts afterwards reads its own environment file."""
+    file = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "modu-team/env"
+    try:
+        lines = file.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        lines = []
+    values = dict(line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
+    values = {key.strip(): value.strip("\"'") for key, value in values.items()}
+    if values.get("MV_DATA") and Path(values["MV_DATA"]).resolve() == data.resolve():
+        return values.get(name, "")
+    return os.environ.get(name, "")
+
+
+def refused_roots(data):
+    """Fixed inspection folders the new version refuses to start with (inspection_folders.validate_startup)."""
+    own = [path.resolve() for path in (data, Path.cwd(), *(Path.home() / name for name in (".ssh", ".config", ".gnupg")))]
+
+    def overlaps(first, second):
+        return first.is_relative_to(second) or second.is_relative_to(first)
+
+    for value in filter(None, service_setting(data, "MODU_INSPECTION_ROOTS").split(os.pathsep)):
+        path = Path(value)
+        plain = value == value.strip() and path.is_absolute() and path.anchor == "/" and ".." not in path.parts
+        if not plain or not one_line(value) or any(place in TOO_BROAD or any(overlaps(place, tree) for tree in (*SYSTEM_TREES, *own))
+                            for place in (path, path.resolve())):
+            yield value
+
+
+def closed_registrations(data):
+    """Registered folders outside every allowed folder. The new version keeps them and opens none of them."""
+    file = data / "inspection-folders.sqlite"
+    if file.is_symlink() or not file.is_file():
+        return
+    fixed = [Path(value) for value in service_setting(data, "MODU_INSPECTION_ROOTS").split(os.pathsep) if value]
+    try:
+        with sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True) as db:
+            tables = {name for name, in db.execute("select name from sqlite_master where type='table'")}
+            rows = db.execute("select name,input,output from folders order by name").fetchall() if "folders" in tables else []
+            added = []
+            if "roots" in tables:
+                waiting = "pending" in {column[1] for column in db.execute("pragma table_info(roots)")}
+                added = [Path(path) for path, in db.execute(
+                    "select path from roots" + (" where pending=0" if waiting else ""))]
+    except sqlite3.Error:
+        return  # An unreadable registry is reported by the server itself, never guessed at here.
+    allowed = fixed + [path for path in added if not any(other.is_relative_to(path) for other in fixed)]
+    for name, *paths in rows:
+        if any(path and not any(Path(path).is_relative_to(root) for root in allowed) for path in paths):
+            yield name
+
+
 if __name__ == "__main__":
     data = Path(sys.argv[1])
+    for name in closed_registrations(data):
+        print(f"업그레이드 후 열 수 없는 서버 폴더 | {name} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
+              "관리 → 서버 폴더에서 입력과 복사 경로를 각각 추가하십시오. 그 전에는 이 폴더로 검사할 수 없습니다.", file=sys.stderr)
+    if refused := list(refused_roots(data)):
+        for value in refused:
+            print(f"업그레이드 후 서비스를 시작할 수 없는 설정 | MODU_INSPECTION_ROOTS | {value if one_line(value) else ascii(value)} | "
+                  "운영체제 폴더, 여러 용도의 최상위 폴더, 제품의 데이터 폴더나 설치 폴더와 겹치는 경로와 제어 문자가 있는 "
+                  "경로는 쓸 수 없습니다. 그 안의 검사용 폴더로 바꾸십시오.",
+                  file=sys.stderr)
+        sys.exit(3)
     cache = Path(os.environ.get("PRETRAINED_WEIGHTS_CACHE_DIR") or data / "state/getitune-weights")
     normal_checks = []
     rows = list(affected(data, cache, normal_checks=normal_checks))

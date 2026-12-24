@@ -23,11 +23,11 @@ from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
 
 
-@pytest.mark.parametrize("first, then, word", [("NG", "OK", "불합격"), ("OK", "NG", "재검")])
-def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch, first, then, word):  # noqa: F811
-    """Ruling 1. The record's history marks as standing the decision that ``verdicts.photo`` gives after an undo:
-    the reject the undo brought back. When the undo left a pass, it is no pass (C2): the photo waits for a person
-    and no decision in the history is marked as standing."""
+@pytest.mark.parametrize("first, then", [("NG", "OK"), ("OK", "NG")])
+def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch, first, then):  # noqa: F811
+    """Ruling 1, with the undo rule of 2026-12-23: what a person said before the action they took back is history, so
+    neither their earlier reject nor their earlier pass returns. The photo waits for a person, and no decision in the
+    record's history is marked as standing."""
     app, api = server
     _, base, _ = goodbad(app, api, "되돌린 뒤의 기록")
     stand_in(monkeypatch, held_pass)
@@ -39,11 +39,8 @@ def test_history_and_photo_name_the_same_word_after_an_undo(server, monkeypatch,
     row = photo(api, run)
     record = ledger(api, base)[f"{run_id(run)}-1"]
     standing = [(e["event"], e["decision"], e["revision"]) for e in record["overrideHistory"] if e.get("stands")]
-    assert record["verdict"] == word, record
-    if first == "NG":
-        assert row["decision"] == "NG" and standing == [("decision", "NG", 1)], (row, standing)
-    else:
-        assert row["decision"] is None and passed(api, run) == 0 and standing == [], (row, standing)
+    assert record["verdict"] == "재검", record
+    assert row["decision"] is None and passed(api, run) == 0 and standing == [], (row, standing)
 
 
 def test_a_state_without_the_second_persons_entry_reads_as_waiting():
@@ -86,8 +83,8 @@ def test_a_save_from_an_older_read_is_refused_and_any_other_save_is_counted(serv
 @pytest.mark.parametrize("change", ["raise", "undo", "reject"])
 def test_exported_pass_file_is_counted_and_moved_to_recheck(watching, monkeypatch, change):  # noqa: F811
     """Ruling 4 (R6-7). The per-verdict copy is an export of its moment. The raise preview counts its pass
-    files, and a file follows its record when the record changes: it is moved to the copy's 재검 folder, not
-    removed. Without a restart."""
+    files, and a file follows its record when the record changes: it is moved to the copy's folder of the verdict
+    that stands now, not removed. Without a restart. (Adjusted: a reject is in 불합격; it was 재검.)"""
     api, base, project, _, _, copies = watching
     stand_in(monkeypatch, held_pass)
     run, summary = first_pass(api, base)
@@ -106,7 +103,8 @@ def test_exported_pass_file_is_counted_and_moved_to_recheck(watching, monkeypatc
     live_copies.settle(project, retry=True, wait=None)
     assert not passed(api, run)
     assert not list(copies.folder.glob("*/합격/*"))
-    moved = list(copies.folder.glob("*/재검/*"))
+    moved = [p for p in copies.folder.glob("*/*/*") if p.is_file()]
+    assert [p.parent.name for p in moved] == ["불합격" if change == "reject" else "재검"]
     assert [p.read_bytes() for p in moved] == [data] and moved[0].parent.parent == exported.parent.parent, moved
 
 
@@ -144,7 +142,8 @@ def test_start_compares_ledger_and_index_in_one_pass_at_100000_person_decisions(
             verdict = "NG" if i % 7 == 0 else "OK"
             bodies.append((f"{run}-{pid}", "2026-12-23T00:00:00+00:00", json.dumps(dict(
                 source="run", runId=run, rowId=pid, humanVerdict=verdict,
-                verdict="불합격" if verdict == "NG" else "합격"))))
+                verdict="불합격" if verdict == "NG" else "합격",
+                overrideHistory=[dict(event="decision", decision=verdict, actor="first", at="2026-12-23T00:00:00+00:00", revision=1)]))))
             if i not in (5, 70_001, 99_999, 42):
                 index.append((run, pid, f"p{i}", f"{i}.png", verdict, i, 0, 0, None))
             elif i == 70_001:

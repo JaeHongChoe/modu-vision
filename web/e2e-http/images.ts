@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { deflateSync } from 'node:zlib';
+import { setImmediate } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { deflate, deflateSync } from 'node:zlib';
 
 /** 외부 라이브러리 없이 작은 RGB PNG를 만든다. */
 function crc32(buf: Buffer): number {
@@ -68,19 +70,17 @@ export function twoPageTiff(width: number, height: number): Buffer {
   return Buffer.concat([first, second]);
 }
 
-export function png(
-  size: number,
-  pixel: (x: number, y: number) => [number, number, number],
-  height = size,
-): Buffer {
-  const raw = Buffer.alloc((size * 3 + 1) * height);
-  for (let y = 0; y < height; y++) {
-    raw[y * (size * 3 + 1)] = 0;
-    for (let x = 0; x < size; x++) {
-      const [r, g, b] = pixel(x, y);
-      raw.set([r, g, b], y * (size * 3 + 1) + 1 + x * 3);
-    }
+type Pixel = (x: number, y: number) => [number, number, number];
+
+function fillRow(raw: Buffer, size: number, y: number, pixel: Pixel) {
+  raw[y * (size * 3 + 1)] = 0;
+  for (let x = 0; x < size; x++) {
+    const [r, g, b] = pixel(x, y);
+    raw.set([r, g, b], y * (size * 3 + 1) + 1 + x * 3);
   }
+}
+
+function pngFile(size: number, height: number, packed: Buffer): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -88,9 +88,28 @@ export function png(
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw)),
+    chunk('IDAT', packed),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+export function png(size: number, pixel: Pixel, height = size): Buffer {
+  const raw = Buffer.alloc((size * 3 + 1) * height);
+  for (let y = 0; y < height; y++) fillRow(raw, size, y, pixel);
+  return pngFile(size, height, deflateSync(raw));
+}
+
+/**
+ * 만드는 데 몇 초가 걸리는 큰 사진. png()와 같은 바이트를 돌려주지만 몇 줄마다 Node의 다른 일을 먼저 하게 한다.
+ * 그래야 그사이 서버가 닫은 연결을 fetch가 알고 버린다 (서버는 5초, fetch는 4초 쉰 연결을 닫는다).
+ */
+export async function largePng(size: number, pixel: Pixel, height = size): Promise<Buffer> {
+  const raw = Buffer.alloc((size * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    fillRow(raw, size, y, pixel);
+    if (y % 16 === 15) await setImmediate();
+  }
+  return pngFile(size, height, await promisify(deflate)(raw));
 }
 
 /** 시드가 다르면 바이트도 달라서 서버가 중복으로 보지 않는다. */
@@ -106,13 +125,24 @@ function rng(seed: number) {
   };
 }
 
-/** 정상: 밝은 바탕에 둥근 부품. 불량: 같은 모양에 어두운 긁힘이 가로지른다. */
-export function partImage(seed: number, defect: boolean): Buffer {
+/**
+ * 정상: 밝은 바탕에 둥근 부품. 불량: 같은 모양에 어두운 긁힘이 가로지른다.
+ * covered: 비율로 준 사각형 [왼쪽, 위, 오른쪽, 아래]을 서버가 가린 곳에 칠하는 회색으로 칠한다.
+ */
+export function partImage(
+  seed: number,
+  defect: boolean,
+  covered?: readonly [number, number, number, number],
+): Buffer {
   const r = rng(seed);
   const cx = 28 + r() * 8;
   const cy = 28 + r() * 8;
   const noise = Array.from({ length: 64 * 64 }, () => r() * 18);
+  const [left, top, right, bottom] = (covered ?? [1, 1, 0, 0]).map((edge) =>
+    Math.floor(edge * 64),
+  ) as [number, number, number, number];
   return png(64, (x, y) => {
+    if (x >= left && x <= right && y >= top && y <= bottom) return [128, 128, 128];
     const n = noise[y * 64 + x] ?? 0;
     const d = Math.hypot(x - cx, y - cy);
     let rgb: [number, number, number] = d < 20 ? [150, 155, 165] : [225, 225, 220];

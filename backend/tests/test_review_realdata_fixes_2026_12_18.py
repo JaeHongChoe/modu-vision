@@ -437,18 +437,54 @@ def test_upgrade_recounts_stored_evidence_and_closes_a_gate_that_no_longer_holds
         stale.pop("_otherStops", None)
         honest = evidence._recount(db, cfg["key"], None)
         assert stale == honest
-        db.execute("update mes.decisions set body=json_set(body,'$.humanVerdict','OK') where id in "
+        # (The history says it too: a good that its own record does not support counts for nothing, the next test.)
+        db.execute("update mes.decisions set body=json_set(body,'$.humanVerdict','OK','$.overrideHistory[0].decision','OK') where id in "
                    "(select id from mes.decisions order by id limit 3)")
         db.execute("delete from mes.field_repairs where name=?", (evidence.RECOUNT_REASON,))
         assert evidence.read(db, cfg["key"])["caught"] == needed
+    # An upgrade is a new process: it has not yet prepared this ledger. (Within one process the tables of a ledger are
+    # prepared once: decision_records._sure.)
+    ledger._sure.clear()
     with ledger.connection(tmp_path) as db:
         assert evidence.read(db, cfg["key"])["caught"] == needed - 3
         assert evidence.permission(cfg, evidence.read(db, cfg["key"]))["reviewAllNormal"]
         recount = evidence.latest_recount(db)
         assert recount and recount["gatesClosed"] == 1 and recount["units"] >= 1
     # Once only: a second start-up neither recounts nor adds a record.
+    ledger._sure.clear()
     with ledger.connection(tmp_path) as db:
         assert db.execute("select count(*) from mes.field_recounts").fetchone()[0] == 1
+
+
+def test_a_good_without_a_history_stops_the_count_at_its_photo_until_somebody_decides_it_again(tmp_path):
+    """The catches count in the order in which the photos came, up to the first one that waits. A good that its own record does
+    not support waits like a photo nobody has looked at: the gate closes, the evidence names that photo, and one decision on it
+    brings the catches behind it back."""
+    from backend.api.v2 import decision_records as ledger
+    from backend.tests.test_field_evidence import confirm, inspect
+
+    cfg = evidence.configuration("m", dict(independentDefects=12, independentMisses=0, missRateUpper95=None,
+                                           threshold=.8, reason="miss_bound_exceeded"),
+                                 {"fieldAuditPercent": 100, "missRateTarget": .5})
+    needed = evidence.permission(cfg, evidence.empty())["additionalZeroMissDefectsNeeded"]
+    with ledger.connection(tmp_path) as db:
+        rows = [inspect(db, cfg, f"b{i:03}", group=f"part-{i}", score=.9) for i in range(needed + 1)]
+        for row in rows:
+            confirm(db, row, "NG")
+        assert evidence.read(db, cfg["key"])["caught"] == needed + 1
+        db.execute("update mes.decisions set body=json_set(body,'$.humanVerdict','OK') where id=?", (rows[2]["decisionId"],))
+        db.execute("delete from mes.field_repairs where name=?", (evidence.RECOUNT_REASON,))
+    ledger._sure.clear()
+    with ledger.connection(tmp_path) as db:
+        found = evidence.read(db, cfg["key"])
+        assert found["caught"] == 2 and found["confirmedGood"] == 0
+        assert found["waitingForReview"]["decisionId"] == rows[2]["decisionId"]
+        assert evidence.permission(cfg, found)["reviewAllNormal"] and evidence.latest_recount(db)["gatesClosed"] == 1
+        rows[2]["overrideHistory"] = []
+        confirm(db, rows[2], "OK")
+        found = evidence.read(db, cfg["key"])
+        assert found["caught"] == needed and found["confirmedGood"] == 1 and not found.get("waitingForReview")
+        assert not evidence.permission(cfg, found)["reviewAllNormal"]
 
 
 def test_the_administrator_is_shown_how_many_gates_the_upgrade_recount_closed(server):

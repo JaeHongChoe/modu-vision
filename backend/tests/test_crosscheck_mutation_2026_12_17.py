@@ -4,12 +4,18 @@ Each test names the fault it guards against. All of them pass on the current cod
 named comparison, guard or default is broken. See docs/rebuild/crosscheck-mutation-2026-12-17.md.
 """
 import itertools
+import json
+
+import pytest
 
 from backend.api.v2 import anomaly, classification_gate, sequential_gate, verdict
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+from backend.tests.whole_records import drawn
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 def test_detection_box_exactly_at_the_review_floor_goes_to_review():
@@ -598,8 +604,8 @@ def test_a_photo_the_model_was_trained_or_evaluated_on_is_not_a_calibration_conf
             ledger.save(db, dict(decisionId=name, modelId="model", time="2026-01-01T00:01:00Z", photoHash=name,
                                  name=f"{name}.png", humanVerdict="NG", modelVerdict="REVIEW", prediction="good",
                                  score=.9, overrideHistory=[dict(at="2026-01-01T00:02:00Z", decision="NG", revision=1)]))
-        db.execute("""update mes.decisions set body=json_set(body, '$.fieldAssignment', json_object('excluded', json('true')))
-                      where id='training'""")
+        db.execute("""update mes.decisions set body=json_set(body, '$.fieldAssignment', json(?)) where id='training'""",
+                   (json.dumps(drawn(key='["model"]', config=dict(model="model"), excluded=True)),))
         rows, _ = calibration.confirmed_rows(db, "model", {"good"}, {})
     assert len(rows) == 1 and rows[0]["truth"] == "NG"
 
@@ -699,9 +705,7 @@ def test_a_line_pass_whose_score_cannot_count_as_field_evidence_is_held_under_a_
 def test_a_replayed_line_pass_of_a_model_no_longer_designated_is_refused(server, monkeypatch, tmp_path):  # noqa: F811
     # Fault: a repeated line request (same request key) returned the stored pass without checking that its model
     # is still the operating model; after the model was replaced the client received the old pass again.
-    import pytest
-
-    from backend.api.v2.errors import ApiV2Error
+    # The resend is answered re-check with the reason (2026-12-22: HTTP 200, no error for a request that is in order).
     from backend.tests.test_api_v2 import png
     from backend.tests.test_hold_reasons_across_paths import _prepare
     from backend.tests.test_operating_model import mark_designated
@@ -710,9 +714,7 @@ def test_a_replayed_line_pass_of_a_model_no_longer_designated_is_refused(server,
     assert _line(app, pid, project, "operating", png(), "repeat-1") == ("합격", "OK")
     assert _line(app, pid, project, "operating", png(), "repeat-1") == ("합격", "OK")
     mark_designated(app.state.project_dir, pid, "job_replacement")
-    with pytest.raises(ApiV2Error) as refused:
-        _line(app, pid, project, "operating", png(), "repeat-1")
-    assert refused.value.status == 409 and refused.value.code == "model_not_designated"
+    assert _line(app, pid, project, "operating", png(), "repeat-1") == ("재검", "model_not_designated")
 
 
 def test_a_line_audit_sample_is_reviewed_even_when_an_earlier_decision_exists(server, monkeypatch):  # noqa: F811
@@ -740,7 +742,8 @@ def test_a_line_audit_sample_is_reviewed_even_when_an_earlier_decision_exists(se
                 overrideHistory=[], policy={"fieldConfig": {"modelId": "m"}}, regions=[], reasons=["operator_decision"],
                 verdict="합격", fieldScoreValid=True, wouldPass=True, modelVerdict="OK", decisionSourceRun="old",
                 carriedDecision={"decision": "OK", "sourceRun": "old"}, regionDecisions=[])
-    line_inference.record_line(project, item, data=data)
+    line_inference.record_line(project, item, data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     assert item["verdict"] == "재검" and item["reasons"] == ["audit_sample"]
     assert item["decisionSourceRun"] is None and item["carriedDecision"] is None
     assert item["fieldAssignment"]["automaticPass"] is False
@@ -829,7 +832,9 @@ def test_a_folder_pass_whose_score_cannot_count_as_field_evidence_is_held_under_
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
         threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL}))
     # An open project: any photo that does receive a field draw is an unsampled automatic pass.
-    open_draw = dict(stream="unsampled", suspended=False, reason=None, passAuthority="verified", wouldPass=True,
+    rule = f'["{MODEL}"]'
+    monkeypatch.setattr(evidence, "permission", lambda *_: dict(reviewAllNormal=False, reason=None, verified=True))
+    open_draw = drawn(key=rule, config=dict(key=rule, modelId=MODEL), stream="unsampled", suspended=False, reason=None, passAuthority="verified", wouldPass=True,
                      sampled=False, newBundle=True)
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     monkeypatch.setattr(evidence, "current_controls", lambda config, state, **_: dict(config))
@@ -925,7 +930,8 @@ def test_a_line_recheck_claimed_while_a_confirmation_waits_cannot_be_confirmed_o
     line_inference.record_line(project, dict(
         decisionId="a", source="api", project=pid, time="2025-02-01T00:00:00+00:00", modelId="m", modelVersion=None,
         policyVersion=None, name="part.png", photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={},
-        regions=[], reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
+        regions=[], reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     path = base + "/line-decisions/a/confirmation"
     resolve = routes._project
 
@@ -1080,8 +1086,9 @@ def test_a_second_opinion_recorded_for_another_photo_does_not_count():
 
     key = "second/inspection/run-5/1"
     row = dict(event="decision", decision="OK", actor="first", pid=5, at="2026-12-01T00:00:00+00:00")
+    # The agreement carries the value agreed with, as ``review_queue.review_action`` stores it (J2, 2026-12-23).
     check = dict(who="second", action="agree", kind="second", source="inspection", id=key, item=key, run="run",
-                 photoId="5", decision="OK", firstReviewer="first", at="2026-12-01T00:05:00+00:00")
+                 photoId="5", decision="OK", verdict="OK", firstReviewer="first", at="2026-12-01T00:05:00+00:00")
     assert review_claims.second_check_matches(check, key, "run", row) is True
     assert review_claims.second_check_matches(dict(check, photoId="6"), key, "run", row) is False
 

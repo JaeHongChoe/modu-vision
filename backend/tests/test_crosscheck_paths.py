@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from backend.api.v2 import decision_records, field_evidence, inspection, line_inference, store
+from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -30,6 +30,8 @@ from backend.tests.test_crosscheck_verdict import (
     terminal, upload)
 from backend.tests.test_getitune_journey import daemon, trained  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 # What a person states to pass a line record whose photo was not kept.
 PART_CHECKED = dict(partChecked=True, note="부품을 꺼내 직접 확인했습니다.")
@@ -99,7 +101,7 @@ def test_watch_holds_a_model_pass_without_the_criterion_and_never_copies_it_as_a
 
 
 def test_watch_passes_only_under_the_exception_and_stops_when_it_is_withdrawn(watching):
-    api, base, _, start, drop, copies = watching
+    api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     run = start()
     drop("a.png", 200)
@@ -112,7 +114,13 @@ def test_watch_passes_only_under_the_exception_and_stops_when_it_is_withdrawn(wa
     until(lambda: api.get(run).json()["processed"] == 2)
     assert rows(api, run)["b.png"][0] == "REVIEW"
     until(lambda: sum(map(len, copies().values())) == 2)
-    assert copies() == {"합격": ["a.png"], "재검": ["b.png"]}
+    assert copies()["재검"][-1] == "b.png"
+    # The pass of the first photo rested on the exception as well: its file leaves in the server's next round.
+    from backend.api.v2 import live_copies
+    live_copies._retry_at.clear()
+    live_copies._compare_at.clear()
+    live_copies.retry_waiting(project)
+    assert copies() == {"재검": ["a.png", "b.png"]}
 
 
 def shade(value, note=None):
@@ -194,13 +202,15 @@ def test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass(watc
         time.sleep(1)  # several copy passes of the watch change nothing
         assert copies() == {"재검": ["a.png"]}
         return
-    # A pass rejected in its own inspection: the request that took it back also moved the copy.
-    assert copies() == {"재검": ["a.png"]}
+    # A pass rejected in its own inspection: the request that took it back also moved the copy. It does not wait longer
+    # than REQUEST_SECONDS for a drive that takes its time over the flush, so neither does this test count on it.
+    # (Adjusted: the folder follows the verdict, so a reject is in 불합격; it was 재검.)
+    until(lambda: returns(project) == [("a.png", "sorted", "moved", reason)])
+    assert copies() == {"불합격": ["a.png"]}
     assert passed(api, run) == 0
-    assert returns(project) == [("a.png", "sorted", "moved", reason)]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
     time.sleep(1)  # several copy passes of the watch change nothing
-    assert copies() == {"재검": ["a.png"]}
+    assert copies() == {"불합격": ["a.png"]}
 
 
 def test_a_pass_taken_back_while_its_copy_is_being_written_never_reaches_the_pass_folder(watching, monkeypatch):
@@ -221,6 +231,47 @@ def test_a_pass_taken_back_while_its_copy_is_being_written_never_reaches_the_pas
     until(lambda: copies() == {"불합격": ["a.png"]})
     assert rejected == [200] and passed(api, run) == 0
     assert returns(project) == []   # nothing had to be taken back
+
+
+def test_a_pass_taken_back_before_its_copy_is_published_never_reaches_the_pass_folder(watching, monkeypatch):
+    api, base, project, start, drop, copies = watching
+    assert allow_exception(api, base).status_code == 200
+    run = start()
+    name, rejected = inspection.copy_photo_name, []
+
+    def reject_first(*args):
+        # The folder has been chosen for a pass, and the file is about to be published there.
+        if not rejected:
+            rejected.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
+        return name(*args)
+
+    published = []
+    monkeypatch.setattr(inspection, "copy_photo_name", reject_first)
+    monkeypatch.setattr(live_copies.StagedCopy, "confirm", published.append)  # only a published pass gets here
+    drop("a.png", 200)
+    until(lambda: copies() == {"불합격": ["a.png"]})
+    assert rejected == [200] and passed(api, run) == 0
+    assert not published and returns(project) == []  # nothing had to be taken back
+
+
+def test_a_pass_taken_back_right_after_its_copy_is_published_leaves_the_pass_folder(watching, monkeypatch):
+    api, base, project, start, drop, copies = watching
+    assert allow_exception(api, base).status_code == 200
+    run = start()
+    confirm, seen = live_copies.StagedCopy.confirm, []
+
+    def reject_first(staged):
+        # The file is in the pass folder. The watch has not put its copy on record yet.
+        seen.append(copies())
+        seen.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
+        confirm(staged)
+
+    monkeypatch.setattr(live_copies.StagedCopy, "confirm", reject_first)
+    drop("a.png", 200)
+    until(lambda: len(seen) == 2 and copies() == {"불합격": ["a.png"]})  # the file moves before the request answers
+    assert seen == [{"합격": ["a.png"]}, 200] and passed(api, run) == 0
+    # The server moves the file, makes that durable on the drive, and only then puts it on record.
+    until(lambda: returns(project) == [("a.png", "sorted", "moved", "decision_changed")])
 
 
 def test_a_photo_whose_original_was_gone_at_copy_time_raises_no_missing_copy_notice(watching, monkeypatch):
@@ -285,7 +336,6 @@ def test_a_copy_already_taken_from_the_pass_folder_is_recorded_shown_and_notifie
 
 
 def test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can(watching):
-    from backend.api.v2 import live_copies
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     run = start()
@@ -303,8 +353,10 @@ def test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can(watc
     assert copies() == {"합격": ["a.png"]}
     # The server keeps trying by itself: nobody has to decide anything again or restart it.
     live_copies._retry_at.clear()
-    until(lambda: copies() == {"재검": ["a.png"]})
-    assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
+    until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
+    # The move is made durable on the drive before it is on record: until then the copy is still shown as waiting.
+    live_copies.settle(project, wait=None, join=True)
+    until(lambda: api.get(base + "/operations-status").json()["passCopyIssues"] is None)
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
 
 
@@ -320,16 +372,17 @@ def test_a_copy_made_by_an_earlier_version_is_found_by_its_name(watching, copied
     summary = api.get(run).json()
     revision = 0
     if copied_as == "review":
-        # A person passes the held photo. The watch copied it once, as a review: that copy does not move.
+        # A person passes the held photo. The watch copied it once, as a review: the copy follows (adjusted: it did not
+        # move before).
         assert decide(api, run, summary, 1, "OK", 0).status_code == 200
+        assert copies() == {"합격": ["a.png"]}
         revision = 1
     # The earlier version did not record where a copy went.
-    root = inspection.home(project) / run.rsplit("/", 1)[1]
-    with inspection.connection(root) as db:
-        db.execute("update snapshots set copiedLabel=null,copiedName=null")
+    earlier_version(inspection.home(project) / run.rsplit("/", 1)[1])
     assert decide(api, run, summary, 1, "NG", revision, override=True).status_code == 200
-    assert copies() == {"재검": ["a.png"]}
-    assert returns(project) == ([("a.png", "sorted", "moved", "decision_changed")] if copied_as == "pass" else [])
+    # Adjusted: a reject is in 불합격, whichever folder the copy was put in first.
+    assert copies() == {"불합격": ["a.png"]}
+    assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
 
 
@@ -337,9 +390,12 @@ def test_a_copy_made_by_an_earlier_version_is_found_by_its_name(watching, copied
 # acknowledgement of a copy that was already gone.
 
 def earlier_version(root):
-    """Make a stopped watch look as an earlier version left it: where its copies went was not recorded."""
+    """Make a stopped watch look as an earlier version left it: where its copies went was not recorded, and there was
+    no list of the copied files."""
     with inspection.connection(root) as db:
         db.execute("update snapshots set copiedLabel=null,copiedName=null")
+    with decision_records.connection(root.parent.parent) as db:
+        db.execute("delete from mes.copy_files where run=?", (root.name,))
 
 
 def not_upgraded(root):
@@ -415,9 +471,12 @@ def test_upgrade_that_holds_a_stored_pass_takes_its_copy_out_of_the_pass_folder_
 
 
 def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once(watching, monkeypatch):
-    from backend.api.v2 import carried, copy_verdict
+    from backend.api.v2 import carried, copy_verdict, live_copies
     from backend.tests.test_carried_decisions import forget_index, legacy
     api, base, project, start, drop, copies = watching
+    # An earlier version did not compare the copied files with their records while it ran, and the first start of this one
+    # has to do it by itself: the loop of the test server takes no part.
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     first, summary = decided_before(api, base, 200)
     # C1 (adjusted by the worker): an earlier version carried the person's pass into the watch and copied it as a
     # pass (simulated by letting a pass be carried and by asking no stop for its copy); this version ends that carry
@@ -425,19 +484,21 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
     with monkeypatch.context() as earlier:
         earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
         earlier.setattr(copy_verdict, "copy_verdict", lambda label, item, facts, now: (label, None))
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)   # it asked once, before the copy
         run = start()
         drop("a.png", 200, "a")
         until(lambda: copies() == {"합격": ["a.png"]})
         stop(api, run)
+    earlier_version(inspection.home(project) / run.rsplit("/", 1)[1])
     # The earlier version changed the original without telling the inspection that repeated it, and moved nothing.
     with monkeypatch.context() as earlier:
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
         earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
         earlier.setattr(carried, "reindex", lambda *args, **kwargs: None)
         earlier.setattr(carried, "flush", lambda *args, **kwargs: 0)
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     assert passed(api, run) == 1 and copies() == {"합격": ["a.png"]}
     legacy(project, first)
-    earlier_version(inspection.home(project) / run.rsplit("/", 1)[1])
     forget_index(project)
     status = api.get(base + "/operations-status").json()
     assert status["returnedInheritedDecisions"]["count"] == 1
@@ -457,8 +518,10 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
 
 
 def test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder(watching, monkeypatch):
-    from backend.api.v2 import live_copies
     api, base, project, start, drop, copies = watching
+    # The minute loop of this version finds such a copy by itself and moves it, whenever its round comes. It takes no part:
+    # the earlier version had none, and the request below has to move the copy without it.
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     assert allow_exception(api, base).status_code == 200
     box = dict(label="NG", x=4, y=4, width=8, height=8, confidence=.4)
     stand_in(monkeypatch, lambda name: dict(model_pass(name), boxes=[box]))
@@ -477,8 +540,9 @@ def test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_ou
     confirmed = api.put(f"{run}/photos/1/regions/0/decision",
                         json=dict(evidenceHash=region["evidenceHash"], decision="confirm"))
     assert confirmed.status_code == 200, confirmed.text
-    # The request that recorded the region also moved the copy: nobody waits for a restart.
-    assert copies() == {"재검": ["a.png"]}
+    # The request that recorded the region also moved the copy: nobody waits for a restart. (Adjusted: the photo is
+    # rejected, so its copy is in 불합격.)
+    assert copies() == {"불합격": ["a.png"]}
     assert returns(project) == [("a.png", "sorted", "moved", "region_decision_changed")]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
 
@@ -548,12 +612,13 @@ def field(server, monkeypatch):  # noqa: F811
     """A detection project whose stand-in model has a frozen field configuration (as the product freezes it)."""
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_inspection_carry import held_worker, register_test_models
-    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_operating_model import mark_designated, stand_in_weights
 
     cfg = config("field")
     api, inspect, ledger_rows, directory, _ = held_worker(server, monkeypatch, cfg)
     base = "/api/v2/projects/" + directory.parent.name.rsplit("-", 1)[-1]
     register_test_models(server[0], base.rsplit("/", 1)[1], "field")
+    stand_in_weights({"models_dir": directory.parent / "models"}, "field")  # a pass names the files that judged it
     mark_designated(server[0].state.project_dir, base.rsplit("/", 1)[1], "field")
 
     def open_stream():
@@ -710,10 +775,24 @@ def test_disagreement_after_the_operating_model_changed_still_returns_the_photo_
 
 # ------------------------------------------------------------------ line: a resend after a person's reversal
 
+def sent_by_the_only_line(project):
+    """The line records written directly (``line_pass``) name the project's one line key as the input they came from, as
+    every record of a request does: a record that names none cannot be handed out again."""
+    from backend.api.v2 import line_keys
+
+    with line_keys.connect(Path(project["project_dir"]).parent) as db:
+        (key,), = db.execute("select id from keys where project=?", (project["id"],)).fetchall()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        for table, column in (("decisions", "body"), ("line_requests", "decision")):
+            db.execute(f"update mes.{table} set {column}=json_set({column},'$.lineKey',json_object('id',?,'name','')) "
+                       f"where json_extract({column},'$.source')='api'", (key,))
+
+
 def line_pass(project, monkeypatch, data, key):
     """One line request that the product answered with an automatic pass under open field evidence."""
     from backend.api.v2 import designation, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -723,14 +802,18 @@ def line_pass(project, monkeypatch, data, key):
         seed_catches(db, cfg, 97)
     digest = hashlib.sha256(data).hexdigest()
     fingerprint = json.dumps(["operating", "part.png", digest, 5.0])
-    assert line_inference.reserve(project, key, fingerprint) is None
+    taken = line_answers.take_request(project, key, fingerprint, None, owner="test", decision_id="line-pass", unproven=False,
+                                      only_key=lambda: True)
+    assert taken == (None, "line-pass", False)
     item = dict(decisionId="line-pass", source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                 modelId="model", modelVersion=None, policyVersion=None, name="part.png", photoHash=digest,
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
-                               rule_revision=state.get("passRuleRevision", 0))
+                               rule_revision=state.get("passRuleRevision", 0),
+                               region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,
+                               answering=False)
     return item
 
 
@@ -743,6 +826,7 @@ def test_line_resend_answers_the_current_decision_after_a_person_rejected_it(tea
     first = line_pass(project, monkeypatch, data, "part-1")
     assert first["verdict"] == "합격" and first["fieldAssignment"]["automaticPass"], (first["verdict"], first["reasons"])
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
 
     def resend():
         return api.post(base + "/models/operating/infer", files={"file": ("part.png", data, "image/png")},
@@ -762,14 +846,15 @@ def test_line_resend_answers_the_current_decision_after_a_person_rejected_it(tea
     assert answer["reasons"] == ["operator_decision"]
     assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격"
     assert answer["changedAfterFirstReply"]["firstReasons"] == ["OK"]
-    assert answer["changedAfterFirstReply"]["changedAt"] == answer["overrideHistory"][-1]["at"]
+    # A line is told that the answer changed, and not when a person changed it (ruling R3 of 2026-12-23).
+    assert changed.json()["overrideHistory"][-1]["at"] and answer["changedAfterFirstReply"]["changedAt"] is None
     # The person takes the reject back. A part that a person rejected does not return to the model's own
     # pass through an undo: the record waits for a person, and the resend says so.
     undone = api.put(base + "/line-decisions/line-pass/confirmation", json={"revision": 1, "verdict": None})
     assert undone.status_code == 200 and undone.json()["verdict"] == "재검", undone.text
     third = resend().json()
     assert third["verdict"] == "재검" and third["reasons"] == ["REVIEW"]
-    assert third["changedAfterFirstReply"]["firstVerdict"] == "합격" and len(third["overrideHistory"]) == 2
+    assert third["changedAfterFirstReply"]["firstVerdict"] == "합격" and "overrideHistory" not in third
     # A person looks at the part and passes it: that decision is the answer.
     # No photo of it was kept, so the pass states that the part itself was checked.
     bare = api.put(base + "/line-decisions/line-pass/confirmation", json={"revision": 2, "verdict": "OK"})
@@ -793,6 +878,7 @@ def test_line_resend_after_an_undone_reject_waits_for_a_person_once_someone_else
     data = png(dot=0)
     line_pass(project, monkeypatch, data, "part-1")
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
     confirmation = base + "/line-decisions/line-pass/confirmation"
 
     def resend():
@@ -815,7 +901,7 @@ def test_line_resend_after_an_undone_reject_waits_for_a_person_once_someone_else
     # The line is not told to pass a part that another person's reject still stands against.
     assert answer["decisionId"] == "line-pass" and answer["verdict"] == "재검"
     assert answer["reasons"] == ["REVIEW"] and answer["reasonDetails"]
-    assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격" and len(answer["overrideHistory"]) == 2
+    assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격" and "overrideHistory" not in answer
 
     def stored():
         with decision_records.connection(store.v2_dir(project)) as db:
@@ -970,8 +1056,12 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
     copy = again[chosen["name"]]
     others = [p for p in again.values() if p["name"] != chosen["name"]]
     assert all(p["decision"] is None and p["verdict"] in ("REVIEW", "NG") for p in others), others
-    # No pass is carried (C1): the same photo in the next inspection waits for a person again, on identical evidence too.
-    assert copy["decision"] is None and copy["verdict"] in ("REVIEW", "NG") and copy["decisionSourceRun"] is None, copy
+    # No pass is carried (C1, ruling of 2026-12-23): on the same photo the next inspection says again exactly what the
+    # model said the first time, for the same reason. The anomaly model leaves it to a person.
+    assert (copy["verdict"], copy.get("reason")) == (chosen["verdict"], chosen.get("reason")), (chosen, copy)
+    if task == "anomaly":
+        assert copy["verdict"] == "REVIEW", copy
+    assert copy["decision"] is None and copy["decisionSourceRun"] is None, copy
     assert after["counts"].get("OK", 0) == 0
     # The person rejects it after all: nothing becomes a pass, here or in the next inspection.
     assert decide(api, first, status, chosen["id"], "NG", 1, override=True).status_code == 200
@@ -1215,25 +1305,26 @@ def test_an_undo_never_turns_a_waiting_line_pass_into_a_pass(two_people):
     assert undone.status_code == 200, undone.text
     assert (undone.json()["verdict"], undone.json()["reasons"]) == (first["verdict"], first["reasons"])
     assert "lineSecondCheck" not in stored(decision) and len(queued(decision)) == 1
-    # They pass it again, change their mind to a reject (at once), and take the reject back: what stands
-    # again is their own unconfirmed pass, which still waits for a different person.
+    # They pass it again, change their mind to a reject (at once), and take the reject back: they have no statement on
+    # the photo any more (ruling of 2026-12-23; before, their own unconfirmed pass waited again), and pass it again.
     assert confirm(decision, 2, "OK").json()["reasons"] == ["second_check_pending"]
     assert confirm(decision, 3, "NG").json()["verdict"] == "불합격"
     assert send("k-1")["verdict"] == "불합격"
     back = confirm(decision, 4, None)
     assert back.status_code == 200, back.text
-    assert back.json()["verdict"] == "재검" and back.json()["reasons"] == ["second_check_pending"]
-    assert send("k-1")["verdict"] == "재검" and queued(decision) == []
-    assert confirm(decision, 5, "OK").json()["code"] == "second_check_same_person"
+    assert back.json()["verdict"] == "재검" and back.json()["reasons"] == ["REVIEW"]
+    assert send("k-1")["verdict"] == "재검" and len(queued(decision)) == 1
+    assert confirm(decision, 5, "OK").json()["reasons"] == ["second_check_pending"]
+    assert confirm(decision, 6, "OK").json()["code"] == "second_check_same_person"
     # The setting is switched off afterwards. What was selected when the decision was made stays selected.
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
     assert send("k-1")["verdict"] == "재검"
-    assert confirm(decision, 5, "OK").json()["code"] == "second_check_same_person"
+    assert confirm(decision, 6, "OK").json()["code"] == "second_check_same_person"
     by("member")
-    assert confirm(decision, 5, "OK").json()["verdict"] == "합격"
+    assert confirm(decision, 6, "OK").json()["verdict"] == "합격"
     # A different person's undo of the confirmed pass does not leave the model's or one person's pass either.
     by("admin")
-    taken = confirm(decision, 6, None)
+    taken = confirm(decision, 7, None)
     assert taken.status_code == 200 and taken.json()["verdict"] == "재검", taken.text
     assert send("k-1")["verdict"] == "재검"
 

@@ -3,11 +3,12 @@ import { partImage } from './images';
 import {
   api,
   call,
+  requirePassCandidates,
   switchableRoute,
   trainFast,
   unrouteSettled,
   until,
-  upload,
+  uploadGoodAndBad,
 } from './site-helpers';
 
 /**
@@ -128,15 +129,10 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     normalLabel: '양품',
   });
   const base = `/projects/${id}`;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const model = await trainFast(id);
+  // 자동 합격 보류의 대조에는 모델이 합격으로 본 사진이 있어야 한다.
+  await requirePassCandidates(id, model, { 추이1: partImage(701, false) });
 
   // 기록이 없으면 운영 추이는 비어 있다고 말한다
   await page.goto(`/p/${id}/operate/trends`);
@@ -685,6 +681,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await page.reload();
   await expect(today.locator('.op-stats b')).toHaveText([
     '9,990장 이상',
+    '10장 이상',
     '3,000장 이상',
     '4,000장 이상',
     '2,990장 이상',
@@ -698,7 +695,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     '기준 미충족 · 합격 후보 재검',
   );
   await expect(today).toContainText('처음 10,000장');
-  await expect(today).toContainText('비운영 검사 10장');
+  await expect(today.locator('.op-stats > div').nth(1)).toHaveText('10장 이상비운영 검사');
   await expect(inputs).toContainText('일부 기록만 읽어 마지막 시각을 알 수 없습니다.');
   await expect(inputs).not.toContainText('오늘 마지막 요청');
   confirmed = false;

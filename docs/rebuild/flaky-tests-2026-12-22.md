@@ -85,3 +85,26 @@
 | `test_assistant_product_journeys.py` | GitHub Actions(실행 51150348178) | 22 통과 |
 
 마지막 파일은 서버의 학습 부하를 줄이려고 GitHub Actions에서 돌렸습니다. 서버에서는 이 파일 전체가 아니라 후보 셋 검색 시험만 최종 코드로 20회 통과했습니다. 작업에 쓴 프로세스는 모두 끝났고 서버의 작업 폴더는 지웠습니다.
+
+## 7. 판정 통합 브랜치와의 병합 (2026-12-23)
+
+`112d56bf6`을 병합 커밋 `34fa22589`로 합쳤습니다. 충돌은 없었습니다. 이 브랜치가 바꾼 파일을 상대 브랜치는 하나도 바꾸지 않았고, 생성 파일은 상대 브랜치와 같아 다시 만들지 않았습니다.
+
+- **부하와 무관하게 만든 시험.** 여섯 시험 모두 같은 이름과 내용으로 남아 있습니다. 상대 브랜치가 바꾼 시험은 없습니다.
+- **판정 규칙(C1~C5, 출구 표).** 이 브랜치에는 판정을 보여 주거나 내보내는 코드가 없어 추가한 행이 없습니다. 기대값을 바꾼 시험도 없습니다.
+- **예상 실패 표시.** 5절의 재현 시험 하나를 그대로 둡니다. 원인은 수집기에 있고 이번 병합이 고치지 않습니다.
+
+| 실행(`34fa22589`) | 결과 |
+|---|---|
+| GitHub Actions 51185364002: `test_one_verdict_at_every_exit.py`, `test_api_v2_patchcore.py` | 128 통과, 예상 실패 24, 건너뜀 1, 실패 0 |
+| GitHub Actions 51188884399: `test_assistant_product_journeys.py` | 21 통과, 1 실패 |
+| GitHub Actions 51191556882: `trends.spec.ts` | 8 통과 |
+| GitHub Actions 51203749414: `integrations/tests` | 556 통과, 예상 실패 1, 건너뜀 45, 실패 2 |
+| GitHub Actions 51211889047: `web`의 형식 검사, 린트, 단위 시험, 빌드 | 통과 |
+| 개발 서버: `test_gige.py`, `test_doctor.py`, `test_collector.py` | 90 통과, 예상 실패 1 |
+| 개발 서버: `test_api_v2_patchcore.py` | 6 통과 |
+
+실패 3건은 이 브랜치의 변경에서 나온 것이 아닙니다.
+
+- **`test_draft_boxes_wait_for_human_then_train`.** 개발 서버에서 `112d56bf6`은 12회 중 12회 실패했고 `b7b1ccc33`은 12회 모두 통과했습니다. 도우미의 미리 보기가 읽기 전용으로 연 기록에 `field_evidence.register`가 쓰려다 멈춥니다. 상대 브랜치가 `6aeba70e0`에서 고쳤으나 이 병합에는 들어 있지 않습니다.
+- **`test_soak.py`의 두 시험.** `test_code_pass_requires_the_http_response_to_echo_the_identity`와 `test_a_pass_reaches_the_plc_only_with_the_echo_of_the_read_code[same]`입니다. 개발 서버에서 한 번씩 돌렸을 때 `112d56bf6`에서도 둘 다 실패했고 `b7b1ccc33`에서는 통과했습니다. 첫 시험에서는 합격을 기대한 요청에 서버가 409로 답합니다. 그렇게 답하는 까닭은 조사하지 않았습니다.

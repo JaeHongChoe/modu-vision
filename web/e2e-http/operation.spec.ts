@@ -394,11 +394,18 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.unroute(summary);
   await page.route(
     summary,
-    (route) => route.fulfill({ status: 409, json: { code: 'decision_summary_unavailable' } }),
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: 'decision_summary_unavailable',
+          message: '결정 기록 part-7의 내용을 확인할 수 없어 이 날의 판정을 집계하지 못했습니다.',
+        },
+      }),
     { times: 1 },
   );
   await today.getByRole('button', { name: '다시 시도' }).click();
-  await expect(today.getByRole('alert')).toContainText('오늘 합계를 표시하지 않습니다');
+  await expect(today.getByRole('alert')).toContainText('결정 기록 part-7');
   await expect(tally).toHaveCount(0);
   await expect(inputs).toContainText('기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
   await today.getByRole('button', { name: '다시 시도' }).click();
@@ -569,8 +576,19 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(pixel).toHaveAttribute('data-state', 'off');
   await expect(coords).toHaveText('X — · Y —');
   const verdict = review.locator('.review-verdict');
-  await expect(verdict).toHaveText(/^분류 · (갑|을)$/);
-  const otherPrediction = (await verdict.innerText()).includes('갑') ? '을' : '갑';
+  // 학습 사진과 전혀 다른 사진이라 확신도가 학습마다 다르다. 60%보다 낮으면 서버는 종류 대신 재검으로 답한다.
+  // 재검이면 그 이유가 확신도뿐인지 서버 기록으로 확인하고, 어느 쪽이든 아래에서 사람이 종류를 확정한다.
+  const [wideRow] = (
+    await api<InspectionPage>(`/projects/${id}/inspections/${wideRun.body.id}/photos?limit=10`)
+  ).items;
+  const { prediction, confidence, reason } = wideRow!;
+  console.log(`[operation] 넓은.png: ${prediction} ${confidence} ${wideRow!.verdict} ${reason}`);
+  expect(['갑', '을']).toContain(prediction);
+  const unsure = confidence! < 0.6;
+  expect(wideRow!.verdict).toBe(unsure ? 'REVIEW' : null);
+  if (unsure) expect(reason).toBe('low_confidence');
+  await expect(verdict).toHaveText(unsure ? '재검' : `분류 · ${prediction}`);
+  const otherPrediction = prediction === '갑' ? '을' : '갑';
   await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toContainText('분류 · 갑');
   await expect(review.getByText(/1–2 종류로 확정/)).toBeVisible();
   await expect(review.getByText(/100%여도 틀릴 수 있습니다/)).toBeVisible();
@@ -614,7 +632,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect(content).toContain('부품 번호');
   expect(content).toContain('넓은.png');
   expect(content).not.toContain('손상.png');
-  await expect(page.getByText('decisions.csv 파일을 내려받았습니다.')).toBeVisible();
+  await expect(page.getByText('내려받기를 시작했습니다. decisions.csv (1건)')).toBeVisible();
   // 종류 확정 한 장, 불합격 마감 한 장, 다른 세 장을 빠짐없이 세되 종류 확정을 합격으로 세지 않는다.
   await page.goto(`/p/${id}/operate/drift`);
   await expect(
@@ -633,12 +651,13 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('.drift-categories')).toContainText('갑');
 
   // 넓은 사진에서 실제로 나온 예측의 반대쪽도 확인한다. 앞서 검사한 한 장의 표시용 예측만
-  // 바꾼다. 예측이 갑이든 을이든 1을 한 번 누르면 서버에 갑으로 기록되어야 한다.
+  // 바꾼다. 확신도가 낮아 재검인 때에도 종류가 보이게 한다. 예측이 갑이든 을이든 1을 한 번 누르면 서버에 갑으로 기록되어야 한다.
   await page.route(`**/inspections/${started.body.id}/photos?*`, async (route) => {
     const response = await route.fetch();
     const rows: InspectionPage = await response.json();
     for (const item of rows.items) {
-      if (item.name === '운영0.png') item.prediction = otherPrediction;
+      if (item.name === '운영0.png')
+        Object.assign(item, { prediction: otherPrediction, verdict: null });
     }
     await route.fulfill({ response, json: rows });
   });

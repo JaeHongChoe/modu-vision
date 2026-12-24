@@ -15,7 +15,7 @@ import { FormError } from '../../components/FormError';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
@@ -30,6 +30,7 @@ import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAl
 import { lineChangeUnconfirmed } from '../../api/line';
 import { inspectionWork, unprocessedCount } from './inspectionWork';
 import { UnprocessedRuns } from './UnprocessedRuns';
+import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -63,6 +64,9 @@ import { area as A, operation as O, overview as M } from '../../messages.operati
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
 import { rejectSafetyKey } from '../../api/calibration';
+import { overviewAnchors, todayFigures as T } from '../../messages.sfAdmin';
+import { OPERATION_ANCHORS } from '../admin/summaryLinks';
+import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 
 const H = O.history;
 import { reviewEntryState } from '../inspection/useReviewEntry';
@@ -71,7 +75,9 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
+import { DesignateDialog } from './DesignateDialog';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -163,6 +169,10 @@ export function OperationOverview({ project }: { project: Project }) {
       />
     </PassSettings>
   );
+  // 관리 요약의 할 일은 알림이나 상태 칸을 바로 연다.
+  const settled = !models.isPending && !status.isPending;
+  useSettingsAnchor(OPERATION_ANCHORS.notices, settled, 'start');
+  useSettingsAnchor(OPERATION_ANCHORS.status, settled, 'start');
   const operate = project.access?.actions.includes('operate') ?? true;
   const navigate = useNavigate();
   const latest = items.find((model) => model.id === project.latestModelId) ?? items[0];
@@ -212,19 +222,31 @@ export function OperationOverview({ project }: { project: Project }) {
           active={false}
         />
       )}
+    </>
+  );
+  // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.
+  const notices = (
+    <div
+      key={project.id}
+      id={OPERATION_ANCHORS.notices}
+      className="op-notices"
+      role="group"
+      aria-label={overviewAnchors.notices}
+      tabIndex={-1}
+    >
       <OperationalNotices
-        key={project.id}
         project={project}
         status={status}
         activeId={models.isSuccess && !changed ? activeId : undefined}
         held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
       />
-    </>
+    </div>
   );
   if (models.isLoading)
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <LoadingBlock text={M.loading} />
       </section>
     );
@@ -232,6 +254,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <ReadFailure block error={models.error} message={M.modelsFailed} onRetry={refreshModel} />
         <TrendsLink project={project} />
         {criterion}
@@ -241,6 +264,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         {project.task === 'enhancement' ? (
           <RestorationStep project={project} sharedWarning={!!storageNotice} />
         ) : trainingInProgress(project) || lastDeletedModel(project) ? (
@@ -284,6 +308,7 @@ export function OperationOverview({ project }: { project: Project }) {
           </WarningBox>
         </div>
       )}
+      {notices}
       {!activeId && <TrendsLink project={project} />}
       <Todo
         project={project}
@@ -647,6 +672,7 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
+  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -686,6 +712,30 @@ function OperationalNotices({
             body={current.designationRemoval}
           />
         )
+      )}
+      {current?.modelFilesChangedAt && activeId && (
+        <WarningBox
+          tone="warn"
+          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
+          body={M.alerts.storage.model_files_changed}
+        >
+          {(project.access?.canDesignate ?? true) && (
+            <Button size="sm" onClick={() => setAgain(activeId)}>
+              {O.designateAgain}
+            </Button>
+          )}
+        </WarningBox>
+      )}
+      <DesignateDialog
+        projectId={project.id}
+        modelId={again}
+        onClose={() => {
+          setAgain(null);
+          void status.refetch();
+        }}
+      />
+      {current?.unlinkedRejects && (
+        <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
       )}
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
@@ -756,6 +806,42 @@ function OperationalNotices({
           </Link>
         </WarningBox>
       )}
+      {current?.passesChanged?.map((c) => (
+        <div
+          className="warn"
+          role="group"
+          key={c.change}
+          aria-label={M.passesChanged.title(c.kind === 'upgrade')}
+        >
+          <b>{M.passesChanged.title(c.kind === 'upgrade')}</b>
+          <p>
+            {M.passesChanged.body(
+              c.ended,
+              c.standing,
+              c.lines,
+              formatDateTime(c.at) || null,
+              c.kind === 'upgrade' ? undefined : (c.notices ?? null),
+            )}{' '}
+            {c.kind === 'upgrade' ? M.passesChanged.upgradeNote : M.passesChanged.settingNote}
+          </p>
+          <details className="adv">
+            <summary>{M.passesChanged.listLabel}</summary>
+            <ul aria-label={M.passesChanged.listLabel}>
+              {c.items.map((item) => (
+                <li key={item.decisionId}>
+                  {M.passesChanged.item(item.name ?? null, item.partId ?? null, item.verdict)}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <Link
+            className="link"
+            to={`/p/${project.id}/operate/records?change=${encodeURIComponent(c.change)}`}
+          >
+            {M.passesChanged.all(c.ended + c.standing)}
+          </Link>
+        </div>
+      ))}
       {current?.singlePersonLinePasses && (
         <div className="warn" role="group" aria-label={M.singleLine.title}>
           <b>{M.singleLine.title}</b>
@@ -838,6 +924,7 @@ function OperationalNotices({
           )}
         />
       )}
+      {current?.stopped && <StoppedNotice stopped={current.stopped} />}
       {current?.passCopyIssues && (
         <PassCopyNotice
           project={project}
@@ -911,7 +998,7 @@ function Todo({
     runs.isSuccess ? runs.data : [],
     removed.isSuccess ? removed.data : [],
   );
-  const { total, trialCount, first, runs: openCount } = reviewQueue(open);
+  const { total, waiting, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
   const linePending = line.enabled && line.query.isPending;
@@ -921,7 +1008,9 @@ function Todo({
   const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
-  const otherChecks = field?.secondChecksPending ?? 0;
+  // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
     !linePending &&
     !lineError &&
@@ -981,6 +1070,7 @@ function Todo({
               {M.todo.reviewRuns(openCount)}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
+            {waiting > 0 && <p className="small">{M.todo.parts(total - waiting, waiting)}</p>}
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
             {!inspect && <p className="small muted">{M.todo.readOnly}</p>}
             {trialCount > 0 && (
@@ -989,11 +1079,20 @@ function Todo({
               </p>
             )}
           </div>
-          {inspect ? (
+          {inspect && waiting === total ? null : inspect ? (
             <Button
               variant="primary"
               size="big"
-              aria-label={trialOnly ? M.todo.startTrialAria(total) : M.todo.startAria(total)}
+              aria-label={
+                waiting > 0
+                  ? M.todo.startFirstAria(
+                      trialOnly ? M.todo.startTrial : M.todo.start,
+                      total - waiting,
+                    )
+                  : trialOnly
+                    ? M.todo.startTrialAria(total)
+                    : M.todo.startAria(total)
+              }
               onClick={() =>
                 navigate(operatePath(project.id, `inspect/${first.id}`), {
                   state: reviewEntryState,
@@ -1049,7 +1148,7 @@ function Todo({
               </p>
             </div>
             <Button
-              variant={total ? 'default' : 'primary'}
+              variant={total > waiting ? 'default' : 'primary'}
               size="big"
               aria-label={(line.withoutPhoto ? M.todo.lineRecordsStartAria : M.todo.lineStartAria)(
                 line.total,
@@ -1078,11 +1177,14 @@ function Todo({
         <div className="op-todo-row">
           <div>
             <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">{M.todo.secondScope}</p>
+            <p className="small muted">
+              {M.todo.secondScope}
+              {total > 0 && <> {M.todo.secondIncluded}</>}
+            </p>
             {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
           </div>
           <Button
-            variant={total || line.total ? 'default' : 'primary'}
+            variant={total > waiting || line.total ? 'default' : 'primary'}
             size="big"
             aria-label={M.todo.secondStartAria(second.total)}
             disabled={second.open.isPending}
@@ -1273,7 +1375,7 @@ function Status({
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
-      <h2 id="op-status" className="h3">
+      <h2 id="op-status" className="h3" tabIndex={-1}>
         {M.state.title}
       </h2>
       <InputWarnings
@@ -1609,7 +1711,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
           error={today.error}
           message={
             today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? M.today.summaryUnavailable
+              ? today.error.message // 어느 기록인지 서버 문장이 말한다
               : M.today.failed
           }
           onRetry={() => void today.refetch()}
@@ -1631,6 +1733,9 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
     </Card>
   );
 }
+
+/** 이름을 다 적지 않고 보이는 기록 수 */
+const UNREADABLE_SHOWN = 5;
 
 function TodayFigures({
   state,
@@ -1661,11 +1766,47 @@ function TodayFigures({
           {M.today.capped(state.read)}
         </p>
       )}
-      <div className={c.sorted > 0 ? 'stat-row op-stats with-sorting' : 'stat-row op-stats'}>
+      {(c.unreadable?.length ?? 0) > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.unreadable(c.unreadable!.length)}</p>
+          <ul aria-label={M.today.unreadableList}>
+            {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>
+                {id}{' '}
+                <Link
+                  className="link"
+                  to={operatePath(
+                    projectId,
+                    `inspect/${encodeURIComponent(id.slice(0, id.lastIndexOf('-')))}`,
+                  )}
+                >
+                  {M.passCopy.link}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {c.unreadable!.length > UNREADABLE_SHOWN && (
+            <p>{M.passCopy.more(c.unreadable!.length - UNREADABLE_SHOWN)}</p>
+          )}
+        </div>
+      )}
+      <div
+        className={
+          'stat-row op-stats' +
+          (c.sorted > 0 ? ' with-sorting' : '') +
+          (c.trial > 0 ? ' with-trial' : '')
+        }
+      >
         <div>
           <b>{n(c.inspected)}</b>
-          <span>{M.today.inspected}</span>
+          <span>{T.operating}</span>
         </div>
+        {c.trial > 0 && (
+          <div>
+            <b>{n(c.trial)}</b>
+            <span>{T.trial}</span>
+          </div>
+        )}
         <div>
           <b>{n(c.pass)}</b>
           <span>{M.today.pass}</span>
@@ -1690,9 +1831,8 @@ function TodayFigures({
         </div>
       </div>
       <p className="small muted">
-        {M.today.note}
-        {c.trial > 0 &&
-          ` ${lowerBound ? M.today.partialTrial(c.trial) : M.today.trial(c.trial)}`}{' '}
+        {c.trial > 0 && T.apart + ' '}
+        {M.today.note}{' '}
         <Link
           className="link"
           to={

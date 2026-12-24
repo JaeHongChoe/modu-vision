@@ -447,6 +447,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                 key={r.id}
                 run={r}
                 manage={!project.access || project.access.actions.includes('manage')}
+                to={`/p/${project.id}/operate/inspect/${r.id}`}
                 onOpen={() => navigate(`/p/${project.id}/operate/inspect/${r.id}`)}
               />
             ))}
@@ -460,10 +461,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 function RunItem({
   run,
   manage,
+  to,
   onOpen,
 }: {
   run: InspectionRun;
   manage: boolean;
+  to: string;
   onOpen: () => void;
 }) {
   const unprocessed = unprocessedCount(run);
@@ -478,7 +481,17 @@ function RunItem({
           <Pill>{M.archivedTag}</Pill>
         ) : null}
         {/* 시작 시각은 이름에 이미 있다 (같은 시각을 두 번 쓰지 않는다) */}
-        <p className="small muted">{[runSource(run), number].filter(Boolean).join(' · ')}</p>
+        <p className="small muted">
+          {runSource(run) && `${runSource(run)} · `}
+          {/* 번호도 ‘열기’와 같은 검사를 연다. 삭제한 검사는 열 수 없다 */}
+          {run.deletedAt ? (
+            number
+          ) : (
+            <Link className="link" to={to}>
+              {number}
+            </Link>
+          )}
+        </p>
         <p className="small muted">
           {M.runProgress(run.processed, run.total)}
           {(run.reviewCount > 0 || unprocessed > 0) &&

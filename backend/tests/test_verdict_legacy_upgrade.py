@@ -6,6 +6,8 @@ history cannot be read as actions, what it showed stands, never as a pass: a pas
 """
 from __future__ import annotations
 
+import pytest
+
 import json
 
 from backend.api.v2 import carried, decision_records, inspection, store
@@ -16,6 +18,8 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, goodbad, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 def _line(db):
@@ -31,6 +35,7 @@ def _as_earlier_version_left_it(project, run, pid):
         details = json.loads(db.execute("select details from evidence where pid=?", (pid,)).fetchone()[0] or "{}")
         for key in ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "legacyHeld"):
             details.pop(key, None)
+        details["needsReview"] = False   # every version wrote this one: evidence without it cannot be read (R7-1)
         db.execute("update evidence set details=? where pid=?", (json.dumps(details), pid))
         assert [row[:2] for row in db.execute(
             "select revision,event from decisions where pid=? order by revision", (pid,))] == [(1, "decision"), (2, "undo")]

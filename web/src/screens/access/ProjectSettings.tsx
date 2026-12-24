@@ -2,7 +2,7 @@ import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
 import { RegionCard } from '../data/RegionCard';
 import { fieldNeeded } from '../../domain/sequentialGate';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -68,7 +68,9 @@ import {
 } from '../../messages.access';
 import type { CriteriaField } from '../../domain/nextStep';
 import { common } from '../../messages';
+import { roleChange as T } from '../../messages.sfAdmin';
 import { usePageTitle } from '../../usePageTitle';
+import { canUndo, changeResult, type RoleChange } from './roleChange';
 
 const PAGE = 10;
 const now = () => formatTimeOfDay(new Date().toISOString()) ?? '';
@@ -110,6 +112,10 @@ export function ProjectSettings() {
     card?.scrollIntoView({ block: 'start' });
   }, [ready, location.hash, location.key]);
 
+  // 자신의 역할을 낮추면 이 화면이 닫힌다. 무엇이 저장됐는지는 닫힌 화면에서도 알린다.
+  const [own, setOwn] = useState({ id: '', message: '' });
+  const ownResult = own.id === id && own.message && <OwnRoleResult message={own.message} />;
+
   const head = (
     <div className="page-head">
       <Link className="crumb" to={backTo ?? '/'}>
@@ -122,11 +128,17 @@ export function ProjectSettings() {
   );
   if (project.isPending) return <LoadingBlock />;
   if (project.error)
-    return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
+    return (
+      <>
+        {ownResult}
+        <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />
+      </>
+    );
   if (!manage)
     return (
       <section className="screen page-md">
         {head}
+        {ownResult}
         <Card pad className="notice" role="alert">
           <h2 className="h3">{M.refused.title}</h2>
           <p>{M.refused.body(roles[(access?.role ?? 'none') as RoleKey].name)}</p>
@@ -214,6 +226,7 @@ export function ProjectSettings() {
               api={api}
               snapshot={members.data}
               admin={access?.role === 'admin'}
+              onOwnChange={(message) => setOwn({ id, message })}
             />
             {access?.role === 'admin' && api.transferOwnership && (
               <OwnershipCard
@@ -1094,20 +1107,36 @@ function OwnershipCard({
   );
 }
 
+/** 자신의 역할을 낮춘 결과. 고르던 칸이 사라졌으므로 결과로 초점을 옮긴다. 되돌릴 권한이 없어 되돌리기는 두지 않는다. */
+function OwnRoleResult({ message }: { message: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => ref.current?.focus({ preventScroll: true }), []);
+  return (
+    <p ref={ref} tabIndex={-1} role="status" className="form-ok">
+      {message}
+    </p>
+  );
+}
+
 function PeopleCard({
   id,
   projectName,
   api,
   snapshot: s,
   admin,
+  onOwnChange,
 }: {
   id: string;
   api: ProjectAccessApi;
   projectName: string;
   snapshot: Snapshot;
   admin: boolean;
+  onOwnChange: (message: string) => void;
 }) {
   const person = usePersonName();
+  const me = useAccount()?.username;
+  // 서버가 저장한 뒤 명단이 또 바뀌면 오류로 알리지만, 되돌리기가 거절된 것은 아니다.
+  const [accepted, setAccepted] = useState(false);
   const cache = useQueryClient();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -1117,45 +1146,73 @@ function PeopleCard({
   const { mutationKey, pending } = useMembershipUpdate(id);
   const save = useMutation({
     mutationKey,
-    mutationFn: (v: { user: Member; role: Assignment['role']; revision?: string }) =>
+    onMutate: () => setAccepted(false),
+    mutationFn: (v: RoleChange) =>
       api.assign(id, { userId: v.user.userId, role: v.role }, v.revision),
     onError: async (error) => {
       clear();
       if (changedMembership(error)) await cache.invalidateQueries();
     },
     onSuccess: async (_r, v) => {
+      setAccepted(true);
       // 개별 역할을 지우면 무엇이 적용되는지 그대로 말한다 (팀 전체 기본 역할, 또는 역할 없음).
       const wasOwner = v.user.username === s.owner;
       const expected =
         v.role ?? (wasOwner ? 'manager' : s.mode === 'team' ? (s.defaultRole ?? 'team') : null);
-      await confirm(
-        v.role
-          ? M.people.saved(person(v.user.username), roles[v.role].name, now())
-          : v.user.username === s.owner
-            ? OWN.restored(person(v.user.username))
-            : s.mode === 'team'
-              ? M.people.savedDefault(
-                  person(v.user.username),
-                  roles[s.defaultRole ?? 'team'].name,
-                  now(),
-                )
-              : M.people.saved(person(v.user.username), roles.none.name, now()),
-        (list) => {
-          const saved = list.users.find((u) => u.userId === v.user.userId);
-          return (
-            saved?.role === expected &&
-            list.owner === s.owner &&
-            saved.usesDefault === (!wasOwner && !v.role)
-          );
-        },
-      );
+      const message = changeResult(v, s, person(v.user.username), now());
+      const own = v.user.username === me;
+      if (own) onOwnChange(message);
+      await confirm(message, (list) => {
+        const saved = list.users.find((u) => u.userId === v.user.userId);
+        return (
+          saved?.role === expected &&
+          list.owner === s.owner &&
+          saved.usesDefault === (!wasOwner && !v.role)
+        );
+      });
+      if (own) onOwnChange('');
     },
   });
+  const last = save.variables;
+  const failure =
+    save.error && (last?.undo && !accepted ? T.undoFailed(save.error.message) : save.error.message);
+  const result = (u?: Member) => {
+    if (failure) return <FormError>{failure}</FormError>;
+    const undo = u && done && !save.isPending && canUndo(last, s);
+    return (
+      <span className="role-result small">
+        <span role="status" className={save.isPending ? 'muted' : 'form-ok'}>
+          {save.isPending ? T.saving : done}
+        </span>
+        {undo && (
+          <LinkButton
+            aria-label={T.undoLabel(person(u.username))}
+            disabled={pending}
+            onClick={(e) => {
+              // 되돌리기 단추는 곧 사라진다. 초점은 같은 사람의 역할 칸에 둔다.
+              e.currentTarget.closest('td')?.querySelector('select')?.focus();
+              save.mutate({
+                user: u,
+                revision: s.revision,
+                role: last.before ?? null,
+                undo: true,
+              });
+            }}
+          >
+            {T.undo}
+          </LinkButton>
+        )}
+      </span>
+    );
+  };
   const q = search.trim();
   const matches = q ? s.users.filter((u) => person(u.username).includes(q)) : s.users;
   const pages = Math.max(1, Math.ceil(matches.length / PAGE));
   const at = Math.min(page, pages - 1);
   const shown = matches.slice(at * PAGE, at * PAGE + PAGE);
+  const reported = save.isPending || !!failure || !!done;
+  const inRow = (u: Member) => reported && last?.user.userId === u.userId;
+  const below = reported && !shown.some(inRow);
   return (
     <Card
       pad
@@ -1236,6 +1293,7 @@ function PeopleCard({
             <tbody>
               {shown.map((u) => {
                 const key = roleOf(u, s.mode);
+                const assigned = u.usesDefault || key === 'team' || key === 'none' ? '' : key;
                 return (
                   <tr key={u.userId}>
                     <th scope="row">
@@ -1268,15 +1326,19 @@ function PeopleCard({
                         <select
                           className="select"
                           aria-label={M.people.roleLabel(person(u.username))}
-                          disabled={pending}
-                          value={u.usesDefault || key === 'team' || key === 'none' ? '' : key}
-                          onChange={(e) =>
+                          // 저장하는 동안에도 방금 쓴 칸의 초점을 잃지 않도록 이 칸만 disabled로 두지 않는다.
+                          disabled={pending && !(save.isPending && inRow(u))}
+                          aria-disabled={pending || undefined}
+                          value={assigned}
+                          onChange={(e) => {
+                            if (pending) return;
                             save.mutate({
                               user: u,
                               revision: s.revision,
                               role: (e.target.value || null) as Assignment['role'],
-                            })
-                          }
+                              before: (assigned || null) as Assignment['role'],
+                            });
+                          }}
                         >
                           <option value="">
                             {s.mode === 'team'
@@ -1290,6 +1352,7 @@ function PeopleCard({
                           ))}
                         </select>
                       )}
+                      {inRow(u) && result(u)}
                     </td>
                     <td className="can">{roles[key].can}</td>
                   </tr>
@@ -1299,13 +1362,9 @@ function PeopleCard({
           </table>
         </div>
       )}
-      {(matches.length > PAGE || save.isPending || save.error || done) && (
+      {(matches.length > PAGE || below) && (
         <div className="table-tools">
-          {save.isPending || save.error || done ? (
-            <SaveLine pending={save.isPending} error={save.error} done={done} />
-          ) : (
-            <span />
-          )}
+          {below ? result() : <span />}
           {matches.length > PAGE && (
             <div className="pager">
               <Button size="sm" disabled={at === 0} onClick={() => setPage(at - 1)}>
@@ -1419,18 +1478,19 @@ function SecondCheck({
   const valid = on !== undefined;
   const disabled = applied === undefined || stale || save.isPending;
   // 켜면 이미 내린 합격도 두 번째 확인을 기다린다. 적용하기 전에 몇 건에 미치는지 서버에서 센다.
-  const raising = valid && applied === 0 && value === 100 && !disabled;
+  // 끄면 기다리던 합격이 확정되어 합격 통보가 나간다. 두 방향 모두 통보 건수를 미리 보여 준다.
+  const changing = valid && applied !== undefined && on !== (applied !== 0) && !disabled;
   const raise = useQuery({
     queryKey: ['access', id, 'second-check-raise', applied, value],
     queryFn: () => api.raisePreview!(id, value),
-    enabled: raising && Boolean(api.raisePreview),
+    enabled: changing && Boolean(api.raisePreview),
   });
   const canSave =
     !disabled &&
     valid &&
     applied !== undefined &&
     on !== (applied !== 0) &&
-    !(raising && api.raisePreview && raise.isPending);
+    !(changing && api.raisePreview && raise.isPending);
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary id="second-check">
@@ -1510,13 +1570,19 @@ function SecondCheck({
                 {M.second.change(draft.before, value)}
               </p>
             )}
-            {raising && draft && (
+            {changing && draft && (
               <p className="small warn" role="status" data-testid="second-raise">
                 {!api.raisePreview || raise.error
-                  ? M.second.raiseUnknown
+                  ? on
+                    ? M.second.raiseUnknown
+                    : M.second.lowerUnknown
                   : raise.isSuccess
-                    ? M.second.raise(raise.data)
-                    : M.second.raiseLoading}
+                    ? on
+                      ? M.second.raise(raise.data)
+                      : M.second.lower(raise.data)
+                    : on
+                      ? M.second.raiseLoading
+                      : M.second.lowerLoading}
               </p>
             )}
             {(save.isPending || save.error || done) && (
@@ -1843,7 +1909,17 @@ function PassCopyHistory({
                           </div>
                         ))}
                       </td>
-                      <td>{row.note}</td>
+                      <td>
+                        {row.note}
+                        {row.removedCopies?.map((copy) => (
+                          <div
+                            className="small muted folder-path"
+                            key={`${copy.run}-${copy.photoId}`}
+                          >
+                            {m.removed(copy.folder, copy.file)}
+                          </div>
+                        ))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

@@ -35,7 +35,7 @@ def test_summary_includes_last_line_and_watch_beyond_ten_pages(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10003, passed=0, failed=10001, sorted=0, waiting=2,
-                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST})
+                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[])
     assert len(response.content) < 500
 
 
@@ -89,6 +89,10 @@ def test_damaged_daily_record_never_yields_a_partial_total(server, damage):
     assert response.json()["code"] == "decision_summary_unavailable"
 
 
+def history(photo, decision, **more):
+    return [dict(pid=photo, revision=1, event="decision", previous=None, decision=decision, actor="reviewer", at=FIRST, **more)]
+
+
 def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -99,22 +103,22 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
         run.execute("insert into run values(?)", (json.dumps({"mode": "sorting"}),))
     rows = [
         dict(line("categories-1", "재검", model_verdict=None, reasons=["no_verdict"], prediction="재검"), source="run"),
-        dict(line("categories-2", "불합격", human="NG"), source="run", overrideHistory=[{"decision": "NG"}]),
+        dict(line("categories-2", "불합격", human="NG"), source="run", overrideHistory=history(2, "NG")),
         dict(line("categories-3", "재검", human="OK", reasons=["changed_evidence"]), source="run",
-             overrideHistory=[{"decision": "OK"}]),
+             overrideHistory=history(3, "OK")),
         dict(line("categories-4", "불합격", human="NG"), source="run",
-             overrideHistory=[{"decision": "NG", "closureReason": "처리 불가"}]),
+             overrideHistory=history(4, "NG", closureReason="처리 불가")),
         dict(line("new-1", "분류 · 합격", sorting=True), source="watch"),
         dict(line("new-2", "분류 · 재검", sorting=True), source="watch",
-             overrideHistory=[{"event": "decision", "decision": "재검"}]),
+             overrideHistory=history(2, "재검")),
         dict(line("new-3", "재검"), source="watch",
-             overrideHistory=[{"decision": "NG"}, {"event": "undo", "decision": None}]),
+             overrideHistory=[*history(3, "NG"), dict(history(3, None)[0], event="undo", revision=2, previous="NG")]),
         dict(line("new-4", "합격", human="OK"), source="run", carriedDecision={"decision": "OK"}),
         # A reject taken back does not bring the model's pass back: the record waits for a person.
         dict(line("undone", "재검", reasons=["REVIEW"]), initialVerdict="합격", initialReasons=["OK"], overrideHistory=[
-            dict(actor="reviewer", at=FIRST, revision=1, event="decision", decision="NG", previous=None),
+            dict(actor="reviewer", at=FIRST, revision=1, decision="NG", previous=None),
             dict(actor="reviewer", at=FIRST, revision=2, event="undo", decision=None, previous="NG")]),
-        dict(line("manual", "합격", human="OK"), overrideHistory=[{"decision": "OK"}]),
+        dict(line("manual", "합격", human="OK"), overrideHistory=[dict(revision=1, decision="OK", previous=None, actor="reviewer", at=FIRST)]),
     ]
     with ledger.connection(directory) as db:
         for row in rows:
@@ -125,7 +129,7 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
-                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST})
+                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[])
     with ledger.connection(directory) as db:
         assert before == db.execute("select body from mes.decisions order by id").fetchall()
 
@@ -173,4 +177,4 @@ def test_summary_accepts_a_day_with_fall_back(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=day)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=0, passed=0, failed=0, sorted=0, waiting=0,
-                                   confirmed=0, trial=0, lineLast=None, lastByWatch={})
+                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[])

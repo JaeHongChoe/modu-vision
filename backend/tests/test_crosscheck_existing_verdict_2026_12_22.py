@@ -14,7 +14,9 @@ def test_undo_lower_and_pass_again(reviewers, line):
     url, send = line
 
     def act(revision, verdict):
-        body = dict(revision=revision, verdict=verdict, visibleMs=1000, partChecked=True, note="실물 확인")
+        body = dict(revision=revision, verdict=verdict, visibleMs=1000)
+        if verdict == "OK":
+            body.update(partChecked=True, note="실물 확인")
         return api.put(url, json=body).raise_for_status().json()
 
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()

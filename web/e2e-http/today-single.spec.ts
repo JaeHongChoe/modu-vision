@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  trainFast,
+  until,
+  upload,
+  uploadGoodAndBad,
+} from './site-helpers';
 import { confirmKey } from '../e2e/confirm';
 
 test('오늘은 장수와 먼저 열 사진을 한 번에 읽고, 그 사진부터 확인한다', async ({ page }) => {
@@ -46,15 +54,13 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     normalLabel: '양품',
   });
   const base = `/projects/${id}`;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const model = await trainFast(id);
+  // 두 검사에 재검이 남으려면 검사마다 합격 후보가 있어야 한다.
+  await requirePassCandidates(id, model, {
+    '첫 검사의 양품': partImage(701, false),
+    '두 번째 검사의 양품': partImage(811, false),
+  });
   const form = new FormData();
   for (let i = 0; i < 6; i++)
     form.append('files', new Blob([new Uint8Array(partImage(700 + i, i % 2 === 0))]), `r${i}.png`);
@@ -289,4 +295,43 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     expect(label).toContain(`이 중 ${here}장이 있는 검사부터 확인 (번호 ${opened.slice(0, 6)})`);
     await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${here}장`);
   });
+});
+
+test('오늘은 서버가 멈췄다고 답한 프로젝트와 누가 무엇을 해야 하는지 말한다', async ({ page }) => {
+  const message =
+    '프로젝트 설정을 읽을 수 없습니다. 관리자가 백업에서 프로젝트 설정을 복원해야 합니다.';
+  const again =
+    '이 프로젝트의 요약을 지금 읽을 수 없습니다. 잠시 후 자동으로 다시 시도합니다. 계속되면 관리자가 서버 로그에서 원인을 확인하십시오.';
+  await page.route('**/api/v2/home*', async (route) => {
+    const response = await route.fetch();
+    const stopped = {
+      noticeKey: '0123456789abcdef',
+      projectId: 'a1b2c3d4',
+      name: '브래킷 검사',
+      since: '2026-12-23T08:00:00Z',
+      reason: 'project_settings_unreadable',
+      message,
+      inspections: [],
+    };
+    const later = {
+      ...stopped,
+      noticeKey: 'fedcba9876543210',
+      projectId: 'e5f60718',
+      name: '커버 검사',
+      since: null,
+      reason: 'project_summary_unavailable',
+      message: again,
+    };
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), stoppedProjects: [stopped, later] },
+    });
+  });
+  await page.goto('/');
+  const main = page.locator('#main');
+  await expect(main.getByText('브래킷 검사: 프로젝트 설정을 읽을 수 없습니다')).toHaveCount(1);
+  await expect(main.getByText(message)).toBeVisible();
+  // One that only could not be summarized: nobody is told to restore it.
+  await expect(main.getByText('커버 검사: 프로젝트 요약을 읽을 수 없습니다')).toHaveCount(1);
+  await expect(main.getByText(again)).toBeVisible();
 });

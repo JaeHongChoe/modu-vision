@@ -30,8 +30,10 @@ import { heroes } from '../../messages.review';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { saveBlob } from '../../domain/download';
+import { csvBlob, readCsv, type CsvText } from '../../domain/csvText';
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
+import { transcriptFile } from '../../messages.smallrows';
 import { usePageTitle } from '../../usePageTitle';
 import { ruleSummary } from './RuleEditor';
 import { Readings, VerdictWord } from './Readings';
@@ -465,6 +467,7 @@ function CsvImport({
   const imp = useImportTranscripts(projectId, modelId);
   const site = useSiteApi();
   const [building, setBuilding] = useState(false);
+  const [readAs, setReadAs] = useState<CsvText['encoding'] | 'unreadable' | null>(null);
   // 서식: 사진마다 영역 수만큼 줄을 만들고 수정 번호는 지금 서버의 값을 읽어 채운다.
   const template = async () => {
     setBuilding(true);
@@ -474,10 +477,7 @@ function CsvImport({
         const t = await site.getTranscript(projectId, modelId, p.id);
         for (let i = 1; i <= rec.regions.length; i++) lines.push(`${p.id},${i},,${t.revision}`);
       }
-      saveBlob(
-        new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }),
-        'transcripts.csv',
-      );
+      saveBlob(csvBlob(lines), 'transcripts.csv');
     } finally {
       setBuilding(false);
     }
@@ -486,7 +486,11 @@ function CsvImport({
   const pick = () =>
     void pickFiles({ directory: false }).then(async (files) => {
       const f = files[0];
-      if (f) imp.mutate(await f.text());
+      if (!f) return;
+      const csv = readCsv(await f.arrayBuffer());
+      setReadAs(csv?.encoding ?? 'unreadable');
+      if (csv) imp.mutate(csv.text);
+      else imp.reset();
     });
   return (
     <div className="stack">
@@ -503,6 +507,8 @@ function CsvImport({
       <p className="small muted">{R.importTemplateNote}</p>
       {!manage && <p className="small muted">{permission.manage}</p>}
       {imp.data && <p role="status">{R.importDone(imp.data.draftPhotos)}</p>}
+      {imp.data && readAs === 'cp949' && <p role="status">{transcriptFile.readAsCp949}</p>}
+      {readAs === 'unreadable' && <FormError>{transcriptFile.unreadable}</FormError>}
       {imp.isError && <FormError>{error?.message ?? R.readFailed}</FormError>}
     </div>
   );
