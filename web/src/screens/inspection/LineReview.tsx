@@ -168,8 +168,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   });
   const seenFrom = useMemo(
     () =>
-      noPhoto ? null : { stage, viewport: gate.viewport, needed: sight.needed, overlay: false },
-    [noPhoto, gate.viewport, sight.needed],
+      noPhoto ? null : { stage, viewport: gate.viewport, smallest: sight.smallest, overlay: false },
+    [noPhoto, gate.viewport, sight.smallest],
   );
   const disarm = useCallback(() => setArmed(null), []);
   const seenPass = useSeenPass(seenFrom, confirm, disarm);

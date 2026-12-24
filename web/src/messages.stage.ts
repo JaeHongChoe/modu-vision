@@ -7,6 +7,8 @@ const times = (n: number) => (n < 9.95 ? n.toFixed(1) : String(Math.round(n)));
 export const stage = {
   /** 100% 단추의 설명: 원본 픽셀 하나가 브라우저 픽셀 하나다 (화면 장치의 픽셀이 아니다) */
   actualTitle: '원본 픽셀 하나를 브라우저 픽셀 하나로 보기 (Shift+0)',
+  /** 브라우저를 100%보다 작게 볼 때: 브라우저 픽셀이 모니터 픽셀보다 작아, 100%는 모니터 픽셀 하나다 */
+  actualTitleSmall: '원본 픽셀 하나를 모니터 픽셀 하나로 보기 (Shift+0)',
   /** 원본 크기를 모를 때의 배율 */
   fitted: '맞춤',
   timesFitted: (n: number) => `맞춤의 ${times(n)}배`,

@@ -139,8 +139,8 @@ export function useReviewSight({
     ),
   };
   return {
-    /** 크기를 모르면 null */
-    needed,
+    /** 가장 작은 불량의 크기 (원본 픽셀). 모르면 null */
+    smallest: known ? pixels : null,
     stageProps,
     note: open && (
       <div className="sight-note small" role="status">

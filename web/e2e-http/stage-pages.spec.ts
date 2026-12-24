@@ -402,6 +402,62 @@ for (const size of SIZES)
     });
   });
 
+test.describe('브라우저 배율 50%', () => {
+  // 1366×768 화면에서 브라우저 배율을 50%로 두면 창은 2732×1536 브라우저 픽셀이고 장치 픽셀 비는 0.5다
+  test.use({ viewport: { width: 2732, height: 1536 }, deviceScaleFactor: 0.5 });
+
+  test('도구 막대의 배율이 필요한 배율에 이르면 확대 없이 합격이 아니고, 맞춤에서 한 번에 기록한다', async ({
+    page,
+  }) => {
+    test.setTimeout(900_000);
+    await label(null);
+    await state(4);
+    await known(4);
+    const run = await inspect({ 'half.png': photo(2400, 1800) });
+    await open(page, run, 'half.png');
+    const percent = async () => parseFloat(await page.locator('.review .zs-zoom').innerText());
+    // 사람이 보는 것은 도구 막대의 글자뿐이다: 300%(4px인 불량이 12px)가 될 때까지 +를 누른다
+    for (let i = 0; i < 20 && (await percent()) < 300; i++) {
+      await page.keyboard.press('+');
+      await page.waitForTimeout(100);
+    }
+    expect(await percent()).toBeGreaterThanOrEqual(300);
+    await page.waitForTimeout(1_000);
+    await page.keyboard.press('0');
+    await page.waitForTimeout(300);
+    const reasons = await passed(page, run, 'half.png', [PART, ORIGINAL]);
+    const seen = await recorded(run, 'half.png', 'OK');
+    expect(seen).toMatchObject({
+      devicePixelRatio: 0.5,
+      neededScale: 3,
+      passWithoutEnlargement: false,
+      originalNotSeen: null,
+      reasons,
+    });
+    expect(seen.largestScale).toBeGreaterThanOrEqual(3 - 1e-6);
+    expect(seen.shareSeenAtNeededScale).toBeGreaterThan(0);
+  });
+});
+
+test('필요한 배율이 1%로 떨어지지 않으면 올려 말하고, 그 수에 이르면 충분하다', async ({ page }) => {
+  test.setTimeout(900_000);
+  await label(null);
+  await state(11);
+  await known(11);
+  const run = await inspect({ 'eleven.png': photo(2400, 1800) });
+  await open(page, run, 'eleven.png');
+  // 12 ÷ 11 = 109.09%: 109%라고 말하면 그 배율에 이르러도 모자란다
+  await note(page).getByRole('button', { name: /^110%로 확대/ }).click();
+  await expect(page.locator('.review .zs-zoom')).toHaveText('110%');
+  await page.waitForTimeout(1_000);
+  await page.keyboard.press('0');
+  await page.waitForTimeout(300);
+  await passed(page, run, 'eleven.png', [PART, ORIGINAL]);
+  const seen = await recorded(run, 'eleven.png', 'OK');
+  expect(seen).toMatchObject({ neededScale: 1.1, passWithoutEnlargement: false });
+  expect(seen.shareSeenAtNeededScale).toBeGreaterThan(0);
+});
+
 /**
  * 합격을 누른다. 모델의 판단 때문에 묻는 사진이면 한 번 더 누르되, 안내에 absent의 말이 없어야 한다.
  * 안내가 말한 사유의 이름을 돌려준다.

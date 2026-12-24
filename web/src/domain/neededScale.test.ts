@@ -12,6 +12,18 @@ describe('가장 작은 불량에 필요한 배율', () => {
     expect(neededScale(40)).toBeCloseTo(0.3);
     expect(neededScale(null)).toBeNull();
   });
+  it('1%로 올린다: 말하는 수와 이르러야 하는 배율이 같다', () => {
+    expect(neededScale(11)).toBe(1.1);
+    expect(neededScale(7)).toBe(1.72);
+    expect(neededScale(9)).toBe(1.34);
+    expect(neededScale(1000)).toBe(0.02);
+    for (let pixels = 1; pixels <= 2000; pixels++) {
+      const scale = neededScale(pixels)!;
+      expect(percentText(scale)).toBe(`${Math.round(scale * 100)}%`);
+      expect(pixels * scale).toBeGreaterThanOrEqual(12 - 1e-6);
+      expect(pixels * (scale - 0.01)).toBeLessThan(12);
+    }
+  });
   it('크기를 알면 6과 12를 경계로 나눈다', () => {
     expect(sightAt(3, FITTED)).toBe('unseen');
     expect(sightAt(49, FITTED)).toBe('unseen');

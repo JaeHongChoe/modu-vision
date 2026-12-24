@@ -10,9 +10,15 @@ export const VISIBLE_PX = 6;
 /** 나눗셈의 끝자리 때문에 딱 맞는 배율을 모자란 것으로 보지 않는다 */
 const EPSILON = 1e-6;
 
-/** 가장 작은 불량(원본 픽셀)이 12 브라우저 픽셀이 되는 배율. 크기를 모르면 null */
+/**
+ * 가장 작은 불량(원본 픽셀)이 12 브라우저 픽셀이 되는 배율. 크기를 모르면 null.
+ * 1% 단위로 올린다: 11픽셀이면 1.0909가 아니라 1.10이다. 안내와 단추, 도구 막대, 본 비율을 세는 배율이 같은 수가 되고,
+ * 도구 막대는 내려서 말하므로 109%에서 멈춘 사람이 모자라는 일도 없다.
+ */
 export const neededScale = (pixels: number | null): number | null =>
-  pixels !== null && pixels > 0 ? RECOGNISED_PX / pixels : null;
+  pixels !== null && pixels > 0
+    ? Math.ceil((RECOGNISED_PX / pixels) * 100 - EPSILON) / 100
+    : null;
 
 /**
  * 맞춤으로 연 사진에 대해 할 말. unseen: 가장 작은 불량이 보이지 않는다. hard: 알아보기 어렵다.

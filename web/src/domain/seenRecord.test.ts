@@ -17,7 +17,7 @@ const view: StageValues = {
   window: { width: 1366, height: 768 },
   devicePixelRatio: 1.25,
 };
-const base = { view, needed: 4, overlay: true, pass: true, reasons: [], betweenPressesMs: null };
+const base = { view, pixels: 3, overlay: true, pass: true, reasons: [], betweenPressesMs: null };
 
 describe('확정과 함께 남기는 값', () => {
   it('누른 순간의 값과 안내를 그대로 옮긴다', () => {
@@ -40,7 +40,7 @@ describe('확정과 함께 남기는 값', () => {
     });
   });
   it('필요한 배율을 모르면 그 비율도 표시도 남기지 않는다', () => {
-    const record = seenRecord({ ...base, needed: null });
+    const record = seenRecord({ ...base, pixels: null });
     expect(record.neededScale).toBeNull();
     expect(record.shareSeenAtNeededScale).toBeNull();
     expect(record.passWithoutEnlargement).toBeNull();
@@ -56,13 +56,15 @@ describe('확대 없이 합격', () => {
     shareSeenAtAskedScale: share === null ? null : { scale: 4, share },
   });
   it('필요한 배율로 본 곳이 없으면 그렇다', () => {
-    expect(passedWithoutEnlargement(at(0.12, 0), 4)).toBe(true);
-    expect(passedWithoutEnlargement(at(null, null), 4)).toBe(true);
+    expect(passedWithoutEnlargement(at(0.12, 0), 3)).toBe(true);
+    expect(passedWithoutEnlargement(at(null, null), 3)).toBe(true);
   });
   it('일부라도 그 배율로 보았거나 맞춤이 이미 그 배율이면 아니다', () => {
-    expect(passedWithoutEnlargement(at(0.12, 0.01), 4)).toBe(false);
-    expect(passedWithoutEnlargement(at(4, 0), 4)).toBe(false);
-    expect(passedWithoutEnlargement(at(3.99, 0), 4)).toBe(false);
+    expect(passedWithoutEnlargement(at(0.12, 0.01), 3)).toBe(false);
+    expect(passedWithoutEnlargement(at(4, 0), 3)).toBe(false);
+    // 1,000픽셀에 필요한 1.2%는 2%로 올려 말하지만, 1.5%로 맞춘 사진에는 화면이 아무 말도 하지 않는다
+    expect(passedWithoutEnlargement(at(0.015, 0), 1000)).toBe(false);
+    expect(passedWithoutEnlargement(at(1.09, 0), 11)).toBe(true);
   });
   it('필요한 배율을 모르면 말하지 않는다', () => {
     expect(passedWithoutEnlargement(at(0.12, 0), null)).toBeNull();

@@ -486,10 +486,10 @@ export function ReviewMode({
     () => ({
       stage,
       viewport: confirmGate.viewport,
-      needed: sight.needed,
+      smallest: sight.smallest,
       overlay: covered,
     }),
-    [confirmGate.viewport, sight.needed, covered],
+    [confirmGate.viewport, sight.smallest, covered],
   );
   const disarm = useCallback(() => setArmed(null), []);
   const {

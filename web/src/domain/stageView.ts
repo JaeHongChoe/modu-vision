@@ -86,12 +86,80 @@ export function addLook(
   counted = view.scale,
 ): void {
   if (!(ms > 0) || !(view.scale > 0)) return;
+  const all = wholeCells(grid, view, viewport, shown);
+  if (!all) return;
+  const hidden = covers.filter(covering).map((b) => cellsUnder(grid, view, b));
+  const step = stepOf(counted);
+  let time = grid.time.get(step);
+  if (!time) grid.time.set(step, (time = new Float32Array(grid.cols * grid.rows)));
+  for (let r = all.r0; r <= all.r1; r++)
+    for (let c = all.c0; c <= all.c1; c++)
+      if (!hidden.some((h) => inCells(h, c, r))) time[r * grid.cols + c]! += ms;
+}
+
+/** addLook에 넘긴 것. 뒤늦게 찾은 것이 있으면 이것으로 되돌린다. */
+export interface GivenLook {
+  view: View;
+  viewport: Size;
+  ms: number;
+  shown: Box;
+  covers: readonly Box[];
+  counted: number;
+}
+
+/**
+ * 뒤늦게 찾은 것(boxes)에 가려진 자리가 이 봄으로 얻은 시간을 되돌린다. 처음부터 그것까지 빼고 센 것과 같아진다.
+ * 돌려주는 것은 그렇게 고친 봄이라, 같은 자리를 다시 찾아도 두 번 빼지 않는다.
+ */
+export function takeBack(grid: SeenGrid, look: GivenLook, boxes: readonly Box[]): GivenLook {
+  const { view, viewport, ms, shown, covers, counted } = look;
+  const time = grid.time.get(stepOf(counted));
+  const all = wholeCells(grid, view, viewport, shown);
+  const late = boxes.filter(covering);
+  if (!time || !all || late.length === 0) return look;
+  const hidden = covers.filter(covering).map((b) => cellsUnder(grid, view, b));
+  for (const b of late) {
+    const under = cellsUnder(grid, view, b);
+    for (let r = Math.max(all.r0, under.r0); r <= Math.min(all.r1, under.r1); r++)
+      for (let c = Math.max(all.c0, under.c0); c <= Math.min(all.c1, under.c1); c++) {
+        if (hidden.some((h) => inCells(h, c, r))) continue;
+        const i = r * grid.cols + c;
+        time[i] = Math.max(0, time[i]! - ms);
+      }
+    hidden.push(under);
+  }
+  return { ...look, covers: [...covers, ...late] };
+}
+
+/** 칸의 범위 (양 끝을 포함한다) */
+interface Cells {
+  c0: number;
+  c1: number;
+  r0: number;
+  r1: number;
+}
+const inCells = (h: Cells, c: number, r: number) =>
+  c >= h.c0 && c <= h.c1 && r >= h.r0 && r <= h.r1;
+const covering = (b: Box) => b.w > 1 && b.h > 1;
+
+/** 상자가 조금이라도 가린 칸 */
+function cellsUnder(grid: SeenGrid, view: View, b: Box): Cells {
+  const px = grid.cell * view.scale;
+  return {
+    c0: Math.floor((b.x + EDGE - view.x) / px),
+    c1: Math.ceil((b.x + b.w - EDGE - view.x) / px) - 1,
+    r0: Math.floor((b.y + EDGE - view.y) / px),
+    r1: Math.ceil((b.y + b.h - EDGE - view.y) / px) - 1,
+  };
+}
+
+/** 칸 전체가 드러난 부분 안에 있는 칸 (끝 칸은 사진 끝에서 잘린 크기로 본다) */
+function wholeCells(grid: SeenGrid, view: View, viewport: Size, shown: Box): Cells | null {
   const px = grid.cell * view.scale;
   const left = Math.max(0, shown.x);
   const top = Math.max(0, shown.y);
   const right = Math.min(viewport.width, shown.x + shown.w);
   const bottom = Math.min(viewport.height, shown.y + shown.h);
-  // 칸 전체가 드러난 부분 안에 있는 첫 칸과 마지막 칸 (끝 칸은 사진 끝에서 잘린 크기로 본다)
   const range = (from: number, lo: number, hi: number, count: number, length: number) => {
     const first = Math.max(0, Math.ceil((lo - EDGE - from) / px));
     const last =
@@ -102,24 +170,7 @@ export function addLook(
   };
   const [c0, c1] = range(view.x, left, right, grid.cols, grid.image.width);
   const [r0, r1] = range(view.y, top, bottom, grid.rows, grid.image.height);
-  if (c1 < c0 || r1 < r0) return;
-  // 조금이라도 가려진 칸은 세지 않는다
-  const hidden = covers
-    .filter((b) => b.w > 1 && b.h > 1)
-    .map((b) => ({
-      c0: Math.floor((b.x + EDGE - view.x) / px),
-      c1: Math.ceil((b.x + b.w - EDGE - view.x) / px) - 1,
-      r0: Math.floor((b.y + EDGE - view.y) / px),
-      r1: Math.ceil((b.y + b.h - EDGE - view.y) / px) - 1,
-    }));
-  const step = stepOf(counted);
-  let time = grid.time.get(step);
-  if (!time) grid.time.set(step, (time = new Float32Array(grid.cols * grid.rows)));
-  for (let r = r0; r <= r1; r++)
-    for (let c = c0; c <= c1; c++) {
-      if (hidden.some((h) => c >= h.c0 && c <= h.c1 && r >= h.r0 && r <= h.r1)) continue;
-      time[r * grid.cols + c]! += ms;
-    }
+  return c1 < c0 || r1 < r0 ? null : { c0, c1, r0, r1 };
 }
 
 /** 이 배율 이상에서 본 칸 (1이면 보았다) */
@@ -161,21 +212,47 @@ const PROBE_INSET = 2;
 /** 셀 때마다 점을 칸의 4분의 1씩 옮긴다. 네 번이면 가로와 세로가 모두 네 배로 촘촘해지고, 다음 네 번은 그 사이를 메운다. */
 const SHIFT_X = [0, 2, 1, 3, 2, 0, 3, 1];
 const SHIFT_Y = [0, 2, 3, 1, 0, 2, 3, 1];
+/** 점이 모든 자리를 한 바퀴 도는 횟수. 찾은 것은 길면 이만큼 전부터 있었을 수 있다. */
+export const PROBE_TURNS = SHIFT_X.length;
+
+const spots = (length: number, n: number) =>
+  Math.max(1, Math.min(Math.round(n), Math.ceil(length / PROBE_MIN)));
+/** 안쪽 점의 가로 줄과 세로 줄의 수 */
+function lattice(shown: Box): { cols: number; rows: number } {
+  const cols = spots(shown.w, Math.sqrt((PROBES_INSIDE * shown.w) / shown.h));
+  return { cols, rows: spots(shown.h, PROBES_INSIDE / cols) };
+}
+
+/** 한 번에 묻는 안쪽 점들 사이의 거리 */
+export function probeGap(shown: Box): { w: number; h: number } {
+  const { cols, rows } = lattice(shown);
+  return { w: shown.w / cols, h: shown.h / rows };
+}
+
+/**
+ * 셀 때마다 부른다. 점이 한 바퀴 도는 동안에 센 것만 남긴다.
+ * 점을 묻지 못한 때(asked가 false: 다른 창이 위에 열렸거나 화면 밖이다)에는 점도 옮기지 않았으므로 그대로 둔다.
+ * 그때 빈 것을 넣으면, 아직 찾지 못한 것이 앞서 얻은 시간을 되돌릴 수 없게 된다.
+ */
+export function remember(
+  looks: (GivenLook | null)[],
+  asked: boolean,
+  given: GivenLook | null,
+): (GivenLook | null)[] {
+  return asked ? [...looks, given].slice(-PROBE_TURNS) : looks;
+}
 
 /** 드러난 부분에서 이번에 물어볼 점들. 화면의 틀처럼 옆에서 들어온 얇은 것은 가장자리 점이 바로 찾는다. */
 export function probePoints(shown: Box, turn: number): { x: number; y: number }[] {
   if (shown.w <= PROBE_INSET * 2 || shown.h <= PROBE_INSET * 2) return [];
-  const k = turn % SHIFT_X.length;
+  const k = turn % PROBE_TURNS;
   const [fx, fy] = [SHIFT_X[k]! / 4 + 1 / 8, SHIFT_Y[k]! / 4 + 1 / 8];
-  const count = (length: number, n: number) =>
-    Math.max(1, Math.min(Math.round(n), Math.ceil(length / PROBE_MIN)));
   const spread = (from: number, length: number, n: number, f: number) =>
     Array.from({ length: n }, (_, i) => from + ((i + f) * length) / n);
-  const cols = count(shown.w, Math.sqrt((PROBES_INSIDE * shown.w) / shown.h));
-  const rows = count(shown.h, PROBES_INSIDE / cols);
+  const { cols, rows } = lattice(shown);
   const across = (PROBES_EDGE / 2) * (shown.w / (shown.w + shown.h));
-  const top = spread(shown.x, shown.w, count(shown.w, across), fx);
-  const side = spread(shown.y, shown.h, count(shown.h, PROBES_EDGE / 2 - across), fy);
+  const top = spread(shown.x, shown.w, spots(shown.w, across), fx);
+  const side = spread(shown.y, shown.h, spots(shown.h, PROBES_EDGE / 2 - across), fy);
   const xs = spread(shown.x, shown.w, cols, fx);
   return [
     ...top.flatMap((x) => [

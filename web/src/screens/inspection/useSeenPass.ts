@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { StageHandle } from '../../components/ZoomStage';
+import { neededScale } from '../../domain/neededScale';
 import { passReasons, type PassReason } from '../../domain/passReasons';
 import type { PassButton } from '../../domain/reviewOpinion';
 import { seenRecord, type SeenRecord } from '../../domain/seenRecord';
@@ -15,8 +16,8 @@ export interface SeenSource {
   stage: RefObject<StageHandle | null>;
   /** 사진 보기를 담은 칸 (확정 보호가 재는 칸과 같다) */
   viewport: RefObject<HTMLElement | null>;
-  /** 가장 작은 불량에 필요한 배율. 모르면 null */
-  needed: number | null;
+  /** 가장 작은 불량의 크기 (원본 픽셀). 모르면 null */
+  smallest: number | null;
   /** 사진 위에 박스·영역이나 모델이 본 곳이 겹쳐 있다 */
   overlay: boolean;
 }
@@ -71,7 +72,9 @@ export function useSeenPass(
 
   const look = useCallback(() => {
     const now = latest.current.source;
-    return now ? (now.stage.current?.values(now.needed ?? undefined) ?? null) : undefined;
+    return now
+      ? (now.stage.current?.values(neededScale(now.smallest) ?? undefined) ?? null)
+      : undefined;
   }, []);
 
   const place = useCallback(
@@ -89,7 +92,7 @@ export function useSeenPass(
       const told = armed ? shown.current : null;
       return seenRecord({
         view,
-        needed: from.needed,
+        pixels: from.smallest,
         overlay: from.overlay,
         pass,
         reasons: told?.reasons ?? [],
