@@ -255,6 +255,10 @@ def train(spec, callback, cancelled):
     if process.returncode:
         raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {process.returncode}). "
                            "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
+    # The end of the training writes its origin into the model's settings. It is written before the evaluation, so that
+    # the files that the evaluation names are the files the model keeps (``model_files.measuring``).
+    from backend.engine.training_provenance import persist_model_binding
+    persist_model_binding(root, spec.get("dataset_binding"))
     selection_only = options.get("validation_only", False)
     if patch:
         from backend.engine.model_files import measuring

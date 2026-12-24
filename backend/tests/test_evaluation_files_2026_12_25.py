@@ -168,6 +168,56 @@ def measure(root, change=None, evidence="patch-results.json"):
     return model_files.measured(root)
 
 
+def test_the_receipt_of_a_finished_training_changes_no_file_that_was_measured(tmp_path):
+    """The engine writes the origin of the training before its evaluation. The end of the training repeats it."""
+    from backend.api.routes_training import JobRecord, _write_job_receipt
+    from backend.engine.training_provenance import persist_model_binding
+
+    (tmp_path / "segmenter.onnx").write_bytes(b"weights")
+    (tmp_path / "model_meta.json").write_text('{"classes": ["배경", "긁힘"]}', encoding="utf-8")
+    origin = dict(dataset_version_id="v1", version_dir=str(tmp_path / "version"))
+    persist_model_binding(tmp_path, origin)
+    measure(tmp_path, evidence="segmentation-results.json")
+    _write_job_receipt(JobRecord("job", "segmentation", "fast", str(tmp_path), str(tmp_path), "completed",
+                                 dataset_binding=origin))
+    assert json.loads((tmp_path / "model_meta.json").read_text(encoding="utf-8"))["training_provenance"] == origin
+    assert model_files.agree(model_files.measured(tmp_path), model_files.digests(tmp_path))
+
+
+def test_the_files_are_final_when_the_worker_reports_the_end(tmp_path, monkeypatch):
+    """From that report on the server notes the files, also while the worker still writes its receipt."""
+    import signal
+
+    from backend.engine import getitune_adapter, local_training_worker, training_provenance, training_status
+
+    root = tmp_path / "run"
+    root.mkdir()
+
+    def train(*_):
+        (root / "classifier.onnx").write_bytes(b"weights")
+        (root / "model_meta.json").write_text("{}")
+        return dict(status="completed")
+
+    monkeypatch.setattr(signal, "signal", lambda *_: None)  # the worker installs handlers meant for its own process
+    monkeypatch.setattr(getitune_adapter, "train", train)
+    monkeypatch.setattr(training_provenance, "validate_training_binding", lambda *_: None)
+    update, reported = training_status._StatusWriter.update, []
+
+    def report(writer, **changes):
+        if changes.get("status") == "completed":
+            reported.append(model_files.digests(root))
+        return update(writer, **changes)
+
+    monkeypatch.setattr(training_status._StatusWriter, "update", report)
+    spec = dict(protocol_version=1, output_dir=str(root), job_id="job_end", task="classification", preset="fast",
+                dataset_path=str(tmp_path), lease_path=str(tmp_path / "leases.sqlite3"), lease_owner="test",
+                config_overrides=dict(engine="getitune"), dataset_binding=dict(dataset_version_id="v1"))
+    (root / "basic_spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert local_training_worker.execute_basic(root / "basic_spec.json")["status"] == "completed"
+    assert json.loads((root / "model_meta.json").read_text())["training_provenance"] == dict(dataset_version_id="v1")
+    assert (root / "job_receipt.json").is_file() and reported == [model_files.digests(root)]
+
+
 def test_a_change_during_the_evaluation_names_no_file(tmp_path):
     weights = tmp_path / "patch.onnx"
     weights.write_bytes(b"one")

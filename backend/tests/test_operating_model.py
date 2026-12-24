@@ -899,6 +899,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
         store.add_job(state, model, "training", last_state="done", **{source: result})
     if task in ("detection", "segmentation"):
         seed_approved_dense_fixture(project, model, Path(project["project_dir"]) / "test-weights", monkeypatch)
+    with_measured_files(project, model)
     # Only model readiness consults the engine. The stored evaluation and all
     # five views, including the downloaded CSV, use the normal project stores.
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
@@ -1508,6 +1509,7 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
         store.add_job(state, model, "training", last_state="done", frozenResults=result, searchId="search")
         store.add_job(state, "search", "search", last_state="done",
                       candidates=[dict(jobId=model, validation=dict(total=6, missed=2))])
+    with_measured_files(project, model)
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     base = f"/api/v2/projects/{pid}"
     path = base + f"/models/{model}"

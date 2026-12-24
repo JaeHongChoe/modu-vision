@@ -25,6 +25,7 @@ def named_by_the_engine(workspace, job, results):
     """After a real training: the engine wrote beside its evaluation which files it measured, those are the files of the
     model now, and the result page therefore has nothing to say about them. ``workspace`` holds ``projects``."""
     root, = Path(workspace).glob(f"projects/*/models/{job}")
-    found = model_files.measured(root)
-    assert found and model_files.agree(found, model_files.digests(root)), (found, model_files.digests(root))
+    found, present = model_files.measured(root), model_files.digests(root) or {}
+    other = {name for name in {*(found or {}), *present} if (found or {}).get(name) != present.get(name)}
+    assert found and not other - set(model_files.EVIDENCE.values()), sorted(other)
     assert "evaluationFiles" not in results, results["evaluationFiles"]

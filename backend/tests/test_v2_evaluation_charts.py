@@ -67,6 +67,7 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
                       photos={f"{truth}/photo-{i}.png": PIDS[i] for i, (truth, _, _) in enumerate(scores)},
                       evaluation=dict(split="test", readUpright=True, predictionRows=prediction_rows,
                                       confusion=dict(labels=["NG", "OK"], cells=[[2, 1], [1, 3]])))
+    with_measured_files(project, MODEL)
 
 
 def charts(api, project_id):
@@ -100,7 +101,6 @@ def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
                                       validationPolicy=dict(counts=dict(missed=0)))
         store.add_job(state, "search", "search", last_state="done",
                       candidates=[dict(jobId=MODEL, validation=dict(total=4, wrong=2, missed=2))])
-    with_measured_files(project, MODEL)
     base = f"/api/v2/projects/{pid}"
     path = base + f"/models/{MODEL}"
 
