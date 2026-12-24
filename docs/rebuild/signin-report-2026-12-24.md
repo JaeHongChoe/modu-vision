@@ -1,6 +1,6 @@
 # Report: the next person at the same PC, and the pages where an administrator manages people (branch `fx-signin-1`, 2026-12-24)
 
-Base: `d07536ddf`. Head of the code: `8f24fd74c` (first round: `40419074d`). No server file was changed.
+Base: `d07536ddf`. Head of the code: `61cca72c2` (first round: `40419074d`). No server file was changed.
 
 In short: a person who signs in after somebody else at the same browser now starts at the start page (오늘) and sees nothing of the earlier person. "사용 중지" asks first and says afterwards whom it stopped. The user list can be used at 150 % scale without scrolling sideways. The new-user form makes a temporary password, explains each field directly under it, and is no longer a password form to the browser.
 
@@ -230,7 +230,24 @@ The company test repeated: before the change 7 of 24 and 6 of 16 runs failed; af
 
 ### Runs of the second round
 
-RUNS_HERE
+Nothing was run on the Mac. `61cca72c2` differs from `8f24fd74c` in one statement of `web/src/domain/reading.ts` (how the stored reading draft is read); the specs that use it ran again.
+
+| What | Where | Commit | Result |
+| --- | --- | --- | --- |
+| Typecheck, lint, unit tests, build | hosted, run `51415809035` | `61cca72c2` (head) | success |
+| Typecheck, lint, all unit tests of `web/` | development server | `61cca72c2` | no finding; 210 files, 2,068 passed |
+| All browser specs against a team server (`web/e2e-team`) | hosted, run `51411740874` | `8f24fd74c` | 94 passed, 1 failed, 3 skipped |
+| `signin.spec.ts`, with text reading offered (placeholder files) | development server | `61cca72c2` | 18 passed |
+| `e2e-http/reading-draft` (real backend, no sign-in) | development server | `61cca72c2` | 1 passed |
+| `e2e/enhancement` and `e2e/reading-draft` (built bundle, fake backend) | development server | `61cca72c2` | 6 passed |
+| `admin-setup`, `accounts`, `sso` | development server | `8f24fd74c` | 35 passed |
+| `e2e-assistant/journey` and `session` | development server | `8f24fd74c` | 25 passed |
+
+The failed test is the same as in the first round, `admin-setup.spec.ts :: 관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같고, 구성원은 승인 정보를 읽기만 한다`, for the same reason: pretrained files are switched off on the hosted machine. It passed on the development server (in the 35). The hosted run does not name its three skipped tests. By their conditions they are the two of section 4 and the reading-draft test of point 2, which needs text reading; that one passed on the development server.
+
+An earlier hosted run, `51414231940`, failed at lint with one unused variable of mine. My own lint command on the development server had not checked any file, because of a mistake in my script. Both are corrected.
+
+The whole backend suite was not run; no backend file was changed.
 
 ## 9. At the merge
 

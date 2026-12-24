@@ -544,6 +544,12 @@ test('관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같
   });
   try {
     const member = await ctx.newPage();
+    // 사전 학습을 켠 서버와 끈 서버를 모두 본다. 서버의 답에서 그 설정만 바꾼다.
+    let enabled = true;
+    await member.route('**/api/v2/server/pretrained', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), enabled } });
+    });
     const password = 'lantern ' + randomBytes(10).toString('hex');
     await login(member, username, temporary);
     await member.getByLabel('새 비밀번호', { exact: true }).fill(password);
@@ -560,18 +566,25 @@ test('관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같
       ['/api/v2/server/admin-summary', 'GET', undefined],
     ] as const)
       expect((await send(member, path, method, body)).status, path).toBe(403);
-    // 승인된 파일이 없으면 구성원에게는 관리자에게 요청하라고 말하고 관리 화면 링크는 주지 않는다
-    if (files.items.some((i: { state: string }) => i.state !== 'approved')) {
-      const missing = files.items.find((i: { state: string }) => i.state !== 'approved');
-      await member
-        .locator('.taskcard', {
-          hasText: missing.task === 'detection' ? '불량 위치 검출' : '영역 분할',
-        })
-        .click();
-      const warning = member.getByTestId('pretrained-create-warning');
+    // 구성원에게는 누구에게 무엇을 요청할지 말하고 관리 화면 링크는 주지 않는다
+    const missing = files.items.find((i: { state: string }) => i.state !== 'approved');
+    const card = member.locator('.taskcard', {
+      hasText: (missing ?? files.items[0]).task === 'detection' ? '불량 위치 검출' : '영역 분할',
+    });
+    const warning = member.getByTestId('pretrained-create-warning');
+    if (missing) {
+      await card.click();
       await expect(warning).toContainText('관리자에게 사전 학습 파일 등록을 요청하십시오');
       await expect(warning.getByRole('link')).toHaveCount(0);
     }
+    enabled = false;
+    await member.reload();
+    await card.click();
+    await expect(warning).toContainText('이 서버는 사전 학습 파일을 쓰지 않도록 설정되어 있습니다');
+    await expect(warning).toContainText(
+      '설치 관리자에게 서버 실행 설정에서 사전 학습을 켜도록 요청하십시오',
+    );
+    await expect(warning.getByRole('link')).toHaveCount(0);
   } finally {
     await ctx.close();
   }
