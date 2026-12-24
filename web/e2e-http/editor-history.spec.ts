@@ -228,6 +228,7 @@ test('저장한 마스크도 되돌리기로 서버에서 이전 상태로 돌�
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual(['긁힘']);
   // 저장만으로는 확인한 사진이 되지 않는다. 확인하면 다음 사진이 열리므로 돌아온다.
   await expect(examples).toContainText('지금은 0장입니다.');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.getByRole('button', { name: '사진 확인 완료', exact: true }).click();
   await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
   await page.keyboard.press('[');
