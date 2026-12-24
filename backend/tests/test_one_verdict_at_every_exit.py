@@ -712,9 +712,10 @@ def to_confirm(case):
 def removal_count(case):
     """The re-checks nobody has decided, or the decisions that wait for a second person, that go with the project."""
     counts = project_removal.preview(case.project).counts()
-    others = int(case.happened is word_taken_back_elsewhere)   # the photo of the other inspection
+    # The photo of the other inspection, and the line record of the same picture (``on_the_line``).
+    others = int(case.happened is word_taken_back_elsewhere) + case.line_waits
     waits = counts["undecided"] + counts["secondChecks"] - others
-    return _count(1 - waits, waits)
+    return _count(int(waits == 0), waits)
 
 
 COUNTS = (summary_count, day_count, search_filter, pass_filter, to_confirm)
