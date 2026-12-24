@@ -13,10 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  team-browser:
-    name: browser specs against a real backend
+  assistant-browser:
+    name: assistant panel specs (real team servers)
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 120
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -58,21 +58,21 @@ jobs:
           test -n "$sha" && test -n "$url"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
           echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Browser specs against a real backend
+      - name: Assistant panel specs against real team servers
         working-directory: web
         env:
           MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_GETITUNE_PRETRAINED: '0'
           MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-assistant-browser.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh 'e2e-team/recheck-reasons.spec.ts' 'e2e-team/second-check.spec.ts' 'e2e-team/waiting-pass.spec.ts' 'e2e-team/line-review.spec.ts' 'e2e-team/review-claude-guard.spec.ts' 'e2e-team/photo-work.spec.ts' 'e2e-team/team.spec.ts' --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.assistant.config.ts  --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-team-browser
-          path: web/junit-team-browser.xml
+          name: junit-assistant-browser
+          path: web/junit-assistant-browser.xml
           retention-days: 7
           if-no-files-found: ignore
 
