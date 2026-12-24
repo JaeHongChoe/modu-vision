@@ -115,6 +115,27 @@ def test_the_result_page_says_the_same_in_its_numbers_and_in_its_groups(judged, 
     assert page() == (5, false_alarm, 2)
 
 
+def test_the_numbers_of_the_training_do_not_grow_with_a_later_good_label(judged):
+    """Two good photos that the model called defective are misses once NG is good. The training did not count them."""
+    client, base, project, bad = judged
+    good = [f"ok-{i}" for i in range(5)]
+    store_results(project, (bad[:2], "NG", "OK"), (bad[2:], "NG", "NG"), (good[2:], "OK", "OK"), (good[:2], "OK", "NG"))
+    freeze(project)
+    with store.transaction(project) as state:
+        state["jobs"][MODEL]["manifestDigest"] = state["jobs"]["model"]["manifestDigest"]
+
+    def shown():
+        listed = next(model for model in client.get(base + "/models").json()["items"] if model["id"] == MODEL)
+        preview = client.get(f"{base}/models/{MODEL}/designation-preview").json()
+        page = client.get(f"{base}/models/{MODEL}/results").json()["evaluationFacts"]
+        return (listed["metrics"]["test"]["missed"], preview["candidateTraining"]["evaluation"]["missed"],
+                preview["candidate"]["missed"], page["missed"])
+
+    assert shown() == (2, 2, 2, 2)
+    change_good(client, base, "NG")
+    assert shown() == (2, 2, 4, 4)
+
+
 def test_the_model_list_and_the_designation_keep_the_misses_of_a_model_without_recorded_roles(judged):
     client, base, _, bad = judged
 

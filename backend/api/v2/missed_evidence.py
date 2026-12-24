@@ -1014,8 +1014,9 @@ def _photo_of(row):
     return row.get("photoId") or (row.get("photo") or {}).get("id")
 
 
-def still_missed(project, model_id, photo_ids):
-    """Those of the photos that this model passed in the evaluation stored with it, and that nobody has settled since."""
+def still_missed(project, model_id, photo_ids, good=None):
+    """Those of the photos that this model passed in the evaluation stored with it, and that nobody has settled since.
+    ``good``: only what counts as passed under these names of the good label."""
     from . import photo_pages
     if not photo_ids:
         return set()
@@ -1027,7 +1028,9 @@ def still_missed(project, model_id, photo_ids):
             return found  # The usual case. The whole record is read only for a photo that has a miss of this model.
         # What is not read yet changes nothing here: it is a miss under today's good label, and the numbers count those.
         return found & {row["photo"] for record in load(project, {}, db, stored=True).unsettled() for row in record.active
-                        if (row["model"], row["source"]) == (model_id, "training")}
+                        if (row["model"], row["source"]) == (model_id, "training") and (
+                            good is None or not row["body"]["good"]
+                            or not good.isdisjoint(name.casefold() for name in row["body"]["good"]))}
 
 
 def keep_misses(project, state, model_id, entry, facts, assessment=None):
@@ -1036,7 +1039,8 @@ def keep_misses(project, state, model_id, entry, facts, assessment=None):
     Its rows are read by class name under today's roles. A photo that the model passed while its class was a defect would
     count as good, and its miss would be gone, as soon as that class becomes the good one. Until the miss is settled the
     photo counts among the defects and among the missed ones, and not among the overcalls. ``state`` has the roles that
-    ``facts`` were read under, and ``assessment`` is what they were read from, if it is one.
+    ``facts`` were read under, and ``assessment`` is what they were read from, if it is one. The numbers of the training
+    itself (``recorded_role_state``) do not grow by what is a miss only since another label became the good one.
     """
     from .verdict import project_normal_classes
     if not facts or project.get("task") != "classification":
@@ -1049,7 +1053,8 @@ def keep_misses(project, state, model_id, entry, facts, assessment=None):
                     rows.setdefault(_photo_of(row), row)
     good = project_normal_classes({row[key] for row in rows.values() for key in ("truth", "prediction")}, state)
     unseen = {pid for pid, row in rows.items() if row["truth"] in good or row["prediction"] not in good}
-    missed = still_missed(project, model_id, unseen)
+    trained = {name.casefold() for name in store.normal_names(state) or ()} if state.get("rolesOfTraining") else None
+    missed = still_missed(project, model_id, unseen, trained)
     if not missed:
         return facts
     # A replay calls a photo an overcall only above its own cut-off for a defect.

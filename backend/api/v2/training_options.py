@@ -1623,7 +1623,7 @@ def recorded_role_state(project, entry, state):
 
     if project["task"] == "classification" and entry.get("manifestDigest"):
         try:
-            return model_manifests.read(project, entry["manifestDigest"])["state"]
+            return dict(model_manifests.read(project, entry["manifestDigest"])["state"], rolesOfTraining=True)
         except (ApiV2Error, OSError, ValueError, TypeError, KeyError):
             return dict(photos={}, explicit_roles=True)  # Never infer a historic verdict.
     return state
