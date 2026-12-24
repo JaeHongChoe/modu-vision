@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
+from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -33,6 +33,8 @@ class InputSource(BaseModel):
     inputStopped: bool
     expectedIntervalSeconds: int
     stopReason: str | None = None
+    # 라인은 판정에 답하지만 사진 도착을 기록하지 못했을 때의 안내 (line_keys.unrecorded).
+    activityIssue: str | None = None
     canResume: bool = False
     duplicateFrames: watch.DuplicateFrames | None = None
 
@@ -196,15 +198,15 @@ class WithdrawnLinePass(BaseModel):
     partId: str | None = None
     # The same reasons as the record's ``sourceDecisionChanged`` (decision_records.SourceDecisionChanged).
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended", "record_damaged"] | None = None
+                    "carried_pass_ended", "not_delivered", "record_damaged"] | None = None
     at: str | None = None
     # False for a record whose photo was not kept: it cannot be opened in the review queue.
     reviewable: bool = True
 
 
 class WithdrawnLinePasses(BaseModel):
-    """Line answers that passed a part by repeating a person's decision which has since changed, and
-    that nobody has decided again yet. The line keeps the answer it received; the part has to be found."""
+    """Line answers that passed a part by repeating a person's decision which has since changed, or on a person's
+    decision that the device could not deliver, and that nobody has decided again yet. The line keeps the answer it received; the part has to be found."""
     count: int
     items: list[WithdrawnLinePass]
 
@@ -426,6 +428,46 @@ def catalog_state(project):
     return state
 
 
+# An evaluation that does not end cannot be stopped from inside the process, and nothing here restarts it: every line of
+# the server is answered re-check until a person has the service restarted.
+STUCK_MESSAGE = ("라인 사진 한 장의 판정이 끝나지 않아 이 서버의 모든 라인이 재검으로 답합니다. "
+                 "부품을 모두 재검으로 보내고 서버 관리자에게 서비스 재시작을 요청하십시오.")
+
+
+UNRECORDED_MESSAGE = ("이 라인의 최근 사진 도착 시각을 기록하지 못했습니다. 라인에는 판정대로 답했으나 마지막 사진 시각이 실제와 다를 수 있습니다. "
+                      "서버 관리자에게 저장 공간과 데이터 폴더의 쓰기 권한 확인을 요청하십시오.")
+
+
+def line_sources(project, active, default, needs_label, *, now):
+    sources = line_keys.input_sources(Path(project["project_dir"]).parent, project["id"])
+    names = {row[0]: row[5] if line_keys.readable_name(row[5]) else row[0][:8] for row in sources}
+    stuck = line_flights.stuck()
+    items = []
+    for kid, revoked, armed, last, model, _, error in sources:
+        # One evaluation serves every line of the server: while it does not end, none of them works, also a line that has
+        # sent nothing since. Its next part would be answered re-check, whatever the line last noted.
+        blocked = stuck is not None and (kid == stuck["keyId"] or not revoked)
+        row = input_status(kid, model, active, last, armed, default,
+                           "stopped" if revoked or error or needs_label or blocked else "running", now=now)
+        reason = None
+        if blocked:
+            # A line of another project is not named to people who may not see that project.
+            whose = f"라인 ‘{names[stuck['keyId']]}’" if stuck["keyId"] in names else "다른 프로젝트의 라인"
+            reason = f"{whose}에서 받은 사진의 판정이 끝나지 않습니다. {STUCK_MESSAGE}"
+            row["standing"] = "evaluation:" + timestamp(stuck["since"])  # one alert for this evaluation, not one a photo
+        elif needs_label and not revoked:
+            reason = "양품 이름표를 지정할 때까지 라인 검사를 중지합니다."
+        elif error and not revoked:
+            reason = f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오."
+        missed = None if revoked else line_keys.unrecorded.get(kid)
+        items.append(dict(row, displayName=names[kid], stopReason=reason,
+                          activityIssue=UNRECORDED_MESSAGE if missed is not None and missed >= (last or 0.) else None,
+                          canResume=bool(error and not revoked and not needs_label and not blocked),
+                          inputStopped=not revoked and not error and not needs_label and not blocked
+                          and armed is not None and now - max(last or 0., armed) >= default))
+    return items
+
+
 def status(project, *, now=None, state=None):
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
@@ -438,16 +480,7 @@ def status(project, *, now=None, state=None):
     return dict(activeModelId=active, normalLabelRequired=needs_label,
                 watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
                 storageIssues=issues,
-                lineKeys=[dict(input_status(kid, model, active, last, armed, default,
-                                            "stopped" if revoked or error or needs_label else "running", now=now),
-                               displayName=name if line_keys.readable_name(name) else kid[:8],
-                               canResume=bool(error and not revoked and not needs_label),
-                               stopReason=("양품 이름표를 지정할 때까지 라인 검사를 중지합니다." if needs_label and not revoked else
-                                           f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오." if error and not revoked else None),
-                               inputStopped=not revoked and not error and not needs_label and armed is not None
-                               and now - max(last or 0., armed) >= default)
-                          for kid, revoked, armed, last, model, name, error in
-                          line_keys.input_sources(Path(project["project_dir"]).parent, project["id"])])
+                lineKeys=line_sources(project, active, default, needs_label, now=now))
 
 
 class ReviewedCriterionChange(designation.PassCriterionChange):
@@ -643,7 +676,7 @@ def notice(project, kind, row, now):
     return dict(type="input_stopped", time=timestamp(now), project=project["id"], inputType=kind,
                 inputId=row["id"], modelId=row["modelId"], lastPhotoAt=row["lastPhotoAt"],
                 expectedIntervalSeconds=row["expectedIntervalSeconds"],
-                message="검사 입력이 중지되었습니다." if row.get("stopReason") else "예상한 시간 안에 새 사진이 들어오지 않았습니다.")
+                message=STUCK_MESSAGE if row.get("standing") else "검사 입력이 중지되었습니다." if row.get("stopReason") else "예상한 시간 안에 새 사진이 들어오지 않았습니다.")
 
 
 STORAGE_MESSAGES = {
@@ -695,7 +728,7 @@ def queue_alerts(project, *, now=None):
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
         return
-    active = {(kind, row["id"]): (row["lastPhotoAt"], notice(project, kind, row, now))
+    active = {(kind, row["id"]): (row.get("standing") or row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
     active.update({("storage", issue): (None, dict(
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],

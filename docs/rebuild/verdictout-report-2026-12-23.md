@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `c901e3cb3`**, the round of section 23 on top of `d07536ddf`, with the fourth cross-check; the commits after it change tests and this report. What ran is in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `5611de701`**, the round 3c of section 24 on top of `81e258836`; the commits after it change tests and this report. What ran is in section 24, and for `81e258836` in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1594,9 +1594,16 @@ Lane, head and counts. Every failure was looked at; each is named here with the 
 | hosted 51519867121 | `b5977664a` | the list of the round, 45 files | 1,843 passed, 56 expected failures, 12 skipped, 22 failed |
 | server | `b1fb51849` | the five cases that `5611de701` and `091f629dc` end, and the others of those two tests | 44 passed |
 | server | `8d335fffb` | re-check 6, whole, with the stricter form | 20 passed, 5 expected failures |
-| server | `a03a0ca72` | the files whose tests replace a function this round changed, and the one file the hosted lane leaves out (5 passed) | stopped by its time limit of 50 minutes at 364 of 443, none failed; the rest is in the last hosted run |
-| hosted 51531954445 | `b1fb51849` | the list of the round and the files above, 51 files | no result: the hosted machine was shut down after 73 minutes; repeated in two parts, see below |
+| server | `a03a0ca72` | the files whose tests replace a function this round changed, and the one file the hosted lane leaves out | stopped by its time limit of 50 minutes at 364 of 443, none failed; the rest is in the last hosted run |
+| hosted 51531954445 | `b1fb51849` | the list of the round and the files above, 51 files | no result: the hosted machine was shut down after 73 minutes; repeated in two parts, the next rows |
+| hosted 51543878498 | `712d3536f` | part one, 26 files: the generated files, the corpus, the re-checks 1 to 6, `test_field_tally_2026_12_24.py`, `test_unsupported_good_2026_12_24.py` and others | 925 passed, 25 expected failures, 12 skipped, none failed |
+| hosted 51553181289 | `712d3536f` | part two, 25 files: the enumeration, `test_one_verdict_at_every_exit.py`, `test_field_evidence.py`, `test_review_realdata_fixes_2026_12_18.py` and others | 1,103 passed, 31 expected failures, none failed |
+| server | `712d3536f` | the one file the hosted lane leaves out | 5 passed |
 
 The 22 of the hosted run 51519867121: 15 of the generated line test (its set-up and expectations, `3da79af0f` and `88dd78c25`), the case of `test_field_evidence.py` (`88dd78c25`), `test_failed_source_read_is_not_evidence_of_a_standing_pass` (`a03a0ca72`), three cases of the enumeration (`091f629dc`), and two of `test_every_value_in_the_assignment_reads_the_same_everywhere`. Those two were a fault of the new code: a look for the records of a name that is no rule's raised (`5611de701`). In the product the count only takes names of rules, so I found no way there without a caller like that test.
 
-The final run of the whole list is named in the last paragraph of this section.
+The two parts together are the list of the round and the files whose tests replace a function this round changed. After `712d3536f` only this report changed.
+
+**Not run:** the whole backend suite, the browser journeys and the web checks. No file of `web/` changed in this round. The start of `81e258836` was not measured above 3,418 records.
+
+**Clean-up.** Every process I started is stopped. The three copies of the tree on the development server and the measuring folder are deleted; the outputs of the runs are kept there under the project's temporary folder. Nothing ran on the Mac except git, small scripts and the two run tools. The copies on GitHub are the ones the hosted tool makes.

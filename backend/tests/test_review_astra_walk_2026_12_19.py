@@ -11,6 +11,8 @@ from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, stand_in
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 
 # ------------------------------------------------------------------ AW-1: line pass before a second person agrees
 

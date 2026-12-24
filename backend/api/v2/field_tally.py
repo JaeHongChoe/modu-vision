@@ -55,7 +55,7 @@ def _names(row):
 
 def _facts(row, word):
     """What is kept of a record that the count sees. ``word``: ``field_evidence.word``."""
-    return dict(counted=int(word["counts"]), stream=STREAMS.get(word["stream"], 2), good=int(word["truth"] == "OK"),
+    return dict(counted=int(word["counts"]), stream=STREAMS.get(word["stream"], 2), good=int(word["good"]),
                 defect=int(word["truth"] == "NG"), missed=int(word["miss"]), pending=int(word["waits"]),
                 second=int(word["second"]), excluded=int(word["excluded"]), approximate=int(word["approximate"]),
                 drift=int(word["drift"]), passMiss=int(word["passMiss"]), deadline=word["deadline"], assigned=word["assigned"],

@@ -4,7 +4,8 @@ import random
 
 import pytest
 
-from backend.api.v2 import decision_records, field_evidence, field_tally
+from backend.api.v2 import carried, decision_records, field_evidence, field_tally, line_answers, line_inference, verdicts
+from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_field_evidence import config
 
 SINCE = 5000.
@@ -38,6 +39,29 @@ def decided(item, word, at):
                 verdict={"OK": "합격", "NG": "불합격", None: "재검"}[word])
 
 
+def of_line(item, *, withheld=False, unproven=False):
+    """The same input as a line record that waits for a person: ``withheld``: the model's pass was not given to the line;
+    ``unproven``: the line said that nothing proves which part its photo shows."""
+    item = dict(item, source="api", modelVerdict="OK", partId=f"part-{item['decisionId']}")
+    if unproven:
+        item["capture"] = "unproven"
+    if withheld:
+        item.update(verdict="합격", fieldAssignment=dict(item["fieldAssignment"], wouldPass=True, automaticPass=True))
+        line_answers.not_passed(item, line_answers.PASS_NOT_RELEASED)
+        assert item["fieldAssignment"]["passWithheld"] and not item["fieldAssignment"]["automaticPass"]
+    return item
+
+
+def acted(item, user, word):
+    """What ``user`` says on a line record (None: an undo), by the functions of the route: the entry and what then stands."""
+    item = json.loads(json.dumps(item))
+    entry = line_inference.line_action(item, user, word)
+    carried.keep_line_base(item)
+    item["overrideHistory"].append(entry)
+    out = verdicts.line(item)
+    return dict(item, verdict=out["verdict"], reasons=out["reasons"], humanVerdict=out["humanVerdict"])
+
+
 @pytest.mark.parametrize("since", [None, SINCE], ids=["first service", "a model that came back"])
 @pytest.mark.parametrize("seed", range(6))
 def test_the_count_after_every_record_is_the_count_of_all_of_them(tmp_path, monkeypatch, seed, since):
@@ -56,10 +80,15 @@ def test_the_count_after_every_record_is_the_count_of_all_of_them(tmp_path, monk
                             fieldAssignment=assignment(cfg, pick, number, since))
                 if pick.random() < .1:
                     item["decisionSourceRun"] = "another"
+                elif pick.random() < .4:
+                    item = of_line(item, withheld=pick.random() < .5, unproven=pick.random() < .4)
             else:
                 item = json.loads(db.execute("select body from mes.decisions where id=?", (pick.choice(list(items)),)).fetchone()[0])
                 word = None if item["humanVerdict"] and pick.random() < .3 else pick.choice(["OK", "NG"])
-                item = decided(item, word, at)
+                try:
+                    item = acted(item, pick.choice("ab"), word) if item["source"] == "api" else decided(item, word, at)
+                except ApiV2Error:
+                    continue   # said already, or nothing of theirs to take back
                 db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
                 if word and pick.random() < .4:
                     db.execute("insert into mes.field_checks values(?,?,?)", (item["decisionId"], cfg["key"], pick.choice([None, at])))
@@ -84,6 +113,95 @@ def waiting(cfg, number, **more):
                     key=cfg["key"], config=cfg, bundle=f"unit-{number}", group=None, scope="run", visual="", seed="00", draw=.5,
                     stream="held", excluded=False, wouldPass=False, suspended=False, percent=5., assignedAt=1., receivedAt=1.,
                     linkedBundles=[], approximate=True, automaticPass=False, photoScore=None, newBundle=True), **more)
+
+
+def shown(db, key):
+    """What the count gives after an act; it is the definition's as well (``same``)."""
+    same(db, key, None)
+    found = field_evidence.read(db, key)
+    return {name: int(found[name]) for name in ("missed", "observedPassMiss", "confirmedGood", "auditGood", "auditPending")}
+
+
+COUNTS = dict(missed=0, observedPassMiss=0, confirmedGood=0, auditGood=0, auditPending=0)
+
+
+@pytest.mark.parametrize("stream", ["audit", "unsampled"])
+def test_a_reject_of_a_pass_the_line_was_not_given_is_a_miss_of_that_pass(tmp_path, stream):
+    """The model passed the part by itself, whoever was told so. Beside it the same photo without such a pass, which is a miss
+    of the pass only where it was drawn at random."""
+    cfg, audit = config(n=0), int(stream == "audit")
+    with decision_records.connection(tmp_path) as db:
+        for number, withheld in ((1, True), (2, False)):
+            item = waiting(cfg, number)
+            item["fieldAssignment"].update(stream=stream, wouldPass=True, auditDeadline=9e9 if audit else None)
+            item = of_line(item, withheld=withheld)
+            decision_records.save(db, item)
+            assert shown(db, cfg["key"]) == dict(COUNTS, auditPending=audit)
+            item = acted(item, "a", "NG")
+            decision_records.save(db, item)
+            assert shown(db, cfg["key"]) == dict(COUNTS, missed=audit, observedPassMiss=int(withheld or audit))
+            decision_records.save(db, acted(item, "a", None))
+            assert shown(db, cfg["key"]) == dict(COUNTS, auditPending=audit)
+            db.execute("delete from mes.decisions")
+            field_evidence.finish(db)
+
+
+@pytest.mark.parametrize("stream", ["audit", "held", "unsampled"])
+def test_a_good_on_a_photo_nothing_proves_is_reviewed_and_no_good(tmp_path, stream):
+    cfg, audit = config(n=0), int(stream == "audit")
+    with decision_records.connection(tmp_path) as db:
+        for unproven in (True, False):
+            item = waiting(cfg, 1)
+            item["fieldAssignment"].update(stream=stream, auditDeadline=9e9 if audit else None)
+            item = of_line(item, unproven=unproven)
+            decision_records.save(db, item)
+            assert shown(db, cfg["key"]) == dict(COUNTS, auditPending=audit)
+            item = acted(item, "a", "OK")
+            assert item["humanVerdict"] == "OK" and item["verdict"] == ("재검" if unproven else "합격")
+            decision_records.save(db, item)
+            assert shown(db, cfg["key"]) == (COUNTS if unproven else dict(COUNTS, confirmedGood=1, auditGood=audit))
+            assert not field_evidence.word(next(field_evidence.assignments(db, cfg["key"])))["waits"]
+            decision_records.save(db, acted(item, "a", None))
+            assert shown(db, cfg["key"]) == dict(COUNTS, auditPending=audit)
+            db.execute("delete from mes.decisions")
+            field_evidence.finish(db)
+
+
+@pytest.mark.parametrize("first", ["the reject", "the good"])
+def test_both_in_one_unit_and_an_undo_of_each(tmp_path, monkeypatch, first):
+    """One part, two photos: a pass that was withheld and that a person rejects, and a good on a photo nothing proves. After
+    every act the parts say what the definition says, and no act counts the rule again."""
+    cfg, anew = config(n=0), []
+    with decision_records.connection(tmp_path) as db:
+        items = {}
+        for number, how in ((1, dict(withheld=True)), (2, dict(unproven=True))):
+            item = waiting(cfg, number)
+            item["fieldAssignment"].update(bundle="one part", stream="audit", wouldPass=True, auditDeadline=9e9)
+            items[number] = of_line(item, **how)
+            decision_records.save(db, items[number])
+        monkeypatch.setattr(field_evidence, "_count_again", lambda *args: anew.append(args) or pytest.fail("counted again"))
+
+        def says(number, word):
+            items[number] = acted(items[number], "a", word)
+            decision_records.save(db, items[number])
+            return shown(db, cfg["key"])
+
+        waits, missed = dict(COUNTS, auditPending=1), dict(COUNTS, missed=1, observedPassMiss=1)
+        assert shown(db, cfg["key"]) == waits
+        if first == "the reject":
+            assert says(1, "NG") == dict(missed, auditPending=1)
+            assert says(2, "OK") == missed
+            assert says(1, None) == waits
+            assert says(1, "NG") == missed
+            assert says(2, None) == dict(missed, auditPending=1)
+        else:
+            assert says(2, "OK") == waits
+            assert says(1, "OK") == dict(COUNTS, confirmedGood=1, auditGood=1)   # the good of the photo that is proven
+            assert says(1, None) == waits
+            assert says(1, "NG") == missed
+            assert says(2, None) == dict(missed, auditPending=1)
+            assert says(1, None) == waits
+        assert not anew
 
 
 def test_a_start_counts_each_rule_once_and_repairs_what_differs(tmp_path, monkeypatch):
@@ -142,7 +260,7 @@ def test_what_opened_or_missed_in_a_start_is_told_once(tmp_path):
 # ------------------------------------------- an assignment that cannot be read makes no rule more favorable (J6-4, J6-5)
 
 KEYS = ("key", "config", "bundle", "group", "stream", "excluded", "wouldPass", "linkedBundles", "assignedAt", "receivedAt",
-        "auditDeadline", "approximate", "automaticPass", "photoScore", "reason", "passAuthority", "reentryEvidence", "withdrawn")
+        "auditDeadline", "approximate", "automaticPass", "photoScore", "reason", "passAuthority", "passWithheld", "reentryEvidence", "withdrawn")
 FAVORABLE = ("caught", "confirmedGood", "auditCaught", "auditEligibleCaught", "auditGood", "unsampledGood")
 
 

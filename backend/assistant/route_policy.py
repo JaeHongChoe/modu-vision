@@ -25,6 +25,7 @@ EXCLUSIONS = {
     "create_inference_key": "발급 응답에 생산 라인 비밀 키가 포함됩니다.",
     "infer": "생산 장비의 전용 키가 필요하며 결정·외부 통보 기록을 생성합니다.",
     "line_commissioning_window": "라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다.",
+    "line_answer_not_delivered": "생산 장비가 전용 키로 합격 답을 제어기에 전달하지 못했다고 알립니다.",
     "uploaded_preview": "업로드한 검사 사진의 판정 근거 이미지는 브라우저에 직접 표시합니다.",
     "retry_operational_alert": "등록된 수신 주소에 실패한 운영 알림을 다시 보냅니다.",
     "acknowledge_pass_copies": "합격 폴더에 없던 사본은 담당자가 해당 부품을 확인한 뒤 화면에서 직접 확인 내용을 기록합니다.",

@@ -16,7 +16,7 @@ from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (
 )
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
-from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, percent
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
@@ -628,7 +628,7 @@ def test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass(re
     if earlier:
         other.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
     without_its_key(project)
-    assert waits_unmatched(api, base)   # (a request that is sent again is answered without this question: R85)
+    assert waits_unmatched(api, base)
     api.put(url, json=dict(revision=int(earlier), verdict=word)).raise_for_status()
     assert line_record(project)["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
     assert waits_unmatched(api, base) if word == "OK" else ledger(api, base)["line-pass"]["verdict"] == REJECT
@@ -674,11 +674,9 @@ def an_unlinked_reject(db):
     return record_recovery.UNLINKED
 
 
-@finding("R85 라인이 같은 요청을 다시 보내면 원장에서 보류한 합격을 합격으로 답합니다")
 @pytest.mark.parametrize("held_by", (damaged_assignment, an_unlinked_reject))
 def test_a_line_request_sent_again_is_answered_what_the_ledger_shows(reviewers, line, held_by):  # noqa: F811
-    """What ``pass_stops`` alone knows: the route asks the other reasons again by itself. ``line_inference`` is repaired on
-    the branch of the line; the mark goes with it."""
+    """What ``pass_stops`` alone knows. The route asks it as the last thing (``line_inference._pass_refused``, R85)."""
     api, _, base, project = reviewers
     _, send = line
     percent(api, base, 0)

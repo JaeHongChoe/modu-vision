@@ -629,7 +629,7 @@ def line(item, *, source_stands=True, contradicted=False):
         reason = (FIRST_ANSWER_UNKNOWN if first_answer_unknown(item) else
                   CAPTURE_UNPROVEN if capture_unproven(item) else None)
         if reason:
-            out.update(verdict=LABEL["REVIEW"], reasons=[reason])
+            out.update(verdict=LABEL["REVIEW"], reasons=[reason], carriedDecision=None, decisionSourceRun=None)
             if reason == FIRST_ANSWER_UNKNOWN:
                 out["humanVerdict"] = None   # no verdict of a person confirms a record nobody can place
     if base["verdict"] == LABEL["NG"]:
@@ -652,6 +652,7 @@ def _signed(standing):
 
 
 CAPTURE_FIELD = "capture"   # what ``capture_unproven`` reads, for a query that loads single fields of a record
+CAPTURE_FIELDS = f"'source',json_extract(body,'$.source'),'{CAPTURE_FIELD}',json_extract(body,'$.{CAPTURE_FIELD}')"
 
 
 def capture_unproven(item):
@@ -813,6 +814,11 @@ def _line_stands(item, *, source_stands, contradicted):
             out.update(verdict="재검", reasons=[standing["returned"].get("reason") or SOURCE_CHANGED],
                        carriedDecision=None, decisionSourceRun=None, copyState="withdrawn")
     return out
+
+
+def passed_unproven(item):
+    """A person passed such a record: their opinion is kept, and it is no pass and no good part in any count."""
+    return item.get("humanVerdict") == "OK" and capture_unproven(item)
 
 
 def _last_pending(events, before):

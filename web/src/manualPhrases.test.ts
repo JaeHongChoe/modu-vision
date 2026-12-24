@@ -40,6 +40,8 @@ const NOT_SCREEN: Record<string, string> = {
  * 파일 안의 문자열(f-문자열의 {…}는 자리)과 대조한다.
  */
 const FROM_SERVER: Record<string, string> = {
+  '받은 사진의 판정이 끝나지 않습니다': 'backend/api/v2/operations_status.py',
+  '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
   '부품 직접 확인': 'backend/api/v2/decision_records.py',
   '카메라 시각 확인': 'integrations/gateway/commission_report.py',

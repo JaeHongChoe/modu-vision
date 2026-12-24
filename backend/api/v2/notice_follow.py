@@ -61,6 +61,7 @@ def schema(db):
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
         if not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='notices'").fetchone():
             db.execute("alter table mes.notice_changes add column notices integer")
+        _line_records(db)
         return
     db.execute("savepoint notice_tables")   # the tables and what an earlier version had sent, or nothing
     try:
@@ -70,6 +71,16 @@ def schema(db):
         raise
     finally:
         db.execute("release notice_tables")
+
+
+def _line_records(db):
+    """What a person says on a line record can end a kept reject of the same picture (``carried.deleted_reject``) without a
+    change of ``line_words``. ``decision_records.save`` replaces the row, other writers update it."""
+    for event in ("insert", "update of body"):
+        db.execute(f"""create trigger if not exists mes.notice_line_record_{event.split()[0]} after {event} on decisions
+            when exists(select 1 from line_words where id=new.id) begin
+            insert or ignore into notice_look select pixels from notice_told
+                where pixels=(select pixels from line_words where id=new.id) limit 1; end""")
 
 
 def _create(db):
@@ -106,6 +117,7 @@ def _create(db):
         for event in ("insert", "update") if row == "new" else ("delete", "update"):
             db.execute(f"""create trigger if not exists mes.notice_{table}_{event}_{row} after {event} on {table} begin
                 insert or ignore into notice_look select pixels from notice_told where pixels={pixels} limit 1; end""")
+    _line_records(db)
 
 
 def queued(db, identifier, oid):

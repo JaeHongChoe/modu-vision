@@ -329,7 +329,8 @@ def test_a_line_pass_is_not_notified_while_a_resend_of_it_is_refused(reviewers, 
     receiver.status = 503
     receiver.deliver()
     monkeypatch.setattr(line_inference, "automatic_pass_held", lambda *args: "pass_candidate_held")
-    assert send().status_code == 409
+    refused = send().raise_for_status().json()
+    assert (refused["verdict"], refused["reasons"]) == ("재검", ["pass_candidate_held"])
     receiver.status = 204
     receiver.deliver(due=True)
     one, two = receiver.sent

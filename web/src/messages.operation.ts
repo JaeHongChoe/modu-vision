@@ -863,7 +863,7 @@ export const overview = {
   withdrawnLine: {
     title: '라인에 합격으로 답한 부품을 확인하십시오',
     body: (count: number) =>
-      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 다시 판정할 때까지 집계에서는 합격이 아닌 재검으로 셉니다.`,
+      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없거나, 장비가 합격을 전달하지 못했다고 알렸습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 다시 판정할 때까지 집계에서는 합격이 아닌 재검으로 셉니다.`,
     listLabel: '다시 판정할 라인 사진',
     item: (name: string | null, part: string | null, when: string | null) =>
       `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''}${when ? ` · ${when}` : ''}`,
@@ -871,6 +871,7 @@ export const overview = {
       source_decision_changed: '원래 판정 변경',
       conflicting_decisions: '판정이 서로 다름',
       unverified_source: '원래 판정 확인 불가',
+      not_delivered: '장비에 전달하지 못함',
       same_photo_other_part: '다른 부품 번호의 같은 사진',
       carried_pass_ended: '이어받은 합격 종료',
       record_damaged: '결정 기록 손상',

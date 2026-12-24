@@ -50,7 +50,7 @@ from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
 from .verdict import project_normal_classes
 from . import display_names
-from . import inspection_region
+from . import inspection_region, line_stops
 from .decision_reasons import reason_message
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -2605,6 +2605,7 @@ def unmatched_pass(db, project, jid, spec, pid):
     return record is not None and decision_records.unmatched(record, store.metadata(project)[0])
 
 
+@line_stops.announces(lambda given: given["decision"] != "OK")
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
                     closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None):
     root = context(request, jid)
@@ -2722,6 +2723,7 @@ class RegionDecision(BaseModel):
 
 @router.put("/inspections/{jid}/photos/{pid}/regions/{index}/decision", responses={200: {"model": InspectionPhoto}},
             openapi_extra=policy("write", RegionDecision))
+@line_stops.announces(lambda given: given["body"].decision == "confirm")
 def review_region(project_id: str, jid: str, pid: int, index: int, request: Request, body: RegionDecision):
     """One person's answer to one region. A defect is their defect opinion on the photo (``verdicts`` rule 13): what
     stands on the photo is derived again, and everything that follows a decision follows this answer too."""

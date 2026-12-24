@@ -48,6 +48,20 @@ _SESSION_STORE_ENV = {name: os.environ.get(name) for name in (
 )}
 
 
+def pytest_runtest_logfinish():
+    """Let the applications of a finished test be freed.
+
+    FastAPI remembers how it classified the last 4,096 endpoint functions, and an endpoint defined inside a function
+    keeps its whole application alive (about 50 MB for the team server). A process that builds one per test grew to
+    several GB. The tables only save asking again whether a function is a generator or a coroutine.
+    """
+    models = sys.modules.get('fastapi.dependencies.models')
+    for name in ('_is_gen_callable_cached', '_is_async_gen_callable_cached', '_is_coroutine_callable_cached'):
+        clear = getattr(getattr(models, name, None), 'cache_clear', None)
+        if clear is not None:
+            clear()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     """Restore the session stores before fixtures; their per-case monkeypatches still take precedence."""
@@ -87,6 +101,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+def pytest_configure(config):
+    """Load the switches for iteration runs only when one of their variables is set (backend/tests/iteration_switches.py)."""
+    if os.environ.get('MV_TEST_NO_FSYNC') or os.environ.get('MV_TEST_ONE_API_DESCRIPTION'):
+        from backend.tests import iteration_switches
+
+        config.pluginmanager.register(iteration_switches, 'iteration-switches')
+
+
 @pytest.fixture
 def device_module():
     from backend.engine import device
@@ -124,3 +146,12 @@ def isolated_comparison_dispatch(monkeypatch):
 
     monkeypatch.setattr(comparison_jobs, '_LIVE', set())
     monkeypatch.setattr(comparison_jobs, '_RUNNING', set())
+
+
+@pytest.fixture
+def line_passes(monkeypatch):
+    """The line route may answer 합격, as it did before the release rule (``line_answers.PASS_RELEASED``, false in the product).
+    Only for tests of the pass path: ``pytestmark = pytest.mark.usefixtures("line_passes")``."""
+    from backend.api.v2 import line_answers
+
+    monkeypatch.setattr(line_answers, "PASS_RELEASED", True)
