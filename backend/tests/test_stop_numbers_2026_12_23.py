@@ -1,10 +1,13 @@
 """Ruling P4-4 of 2026-12-23: a stop is complete only when the numbers agree with what was received."""
 import errno
+import os
 from pathlib import Path
 import sqlite3
 import threading
 import time
 from types import SimpleNamespace
+
+import pytest
 
 from backend.api.v2 import decision_records, inspection, watch
 from backend.tests.test_crosscheck_perf_round3_2026_12_22 import quiet_watch  # noqa: F401
@@ -126,6 +129,44 @@ def test_a_stop_whose_inspection_cannot_be_owned_ends_by_itself_once_it_can(quie
     until(lambda: inspection.ledger().get(root.name).state == "aborted")
     ended = api.get(run).json()
     assert (ended["total"], ended["processed"], ended["queueLength"]) == (1, 1, 0)
+
+
+def test_a_stop_stays_open_while_the_folder_of_all_inspections_is_closed(quiet_watch, tmp_path, monkeypatch):
+    """A closed folder says nothing about an inspection in it. It was taken for gone, and the stop ended without the
+    photo that waited."""
+    api, folder, base, run = quiet_watch
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .05)
+    root, blocked = folder_of(tmp_path, run), [1]
+    unwritable_lock(monkeypatch, root, blocked)
+    end_worker(api, root)
+    api.post(run + "/cancel").raise_for_status()
+    looked, unread = [], inspection.unread
+    monkeypatch.setattr(inspection, "unread", lambda *args: looked.append((unread(*args), args)) or looked[-1][0])
+
+    def state():
+        return inspection.ledger().get(root.name).state
+
+    mode = root.parent.stat().st_mode & 0o777
+    root.parent.chmod(0)
+    try:
+        if os.path.lexists(root):
+            pytest.skip("this process may read a closed folder")
+        looked.clear()
+        blocked.clear()  # from here on the closed folder alone keeps the worker out
+        until(lambda: len(looked) >= 3 or state() != "stopping")
+        assert state() == "stopping" and all(answer for answer, _ in looked)
+        asked = looked[-1][1]
+        assert api.get(base + "/decisions").json()["items"] == []
+    finally:
+        root.parent.chmod(mode)
+    until(lambda: state() == "aborted")
+    ended = api.get(run).json()
+    assert (ended["total"], ended["processed"], ended["counts"], ended["queueLength"]) == (1, 1, {"REVIEW": 1}, 0)
+    row, = api.get(run + "/photos").json()["items"]
+    assert row["reason"] == watch.STOPPED and (root / "1").read_bytes() == picture(10)
+    assert len(api.get(base + "/decisions").json()["items"]) == 1
+    root.rename(tmp_path / "taken away")
+    assert unread(*asked) is False  # gone from a folder that can be read
 
 
 def test_a_stop_is_not_confirmed_while_a_count_disagrees(quiet_watch, monkeypatch):

@@ -671,12 +671,25 @@ STOP_RETRY_SECONDS = 10
 
 def unread(project, root):
     """Did the worker of an open stop or of a live inspection end before it knew what the inspection had received? Then
-    nothing can be said about it yet. An inspection whose own folder is gone from a readable project has nothing
-    left."""
+    nothing can be said about it yet.
+
+    Only an inspection that is gone has nothing left: the look at its own folder answers "not found", and the folder
+    that holds the project's inspections can be read and does not name it. Every other answer of that look (no
+    permission, an input or output error, a name that cannot be resolved) says nothing about the inspection, and neither
+    does an error of the folder above it: a stop stays open and a live inspection goes on, as for a folder that is there."""
     if ledger().get(root.name).state != "stopping" and not json.loads(
             registered_job(project, root.name)["spec_json"]).get("watch"):
         return False
-    return not root.parent.is_dir() or os.path.lexists(root)
+    try:
+        root.lstat()
+    except FileNotFoundError:
+        try:
+            return root.name in os.listdir(root.parent)
+        except OSError:
+            return True
+    except OSError:
+        pass
+    return True
 
 
 def launch_later(request, project, root):
