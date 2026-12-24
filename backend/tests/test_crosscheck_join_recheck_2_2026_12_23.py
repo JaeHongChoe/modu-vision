@@ -162,7 +162,7 @@ def test_delayed_download_rename_after_reject_and_undo(floor, monkeypatch):
         floor.say(part, "NG")
         floor.say(part, None)
         assert floor.said(part) == "재검"
-        assert floor.files(part.run) == [(1, "재검")]
+        assert floor.on_its_way(part)
     finally:
         release.set()
     live_copies.settle(floor.project, wait=None, join=True)
@@ -457,7 +457,7 @@ def test_file_visible_when_a_delayed_rename_lands(floor, monkeypatch):
         assert entered.wait(10)
         floor.say(part, "NG")
         assert floor.said(part) == "불합격"
-        assert floor.files(part.run) == [(1, "재검")]
+        assert floor.on_its_way(part)
     finally:
         release.set()
     live_copies.settle(floor.project, wait=None, join=True)

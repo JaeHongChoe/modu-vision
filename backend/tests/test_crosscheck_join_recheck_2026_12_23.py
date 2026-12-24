@@ -282,7 +282,7 @@ def test_late_rename_after_a_reject(floor, monkeypatch):
         saved_first = bool(replies)
         if saved_first:
             assert floor.said(part) == "불합격"
-            assert floor.files(part.run) == [(1, "재검")]
+            assert floor.on_its_way(part)
     finally:
         resume.set()
         if other.ident is not None:

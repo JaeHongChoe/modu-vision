@@ -3082,7 +3082,7 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
                            project=project, records=copy_records.Output(request, body.folder, path, fd))
 
 
-class Folder(int):
+class OpenFolder(int):
     """An open folder: its descriptor, and whether ``child_directory`` made the folder."""
     made = False
 
@@ -3095,7 +3095,7 @@ def child_directory(parent_fd, name):
         made = True
     except FileExistsError:
         made = False
-    child = Folder(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd))
+    child = OpenFolder(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd))
     child.made = made
     try:
         yield child

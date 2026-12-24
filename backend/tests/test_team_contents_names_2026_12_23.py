@@ -46,7 +46,7 @@ INSIDE = {
 # Not in the data folder, or gone when the step that wrote it ends: {why: names}.
 NOT_DATA = {
     "in backups/, which LEFT_OUT names": """history.json history-unreadable-*.json last-success.json last-restore.json
-        last-scheduled-failure schedule-started scheduled order.json successes.json .staging-*.json requested.json
+        last-scheduled-failure schedule-started scheduled order.json successes.json damaged.json .staging-*.json requested.json
         upgrade.lock last-drill.json last-upgrade-check.json upgrades""",
     "in .before-upgrade/, which LEFT_OUT names": "return.json links.jsonl",
     "in tmp/, the folder of a restore drill that is removed when the drill ends": """backup-drill *-removed-* config home
@@ -54,7 +54,7 @@ NOT_DATA = {
     "the installation checkout and what its installer notes there": """.git .installed-options .team-backend RELEASE backend deploy
         team_upgrade_precheck.py product_version.py inspection_device.py optional-weights.tsv teamctl upgrade bin lib python dist""",
     "in the installation checkout, what deploy/upgrade keeps for a return": """.team-previous .upgrade-returns tools seal.json
-        web-dist new""",
+        web-dist new copies.jsonl""",
     "a project that is being deleted at this moment": ".deleted-*-*",
     "a temporary folder": "data files paths.json file certificate sample record.json image.png mask.png preview.png project-*",
     "a package or export that is handed to a person": "metadata.json",

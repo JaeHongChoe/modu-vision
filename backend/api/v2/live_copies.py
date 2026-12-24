@@ -2220,7 +2220,8 @@ def settle(project, *, retry=False, wait=REQUEST_SECONDS, start=False, join=Fals
     with _guard:
         waiting = key in _waiting
         _waiting.discard(key)
-        running = (_passes.get(key) or {}).get("running") if join and not waiting else None
+        # Another caller (the loop of a watch, which does not wait) can have taken the queue already: its pass is waited for.
+        running = (_passes.get(key) or {}).get("running") if (join or not retry) and not waiting else None
     if running is not None:
         try:
             return running.result(timeout=wait)

@@ -6,6 +6,7 @@ import errno
 import math
 import os
 import shutil
+import threading
 import time
 
 import pytest
@@ -603,6 +604,62 @@ def test_what_leaves_by_its_receipt_is_recorded_at_its_new_place(floor, monkeypa
     a_round_of_the_loop(floor.project)
     drained()
     assert (copy.parent / now.name).is_file() and not now.exists() and items(floor) is None
+
+
+@pytest.mark.parametrize("meanwhile, ends", [("nothing", PASS), ("a person rejects the photo", REJECT),
+                                             ("somebody writes into the file", REVIEW)])
+@pytest.mark.parametrize("kind", ["watch", "sorted"])
+def test_a_stop_while_the_pass_folder_does_not_answer(floor, monkeypatch, kind, meanwhile, ends):  # noqa: F811
+    """The copy has only its private name then. Nothing calls it a pass or lost, and the next start puts it where the
+    verdict of that moment says, into the pass folder only after another comparison."""
+    part = floor.copied(kind)
+    settled(floor)
+    entered, stops, rename = threading.Event(), threading.Event(), live._rename
+
+    def hangs(*args):
+        if threading.current_thread().name != "PassCopyMove":
+            return rename(*args)
+        entered.set()
+        assert stops.wait(60)
+        raise SystemExit   # the thread ends with its service, and does nothing more
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "LOCKED_SECONDS", .3)
+        patch.setattr(live, "retry_waiting", lambda project: 0)
+        patch.setattr(live, "_rename", hangs)
+        patch.setattr(live._Copy, "back", lambda self, held: None)
+        floor.say(part, "OK")
+        assert entered.wait(10)
+        until(lambda: live._stuck and items(floor), 10)
+        thread, = live._stuck.values()
+        if meanwhile == "a person rejects the photo":
+            floor.say(part, "NG")
+        assert floor.on_its_way(part)
+        # What an administrator sees of it: a copy that waits, in the folder it came from and not in the pass folder.
+        assert floor.issues() == (0, 1, [("waiting", REVIEW, PASS if ends != REJECT else REJECT)])
+        data = store.v2_dir(floor.project).parent.parent.parent
+        with copy_records.connection(data) as db, opened(floor.out) as fd:
+            row, = db.execute("select * from copies").fetchall()
+            assert row["path"].split("/")[-2] == REVIEW
+            assert inspection_retention.waiting(db, row["registration"], floor.out, fd) == {}
+        with decision_records.connection(store.v2_dir(floor.project)) as db:
+            assert db.execute("select label from mes.copy_files").fetchone()[0] == REVIEW
+        if meanwhile == "somebody writes into the file":
+            next(floor.out.glob(".modu-expired-*")).write_bytes(MINE)
+        stops.set()
+        thread.join(30)
+    copy_records._moving.clear()   # (these were in the memory of the server that stopped)
+    live._stuck.clear()
+    _restart(floor.project, service=True)
+    live.starting(floor.project)
+    a_round_of_the_loop(floor.project)
+    drained()
+    assert not list(floor.out.glob(".modu-expired-*")) and floor.files(part.run) == [(1, ends)]
+    if meanwhile == "somebody writes into the file":
+        item, = items(floor)
+        assert (item["reason"], item["place"], item["target"]) == (live.NO_PROOF, REVIEW, PASS)
+    else:
+        assert items(floor) is None
 
 
 @pytest.mark.parametrize("kind", ["watch", "sorted"])

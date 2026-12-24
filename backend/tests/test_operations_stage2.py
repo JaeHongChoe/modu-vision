@@ -991,7 +991,8 @@ def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server,
         assert db.execute("select count(*) from mes.alert_first_failure").fetchone()[0] == 0
 
 
-def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgrade(server, monkeypatch):
+@pytest.mark.parametrize("half", [0, 1])   # the page shows the last 20 attempts, and there are more kinds than that
+def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgrade(server, monkeypatch, half):
     import json
 
     from backend.api.v2 import decision_records as records, store
@@ -1032,7 +1033,7 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
             ({"decisionId": "synthetic-2", "overrideHistory": [{}]}, "decision"),
             ({"type": "not-a-known-kind"}, None),
             ({}, None),
-            *[({"type": kind}, kind) for kind in sorted(records.RETRYABLE_ALERTS)],
+            *[({"type": kind}, kind) for kind in sorted(records.RETRYABLE_ALERTS)[half::2]],
         ]
         for notice, kind in payloads:
             oid = db.execute("insert into mes.outbox(body) values(?)", (json.dumps(notice),)).lastrowid

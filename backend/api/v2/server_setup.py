@@ -602,7 +602,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             continue
         alerts.projectsChecked += 1
         alerts.stoppedInputs += stopped
-        waiting = [row["copiesWaiting"] for row in current.get("watches", ()) if row["copiesWaiting"]]
+        waiting = [row["copiesWaiting"] for row in current.get("watches", ()) if row.get("copiesWaiting")]
         for row in waiting:
             _add_waiting(alerts.copiesWaiting, row)
         alerts.suspendedRejectProjects += int(issues.reject_stopped)

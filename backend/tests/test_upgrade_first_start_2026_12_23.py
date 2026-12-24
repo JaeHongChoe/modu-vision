@@ -97,13 +97,18 @@ def test_no_file_leaves_an_output_folder_before_the_new_release_starts(watching,
 # ---------- what a return would undo ----------
 
 def row(actor, kind, decision=None, minute=1, **act):
-    return dict(actor=actor, at=AT(minute), revision=minute, event="undo" if kind == "return" else "decision",
-                decision=decision, act=dict(kind=kind, **({"verdict": decision} if decision else {}), **act))
+    """An entry as the program writes it (``history_entries``)."""
+    event, more = dict(settle="settlement").get(kind, "decision"), {"verdict": decision} if decision else {}
+    if kind == "return":
+        event, more = "undo", dict(reason="evidence")
+    return dict(actor=actor, at=AT(minute), revision=minute, pid=1, event=event, previous=None, decision=decision,
+                act=dict(kind=kind, **(more | act)))
 
 
 def record(*history, photo=1, **fields):
     return dict(dict(decisionId=f"{RUN}-{photo}", source="run", runId=RUN, rowId=photo, name=f"{photo}.png", time=AT(0),
-                     modelVerdict="OK", verdict="합격", humanVerdict="OK", reasons=[], overrideHistory=list(history)), **fields)
+                     modelVerdict="OK", verdict="합격", humanVerdict="OK", reasons=[],
+                     overrideHistory=[dict(entry, pid=photo) for entry in history]), **fields)
 
 
 def store(root, *records, regions=None):

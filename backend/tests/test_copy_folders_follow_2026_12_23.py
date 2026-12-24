@@ -85,6 +85,14 @@ class Floor:
                 found.append((int(pid), file.parent.name))
         return sorted(found)
 
+    def on_its_way(self, part):
+        """The copy is on its way into the pass folder, whose volume does not answer (R134, rule e): it left its public name
+        to be compared, so it is in none of the three verdict folders. Exactly one file has a private name at the top of
+        the output folder, and it has the bytes of the original."""
+        held, = self.out.glob(".modu-expired-*")
+        original = inspection.home(self.project) / run_id(part.run) / str(part.pid)
+        return self.files(part.run) == [] and held.read_bytes() == original.read_bytes()
+
     def said(self, part):
         """The folder the lists of the product stand for now."""
         row = photo(self.api, part.run, part.pid)
@@ -518,10 +526,7 @@ def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, mon
     if word != "OK":
         floor.say(part, word)
     live_copies.settle(floor.project, wait=5)
-    # From its comparison on the copy has a private name, so that nobody can change it on its way (R134, rule e). While the
-    # folder does not answer it is in no verdict folder, above all not in the pass folder.
-    held, = floor.out.glob(".modu-expired-*")
-    assert held.is_file() and floor.files(part.run) == []
+    assert floor.on_its_way(part)
     if expected != REVIEW:
         assert floor.issues() == (0, 1, [("waiting", REVIEW, expected)])
     answers.set()
