@@ -158,7 +158,8 @@ def basis_of(opinion):
     """Whether the first person's name and opinion were displayed to the account that gave this second opinion, as it
     was stored with it: ``hidden`` (not displayed), ``readable`` (displayed, or the server cannot say that they were
     not) or ``unknown`` for an opinion of a version that did not store it. It says nothing of what the person knew."""
-    return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
+    kept = opinion.get("firstOpinionHidden")
+    return "hidden" if kept is True else "readable" if kept is False else "unknown"   # a damaged one says nothing
 
 
 BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 확인할 수 없음", "unknown": "기록 없음"}

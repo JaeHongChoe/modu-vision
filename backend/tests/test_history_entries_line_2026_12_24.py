@@ -10,6 +10,8 @@ import httpx
 import pytest
 
 from backend.api.v2 import carried, history_entries
+from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
@@ -53,7 +55,14 @@ TAKEN = {
 }
 
 
+def with_photo(project):
+    """The line kept the photo of the record: a second person can agree only on that."""
+    keep_line_photo(project, LINE, png(dot=0))
+
+
 def act_on(person, url, index, verdict):
+    if verdict == "OK":
+        look_line(person, url.split("/line-decisions/")[0], LINE)
     stated = dict(partChecked=True, note="checked") if verdict == "OK" else {}
     person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated)).raise_for_status()
 
@@ -89,6 +98,8 @@ def tell(plant, url, setting, steps, each=lambda: None):  # noqa: F811
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 
     percent(plant.manager, plant.base, setting)
+    if setting:
+        with_photo(plant.project)
     for who, said in steps:
         index = len(stored(plant.project, LINE)["overrideHistory"])
         if said == "settle":

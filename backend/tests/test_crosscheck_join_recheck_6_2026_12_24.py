@@ -371,6 +371,8 @@ def test_the_third_inspection_counts_what_its_photo_says(plant, setting):
 def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
     url = line[0]
     held_line(plant, url)
+    if setting:
+        lines.with_photo(plant.project)
     percent(plant.manager, plant.base, setting)
     _restart(plant.project, service=True)
 

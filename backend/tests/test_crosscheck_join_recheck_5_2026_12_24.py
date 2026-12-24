@@ -124,6 +124,7 @@ def test_agreement_without_a_time_on_a_line(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
     percent(api, base, 100)
+    line_cases.with_photo(project)
     for index, (who, verdict) in enumerate(((api, "OK"), (api, None), (api, "OK"), (other, "OK"))):
         line_cases.act_on(who, url, index, verdict)
     original = stored(project, line_cases.LINE)

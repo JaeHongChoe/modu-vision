@@ -1290,6 +1290,7 @@ def part_check(history, photo=None):
         stands = dict(actor=photo.get("reviewer"), at=photo.get("reviewedAt")) if photo.get("decision") else None
     else:
         stands = last.get("restored") if isinstance(last, dict) else None
+        stands = stands if isinstance(stands, dict) else None   # one damaged record takes no list from the others
     if photo is not None or stands:
         last = next((e for e in reversed(history or []) if stands and isinstance(e, dict) and e.get("event") != "undo"
                      and (e.get("actor"), e.get("at")) == (stands.get("actor"), stands.get("at"))), None)
