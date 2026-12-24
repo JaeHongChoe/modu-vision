@@ -97,6 +97,18 @@ def ensure_activity(db):
     db.commit()
 
 
+class Paused(Exception):
+    """The watch was paused while the folder was listed: what that listing found since is neither stored nor counted."""
+
+
+def _unless_paused(db):
+    """Asked of every step of a listing before its commit, after the step wrote something. The step holds the write lock of
+    this inspection then, so a pause is either seen here or was pressed after the step was stored."""
+    if db.execute("select paused from watch_state").fetchone()[0]:
+        db.rollback()
+        raise Paused
+
+
 def marked(fd, name, info):
     for marker in (name + ".ready", ".batch.ready"):
         try:
@@ -123,13 +135,15 @@ def _record_waiting(db, count):
         return
     db.execute("create table if not exists watch_marker_count(id integer primary key, waiting integer)")
     db.execute("insert or replace into watch_marker_count values(1,?)", (count,))
+    _unless_paused(db)
     db.commit()
 
 
 def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None, first_photo=1,
          registered=None):
     """``first_photo``: the lowest number a new photo gets (``restored_passes.first_photo``). ``registered``: called with the
-    number of each new photo and the ``os.stat`` of its file, in the transaction that stores the photo."""
+    number of each new photo and the ``os.stat`` of its file, in the transaction that stores the photo. Raises ``Paused``
+    when a pause pressed meanwhile keeps something from being stored; the next look after it finds that again."""
     ensure_activity(db)
     _ensure_frames(db)
     now = time.time()
@@ -166,6 +180,7 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             if not row or row["signature"] != encoded:
                 db.execute("insert or replace into arrivals values(?,?,?,0,0,?)",
                            (relative, encoded, now + options["quietSeconds"], row["previous_digest"] if row else None))
+                _unless_paused(db)
                 db.commit()
                 continue
             if row["done"] or now < row["due"]:
@@ -179,6 +194,7 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
             except ApiV2Error:
                 # A derived file stays in the source folder and never becomes an inspection snapshot.
                 db.execute("update arrivals set done=1 where name=?", (relative,))
+                _unless_paused(db)
                 db.commit()
                 continue
             except (FileNotFoundError, FileChanged):
@@ -187,6 +203,7 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 if row["attempts"] + 1 < options["maxAttempts"]:
                     db.execute("update arrivals set attempts=attempts+1,due=? where name=?",
                                (now + options["quietSeconds"], relative))
+                    _unless_paused(db)
                     db.commit()
                     continue
                 if isinstance(exc, UndecodablePhoto):
@@ -199,7 +216,9 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                 if uses_markers:
                     _record_waiting(db, None)
                 return
-            if not _frame(db, relative, digest, now, record_skip):
+            repeated = _frame(db, relative, digest, now, record_skip)
+            _unless_paused(db)   # before the photo is written into the folder of the inspection
+            if not repeated:
                 pid = db.execute("insert into photos(id,name,result) values(max(coalesce((select max(id) from photos),0)+1,?),?,?)",
                                  (first_photo, relative, failure)).lastrowid
                 if data is not None:
@@ -216,10 +235,12 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
     if not incomplete and missing:
         db.executemany("update arrivals set done=1,signature='' where name=? and done=0",
                        ((name,) for name in missing))
+        _unless_paused(db)
         db.commit()
     if uses_markers:
         _record_waiting(db, None if incomplete else waiting)
     if incomplete:
+        _unless_paused(db)
         # A skipped subtree is an input outage even when new files at the root keep arriving.
         # Keep the outstanding arrivals and snapshots. Resume the same watch after repair.
         raise ApiV2Error(409, "watch_incomplete",

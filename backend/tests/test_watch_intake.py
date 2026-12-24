@@ -205,6 +205,143 @@ def test_marker_count_waits_for_a_complete_scan_without_admitting_files(tmp_path
         assert db.execute("select name from photos").fetchone()[0] == "batch/camera.JPG"
 
 
+PAUSED_STEPS = ("a new file", "a photo that is ready", "a repeated photo", "a photo that cannot be read yet", "a derived file",
+                "a file that is gone", "a file without its mark", "a folder that cannot be read")
+
+
+@pytest.mark.parametrize("step", PAUSED_STEPS)
+def test_what_a_listing_finds_after_the_pause_is_neither_stored_nor_counted(tmp_path, monkeypatch, step):
+    """The worker read that the watch runs, and the pause is pressed before the folder is listed. Every step of a listing
+    that stores something is tried, and after the pause the same step is made."""
+    from contextlib import closing
+    import sqlite3
+    from backend.api.v2 import watch
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (tmp_path / "run").mkdir()
+    marks = step == "a file without its mark"
+    options = watch.Watch(folder="camera", publication="marker" if marks else "settled").model_dump()
+    options["quietSeconds"] = 0
+    receipt = tmp_path / "run/receipt"
+    with closing(sqlite3.connect(receipt)) as db:
+        db.row_factory = sqlite3.Row
+        watch.initialize(db)
+        db.execute("create table photos(id integer primary key,name text,result text)")
+
+        def look():
+            watch.scan(tmp_path / "run", db, folder, options, {".jpg"}, 4096)
+
+        def kept():
+            names = [row[0] for row in db.execute("select name from sqlite_master where type='table' order by name")]
+            return ({name: [tuple(row) for row in db.execute(f"select * from {name}")] for name in names if name != "watch_state"},
+                    sorted(path.name for path in (tmp_path / "run").iterdir()))
+
+        def pause(value):
+            with closing(sqlite3.connect(receipt)) as other, other:
+                other.execute("update watch_state set paused=?", (value,))
+
+        look()
+        photo = folder / "part.jpg"
+        photo.write_bytes(b"no picture" if step == "a photo that cannot be read yet" else jpeg())
+        if step not in ("a new file", "a file without its mark"):
+            look()
+        if step == "a repeated photo":
+            look()
+            (folder / "again.jpg").write_bytes(photo.read_bytes())
+            look()
+        if step == "a derived file":
+            def derived(*args):
+                raise watch.ApiV2Error(422, "derived", "a derived file")
+            monkeypatch.setattr(watch, "snapshot", derived)
+        if step == "a file that is gone":
+            photo.unlink()
+        before, walk = kept(), os.fwalk
+
+        def paused_first(*args, **kwargs):
+            pause(1)
+            if step == "a folder that cannot be read":
+                kwargs["onerror"](PermissionError())
+                return iter(())
+            return walk(*args, **kwargs)
+
+        with monkeypatch.context() as held:
+            held.setattr(watch.os, "fwalk", paused_first)
+            with pytest.raises(watch.Paused):
+                look()
+        assert kept() == before and not db.in_transaction
+        pause(0)
+        if step != "a folder that cannot be read":
+            look()
+            assert kept() != before, "the step stores something when nobody pauses the watch"
+
+
+def test_a_file_that_comes_after_the_pause_is_not_counted_by_a_look_that_had_begun(tmp_path, tmp_path_factory, monkeypatch):
+    """The worker is held between reading that the watch runs and listing the folder."""
+    import json
+    import threading
+    import time
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.api.v2 import inspection
+    from backend.tests.test_api_v2 import create
+    from backend.tests.test_operating_model import mark_designated
+
+    folder = tmp_path_factory.mktemp("share") / "in"
+    folder.mkdir()
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {"cam": str(folder)}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(inspection.routes, "_model", lambda *a, **kwargs: None)
+    monkeypatch.setattr(inspection, "classifier", lambda *args: object())
+    hold, arrived, go, ended, listing = (threading.Event(), threading.Event(), threading.Event(), threading.Event(),
+                                         inspection.watch.scan)
+
+    def held(*args, **kwargs):
+        if not hold.is_set() or arrived.is_set():
+            return listing(*args, **kwargs)
+        arrived.set()
+        assert go.wait(30)
+        try:
+            return listing(*args, **kwargs)
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(inspection.watch, "scan", held)
+
+    def until(predicate):
+        deadline = time.monotonic() + 20
+        while not predicate():
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+        project = create(api)
+        mark_designated(tmp_path / "projects", project, "test")
+        base = "/api/v2/projects/" + project
+        started = api.post(base + "/models/test/inspections/watch", json={"folder": "cam", "publication": "marker"})
+        run = base + "/inspections/" + started.raise_for_status().json()["id"]
+
+        def waiting():
+            return api.get(run).raise_for_status().json()["waitingForMarker"]
+
+        (folder / "first.jpg").write_bytes(jpeg())
+        until(lambda: waiting() == 1)
+        hold.set()
+        assert arrived.wait(20)
+        assert api.post(run + "/watch/pause").raise_for_status().json()["state"] == "paused"
+        (folder / "second.jpg").write_bytes(jpeg())
+        go.set()
+        assert ended.wait(20)
+        answer = api.get(run).raise_for_status().json()
+        assert (answer["state"], answer["waitingForMarker"], answer["total"]) == ("paused", 1, 0)
+        api.post(run + "/watch/resume").raise_for_status()
+        until(lambda: waiting() == 2)
+
+
 @pytest.mark.parametrize("ledger_state", ["missing", "other_project"])
 def test_unlinked_watch_cannot_start_or_block_another_project(tmp_path, monkeypatch, ledger_state):
     import json

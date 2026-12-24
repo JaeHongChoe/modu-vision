@@ -406,10 +406,13 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     identity = recipe.get("watchFolderIdentity")
                     if identity and identity != [st.st_dev, st.st_ino]:
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
-                    watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
-                               may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe),
-                               record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
-                               first_photo=restored_passes.first_photo(db, root.name), registered=registered)
+                    try:
+                        watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
+                                   may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe),
+                                   record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
+                                   first_photo=restored_passes.first_photo(db, root.name), registered=registered)
+                    except watch.Paused:
+                        continue
             elif not loaded:
                 load_model(recipe)
                 loaded = True
