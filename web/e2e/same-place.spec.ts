@@ -376,6 +376,7 @@ test('도우미의 승인 카드: 방금 승인한 자리의 거절은 받지 �
   });
   await page.mouse.click(...spot);
   await expect(card).toContainText(LW.approvalSamePlace);
+  await expect(card.locator('.place-note')).toBeInViewport({ ratio: 1 });
   await page.mouse.move(spot[0] + 30, spot[1]);
   await page.mouse.click(...spot);
   await expect(card).toHaveCount(0);

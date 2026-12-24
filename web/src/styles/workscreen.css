@@ -593,6 +593,7 @@ main:has(.inspection .review-grid) {
 /* 받지 않은 누름의 안내 (방금 기록한 자리의 다른 단추) */
 .place-note {
   flex: none;
+  scroll-margin-block: var(--s-2);
   color: var(--text-2);
 }
 .check-status:empty {

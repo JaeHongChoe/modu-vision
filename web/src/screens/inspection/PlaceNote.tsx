@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { lowWindow as LW } from '../../messages.lowwindow';
 import { placeNoteShown } from './useConfirmGate';
 
@@ -27,6 +27,10 @@ export function PlaceNote({
       placeNoteShown(false);
     };
   }, [by]);
+  // 승인 카드의 단추는 도우미 창의 아래 끝에 걸쳐 있을 수 있다: 그 아래에 나온 안내를 보이는 곳까지 올린다.
+  useLayoutEffect(() => {
+    if (by && approval) ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [by, approval]);
   if (!by) return null;
   const touch = by === 'touch';
   return (
