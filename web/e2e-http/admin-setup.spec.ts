@@ -166,15 +166,25 @@ test('다른 파일은 나누어 받고, 멈췄다 이어 올려도 전체 해�
 }) => {
   const before = await files();
   const item = before.items.find((i) => i.state === 'missing') ?? before.items[0]!;
-  // 8 MiB 조각 다섯 개 남짓: 멈출 틈이 있다
+  // 8 MiB 조각 다섯 개 남짓
   const path = join(scratch, item.fileName);
   writeFileSync(path, randomBytes(36 * 1024 * 1024 + 123));
+  // 첫 조각만 보내고 나머지는 멈춤을 누를 때까지 붙잡는다. 이 길은 시험이 끝날 때까지 거두지 않는다:
+  // 페이지의 마지막 길을 거두는 순간에 나간 요청은 사라질 수 있다.
+  let stopped = () => {};
+  const stop = new Promise<void>((resolve) => (stopped = resolve));
+  await page.route(/\/server\/pretrained\/uploads\/[^/?]+\?offset=\d+$/, async (route) => {
+    if (!route.request().url().endsWith('?offset=0')) await stop;
+    await route.continue();
+  });
   await page.goto('/admin/pretrained');
   const upload = card(page, item).locator('.upload-block');
   await upload.getByLabel(`${purpose(item.task)} 사전 학습 파일 선택`).setInputFiles(path);
-  await expect(upload.getByText(/받음 \(\d+%\)/)).toBeVisible();
+  // "0바이트 받음 (0%)"은 아직 받은 조각이 없다는 뜻이다
+  await expect(upload.getByText(/받음 \([1-9]\d*%\)/)).toBeVisible();
   await upload.getByRole('button', { name: '멈춤' }).click();
   await expect(upload.getByText(/멈췄습니다/)).toBeVisible();
+  stopped();
   // 서버에 받은 만큼 남아 있고, 다시 열어도 이어 올릴 수 있다고 말한다
   const pending = (await files()).items.find((i) => i.recipe === item.recipe)?.pendingUpload;
   expect(pending?.receivedBytes).toBeGreaterThan(0);

@@ -15,7 +15,7 @@ The task was to close single rows of the screen-fix list, one commit per row, on
 
 New sentences are in `web/src/messages.smallrows.ts`.
 
-The [second round](#second-round) below closes S204 and six more points, and holds the notes for the merge.
+The [second round](#second-round) below closes S204 and six more points, and holds the notes for the merge. The [third round](#third-round) closes S317.
 
 ## S174: the transcript CSV
 
@@ -206,7 +206,7 @@ In the state "승인 대기" the card now ends with: "승인하면 이후의 모
 
 - The upper bounds of the miss rate (result page, evidence, reports) were already rounded up.
 - The calibration page, the trends and the reports give missed defects as numbers and not as shares.
-- `web/src/messages.weak.ts:31` shows the share of defects that were *found*, rounded to a whole percent. 199 of 200 found therefore reads 100%. This is the same kind of fault seen from the other side, but the row speaks of shares of misses, so I left it. The rotated-box card (`OrientedViews.tsx:13`) has its own rule for that case.
+- `web/src/messages.weak.ts:31` shows the share of defects that were *found*, rounded to a whole percent. 199 of 200 found therefore reads 100%. This is the same kind of fault seen from the other side, but the row speaks of shares of misses, so I left it. The rotated-box card (`OrientedViews.tsx:13`) has its own rule for that case. (Closed in the third round as S317.)
 
 **Tests.** `resultDecision.test.ts` checks every fraction up to 400 defects: never below the true share, and less than 0.1 points above it. `DecisionStrip.test.tsx` (new) checks that the card and the lines below agree. `web/e2e/evaluation-charts.spec.ts` checks the tile and the sentence. **Seen** at both sizes: the cut-off card with 14.3% twice. The result card itself has no share in the sample of the fake backend, because that sample does not say how many defects there were; it is covered by the unit test.
 
@@ -288,3 +288,99 @@ An earlier web run failed on `src/styles/hygiene.test.ts > 전역 스타일 위�
 On the development server: `web/e2e/training-state.spec.ts` (6 passed) and `web/e2e-http/reject-stop.spec.ts` (1 passed), before the last small corrections, and the pictures at 1366x768 and 1920x1080. The scripts for the pictures and the pictures themselves are not in the repository.
 
 The whole backend suite and the whole browser suite were not run. No request or response model changed, so the type generators were not needed. No process of mine is left running, and my working copy on the development server was removed.
+
+# Third round
+
+One more row, on top of the second round.
+
+| Row | Outcome | Commit |
+| --- | --- | --- |
+| S317 a share of found defects is rounded up | closed | `dbf5c17c1` |
+
+S303 stays left. Decided for it: the title keeps the rule of the server (found from an overlap of 10%), and the criterion stands visibly beside the title. It is built with the merge of `fx-evalsplit-1`.
+
+## S317: a share of found defects
+
+**Before.** The result page rounded the share of found defects to the nearest whole percent, so 199 of 200 found read "100%". The other places rounded to the nearest value as well, with one or two decimals.
+
+**After.** `foundText` stands beside `shareText` in `web/src/domain/resultDecision.ts:45`. It writes one decimal, rounded down, and "100%" only when every defect was found. Nothing found is "0%", and less than 0.1% is "0.1% 미만". 199 of 200 is 99.5%. The share of found and the share of missed defects on one page now add up to 100%: 35 of 62 found is 56.4%, and 27 of 62 missed is 43.6%.
+
+It is used in every place of `web/` that writes such a share, except the sample data named below:
+
+- **Result page of a detection or segmentation model:** photos and single defects (`web/src/messages.weak.ts:104` and `106`).
+- **Pre-drawn boxes:** "불량 위치를 찾은 비율" (`web/src/domain/prelabel.ts:35`). `budgetRowText` in line 128 follows, although no page calls it.
+- **Rotated-box model:** the columns "위치 적중" and "회전 IoU 0.5 재현율" (`web/src/screens/result/OrientedViews.tsx:14`). Their own rule is gone, and with it "99.9% 초과", which now reads 99.9%.
+- **Training curves:** the line "재현율" (`web/src/screens/train/TrainingCurves.tsx:155`). The other scores in that chart keep their two decimals. A line of `CurveChart` can now have its own way of writing a value.
+
+**Left in `web/`, because these are shares of right answers and not of found defects:**
+
+- **Accuracy of a classification model** (`web/src/api/http/mapping.ts:558` and `569`): the nearest whole percent, so 199 of 200 right reads "100%". `ft-resultcounts-1` replaces both lines and writes "99% 초과" there. The sample data of the fake backend (`web/src/api/fake/results.ts`) has shares of found defects of the old kind; the same branch removes them.
+- **Accuracy in the assistant** (`web/src/assistant/modelSummary.ts:114`): the nearest whole percent, but never "100%" with a wrong answer.
+- **Accuracy of text reading** (`web/src/domain/reading.ts:178`): the nearest tenth, so 1,999 of 2,000 reads "100.0%".
+
+**Tests.** `resultDecision.test.ts` checks every fraction up to 400: never above the true share, less than 0.1 points below it, the same text when only the ratio is known, and together with the missed share exactly 100%. New or changed cases are in `prelabel.test.ts` and `TrainingCurves.test.tsx`, and `web/e2e/contracts3.spec.ts` reads "(56.4%)" on the page.
+
+**Seen** at 1366x768 and 1920x1080: the result page of a detection and of a segmentation model, and the table of a rotated-box model. The pre-drawn boxes and the curves were not looked at.
+
+## Shares that the server writes
+
+I only looked; nothing on the server was changed. No report, CSV or sentence of the current server (`backend/api/v2`) writes a share of found defects. They give found and missed defects as numbers. What comes near:
+
+| Place | What it writes | Rounding |
+| --- | --- | --- |
+| `backend/api/v2/report_cover.py:81` (`percent`), used for "일치율" in line 782 and in `report_sorting.py:191` | share of rightly classified photos, in the report and its table files | nearest tenth, but "99.9% 초과" and "0.1% 미만" at the ends |
+| `backend/api/v2/report_cover.py:1158` (`fmt_pct`), used in lines 1114 and 1115, and the chart texts of `paired` (line 1162) | accuracy of text reading | nearest tenth without a guard: 1,999 of 2,000 reads "100.0%" |
+| `backend/api/routes_report.py:79` | every score of the older HTML report, among them the mean recall of a classification model | four decimals, nearest. The value is already rounded that way in `backend/engine/classification/metrics.py:83` and `102`, so 0.99996 reads "1.0000" |
+| `backend/engine/zero_escape_analyzer.py:302` | recall in the answer of the older threshold search | four decimals, nearest |
+
+These answers carry the exact ratio and leave the rounding to the page: `localization_gate.py:66`, `prelabel_metrics.py:55`, `oriented_metrics.py:60`, `training_curves.py:41`, `routes_model_comparisons.py:263`. The assistant's language model receives the two shares of the pre-drawn boxes as exact ratios (`backend/assistant/runtime.py:818`) and may round them in its own words. The CSV exports of verdicts, inspections and snapshots have no such share.
+
+**Two possible rows:**
+
+- **Text reading:** one guard for `fmt_pct`, the chart texts and `web/src/domain/reading.ts:178`. Eight waiting branches change `report_cover.py`.
+- **The older screens in `src/renderer`:** `EvaluationStudio.tsx:1012` writes the recall of a class to the nearest tenth, line 555 writes scores with four decimals, and `ModelComparisonPanel.tsx:437` writes rates to the nearest tenth. The task named the code in `web/`, so I left them.
+
+## At the merge, third round
+
+The list "At the merge" above still holds. I repeated the trial merge with every waiting branch that exists (`fx-undokeys-1` and `fx-lowwindow-1` do not yet): no conflict in a file that this branch changes. `fx-evalsplit-1` changes the sentence that holds the share of found photos (`messages.weak.ts`), and git merges both changes. If `ft-resultcounts-1` or `ft-evalsheet-1` later write a share of found defects, `foundText` is the function for it.
+
+## What ran in the third round
+
+Hosted lane (GitHub Actions), both runs on `dbf5c17c1`:
+
+| Run | What | Result |
+| --- | --- | --- |
+| 51429407459 | web: type check, lint, unit tests, build | passed (the lane prints no count) |
+| 51431053377 | `web/e2e`: contracts3, result-decision, prelabel, oriented, training-curves, training-state, apply, work-layout, compare-photos | 60 passed, 1 failed |
+
+The failure is `training-state.spec.ts :: 불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다`, at the same line as in the second round (the start button at 1366x768, see there). I did not repeat it on the development server this round.
+
+On the development server: the formatting check of the changed files, and the pictures. The pictures were taken before I moved two lines to avoid conflicts with `fx-evalinput-1` and `fx-evalsplit-1`; the texts on the pages are the same.
+
+No backend test, no `web/e2e-http` or `web/e2e-team` spec, and neither whole suite was run, because no server file changed. No process of mine is left running, and my working copy on the development server was removed.
+
+# What I looked at
+
+A follow-up to S304, asked for by the examiner: the page for creating a project (`web/src/screens/StartScreen.tsx:975`), with "불량 위치 검출" chosen, as an administrator, at 1366x768 and 1920x1080. No code was changed.
+
+The bundle ran on the development server with the fake backend. That backend knows only "approved" and "missing", so for the other two states I changed its answer in the server's copy. The change is not in the repository.
+
+| State of the file | Line in the first box | Yellow notice above it |
+| --- | --- | --- |
+| approved | "승인된 파일 있음", normal colour | none |
+| missing | "승인된 파일 없음", warning colour | "승인된 사전 학습 파일이 없습니다" |
+| not the approved file | "설치된 파일이 승인 대상과 다름", warning colour | the same |
+| there, but not approved | "파일은 있으나 승인 전", warning colour | the same |
+
+**No fault.** In all four states, at both sizes, the state stays on one line and inside its box. That includes the longest one, which I also looked at with the assistant panel closed. The three boxes keep the same height, nothing is cut off, and the page does not scroll sideways. "프로젝트 만들기" stays visible above the notices.
+
+At 1366x768 with the yellow notice, the boxes begin near the lower edge of the window right after the choice, so the state is read after scrolling. The new line adds one line of small text to the height of the boxes.
+
+**Do the two notices repeat each other?**
+
+- **File missing: yes.** The yellow notice says "승인된 사전 학습 파일이 없습니다", and the first box below it says "승인된 파일 없음". The line adds nothing here. The yellow notice also gives the consequence and the button.
+- **The other two states: no.** Only the line says that a file is there and what is wrong with it. The yellow notice speaks as if there were no file and asks to register one, so it is the less exact of the two.
+
+I left both as they are. If the repetition is to go, the line can be left out on this page when the file is missing; the start page of a training has to keep it.
+
+Not looked at: the state "서버 설정에서 사용 안 함", and the page as a member without administrator rights.
