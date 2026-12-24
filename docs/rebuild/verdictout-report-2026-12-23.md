@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `5611de701`**, the round 3c of section 24 on top of `81e258836`; the commits after it change tests and this report. What ran is in section 24, and for `81e258836` in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `0139c5348`**, the round 3d of section 25; the commits after it change this report. Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1743,7 +1743,26 @@ New tests of C3: `test_line_dispute_2026_12_24.py` (16 cases: the act and the st
 
 ### The gate of R117 once more
 
-The numbers follow with the last run.
+On the development server, on the processor only, with a load of 8 to 25 from other work. The records come from the published version (`888996cf5`), as in section 24: this time 1,562 records, and the same ones 58 times. Before is `3dc735c86`, now is `0139c5348`; at the large folder both ran side by side, each on its own copy.
+
+| Records of one rule | First start: before | now | of it, one count: before | now | An unchanged start: before | now |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,562 | 6.5 to 25 s | 10 to 30 s | 0.1 s | 0.1 s | 0.7 to 0.8 s | 0.7 to 0.9 s |
+| 90,596 | 463 s | 465 s | 8.7 s | 9.0 s | 14.4 to 15.1 s | 13.6 to 15.9 s |
+
+| Records of one rule | One confirmation of a photo: before | now | of it, the count now | One confirmation of a line answer: before | now | of it, the count now |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,562 | 172 to 381 ms | 177 to 252 ms | 0.6 to 1.0 ms | 68 to 76 ms | 61 to 84 ms | 0.6 to 1.0 ms |
+| 90,596 | 192 ms | 212 to 222 ms | 1.1 to 1.8 ms | 76 ms | 74 to 96 ms | 0.8 to 1.2 ms |
+
+These are medians, of 20 confirmations each; at 90,596 records also of 60 line answers for both. **The gate is met:** the count is 1 to 2 ms at both sizes, a confirmation costs about the same in both folders, and the comparison of a start did not become slower with `disputed`.
+
+**Single confirmations waited much longer, and one part of that is not explained.**
+
+- *After a first start, explained and not new.* The repeats that the start took back are returned one by one, each with transactions of its own, and a confirmation then waits for the ledger. In each of six fresh folders one or two of the first five photos took 1.0 to 1.9 s, in three with the version before and in three with this one. In two earlier runs of this head it was 2.8 and 5.4 s; I have no such value of the version before.
+- *At 90,596 records, not explained.* With this head one photo took 24 s and one line answer 14 s. The program's stacks two seconds into the 14 s show the answer at `begin immediate`, so it waited for the write lock, and no other thread of the server was writing at that moment. I could not make it happen again: of 23 further photos and 380 further line answers at that folder none reached 1.5 s, and of 360 line answers of the version before neither. That version never showed such a wait there. But its first run after the long queue ended with a line answer of my script that it refused, and in the run beside the 14 s it had already finished the one comparison an upgrade makes, which this head was still making. So I can neither say that this round caused it nor that it did not.
+- *The log of a large first start* names `database is locked` three times with both versions: the delivery of notices and mail tries to read while the start holds the ledger, and tries again. With this head `line_answers.recover`, which came with the line branch, is one more such reader.
+- *The queue after the first start* still needs long: 1,210 s until the last of about 2,900 repeats was returned, as in section 24.
 
 ### Runs
 

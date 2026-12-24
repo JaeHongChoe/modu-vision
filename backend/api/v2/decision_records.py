@@ -223,7 +223,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
     if item.get("modelId"):
         db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
-    previous = {}
+    previous, rules = {}, set()
     sampled = field_evidence.countable(field_evidence.assigned(item))
     if sampled:
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
@@ -237,7 +237,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], field_state)
             if item["fieldReviewPolicy"].get("driftHeld") and item.get("overrideHistory"):
                 item["driftReviewHeld"] = True
-    else:
+    elif evidence:
         # No evidence, or of no rule. What the count had of the record until now goes with it, and a miss that a person
         # confirmed stays in it as long as the record says so (``field_evidence.feared``).
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
