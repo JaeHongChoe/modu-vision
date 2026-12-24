@@ -784,7 +784,7 @@ def a_line_reject_after_the_inspection_was_deleted(floor, part):
         decisionId="line-1", source="api", project=floor.project["id"], time="2026-12-23T00:00:00+00:00", modelId="model",
         modelVersion=None, policyVersion=None, name="line.png", photoHash=hashlib.sha256(data).hexdigest(),
         overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict=REVIEW, fieldScoreValid=True,
-        modelVerdict="REVIEW"), data=data)
+        modelVerdict="REVIEW"), data=data, region_revision=None, wait_limit=None, deadline=None, answering=False)
     floor.other.put(floor.base + "/line-decisions/line-1/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
 
 

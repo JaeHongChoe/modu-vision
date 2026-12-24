@@ -146,3 +146,12 @@ def isolated_comparison_dispatch(monkeypatch):
 
     monkeypatch.setattr(comparison_jobs, '_LIVE', set())
     monkeypatch.setattr(comparison_jobs, '_RUNNING', set())
+
+
+@pytest.fixture
+def line_passes(monkeypatch):
+    """The line route may answer 합격, as it did before the release rule (``line_answers.PASS_RELEASED``, false in the product).
+    Only for tests of the pass path: ``pytestmark = pytest.mark.usefixtures("line_passes")``."""
+    from backend.api.v2 import line_answers
+
+    monkeypatch.setattr(line_answers, "PASS_RELEASED", True)

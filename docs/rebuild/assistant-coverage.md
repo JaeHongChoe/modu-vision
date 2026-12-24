@@ -126,6 +126,7 @@
 | `POST /api/v2/projects/{project_id}/labels` | `create_label` | write | 필수 | 구성원 | label | — |
 | `DELETE /api/v2/projects/{project_id}/labels/{label}` | 직접 사용 | destructive | — | 구성원 | operate | 도우미는 이름표를 쿼리로 받는 delete_label을 사용합니다. |
 | `PATCH /api/v2/projects/{project_id}/labels/{label}` | 직접 사용 | write | — | 구성원 | label | 도우미는 이름표를 쿼리로 받는 rename_label을 사용합니다. |
+| `POST /api/v2/projects/{project_id}/line-answers/not-delivered` | 직접 사용 | direct | — | 구성원 | operate | 생산 장비가 전용 키로 합격 답을 제어기에 전달하지 못했다고 알립니다. |
 | `POST /api/v2/projects/{project_id}/line-commissioning` | 직접 사용 | direct | — | 구성원 | operate | 라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation` | `confirm_line` | verdict | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo` | 직접 사용 | read | — | 구성원 | read | 작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다. |
@@ -290,5 +291,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 285개 중 도구 177개.
+전체 286개 중 도구 177개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

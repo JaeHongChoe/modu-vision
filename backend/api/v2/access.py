@@ -593,6 +593,7 @@ ROUTES = {
     "generate_synthetic_preview": "operate",
     "infer": "operate",
     "line_commissioning_window": "operate",
+    "line_answer_not_delivered": "operate",
     "inspect_folder": "operate",
     "inspect_uploaded": "operate",
     "paired_training": "operate",
