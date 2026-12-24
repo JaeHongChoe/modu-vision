@@ -64,7 +64,8 @@ def seed(project_dir, *, missed=False, waiting=False, few=False, unnumbered=Fals
                 name=f"part-{i:04}.png", modelVerdict="REVIEW", modelWouldPass=candidate, initialVerdict="재검",
                 prediction="OK" if candidate else "NG", score=score, humanVerdict=truth,
                 verdict={"OK": "합격", "NG": "불합격", None: "재검"}[truth],
-                overrideHistory=[dict(at=at, actor="inspector", decision=truth, revision=1, visibleMs=4500)]
+                overrideHistory=[dict(at=at, actor="inspector", decision=truth, previous=None, revision=1,
+                                      visibleMs=4500)]
                 if truth else []))
         for i, changes in enumerate(extra):
             at = (start + timedelta(minutes=i + 1)).isoformat()
@@ -73,7 +74,8 @@ def seed(project_dir, *, missed=False, waiting=False, few=False, unnumbered=Fals
                 time=at, modelId=MODEL, project=project_id, reasons=["low_confidence"], name=f"extra-{i}.png",
                 photoHash=hashlib.sha256(f"{project_id}/extra-{i}".encode()).hexdigest(), partId=f"EXTRA-{i}",
                 modelVerdict="REVIEW", modelWouldPass=True, initialVerdict="재검", prediction="OK", score=.999,
-                humanVerdict="NG", verdict="불합격", overrideHistory=[dict(at=at, actor="inspector", decision="NG", revision=1)])
+                humanVerdict="NG", verdict="불합격", overrideHistory=[
+                    dict(at=at, actor="inspector", decision="NG", previous=None, revision=1)])
             ledger.save(db, record | changes(record))
     return project_id
 
@@ -84,8 +86,8 @@ def crowded(folder):
     from backend.tests.test_api_v2_reports import files
 
     now = datetime.now(timezone.utc)
-    undone = [dict(at=now.isoformat(), actor="first", decision="NG", revision=1),
-              dict(at=now.isoformat(), actor="first", decision=None, event="undo", revision=2)]
+    undone = [dict(at=now.isoformat(), actor="first", decision="NG", previous=None, revision=1),
+              dict(at=now.isoformat(), actor="first", decision=None, previous="NG", event="undo", revision=2)]
     project = seed(folder + "/projects", missed=True, waiting=True, unnumbered=True, extra=(
         lambda record: dict(partId="SYN-0050"),  # one more miss, of a part that was caught in another photo
         lambda record: dict(humanVerdict=None, verdict="재검", overrideHistory=undone),

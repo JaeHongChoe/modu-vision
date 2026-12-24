@@ -151,25 +151,48 @@ def test_the_home_counts_start_again_when_the_two_person_share_changes(server, m
     assert runs.count(pid) == 2 and all(runs.count(other) == 1 for other in set(runs) - {pid})
 
 
+def keeps_changing(monkeypatch, busy):
+    """The two-person settings of this project say something else at every reading while the first page counts it."""
+    original, moments, read = review_claims.check_settings, iter(range(9999)), home_summary.store.metadata
+    asked = {"id": None}
+
+    def metadata(project):
+        asked["id"] = project["id"]
+        return read(project)
+
+    monkeypatch.setattr(home_summary.store, "metadata", metadata)
+    monkeypatch.setattr(review_claims, "check_settings", lambda state, run_id=None: (
+        next(moments) if asked["id"] == busy and run_id is None else original(state, run_id)))
+
+
 def test_a_project_that_keeps_changing_is_named_and_the_others_are_still_counted(server, monkeypatch):  # noqa: F811
     app, api = server
     busy, _, _ = goodbad(app, api, "설정이 바뀌는 프로젝트")
     quiet, _, _ = goodbad(app, api, "그대로인 프로젝트")
-    original, moments = review_claims.check_settings, iter(range(99))
-    changing = {"id": None}
-
-    def metadata(project):
-        changing["id"] = project["id"]
-        return read(project)
-
-    read = home_summary.store.metadata
-    monkeypatch.setattr(home_summary.store, "metadata", metadata)
-    monkeypatch.setattr(review_claims, "check_settings", lambda state, run_id=None: (
-        next(moments) if changing["id"] == busy and run_id is None else original(state, run_id)))
+    keeps_changing(monkeypatch, busy)
     answer = api.get("/api/v2/home").raise_for_status().json()
     assert answer["uncounted"] == [dict(projectId=busy, name="설정이 바뀌는 프로젝트")]
     counted = [item["projectId"] for item in answer["items"]]
     assert quiet in counted and busy not in counted
+    # Its settings are being saved: nobody is told that it is stopped or has to be restored.
+    assert busy not in [stopped["projectId"] for stopped in answer["stoppedProjects"]]
     # A person without a role in the project is not told that it exists.
     monkeypatch.setattr(home_summary.access, "role", lambda *_: None)
     assert api.get("/api/v2/home").raise_for_status().json()["uncounted"] == []
+
+
+def test_a_project_that_keeps_changing_keeps_its_place_on_the_page(server, monkeypatch):  # noqa: F811
+    app, api = server
+    made = [goodbad(app, api, name)[0] for name in ("앞의 프로젝트", "저장 중인 프로젝트", "뒤의 프로젝트")]
+    listed = [item["projectId"] for item in api.get("/api/v2/home?limit=500").raise_for_status().json()["items"]]
+    assert set(made) <= set(listed)
+    keeps_changing(monkeypatch, made[1])
+    for limit in (1, 2):
+        given = []
+        for offset in range(0, len(listed), limit):
+            page = api.get("/api/v2/home", params=dict(limit=limit, offset=offset)).raise_for_status().json()
+            places = [item["projectId"] for item in page["items"] + page["uncounted"]]
+            assert sorted(places) == sorted(listed[offset:offset + limit])
+            assert [item["projectId"] for item in page["uncounted"]] == [pid for pid in places if pid == made[1]]
+            given += places
+        assert sorted(given) == sorted(listed)   # each project once

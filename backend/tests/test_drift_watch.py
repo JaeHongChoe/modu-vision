@@ -16,6 +16,7 @@ from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import store
 from backend.api.v2.drift_reference import evaluation_score, from_rows, ledger_call, ledger_score
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (server is a module fixture)
+from backend.tests.whole_records import drawn
 from scripts.rebuild import simulate_drift_watch as sim
 
 # ---------------------------------------------------------------- measures on known distributions
@@ -108,7 +109,7 @@ def test_scores_agree_between_evaluation_rows_and_the_ledger():
     assert ledger_score("classification", dict(defectScore=.1)) == .1
     assert ledger_score("classification", dict(prediction="good", score=.9, policy=dict(normalLabel="good"))) \
         == pytest.approx(.1)
-    assert ledger_score("detection", dict(fieldAssignment=dict(photoScore=.7))) == .7
+    assert ledger_score("detection", dict(fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), photoScore=.7))) == .7
     assert ledger_score("detection", dict(fieldPhotoScore=.6)) == .6
     assert ledger_score("segmentation", dict(regions=[], modelVerdict="OK")) == 0.
     assert ledger_score("segmentation", dict(regions=[dict(confidence=.2), dict(confidence=.5)],

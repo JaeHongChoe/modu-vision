@@ -1386,7 +1386,8 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
     elif start == "the check failed":
         rebuild = carried.rebuild
         monkeypatch.setattr(carried, "rebuild", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("busy")))
-        carried.start_check(project, wait=30)
+        with pytest.raises(sqlite3.OperationalError):   # the start of the project is told
+            carried.start_check(project, wait=30)
         day = datetime.now(timezone.utc)
         for path in ("/decisions", "/decision-search", "/operation-trends", "/decision-summary?" + urlencode(
                 dict(start=(day - timedelta(hours=1)).isoformat(), end=(day + timedelta(hours=1)).isoformat()))):

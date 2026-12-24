@@ -398,7 +398,7 @@ def test_a_blind_reader_gets_every_figure_and_no_report(team):  # noqa: F811
             decisionId=run + "-1", time=at, name="test.png", photoHash="c" * 64, project=pid, source="run", runId=run,
             rowId=1, modelId="model", modelVerdict="REVIEW", modelWouldPass=True, humanVerdict="OK", verdict="합격",
             reasons=["low_confidence"], regions=[], overrideHistory=[
-                dict(pid=1, revision=1, event="decision", decision="OK", actor="first", at=at)]))
+                dict(pid=1, revision=1, event="decision", decision="OK", previous=None, actor="first", at=at)]))
     missing = "/evaluation-sheets/" + "0" * 32
     assert api.get(base + "/evaluation-sheets").json()["items"] == []
     for path, code in (("/evaluation-sheet-preview", "evaluation_sheet_unavailable"), (missing, "not_found")):

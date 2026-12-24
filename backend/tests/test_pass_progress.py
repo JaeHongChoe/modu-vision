@@ -165,8 +165,10 @@ def record(db, cfg, ident, *, days, verdict="NG", group=None, passed=False, excl
     at = (NOW - timedelta(days=days)).isoformat()
     a = dict(evidence.assign(db, cfg, ident, group, "run", None, excluded, passed, photo_score=.9),
              assignedAt=(NOW - timedelta(days=days)).timestamp())
-    ledger.save(db, dict(decisionId=ident, time=at, modelId="m", reasons=[], photoHash=ident, runId="run", rowId=ident,
-                         humanVerdict=verdict, overrideHistory=[dict(at=at, decision=verdict)] if verdict else [],
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
+    said = dict(pid=number, revision=1, event="decision", decision=verdict, previous=None, actor="inspector", at=at)
+    ledger.save(db, dict(decisionId=ident, time=at, modelId="m", reasons=[], photoHash=ident, runId="run", rowId=number,
+                         humanVerdict=verdict, overrideHistory=[said] if verdict else [],
                          fieldAssignment=a, **extra))
 
 

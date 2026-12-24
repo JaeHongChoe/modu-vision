@@ -184,7 +184,7 @@ def summarize(project, actor=None):
     runs, names = [], {}
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
-                or root.is_symlink() or not (root / "run.sqlite").is_file()):
+                or root.is_symlink() or not store.run_file(root)):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
@@ -199,7 +199,7 @@ def summarize(project, actor=None):
         except ApiV2Error:
             raise
         except unstarted.UNREADABLE as exc:
-            if (root / "run.sqlite").is_file():
+            if store.run_file(root):
                 if unstarted.passing(exc):
                     raise
                 unstarted.inspection_unreadable(project, root.name, exc)
@@ -278,29 +278,42 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []
     from . import carried
+    from .carried import CHECK_RUNNING
     # A project whose start raised is left out before the page is cut: a page with fewer items than its limit is the last
     # one for whoever reads them all. ``unstarted.listed`` names it.
     started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"]))
-    for project in islice(started, offset, offset + limit):
-        seen.append(project)
-        # Counts, passes and the next review are not answered from a project whose inspections are still
-        # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
-        if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
-            carried.require_ready(project, named=True)
-        # The counts of its inspections are read one after the other; all of them under the same two-person settings.
+    for project in islice(started, offset, None):
         try:
-            item = review_counts.at_one_moment(
-                lambda project=project: summarize(project, actor),
-                lambda project=project: review_claims.check_settings(store.metadata(project)[0]))
-        except ApiV2Error as error:
-            if error.code != "settings_changing":
+            # Counts, passes and the next review are not answered from a project whose inspections are still
+            # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+            if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
+                carried.require_ready(project, named=True)
+            # The counts of its inspections are read one after the other; all of them under the same two-person settings.
+            try:
+                item = review_counts.at_one_moment(
+                    lambda project=project: summarize(project, actor),
+                    lambda project=project: review_claims.check_settings(store.metadata(project)[0]))
+            except ApiV2Error as error:
+                if error.code != "settings_changing":
+                    raise
+                # Its settings are only being saved: it is not stopped. It is named and keeps its place on the page.
+                item = None
+                if access.role(store.metadata(project)[0], actor):
+                    uncounted.append(dict(projectId=project["id"], name=project["name"]))
+        except Exception as exc:
+            if getattr(exc, "code", None) == CHECK_RUNNING:
                 raise
-            # One busy project does not take the work of the others off the screen. It is named, never left out.
-            if access.role(store.metadata(project)[0], actor):
-                uncounted.append(dict(projectId=project["id"], name=project["name"]))
+            # Whatever it is, it keeps the page from nobody: the project is named, and the next one takes its place on the
+            # page. The log has the cause, and the loop finds out whether the project stands (``unstarted.look_at_ledger``).
+            unstarted.say(store.v2_dir(project), "The first page goes on without a project", exc)
+            unstarted.leave_out(request, project)
             continue
+        unstarted.works(store.v2_dir(project), "The first page goes on without a project")
+        seen.append(project)
         if item is not None:
             items.append(item)
+        if len(seen) == limit:
+            break
     from . import training_device
     from .lifecycle import DISK_MESSAGE, capacity
 

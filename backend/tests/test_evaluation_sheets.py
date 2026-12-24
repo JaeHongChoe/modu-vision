@@ -55,7 +55,10 @@ class Item:
                             modelVerdict="REVIEW", modelWouldPass=candidate, initialVerdict="재검",
                             prediction="good" if candidate else "defect", score=.9999 if candidate else .7,
                             humanVerdict=truth, verdict={"OK": "합격", "NG": "불합격", None: "재검"}[truth],
-                            overrideHistory=[dict(at=at, actor="inspector", decision=truth, revision=1)] if truth else [])
+                            overrideHistory=[dict(at=at, actor="inspector", decision=truth, previous=None, revision=1)] if truth else [])
+                if changes.get("source") in ("run", "watch"):
+                    for entry in item["overrideHistory"]:
+                        entry.update(event="decision", pid=changes.get("rowId", 1))
                 if truth == "NG":
                     item["partId"] = f"part-{self.n}"
                 item.update({k: v for k, v in changes.items() if k != "time"})
@@ -187,7 +190,7 @@ def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     before = item.preview()["photos"][group]
     run = "c" * 32
     item.add(decision, source="run", runId=run, rowId=1, decisionId=f"{run}-1", overrideHistory=[
-        dict(pid=1, revision=1, event="decision", decision=decision, actor="inspector", at=item.clock.isoformat())])
+        dict(pid=1, revision=1, event="decision", decision=decision, previous=None, actor="inspector", at=item.clock.isoformat())])
     assert item.preview()["photos"][group] == before + 1
     with store.transaction(item.project) as state:
         state["secondCheckPercent"] = 100
@@ -208,6 +211,22 @@ def test_one_function_says_whether_a_second_person_is_missing(item, monkeypatch,
                         lambda row, state: row["decisionId"] == waits["decisionId"] or real(row, state))
     sheet = item.preview()
     assert (sheet["photos"]["good"], sheet["photos"]["unconfirmed"], codes(sheet)) == (good, 1, ["unconfirmed"])
+
+
+@pytest.mark.parametrize("source", ["api", "run"])
+@pytest.mark.parametrize("damage", [dict(revision=7), dict(actor=" "), dict(at="yesterday")])
+def test_a_good_that_its_own_history_does_not_support_is_no_good_photo(item, source, damage):
+    """``history_entries.supports_good``: such a good is no evidence, and the photo waits for a person. A reject counts."""
+    ready(item)
+    before = item.preview()["photos"]
+    entry = dict(actor="inspector", at=item.clock.isoformat(), decision="OK", previous=None, revision=1)
+    if source == "run":
+        entry.update(event="decision", pid=1)
+    item.add("OK", source=source, overrideHistory=[dict(entry, **damage)])
+    sheet = item.preview()
+    assert (sheet["photos"]["good"], sheet["photos"]["unconfirmed"], codes(sheet)) == (before["good"], 1, ["unconfirmed"])
+    item.add("NG", source=source, candidate=True, overrideHistory=[dict(entry, **damage, decision="NG")])
+    assert item.preview()["photos"]["defect"] == before["defect"] + 1
 
 
 def test_two_people_who_disagree_on_the_same_photo_hold(item):

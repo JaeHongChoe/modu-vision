@@ -176,7 +176,7 @@ def test_a_line_photo_kept_by_its_own_record_is_read_as_the_line_keeps_it(item, 
 # ---------------------------------------------------------------- a defect that was settled as good
 
 def said(actor, decision, revision, **more):
-    return dict(at=datetime.now(timezone.utc).isoformat(), actor=actor, decision=decision, revision=revision, **more)
+    return dict(at=datetime.now(timezone.utc).isoformat(), actor=actor, decision=decision, previous=None, revision=revision, **more)
 
 
 OPENED = [said("first", "OK", 1, act=dict(kind="decide", verdict="OK", pending=True), secondCheck="pending"),
@@ -207,6 +207,7 @@ OPENED = [said("first", "OK", 1, act=dict(kind="decide", verdict="OK", pending=T
          "nameless-correction", "undo-of-a-dispute", "undo-brings-no-pass-back"])
 def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, missed):
     ready(item)
+    history = [dict(entry, revision=place) for place, entry in enumerate(history, 1)]
     verdict = history[-1]["decision"]
     item.add(verdict, candidate=True, name="settled.png", partId="settled", overrideHistory=history)
     sheet = item.preview()

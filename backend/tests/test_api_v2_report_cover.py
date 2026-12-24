@@ -145,6 +145,9 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
                    (json.dumps(dict(verdict="OK", prediction="normal")),))
         db.execute("insert into photos values(4,'d.png',?,null,null,null)",
                    (json.dumps(dict(verdict="REVIEW", prediction="defect")),))
+        db.execute("create table decisions(pid integer,revision integer,event text,previous text,decision text,actor text,at text)")
+        db.execute("insert into decisions values(1,1,'decision',null,'OK','process-token','2026-12-02T01:00:00Z')")
+        db.execute("insert into decisions values(2,1,'decision',null,'NG','검토자','2026-12-02T02:00:00Z')")
     (root / "2").write_bytes(png())
     book = ledger()
     ref = book.submit(dict(workspace_id="local", project_id=project["id"], actor_id="test", mode="local"),

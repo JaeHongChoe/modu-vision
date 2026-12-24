@@ -165,15 +165,20 @@ def _name(run, pid):
 def history(root, created, *, trial=False, deleted=()):
     """What earlier inspections hold against a new photo, by its picture and by its name. A photo whose evidence cannot be
     read holds its name, and its picture where that is known; it never stops the inspection that asks. Neither does an
-    inspection whose file is damaged (``_by_ledger``)."""
-    from . import unstarted
+    inspection whose file is damaged or does not open (``_by_ledger``)."""
+    from . import store, unstarted
 
     records = {}
     for previous in root.parent.iterdir():
-        if (previous == root or previous.name in deleted or previous.is_symlink() or previous.name.startswith(".")
-                or not (previous / "run.sqlite").is_file()):
+        if previous == root or previous.name in deleted or previous.is_symlink() or previous.name.startswith("."):
             continue
+        there = store.run_file(previous)
+        closed = None if there else unstarted.does_not_open(previous)
+        if not there and closed is None:
+            continue   # never made, or gone
         try:
+            if closed is not None:
+                raise closed
             found = _earlier(previous, created, trial)
         except unstarted.UNREADABLE as exc:
             if unstarted.passing(exc):
@@ -188,18 +193,21 @@ def history(root, created, *, trial=False, deleted=()):
 
 
 def _by_ledger(directory, run, trial):
-    """The same of an inspection whose file is damaged, from the project's decision records: every photo of it that its
-    record does not pass holds its picture and its name. Nothing is known of its regions, so none is copied, and no pass
-    is (``carried.source_facts``). What people decided on its photos is read from the ledger in any case."""
-    from . import decision_records
+    """The same of an inspection whose file is damaged or does not open, from the project's decision records: every photo of
+    it that is no pass now holds its picture and its name. The word that a record keeps does not say that: a pass can be
+    held (``decision_records.pass_held``: nobody signed it, its second person is missing), and holds them like every
+    re-check (J4-3). Nothing is known of its regions, so none is copied, and no pass is (``carried.source_facts``). What
+    people decided on its photos is read from the ledger in any case."""
+    from . import decision_records, store
     from .record_recovery import readable
 
-    out = []
+    out, state = [], store.metadata(dict(project_dir=str(directory.parent)))[0]
     with decision_records.reading(directory) as db:
         for (body,) in db.execute("select body from mes.decisions where id>=? and id<?", (run + "-", run + ".")):
             record = readable(body)
             verdict = (record or {}).get("verdict")
-            if record is None or verdict == "합격" or str(verdict).startswith("분류 · "):
+            if (record is None or str(verdict).startswith("분류 · ")
+                    or verdict == "합격" and decision_records.pass_held(record, state) is None):
                 continue
             pixels, name, pid = record.get("pixels"), record.get("name"), record.get("rowId")
             facts = dict(fingerprint=None, pixels=pixels if isinstance(pixels, str) else None, regions=[], sourceRun=None,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import decision_records, field_evidence, inspection_region
+from . import decision_records, field_evidence, history_entries, inspection_region
 from .errors import ApiV2Error
 
 REVIEW = ("재검", "REVIEW")
@@ -53,7 +53,8 @@ def _paths(names):
 _READ = f"""select at, id, json_extract(body,'$.modelId')=:model,
     case when json_extract(body,'$.modelId')=:model then json_extract(body,{_paths(FIELDS)})
          else json_extract(body,{_paths(LINKS)}) end,
-    json_type(body,'$.policy.reviewThreshold') is not null
+    json_type(body,'$.policy.reviewThreshold') is not null,
+    case when json_extract(body,'$.modelId')=:model then {history_entries.UNSUPPORTED_GOOD} end
     from mes.decisions where (at,id)>(:at,:id) order by at, id limit {PAGE}"""
 
 
@@ -71,7 +72,7 @@ def read_records(db, model, links=None):
     """Every ledger record of the model, without pictures, regions or input statistics, in arrival order. ``links``
     receives what joins the records of other models to a part or a picture. Those are no evidence; they only join."""
     rows = []
-    for own, raw, has_policy in _pages(db, model):
+    for own, raw, has_policy, unsupported in _pages(db, model):
         if not own:
             if links is not None:
                 did, digest, part, bundle, linked, group = json.loads(raw)
@@ -95,7 +96,7 @@ def read_records(db, model, links=None):
             # The first person's pass waits for the second one, who may not learn of it from any figure: the record
             # reads exactly as one that nobody decided.
             history.pop()
-        item["history"] = history
+        item["history"], item["unsupportedGood"] = history, bool(unsupported)
         rows.append(item)
     return rows
 
@@ -117,6 +118,8 @@ def verdict_state(item, state):
         return "none"
     if item.get("verdict") in REVIEW:
         return "pending"
+    if human == "OK" and item.get("unsupportedGood"):
+        return "pending"  # its own history does not support the good (``history_entries.supports_good``): no evidence
     if item.get("source") == "api" and (item.get("lineSecondCheck") or {}).get("state") in ("pending", "disagreed"):
         return "pending"
     if item.get("decisionSourceRun") is not None or item.get("carriedDecision") is not None or not history:
@@ -180,8 +183,9 @@ def opinions_held(history):
 
 def overruled(item, state):
     """Whether a pass stands over a reject opinion that somebody still holds, and fewer than two people said pass.
-    One person's settlement does not turn a defect somebody found into a good part."""
-    if verdict_state(item, state) != "OK":
+    One person's settlement does not turn a defect somebody found into a good part, and neither does a pass that its own
+    record does not support."""
+    if verdict_state(dict(item, unsupportedGood=False), state) != "OK":
         return False
     held = list(opinions_held(item["history"]).values())
     if "NG" not in held or held.count("OK") > 1:
