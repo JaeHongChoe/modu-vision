@@ -109,6 +109,9 @@ export default async function globalSetup() {
       VISION_AI_STUDIO_API_TOKEN: token,
       MODU_GETITUNE_PYTHON: enginePython(),
       MODU_GETITUNE_PRETRAINED: '0',
+      // 폴더 시험용 계정 저장소 때문에 팀 설치로 보이지만 계정도 예약 백업도 없는 서버다.
+      // 끄지 않으면 첫 백업이 없다는 운영 알림이 모든 시험 프로젝트에 끼어든다.
+      MODU_BACKUP_MAX_AGE_SECONDS: '0',
       // 사진 쌍 복원 학습 환경: 엔진 환경(torch·onnxruntime가 있다)을 그대로 쓴다. 따로 지정하면 그 환경.
       MODU_ENHANCEMENT_PYTHON:
         process.env.MV_E2E_ENHANCEMENT_PYTHON ??
