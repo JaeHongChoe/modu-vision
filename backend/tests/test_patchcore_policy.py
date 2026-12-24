@@ -40,7 +40,7 @@ def test_transitive_grouping_keeps_mixed_parts_out_of_training():
     assert set(split.values()) == {"train", "val", "test"}
 
 
-def test_missed_independent_defect_suspends_ok_and_scope_limits_override():
+def test_missed_independent_defect_suspends_ok_and_no_stored_override_lifts_it():
     from backend.api.v2.anomaly import assessment, decision
 
     rows = [
@@ -49,12 +49,14 @@ def test_missed_independent_defect_suspends_ok_and_scope_limits_override():
     ]
     facts = assessment(rows, {}, "model")
     assert facts["reason"] == "independent_defect_missed"
+    # An override stored by an earlier version is a record only: it never lifts the hold, for any model.
     override = dict(modelId="model", threshold=0.5, reason=facts["reason"])
     state = dict(autoOkOverride=override)
     assert decision(0.1, facts) == "REVIEW"
-    assert decision(0.1, assessment(rows, state, "model")) == "OK"
+    assert assessment(rows, state, "model")["autoOkOverride"] is None
+    for model_id in ("model", "retrained"):
+        assert decision(0.1, assessment(rows, state, model_id)) == "REVIEW"
     assert decision(None, assessment(rows, state, "model")) == "REVIEW"
-    assert decision(0.1, assessment(rows, state, "retrained")) == "REVIEW"
 
 
 def test_native_tiles_cover_bottom_right_and_overlay_keeps_weak_signals():

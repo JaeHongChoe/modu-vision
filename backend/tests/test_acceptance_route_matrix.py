@@ -116,10 +116,11 @@ def test_a_line_key_reaches_only_its_own_infer(team):
         checked += 1
         concrete = fill(path).replace("12345678", first, 1)
         response = bare.request(method, concrete, headers={"Authorization": f"Bearer {key}"})
-        own_infer = method == "POST" and concrete == f"/api/v2/projects/{first}/models/12345678/infer"
+        own_line_route = method == "POST" and concrete in (f"/api/v2/projects/{first}/models/12345678/infer",
+                                                            f"/api/v2/projects/{first}/line-commissioning")
         # A line key is not a session: every other route answers as if no credential came (401). Its own project's
-        # infer route accepts it and reaches the handler (here: no such model).
-        if own_infer != (response.status_code not in (401, 403)):
+        # infer route and commissioning window accept it and reach the handler (here: no such model, no body).
+        if own_line_route != (response.status_code not in (401, 403)):
             raise AssertionError(f"{method} {path} -> {concrete} got {response.status_code}")
     # A key issued for another project is not a credential for this one: same 401 as no key.
     assert checked >= 200, checked
@@ -127,6 +128,9 @@ def test_a_line_key_reaches_only_its_own_infer(team):
                       headers={"Authorization": f"Bearer {key}"})
     assert other.status_code == 401
     assert bare.post(f"/api/v2/projects/{second}/models/12345678/infer").status_code == 401
+    window = bare.post(f"/api/v2/projects/{second}/line-commissioning", headers={"Authorization": f"Bearer {key}"},
+                       json={"run": "0123456789abcdef", "seconds": 60})
+    assert window.status_code == 401
 
 
 def test_every_role_is_refused_where_the_policy_excludes_it(team):
@@ -178,8 +182,9 @@ def test_every_role_is_refused_where_the_policy_excludes_it(team):
             action = ROUTES[name]
             concrete = fill(template).replace("12345678", created["id"], 1)
             status = client.request(method, concrete, headers=headers, json={}).status_code
-            if method == "POST" and template.endswith("/models/{model_id}/infer"):
-                # On the team listener this route takes only a line key: a signed-in session is no credential there.
+            if method == "POST" and (template.endswith("/models/{model_id}/infer")
+                                     or template.endswith("/line-commissioning")):
+                # On the team listener these routes take only a line key: a signed-in session is no credential there.
                 if status != 401:
                     wrong.append((role, method, template, "line-key-only", status))
                 continue
