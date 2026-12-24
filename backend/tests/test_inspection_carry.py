@@ -470,12 +470,13 @@ def test_carried_rows_never_count_in_field_summary():
     cfg = config()
     a = dict(key=cfg["key"], config=cfg, bundle="b1", group=None, scope="r", visual=None, seed="00", draw="00",
              stream="held", excluded=False, wouldPass=False, suspended=True, automaticPass=False, percent=5, newBundle=True)
-    original = dict(fieldAssignment=a, photoHash="h", humanVerdict="NG", decisionSourceRun=None,
-                    overrideHistory=[dict(at="1", decision="NG")])
+    said = dict(pid=1, event="decision", revision=1, previous=None, decision="NG", actor="first")
+    original = dict(fieldAssignment=a, photoHash="h", rowId=1, humanVerdict="NG", decisionSourceRun=None,
+                    overrideHistory=[dict(said, at="2026-01-01T00:00:00Z")])
     carried = dict(fieldAssignment=dict(a, newBundle=False), photoHash="h", humanVerdict="NG",
                    decisionSourceRun="run1", overrideHistory=[])
-    later = dict(fieldAssignment=dict(a, bundle="b2"), photoHash="k", humanVerdict="NG", decisionSourceRun=None,
-                 overrideHistory=[dict(at="2", decision="NG")])
+    later = dict(fieldAssignment=dict(a, bundle="b2"), photoHash="k", rowId=1, humanVerdict="NG", decisionSourceRun=None,
+                 overrideHistory=[dict(said, at="2026-01-02T00:00:00Z")])
     assert evidence.summarize([original, carried, later]) == evidence.summarize([original, later])
     assert evidence.summarize([original, carried, later])["caught"] == 2
 

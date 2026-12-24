@@ -130,7 +130,8 @@ def test_withdrawal_removes_favorable_evidence_and_preserves_an_audit_stop(tmp_p
         at = "2026-01-01T00:00:00+00:00"
         record = dict(decisionId="run-1", source="watch", time=at, modelId="m", runId="run", rowId=1,
                       project="p", fieldAssignment=assigned, photoHash="photo", reasons=["operator_decision"],
-                      humanVerdict="NG", verdict="불합격", overrideHistory=[dict(at=at, decision="NG")])
+                      humanVerdict="NG", verdict="불합격", overrideHistory=[dict(
+                          pid=1, event="decision", revision=1, previous=None, decision="NG", actor="first", at=at)])
         decision_records.save(db, record)
         before = field_evidence.read(db, cfg["key"])
         assert before["caught"] == int(not would_pass) and before["missed"] == int(would_pass)
