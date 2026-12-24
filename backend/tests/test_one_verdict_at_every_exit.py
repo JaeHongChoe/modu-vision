@@ -30,8 +30,8 @@ from urllib.parse import urlencode
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, model_binding,
-    opinions, pass_stops, store, verdicts,
+    carried, decision_records, drift_watch, evaluation_orientation, field_evidence, inspection, inspection_region,
+    live_copies, model_binding, opinions, pass_stops, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -1247,7 +1247,8 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     def evaluated(missed):
         with store.transaction(case.project) as state:
             state["jobs"][model]["frozenResults"] = dict(
-                split="val", confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
+                {evaluation_orientation.READ: True}, split="val",
+                confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
 
     photos = json.dumps([dict(file="good/a.png", split="train", label="good", sha256="a" * 64)]).encode()
     frozen = directory / "family-inputs" / ("anomaly-v2-" + hashlib.sha256(photos).hexdigest())
@@ -1280,6 +1281,35 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     assert followed_copy(seen) == PASS
     (frozen / "photos.json").write_bytes(b"[]")
     assert followed_copy(seen) == REVIEW
+
+
+def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_pass(reviewers, monkeypatch):
+    """The same evaluation of a whole-photo classification model, with and without the record that it read the photos
+    upright, as inspection does (``evaluation_orientation``). Without it nothing says that it measured the pictures that
+    inspection judges, so the pass stands only while the record is there."""
+    from backend.tests.test_operating_model import stand_in_weights
+
+    case, model = Case(reviewers, monkeypatch), "job_read_upright"
+
+    def evaluated(**record):
+        with store.transaction(case.project) as state:
+            state["jobs"][model]["frozenResults"] = dict(
+                record, split="val", confusion=dict(labels=["NG", "OK"], cells=[[30, 0], [0, 30]]))
+
+    stand_in_weights(case.project, model)
+    with store.transaction(case.project) as state:
+        store.add_job(state, model, "training", last_state="done")
+        state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    evaluated(**{evaluation_orientation.READ: True})
+    stand_in(monkeypatch, model_pass)
+    case.run = upload(case.api, case.base, ["part.png"], model=model)
+    terminal(case.api, case.run)
+    assert case.project["task"] == "classification"
+    assert followed_copy(case) == PASS
+    evaluated()
+    assert followed_copy(case) == REVIEW
+    evaluated(**{evaluation_orientation.READ: True})
+    assert followed_copy(case) == PASS
 
 
 @pytest.mark.parametrize("word,shown", [("OK", REVIEW), ("NG", "불합격")])
