@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { serverFolders } from '../src/messages.inspect';
@@ -8,6 +8,32 @@ type Registry = {
   roots: string[];
   items: { id: string; name: string; input: string | null; output: string | null }[];
 };
+
+test('도우미를 연 화면 너비에서도 등록 폴더의 상태와 작업 단추를 한눈에 확인한다', async ({
+  page,
+}) => {
+  // 1366 화면에서 도우미가 차지하는 392픽셀을 뺀 실제 본문 너비다.
+  await page.setViewportSize({ width: 974, height: 768 });
+  await page.goto('/admin/folders');
+  const table = page.locator('table.folder-table');
+  const row = table.getByRole('row').filter({ hasText: '라인 1 입고' }).first();
+  await expect(row.getByRole('rowheader')).toHaveText('라인 1 입고');
+  await page.evaluate(() => document.fonts.ready);
+  const width = await table.evaluate((t) => t.parentElement!.clientWidth);
+  expect(width).toBeLessThan(736);
+  expect(await table.evaluate((t) => t.parentElement!.scrollWidth)).toBe(width);
+  for (const name of [/이름 변경/, /등록 해제/]) {
+    await expect(row.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+  }
+  expect(
+    await row
+      .locator('th,td')
+      .evaluateAll((cells) => cells.map((c) => c.scrollWidth - c.clientWidth)),
+  ).toEqual([0, 0, 0, 0, 0]);
+  await row.getByRole('button', { name: /이름 변경/ }).click();
+  await expect(row.getByRole('button', { name: '취소' })).toBeInViewport({ ratio: 1 });
+  expect(await table.evaluate((t) => t.parentElement!.scrollWidth)).toBe(width);
+});
 
 /** 관리 · 서버 폴더를 진짜 백엔드의 등록 API로 걷는다. 폴더는 시험 임시 폴더 안에 만든다. */
 test('서버 폴더: 기존 설정을 이관해 보이고, 새 폴더를 등록·이름 변경·해제하면 서버 등록이 같다', async ({
@@ -65,6 +91,25 @@ test('서버 폴더: 기존 설정을 이관해 보이고, 새 폴더를 등록�
   await expect(page.getByText("'e2e 입력' 등록을 해제했습니다.")).toBeVisible();
   registry = await api<Registry>('/server/inspection-folders');
   expect(registry.items.some((f) => f.id === added?.id)).toBe(false);
+});
+
+test('확인 파일이 없어진 복사 폴더는 관리자가 확인해야 다시 쓰고, 처음 번호를 그대로 돌려받는다', async ({
+  page,
+}) => {
+  const mark = join(process.env.MV_E2E_INSPECT_OUT as string, 'modu-vision-folder.txt');
+  const first = readFileSync(mark, 'utf8');
+  rmSync(mark);
+  await page.goto('/admin/folders');
+  const row = page.locator('table.folder-table').getByRole('row').filter({ hasText: '검사 보관' });
+  await expect(row).toContainText('서버가 넣은 확인 파일(modu-vision-folder.txt)이 없습니다');
+  await row.getByRole('button', { name: '복사 폴더 확인' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('먼저 공유 폴더가 연결되어 있는지 확인하고');
+  await expect(dialog).toContainText(process.env.MV_E2E_INSPECT_OUT as string);
+  await dialog.getByRole('button', { name: '등록한 폴더가 맞음' }).click();
+  await expect(page.getByText("'검사 보관'의 복사 폴더를 확인했습니다.")).toBeVisible();
+  await expect(row.getByRole('button', { name: '복사 폴더 확인' })).toHaveCount(0);
+  expect(readFileSync(mark, 'utf8')).toBe(first);
 });
 
 test('등록 성공 안내가 다음 입력이나 거절 사유를 가리지 않는다', async ({ page }) => {
@@ -209,7 +254,7 @@ test('같은 폴더의 복사 표시 이름만 바뀌어도 요청한 이름과 
       await expect(warning).toContainText('현재 표시 이름 · ' + current);
       await expect(warning).toContainText(input);
       await expect(warning).toContainText(output);
-      await page.unroute('**' + path);
+      await page.unrouteAll({ behavior: 'wait' });
     }
   } finally {
     await api(path, undefined, 'DELETE');
@@ -740,7 +785,7 @@ test('끝 공백 뒤에 빗금을 붙여 등록하다가 응답이 끊겨도 서
   const registered = (await api<Registry>(path)).items.filter((row) => row.input === input);
   expect(registered).toHaveLength(1);
   try {
-    await page.unroute('**' + path);
+    await page.unrouteAll({ behavior: 'wait' });
     await reload.click();
     await expect(page.getByRole('rowheader', { name: '경로 응답 확인' })).toBeVisible();
     await expect(name).toHaveValue('');
@@ -911,7 +956,7 @@ test('서버에서 폴더 등록·이름 변경·해제를 끝낸 뒤 응답이 
   await expect(add).toBeDisabled();
   const original = await load();
   expect(original?.name).toBe('응답 확인용');
-  await page.unroute('**' + list);
+  await page.unrouteAll({ behavior: 'wait' });
   await reload.click();
   await expect(row).toContainText('응답 확인용');
   await expect(label).toHaveValue('');
@@ -925,7 +970,7 @@ test('서버에서 폴더 등록·이름 변경·해제를 끝낸 뒤 응답이 
   await expect(edit).toHaveValue('수정 후');
   await expect(save).toBeDisabled();
   expect((await load())?.name).toBe('수정 후');
-  await page.unroute('**' + path);
+  await page.unrouteAll({ behavior: 'wait' });
   await reload.click();
   await expect(row).toContainText('수정 후');
   await remove.click();
@@ -936,7 +981,7 @@ test('서버에서 폴더 등록·이름 변경·해제를 끝낸 뒤 응답이 
   await expect(row).not.toContainText('사용 가능');
   await expect(row).toContainText('상태 미확인');
   expect(await load()).toBeUndefined();
-  await page.unroute('**' + path);
+  await page.unrouteAll({ behavior: 'wait' });
   await reload.click();
   await expect(row).toHaveCount(0);
 });

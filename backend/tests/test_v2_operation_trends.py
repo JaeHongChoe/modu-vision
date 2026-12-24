@@ -3,6 +3,7 @@ import csv
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import os
 import unicodedata
 from zoneinfo import ZoneInfo
 from unicodedata import normalize
@@ -11,6 +12,7 @@ import pytest
 
 from backend.api.v2 import operation_trends as trends
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
+from backend.tests.whole_records import drawn
 
 
 def at(days_ago=0, hour=3):
@@ -31,10 +33,18 @@ def line(did, verdict, *, model_verdict="OK", human=None, when=None, part=None, 
     if would_pass is not None:
         item["modelWouldPass"] = would_pass
     if stream:
-        item["fieldAssignment"] = dict(stream=stream)
+        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m"), stream=stream)
     if human:
         item["initialVerdict"] = extra.get("initialVerdict", "재검")
     return item
+
+
+def decided(item):
+    """The record with the action its person's verdict comes from: a verdict nobody gave is none (``verdicts.line``)."""
+    said = dict(actor="reviewer", at=item["time"], revision=1, decision=item["humanVerdict"], previous=None)
+    if item["source"] != "api":
+        said.update(event="decision", pid=int(item["decisionId"].rpartition("-")[2]))
+    return dict(item, overrideHistory=[said])
 
 
 def test_fact_of_line_and_folder_records():
@@ -238,17 +248,18 @@ def test_existing_partial_facts_are_reconciled_without_reclassifying_valid_decis
         assert db.execute("select body from mes.decisions where id='damaged'").fetchone()[0] == "{"
 
 
-def test_trends_days_pareto_and_hold(server):
+def test_trends_days_pareto_and_hold(server, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
     app, api = server
     pid, _, directory, ledger = seed(app, api)
     records = [
         line("p1", "합격", when=at(0)), line("p2", "합격", when=at(0)),
         line("f1", "불합격", model_verdict="NG", regions=[{"cls": "scratch"}], when=at(0)),
         line("f2", "불합격", model_verdict="NG", regions=[{"cls": "scratch"}, {"cls": "dent"}], when=at(1)),
-        line("h1", "합격", human="OK", when=at(1)),
-        line("h2", "불합격", human="NG", when=at(1), part="LOT-7781-A", fieldImageAvailable=True),
+        decided(line("h1", "합격", human="OK", when=at(1))),
+        decided(line("h2", "불합격", human="NG", when=at(1), part="LOT-7781-A", fieldImageAvailable=True)),
         line("h3", "재검", when=at(2)),
-        line("audit", "합격", human="OK", stream="audit", when=at(2)),
+        line("audit", "합격", stream="audit", initialVerdict="재검", when=at(2)),
         line("trial", "불합격", model_verdict="NG", trial=True, when=at(0)),
         line("old", "합격", when=at(40)),
     ]
@@ -270,16 +281,115 @@ def test_trends_days_pareto_and_hold(server):
     assert hold["lastMissDay"] == yesterday["day"] and hold["firstHeldDay"] == before["day"]
     miss, = hold["misses"]
     assert miss["decisionId"] == "h2" and miss["imageUrl"].endswith("/line-decisions/h2/photo")
-    # The same instant is counted on the viewer's day.
+    # The reader cannot change a shift's date. Only the installation determines the day.
     late = line("late", "합격", when=(datetime.now(timezone.utc).replace(hour=23, minute=30) - timedelta(days=3)).isoformat())
     with ledger.connection(directory) as db:
         ledger.save(db, late)
     utc = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
     seoul = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "Asia/Seoul"}).json()
     assert utc["days"][-4]["total"] == 1
+    assert seoul == utc
+    monkeypatch.setenv("TZ", "Asia/Seoul")
+    local = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
+    assert local["timeZone"] == "Asia/Seoul"
     assert any(day["day"] == (datetime.fromisoformat(late["time"]) + timedelta(hours=9)).date().isoformat()
-               and day["total"] >= 1 for day in seoul["days"])
+               and day["total"] >= 1 for day in local["days"])
     assert api.get(f"/api/v2/projects/{pid}/operation-trends?days=367").status_code == 422
+
+
+@pytest.mark.parametrize("counted", ("held_ok", "held_ng"))
+def test_a_waiting_pass_leaves_the_passed_only_when_it_was_counted_there(server, monkeypatch, counted):
+    """A held photo whose pass waits for a second person is open. A rule that already counts it as a miss (a defect
+    opinion on it stands) is not corrected a second time: no count goes below nothing."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    from backend.api.v2 import store
+    with store.transaction(project) as state:
+        state["secondCheckPercent"] = 100
+    if counted == "held_ng":
+        monkeypatch.setattr(trends, "held_as", lambda row: "held_ng" if row["held"] else None)
+    when = at(0)
+    row = dict(line("run-1", "합격", human="OK", when=when), source="run", runId="run", rowId=1, modelWouldPass=True,
+               overrideHistory=[dict(event="decision", pid=1, revision=1, actor="one", at=when, decision="OK", previous=None)])
+    with ledger.connection(directory) as db:
+        ledger.save(db, row)
+    hold = api.get(f"/api/v2/projects/{pid}/operation-trends?days=2").json()["hold"]
+    assert (hold["held"], hold["confirmedPass"], hold["confirmedFail"], hold["open"]) == (
+        (1, 0, 0, 1) if counted == "held_ok" else (1, 0, 1, 0)), hold
+
+
+@pytest.mark.parametrize(("setting", "offset"), [("Asia/Seoul", 540), ("Asia/Kathmandu", 345)])
+def test_server_midnight_is_shared_by_totals_ledger_search_and_drift(server, monkeypatch, setting, offset):
+    from backend.api.v2.routing_forecast import daily_volume
+
+    monkeypatch.setenv("TZ", setting)
+    _, api = server
+    pid, project, directory, ledger = seed(*server)
+    base = f"/api/v2/projects/{pid}"
+    headers = {"X-Modu-Timezone": "America/Los_Angeles"}
+    stamp = api.get(base + "/operation-day", headers=headers)
+    assert stamp.status_code == 200, stamp.text[:180]
+    clock = stamp.json()
+    assert clock["timeZone"] == setting
+    lower, upper = (datetime.fromisoformat(clock[k]) for k in ("start", "end"))
+    assert lower <= datetime.fromisoformat(clock["now"]) < upper
+    assert lower + timedelta(minutes=offset) == datetime.fromisoformat(clock["day"] + "T00:00:00+00:00")
+    assert upper - lower == timedelta(days=1)
+    tick = timedelta(microseconds=1)
+    with ledger.connection(directory) as db:
+        for key, when in (("before", lower - tick), ("first", lower), ("last", upper - tick), ("after", upper)):
+            ledger.save(db, line(key, "재검", when=when.isoformat()))
+    bounds = dict(start=clock["start"], end=clock["end"])
+    assert api.get(base + "/decision-summary", params=bounds, headers=headers).json()["inspected"] == 2
+    for path, params in (("/decisions", dict(newestFirst=True)), ("/decision-search", dict(q=".png"))):
+        records = api.get(base + path, params=dict(bounds, **params), headers=headers).json()["items"]
+        assert [r["decisionId"] for r in records] == ["last", "first"]
+    for path, count in (("/operation-trends", "total"), ("/drift", "volume")):
+        result = api.get(base + path, params=dict(days=2), headers=headers).json()
+        assert result["timeZone"] == setting and result["days"][-1]["day"] == clock["day"]
+        assert [d[count] for d in result["days"]] == [1, 2]
+    assert daily_volume(project) == (2, 2)
+
+
+def test_a_korean_site_counts_its_own_days_across_the_utc_midnight(server, monkeypatch):
+    """The server runs in UTC (as the tests do, see backend/conftest.py) and MV_TIMEZONE names the site's zone.
+    A Korean day runs from 15:00 UTC to 15:00 UTC; the UTC midnight (09:00 in Korea) splits nothing."""
+    from datetime import date, time as clock_time
+
+    assert os.environ["TZ"] == "UTC"
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
+    _, api = server
+    pid, _, directory, ledger = seed(*server)
+    base = f"/api/v2/projects/{pid}"
+    clock = api.get(base + "/operation-day").json()
+    assert clock["timeZone"] == "Asia/Seoul"
+    today = date.fromisoformat(clock["day"])
+    midnight = datetime.combine(today, clock_time(0), ZoneInfo("Asia/Seoul"))
+    stamps = {"yesterday-last": midnight - timedelta(minutes=1), "today-first": midnight + timedelta(minutes=1),
+              "before-utc-midnight": midnight + timedelta(hours=8, minutes=59),
+              "after-utc-midnight": midnight + timedelta(hours=9, minutes=1)}
+    utc = {key: when.astimezone(timezone.utc) for key, when in stamps.items()}
+    assert utc["before-utc-midnight"].date() != utc["after-utc-midnight"].date()
+    assert utc["yesterday-last"].date() == utc["today-first"].date()
+    with ledger.connection(directory) as db:
+        for key, when in utc.items():
+            ledger.save(db, line(key, "재검", when=when.isoformat()))
+    result = api.get(base + "/operation-trends", params=dict(days=2)).json()
+    assert result["timeZone"] == "Asia/Seoul"
+    assert [(d["day"], d["total"]) for d in result["days"]] == [
+        ((today - timedelta(days=1)).isoformat(), 1), (today.isoformat(), 3)]
+
+
+@pytest.mark.parametrize(("day", "hours"), [("2026-03-08", 23), ("2026-11-01", 25)])
+def test_server_midnight_uses_the_zone_rules_on_each_date(monkeypatch, day, hours):
+    from backend.api.v2.operation_time import midnight_utc, server_zone
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    first = datetime.fromisoformat(day).date()
+    after = first + timedelta(days=1)
+    zone = server_zone()
+    assert midnight_utc(after, zone) - midnight_utc(first, zone) == timedelta(hours=hours)
+    assert trends.utc_bound(first, zone) == midnight_utc(first, zone).strftime("%Y-%m-%dT%H:%M")
 
 
 def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_evidence(server):
@@ -336,7 +446,7 @@ def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_
             db.execute("drop table mes.trend_run_reviews")
     assert report()["deletedPending"] == 3
     with ledger.connection(directory) as db:
-        put(ledger, db, photo(run, 1, "합격", human="OK"))
+        put(ledger, db, decided(photo(run, 1, "합격", human="OK")))
         put(ledger, db, photo(watch, 1, when="invalid"))
     repaired = report()
     assert repaired["uncertainRecords"] == 1 and repaired["openLineReviews"] is None
@@ -397,7 +507,7 @@ def test_previously_indexed_sorting_keeps_labels_and_pending_work_distinct(serve
     assert sum(day["verdictMix"].get("분류 · 재검", 0) for day in days) == 1
     assert sum(day["verdictMix"].get("분류 · NG", 0) for day in days) == 1
     assert [item["verdict"] for item in api.get(base + "/decisions").json()["items"]] == [
-        "분류 · 재검", "분류 · NG", "재검", "재검", "불합격", "합격"
+        "분류 · 재검", "분류 · NG", "재검", "재검", "불합격", "재검"   # no operating model: that pass may not leave now
     ]
     assert {item["decisionId"] for item in api.get(base + "/decision-search?verdict=재검").json()["items"]} == {
         "categories-3", "categories-4"
@@ -437,8 +547,9 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
     base = f"/api/v2/projects/{pid}/{endpoint}"
     query = {"q": ".png"} if endpoint == "decision-search" else {}
     when = "2026-02-01T03:04:00+00:00"
-    sample = dict(stream="audit", percent=100, photoScore=.78291, wouldPass=True, rejected=False)
-    first = dict(pid=1, event="decision", revision=3, decision="OK", actor="첫검토", at=when)
+    sample = drawn(key='["m"]', config=dict(modelId="m"), stream="audit", percent=100, photoScore=.78291,
+                  wouldPass=True, rejected=False)
+    first = dict(pid=1, event="decision", revision=1, decision="OK", actor="첫검토", at=when, previous=None)
     run_id = "b" * 32
     rows = [
         line("line", "재검", reasons=["audit_sample"]),
@@ -487,14 +598,18 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
     assert "후보 영역" in exported["complete"]["영역"]
     assert exported[run_id + "-1"]["두 사람 확인"] == "대기"
     assert exported["complete"]["두 사람 확인"] == ""
-    check_id = f"second/inspection/{run_id}-1/3"
+    check_id = f"second/inspection/{run_id}-1/1"
+    # J2 (fx-verdict-6, 118fc10ac): an agreement is stored with the value agreed with; one without a verdict of its own
+    # is no agreement. The agreement here is stored as the product stores it now.
     check = dict(id=check_id, item=check_id, kind="second", source="inspection", action="agree",
-                 firstReviewer="첫검토", who="다음검토", photoId="1", run=run_id, decision="OK", at=when)
+                 firstReviewer="첫검토", who="다음검토", photoId="1", run=run_id, decision="OK", verdict="OK", at=when)
     for change, outcome in [
         ({"decision": "NG"}, "unmatched"),
         ({"who": "첫검토"}, "unmatched"),
-        ({"id": check_id[:-1] + "1"}, "unmatched"),
-        ({"action": "disagree"}, "disagreed"),
+        ({"id": check_id[:-1] + "2"}, "unmatched"),
+        # A disagreement undoes the decision it answers; on a decision that stands it was taken back, and the
+        # decision waits for its second person again (review_claims.answered).
+        ({"action": "disagree"}, "pending"),
         ({}, "agreed"),
     ]:
         with store.transaction(project) as state:
@@ -515,7 +630,8 @@ def test_blind_export_waits_for_current_audit_and_its_second_reviewer(server, en
         assert stored["modelWouldPass"] and stored["prediction"] == "검사 후보"
 
 
-def test_search_download_follows_filters_cursor_and_reader_time_zone(server):
+def test_search_download_follows_filters_cursor_and_site_time_zone(server, monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     from backend.api.v2.display_names import timed_name
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -532,7 +648,8 @@ def test_search_download_follows_filters_cursor_and_reader_time_zone(server):
     base = f"/api/v2/projects/{pid}"
     query = dict(q="검사-", field="part", limit=1, start=at(0, 0), verdict="불합격")
     for zone in ("Asia/Seoul", "UTC"):
-        headers = {"X-Modu-Timezone": zone}
+        monkeypatch.setenv("MV_TIMEZONE", zone)
+        headers = {"X-Modu-Timezone": "Europe/Berlin"}
         localized = timed_name("빠른 분류", created, ZoneInfo(zone))
         listed = api.get(base + "/decisions", headers=headers).json()["items"]
         assert listed[-1]["modelDisplayName"] == localized
@@ -543,8 +660,8 @@ def test_search_download_follows_filters_cursor_and_reader_time_zone(server):
         assert downloaded.headers["X-Next-Cursor"] == "3"
         assert downloaded.headers["X-Record-Count"] == "1"
         row, = csv.DictReader(io.StringIO(downloaded.content.decode("utf-8-sig")))
-        assert (row["사진"], row["부품 번호"], row["검사 구분"]) == ("3.png", "검사-3", "시험 검사 · 현장 판정 아님")
-        assert row["모델"] == localized and row["모델"].endswith(row["모델 생성 시각"])
+        assert (row["사진"], row["부품 번호"], row["검사 구분"]) == ("3.png", "검사-3", "비운영 검사 · 현장 판정 아님")
+        assert row["모델"] == localized and row["모델"].endswith(row[f"모델 생성 시각({zone})"])
         next_page = api.get(search, params=dict(query, format="jsonl", after=first["nextCursor"]), headers=headers)
         assert next_page.headers["X-Next-Cursor"] == ""
         assert next_page.headers["X-Record-Count"] == "1"

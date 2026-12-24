@@ -112,6 +112,7 @@ def test_team_line_authentication_and_export(team, monkeypatch):
     assert response.json()["reasons"] == ["not_found"]
     assert client.get(base+"/decisions",headers=token).status_code == 401
     assert client.get(base + "/decision-summary", headers=token).status_code == 401
+    assert client.get(base + "/operation-day", headers=token).status_code == 401
     headers = login(client, "admin")
     summary, = client.get(base + "/inference-keys").json()["items"]
     assert summary["useCount"] == 1 and summary["lastUsedAt"]
@@ -221,7 +222,8 @@ def test_line_rechecks_if_source_deleted_before_commit(server, source):
                 overrideHistory=[], policy={}, regions=[], reasons=["operator_decision"], verdict="합격",
                 fieldScoreValid=True, modelVerdict="REVIEW", decisionSourceRun="old" if source == "photo" else "another",
                 carriedDecision={"decision": "OK"}, regionDecisions=[{"sourceRun": "old" if source == "region" else "another"}])
-    line.record_line(project, item, data=data)
+    line.record_line(project, item, data=data,
+                     region_revision=None, wait_limit=None, deadline=None, answering=False)
     assert item["verdict"] == "재검" and item["reasons"] == ["changed_evidence"] and item["fieldImageAvailable"]
     assert not item["decisionSourceRun"] and not item["carriedDecision"] and not item["regionDecisions"]
 
@@ -244,10 +246,13 @@ def test_line_queue_includes_scored_rechecks_without_field_evidence_and_verifies
                 modelId="m", modelVersion=None, policyVersion=None, name="test.png", photoHash=digest,
                 overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict="재검",
                 fieldScoreValid=True, modelVerdict="REVIEW")
-    line_inference.record_line(project, dict(item), data=data)
+    line_inference.record_line(project, dict(item), data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     line_inference.record_line(project, dict(item, decisionId="b", reasons=["timeout"],
-                                             fieldScoreValid=False, modelVerdict=None), data=data)
-    line_inference.record_line(project, dict(item, decisionId="c", partId="둘째 부품"), data=data)
+                                             fieldScoreValid=False, modelVerdict=None), data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
+    line_inference.record_line(project, dict(item, decisionId="c", partId="둘째 부품"), data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     queue = base + "/review?kind=line"
     assert [r["id"] for r in api.get(queue).json()["items"]] == ["line/a", "line/c"]
     first, = api.get(queue + "&summary=true").json()["items"]
@@ -274,12 +279,22 @@ def test_line_queue_includes_scored_rechecks_without_field_evidence_and_verifies
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("UPDATE mes.field_images SET data=? WHERE digest=?", (png(8), digest))
     assert api.get(first["originalUrl"]).status_code == 409
-    assert api.put(path, headers=admin, json={"revision": 2, "verdict": "OK"}).status_code == 409
-    assert [r["revision"] for r in api.get(queue).json()["items"]] == [2, 0]
+    # The kept bytes are not the photo that was judged: the photo is refused, and the record is decided like one
+    # whose photo was not kept. A pass without the statement that the part itself was checked is not taken.
+    unchecked = api.put(path, headers=admin, json={"revision": 2, "verdict": "OK"})
+    assert unchecked.status_code == 422 and unchecked.json()["code"] == "part_check_required"
+    # Both stored bytes are that digest's (records a and c): they are listed after the records with a photo,
+    # marked, in arrival order.
+    listed = api.get(queue).json()["items"]
+    assert [(r["id"], r["revision"], r.get("photoUnreadable")) for r in listed] == [("line/a", 2, True), ("line/c", 0, True)]
+    assert all(r["photoAvailable"] is False and "originalUrl" not in r for r in listed)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("DELETE FROM mes.field_images WHERE digest=?", (digest,))
     assert api.get(first["originalUrl"]).status_code == 404
-    assert api.put(path, headers=admin, json={"revision": 2, "verdict": "NG"}).status_code == 404
+    # The photo is gone: a reject is still one action, and it is recorded as made without the photo.
+    rejected = api.put(path, headers=admin, json={"revision": 2, "verdict": "NG"})
+    assert rejected.status_code == 200 and rejected.json()["verdict"] == "불합격"
+    assert rejected.json()["overrideHistory"][-1]["photoUnreadable"] is True
 
 
 def test_idempotent_replay_and_conflict(team):
@@ -319,21 +334,26 @@ def test_rate_refusals_and_history_are_bounded(tmp_path, monkeypatch):
     item, = line_keys.list_keys(projects, "p")
     assert item["createdBy"] == "admin" and item["useCount"] == 121
 
-def test_unfinished_idempotent_line_request_can_resume_in_new_process(server, monkeypatch):
-    from backend.api.v2 import line_inference
+def test_unfinished_idempotent_line_request_can_resume_in_new_process(server):
+    from backend.api.v2 import line_answers
     from backend.api.v2.errors import ApiV2Error
     from backend.tests.test_operating_model import _project
 
     app, api = server
     pid = create(api)
     project = _project(app, pid)
-    assert line_inference.reserve(project, "part", "same-photo") is None
+
+    def take(photo, decision, owner="this-process"):
+        return line_answers.take_request(project, "part", photo, None, owner=owner, decision_id=decision, unproven=False,
+                                         only_key=lambda: True)
+
+    assert take("same-photo", "first") == (None, "first", False)
     with pytest.raises(ApiV2Error, match="아직 확정"):
-        line_inference.reserve(project, "part", "same-photo")
-    monkeypatch.setattr(line_inference, "_PROCESS_INSTANCE", "new-process")
-    assert line_inference.reserve(project, "part", "same-photo") is None
+        take("same-photo", "second")
+    # The same decision goes on: one request key never points to two.
+    assert take("same-photo", "third", owner="new-process") == (None, "first", False)
     with pytest.raises(ApiV2Error, match="다른 검사 요청"):
-        line_inference.reserve(project, "part", "different-photo")
+        take("different-photo", "fourth", owner="new-process")
 
 
 def test_interrupted_line_can_resume_after_restart(tmp_path):
