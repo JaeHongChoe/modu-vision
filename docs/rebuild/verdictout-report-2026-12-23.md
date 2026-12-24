@@ -1676,7 +1676,16 @@ In `test_field_tally_2026_12_24.py`, with line records made by the functions of 
 
 ### Marks
 
-`count-marks.py`: the merged head against `961fd1583`, six marks fewer and none new, all in re-check 6: J6-1, J6-4, J6-5, J6-6, J6-7 and J6-8. The seven marks of `test_crosscheck_linehard_2026_12_22.py` stay. No assertion of the line branch's tests changed.
+`count-marks.py`: the merged head against `961fd1583`, six marks fewer and none new, all in re-check 6: J6-1, J6-4, J6-5, J6-6, J6-7 and J6-8. The seven marks of `test_crosscheck_linehard_2026_12_22.py` stay. One assertion of the line branch's tests changed, by your ruling (below).
+
+### Two faults of the merge, found by the line branch's own test
+
+I ran `test_line_join_2026_12_23.py` for the first time with the final lists (hosted 51583336225). Two of its tests failed, both since `b532e7b50`.
+
+- **My fault, repaired in the product: `4e77b513d`, `decision_records.py`, lines 226 and 240, in `save`.** `save(evidence=False)` says that nothing the evidence counts has changed. My merge had asked that question only after `field_checks` was cleaned, so a record without a usable assignment lost its wait for the second person there. The question is asked first now. `test_nothing_is_counted_or_taken_out_of_the_count_without_evidence` is unchanged and passes.
+- **An expectation that J6-4 changes, by your ruling: line 495, in `test_a_change_of_a_line_record_is_noted_once_and_only_when_it_is_written`.** It is in the table of changed expectations below.
+
+**Found with your question about the gate, and repaired: `26385b7e3`.** A person's word on a line record whose assignment names no rule counted *every rule of its model from the first record on*. The record keeps its assignment, so each further word did it again. Section 24 names this as a place where the whole rule is still counted; at 90,596 records it is far outside the gate of R117 (measured below). Now such an act changes the count of each of these rules by that one record (`field_evidence.only_record`), and a record that a rule loses is taken out of its count alone. A rule is still counted anew in one case: the model came back into service and the record is no longer one of the rule. New test: `test_a_record_that_names_no_rule_is_counted_by_what_it_changes_under_every_rule`, two rules, 120 acts on damaged, repaired and moved records, compared with the definition for both rules after every act.
 
 ### C1 to C3: the cross-check of round 3c
 
@@ -1737,6 +1746,7 @@ New tests of C3: `test_line_dispute_2026_12_24.py` (16 cases: the act and the st
 | --- | --- | --- |
 | `test_differences_kept_beside_the_inspection` `[True-False]`, `[False-True]` | strict marks | pass: 재검, and a manager is asked |
 | `test_a_line_objection_and_an_earlier_photo` | strict mark | passes. Its line about the photo asked for `decision: REVIEW`, the hold shown over a standing pass. The pass is taken back now, so the photo has no decision, and the line reads `decision or verdict`. You had this by mail |
+| `test_line_join_2026_12_23.py`, line 495 (now 496); ruled by you on 2026-12-24 | `assert recounted == [{rule}]` | `assert recounted == [{rule, own}]`, with `own = recorded(project, first)["fieldAssignment"]["key"]` read before `damage()`. Since J6-4 a record whose assignment names no rule is read by every rule of its model, so the model's present rule is counted again as well. One count more, in the strict direction. Commit `b70f03f28` |
 | `with_agreements` in `test_earlier_records_2026_12_24.py` | without the trial state | the call has the new argument `trial`; no expectation changed |
 | `act_on` (a helper in `test_history_entries_line_2026_12_24.py`) | always states that the part was checked | sends it again without the statement where the line branch refuses one because there is a photo |
 | `test_who_stands_behind_the_new_good_after_a_start` | - | two assertions back (S1) |

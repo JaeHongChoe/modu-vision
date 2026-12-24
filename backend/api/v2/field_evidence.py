@@ -107,7 +107,8 @@ def schema(db):
     field_reviews.schema(db)
     db.execute("""create table if not exists mes.field_recounts(
         at real not null, units integer not null, gates_closed integer not null, reason text not null)""")
-    db.execute(f"""create index if not exists mes.field_unnamed on decisions(json_extract(body,'$.modelId')) where {_UNNAMED}""")
+    db.execute("drop index if exists mes.field_unnamed")   # of a development version: a record that is no JSON stopped it
+    db.execute(f"""create index if not exists mes.field_no_rule on decisions(json_extract(body,'$.modelId')) where {_UNNAMED}""")
     db.execute("""create table if not exists mes.field_behind(
         key text not null, id text not null, missed integer not null, primary key(key,id)) without rowid""")
     field_tally.schema(db)
@@ -549,11 +550,12 @@ def _records(db, key):
         union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?""", (key, model))
 
 
-# An assignment that names no rule (``_names_a_model``).
-_UNNAMED = f"""(coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and
+# An assignment that names no rule (``_names_a_model``). A record that is no JSON is none of them, and stops nothing here: this
+# is an index too, and a ledger may hold such a record when it is made.
+_UNNAMED = f"""case when json_valid(body) then coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' and
     case when {_type('key')} is 'text' then
         case when json_valid(json_extract(body,'$.fieldAssignment.key'))
-             then {blank("json_extract(body,'$.fieldAssignment.key')", "$[0]")} else 1 end else 1 end)"""
+             then {blank("json_extract(body,'$.fieldAssignment.key')", "$[0]")} else 1 end else 1 end else 0 end"""
 _READ = f"""json_object(
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),
