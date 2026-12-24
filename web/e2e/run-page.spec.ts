@@ -84,7 +84,8 @@ test('검사 목록: 이름을 눌러도 ‘열기’와 같은 검사가 열린
 
 test('검사 삭제 확인은 남은 재검 장수를 말한다', async ({ page }) => {
   await startFolderRun(page);
-  await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
+  // 진행 중에는 장수가 바뀐다. 끝난 뒤의 장수를 읽는다.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^검사를 마쳤지만/, {
     timeout: 20_000,
   });
   const left = await page.locator('.run-counts > div').last().locator('b').innerText();
