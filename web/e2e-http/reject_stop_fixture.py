@@ -54,7 +54,8 @@ def seed(project_dir):
                         runId="reject-samples", rowId=i + 1, name=f"reject-sample-{i}.png", modelVerdict="NG",
                         verdict="재검")
             ledger.save(db, item)
-            item["overrideHistory"].append(dict(at=at, decision="OK", actor="inspector"))
+            item["overrideHistory"].append(dict(pid=i + 1, revision=1, event="decision", previous=None, at=at, decision="OK",
+                                                actor="inspector"))
             item.update(humanVerdict="OK", verdict="합격")
             ledger.save(db, item)
         stop = calibration.safety_row(db, MODEL)

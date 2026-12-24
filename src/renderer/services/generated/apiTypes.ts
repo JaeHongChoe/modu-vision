@@ -4269,7 +4269,7 @@ export type StoppedProject = {
   projectId: string | null;
   name: string | null;
   since: string | null;
-  reason: "project_settings_unreadable" | "project_not_started" | "inspections_unreadable";
+  reason: "project_settings_unreadable" | "project_not_started" | "inspections_unreadable" | "project_summary_unavailable";
   message: string;
   inspections: Array<string>;
 };
