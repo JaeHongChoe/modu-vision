@@ -49,7 +49,9 @@ for (const [width, height] of [
     await expect(choice).toHaveValue('양품');
     const clear = async () => {
       await choice.selectOption({ index: 0 });
-      const confirmation = page.getByRole('alertdialog', { name: '양품 이름표를 변경하시겠습니까?' });
+      const confirmation = page.getByRole('alertdialog', {
+        name: '양품 이름표를 변경하시겠습니까?',
+      });
       await confirmation.getByRole('button', { name: '양품 이름표 변경', exact: true }).click();
       await expect(confirmation).toHaveCount(0);
     };
