@@ -14,6 +14,16 @@
   flex: 1 1 24em;
   margin: 0;
 }
+/* 낮은 창에서는 안내가 옆 칸의 글에 있다 (ReviewSight.tsx의 LOW). 가장 낮은 창에서도 여는 때 보이도록 파일 이름과 판정
+   바로 아래에 둔다. 영역이 표시된 사진은 자리가 더 좁아 재검 이유를 먼저 둔다. */
+.review-side:not(:has(> .carry-panel))
+  > .review-info:has(> .sight-note)
+  > :is(.name, .review-verdict) {
+  order: -2;
+}
+.review-side:not(:has(> .carry-panel)) > .review-info > .sight-note {
+  order: -1;
+}
 .zs-toolbar .btn.sight-mark {
   color: var(--review);
   font-weight: 600;

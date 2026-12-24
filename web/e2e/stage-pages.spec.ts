@@ -195,6 +195,31 @@ for (const size of [
     });
   });
 
+test('911×412: 여는 안내는 옆 칸에서 다 보이고, 닫아도 사진과 확정 단추가 움직이지 않는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 911, height: 412 });
+  await openReview(page);
+  const note = page.locator('.review-side .sight-note');
+  for (let i = 0; i < 10 && !(await note.isVisible()); i++) {
+    await page.locator('.review').getByText('사진을 불러오는 중').waitFor({ state: 'detached' });
+    await page.waitForTimeout(300);
+    if (!(await note.isVisible())) await page.keyboard.press(']');
+  }
+  await expect(note).toBeInViewport({ ratio: 0.98 });
+  await expect(page.locator('.sight-note')).toHaveCount(1);
+  const places = () =>
+    Promise.all(
+      ['.review-image', '.decide-btn.pass', '.decide-btn.fail'].map((part) =>
+        page.locator(`.review ${part}`).boundingBox(),
+      ),
+    );
+  const before = await places();
+  await note.getByRole('button', { name: '안내 닫기' }).click();
+  await expect(note).toHaveCount(0);
+  expect(await places()).toEqual(before);
+});
+
 test('모델과 다른 합격을 일부만 보고 누르면 두 사유를 한 안내로 말하고 두 번에 기록한다', async ({
   page,
 }) => {
