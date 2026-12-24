@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -812,8 +813,8 @@ def test_a_kept_photo_that_cannot_be_read_for_too_long_is_recorded_and_its_copy_
     inbox.scan(mode, 1067.1)
 
     def expected(seen, copy):
-        return "part.png", dict(verdict="REVIEW", reason="kept_photo_unreadable",
-                                processingError="kept_photo_unreadable", receivedAt=seen, keptFile=copy.name)
+        return "part.png", dict(verdict="REVIEW", reason="kept_photo_unused",
+                                processingError="kept_photo_unused", receivedAt=seen, keptFile=copy.name)
 
     recorded = [expected(1000., first), expected(1001., second)]
     assert inbox.photos() == recorded and digests(inbox) == [None, None] and received(inbox) == [1000., 1001.]
@@ -848,6 +849,42 @@ def test_an_answer_about_the_copy_ends_the_wait_at_once(inbox, answer, ending):
     (_, result), = inbox.photos()
     assert result["reason"] == ("replaced_before_inspection" if ending == "replaced" else "stopped_without_copy")
     assert "keptFile" not in result and watch.superseded(inbox.db) == 0 and kept not in spooled(inbox)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_photos_that_cannot_be_written_at_a_stop_leave_their_copies(inbox, closed, monkeypatch, mode):
+    """Also when the copies could not be read before, so that the write fails for the first time in a later round."""
+    inbox.publish(mode, 10)
+    inbox.scan(mode, 1000)
+    first, = spooled(inbox)
+    inbox.publish(mode, 11)
+    closed.add(".spool")
+    inbox.scan(mode, 1001)  # the first waits as one whose name was taken
+    second, = set(spooled(inbox)) - {first}
+    options, original = watch.Watch(folder="camera", publication=mode).model_dump(), Path.write_bytes
+
+    def full(path, data):
+        if path.parent == inbox.root:
+            raise OSError(errno.ENOSPC, "no space")
+        return original(path, data)
+
+    with monkeypatch.context() as storage:
+        storage.setattr(Path, "write_bytes", full)
+        watch.admit_stopped(inbox.root, inbox.db, options, 10 ** 6, None)
+        assert inbox.photos() == [] and watch.superseded(inbox.db) == 2
+        closed.clear()
+        with pytest.raises(OSError):
+            watch.admit_stopped(inbox.root, inbox.db, options, 10 ** 6, None)
+        assert inbox.photos() == [] and watch.superseded(inbox.db) == 2
+        watch.admit_stopped(inbox.root, inbox.db, options, 10 ** 6, None, without_copy=True)
+    recorded = [("part.png", dict(verdict="REVIEW", reason="kept_photo_unused", processingError="kept_photo_unused",
+                                  receivedAt=seen, keptFile=copy.name))
+                for seen, copy in ((1000., first), (1001., second))]
+    watch.admit_stopped(inbox.root, inbox.db, options, 10 ** 6, None)  # the storage works again
+    watch.clean_spool(inbox.root, inbox.db)
+    assert inbox.photos() == recorded and digests(inbox) == [None, None] and watch.superseded(inbox.db) == 0
+    assert first.read_bytes() == picture(10) and second.read_bytes() == picture(11)
+    assert watch.replaced_photos(inbox.db)["count"] == 0
 
 
 def test_a_closed_record_has_a_state_of_its_own_and_moves_the_change_number(inbox, unsecured):

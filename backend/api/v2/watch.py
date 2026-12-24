@@ -84,11 +84,12 @@ REMOVED = "removed_before_inspection"
 # The inspection was stopped before it judged a photo it had received: with the copy a person can judge the photo.
 STOPPED = "stopped_before_inspection"
 STOPPED_WITHOUT_COPY = "stopped_without_copy"
-# The kept copy of the photo could not be read for ``COPY_WAIT_SECONDS``. It stays where it is until the inspection is
-# deleted, and the record names it (``keptFile``). The record does not get its picture afterwards.
-KEPT_UNREAD = "kept_photo_unreadable"
+# There is a kept copy, but it gave no photo to inspect: it could not be read for ``COPY_WAIT_SECONDS``, or it was read
+# at the stop and the photo could not be written. It stays where it is until the inspection is deleted, and the record
+# names it (``keptFile``). The record does not get its picture afterwards.
+KEPT_UNUSED = "kept_photo_unused"
 COPY_WAIT_SECONDS = 60
-WITHOUT_PHOTO = (REPLACED, REMOVED, STOPPED_WITHOUT_COPY, KEPT_UNREAD)
+WITHOUT_PHOTO = (REPLACED, REMOVED, STOPPED_WITHOUT_COPY, KEPT_UNUSED)
 # Where publication is atomic, every publication is secured here when it is first seen (watch_intake.secure) and read
 # from here. The folder belongs to one run and is deleted with it.
 SPOOL = ".spool"
@@ -252,9 +253,20 @@ def _waited_out(db, table, key, row, now):
     return now - (now if row["unread"] is None else row["unread"]) >= COPY_WAIT_SECONDS
 
 
-def _log_kept(root, name, spool):
-    log.error("The kept copy of the photo %s could not be read for %s s. It is recorded as not inspected, and its copy "
-              "stays in %s until the inspection is deleted", name, COPY_WAIT_SECONDS, root / SPOOL / spool)
+def _log_kept(root, name, spool, unwritten=None):
+    """Name the copy that stays, and why it was not used. ``unwritten``: what kept the photo from being written."""
+    cause = "The photo %s could not be written at the stop" if unwritten else (
+        f"The kept copy of the photo %s could not be read for {COPY_WAIT_SECONDS} s")
+    log.error(cause + ". It is recorded as not inspected, and its copy stays in %s until the inspection is deleted",
+              name, root / SPOOL / spool, exc_info=unwritten)
+
+
+def _leave_copy(root, db, row, now, record_skip, unwritten=None):
+    """Record a photo of ``watch_superseded`` as not inspected and leave its copy where it is (``KEPT_UNUSED``)."""
+    _admit(root, db, row["name"], None, None, KEPT_UNUSED, row["seen"], now, record_skip, kept=row["spool"])
+    db.execute("delete from watch_superseded where id=?", (row["id"],))
+    db.commit()
+    _log_kept(root, row["name"], row["spool"], unwritten)
 
 
 def _discard(root, spool):
@@ -276,7 +288,7 @@ def _unlink(root, spool):
 
 def clean_spool(root, db=None):
     """Remove what neither a waiting publication nor a record names. At the end of a run nothing waits, so only the
-    copies that could never be read stay (``KEPT_UNREAD``). Without ``db`` everything goes.
+    copies that gave no photo stay (``KEPT_UNUSED``). Without ``db`` everything goes.
 
     A folder that cannot be tidied now says nothing about the inspection: it is left as it is."""
     kept = set()
@@ -304,7 +316,7 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, *, with
     """Inspect every secured publication that another one replaced, oldest first; record the others as not inspected.
     One whose copy cannot be read at the moment waits for the next round and holds up none behind it (``_waited_out``).
 
-    ``without_copy``: record a photo also when its copy cannot be written, instead of raising."""
+    ``without_copy``: record a photo also when it cannot be written, instead of raising. Its kept copy stays."""
     for row in db.execute("select * from watch_superseded order by id").fetchall():
         if may_admit is not None and not may_admit():
             return
@@ -326,21 +338,17 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, *, with
                 cause = "read_failed"
                 if _says_nothing(exc):
                     if _waited_out(db, "watch_superseded", "id", row, now):
-                        _admit(root, db, row["name"], None, None, KEPT_UNREAD, row["seen"], now, record_skip,
-                               kept=row["spool"])
-                        db.execute("delete from watch_superseded where id=?", (row["id"],))
-                        db.commit()
-                        _log_kept(root, row["name"], row["spool"])
+                        _leave_copy(root, db, row, now, record_skip)
                     continue
         if photo is not None:
             try:
                 _admit(root, db, row["name"], photo.data, photo.digest, failure, row["seen"], now, record_skip)
-            except OSError:
+            except OSError as exc:
                 db.rollback()
                 if not without_copy:
                     raise
-                log.exception("The copy of a photo that was waiting at the stop could not be written")
-                photo, reason = None, STOPPED_WITHOUT_COPY
+                _leave_copy(root, db, row, now, record_skip, exc)
+                continue
         if photo is None:
             result = dict(verdict="REVIEW", processingError=reason, reason=reason, receivedAt=row["seen"])
             if reason != STOPPED_WITHOUT_COPY:
@@ -357,7 +365,8 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, *, with
 
 def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=False):
     """The inspection ends here: every publication that still waits becomes a photo of it, with its copy or without.
-    ``without_copy``: a photo whose copy cannot be written is recorded without one, so that no count misses it.
+    ``without_copy``: a photo that cannot be written is recorded without its picture, so that no count misses it. Its
+    kept copy stays (``KEPT_UNUSED``).
 
     A folder without a completion method ("settled") has no publication before its quiet time is over. Such a file stays
     in the folder, belongs to no inspection yet and keeps its waiting row. One that was quiet and could not be read was
@@ -375,7 +384,7 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
 
 def _admit(root, db, name, data, digest, failure, seen, now, record_skip, *, kept=None):
     """One received photo, waiting for its inspection. The caller commits it together with its arrival. ``kept``: the
-    copy that could not be read, by its name in the folder of the copies (``KEPT_UNREAD``)."""
+    copy that gave no photo, by its name in the folder of the copies (``KEPT_UNUSED``)."""
     if not _frame(db, name, digest, seen, now, record_skip):
         result = failure and json.dumps(dict(verdict="REVIEW", processingError=failure, reason=failure,
                                              **(dict(receivedAt=seen, keptFile=kept) if kept else {})))
@@ -560,7 +569,7 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                                (_waiting_since(row, quiet), relative))
                 if not _waited_out(db, "arrivals", "name", row, now):
                     return
-                failure, kept = KEPT_UNREAD, row["spool"]
+                failure, kept = KEPT_UNUSED, row["spool"]
             elif row["attempts"] + 1 < options["maxAttempts"]:
                 db.execute("update arrivals set attempts=attempts+1,due=?,seen=? where name=?",
                            (now + quiet, _waiting_since(row, quiet), relative))

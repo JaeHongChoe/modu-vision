@@ -34,7 +34,7 @@ def test_a_photo_whose_copy_cannot_be_written_is_counted_at_the_stop(quiet_watch
     ended = terminal(api, run)
     assert (ended["state"], ended["total"], ended["processed"], ended["counts"]) == ("aborted", 1, 1, {"REVIEW": 1})
     row, = api.get(run + "/photos").json()["items"]
-    assert row["reason"] == watch.STOPPED_WITHOUT_COPY
+    assert row["reason"] == watch.KEPT_UNUSED
     assert not (folder_of(tmp_path, run) / "1").exists()  # no part of a photo is left under its number
     assert len(api.get(base + "/decisions").json()["items"]) == 1
 
@@ -282,14 +282,14 @@ def test_a_stop_ends_when_a_copy_cannot_be_read_for_too_long_and_leaves_the_copy
     assert ended["replacedPhotos"]["count"] == 0
     page = api.get(run + "/photos")
     row, = page.json()["items"]
-    assert (row["reason"], row["keptFile"]) == (watch.KEPT_UNREAD, kept.name) and str(root) not in page.text
+    assert (row["reason"], row["keptFile"]) == (watch.KEPT_UNUSED, kept.name) and str(root) not in page.text
     assert "보관한 파일은 삭제하지 않았습니다" in row["reasonMessage"]
     assert kept.read_bytes() == picture(10) and not (root / "1").exists() and caplog.text.count(kept.name) == 1
     refused = api.post(run + "/photos/1/decision", json=dict(decision="OK"))
     assert refused.status_code == 422 and refused.json()["code"] == "no_picture"
     api.post(run + "/photos/1/handled", json=dict(note="다시 촬영함")).raise_for_status()
     record, = api.get(base + "/decisions").json()["items"]
-    assert record["verdict"] == "재검" and record["reasons"] == [watch.KEPT_UNREAD]
+    assert record["verdict"] == "재검" and record["reasons"] == [watch.KEPT_UNUSED]
     assert api.get(run).json()["reviewCount"] == 0 and kept.exists()
 
 
@@ -331,5 +331,49 @@ def test_a_live_inspection_goes_on_past_a_copy_that_cannot_be_read(quiet_watch, 
     ended = api.get(run).json()
     assert (ended["total"], ended["processed"], ended["queueLength"]) == (2, 2, 0)
     rows = {row["id"]: row["reason"] for row in api.get(run + "/photos").json()["items"]}
-    assert rows == {1: watch.KEPT_UNREAD, 2: watch.STOPPED} and (root / "2").read_bytes() == picture(20)
+    assert rows == {1: watch.KEPT_UNUSED, 2: watch.STOPPED} and (root / "2").read_bytes() == picture(20)
     assert list((root / watch.SPOOL).iterdir()) == [kept] and kept.read_bytes() == picture(10)
+
+
+def test_a_photo_that_cannot_be_written_at_the_stop_leaves_its_copy(quiet_watch, tmp_path, monkeypatch, caplog):
+    """The copy was read, and there was no space for the photo. The copy is the only picture of a received part."""
+    api, folder, base, run = quiet_watch
+    root, original = folder_of(tmp_path, run), Path.write_bytes
+    until(lambda: any((root / watch.SPOOL).glob("*")))
+    kept, = (root / watch.SPOOL).iterdir()
+    (folder / "part.png").unlink()
+
+    def full(path, data):
+        if path.parent == root:
+            raise OSError(errno.ENOSPC, "no space")
+        return original(path, data)
+
+    with monkeypatch.context() as storage:
+        storage.setattr(Path, "write_bytes", full)
+        api.post(run + "/cancel").raise_for_status()
+        terminal(api, run)
+        until(lambda: root not in inspection._workers)
+
+    def agrees():
+        ended = api.get(run).json()
+        assert (ended["state"], ended["total"], ended["processed"], ended["counts"], ended["queueLength"]) == (
+            "aborted", 1, 1, {"REVIEW": 1}, 0)
+        page = api.get(run + "/photos")
+        row, = page.json()["items"]
+        assert (row["reason"], row["keptFile"]) == (watch.KEPT_UNUSED, kept.name) and str(root) not in page.text
+        assert "보관한 파일은 삭제하지 않았습니다" in row["reasonMessage"]
+        record, = api.get(base + "/decisions").json()["items"]
+        assert record["verdict"] == "재검" and record["reasons"] == [watch.KEPT_UNUSED]
+        assert kept.read_bytes() == picture(10) and not (root / "1").exists()
+
+    agrees()
+    assert caplog.text.count(kept.name) == 1 and "could not be written at the stop" in caplog.text
+    # The storage works again. Neither the tidying nor the next start of the service makes a photo of the copy.
+    with inspection.connection(root) as db:
+        watch.clean_spool(root, db)
+    inspection.recover_watches(api.app)
+    until(lambda: root not in inspection._workers)
+    agrees()
+    assert caplog.text.count(kept.name) == 1
+    api.post(run + "/photos/1/handled", json=dict(note="다시 촬영함")).raise_for_status()
+    assert api.get(run).json()["reviewCount"] == 0 and kept.exists()

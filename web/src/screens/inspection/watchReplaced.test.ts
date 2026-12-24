@@ -20,8 +20,8 @@ describe('검사하기 전에 바뀐 사진', () => {
     expect(inspection.reasons[reason]).toContain('검사하지 못했습니다');
   });
 
-  it('보관한 사진을 읽지 못한 기록도 판정하지 않고 닫기만 한다', () => {
-    const code = 'kept_photo_unreadable';
+  it('보관한 사진을 검사에 쓰지 못한 기록도 판정하지 않고 닫기만 한다', () => {
+    const code = 'kept_photo_unused';
     const row = {
       id: 1,
       verdict: 'REVIEW',
