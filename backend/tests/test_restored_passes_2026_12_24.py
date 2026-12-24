@@ -553,7 +553,7 @@ def test_a_sorting_result_that_waited_leaves_as_itself_and_never_above_the_origi
     assert all(held_by_receiver(case, **kind) == OTHER_CLASS for kind in KINDS)
     before = restored(case)
     assert since(case, before) == [FIRST_CLASS] and held(case) is None
-    assert (case.receiver.numbers[-1], case.receiver.sent[-1]["noticeRevision"]) == (number, revision)
+    assert (case.receiver.numbers[-1], case.receiver.sent[-1]["noticeRevision"]) == (str(number), revision)
     assert held_by_receiver(case, numbers=False) == OTHER_CLASS, "a receiver that follows the revision keeps the later class"
 
 
