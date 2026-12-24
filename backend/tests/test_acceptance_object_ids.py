@@ -86,6 +86,7 @@ def scoped(tmp_path, monkeypatch):
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(camera)}, "output": {}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     (tmp_path / "dist" / "assets").mkdir(parents=True)
     (tmp_path / "dist" / "index.html").write_text("frontend", encoding="utf-8")
     app = make_app(tmp_path / "data", tmp_path / "dist", h.ORIGIN)
