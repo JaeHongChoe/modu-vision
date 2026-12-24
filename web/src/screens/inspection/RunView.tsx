@@ -75,7 +75,13 @@ import {
   isAuditSample,
   type CarriedView,
 } from '../../domain/inspection';
-import { formatDateTime, formatRunName, formatShortId, formatUnix } from '../../domain/format';
+import {
+  formatDateTime,
+  formatRunName,
+  formatShortId,
+  formatStampSeconds,
+  formatUnix,
+} from '../../domain/format';
 import { readingLine } from '../../domain/reading';
 import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
@@ -138,6 +144,7 @@ function Run({
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
   const frames = run.duplicateFrames;
+  const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
   const previousDefault = useRef(preferred);
@@ -298,6 +305,31 @@ function Run({
         )}
       </div>
 
+      {replaced && replaced.count > 0 && (
+        <section className="stack-sm replaced-photos" aria-label={L.live.replacedLabel}>
+          <WarningBox
+            tone="warn"
+            title={L.live.replaced(replaced.count)}
+            body={L.live.replacedNote}
+          />
+          <div className="small">
+            <b>{L.live.replacedNames(replaced.recent.length)}</b>
+            <ul className="keylist">
+              {replaced.recent.map((photo, i) => (
+                <li key={i} dir="auto">
+                  {L.live.replacedLine(
+                    photo.name,
+                    formatStampSeconds(photo.receivedAt),
+                    formatStampSeconds(photo.replacedAt),
+                    photo.removed,
+                    photo.cause ? (L.live.replacedCause[photo.cause] ?? null) : null,
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {run.watch && frames && frames.skipped > 0 && (
         <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
           <WarningBox
@@ -1060,6 +1092,15 @@ function Row({
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>
             <p>{row.closureReason}</p>
+          </details>
+        )}
+        {row.handled && (
+          <details className="note-line">
+            <summary>{RF.handled.reason}</summary>
+            <p>{row.handled.note}</p>
+            <p className="muted">
+              {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
+            </p>
           </details>
         )}
         {pendingRow && claim && (

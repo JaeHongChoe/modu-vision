@@ -22,6 +22,7 @@ import { gpu as G } from '../../messages.line';
 import { DeviceProblemNote } from '../../components/TrainingNotices';
 import { gpuSetup as S } from '../../messages.adminSetup';
 import { QueueReservations } from './QueueReservations';
+import { useSettingsAnchor } from './useSettingsAnchor';
 import { formatShortId } from '../../domain/format';
 import { trainingGpus } from '../../domain/trainingGpus';
 import { serverQueueTitle } from '../../messages.sfStart';
@@ -225,6 +226,7 @@ function SettingsCard({
 }) {
   const admin = useCanAdminister();
   const save = useSetGpuSettings();
+  useSettingsAnchor('gpu-settings', true);
   const [draft, setDraft] = useState<Draft | null>(null);
   const { settings, devices } = inventory;
   const current = draft ?? {
@@ -265,7 +267,7 @@ function SettingsCard({
   const pinned = inventory.training?.preference.match(/^cuda:(\d+)$/)?.[1];
   return (
     <Card pad className="stack" aria-labelledby="gpu-settings">
-      <h2 id="gpu-settings" className="h3">
+      <h2 id="gpu-settings" className="h3" tabIndex={-1}>
         {G.settingsTitle}
       </h2>
       {!admin && <p role="status">{G.forbidden}</p>}

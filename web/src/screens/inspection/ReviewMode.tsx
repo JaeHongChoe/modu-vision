@@ -80,7 +80,7 @@ import { CarryPanel } from './CarryPanel';
 import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
 import { scorePercentText } from '../../domain/thresholdText';
-import { formatTimeOfDay } from '../../domain/format';
+import { formatStampSeconds, formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
@@ -93,6 +93,7 @@ import {
 } from './useConfirmGate';
 import {
   isProcessingFailed,
+  isWithoutPhoto,
   modelOpinion,
   overturned,
   passConfirmation,
@@ -167,6 +168,7 @@ export function ReviewMode({
     claimed,
     saved,
     record,
+    close,
     undo,
     busy,
     undoing,
@@ -426,7 +428,10 @@ export function ReviewMode({
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
-  const imageFailed = Boolean(unsupported || (forCurrentImage && !imageResult.ready));
+  const withoutPhoto = !!row && isWithoutPhoto(row);
+  const imageFailed = Boolean(
+    unsupported || withoutPhoto || (forCurrentImage && !imageResult.ready),
+  );
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
   const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
@@ -859,17 +864,21 @@ export function ReviewMode({
           ) : imageFailed ? (
             <div className="stack review-image-failed">
               <p role="alert" className="small">
-                {M.photoLoadFailed} {processFailed ? M.checkSource : M.photoDecisionBlocked}
+                {withoutPhoto
+                  ? RF.handled.title
+                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked}`}
               </p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setImageResult(null);
-                  setArmed(null);
-                }}
-              >
-                {common.retry}
-              </Button>
+              {!withoutPhoto && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setImageResult(null);
+                    setArmed(null);
+                  }}
+                >
+                  {common.retry}
+                </Button>
+              )}
             </div>
           ) : (
             <ReviewImage
@@ -978,6 +987,11 @@ export function ReviewMode({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!rowPending || !closureReason.trim() || busy || rowKey === null) return;
+                    if (withoutPhoto) {
+                      close(row, closureReason.trim());
+                      advance(row.id);
+                      return;
+                    }
                     const token = guard.point(rowKey);
                     if (!token) return;
                     record(
@@ -993,7 +1007,7 @@ export function ReviewMode({
                   }}
                 >
                   <label className="field">
-                    {RF.closure.reason}
+                    {withoutPhoto ? RF.handled.reason : RF.closure.reason}
                     <textarea
                       className="input"
                       maxLength={500}
@@ -1006,12 +1020,21 @@ export function ReviewMode({
                       type="submit"
                       disabled={!closureReason.trim() || busy || !confirmGate.open}
                     >
-                      {RF.closure.submit}
+                      {withoutPhoto ? RF.handled.submit : RF.closure.submit}
                     </Button>
                   </div>
                 </form>
               )}
               {row.closureReason && <p className="small">{RF.closure.line(row.closureReason)}</p>}
+              {row.handled && (
+                <p className="small">
+                  {RF.handled.line(row.handled.note)}
+                  <span className="muted">
+                    {' '}
+                    {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
+                  </span>
+                </p>
+              )}
               {!processFailed && (
                 <div className="row decide-buttons">
                   {choices.map((c, i) => {
@@ -1113,8 +1136,12 @@ export function ReviewMode({
                       </>
                     )}
                   </>
+                ) : row.handled ? (
+                  <span className="muted">{M.handledStatus}</span>
                 ) : claimed.has(row.id) ? (
                   <span className="muted">{M.recording}</span>
+                ) : withoutPhoto ? (
+                  <span className="muted">{RF.handled.note}</span>
                 ) : processFailed ? (
                   <span className="muted">
                     {sorting ? RF.failedSort : RF.failedPass}

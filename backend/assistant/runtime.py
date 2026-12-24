@@ -57,7 +57,7 @@ TITLES = dict(
     activate_model="운영 모델 지정",
     designations="운영 모델 지정 이력",
     designation_preview="운영 모델 지정 전 확인",
-    acceleration_status="검사 실행 가속 상태", acceleration_check="가속 실행 동등성 확인 결과",
+    acceleration_status="검사 실행 가속 측정", acceleration_check="가속 실행 측정 결과",
     training_estimate="예상 학습 시간",
     training_history="프로젝트의 학습 기록",
     training_curves="학습 곡선(회차별 손실·검증 점수)", model_timing="모델의 한 장 처리 시간", measure_model_timing="모델 처리 시간 측정",

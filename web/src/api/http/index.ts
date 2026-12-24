@@ -1763,6 +1763,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         },
       );
     },
+    closeInspectionRecord(projectId, runId, rowId, note): Promise<InspectionRow> {
+      return decisions.post<InspectionRow>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/handled`,
+        { note },
+      );
+    },
     settleInspection(projectId, runId, rowId, decision, reason, guard): Promise<InspectionRow> {
       return http.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/settlement`,

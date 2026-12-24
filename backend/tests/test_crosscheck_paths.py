@@ -612,12 +612,13 @@ def field(server, monkeypatch):  # noqa: F811
     """A detection project whose stand-in model has a frozen field configuration (as the product freezes it)."""
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_inspection_carry import held_worker, register_test_models
-    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_operating_model import mark_designated, stand_in_weights
 
     cfg = config("field")
     api, inspect, ledger_rows, directory, _ = held_worker(server, monkeypatch, cfg)
     base = "/api/v2/projects/" + directory.parent.name.rsplit("-", 1)[-1]
     register_test_models(server[0], base.rsplit("/", 1)[1], "field")
+    stand_in_weights({"models_dir": directory.parent / "models"}, "field")  # a pass names the files that judged it
     mark_designated(server[0].state.project_dir, base.rsplit("/", 1)[1], "field")
 
     def open_stream():
@@ -791,6 +792,7 @@ def line_pass(project, monkeypatch, data, key):
     """One line request that the product answered with an automatic pass under open field evidence."""
     from backend.api.v2 import designation, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -806,7 +808,7 @@ def line_pass(project, monkeypatch, data, key):
     item = dict(decisionId="line-pass", source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                 modelId="model", modelVersion=None, policyVersion=None, name="part.png", photoHash=digest,
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0),

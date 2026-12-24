@@ -5,6 +5,7 @@ import type {
   InspectionModelSwitch,
   PassCriterion,
   RegionReview,
+  ReplacedPhotos,
   SettlementState,
 } from './generated';
 import type { Reading } from './reading';
@@ -81,7 +82,9 @@ export interface InspectionRun {
   reviewCount: number;
   /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 첫 판정을 가려야 하는 사람에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
-  /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */
+  /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
+  handledCount?: number;
+  /** 합계가 그대로여도 다른 사람이 확인하거나 처리 완료로 닫은 기록이 있으면 달라지는 검사별 변경 번호 */
   decisionVersion?: number;
   /** 검사 상세에서 같은 판정에 두 번째 확인이 추가되면 달라지는 이력 번호 */
   secondCheckVersion?: number | null;
@@ -115,6 +118,8 @@ export interface InspectionRun {
   /** 완료 표시 전이라 위 대기열에 들어가지 않은 파일 수. 폴더를 다 읽지 못한 때는 알 수 없다. */
   waitingForMarker?: number | null;
   duplicateFrames?: DuplicateFrames | null;
+  /** 검사하기 전에 같은 이름의 새 사진으로 바뀐 사진. 재검과 처리한 수에도 들어 있지만 검사한 것은 아니다. */
+  replacedPhotos?: ReplacedPhotos | null;
   /** 진행 중인 검사의 처리 속도와 남은 시간 (서버가 잰 값, backend/api/v2/progress_estimate.py) */
   pace?: InspectionPace | null;
   /** 판정 근거가 달라졌거나 더는 유효하지 않아 사람이 다시 봐야 하는 사진 수 */
@@ -298,6 +303,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
+  handled?: { note: string; by: string; at: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */
   decisionSourceRun?: string | null;
   decisionSourcePhotoId?: number | null;
@@ -373,7 +380,8 @@ export interface InspectionRowQuery {
   awaitingSecond?: boolean;
   /** 두 사람 확인 대기에서 이 사진 번호 바로 앞까지 읽습니다. */
   before?: number;
-  verdict?: InspectionVerdict;
+  /** HANDLED는 current와 함께 쓴다: 처리 완료로 닫은 기록은 어느 판정의 현재 목록에도 없다. */
+  verdict?: InspectionVerdict | 'HANDLED';
   /** 사람이 내린 확정과 재검토 여부까지 반영한 현재 판정으로 거른다. 기본값은 기계의 원래 판정이다. */
   current?: boolean;
   /** defect: 점수가 없는 사진(사람이 꼭 봐야 함) → defectScore 큰 순 → 번호 순. 기본은 번호 순 */

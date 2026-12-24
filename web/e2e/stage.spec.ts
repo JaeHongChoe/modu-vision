@@ -130,13 +130,27 @@ const overlap = (a: Rect, b: Rect) =>
   Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
   Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 
-/** 실제 한 장씩 확인을 열고 확정할 수 있는 사진까지 간다 */
+/** 견본 검사가 끝났을 때 결과 목록에 놓이는 사진 번호: 처리하지 못한 두 장, 재검 대기, 불합격 */
+const FULL_LIST = [13, 26, 10, 20, 30, 25, 15, 5, 7, 14, 21, 28, 35].map((n) => `No. ${n}`);
+
+/**
+ * 실제 한 장씩 확인을 열고 확정할 수 있는 사진(No. 10)까지 간다.
+ * 검사가 끝나고 그 목록을 다 읽은 뒤에 '확인 시작'을 누른다. 확인은 누른 순간 화면이 들고 있는 목록으로 열리는데,
+ * 화면을 고치기 전(S390)에는 검사가 끝난 직후 옛 목록으로도 단추가 켜져 No. 5에서 열리고 F가 목록 맨 앞(No. 13)으로 갈 수 있다.
+ * 이것은 화면의 잘못이며 S390에서 고친다. 그 시험은 S390에 있고, 여기서는 사진 칸만 본다.
+ */
 async function openReview(page: Page, size = { width: 1366, height: 768 }) {
   await page.setViewportSize(size);
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-  await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 20_000 });
+  await expect(
+    page.getByRole('heading', { name: '검사를 마쳤지만 확인할 사진이 남아 있습니다' }),
+  ).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('.run-table tbody th')).toHaveText(FULL_LIST);
+  await page.getByRole('button', { name: '확인 시작' }).first().click();
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
   const heading = page.getByLabel('한 장씩 확인').getByRole('heading');
   await expect(heading).toBeVisible();
@@ -145,6 +159,7 @@ async function openReview(page: Page, size = { width: 1366, height: 768 }) {
     await page.keyboard.press(']');
     await expect(heading).not.toHaveText(before);
   }
+  await expect(heading).toContainText(/No\. 10$/);
   await expect(reject).toBeEnabled();
   return heading;
 }
@@ -239,9 +254,12 @@ test.describe('실제 한 장씩 확인', () => {
     test(`${size.width}×${size.height}: 짧은 알림도 가장 넓은 알림도 사진과 확정 단추를 덮지 않는다`, async ({
       page,
     }) => {
-      await openReview(page, size);
+      const heading = await openReview(page, size);
       await confirmKey(page, 'f');
       await expect(page.locator('.review-last')).toContainText('확정해 서버에 기록했습니다.');
+      // F는 다음 재검 대기 사진(No. 20)을 열고, Z는 판정만 되돌리고 그 사진에 머문다. 확정 단추가 있는 이 사진에서 잰다.
+      await expect(heading).toContainText(/No\. 20$/);
+      await expect(page.locator('.decide-buttons')).toBeVisible();
       await page.keyboard.press('z');
       // 충돌 안내(사진 번호와 까닭)만큼 긴 글: 알림은 크기가 바뀌면 자리를 다시 고른다
       const words =

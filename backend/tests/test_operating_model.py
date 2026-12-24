@@ -27,6 +27,34 @@ def defect_evidence(monkeypatch):
         split="val", total=8, defects=4, missed=0, overcalls=0, missedLocations=None))
 
 
+def stand_in_weights(project, model_id, name="best_model.pt"):
+    """A model of these tests is never opened, but a designation names the files it accepts: it needs one."""
+    from pathlib import Path
+    folder = Path(project["models_dir"]) / model_id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(b"stand-in weights of " + model_id.encode())
+
+
+def judged_by(project, model_id):
+    """What a hand-made record of a pass says about the operating model that gave it, as the product stores it.
+
+    A pass that does not name these files is a stop by itself (``model_files`` of ``pass_stops``), so a test about
+    another rule names them."""
+    from backend.api.v2 import model_binding
+    files = model_binding.load(project, model_id)
+    return dict(modelFingerprint=files.digest,
+                designationRevision=len(designation.history(store.metadata(project)[0])))
+
+
+def named_files(project, model_id):
+    """``judged_by`` for a stand-in of the line's evaluation: a model that is never opened gets a file to name."""
+    from pathlib import Path
+    folder = Path(project["models_dir"]) / model_id
+    if not (folder.is_dir() and any(folder.iterdir())):
+        stand_in_weights(project, model_id)
+    return judged_by(project, model_id)
+
+
 def mark_designated(project_dir, pid, model_id):
     """For tests that stand in a fake model id: record it as the designated operating model."""
     from backend.api.routes_project import _load_project_unfenced
@@ -75,7 +103,7 @@ def _spatial_pair(server, cache=None, monkeypatch=None):
     project = _project(app, pid)
     models = ["job_spatial_a", "job_spatial_b"]
     for model in models:
-        (Path(project["models_dir"]) / model).mkdir(parents=True)
+        stand_in_weights(project, model)
     with store.transaction(project) as state:
         for model in models:
             store.add_job(state, model, "training", last_state="done")
@@ -514,6 +542,8 @@ def test_only_admin_and_project_owner_may_designate(team, monkeypatch):  # noqa:
         assert attempt.status_code == 403 and attempt.json()["code"] == "designation_forbidden", (role, attempt.text)
 
     owned = client.post("/api/v2/projects", headers=member, json={"name": "소유 프로젝트"}).json()["id"]
+    for pid in (owned, path.rsplit("/", 1)[1]):
+        stand_in_weights(_project(app.state.core, pid), "candidate")
     assert client.put(f"/api/v2/projects/{owned}" + model + "/active", headers=member).status_code == 200
     admin = login(client, "admin")
     assert client.put(path + model + "/active", headers=admin).status_code == 200
@@ -841,7 +871,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
     pid = create(api, task=task)
     project = _project(app, pid)
     model = "job_recorded"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     defects = int(cohort != "no_defects")
     misses = int(cohort in ("missed", "legacy"))
     result = dict(modelId=model, task=task, split="val", total=2)
@@ -905,7 +935,7 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     pid = create(api, task="segmentation")
     project = _project(app, pid)
     model = "job_recorded_masks"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
@@ -966,7 +996,7 @@ def test_a_criterion_draft_is_good_only_for_the_rule_it_was_made_under(server, f
     pid = create(api, task="segmentation")
     base, model = f"/api/v2/projects/{pid}", "job_scoped"
     project = _project(app, pid)
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["review_threshold"] = .6
@@ -1175,7 +1205,7 @@ def test_team_weight_registration_and_upgrade(server, tmp_path, monkeypatch, tas
     base = f"/api/v2/projects/{pid}"
     model = "job_approval"
     folder = Path(project["models_dir"]) / model
-    folder.mkdir(parents=True)
+    stand_in_weights(project, model)
     cache = tmp_path / "cache"
     cache.mkdir()
     sample = b"synthetic weight fixture"
@@ -1200,6 +1230,8 @@ def test_team_weight_registration_and_upgrade(server, tmp_path, monkeypatch, tas
     monkeypatch.setattr(sys, "argv", ["register", digest, "--licence-note", "합성 파일 사용 조건 확인"])
     team_pretrained.main()
     assert training_recipes.weight_state(recipe, cache) == "verified"
+    # An upgrade copies the data of a stopped service: no background check may write while the folder is copied.
+    monkeypatch.setattr("backend.api.v2.session_reuse.schedule", lambda *args: None)
     _designate(api, pid, model).raise_for_status()
     before = store.read_state(project)
     (cache / f"{digest}.approval.json").unlink()
@@ -1464,7 +1496,7 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
     pid = create(api, task="classification")
     project = _project(app, pid)
     model = "job_candidate"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     result = dict(modelId=model, task="classification", split="test", total=4,
                   confusion=dict(labels=["OK", "NG"], cells=[[2, 0], [0, 2]]))
     with store.transaction(project) as state:

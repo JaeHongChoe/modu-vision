@@ -80,6 +80,7 @@ export const operation = {
   designationLimited: '운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.',
   /** 확인 창을 여는 단추 (지정 동작) */
   designate: '운영 모델로 지정…',
+  designateAgain: '운영 모델 다시 지정…',
   checkRestriction: '지정 제한 확인…',
   /** 모델 목록으로 이동하는 링크 (지정하지 않는다) */
   goToList: '모델 목록에서 고르기',
@@ -197,6 +198,9 @@ export const operation = {
     fieldComparison:
       '지정하려면 ‘현장에서 배운 것’에서 고정한 평가 사진을 확인하고 현재 운영 모델과 비교하십시오.',
     already: '이미 운영 모델입니다.',
+    filesChangedTitle: '지정한 뒤에 모델 파일이 바뀌었습니다',
+    filesChanged:
+      '표시한 평가는 바뀌기 전 파일의 결과입니다. 다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다. 지정하려면 사유를 적으십시오.',
     confirm: '운영 모델로 지정',
     confirmRollback: '이전 모델로 되돌리기',
     confirming: '지정하는 중…',
@@ -1069,6 +1073,7 @@ export const overview = {
       frozen_camera: '카메라 멈춤 의심',
       backup_failed: '예약 백업 실패',
       designation_removed: '운영 모델 지정 해제',
+      model_files_changed: '운영 모델 파일 변경',
       backup_overdue: '백업 기한 초과',
       low_disk_space: '저장 공간 부족',
       drift_alert: '현장 판정 변화 감지',
@@ -1090,6 +1095,8 @@ export const overview = {
       backup_failed: '예약 백업이 실패했습니다. 백업 로그를 확인하십시오.',
       designation_removed:
         '승인된 사전 학습 파일 사용을 확인할 수 없어 운영 모델 지정이 해제되었습니다.',
+      model_files_changed:
+        '운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다. 파일이 바뀐 이유를 확인하고, 운영 → 현황에서 운영 모델을 다시 지정하십시오.',
       backup_overdue: '예정된 시간 안에 백업이 완료되지 않았습니다.',
       low_disk_space: '데이터 디스크의 여유 공간이 부족합니다.',
     },
