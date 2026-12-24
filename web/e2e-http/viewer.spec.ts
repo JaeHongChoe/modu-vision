@@ -1,15 +1,7 @@
 import { request as send } from 'node:http';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { largePng } from './images';
-import {
-  api,
-  backend,
-  seedDetection,
-  token,
-  trainFast,
-  until,
-  upload,
-} from './site-helpers';
+import { api, backend, seedDetection, token, trainFast, until, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 공통 사진 뷰어 (1차 1-A): 20 MP 합성 사진으로 박스 편집기와 한 장씩 확인을 연다.

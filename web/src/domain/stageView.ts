@@ -267,6 +267,18 @@ export function probePoints(shown: Box, turn: number): { x: number; y: number }[
   ];
 }
 
+/** 높이와 위쪽이 같고 서로 닿는 상자들을 하나로 잇는다. 덮는 곳은 그대로이고 상자의 수만 준다. */
+export function rowsOf(boxes: readonly Box[]): Box[] {
+  const out: Box[] = [];
+  for (const b of [...boxes].sort((p, q) => p.y - q.y || p.h - q.h || p.x - q.x)) {
+    const last = out[out.length - 1];
+    if (last && last.y === b.y && last.h === b.h && b.x <= last.x + last.w)
+      last.w = Math.max(last.w, b.x + b.w - last.x);
+    else out.push({ ...b });
+  }
+  return out;
+}
+
 /* ---------- 전체 사진 그림의 자리 ---------- */
 
 export type Corner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';

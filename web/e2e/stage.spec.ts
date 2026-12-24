@@ -1003,6 +1003,37 @@ test.describe('맞춤으로 본 사진에서 가려진 만큼 빠진다', () => 
       await expect.poll(() => share(page)).toBe(1);
     });
 
+  // 사진 전체를 보았는지는 이 비율이 1인지로 안다. 점이 어디에서 시작하는지는 사진을 여는 때마다 다르다.
+  for (const frame of [
+    { width: 1366, height: 768 },
+    { width: 1920, height: 1080 },
+  ])
+    test(`상자 밖으로 흐른 글이 덮은 동안에는 언제 열어도 전체를 본 것이 아니다 (${frame.width})`, async ({
+      page,
+    }) => {
+      await openBench(page, frame);
+      const cover = await page.evaluate((code) => {
+        const over = document.createElement('div');
+        over.id = 'over';
+        over.innerHTML = code;
+        document.body.append(over);
+        const range = document.createRange();
+        range.selectNodeContents(over.querySelector('p')!);
+        const r = range.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }, boxless['상자 밖으로 흐른 글']);
+      for (let n = 0; n < 6; n++) {
+        await open(page, n % 2 ? 1 : 2);
+        await page.waitForTimeout(1_500 + n * 70);
+        const photo = await rect(page, '.zs-content');
+        const hidden = overlap(photo, cover) / size(photo);
+        expect(hidden).toBeGreaterThan(0.03);
+        expect(await share(page)).toBeLessThanOrEqual(1 - hidden);
+      }
+      await page.evaluate(() => document.getElementById('over')!.remove());
+      await expect.poll(() => share(page)).toBe(1);
+    });
+
   test('두 손가락으로 페이지를 키우면 화면에 남은 부분만 센다', async ({ page }) => {
     await openBench(page);
     const cdp = await page.context().newCDPSession(page);
