@@ -186,9 +186,9 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
       ).toBe(true);
     }
   };
-  // 어떤 글꼴보다도 줄이 높을 때: 안내만으로 창보다 길다
+  // 안내 하나가 창만큼 길 때: 안내가 몇 개든 시작 줄의 제자리는 창 아래다
   const stretch = async (height: number) => {
-    await page.addStyleTag({ content: '#main .warn, #main .recap { line-height: 5 !important; }' });
+    await page.addStyleTag({ content: `#main .warn { min-height: ${height}px !important; }` });
     const below = await main
       .locator('.warn')
       .evaluateAll((notes) => Math.max(...notes.map((n) => n.getBoundingClientRect().bottom)));
