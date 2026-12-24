@@ -191,6 +191,12 @@ def defect_opinion_stands(record, state):
     return reading(record, state).defect_counts
 
 
+def agreed_reject_counts(record, state):
+    """Does the defect opinion of a second person who agreed with a reject still count? The catalogue alone keeps it, so
+    the history of the photo, from which the verdict is derived, does not say it (``decision_records.reject_agreed``)."""
+    return any(opinion.act == AGREE for opinion in reading(record, state).counting)
+
+
 def undisputed_defect_stands(record, state):
     """Does a defect opinion stand that nobody speaks against, in whatever order they spoke? The question of
     everything favourable (a caught defect as evidence). False while anybody's good opinion stands, identified or

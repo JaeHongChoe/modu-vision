@@ -278,11 +278,11 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                {_LINE_COLUMNS},
                json_extract(body,{paths}) AS summary,
                -- A pass that is looked at with its whole record: one with an entry nobody can read
-               -- (decision_records.unmatched), whether the two-person check is on or off; with the check on, a person's
-               -- pass whose history holds a manager's settlement (checked by who stands behind it, J5) or ends in no
-               -- entry of a decision.
+               -- (decision_records.unmatched) and one a person gave after a reject (decision_records.reject_agreed), whether
+               -- the two-person check is on or off; with the check on, a person's pass whose history holds a manager's
+               -- settlement (checked by who stands behind it, J5) or ends in no entry of a decision.
                CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.verdict')='합격' AND (
-                    {decision_records.ILLEGIBLE}
+                    {decision_records.ILLEGIBLE} OR {decision_records.REJECTED_BEFORE}
                     OR ? AND json_extract(body,'$.humanVerdict')='OK' AND (
                         json_type(body,'$.overrideHistory[#-1]') IS NOT 'object'
                         OR EXISTS (SELECT 1 FROM json_each(body,'$.overrideHistory')
@@ -464,6 +464,14 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     code = decision_records.record_recovery.UNMATCHED
                     text = SAMPLE_UNREADABLE if decision_records.sample_unreadable(record) else reason_message(code)
                     yield row("inspection", did, **fields, reason=code, reasonText=text)
+                    continue
+                if whole and not percent and d["verdict"] != "재검":
+                    # The second person of an earlier reject holds this pass (rule 12): it waits for them, or for one more
+                    # good. Not of somebody whose good stands on it already.
+                    if (decision_records.reject_agreed(record, state)
+                            and actor not in opinions.goods(opinions.reading(dict(record, decisionId=did), state))):
+                        yield row("inspection", did, **fields, reason=verdicts.CONFLICT,
+                                  reasonText=reason_message(verdicts.CONFLICT))
                     continue
                 if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;

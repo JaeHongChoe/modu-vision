@@ -270,10 +270,10 @@ UNCONFIRMED = ("pending", "unmatched")
 
 
 def unconfirmed_passes(db, state, run_id, photo_ids=None):
-    """The photos of a run whose pass waits for its second person, or whose record cannot be read (with the check off as
-    well)."""
+    """The photos of a run whose pass waits for its second person, or, with the check off as well, whose record cannot be
+    read or whose second person rejected them (``agreed_rejects``)."""
     if not checking(state):
-        return unreadable_records(db, run_id, photo_ids)
+        return unreadable_records(db, run_id, photo_ids) | agreed_rejects(db, state, run_id, photo_ids)
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
         return set()
@@ -348,6 +348,28 @@ def unreadable_records(db, run_id, photo_ids=None):
             f"""select id from mes.decisions where id in (select ?||'-'||value from json_each(?)) and json_valid(body)
                 and json_extract(body,'$.verdict')='합격' and {decision_records.ILLEGIBLE}""",
             (run_id, json.dumps(list(photo_ids))))}
+
+
+def agreed_rejects(db, state, run_id, photo_ids=None):
+    """The photos of a run that a person passed while a second person's agreement with an earlier reject still counts
+    (``decision_records.reject_agreed``): no pass with the two-person check off as well."""
+    from . import decision_records
+
+    if not state.get("reviewResults") or "decisions" not in {row[0] for row in db.execute(
+            "select name from sqlite_master where type='table'")}:
+        return set()
+    pids = [row[0] for row in db.execute("""select distinct d.pid from decisions d join photos p on p.id=d.pid
+                                            where d.decision='NG' and p.decision='OK'""")]
+    if photo_ids is not None:
+        pids = sorted(set(pids) & set(photo_ids))
+    ledger = _ledger(db) if pids else None
+    if ledger is None:
+        return set()
+    with ledger as book:
+        found = book.execute("select id,body from mes.decisions where id in (select ?||'-'||value from json_each(?))",
+                             (run_id, json.dumps(pids))).fetchall()
+    records = ((int(identifier.rpartition("-")[2]), decision_records.record_recovery.readable(body)) for identifier, body in found)
+    return {pid for pid, record in records if record is not None and decision_records.reject_agreed(record, state)}
 
 
 def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
