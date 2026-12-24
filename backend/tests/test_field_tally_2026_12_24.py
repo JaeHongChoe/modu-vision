@@ -366,12 +366,14 @@ def test_a_record_that_is_no_json_stops_neither_the_opening_of_a_ledger_nor_a_co
     also over a damaged record (kept in the trends test as well: such a record can be written over a good one)."""
     cfg = config(n=0)
     with decision_records.connection(tmp_path) as db:
-        for number in (1, 2, 3):
-            decision_records.save(db, decided(waiting(cfg, number), "NG", "2026-12-24T01:00:00+00:00"))
-        lost = waiting(cfg, 4)
-        lost["fieldAssignment"].pop("key")
-        decision_records.save(db, decided(lost, "NG", "2026-12-24T01:00:00+00:00"))
+        for number in (1, 2, 3, 4):
+            item = waiting(cfg, number)
+            item["fieldAssignment"].update(stream="audit", wouldPass=True, automaticPass=True, auditDeadline=9e9)
+            if number == 4:
+                item["fieldAssignment"].pop("key")
+            decision_records.save(db, decided(item, "NG", "2026-12-24T01:00:00+00:00"))
         whole = field_evidence._recount(db, cfg["key"], None)
+        assert whole["missed"] == 4
         db.execute("drop index mes.field_no_rule")
         db.create_function("json_extract", 2, lambda body, key: None, deterministic=True)   # as the trends test does
         db.execute("insert into mes.decisions values('broken','2026-12-24T00:00:00+00:00','{')")
@@ -380,4 +382,4 @@ def test_a_record_that_is_no_json_stops_neither_the_opening_of_a_ledger_nor_a_co
         plan = " ".join(row[3] for row in db.execute(
             f"explain query plan select id from mes.decisions where {field_evidence._UNNAMED} and json_extract(body,'$.modelId')='m'"))
         assert "field_no_rule" in plan and "SCAN" not in plan
-        assert field_evidence._recount(db, cfg["key"], None) == whole and whole["missed"]
+        assert field_evidence._recount(db, cfg["key"], None) == whole

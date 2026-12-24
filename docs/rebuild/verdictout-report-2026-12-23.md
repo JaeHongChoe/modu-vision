@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `0139c5348`**, the round 3d of section 25; the commits after it change this report. Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `21c7fae65`**, the round 3d of section 25; the commits after it change this report. Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1676,7 +1676,7 @@ In `test_field_tally_2026_12_24.py`, with line records made by the functions of 
 
 ### Marks
 
-`count-marks.py`: the merged head against `961fd1583`, six marks fewer and none new, all in re-check 6: J6-1, J6-4, J6-5, J6-6, J6-7 and J6-8. The seven marks of `test_crosscheck_linehard_2026_12_22.py` stay. One assertion of the line branch's tests changed, by your ruling (below).
+`count-marks.py`: the merged head against `961fd1583`, six marks fewer and none new, all in re-check 6: J6-1, J6-4, J6-5, J6-6, J6-7 and J6-8. The seven marks of `test_crosscheck_linehard_2026_12_22.py` stay. The final head gives the same against `961fd1583`; the marks that came with the cross-check of round 3c are off, each with its repair. Two of the three new states of the exits table are expected failures of the count (point (d)), under the mark the table already has. One assertion of the line branch's tests changed, by your ruling (below).
 
 ### Two faults of the merge, found by the line branch's own test
 
@@ -1686,6 +1686,8 @@ I ran `test_line_join_2026_12_23.py` for the first time with the final lists (ho
 - **An expectation that J6-4 changes, by your ruling: line 495, in `test_a_change_of_a_line_record_is_noted_once_and_only_when_it_is_written`.** It is in the table of changed expectations below.
 
 **Found with your question about the gate, and repaired: `26385b7e3`.** A person's word on a line record whose assignment names no rule counted *every rule of its model from the first record on*. The record keeps its assignment, so each further word did it again. Section 24 names this as a place where the whole rule is still counted; at 90,596 records it is far outside the gate of R117 (measured below). Now such an act changes the count of each of these rules by that one record (`field_evidence.only_record`), and a record that a rule loses is taken out of its count alone. A rule is still counted anew in one case: the model came back into service and the record is no longer one of the rule. New test: `test_a_record_that_names_no_rule_is_counted_by_what_it_changes_under_every_rule`, two rules, 120 acts on damaged, repaired and moved records, compared with the definition for both rules after every act.
+
+**A fault of round 3c, repaired: `21c7fae65`.** The index `field_unnamed`, which round 3c added for J6-4, raised `malformed JSON` when a record of the ledger is no JSON. So a ledger of an earlier version with one damaged record could not have been opened by this version: the index is made at the first opening. `test_v2_operation_trends.py::test_existing_partial_facts_are_reconciled_without_reclassifying_valid_decisions` shows it. That test fails at `3dc735c86` and `b532e7b50` and passes at `961fd1583`; the file was in none of my lists of round 3c. The index asks first whether the record is JSON, and has a new name (`field_no_rule`) because a development ledger already holds the old one. New test: `test_a_record_that_is_no_json_stops_neither_the_opening_of_a_ledger_nor_a_count`.
 
 ### C1 to C3: the cross-check of round 3c
 
@@ -1766,6 +1768,16 @@ On the development server, on the processor only, with a load of 8 to 25 from ot
 | 90,596 | 192 ms | 212 to 222 ms | 1.1 to 1.8 ms | 76 ms | 74 to 96 ms | 0.8 to 1.2 ms |
 
 These are medians, of 20 confirmations each; at 90,596 records also of 60 line answers for both. **The gate is met:** the count is 1 to 2 ms at both sizes, a confirmation costs about the same in both folders, and the comparison of a start did not become slower with `disputed`.
+
+**A record whose assignment names no rule, in the same measurement (your question).** Newly made folders of the same kind (1,562 records, and 58 times as many: 90,712). The key was taken out of the assignment of 20 line records in the ledger, and a person then decided each of them. Before is `b70f03f28`, now is `26385b7e3`. Medians of 20.
+
+| Records | Rules of the model | One confirmation: before | now | of it, the count: before | now |
+| --- | --- | --- | --- | --- | --- |
+| 1,562 | 1 | 155 ms | 70 ms | 77 ms | 0.6 ms |
+| 90,712 | 1 | **13,574 ms** | 97 ms | 13,399 ms | 1.3 ms |
+| 90,712 | 2, half of the records each | not run | 100 ms | not run | 2.1 ms |
+
+Before the repair such a record was far outside the gate: 88 times the small folder. Now it is 1.4 times, and the same as a line record with its rule beside it (104 ms and 70 ms). One case is not in these numbers: a model that came back into service, where a record that leaves a rule is still counted anew.
 
 **Single confirmations waited much longer, and one part of that is not explained.**
 
