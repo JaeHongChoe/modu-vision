@@ -265,6 +265,7 @@ export function DetectionEditor({
     refused: act.refused,
     noDefect: reduced.pass,
     spend: act.spend,
+    changed: act.changed,
   };
   const outdated = stalePhoto || (reloadFailed && status.photoId === photo?.id);
   const awaitingProposals =

@@ -48,6 +48,8 @@ export interface ConfirmRules {
   /** 불량 없음으로 저장해도 되는가. 안 되면 편집기가 이유를 보인다. */
   noDefect: () => boolean;
   spend: () => void;
+  /** 다른 사람이 바꾼 이 사진의 박스를 다시 읽었다. 그 박스를 볼 시간이 지난 누름만 센다. */
+  changed: (photoId: string) => void;
 }
 
 interface Options {
@@ -202,6 +204,7 @@ export function useProposalReview({
               cache.invalidateQueries({ queryKey: prelabelKeys.photo(projectId, photo.id) }),
               cache.invalidateQueries({ queryKey: keys.dataset(projectId) }),
             ]);
+            rules.current.changed(photo.id);
             notify(N.boxesDiffer);
             return null;
           }
@@ -245,6 +248,7 @@ export function useProposalReview({
             e instanceof ApiError && (e.code === 'prelabel_stale' || e.code === 'proposal_decided');
           if (decision && stale) {
             retry.current.delete(batchKey);
+            rules.current.changed(photo.id);
             // 이전 사진의 응답은 지금 수정하는 제안을 취소하지 않는다.
             if (timer.current === clock) setEditBox(null);
           } else if (decision) retry.current.set(batchKey, { signature, input });
@@ -258,7 +262,7 @@ export function useProposalReview({
         }
       }
     },
-    [projectId, paused, view, batch, batchKey, review, notify, settle, cache],
+    [projectId, paused, view, batch, batchKey, review, notify, settle, rules, cache],
   );
 
   // 표시 기록은 한 번만 보낸다. 응답을 받기 전의 첫 검수도 같은 사진에서 그 뒤에 이어 보낸다.

@@ -808,6 +808,7 @@ for (const size of SIZES)
     await look(page, 'boxes-differ');
     expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
     await expect(confirm).toHaveText('불량 없음으로 확인 완료 C');
+    await seen(page);
     await confirmNone(page, 2, () => confirm.click());
     await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
     expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: true, boxes: [] });
@@ -825,7 +826,45 @@ const near = (at: { x: number; y: number }, x: number, y: number) =>
   Math.abs(at.x - x) < 8 && Math.abs(at.y - y) < 8;
 const differ = (page: Page) => page.getByText(/화면의 박스와 저장된 박스가 달라/).first();
 
-// 박스의 수는 같다. 확인은 사람이 본 것의 기록이므로, 보지 않은 자리나 종류의 박스를 확인하지 않는다.
+/** 목록을 읽은 뒤 다른 사람이 2번 사진의 하나뿐인 박스를 바꿨다. 화면에는 앞의 박스가 있다. 박스의 수는 같다. */
+async function changedByAnother(
+  page: Page,
+  name: string,
+  now: { cls: string; x: number; y: number },
+) {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { id, photos } = await project(name, '긁힘', [
+    { name: 'a.png', buffer: scratchPhoto(3) },
+    { name: 'b.png', buffer: scratchPhoto(4) },
+  ]);
+  await api(`/projects/${id}/labels`, { name: '찍힘' });
+  const photo = photos[1]!;
+  const save = async (at: typeof now) =>
+    api(
+      `/projects/${id}/photos/${photo.id}/annotation`,
+      {
+        revision: (await photosOf(id))[1]!.revision,
+        reviewed: false,
+        boxes: [{ id: 'mine', w: 50, h: 30, ...at }],
+      },
+      'PUT',
+    );
+  await save({ cls: '긁힘', x: 600, y: 460 });
+  await propose(id, { [photos[0]!.id]: [], [photo.id]: [] });
+  await withModel(page, id);
+  await page.goto(`/p/${id}/data`);
+  const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+  await expect(confirm).toHaveText('불량 없음으로 확인 완료 C', { timeout: 20_000 });
+  await save(now);
+  await page.keyboard.press(']');
+  await expect(confirm).toHaveText('사진 확인 완료 C');
+  await seen(page);
+  await expect(page.locator('.boxlist li')).toContainText('긁힘');
+  expect(near(await drawnAt(page), 600, 460)).toBe(true);
+  return async () => (await stored(id, photo.id)).photo;
+}
+
+// 확인은 사람이 본 것의 기록이므로, 보지 않은 자리나 종류의 박스를 확인하지 않는다.
 for (const [change, moved] of [
   ['박스를 옮긴', { cls: '긁힘', x: 200, y: 160 }],
   ['박스의 종류를 바꾼', { cls: '찍힘', x: 600, y: 460 }],
@@ -833,48 +872,66 @@ for (const [change, moved] of [
   test(`목록을 읽은 뒤 다른 사람이 ${change} 사진은 확인되지 않고 바뀐 박스를 보인다`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    const { id, photos } = await project(`다른 곳에서 ${change} 사진`, '긁힘', [
-      { name: 'a.png', buffer: scratchPhoto(3) },
-      { name: 'b.png', buffer: scratchPhoto(4) },
-    ]);
-    await api(`/projects/${id}/labels`, { name: '찍힘' });
-    const photo = photos[1]!;
-    const save = async (at: { cls: string; x: number; y: number }) =>
-      api(
-        `/projects/${id}/photos/${photo.id}/annotation`,
-        {
-          revision: (await photosOf(id))[1]!.revision,
-          reviewed: false,
-          boxes: [{ id: 'mine', w: 50, h: 30, ...at }],
-        },
-        'PUT',
-      );
-    await save({ cls: '긁힘', x: 600, y: 460 });
-    await propose(id, { [photos[0]!.id]: [], [photo.id]: [] });
-    await withModel(page, id);
-    await page.goto(`/p/${id}/data`);
-    const confirm = side(page).getByRole('button', { name: /확인 완료/ });
-    await expect(confirm).toHaveText('불량 없음으로 확인 완료 C', { timeout: 20_000 });
-    await save(moved);
-    await page.keyboard.press(']');
-    await expect(confirm).toHaveText('사진 확인 완료 C');
-    await seen(page);
-    // 화면에는 목록을 읽은 때의 박스가 있다.
-    await expect(page.locator('.boxlist li')).toContainText('긁힘');
-    expect(near(await drawnAt(page), 600, 460)).toBe(true);
+    const now = await changedByAnother(page, `다른 곳에서 ${change} 사진`, moved);
     await page.keyboard.press('c');
     await expect(differ(page)).toBeVisible();
     await expect(page.locator('.boxlist li')).toContainText(moved.cls);
     await expect.poll(async () => near(await drawnAt(page), moved.x, moved.y)).toBe(true);
     await look(page, `boxes-moved-${moved.cls}`);
-    expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
+    expect((await now()).reviewed).toBe(false);
     // 바뀐 박스를 본 뒤의 확인은 저장한다.
     await seen(page);
     await page.keyboard.press('c');
-    await expect.poll(async () => (await stored(id, photo.id)).photo.reviewed).toBe(true);
-    expect((await stored(id, photo.id)).photo.boxes).toMatchObject([moved]);
+    await expect.poll(async () => (await now()).reviewed).toBe(true);
+    expect((await now()).boxes).toMatchObject([moved]);
   });
+
+test('바뀐 박스를 다시 불러온 직후에 이어 누른 C는 그 박스를 확인하지 않고, 볼 시간이 지난 뒤의 C만 저장한다', async ({
+  page,
+}) => {
+  const moved = { cls: '긁힘', x: 200, y: 160 };
+  const now = await changedByAnother(page, '이어 누른 C', moved);
+  let sent = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/review')) sent++;
+  });
+  // 거절하는 알림이 나온 순간부터 0.25초 동안 C를 이어 누른다. 시험의 왕복 시간에 기대지 않으려고 화면 안에서 누른다.
+  await page.evaluate(() => {
+    const press = (type: string) =>
+      window.dispatchEvent(
+        new KeyboardEvent(type, { key: 'c', code: 'KeyC', bubbles: true, cancelable: true }),
+      );
+    let from = 0;
+    const step = () => {
+      const t = performance.now();
+      if (!from && document.querySelector('.toast')?.textContent?.includes('저장된 박스가 달라'))
+        from = t;
+      if (from && t - from > 250) {
+        document.body.dataset.pressed = 'done';
+        return;
+      }
+      if (from) {
+        press('keydown');
+        press('keyup');
+      }
+      requestAnimationFrame(step);
+    };
+    step();
+  });
+  await page.keyboard.press('c');
+  await expect(page.locator('body[data-pressed=done]')).toBeAttached();
+  await page.waitForTimeout(1000);
+  expect(sent).toBe(0);
+  expect((await now()).reviewed).toBe(false);
+  await expect(
+    page.getByText('박스가 방금 바뀌어 이 누름은 세지 않았습니다. 박스를 본 뒤 다시 누르십시오.'),
+  ).toBeVisible();
+  expect(near(await drawnAt(page), moved.x, moved.y)).toBe(true);
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await now()).reviewed).toBe(true);
+  expect((await now()).boxes).toMatchObject([moved]);
+  expect(sent).toBe(1);
+});
 
 test('내 저장의 답이 다른 사람의 저장보다 늦게 와 지난 박스가 보이는 사진은 확인되지 않고 바뀐 박스를 보인다', async ({
   page,
