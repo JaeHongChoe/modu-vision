@@ -142,10 +142,13 @@ LINE_ACT_OPTIONAL = dict(
 
 def of_line(entry, place):
     """Is this an entry of a line record that some version of the program wrote? Every version since the first (2026-12-03)
-    gives it the number of its place, who said it and when; an account has a name there in any case."""
+    gives it the number of its place. ``actor`` and ``at`` as in ``accepted``: null is nobody's word, and no pass rests on
+    it (``verdicts.line``)."""
     if not isinstance(entry, dict) or not isinstance(entry.get("event"), str | None) or entry.get("event") not in LINE_KINDS:
         return False
-    if type(entry.get("revision")) is not int or entry["revision"] != place or not says(entry.get("actor")) or not timed(entry.get("at")):
+    if type(entry.get("revision")) is not int or entry["revision"] != place:
+        return False
+    if not all(key in entry and (entry[key] is None or good(entry[key])) for key, good in (("actor", says), ("at", timed))):
         return False
     if not all(key in entry and (entry[key] is None or entry[key] in VERDICTS) for key in ("decision", "previous")):
         return False

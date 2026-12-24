@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `7839debc0`**, the round of section 23 on top of `d07536ddf`, with the fourth cross-check; the commits after it change tests and this report. What ran is in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `c901e3cb3`**, the round of section 23 on top of `d07536ddf`, with the fourth cross-check; the commits after it change tests and this report. What ran is in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1184,7 +1184,7 @@ A person rejects a picture, its inspection is deleted, and the same person passe
 
 - a kind from the list, and an act that goes with it;
 - a number that is a whole number of JSON and is **the place of the entry**. The product cannot write a number above the length of the history, nor one that is not the place: every version since the first (2026-12-01) numbers from 1 without a gap. That is proven by a test and not by reading: `test_no_path_that_writes_a_history_leaves_a_gap_in_its_numbers` goes through a decision, an undo, an opinion, a disagreement, a settlement, a carried copy that the server takes back, the recovery of a damaged record, an inspection older than its ledger (with odd entries in it), two histories that went on apart and a history cut short; `test_no_path_of_a_line_record_leaves_a_gap_in_its_numbers` does the same for a line record. Every path holds it, so no form is accepted by name;
-- an author who is not blank and a time that parses, with its offset. Both can be null, and nothing else, in an entry of an inspected photo that no good rests on: a start writes that where nobody could read who or when (`record_recovery`);
+- an author who is not blank and a time that parses, with its offset. Both can be null, and nothing else, in an entry that no good rests on: a start writes that where nobody could read who or when (`record_recovery`). A person's pass on a line record needs both as well, and so does the agreement with it (`verdicts.line`);
 - what was decided, what stood before, and the fields that only some entries have: absent, or what the program writes there.
 
 A settlement that somebody's defect opinion held at first is stored with no decision after it. It is signed all the same, since its act says what it was: it stands once that opinion no longer counts.
@@ -1327,7 +1327,7 @@ Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` 
 | `test_waiting_pass_outputs_2026_12_22.py`, `test_webhook_retry_after_reject` | preparation: the two decisions of a person have the history every version writes; no assertion changed | below |
 | `test_unmatched_records_2026_12_23.py` | preparation: the entries it writes are whole | the one reader |
 | `test_settled_agreement_2026_12_23.py`, `test_one_record_that_cannot_be_interpreted_stops_nothing_else` | two cases, stricter: a settlement whose entry has no number was a pass with two people behind it, and one whose act says nothing waited for its second person; both are a re-check now, like the other damaged entries | J4-1 and J4-11 |
-| `test_verdict_enumeration.py`, `test_decision_summary.py` | preparation: times that parse in place of `t1` and `old1`, and entries with all that every version writes; no assertion changed | the one reader |
+| `test_verdict_enumeration.py`, `test_decision_summary.py`, `test_opinions_2026_12_22.py`, `test_field_evidence.py`, `test_notice_follow_2026_12_23.py` (the assignment and the number of the photo), `test_review_verdict_fixes_2026_12_18.py`, and four preparations of browser journeys (`reentry`, `reject_stop`, `open_gate`, `calibration`) | preparation: times that parse in place of `t1` and `old1`, and entries with all that every version writes; no assertion changed | the one reader |
 | `test_day_one_calibration.py`, `_reviewed_photo` | preparation: the third entry has the two before it | the number is the place |
 | `test_v2_operation_trends.py`, `test_crosscheck_mutation_2026_12_17.py`, `test_alert_mail.py`, `test_hold_reasons_across_paths.py`, `test_crosscheck_drift_2026_12_20.py`, `test_drift_watch.py` | preparation: the assignments and the entries they write by hand have all that every version writes (`whole_records.drawn`); no assertion changed | J4-4 and the one reader |
 | `test_one_project_stops_no_start_2026_12_23.py`, `Plant.folder` | the helper looks once more when a file is in none of the two folders | below |
@@ -1376,5 +1376,11 @@ Every result below is of a named state. The repaired head gets its own whole set
 | `1b0f8edce` | server | the three tests of the older ledger, three times: 1 passed and 2 expected failures each time | |
 | the code of `47e2d28bd` | hosted 51438408729 (`web`: type check, lint, unit tests, build) | passed | |
 | the notice of J3-15 | server | the journey in `web/e2e-http/today-single.spec.ts` passed; the first page was looked at with both notices at 1280 x 860 and 1920 x 1080: nothing is cut or covered, and the page reads its summary again every 15 seconds, as the sentence says | |
+
+| `caea26208` | server | the three parts of the generated test, before the settlement that waited was accepted | 24 stories and 2 numbering tests passed, two of them after a repair of the test itself |
+| the code of `489d0cd61` to `7839debc0` | server | files that touch line records and histories, in two lists cut by the time limit of 25 minutes | one failure was the product: a settlement held at first by a defect opinion was refused when it stood later. Repaired in `7839debc0`. The others were preparations named above |
+| `77392a9c5` | hosted 51473765249, 37 files | 880 passed, 7 expected failures, 15 skipped | the generated test and the numbering tests are in it |
+| the code of `77392a9c5` | server | `test_verdict_enumeration.py` and `test_decision_summary.py` | 186 passed |
+| `caea26208`, `08c11d1bb` | hosted 51463139243, 51470930709 | no result: the first was replaced after 50 minutes, the machine of the second was shut down after 15 | |
 
 What ran on the last commit of this round, with three hosted runs of re-check 2 beside each other, is in the message that hands it over: its numbers cannot stand in the commit they are about.
