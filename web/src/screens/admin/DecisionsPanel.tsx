@@ -9,6 +9,7 @@ import { records as T } from '../../messages.sfAdmin';
 import {
   ApiError,
   useDecisions,
+  decisionFileName,
   useExportDecisions,
   type Decision,
   type DecisionExportFormat,
@@ -19,7 +20,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
-import { saveBlob } from '../../domain/download';
+import { DownloadRefusal } from '../../components/FileDownload';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { secondCheckText } from '../../domain/inspection';
 import { operationBound, operationStamp } from '../../domain/operationTime';
@@ -199,11 +200,11 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
           limit,
         },
         format,
+        part,
       },
       {
-        onSuccess: ({ blob, filename, nextCursor, count }) => {
-          const name = part === 1 ? filename : filename.replace(/(\.[^.]+)$/, `-${part}$1`);
-          saveBlob(blob, name);
+        onSuccess: ({ filename, nextCursor, count }) => {
+          const name = decisionFileName(filename, part);
           toast(T.exportToast(name, count));
           setSaved({ format, after: nextCursor, part, count, name });
         },
@@ -426,6 +427,7 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
             {L.decisions.jsonl}
           </Button>
         </div>
+        {ready && <DownloadRefusal error={exporter.error} fallback={L.decisions.exportFailed} />}
         <p className="small muted">
           {L.decisions.csvNote} {L.decisions.jsonlNote}
         </p>
@@ -448,11 +450,6 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
               </div>
             )}
           </div>
-        )}
-        {ready && exporter.isError && (
-          <p role="alert">
-            {exporter.error instanceof ApiError ? exporter.error.message : L.decisions.exportFailed}
-          </p>
         )}
       </Card>
     </>

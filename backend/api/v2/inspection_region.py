@@ -734,9 +734,10 @@ def _refuse_conflicts(conflicts):
                      details=[c["photoId"] for c in conflicts])
 
 
-def masked_photo(source, region):
-    """The picture that stands in a masked training input. Whoever changes these steps changes what a frozen photo of
-    an earlier manifest is compared with (``model_manifests.frozen_difference``)."""
+def masked_photo(source, region=None):
+    """The picture that stands in a training input as a copy: upright, and masked when the region masks pixels. Whoever
+    changes these steps changes what a frozen photo of an earlier training is compared with
+    (``model_manifests.frozen_difference``)."""
     from PIL import Image, ImageOps
     with Image.open(source) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")

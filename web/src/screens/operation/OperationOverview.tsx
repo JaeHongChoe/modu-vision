@@ -77,7 +77,7 @@ import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
-import { DesignateDialog } from './DesignateDialog';
+import { FilesChangedNotice, OperatingPill } from './FilesChangedNotice';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -673,7 +673,6 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
-  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -714,26 +713,10 @@ function OperationalNotices({
           />
         )
       )}
-      {current?.modelFilesChangedAt && activeId && (
-        <WarningBox
-          tone="warn"
-          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
-          body={M.alerts.storage.model_files_changed}
-        >
-          {(project.access?.canDesignate ?? true) && (
-            <Button size="sm" onClick={() => setAgain(activeId)}>
-              {O.designateAgain}
-            </Button>
-          )}
-        </WarningBox>
-      )}
-      <DesignateDialog
-        projectId={project.id}
-        modelId={again}
-        onClose={() => {
-          setAgain(null);
-          void status.refetch();
-        }}
+      <FilesChangedNotice
+        project={{ ...project, activeModelId: activeId }}
+        changedAt={current?.modelFilesChangedAt}
+        onClose={() => void status.refetch()}
       />
       {current?.unlinkedRejects && (
         <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
@@ -1372,7 +1355,13 @@ function Status({
     !reentry && own && !sample && ((field?.missed ?? 0) > 0 || (e.misses ?? 0) > 0);
   const hasGroups = !!(field && (sample?.defects || field.approximateUnits));
   const team = useAccount() !== null;
-  const alerts = inputs.data ? inputAlerts(inputs.data, modelName, team, clock) : [];
+  const stopped = Boolean(activeId && inputs.data?.modelFilesChangedAt);
+  // 위의 알림이 이유와 다시 지정하는 단추를 보이므로 상태 칸에서 같은 말을 되풀이하지 않는다.
+  const alerts = inputs.data
+    ? inputAlerts(inputs.data, modelName, team, clock).filter(
+        ({ key }) => !(activeId && key === 'model_files_changed'),
+      )
+    : [];
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
@@ -1421,6 +1410,7 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.noOperating.title}</b>{' '}
+            {stopped && <OperatingPill stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(
@@ -1433,7 +1423,16 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {!e &&
+          {stopped && project.classificationMode !== 'sorting' && (
+            <>
+              <dt>{M.state.autoPass}</dt>
+              <dd>
+                <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
+              </dd>
+            </>
+          )}
+          {!stopped &&
+            !e &&
             activeId &&
             project.classificationMode !== 'sorting' &&
             (project.task === 'goodbad' || project.task === 'kinds') && (
@@ -1455,7 +1454,7 @@ function Status({
                 </dd>
               </>
             )}
-          {e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && project.classificationMode !== 'sorting' && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>

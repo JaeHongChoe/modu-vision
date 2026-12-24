@@ -984,6 +984,18 @@ export function useInspectionRows(
 
 export const ROW_PAGE = 100;
 
+/** 중지한 검사가 판정하지 않은 사진. 목록을 펼친 뒤에만 읽는다. */
+export function useUnjudgedPhotos(projectId: string, runId: string, enabled: boolean) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['unjudgedPhotos', projectId, runId],
+    queryFn: ({ pageParam }) => api.listUnjudgedPhotos(projectId, runId, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled,
+  });
+}
+
 /**
  * 검사 사진의 확정·되돌리기는 현장 근거를 바꾼다 (자동 합격까지 남은 수, 표본, 다시 닫힘과 알림).
  * 프로젝트 상세·결과·첫 화면 요약을 새로 읽는다.

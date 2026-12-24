@@ -28,6 +28,7 @@ import { CalibrationPanel } from './CalibrationPanel';
 import { calibration as C } from '../../messages.calibration';
 import { acceleration as X } from '../../messages.acceleration';
 import { ModelsPanel } from '../train/ModelsPanel';
+import { FilesChangedNotice } from './FilesChangedNotice';
 import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
@@ -164,6 +165,7 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
       </div>
       {operate ? (
         <>
+          <FilesChangedNotice project={project} />
           <ModelsPanel
             key={project.id}
             project={project}

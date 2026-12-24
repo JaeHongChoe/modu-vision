@@ -106,6 +106,7 @@ class ProjectResponse(Extensible):
     latestSearchId: str | None
     latestPrelabelJobId: str | None
     activeModelId: str | None
+    modelFilesChangedAt: str | None = None
     latestModelId: str | None
     coverUrl: str | None
     normalLabel: str | None = None

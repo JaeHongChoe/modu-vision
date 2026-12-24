@@ -146,6 +146,17 @@ class InspectionPage(BaseModel):
     pendingBefore: int | None = None
 
 
+class UnjudgedPhoto(BaseModel):
+    id: int
+    name: str
+
+
+class UnjudgedPhotos(BaseModel):
+    items: list[UnjudgedPhoto]
+    nextCursor: int | None
+    total: int | None = None   # the first page only
+
+
 class InspectionModelSwitch(BaseModel):
     at: str
     previousModelId: str

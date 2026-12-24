@@ -66,6 +66,7 @@ export interface ServerProject {
   legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
   activeModelId?: string | null;
+  modelFilesChangedAt?: string | null;
   blockedModelIds?: string[] | null;
   latestSearchId?: string | null;
   latestPrelabelJobId?: string | null;

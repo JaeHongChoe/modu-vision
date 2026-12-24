@@ -295,8 +295,12 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.api.v2.model_manifests import prove_inputs
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
+    given = [(str(source/row["file"]), row) for row in rows if row["split"] != "train"]
+    prove_inputs(root.name, "anomaly", [(path, row["photoId"], row["name"]) for path, row in given],
+                 {path: row["sha256"] for path, row in given if row.get("sha256")})
     evidence = []
     for row in rows:
         if cancelled.is_set():

@@ -85,10 +85,8 @@ def results(project, model_id):
             and job["splitCounts"].get("test")
             and not any(r["split"] == "test" for r in rows)
         ):
-            try:
+            with model_manifests.refusing():
                 recipe = training_files.recipe(project["project_dir"], read(root, "getitune-input.json"), ("test",))
-            except training_files.MissingPicture as exc:
-                raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
             test = recipe["rows"]
             for row in test:
                 sources = row[:2] if project["task"] == "segmentation" else row[:1]
@@ -99,7 +97,8 @@ def results(project, model_id):
                     raise ApiV2Error(
                         409, "model_stale", "시험 사진 기록이 변경되었습니다."
                     )
-            rows.extend(patch_runtime.evaluate(root, recipe, test))
+            with model_manifests.refusing():
+                rows.extend(patch_runtime.evaluate(root, recipe, test))
             changed = True
         if changed:
             with NamedTemporaryFile(

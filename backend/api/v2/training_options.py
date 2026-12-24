@@ -905,7 +905,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         invalid("비교할 보류 사진이 없습니다.")
     normal, misclassified = classification_comparison(state)
 
-    entries = []
+    entries, proven = [], False
     for model in models:
         root = Path(project["models_dir"]) / model
         task = project["task"]
@@ -949,7 +949,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                                     sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx"))))
                 continue
         if task in ("segmentation", "anomaly"):
-            finish_evidence(project, root, task)
+            with model_manifests.refusing():
+                finish_evidence(project, root, task)
         from backend.engine.patch_runtime import load
         runtime = load(root)
         patch = (root / "patch.onnx").is_file()
@@ -962,6 +963,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             # One session for the whole comparison, as an inspection run opens it (not one per photo).
             from backend.engine.segmentation_runtime import Segmenter
             runtime = Segmenter(root)
+        if not proven:
+            model_manifests.prove_originals(project, photos)
+            proven = True
         oriented_rows = []
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
@@ -1031,7 +1035,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             from .localization_gate import detection_counts, sufficient_localization
             extra["locationHits"] = location_hits
             if isinstance(runtime, Detector):
-                evaluation = runtime.saved_evaluation(state.get("review_threshold"))
+                with model_manifests.refusing():
+                    evaluation = runtime.saved_evaluation(state.get("review_threshold"))
                 extra["sufficientLocalization"] = sufficient_localization(detection_counts(evaluation))
         if oriented_rows and not failed:
             from backend.engine.oriented_metrics import summarize

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.assistant.catalogue import policy
 from backend.engine import training_files
 from backend.engine.getitune_detection import Detector
-from . import detection, photo_pages, prelabel_metrics as metrics, store
+from . import detection, model_manifests, photo_pages, prelabel_metrics as metrics, store
 from .errors import ApiV2Error, not_found
 from .response_models import Extensible, JobResponse, PhotoResponse, PhotoBox, json_response
 
@@ -309,13 +309,14 @@ def calibration_rows(project, detector):
     validation = []
     recipe = training_files.recipe(project["project_dir"], json.loads(manifest), ("train", "val"))
     snapshot_digests = recipe.get("snapshotDigests", {})
+    model_manifests.prove(project, detector.root.name, [(row[0], row[3], row[4]) for row in recipe["rows"]],
+                          snapshot_digests)
     for name, truth, split, pid, _ in recipe["rows"]:
         path = Path(name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("검증 사진 경로를 확인하십시오.")
-        digest = store.sha256_file(path)
-        if snapshot_digests.get(name, digest) != digest:
-            raise ValueError("학습 시점의 사진이 바뀌었습니다.")
+        # The digest of the photo, also where the file is its masked copy.
+        digest = snapshot_digests.get(name) or store.sha256_file(path)
         if split == "train":
             training.add(digest)
         else:

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, photo_pages, routes, store
+from . import access, inspection, model_binding, photo_pages, routes, store
 from .errors import ApiV2Error
 from . import operations_status, unstarted
 
@@ -245,6 +245,8 @@ def summarize(project, actor=None):
             project, designated, policy_state
         ) == "sorting":
             held = reject_held = criterion = authority = pass_reason = None
+        if held is not None and model_binding.changed_at(state):
+            held, authority, pass_reason = True, None, None   # every photo waits until it is designated again
     if notice and not notice.get("lineDecisionId"):
         run_id = notice.get("runId") or (notice.get("decisionId") or "").partition("-")[0]
         if state.get("archivedInspections", {}).get(run_id, {}).get("deletedAt"):

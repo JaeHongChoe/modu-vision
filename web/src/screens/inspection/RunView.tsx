@@ -19,6 +19,7 @@ import {
   ApiError,
   refreshInspectionPolicy,
   useCancelInspection,
+  useApi,
   useCopyInspection,
   useInspectionRecord,
   useInspectionFolders,
@@ -30,11 +31,13 @@ import {
   type Project,
   useCanAdminister,
 } from '../../api';
+import { useFileDownload } from '../../api/fileDownload';
 import { isActiveRun, isInterruptedWatch, isOpenRun } from '../../api/inspection';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { thresholdFormatter } from '../../domain/anomaly';
 import { ConfirmDialog } from '../../components/Dialogs';
+import { DownloadRefusal } from '../../components/FileDownload';
 import { PageHeading } from '../../components/PageHeading';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
@@ -87,6 +90,7 @@ import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
 import { usePageTitle } from '../../usePageTitle';
 import { ReviewClaim } from './ReviewClaim';
+import { UnjudgedPhotos } from './UnjudgedPhotos';
 import { RowReason, RowThumb } from './RowParts';
 import { CarryMarker } from './CarryPanel';
 import { carry as C, line as L } from '../../messages.line';
@@ -423,12 +427,16 @@ function Run({
             <p className="small muted">{progressCard.finished}</p>
           )}
           {unprocessed > 0 && (
-            <div className="row between">
-              <p className="small">{M.unprocessedNext}</p>
-              <Button size="sm" onClick={onBack}>
-                {M.nextInspection}
-              </Button>
-            </div>
+            <>
+              <div className="row between">
+                <p className="small">{M.unprocessedNext}</p>
+                <Button size="sm" onClick={onBack}>
+                  {M.nextInspection}
+                </Button>
+              </div>
+              {!run.watch && <p className="small muted">{SR.unjudgedAgain}</p>}
+              <UnjudgedPhotos projectId={project.id} runId={run.id} />
+            </>
           )}
           {cancel.isError && (
             <p role="alert">
@@ -1146,6 +1154,8 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
     run.id,
     `${run.processed}:${run.reviewCount}:${run.state}`,
   );
+  const api = useApi();
+  const csv = useFileDownload((_: void) => api.downloadInspectionCsv(project.id, run.id));
   const active = isOpenRun(run);
   const empty = !active && run.processed === 0;
   const csvName = useMemo(
@@ -1169,13 +1179,23 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
           />
         )}
         <div className="row">
-          <a className="btn" href={urls.csv} download={csvName}>
-            {M.csv}
+          <a
+            className="btn"
+            href={urls.csv}
+            download={csvName}
+            aria-busy={csv.isPending}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!csv.isPending) csv.mutate(undefined);
+            }}
+          >
+            {csv.isPending ? M.csvReceiving : M.csv}
           </a>
           <span className="small muted">
             {active ? M.csvActive : empty ? M.csvEmpty : M.csvNote}
           </span>
         </div>
+        <DownloadRefusal error={csv.error} fallback={M.csvFailed} />
         <hr className="rule" />
         <h3>{M.copyTitle}</h3>
         {empty ? <p role="status">{M.copyEmpty}</p> : <CopyResult project={project} run={run} />}

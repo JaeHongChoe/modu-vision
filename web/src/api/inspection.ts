@@ -368,6 +368,14 @@ export interface DecisionGuard {
   visibleMs?: number;
 }
 
+/** 접수했으나 판정하지 않은 사진. 번호는 접수한 순서다. */
+export interface UnjudgedPhotos {
+  items: { id: number; name: string }[];
+  nextCursor: number | null;
+  /** 첫 쪽에만 있다 */
+  total: number | null;
+}
+
 export interface InspectionRowPage {
   items: InspectionRow[];
   /** 다음 쪽을 받을 때 after에 넣는다. 없으면 끝 */

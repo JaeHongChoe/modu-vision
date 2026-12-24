@@ -3088,6 +3088,8 @@ export const inspection = {
   /* 결과 파일·복사 */
   outputTitle: '결과 저장',
   csv: '결과 파일(CSV) 내려받기',
+  csvReceiving: '파일을 받는 중…',
+  csvFailed: '결과 파일을 내려받지 못했습니다. 다시 시도하십시오.',
   csvNote:
     'Excel에서 열 수 있는 UTF-8 파일입니다. 자동 판정, 사람이 확정한 판정, 현재 판정과 재검토 사유를 구분합니다.',
   csvEmpty: '처리한 사진이 없어 CSV에 열 이름만 들어갑니다.',

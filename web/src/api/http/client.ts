@@ -90,6 +90,20 @@ export async function toApiError(res: Response): Promise<ApiError> {
   return serverError(code, message, details);
 }
 
+/** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
+export function filenameOf(headers: Headers, fallback: string): string {
+  const value = headers.get('content-disposition') ?? '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(value);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* 그대로 둔다 */
+    }
+  }
+  return /filename="([^"]+)"/i.exec(value)?.[1] ?? fallback;
+}
+
 export class Http {
   private readonly base: string;
   private readonly doFetch: Fetch;

@@ -46,6 +46,7 @@ import type {
   InspectionFolders,
   InspectionRow,
   InspectionRowPage,
+  UnjudgedPhotos,
   InspectionRowQuery,
   InspectionRun,
   InspectionSource,
@@ -99,7 +100,7 @@ import {
   detectionJudgment,
   detectionResults,
 } from './detectionMapping';
-import { Http, SkippedUpload, type ClientOptions } from './client';
+import { filenameOf, Http, SkippedUpload, type ClientOptions } from './client';
 import { predictUpload } from './predictUpload';
 import { createHttpPrelabel } from './prelabelHttp';
 import { createHttpOrganize } from './organizeHttp';
@@ -1816,6 +1817,17 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     inspectionCsvUrl(projectId, runId) {
       return http.url(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv`,
+      );
+    },
+    async downloadInspectionCsv(projectId, runId) {
+      const { blob, headers } = await http.blobWithHeaders(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv`,
+      );
+      return { blob, filename: filenameOf(headers, `${runId}.csv`) };
+    },
+    listUnjudgedPhotos(projectId, runId, after = 0): Promise<UnjudgedPhotos> {
+      return http.get<UnjudgedPhotos>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/unjudged?after=${after}`,
       );
     },
     copyInspection(projectId, runId, folder): Promise<InspectionCopy> {

@@ -61,6 +61,7 @@ import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
 import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
+import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
 import { timing as T } from '../../messages.timing';
@@ -210,6 +211,7 @@ export function ModelsPanel({
     catalogue,
     support,
     designated: m.id === active,
+    stopped: m.id === active && operatingStopped(project),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
     pickRef: m.id === picked[0] ? firstPick : null,
@@ -434,6 +436,8 @@ interface RowProps {
   /** 관리자: 지원 문의용 식별자 접힘을 본다 */
   support: boolean;
   designated: boolean;
+  /** 지정한 뒤에 파일이 바뀌어 판정을 멈춘 운영 모델 */
+  stopped: boolean;
   latest: boolean;
   checked: boolean;
   pickRef: Ref<HTMLInputElement>;
@@ -560,13 +564,14 @@ function StateActions({
   item,
   editor,
   designated,
+  stopped,
   latest,
   expanded,
   onToggle,
   onActive,
 }: Pick<
   RowProps,
-  'editor' | 'item' | 'designated' | 'latest' | 'expanded' | 'onToggle' | 'onActive'
+  'editor' | 'item' | 'designated' | 'stopped' | 'latest' | 'expanded' | 'onToggle' | 'onActive'
 >) {
   return (
     <div className="row">
@@ -575,7 +580,7 @@ function StateActions({
           {result.inputHold.tag}
         </Pill>
       ) : (
-        designated && <Pill tone="ok">{O.current}</Pill>
+        designated && <OperatingPill stopped={stopped} />
       )}
       {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
       {!item.inputFormatBlocked && !designated && !onActive && (

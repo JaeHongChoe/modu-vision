@@ -74,6 +74,9 @@ class Classifier:
         return classify(self.session, self.metadata, image)
 
     def save_validation_scores(self, rows):
+        from backend.api.v2.model_manifests import prove_inputs
+        prove_inputs(self.root.name, "classification",
+                     [(path, None, Path(path).name) for path, _, split in rows if split == "val"])
         scores = []
         for path, truth, split in rows:
             if split == "val":
@@ -88,7 +91,9 @@ class Classifier:
         return None if text is None else json.loads(text)
 
     def evaluate(self, source, *, rows=None, project_dir=None):
-        """``rows``: the photos to evaluate. Without them the ones of the model's own list, in ``project_dir``."""
+        """``rows``: the photos to evaluate, which the caller has compared with the record of the training. Without
+        them the ones of the model's own list, in ``project_dir``."""
+        from backend.api.v2.model_manifests import prove_inputs
         manifest = self.root / "getitune-input.json"
         if rows is None:
             if manifest.is_symlink():
@@ -96,6 +101,7 @@ class Classifier:
             recipe = json.loads(manifest.read_text(encoding="utf-8"))
             split = "test" if any(row[2] == "test" for row in recipe["rows"]) else "val"
             rows = training_files.recipe(project_dir, recipe, (split,))["rows"]
+            prove_inputs(self.root.name, "classification", [(row[0], None, Path(row[0]).name) for row in rows])
         split = "test" if any(row[2] == "test" for row in rows) else "val"
         source = Path(source).resolve()
         labels = self.metadata["classes"]

@@ -41,6 +41,7 @@ import type {
   InspectionMode,
   InspectionRow,
   InspectionRowPage,
+  UnjudgedPhotos,
   InspectionRowQuery,
   InspectionRun,
   InspectionSource,
@@ -156,6 +157,8 @@ export interface Project {
   jobId?: string;
   /** 결과·검사·패키지가 쓰는 모델. 지정하지 않았으면 null이고 가장 최근 학습 결과를 쓴다. */
   activeModelId?: string | null;
+  /** 지정한 뒤에 운영 모델의 파일이 바뀐 것을 처음 확인한 때. 다시 지정할 때까지 판정하지 않는다. */
+  modelFilesChangedAt?: string | null;
   /** 학습 당시 사진의 밝기 또는 장수가 보존되지 않아 사용을 중지한 모델. */
   blockedModelIds?: string[] | null;
   /** 가장 최근 학습 결과의 모델 */
@@ -234,12 +237,19 @@ export interface ProjectSummary {
   /** 마지막 학습 실패와 별개로 이전 모델의 보존과 운영 지정을 구분한다. */
   latestModelId?: string | null;
   activeModelId?: string | null;
+  modelFilesChangedAt?: string | null;
   /** 대표 사진. 아직 사진이 없는 프로젝트는 null */
   cover: Photo | null;
   /** 서버가 기록한 샘플 프로젝트 표지 */
   sample?: boolean;
   /** 사람이 시작한 가장 최근 학습. 실패·중지했으면 오늘 화면이 알린다 */
   lastTraining?: TrainingRun | null;
+}
+
+/** 서버에서 받은 파일과 서버가 정한 이름 */
+export interface DownloadedFile {
+  blob: Blob;
+  filename: string;
 }
 
 export interface SampleInfo {
@@ -1152,6 +1162,8 @@ export interface Api {
     runId: string,
     query?: InspectionRowQuery,
   ): Promise<InspectionRowPage>;
+  /** 접수했으나 판정하지 않은 사진의 번호와 이름. 전체 수는 첫 쪽에만 있다. */
+  listUnjudgedPhotos(projectId: string, runId: string, after?: number): Promise<UnjudgedPhotos>;
   /**
    * 재검 대기 사진을 확정한다. 이미 확정했으면 ApiError('already_decided'), 행·검사 기준이 오래되면
    * ApiError('revision_conflict' | 'policy_changed'). 확정은 서버에 감사 기록으로 남는다.
@@ -1221,6 +1233,8 @@ export interface Api {
   ): string;
   /** 결과 CSV 주소 (Excel용 UTF-8) */
   inspectionCsvUrl(projectId: string, runId: string): string;
+  /** 결과 CSV의 내용. 서버가 거절하면 이유를 담은 ApiError */
+  downloadInspectionCsv(projectId: string, runId: string): Promise<DownloadedFile>;
   /** 완료·중지된 검사를 판정별 폴더로 복사한다. */
   copyInspection(projectId: string, runId: string, folder: string): Promise<InspectionCopy>;
 

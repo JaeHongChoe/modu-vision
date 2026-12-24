@@ -109,6 +109,7 @@ def evaluation_rows(project, entry, *, splits=None):
     """The photos of the model's frozen manifest to evaluate: the test photos, without any the validation photos.
     ``splits``: all photos of these splits instead. Each is compared with what the manifest says of it."""
     from pathlib import Path
+    from backend.engine.training_files import ChangedPicture
     from . import inspection_region, model_manifests
     from .errors import ApiV2Error
 
@@ -129,15 +130,9 @@ def evaluation_rows(project, entry, *, splits=None):
         try:
             changed = model_manifests.frozen_difference(project, photo, path, region) if there else "photo"
         except (ValueError, TypeError, KeyError, AttributeError):
-            raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록의 검사 영역을 읽을 수 없어 평가하지 "
-                             "않았습니다. 다시 학습하십시오.") from None
+            raise ApiV2Error(409, "manifest_integrity", model_manifests.UNREADABLE_REGION) from None
         if changed:
-            name = photo.get("name") or photo["file"]
-            said = f"학습 이후 사진이 없어졌거나 바뀌어 평가하지 않았습니다: {name}. 다시 학습하십시오."
-            if changed == "original":
-                said = (f"보관한 사진 원본이 없거나 내용이 달라 평가하지 않았습니다: {name}. "
-                        "관리자에게 사진 폴더 확인과 재색인을 요청하십시오.")
-            raise ApiV2Error(409, "photo_integrity", said, details=dict(evaluationPhoto=name, changed=changed))
+            raise model_manifests.refusal(ChangedPicture(photo.get("name") or photo["file"], changed))
         rows.append((str(path), photo["label"], photo["split"]))
     return rows
 

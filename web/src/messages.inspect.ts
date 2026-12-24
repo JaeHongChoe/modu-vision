@@ -27,7 +27,7 @@ export const watchHistory = {
   previous: (normal: string | null) =>
     normal
       ? `이 사진의 양품 이름표는 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
-      : '이 사진에 적용한 양품 이름표를 확인할 수 없습니다.',
+      : '이 사진에 적용한 양품 이름표를 확인할 수 없습니다. 어떤 부품이 양품인지 프로젝트 담당자에게 확인한 뒤 사진을 보고 판정하십시오.',
   passAgain: (key: string) =>
     `양품 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
@@ -158,6 +158,15 @@ export const carryNotice = {
 
 /** 중지한 검사: 처리하지 못한 사진이 없으면 그 말을 하지 않는다 */
 export const stoppedRun = {
+  unjudged: '판정하지 않은 사진의 이름 보기',
+  unjudgedShown: (shown: number, total: number) =>
+    shown < total
+      ? `판정하지 않은 사진 ${num(total)}장 중 ${num(shown)}장입니다. 번호는 접수한 순서입니다.`
+      : `판정하지 않은 사진 ${num(total)}장입니다. 번호는 접수한 순서입니다.`,
+  unjudgedMore: '100장 더 보기',
+  unjudgedFailed: '판정하지 않은 사진의 이름을 불러오지 못했습니다.',
+  unjudgedAgain:
+    '검사는 고른 폴더나 올린 사진 전체를 판정합니다. 판정하지 않은 사진만 다시 검사하려면 아래 이름의 사진만 올리십시오.',
   running: (n: number) => `${num(n)}장 검사 중 · 재검이 더 생길 수 있습니다.`,
   interrupted: '검사 중단',
   stopped: '검사 중지',

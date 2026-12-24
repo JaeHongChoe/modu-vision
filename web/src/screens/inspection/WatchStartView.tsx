@@ -33,6 +33,7 @@ import {
 } from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
+import { FilesChangedNotice, operatingStopped } from '../operation/FilesChangedNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { gateForbids } from '../../domain/nextStep';
@@ -120,7 +121,8 @@ export function WatchStartView({ project }: { project: Project }) {
           (project.task === 'goodbad' || project.task === 'kinds') && (
             <RejectSafetyNotice projectId={project.id} modelId={project.activeModelId} compact />
           )}
-        {hasModel && !gatePending && (
+        {hasModel && <FilesChangedNotice project={project} />}
+        {hasModel && !gatePending && !operatingStopped(project) && (
           <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
         )}
       </div>

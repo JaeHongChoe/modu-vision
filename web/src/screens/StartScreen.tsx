@@ -1,6 +1,7 @@
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
+import { FilesChangedLine, operatingStopped } from './operation/FilesChangedNotice';
 import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
 import { permission, roles } from '../messages.access';
@@ -176,6 +177,9 @@ export function StartScreen() {
         ) : null,
       )}
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
+      {projects.data
+        ?.filter(operatingStopped)
+        .map((project) => <FilesChangedLine key={project.id} project={project} />)}
       {queue.rejectStops.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{calibration.noticeTitle}</Pill>

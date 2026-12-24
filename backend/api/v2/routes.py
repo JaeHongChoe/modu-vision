@@ -46,7 +46,7 @@ from . import inspection_region
 from backend.engine import model_files
 from . import approval_revision
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
-from . import legacy_inputs
+from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
 from .ocr_family import OCRModelResults
 from .enhancement_options import RestorationTraining
@@ -249,6 +249,7 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
             "latestPrelabelJobId": max(((j["created_at"], jid) for jid, j in state["jobs"].items()
                                         if j["kind"] == "prelabel"), default=(None, None))[1],
             "activeModelId": active_model(project, state),
+            "modelFilesChangedAt": model_binding.changed_at(state),
             "latestModelId": latest_model,
             # Count completed trainings for history, including deleted and validation-only models.
             "modelCount": sum(job.get("last_state") == "done" for _, job in trainings),
@@ -283,8 +284,12 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     if project["task"] == "anomaly":
         roles["reviewThreshold"] = state.get("review_threshold")
         if model_id:
-            facts = _anomaly_data(project,model_id)[2]
-            roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
+            try:
+                facts = _anomaly_data(project,model_id)[2]
+                roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
+            except ApiV2Error as exc:
+                if exc.code not in ("photo_integrity", "manifest_integrity"):
+                    raise  # no evaluation, so no policy: the results page of the model says which photo it is
     if project["task"] == "classification":
         # A cleared role already has a revision in older projects. An explicit null can also
         # precede the first role, when there is no earlier decision to invalidate.
@@ -2575,13 +2580,11 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     model got wrong, by photo id, after such a change. Raises ApiV2Error from the engine."""
     from backend.api.routes_evaluation import _matches_source_dataset, run_or_load_evaluation
     from backend.engine.getitune_runtime import classifier
-    from backend.engine.training_files import MissingPicture
     if project["task"] == "detection":
         from backend.engine.getitune_detection import Detector
         try:
-            return Detector(project, model_id).saved_evaluation(override)
-        except MissingPicture as exc:
-            raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
+            with model_manifests.refusing():
+                return Detector(project, model_id).saved_evaluation(override)
         except (OSError, ValueError, RuntimeError) as exc:
             raise ApiV2Error(502, "engine_error", str(exc)) from None
     model = classifier(model_id, Path(project["models_dir"]))
@@ -2617,10 +2620,8 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         kept = store.job_entry(project, model_id).get("evaluation")
         if kept:
             return kept
-        try:
+        with model_manifests.refusing():
             result = model.evaluate(source, rows=rows, project_dir=project["project_dir"])
-        except MissingPicture as exc:
-            raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
     else:
         result = _engine(run_or_load_evaluation, job_id=model_id, source_dataset_path=source,
                          local_device=_server_device(request))
@@ -3011,7 +3012,6 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if len(data) > MAX_FILE_BYTES:
         raise ApiV2Error(413, "too_large", "사진이 너무 큽니다 (50 MiB 이하).")
     started = time.monotonic()
-    from . import model_binding
     # A photo that cannot be judged is refused with its own reason, whatever is known about the model.
     await run_in_threadpool(require_original_bytes, data)
     try:
@@ -3040,7 +3040,6 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
 
 def _files_for_answer(project, model_id):
     """The one read a single answer rests on. A picture enhancement gives no verdict and reads its own files."""
-    from . import model_binding
     require_model_kind(project, model_id)
     if project["task"] == "image_enhancement":
         return None
@@ -3152,9 +3151,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             verdict = "REVIEW" if truncated else detection_verdict(boxes, threshold)
             reason = "box_limit" if truncated else None
             if verdict == "OK":
-                from .localization_gate import detection_counts, policy
-                saved = detector.saved_evaluation(state.get("review_threshold"))
-                gate = policy(project, model_id, state, detection_counts(saved))
+                from .localization_gate import measured_counts, policy
+                gate = policy(project, model_id, state, measured_counts(detector, state.get("review_threshold")))
                 if gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}
@@ -3290,7 +3288,8 @@ def _anomaly_data(project, model_id, policy_state=None, *, operating=True):
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
     if root and model_files.bundle(root) is None:
-        training_options.finish_evidence(project, root, "anomaly")
+        with model_manifests.refusing():
+            training_options.finish_evidence(project, root, "anomaly")
     text = model_files.stored(root / "anomaly-results.json") if root else None
     if text is None:
         raise not_found("이상 탐지 모델")

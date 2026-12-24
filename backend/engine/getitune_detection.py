@@ -146,6 +146,8 @@ class Detector:
         recipe = training_files.recipe(self.project["project_dir"], json.loads(
             (self.root / "getitune-input.json").read_text(encoding="utf-8")), ("val",))
         rows = recipe["rows"]
+        from backend.api.v2.model_manifests import prove
+        prove(self.project, self.root.name, [(row[0], row[3], row[4]) for row in rows], recipe.get("snapshotDigests"))
         oriented_rows = []
         total = 0
         limited = 0
