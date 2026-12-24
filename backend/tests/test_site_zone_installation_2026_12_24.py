@@ -226,7 +226,9 @@ def test_a_value_somebody_wrote_stays_and_nobody_is_asked(new):
 def test_the_installation_says_where_the_zone_is_given_until_a_service_is_registered(new):
     told = "deploy/run으로만 시작한다면 MV_TIMEZONE=Asia/Seoul처럼 지정하십시오"
     first = run(new, "install")
-    assert first.returncode == 0 and told in first.stdout.splitlines()[-1], first.stderr
+    assert first.returncode == 0, first.stderr
+    zone, end = first.stdout.splitlines()[-2:]
+    assert told in zone and end.startswith("설치를 마쳤습니다.")
     script(new[0] / ".team-backend/bin/python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
     register(new, MV_TIMEZONE="Asia/Seoul").check_returncode()
     script(new[0] / ".team-backend/bin/python", "#!/bin/sh\nexit 0\n")

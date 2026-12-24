@@ -115,8 +115,8 @@ if [[ ! -e $data/tls/server.crt && ! -e $data/tls/server.key ]]; then
     fi
 fi
 printf '%s\n' "$selection" > "$receipt"
-echo "설치를 마쳤습니다. HTTPS 인증서($data/tls/server.crt)를 확인한 뒤 deploy/run 또는 deploy/install-service로 서버를 시작하십시오."
 # Told where no service is registered yet: install-service asks, deploy/run alone does not.
 if [[ ! -f ${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env ]]; then
     echo "현장 시간대는 deploy/install-service로 등록할 때 정합니다. deploy/run으로만 시작한다면 MV_TIMEZONE=Asia/Seoul처럼 지정하십시오. 지정하지 않으면 화면, 보고서와 날짜별 집계가 이 서버 시계의 시간대를 따릅니다."
 fi
+echo "설치를 마쳤습니다. HTTPS 인증서($data/tls/server.crt)를 확인한 뒤 deploy/run 또는 deploy/install-service로 서버를 시작하십시오."
