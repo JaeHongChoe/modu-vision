@@ -14,11 +14,20 @@ import { outputFolderLabel } from '../inspection/folderNames';
 import { operatePath } from './paths';
 
 const M = overview.passCopy;
+const STATE = { missing: M.stateMissing, waiting: M.stateWaiting, noted: M.stateNoted };
+
+function reason(item: PassCopyIssue) {
+  if (item.state === 'noted')
+    return ` · ${item.reason === 'stage_left' ? M.stage(item.path) : M.beside(item.path, item.taken)}`;
+  const why = item.reason && M.why[item.reason];
+  return why ? ` · ${why}` : '';
+}
 
 /**
  * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못한 것과, 현재 판정의 폴더로 아직 옮기지 못한 사본.
  * 합격 폴더에 없던 사본은 부품이 이미 넘어갔을 수 있으므로, 담당자나 관리자가 확인한 내용을
- * 적어야만 알림에서 빠진다. 아직 옮기지 못한 사본은 다른 폴더에 그대로 있으므로 기록할 수 없다.
+ * 적어야만 알림에서 빠진다. 다른 이름으로 옮긴 사본과 지우지 않은 준비 폴더도 같다(`noted`).
+ * 아직 옮기지 못한 사본은 다른 폴더에 그대로 있으므로 기록할 수 없다.
  */
 export function PassCopyNotice({
   project,
@@ -50,7 +59,9 @@ export function PassCopyNotice({
         note: note.trim(),
       }),
     onSuccess: (_, items) => {
-      toast(M.acknowledged(items.length));
+      toast(
+        items.every((item) => item.state === 'missing') ? M.acknowledged(items.length) : M.saved,
+      );
       setTarget(null);
       setNote('');
     },
@@ -72,16 +83,26 @@ export function PassCopyNotice({
   };
   const changed =
     acknowledge.error instanceof ApiError && acknowledge.error.code === 'pass_copy_changed';
-  const shown = issues.missing + issues.waiting;
+  const noted = issues.noted ?? 0;
+  const shown = issues.missing + issues.waiting + noted;
   const unread = issues.settingsUnreadSince;
   const title =
-    issues.missing > 0 ? M.title : issues.waiting > 0 || !unread ? M.titleWaiting : M.titleUnread;
+    issues.missing > 0
+      ? M.title
+      : issues.waiting > 0
+        ? M.titleWaiting
+        : unread
+          ? M.titleUnread
+          : noted > 0
+            ? M.titleNoted
+            : M.titleWaiting;
   return (
     <div className="warn" role="group" aria-label={title}>
       <b>{title}</b>
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
       {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
+      {noted > 0 && <p>{M.noted(noted)}</p>}
       {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
       {(issues.acknowledged ?? 0) > 0 && (
         <p className="small">{M.acknowledged(issues.acknowledged ?? 0)}</p>
@@ -91,19 +112,20 @@ export function PassCopyNotice({
         {issues.items.map((item, index) => (
           // 한 사진의 사본이 여럿일 수 있다 (실시간 검사의 사본과 판정별 복사)
           <li key={`${item.run}-${item.photoId}-${index}`}>
-            <strong>{item.state === 'missing' ? M.stateMissing : M.stateWaiting}</strong>
+            <strong>{STATE[item.state]}</strong>
             {' · '}
             {M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
             {' · '}
             {number(item)}
-            {item.target && ` · ${M.way(item.place, item.target)}`}{' '}
+            {item.target && ` · ${M.way(item.place, item.target)}`}
+            {reason(item)}{' '}
             <Link
               className="link"
               to={operatePath(project.id, `inspect/${encodeURIComponent(item.run)}`)}
             >
               {M.link}
             </Link>
-            {canAcknowledge && item.state === 'missing' && !target && (
+            {canAcknowledge && item.state !== 'waiting' && !target && (
               <>
                 {' '}
                 <Button size="sm" onClick={() => open([item])}>
@@ -117,7 +139,9 @@ export function PassCopyNotice({
       {shown > issues.items.length && (
         <p className="small">{M.more(shown - issues.items.length)}</p>
       )}
-      {missing.length > 0 && !canAcknowledge && <p className="small">{M.askManager}</p>}
+      {missing.length + noted > 0 && !canAcknowledge && (
+        <p className="small">{noted > 0 ? M.askManagerNoted : M.askManager}</p>
+      )}
       {canAcknowledge && missing.length > 1 && !target && (
         <Button size="sm" onClick={() => open(missing)}>
           {M.acknowledgeShown(missing.length)}

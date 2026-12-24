@@ -2215,7 +2215,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           ? {
               passCopyIssues: {
                 missing: acknowledgedCopies.has('run-live-3-14') ? 0 : 1,
-                waiting: 1,
+                waiting: scene.has('pass-copy-noted') ? 2 : 1,
+                noted: scene.has('pass-copy-noted') ? 2 : 0,
                 moved: 2,
                 acknowledged: acknowledgedCopies.has('run-live-3-14') ? 1 : 0,
                 items: [
@@ -2241,6 +2242,42 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                     place: '합격',
                     target: '불합격',
                   },
+                  ...(scene.has('pass-copy-noted')
+                    ? [
+                        {
+                          run: 'run-live-3',
+                          photoId: 23,
+                          name: 'cam2-000523.png',
+                          folder: '2라인 입고',
+                          state: 'waiting' as const,
+                          at: '2026-12-01T05:15:00Z',
+                          place: '재검',
+                          target: '합격',
+                          reason: 'copy_not_on_record',
+                        },
+                        {
+                          run: 'run-live-3',
+                          photoId: 25,
+                          name: 'cam2-000531.png',
+                          folder: '2라인 입고',
+                          state: 'noted' as const,
+                          at: '2026-12-01T05:16:00Z',
+                          reason: 'copy_name_taken',
+                          path: '불합격/run-live-3-25-cam2-000531 (보존 4f1c2ab0).png',
+                          taken: '불합격/run-live-3-25-cam2-000531.png',
+                        },
+                        {
+                          run: 'run-live-2',
+                          photoId: 1,
+                          name: 'cam2-000102.png',
+                          folder: '2라인 입고',
+                          state: 'noted' as const,
+                          at: '2026-12-01T05:17:00Z',
+                          reason: 'stage_left',
+                          path: '.4f1c2ab09d3e5b7a4f1c2ab09d3e5b7a',
+                        },
+                      ]
+                    : []),
                 ],
               },
               upgradedPassCopies: { moved: 2, missing: 1, waiting: 0, at: '2026-12-01T05:10:00Z' },

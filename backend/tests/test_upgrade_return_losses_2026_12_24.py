@@ -100,6 +100,14 @@ def test_a_move_into_the_pass_folder_that_had_not_ended_is_named_as_unsure(moved
     assert f"- {OUT}/합격/reject.png (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)" in text
 
 
+@pytest.mark.parametrize("why", [live_copies.NO_PROOF, live_copies.TAKEN])
+def test_a_copy_that_was_not_let_into_the_pass_folder_is_not_named(moved, why):
+    data, _ = moved
+    copies(data / LEDGER, queue=[(3, "reject.png", "failed", "합격")])
+    sql(data / LEDGER, ("update live_copy_returns set detail=?", (why,)))
+    assert sorted(row["id"] for row in upgrade_return.losses(data)) == sorted(NAMED)
+
+
 def test_a_long_list_is_counted_on_the_screen_and_whole_in_the_file(moved):
     data, _ = moved
     copies(data / LEDGER, *[(pid, "", f"{pid}.png", "합격") for pid in range(100, 200)])

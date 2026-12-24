@@ -96,7 +96,7 @@ def registered_job(project, jid):
 def protect_deletion(project):
     recover_staging(project)
     for p in home(project).glob("[!.]*"):
-        if (p / "run.sqlite").is_file() and registered_job(project, p.name)["state"] in (
+        if (store.run_file(p) or unstarted.does_not_open(p)) and registered_job(project, p.name)["state"] in (
             "accepted",
             "running",
             "stopping",
@@ -160,7 +160,8 @@ def receipt(project, jid, *, archives=None, read_only=False):
     # Missing receipts and project-wide lists still recover staging under the lock.
     if not read_only and not root.exists():
         recover_staging(project)
-    if root.is_symlink() or not (root / "run.sqlite").is_file():
+    if root.is_symlink() or not store.run_file(root):
+        unstarted.require_opening(root)
         raise not_found("검사 작업")
     # A repeated decision in this inspection whose basis has changed is returned before anything reads it.
     if read_only:
@@ -630,6 +631,8 @@ def resume_after(app, waiting):
             if app.state.inspection_shutdown.is_set():
                 return
             try:
+                if check.failure is not None:
+                    raise check.failure
                 resume_inspections(app, project_request(app, project), project)
                 unstarted.started(project)
             except Exception as exc:
@@ -651,7 +654,7 @@ def resume_inspections(app, request, project):
             "SELECT id,state FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],)))
     deleted = deleted_run_ids(unstarted.settings(project))
     for root in home(project).glob("[!.]*"):
-        if root.name in deleted or root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
+        if root.name in deleted or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
             continue
         if root.name not in registered:
             app.state.unlinked_inspections.setdefault(project["project_dir"], set()).add(root.name)
@@ -1806,7 +1809,7 @@ def list_inspections(project_id: str, request: Request,
             if category == "deleted":
                 if "summary" not in info:
                     continue
-            elif root.is_symlink() or not (root / "run.sqlite").is_file():
+            elif root.is_symlink() or not store.run_file(root):
                 continue
             try:
                 # The job only records the first designation. Apply the filter before
@@ -1833,11 +1836,11 @@ def list_inspections(project_id: str, request: Request,
                     launch(request, project, root)
                     summary = status(root, project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
             except ApiV2Error:
-                if (root / "run.sqlite").is_file():
+                if store.run_file(root):
                     raise
                 continue
             except unstarted.UNREADABLE as exc:
-                if (root / "run.sqlite").is_file():
+                if store.run_file(root):
                     if unstarted.passing(exc):
                         raise
                     unstarted.inspection_unreadable(project, jid, exc)   # the others are listed; the operation page names it
@@ -2692,6 +2695,8 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                 else "decision" if decision is not None or disagreement else "undo")
         if visible_ms is not None and (decision is not None or disagreement):
             meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
+        if name != "undo" and decision_records.unusable(row):
+            meta["sampleUnreadable"] = True   # decided knowing of it: the photo no longer waits for that (``derive``)
         history.append(current + 1, name, previous, out["decision"], user, at, meta)
         deleted = lambda: deleted_run_ids(store.metadata(project)[0])  # noqa: E731 (read only when needed)
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, current + 2, at)
@@ -3025,13 +3030,21 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
                            project=project, records=copy_records.Output(request, body.folder, path, fd))
 
 
+class Folder(int):
+    """An open folder: its descriptor, and whether ``child_directory`` made the folder."""
+    made = False
+
+
 @contextmanager
 def child_directory(parent_fd, name):
+    """The folder, made when it is not there. ``made`` of the descriptor: this call made it, and nobody else."""
     try:
         os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        made = True
     except FileExistsError:
-        pass
-    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        made = False
+    child = Folder(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd))
+    child.made = made
     try:
         yield child
     finally:
@@ -3207,6 +3220,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
             base = display_names.run_export_name(project_name, spec, zone, scope=scope,
                                                  byte_limit=limit - 36 if limit > 0 else 219)
             snapshot = copy_folder_name(parent_fd, base, zone)
+            if records is not None:
+                # Before the folder is visible and outside the locks: a file without a record never enters the pass
+                # folder again (``live_copies``), so a stop right after the publication must find one. The record of a
+                # copy that was not published names files that are not there; the daily look drops it.
+                folders[""] = os.fstat(stage_fd).st_ino
+                records.wrote([(f"{snapshot}/{label}/{name}", item) for label, name, item in written],
+                              [(snapshot + path, ino) for path, ino in folders.items()])
             # data_version is meaningful only on the same connection. Prevent any other
             # writer from committing between the final comparison and publication. The project lock keeps its
             # settings as they are compared here until the folder is published.
@@ -3241,12 +3261,6 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                         ledger.rollback()
                         _publication_stopped(project, db, root, parent_fd, snapshot)
                     raise
-            if records is not None:
-                # After the publication and outside its locks. The mover may have taken a file to another folder since.
-                folders[""] = os.fstat(stage_fd).st_ino
-                records.wrote([(f"{snapshot}/{_copy_folder(stage_fd, label, name, item)}/{name}", item)
-                               for label, name, item in written],
-                              [(snapshot + path, ino) for path, ino in folders.items()])
             if listed:
                 # From here on every file follows its record (``live_copies.take_back``). What became a pass while the
                 # files were written was not listed yet when it did.

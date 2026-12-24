@@ -485,7 +485,7 @@ def test_a_reject_waits_for_a_file_on_its_way_into_the_pass_folder(floor, monkey
 def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, monkeypatch, slow, word, expected):
     """JR12. The locks are free again and a person changes the verdict. The file waits, and the status says so; when the
     folder answers it goes where the record belongs, without the minute loop."""
-    part, answers, entered, replace_file = floor.copied("watch"), threading.Event(), threading.Event(), live_copies.os.replace
+    part, answers, entered, replace_file = floor.copied("watch"), threading.Event(), threading.Event(), live_copies._rename
     monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .3)
     monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     opened = live_copies._output
@@ -503,15 +503,15 @@ def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, mon
             waits()   # another thread holds the project: this is the rename under the locks
         return opened(project, folder)
 
-    def renamed(source, target, **kwargs):
+    def renamed(*args):
         if threading.current_thread().name == "PassCopyMove":
             waits()
-        return replace_file(source, target, **kwargs)
+        return replace_file(*args)
 
     if slow == "the folder":
         monkeypatch.setattr(live_copies, "_output", output)
     else:
-        monkeypatch.setattr(live_copies.os, "replace", renamed)
+        monkeypatch.setattr(live_copies, "_rename", renamed)
     floor.say(part, "OK")
     assert entered.wait(10)
     until(lambda: floor.issues() is not None and live_copies._stuck, 10)
@@ -1032,6 +1032,7 @@ LEDGERS = {"lost": True, "an older one is put back": False}
 
 
 def ledger_goes(floor, older, lost):
+    assert carried.idle(30)   # nothing of the last decision is still being written while its file goes
     path = store.v2_dir(floor.project) / decision_records.FILE
     if lost:
         for file in path.parent.glob(path.name + "*"):
@@ -1187,7 +1188,8 @@ def test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_no
     assert folders(floor) == [REVIEW] and floor.issues() is None
 
 
-@pytest.mark.parametrize("receipt", ["names the folder", "names no folder", "of a copy for a download"])
+@pytest.mark.parametrize("receipt", ["names the folder", "names no folder", "of a copy for a download",
+                                     "of a copy for a download names no folder"])
 @pytest.mark.parametrize("word", ["OK", "NG"])
 def test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_decides(floor, word, receipt):
     """The record is a pass or a reject by now, and the earlier version did not move the file. Nobody decides anything in a
@@ -1196,9 +1198,10 @@ def test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_d
     with pytest.MonkeyPatch.context() as earlier:
         earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)
         floor.say(part, word)
-    if receipt == "names no folder":
+    if receipt.endswith("names no folder"):
         with inspection.connection(inspection.home(floor.project) / part.id) as db:
-            db.execute("update snapshots set copiedLabel=null,copiedName=null")
+            db.execute("update export_copies set label=null" if "download" in receipt else
+                       "update snapshots set copiedLabel=null,copiedName=null")
             db.commit()
     forgotten(floor, "an upgrade")
     a_round_of_the_loop(floor.project)

@@ -139,11 +139,17 @@ class PassCopyIssue(BaseModel):
     photoId: int
     name: str | None
     folder: str
-    state: Literal["missing", "waiting"]
+    state: Literal["missing", "waiting", "noted"]
     at: str
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in.
     place: str | None = None
     target: str | None = None
+    # Why it waits or was noted: ``live_copies`` (copy_not_on_record, copy_name_taken, folder_changed, stage_left), else
+    # the code or the name of the error of the last attempt. Absent: not tried yet.
+    reason: str | None = None
+    # Noted, both below the output folder: where the file or the hidden folder lies, and the file that had the name.
+    path: str | None = None
+    taken: str | None = None
 
 
 class PassCopyIssues(BaseModel):
@@ -151,9 +157,12 @@ class PassCopyIssues(BaseModel):
 
     ``missing``: the copy of a pass that was taken back was no longer in the pass folder (something downstream took
     it). ``waiting``: it lies in another folder than its verdict says, because the output folder could not be written
-    yet; the server tries again."""
+    yet, or because the server cannot prove that the file is its own copy; the server tries again. ``noted``: a person has
+    to look at the output folder: a copy left the pass folder under another name because a file of somebody had its own,
+    or a hidden folder of an interrupted copy holds files the server did not put there."""
     missing: int
     waiting: int
+    noted: int = 0
     moved: int = 0
     # Copies that were gone and that a manager or administrator has acknowledged with a note.
     acknowledged: int = 0
@@ -372,7 +381,7 @@ def input_status(identifier, model, active, last, since, interval, state, *, now
 def watch_sources(project, active, archives, default, *, now):
     items = []
     for root in sorted(inspection.home(project).glob("[!.]*")):
-        if root.name in archives or root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.name in archives or root.is_symlink() or not store.run_file(root):
             continue
         try:
             item = _watch_source(project, root, active, default, now)
@@ -463,6 +472,8 @@ def save_reviewed_criterion(project_id: str, request: Request, body: ReviewedCri
 def _copies_of_stopped(project):
     from . import live_copies
 
+    if unstarted.ledger_lost(project):
+        return live_copies.left_by_receipts(project)
     try:
         return live_copies.issues(project)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):

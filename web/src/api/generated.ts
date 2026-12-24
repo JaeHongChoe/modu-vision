@@ -3112,15 +3112,19 @@ export type PassCopyIssue = {
   photoId: number;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting";
+  state: "missing" | "waiting" | "noted";
   at: string;
   place?: string | null;
   target?: string | null;
+  reason?: string | null;
+  path?: string | null;
+  taken?: string | null;
 };
 
 export type PassCopyIssues = {
   missing: number;
   waiting: number;
+  noted?: number;
   moved?: number;
   acknowledged?: number;
   settingsUnreadSince?: string | null;
@@ -4664,7 +4668,7 @@ export type StoppedProject = {
   projectId: string | null;
   name: string | null;
   since: string | null;
-  reason: "project_settings_unreadable" | "project_not_started" | "inspections_unreadable";
+  reason: "project_settings_unreadable" | "project_not_started" | "inspections_unreadable" | "project_summary_unavailable";
   message: string;
   inspections: Array<string>;
 };

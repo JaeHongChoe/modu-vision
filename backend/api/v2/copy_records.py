@@ -34,8 +34,9 @@ SCHEMA = """
 create table if not exists copies(
     registration text not null, output text not null, path text not null, size integer not null,
     mtime_ns integer not null, ino integer not null, sha256 text not null, root_ino integer not null,
-    written_at real not null, aside text, primary key(registration, path)) without rowid;
+    written_at real not null, aside text, root_dev integer, primary key(registration, path)) without rowid;
 create index if not exists copies_age on copies(registration, written_at);
+create index if not exists copies_path on copies(path, output);
 create table if not exists folders(
     registration text not null, output text not null, path text not null, ino integer not null,
     root_ino integer not null, written_at real not null, primary key(registration, path)) without rowid;
@@ -69,12 +70,22 @@ def digest(fd):
     return result.hexdigest()
 
 
+def _knows_the_device(db):
+    """``root_dev`` is null in a record of an earlier version: it has only the file number of its output folder."""
+    return "root_dev" in {row[1] for row in db.execute("pragma table_info(copies)")}
+
+
 @contextmanager
 def connection(data):
     """``data``: the data folder of the installation. Statements outside ``with db:`` commit one by one."""
     with closing(sqlite3.connect(Path(data) / FILE, timeout=10)) as db:
         db.row_factory = sqlite3.Row
         db.executescript(SCHEMA)
+        if not _knows_the_device(db):
+            with db:
+                db.execute("begin immediate")
+                if not _knows_the_device(db):   # another thread was first
+                    db.execute("alter table copies add column root_dev integer")
         yield db
 
 
@@ -84,7 +95,8 @@ class Output:
     def __init__(self, request, name, path, fd):
         self.request, self.name, self.path = request, name, str(path)
         self.data = Path(request.app.state.project_dir).resolve().parent
-        self.root_ino = os.fstat(fd).st_ino
+        root = os.fstat(fd)
+        self.root_ino, self.root_dev = root.st_ino, root.st_dev
 
     def _registration(self):
         from . import inspection_folders
@@ -102,14 +114,30 @@ class Output:
                 return
             now = time.time()
             with connection(self.data) as db, db:
-                db.executemany("insert or replace into copies values(?,?,?,?,?,?,?,?,?,null)", (
+                db.executemany("insert or replace into copies values(?,?,?,?,?,?,?,?,?,null,?)", (
                     (registration, self.path, path, item.size, item.mtime_ns, item.ino, item.sha256, self.root_ino,
-                     now if item.at is None else item.at)
+                     now if item.at is None else item.at, self.root_dev)
                     for path, item in copies if item is not None))
                 db.executemany("insert or replace into folders values(?,?,?,?,?,?)", (
                     (registration, self.path, path, ino, self.root_ino, now) for path, ino in folders))
         except Exception:
             logging.getLogger(__name__).exception("검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
+
+
+def written_to(data, output, paths):
+    """What the server wrote to any of these paths of the output folder: ``[(Written, root_ino, root_dev)]``. The record
+    follows a moved file a moment later (``moved``), so the caller names every folder the file may have come from. A
+    store that cannot be read names nothing: such a file has no proof."""
+    if not (Path(data) / FILE).is_file():
+        return []
+    try:
+        with connection(data) as db:
+            return [(Written(row["size"], row["mtime_ns"], row["ino"], row["sha256"]), row["root_ino"], row["root_dev"])
+                    for row in db.execute(f"select * from copies where path in ({','.join('?' * len(paths))}) and output=?",
+                                          (*paths, str(output)))]
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).exception("검사 사본의 기록을 읽지 못했습니다. 기록으로 확인해야 하는 사본은 옮기지 않습니다.")
+        return []
 
 
 _moving, _moving_guard = Counter(), threading.Lock()

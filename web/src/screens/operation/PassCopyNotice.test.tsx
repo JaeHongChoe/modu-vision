@@ -51,3 +51,39 @@ it('찾지 못한 사본이 함께 있으면 그 제목을 두고 두 사실을 
     '프로젝트 설정을 읽을 수 없어',
   );
 });
+
+it('옮기지 못한 까닭과, 다른 이름으로 옮긴 사본의 두 경로를 적는다', () => {
+  const item = {
+    run: 'abcdef0123',
+    photoId: 3,
+    name: 'part.png',
+    folder: 'out',
+    at: '2026-12-01T05:12:00Z',
+  };
+  const waiting = { ...item, state: 'waiting' as const, place: '재검', target: '합격' };
+  const shown = show({
+    waiting: 2,
+    noted: 2,
+    items: [
+      { ...waiting, reason: 'copy_not_on_record' },
+      { ...waiting, reason: 'SomethingElse' },
+      {
+        ...item,
+        state: 'noted',
+        reason: 'copy_name_taken',
+        path: '불합격/part (보존 1).png',
+        taken: '불합격/part.png',
+      },
+      { ...item, state: 'noted', reason: 'stage_left', path: '.0123' },
+    ],
+  });
+  expect(shown).toContain('현재 판정의 폴더로 옮기지 못한 사본이 있습니다');
+  expect(shown).toContain('서버가 만든 사본인지 확인하지 못해 합격 폴더에 넣지 않음');
+  expect(shown).not.toContain('SomethingElse');
+  expect(shown).toContain('이름이 같은 다른 파일(불합격/part.png)이 있어');
+  expect(shown).toContain('불합격/part (보존 1).png');
+  expect(shown).toContain('준비 폴더(.0123)');
+  // 옮기지 못한 사본은 기록할 수 없고, 확인할 파일은 기록해야 빠진다
+  expect(shown.split('확인 내용 기록').length - 1).toBe(2);
+  expect(show({ noted: 1, items: [] })).toContain('판정별 복사 폴더에서 확인할 파일이 있습니다');
+});

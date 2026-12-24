@@ -716,10 +716,13 @@ def _listed_passes(ledger):
             f"select {','.join(shown)} from copy_files where label=? order by {','.join(shown)}", (PASS,))]
         waiting = {row[1] for row in db.execute("pragma table_info(live_copy_returns)")}
         if {"run", "pid", "publication", "state", "target"} <= waiting and {"run", "pid", "snapshot"} <= set(columns):
+            # One that waits for this reason was not let into the pass folder (live_copies: no proof, or its name is taken).
+            never = ("and coalesce(q.detail,'') not in ('copy_not_on_record','copy_name_taken')"
+                     if "detail" in waiting else "")
             found += [dict(zip(shown, row), sure=False) for row in db.execute(
                 f"""select {','.join('c.' + column for column in shown)} from copy_files c join live_copy_returns q
                     on q.run=c.run and q.pid=c.pid and q.publication=c.snapshot
-                    where q.state in ('pending','failed') and q.target=?1 and c.label is not ?1
+                    where q.state in ('pending','failed') and q.target=?1 and c.label is not ?1 {never}
                     order by c.folder, c.name""", (PASS,))]
         return found
 
@@ -806,9 +809,10 @@ def _project_losses(project, earlier, ledger_before, outputs, add):
 
 def losses(data):
     """What a return would undo: every record since, those that a person rejected first (``reject``) and otherwise oldest
-    first within a project, then every difference in what grants something or decides a verdict (upgrade_changes.ENTRIES). What cannot be read is a row too, never a silence. The
-    copies that stay in the pass folders are rows as well (COPY). ``told``: such a row is named and asked about when a
-    person returns, and does not keep a start that nobody confirmed from being taken back."""
+    first within a project, then every difference in what grants something or decides a verdict (upgrade_changes.ENTRIES).
+    What cannot be read is a row too, never a silence. The copies that stay in the pass folders are rows as well (COPY).
+    ``told``: such a row is named and asked about when a person returns, and does not keep a start that nobody confirmed
+    from being taken back."""
     kept = data / KEPT / "data"
     if record(data) is None:
         raise Refused("되돌릴 사본이 없습니다.")

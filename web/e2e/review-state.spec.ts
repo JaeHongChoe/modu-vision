@@ -518,6 +518,27 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(page.getByText('업데이트하면서 합격 폴더의 사본을 정리했습니다')).toHaveCount(0);
 });
 
+test('다른 이름으로 옮긴 사본은 두 경로를, 옮기지 못한 사본은 까닭을 알린다', async ({ page }) => {
+  const address = '/p/recent-screw/operate?fake=fast&record=pass-copy-missing,pass-copy-noted';
+  await page.goto(address + '&role=manager');
+  const notice = page.getByRole('group', { name: '합격을 거둔 사진의 사본을 확인하십시오' });
+  await expect(notice).toContainText('판정별 복사 폴더에서 직접 확인할 항목이 2건 있습니다.');
+  const item = (name: string) => notice.getByRole('listitem').filter({ hasText: name });
+  await expect(item('cam2-000523.png')).toContainText(
+    '서버가 만든 사본인지 확인하지 못해 합격 폴더에 넣지 않음',
+  );
+  await expect(item('cam2-000523.png').getByRole('button')).toHaveCount(0);
+  await expect(item('cam2-000531.png')).toContainText(
+    '이름이 같은 다른 파일(불합격/run-live-3-25-cam2-000531.png)이 있어 합격 폴더의 사본을 다른 이름으로 옮김: 불합격/run-live-3-25-cam2-000531 (보존 4f1c2ab0).png',
+  );
+  await expect(item('cam2-000102.png')).toContainText('서버가 만들지 않은 파일이 있어 지우지 않음');
+  await item('cam2-000531.png').getByRole('button', { name: '확인 내용 기록' }).click();
+  await expect(notice.getByRole('form')).toContainText('No. 25');
+  await page.goto(address + '&role=inspector');
+  await expect(notice).toContainText('표시된 부품과 파일을 확인한 뒤');
+  await expect(notice.getByRole('button')).toHaveCount(0);
+});
+
 test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어야 알림에서 빠지고 검사자는 지울 수 없다', async ({
   page,
 }) => {

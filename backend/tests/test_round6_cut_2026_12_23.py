@@ -142,7 +142,8 @@ def test_start_compares_ledger_and_index_in_one_pass_at_100000_person_decisions(
             verdict = "NG" if i % 7 == 0 else "OK"
             bodies.append((f"{run}-{pid}", "2026-12-23T00:00:00+00:00", json.dumps(dict(
                 source="run", runId=run, rowId=pid, humanVerdict=verdict,
-                verdict="불합격" if verdict == "NG" else "합격"))))
+                verdict="불합격" if verdict == "NG" else "합격",
+                overrideHistory=[dict(event="decision", decision=verdict, actor="first", at="2026-12-23T00:00:00+00:00", revision=1)]))))
             if i not in (5, 70_001, 99_999, 42):
                 index.append((run, pid, f"p{i}", f"{i}.png", verdict, i, 0, 0, None))
             elif i == 70_001:

@@ -17,7 +17,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.disk_space import capacity
 from backend.engine.job_state import ACTIVE
-from . import image_cache, inspection, routes, store, training_options
+from . import image_cache, inspection, routes, store, training_options, unstarted
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
@@ -213,10 +213,11 @@ def event(request, action, **details):
 def file_bytes(path, seen):
     try:
         st = path.lstat()
-    except FileNotFoundError:
-        return 0
-    if stat.S_ISDIR(st.st_mode):
-        return sum(file_bytes(child, seen) for child in path.iterdir())
+        children = list(path.iterdir()) if stat.S_ISDIR(st.st_mode) else None
+    except (FileNotFoundError, PermissionError):
+        return 0   # gone, or in a folder nobody may enter: what cannot be asked is not counted
+    if children is not None:
+        return sum(file_bytes(child, seen) for child in children)
     identity = st.st_dev, st.st_ino
     if not stat.S_ISREG(st.st_mode) or identity in seen:
         return 0
@@ -355,11 +356,22 @@ def member_allowances(request: Request) -> MemberAllowances:
 
 
 def references(project, state, model_id):
+    """The inspections that keep this model from being deleted. One whose file cannot be read now keeps every model: nobody
+    can say which ones it was judged with."""
     inspection.recover_staging(project)
     for root in inspection.home(project).glob("[!.]*"):
-        if root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.is_symlink() or root.name in state.get("archivedInspections", {}):
             continue
-        if root.name not in state.get("archivedInspections", {}) and inspection.uses_model(root, model_id):
+        try:
+            if closed := unstarted.does_not_open(root):
+                raise closed
+            used = store.run_file(root) and inspection.uses_model(root, model_id)
+        except unstarted.UNREADABLE as exc:
+            if unstarted.passing(exc):
+                raise
+            unstarted.inspection_unreadable(project, root.name, exc)
+            used = True
+        if used:
             yield root.name
 
 

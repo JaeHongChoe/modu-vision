@@ -885,6 +885,7 @@ export const overview = {
       project_settings_unreadable: '프로젝트 설정을 읽을 수 없습니다',
       project_not_started: '서버가 시작하지 못한 프로젝트입니다',
       inspections_unreadable: '읽을 수 없는 검사가 있습니다',
+      project_summary_unavailable: '프로젝트 요약을 읽을 수 없습니다',
     },
     body: (message: string, since: string | null) =>
       since ? `${message} (${since}부터)` : message,
@@ -897,6 +898,8 @@ export const overview = {
     title: '합격을 거둔 사진의 사본을 확인하십시오',
     /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
     titleWaiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
+    /** 없어진 사본도 옮기지 못한 사본도 없고, 폴더에서 사람이 볼 파일만 있을 때 */
+    titleNoted: '판정별 복사 폴더에서 확인할 파일이 있습니다',
     /** 프로젝트 설정을 읽을 수 없어 합격 사본을 모두 재검 폴더로 옮겼을 때 */
     titleUnread: '프로젝트 설정을 읽을 수 없어 합격 사본을 재검 폴더로 옮겼습니다',
     unread: (since: string | null) =>
@@ -904,11 +907,27 @@ export const overview = {
     missing: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
     waiting: (count: number) =>
-      `사진 ${num(count)}장의 사본을 현재 판정의 폴더로 아직 옮기지 못했습니다. 판정은 저장되었지만 파일은 다른 폴더에 있습니다. 판정별 복사 폴더에 연결하고 쓸 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
+      `사진 ${num(count)}장의 사본을 현재 판정의 폴더로 아직 옮기지 못했습니다. 판정은 저장되었지만 파일은 다른 폴더에 있습니다. 목록에 표시된 까닭을 확인하고, 까닭이 없으면 판정별 복사 폴더에 연결하고 쓸 수 있는지 확인하십시오. 서버가 1분마다 다시 시도합니다.`,
+    noted: (count: number) =>
+      `판정별 복사 폴더에서 직접 확인할 항목이 ${num(count)}건 있습니다. 서버는 직접 만들지 않은 파일을 덮어쓰거나 지우지 않습니다.`,
     moved: (count: number) => `그 밖에 ${num(count)}장의 사본은 현재 판정의 폴더로 옮겼습니다.`,
     listLabel: '사본을 확인할 사진',
     stateMissing: '합격 폴더에 없음',
     stateWaiting: '옮기지 못함',
+    stateNoted: '파일 확인 필요',
+    /** 옮기지 못한 까닭. 여기에 없는 까닭은 적지 않는다 */
+    why: {
+      copy_not_on_record: '서버가 만든 사본인지 확인하지 못해 합격 폴더에 넣지 않음',
+      copy_name_taken: '옮길 폴더에 이름이 같은 다른 파일이 있음',
+      folder_changed: '사본을 만든 폴더가 아닌 다른 폴더가 같은 경로에 있음',
+      timeout: '폴더가 응답하지 않음',
+      PermissionError: '폴더를 읽거나 쓸 권한이 없음',
+    } as Record<string, string>,
+    /** 합격 폴더에서 다른 이름으로 옮긴 사본과, 그 이름을 이미 쓰고 있던 파일 */
+    beside: (path: string | null | undefined, taken: string | null | undefined) =>
+      `이름이 같은 다른 파일(${taken})이 있어 합격 폴더의 사본을 다른 이름으로 옮김${path ? `: ${path}` : ''}`,
+    stage: (path: string | null | undefined) =>
+      `중단된 판정별 복사의 준비 폴더(${path})에 서버가 만들지 않은 파일이 있어 지우지 않음`,
     /** 옮기지 못한 사본이 지금 있는 폴더와 옮길 폴더. 아직 찾아보지 못했으면 지금 있는 폴더를 모른다 */
     way: (place: string | null | undefined, target: string) =>
       place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,
@@ -922,6 +941,8 @@ export const overview = {
     acknowledgeShown: (count: number) => `합격 폴더에 없는 ${num(count)}장 한꺼번에 기록`,
     askManager:
       '해당 부품을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
+    askManagerNoted:
+      '표시된 부품과 파일을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
     formLabel: '확인 내용 기록',
     unnamed: '이름 없는 사진',
     target: (names: string[], count: number) =>
@@ -930,9 +951,10 @@ export const overview = {
         : `${names.slice(0, 3).join(', ')}${count > 3 ? ` 외 ${num(count - 3)}장` : ''}의 사본에 대해 확인한 내용을 기록합니다.`,
     noteLabel: '확인한 내용',
     noteHint:
-      '해당 부품을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 사본은 알림에서 빠집니다.',
+      '해당 부품이나 파일을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 사본은 알림에서 빠집니다.',
     noteRequired: '확인한 내용을 입력하십시오.',
     submit: '기록',
+    saved: '확인한 내용을 기록했습니다.',
     cancel: '취소',
     saving: '기록하는 중입니다.',
     failed: '확인 내용을 기록하지 못했습니다. 잠시 후 다시 시도하십시오.',
