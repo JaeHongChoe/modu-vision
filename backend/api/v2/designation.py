@@ -33,7 +33,8 @@ HISTORY = "designationHistory"
 WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델의 모델 목록에서 운영 모델을 지정한 뒤 다시 시작하십시오."
 Origin = Literal["designation", "rollback", "migration", "reader"]
 Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
-                  "model_files_changed", "evaluation_not_upright"]
+                  "model_files_changed", "evaluation_not_upright", "evaluation_other_files",
+                  "evaluation_files_unrecorded"]
 
 
 class ValidationFacts(BaseModel):
@@ -182,6 +183,8 @@ class DesignationPreview(BaseModel):
     candidateReevaluation: evaluation_orientation.EvaluationRequired | None = None
     """The candidate's stored evaluation is not given: it did not measure what inspection judges."""
     currentReevaluation: evaluation_orientation.EvaluationRequired | None = None
+    candidateEvaluationFiles: model_binding.EvaluationFilesNotice | None = None
+    """Set when the shown evaluation is not known to have measured the files that would be designated."""
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
@@ -772,7 +775,8 @@ def _preview(request, project, model_id):
     records = dict(passCriterion=criterion, candidate=candidate, candidateField=candidate_field,
                    candidateTraining=training, candidateTest=candidate_test)
     # The figures of an evaluation that does not stand are not given, so the list's are not asked about either.
-    misses = known_misses(records, None if again else _listed_metrics(request, project, state, model_id))
+    listed = None if again else _listed_metrics(request, project, state, model_id)
+    misses = known_misses(records, listed)
     warning = warning_for(candidate)
     if misses["missed"] or misses["misclassifiedDefects"]:
         # Require a reason under either role and on every cohort. Never add counts across cohorts.
@@ -787,6 +791,11 @@ def _preview(request, project, model_id):
     if warning is None and files_changed(state, model_id):
         # The evaluation below was made with the files as they were.
         warning = "model_files_changed"
+    shown = not again and (candidate or candidate_test or any((listed or {}).values()))
+    # Opening the preview may have made the evaluation that is asked about.
+    files = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id)) if shown else None
+    if warning is None and model_binding.in_doubt(files):
+        warning = "evaluation_other_files" if files["status"] == "other" else "evaluation_files_unrecorded"
     mode = classification_mode(project, model_id, state)
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
@@ -807,6 +816,7 @@ def _preview(request, project, model_id):
         current=current_facts, currentTest=current_test, candidateHeldOut=held_out,
         **({"candidateReevaluation": again} if again else {}),
         **({"currentReevaluation": current_again} if current_again else {}),
+        **({"candidateEvaluationFiles": files} if files else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
         pretrainedRequired=needs_pretrained_file(project, model_id))
 
@@ -858,6 +868,10 @@ def designate(request, project, model_id, body: Designation | None):
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
                    "evaluation_not_upright": "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
                                              "필요한 모델입니다. 지금 지정하려면 사유를 적으십시오.",
+                   "evaluation_other_files": "표시한 평가는 지금의 모델 파일로 한 것이 아닙니다. 지금 파일의 결과를 보려면 다시 평가하고, "
+                                             "지금 지정하려면 사유를 적으십시오.",
+                   "evaluation_files_unrecorded": "표시한 평가를 지금의 모델 파일로 한 것인지 기록이 없습니다. 지금 파일의 결과를 보려면 "
+                                                  "다시 평가하고, 지금 지정하려면 사유를 적으십시오.",
                    "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. 표시한 평가는 바뀌기 전 파일의 결과입니다. "
                                           "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
@@ -866,6 +880,12 @@ def designate(request, project, model_id, body: Designation | None):
     # Like the preview, read the evaluation outside the project lock. A failure only leaves the watch without a reference.
     reference = drift_reference.build(request, project, model_id)
     files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
+    if preview["candidate"] and not preview.get("candidateReevaluation"):
+        now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
+        if model_binding.in_doubt(now) and not model_binding.in_doubt(preview.get("candidateEvaluationFiles")):
+            raise ApiV2Error(409, "designation_changed",
+                             "확인하는 동안 모델 파일이 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",
+                             details={"setting": "files"})
     with store.transaction(project) as fresh:
         require_designation_owner(request, fresh)
         if active_model(project, fresh) != current:
@@ -1017,7 +1037,14 @@ def _segmentation_evaluation(saved, split_counts):
     return dict(saved, validationRecall=recall)
 
 
+class PassFacts(dict):
+    """The facts of a stored evaluation, and by which record it counts for the present files of the model
+    (``model_binding.EvaluationFiles``). Nothing hangs on the origin of that record yet."""
+    files: model_binding.EvaluationFiles | None = None
+
+
 def stored_pass_facts(project, state, model_id):
+    """What the training's own evaluation of the present model files says, or None: no pass may rest on it."""
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
@@ -1034,6 +1061,16 @@ def stored_pass_facts(project, state, model_id):
         # An evaluation that read turned photos as stored did not measure what inspection judges.
         if not evaluation_orientation.stands(project, model_id, entry):
             return None
+        # Nor did one of other files, or one that does not say which files it measured.
+        measured_files = model_binding.evaluation_files(project, model_id, entry)
+        if not measured_files.same:
+            return None
+
+        def of_these_files(facts):
+            facts = PassFacts(facts)
+            facts.files = measured_files
+            return facts
+
         saved = _saved_results(project, folder, entry) if folder else None
         if not saved or entry.get("deletedAt"):
             return None
@@ -1059,7 +1096,7 @@ def stored_pass_facts(project, state, model_id):
                 if (not facts or not measured or measured["misclassifiedDefects"] != facts["missed"]
                         or measured["defects"] != facts["defects"] or measured["total"] != facts["total"]):
                     return None
-                return measured
+                return of_these_files(measured)
         test = test_facts(project, state, saved)
         if project["task"] in ("anomaly", "segmentation"):
             # A known but unmeasured test defect cannot be cleared by a different cohort.
@@ -1071,7 +1108,8 @@ def stored_pass_facts(project, state, model_id):
         # Keep a missed defect visible. Otherwise use the larger recorded
         # comparison without counting photos from both splits together.
         comparable = [item for item in (facts, test) if item]
-        return max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None)
+        found = max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None)
+        return found and of_these_files(found)
     except (ApiV2Error, OSError, TypeError, ValueError, KeyError):
         return None
 
@@ -1373,6 +1411,7 @@ def reconcile_pass_policy(project):
     target depended on change (a new evaluation, a changed criterion, a new designation)."""
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
+    model_binding.note_earlier(project)
     released = withdraw_unavailable_exceptions(project)
     reset = reset_loose_miss_target(project)
     raised = reset_low_minimum(project)

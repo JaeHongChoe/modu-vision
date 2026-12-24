@@ -13,6 +13,7 @@ import pytest
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store, verdict
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create, no_server_paths, server  # noqa: F401
 
 MODEL = "job_charts_fixture"
@@ -99,6 +100,7 @@ def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
                                       validationPolicy=dict(counts=dict(missed=0)))
         store.add_job(state, "search", "search", last_state="done",
                       candidates=[dict(jobId=MODEL, validation=dict(total=4, wrong=2, missed=2))])
+    with_measured_files(project, MODEL)
     base = f"/api/v2/projects/{pid}"
     path = base + f"/models/{MODEL}"
 

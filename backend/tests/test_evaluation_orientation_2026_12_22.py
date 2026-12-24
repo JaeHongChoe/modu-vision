@@ -12,7 +12,7 @@ from PIL import Image
 import pytest
 
 from backend.api.v2 import (classification_assessment, designation, evaluation_orientation as orientation,
-                            model_manifests, pass_stops, routes, store, training_options)
+                            model_binding, model_manifests, pass_stops, routes, store, training_options)
 from backend.engine import class_activation as cam
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, project_of, saved_result
@@ -62,6 +62,7 @@ def model_from_before(project, *, turned=(), region=None):
     (root / "getitune-input.json").write_text(json.dumps(dict(rows=[])))
     bad = sum(truth == "NG" for truth, _, _ in TEST)
     with store.transaction(project) as live:
+        live.pop(model_binding.NOTED_ONCE)  # no start of this version has seen the data yet
         live.update(normal_label="OK", labels=["NG", "OK"], activeModelId=MODEL,
                     designationHistory=[dict(DESIGNATED, modelId=MODEL)])
         live["photos"].update({pid: dict(photo, reviewed=True, revision=1, name=photo["file"], width=24, height=12,

@@ -922,7 +922,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         if (task == "classification" and evaluation.get("split") == split and not entry.get("enhancement")
                 and inspection_region.same_as_training(project, model, state)
                 and evaluation_orientation.stands(project, model, entry)
-                and (bound is None or evaluation.get(model_binding.EVALUATED) == bound.files.digest)):
+                and (bound is None or model_binding.evaluation_files(project, model, entry, bound.files.digests)[:2]
+                     == (True, "evaluation"))):
             predictions = {r["photoId"]: r for r in evaluation.get("predictionRows", [])
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():

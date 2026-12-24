@@ -1,0 +1,21 @@
+"""The record that a finished training of this version has, for tests that write a model and its evaluation by hand."""
+from pathlib import Path
+
+from backend.api.v2 import model_binding, store
+from backend.engine import model_files
+
+AT = "2026-12-20T03:00:00+00:00"
+
+
+def measured_files(root):
+    """What the server notes when it takes a training into the record (``model_binding.note_training``)."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    if not model_files.digests(root):
+        (root / "weights.bin").write_bytes(b"a model file")
+    return {model_binding.NOTED: dict(files=model_files.digests(root), origin="training", at=AT, finishedAt=AT)}
+
+
+def with_measured_files(project, model):
+    with store.edit_job(project, model) as entry:
+        entry.update(measured_files(Path(project["models_dir"]) / model))

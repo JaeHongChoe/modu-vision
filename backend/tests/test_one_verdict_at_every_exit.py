@@ -36,6 +36,7 @@ from backend.api.v2 import (
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_crosscheck_verdict as stand
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id, trends
 from backend.tests.test_crosscheck_paths import today
@@ -1260,6 +1261,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     with store.transaction(case.project) as state:
         store.add_job(state, model, "training", last_state="done")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    with_measured_files(case.project, model)
     evaluated(missed=0)
     stand_in(monkeypatch, model_pass)
     case.run = upload(case.api, case.base, ["part.png"], model=model)
@@ -1300,6 +1302,7 @@ def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_
     with store.transaction(case.project) as state:
         store.add_job(state, model, "training", last_state="done")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    with_measured_files(case.project, model)
     evaluated(**{evaluation_orientation.READ: True})
     stand_in(monkeypatch, model_pass)
     case.run = upload(case.api, case.base, ["part.png"], model=model)

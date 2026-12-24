@@ -17,6 +17,7 @@ from PIL import Image
 
 from backend.api.v2 import designation, exception_policy, field_evidence as evidence, inspection, store
 from backend.api.v2 import progress_estimate as pe
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import (create, installed_optional_task_engines, png, server,  # noqa: F401  (fixtures)
                                        wait)
 from backend.tests.test_operating_model import _project, mark_designated
@@ -329,6 +330,7 @@ def test_the_refusal_after_a_second_evaluation_does_not_ask_for_another_evaluati
     saved = dict(split="val", defectivePhotos=40, photosWithMatchedDefect=40, totalPhotos=80,
                  passEvidence=dict(falsePasses=0), validationPolicy=dict(counts=dict(rejected=0, total=80)))
     monkeypatch.setattr(training_options, "_saved_results", lambda *args, **kwargs: dict(saved))
+    with_measured_files(project, model)
     state = store.read_state(project)
     facts = designation.stored_pass_facts(project, state, model)
     must(facts and facts["defects"] == 40 and facts["missed"] == 0, facts)

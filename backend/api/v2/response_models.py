@@ -7,6 +7,7 @@ from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
 from .evaluation_orientation import EvaluationOrientation
+from .model_binding import EvaluationFilesNotice
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
@@ -613,6 +614,7 @@ class CorrectionTarget(BaseModel):
 
 class ModelResultsResponse(Extensible):
     evaluationOrientation: EvaluationOrientation | None = None
+    evaluationFiles: EvaluationFilesNotice | None = None
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False

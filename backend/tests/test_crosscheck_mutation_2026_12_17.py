@@ -11,6 +11,7 @@ import pytest
 from backend.api.v2 import anomaly, classification_gate, sequential_gate, verdict
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.tests.evaluation_record import measured_files
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
@@ -274,7 +275,8 @@ def test_an_unmeasured_held_out_defect_keeps_the_stored_evaluation_unknown(tmp_p
 
     saved = {"photos": _anomaly_rows("val", 60)}
     monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *a, **k: tmp_path)
-    monkeypatch.setattr(store, "job_entry", lambda project, model_id: {})
+    entry = measured_files(tmp_path / "m")
+    monkeypatch.setattr(store, "job_entry", lambda project, model_id: entry)
     monkeypatch.setattr(training_options, "_saved_results", lambda project, folder, entry: saved)
     project = {"task": "anomaly", "models_dir": str(tmp_path)}
     assert designation.stored_pass_facts(project, {}, "m")["defects"] == 60

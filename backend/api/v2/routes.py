@@ -2461,6 +2461,9 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
                 # Kept for the training history and the project's last-run line (the engine record may go).
                 current["error"] = view.get("error")
                 current["failureCause"] = view.get("failureCause")
+            if view["state"] == "done" and entry["kind"] == "training":
+                from . import model_binding
+                model_binding.note_training(project, job_id, current, view.get("finishedAt"))
         if (evaluate_on_completion and entry.get("manifestDigest") and project["task"] in ("classification", "detection")
                 and entry["kind"] == "training" and view["state"] == "done" and not entry.get("evaluation")
                 and not entry.get("validationOnly") and not (Path(project["models_dir"])/job_id/"patch.onnx").is_file()):
@@ -2611,7 +2614,8 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         result = _engine(run_or_load_evaluation, job_id=model_id, source_dataset_path=source,
                          local_device=_server_device(request))
     # Which files gave these answers: asked again before anything about them is drawn (``explanations``).
-    measured = {model_binding.EVALUATED: files.digest} if files is not None and files.digest else {}
+    # None, not nothing: a record noted earlier says nothing about this evaluation.
+    measured = {model_binding.EVALUATED: files.digest if files is not None else None}
     root = Path(source)
     # While the engine evaluates, the source is as it was at training: map its files by the photos of that moment.
     at_training = {str((root / relative).resolve()): pid
@@ -2811,8 +2815,12 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
-    notice = evaluation_orientation.notice(project, model_id, store.job_entry(project, model_id))
-    return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}))
+    entry = store.job_entry(project, model_id)
+    notice = evaluation_orientation.notice(project, model_id, entry)
+    from . import model_binding
+    files = model_binding.evaluation_notice(project, model_id, entry) if evaluation or result.get("photos") else None
+    return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
+                **({"evaluationFiles": files} if files else {}))
 
 
 def _operating_evidence(project, model_id, result, state=None):
@@ -3774,7 +3782,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
     if project["task"] == "classification":
         options["normalRevision"] = live.get("normalRevision", 0)
     digest = model_manifests.freeze(project, state, options)
-    scores = files = None
+    scores = measured = None
     if included:
         if job.get("ocrTune"):
             from . import ocr_learning
@@ -3783,7 +3791,13 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
             from backend.engine.getitune_runtime import classifier
             model = classifier(model_id, Path(project["models_dir"])) if project["task"] == "classification" else None
             files = _files_to_measure(model)
+            root = model_binding.folder(project, model_id)
+            read = None if files else model_files.digests(root)
             scores = training_options._score(request, project, [model_id], "test", state, bound=model)["models"][0]
+            measured = files and files.digest
+            if files is None and model_files.agree(read, now := model_files.digests(root)):
+                # The other kinds of model open their files by themselves: the same ones before and after were measured.
+                measured = model_files.digest_of(now)
     # Coverage counts successfully scored inputs. Keep failures identifiable even on a large
     # cohort where the remaining photos would otherwise clear the 90% ranking threshold.
     failed = (scores or {}).get("failed", 0)
@@ -3805,7 +3819,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   coverage=share, partial=share < 0.9 or bool(failed),
                   rankingAllowed=share >= 0.9 and not failed and not no_defects, metrics=scores,
                   **{evaluation_orientation.READ: True},
-                  **({model_binding.EVALUATED: files.digest} if files is not None and files.digest else {}))
+                  **({model_binding.EVALUATED: measured} if measured else {}))
     with store.edit_job(project,model_id) as entry:
         if entry.get("deletedAt"):
             raise ApiV2Error(410,"model_deleted","삭제된 모델입니다.")

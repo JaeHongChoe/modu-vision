@@ -312,6 +312,59 @@ def digests(root):
     return found
 
 
+# Beside an evaluation that is kept in the model folder: the digest of every file of the model that it measured.
+MEASURED = "evaluation-files.json"
+
+
+@contextmanager
+def measuring(root, evidence):
+    """Around an evaluation that writes ``evidence`` into the model folder: write beside it which files it measured.
+
+    They are read before and after. An evaluation during which a file changed, or one that adds to an evaluation of
+    other files, names no file: ``agree`` is then never true for it. The block calls what it is given once its evaluation
+    is written. One that was stopped or is not kept does not, and leaves the record as it was."""
+    root = Path(root)
+
+    def model():
+        found = digests(root)
+        return None if found is None else {name: digest for name, digest in found.items() if name != evidence}
+
+    before, earlier, written = model(), measured(root), []
+    yield lambda: written.append(True)
+    if not written:
+        return
+    steady = before is not None and model() == before
+    if steady and earlier is not None:
+        steady = agree({name: digest for name, digest in earlier.items() if name != evidence}, before)
+    (root / MEASURED).write_text(json.dumps(dict(files=(digests(root) or {}) if steady else {})), encoding="utf-8")
+
+
+def measured(root):
+    """What ``measuring`` wrote, or None where it wrote nothing. What cannot be read names no file."""
+    path = Path(root) / MEASURED
+    if path.is_symlink():
+        return {}
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))["files"]
+        return found if isinstance(found, dict) else {}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+# The stored evaluation that decides where a verdict falls, one file for each kind of model. Older models get it on
+# first use, so it may be added to a model whose files were noted before.
+EVIDENCE = {"anomaly": "anomaly-results.json", "segmentation": "segmentation-results.json",
+            "detection": "detection_evaluation.json"}
+
+
+def agree(noted, present):
+    """Whether the files that were noted are the files that are there now. Only an evaluation may have been added."""
+    return bool(noted and present and all(present.get(name) == digest for name, digest in noted.items())
+                and set(present) - set(noted) <= set(EVIDENCE.values()))
+
+
 def same(noted, current):
     """Whether two fingerprints name the same model. An unknown one is never the same."""
     return bool(noted) and noted == current

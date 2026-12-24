@@ -7,6 +7,7 @@ import time
 import pytest
 
 from backend.api.v2 import designation, photo_pages, store
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create, imported, png, server, train, wait  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
@@ -940,6 +941,7 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
+    with_measured_files(project, model)
     endpoint = f"/api/v2/projects/{pid}/pass-criterion"
 
     def photo(i, split="val", *, defect=True, found=True, passed=False):
@@ -1113,6 +1115,7 @@ def test_designation_requires_current_evaluation(server, task):
         state["activeModelId"] = model
         state["normal_label"] = "OK"
         state[designation.HISTORY] = [dict(modelId=model, validation=dict(defects=31, missed=0))]
+    with_measured_files(project, model)
     base = f"/api/v2/projects/{pid}"
 
     def compare(reason):

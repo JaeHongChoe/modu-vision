@@ -23,6 +23,7 @@ import unicodedata
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, Iterator, List, Optional
 
@@ -79,7 +80,9 @@ def is_v2_project(project_dir: Path) -> bool:
 
 def _empty_state() -> dict:
     from .access import DEFAULT_ROLE
-    return {"version": STATE_VERSION, "photos": {}, "jobs": {}, "designationHistory": [], "autoPassPolicyVersion": 1, "teamDefaultRole": DEFAULT_ROLE}
+    return {"version": STATE_VERSION, "photos": {}, "jobs": {}, "designationHistory": [], "autoPassPolicyVersion": 1,
+            "evaluationFilesNotedAt": datetime.now(timezone.utc).isoformat(),  # model_binding: no model from before
+            "teamDefaultRole": DEFAULT_ROLE}
 
 
 def init_project(project: dict, *, team_default_role: str = "viewer") -> None:

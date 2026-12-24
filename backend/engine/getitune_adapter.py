@@ -257,12 +257,15 @@ def train(spec, callback, cancelled):
                            "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
     selection_only = options.get("validation_only", False)
     if patch:
+        from backend.engine.model_files import measuring
         from backend.engine.patch_runtime import evaluate
         rows = [r for r in recipe["rows"] if r[2]=="val" or (not selection_only and r[2]=="test")]
-        evidence = evaluate(root,recipe,rows,cancelled)
-        if cancelled.is_set():
-            return {"status":"aborted"}
-        (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
+        with measuring(root,"patch-results.json") as written:
+            evidence = evaluate(root,recipe,rows,cancelled)
+            if cancelled.is_set():
+                return {"status":"aborted"}
+            (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
+            written()
         return {"status":"completed"}
     if anomaly:
         if selection_only:
@@ -295,12 +298,21 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.engine.model_files import measuring
+    with measuring(root, filename) as written:
+        evidence = _anomaly_rows(root, source, rows, cancelled)
+        if evidence is not None:
+            (root/filename).write_text(json.dumps(evidence),encoding="utf-8")
+            written()
+
+
+def _anomaly_rows(root, source, rows, cancelled):
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
     evidence = []
     for row in rows:
         if cancelled.is_set():
-            return
+            return None
         if row["split"] == "train":
             continue
         item = {k:row[k] for k in ("photoId","name","label","split","groupKey","partId")}
@@ -313,4 +325,4 @@ def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.js
         except Exception as exc:
             item.update(score=None,polygons=[],error=type(exc).__name__)
         evidence.append(item)
-    (root/filename).write_text(json.dumps(evidence),encoding="utf-8")
+    return evidence

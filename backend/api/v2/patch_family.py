@@ -44,6 +44,12 @@ def restore_candidates(project, root, state, job, rows):
     return changed
 
 
+def keep(root, rows):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as file:
+        json.dump(rows, file)
+    Path(file.name).replace(root / "patch-results.json")
+
+
 def evaluation_photos(project, digest, result):
     """Use only the verified training snapshot, including for already frozen result rows."""
     photos = model_manifests.read(project, digest)["state"]["photos"]
@@ -96,14 +102,12 @@ def results(project, model_id):
                     raise ApiV2Error(
                         409, "model_stale", "시험 사진 기록이 변경되었습니다."
                     )
-            rows.extend(patch_runtime.evaluate(root, recipe, test))
-            changed = True
-        if changed:
-            with NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=root, delete=False
-            ) as file:
-                json.dump(rows, file)
-            Path(file.name).replace(root / "patch-results.json")
+            with model_files.measuring(root, "patch-results.json") as written:
+                rows.extend(patch_runtime.evaluate(root, recipe, test))
+                keep(root, rows)
+                written()
+        elif changed:
+            keep(root, rows)
     split = "test" if any(r["split"] == "test" for r in rows) else "val"
     photos = [r for r in rows if r["split"] == split]
     for row in photos:

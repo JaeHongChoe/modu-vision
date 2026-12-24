@@ -1,5 +1,6 @@
 """Decode the exported YOLOX candidates and evaluate in original photo coordinates."""
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import cached_property
 import json
@@ -89,7 +90,7 @@ class Detector:
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
         written once, before the model is designated, and never again while the model is the operating one. For
         another threshold setting the counts that decide are kept in the project record (``model_binding``)."""
-        from backend.api.v2 import model_binding, store
+        from backend.api.v2 import model_binding
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
         own = cutoff == detection_threshold(self.meta)
@@ -112,6 +113,11 @@ class Detector:
         if path.is_file():
             if saved := valid(path.read_text(encoding="utf-8")):
                 return saved
+        with model_files.measuring(self.root, path.name) if own else nullcontext(lambda: None) as written:
+            return self._keep_evaluation(path, cutoff, own, finish, valid, written)
+
+    def _keep_evaluation(self, path, cutoff, own, finish, valid, written):
+        from backend.api.v2 import model_binding, store
         result = self.evaluate(cutoff)
         if own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
             return result
@@ -122,6 +128,7 @@ class Detector:
             if own:
                 try:
                     os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    written()
                     return result
                 except FileExistsError:
                     if saved := valid(path.read_text(encoding="utf-8")):
@@ -129,6 +136,7 @@ class Detector:
                 except OSError:
                     pass  # a file system without links
             os.replace(temporary, path)
+            written()
         finally:
             Path(temporary).unlink(missing_ok=True)
         return result
