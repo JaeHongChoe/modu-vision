@@ -166,7 +166,7 @@ export function operationChanges(item: ApprovalItem): string[] | null {
     run.createdAt ? formatRunName(run.createdAt, jid) : '시작 시각 미확인',
     '검사 번호 ' + formatShortId(jid) + ' · 모델 번호 ' + model(run.modelId),
     (run.archived ? '보관함 · ' : '') +
-      (run.trial ? '시험 검사 · ' : '') +
+      (run.trial ? '비운영 검사 · ' : '') +
       M.results.inspection.state[run.state]!,
   ];
   if (run.copyTo !== undefined) {

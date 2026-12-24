@@ -83,6 +83,7 @@ for (const size of SIZES) {
     test('한 장씩 확인: 사진, 확정 단추, 이전·다음 단추가 한 화면에 들어온다', async ({ page }) => {
       await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
       await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
@@ -288,5 +289,62 @@ test.describe('포인터 아래 픽셀 값', () => {
     // 사진 밖으로 나가면 값을 지운다
     await page.mouse.move(2, 2);
     await expect(value).toHaveAttribute('data-state', 'off');
+  });
+});
+
+test.describe('한 장씩 확인의 사진 칸은 일하는 동안 크기가 변하지 않는다', () => {
+  test.use({ viewport: { width: 1366, height: 768 } });
+
+  test('검사가 끝나 진행 안내가 사라져도, 포인터를 사진에 올려 픽셀 값이 나타나도 사진 칸이 그대로다', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    // 빠른 가짜 검사는 0.022초마다 네 장씩 처리해 0.2초면 끝난다. 그 간격만 늘려, 검사가 도는 동안 확인 화면을 연다.
+    await page.addInitScript(() => {
+      const real = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, ms?: number, ...rest: unknown[]) =>
+        real(handler, ms === 22 ? 1500 : ms, ...rest)) as typeof window.setInterval;
+    });
+    await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
+    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+    await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+    await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
+    await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
+    await page.locator('table.run-table tbody tr').first().getByRole('button').first().click();
+    const review = page.getByLabel('한 장씩 확인');
+    const v = viewport(review);
+    await expect.poll(() => v.getAttribute('data-zoom')).not.toBeNull();
+    // 검사 중: 진행 안내가 머리 줄에 있다. 줄을 바꾸지 않고, 넘치면 줄여 쓰며 전체 문장은 title에 있다.
+    const progress = review.locator('.review-progress');
+    await expect(progress).toHaveAttribute('title', '36장 검사 중 · 재검이 더 생길 수 있습니다.');
+    // 목록의 수가 두 자리가 되면 오른쪽 묶음이 넓어져, 진행 안내까지 한 줄에 다 들어가지 않는다.
+    await expect(review.getByRole('group', { name: '사진 넘기기' })).toContainText(/\/ \d{2}/, {
+      timeout: 30_000,
+    });
+    const value = review.locator('.zs-toolbar .zs-pixel');
+    await page.mouse.move(2, 2);
+    await expect(value).toHaveAttribute('data-state', 'off');
+    const head = review.locator('.review-head');
+    const running = (await v.boundingBox())!;
+    const headRunning = (await head.boundingBox())!.height;
+    const decide = review.locator('.decide-buttons .decide-btn').first();
+    const decideRunning = (await decide.boundingBox())!.y;
+    // 포인터를 사진에 올리면 좌표 옆에 픽셀 값이 나타난다. 도구 막대가 한 줄 늘어 사진이 줄어들면 안 된다.
+    await page.mouse.move(running.x + running.width / 2, running.y + running.height / 2);
+    await expect(value).toHaveText(/^(R \d+ G \d+ B \d+|값 \d+)$/);
+    const hovered = (await v.boundingBox())!;
+    expect(Math.abs(hovered.height - running.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(hovered.y - running.y)).toBeLessThanOrEqual(1);
+    await page.mouse.move(2, 2);
+    await expect(value).toHaveAttribute('data-state', 'off');
+    // 검사가 끝나면 진행 안내가 사라진다. 사진과 확정 단추가 그 순간 움직이면 안 된다.
+    await expect(progress).toHaveCount(0, { timeout: 60_000 });
+    const finished = (await v.boundingBox())!;
+    expect(Math.abs(finished.height - running.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(finished.y - running.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs((await head.boundingBox())!.height - headRunning)).toBeLessThanOrEqual(1);
+    expect(Math.abs((await decide.boundingBox())!.y - decideRunning)).toBeLessThanOrEqual(1);
+    expect(finished.height).toBeGreaterThan(420);
   });
 });

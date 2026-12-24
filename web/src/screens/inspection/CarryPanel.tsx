@@ -8,21 +8,14 @@ import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatShortId } from '../../domain/format';
-import { carriedDecisionOf, decisionWord } from '../../domain/inspection';
+import {
+  carriedDecisionOf,
+  decisionWord,
+  previousDecisionLine as previousLine,
+} from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { carry as C } from '../../messages.line';
 import { carryNotice as N } from '../../messages.inspect';
-
-/** 재검토가 필요한 사진의 이전 판정 문장 (목록 한 줄, 설명 본문). 이전 판정을 모르는 이전 서버는 null */
-function previousLine(row: InspectionRow, kind: 'row' | 'body', sorting: boolean): string | null {
-  const p = row.previousDecision;
-  if (!p) return null;
-  const run = formatShortId(p.sourceRun);
-  if (p.decision === null) return kind === 'row' ? N.rowRegion(run) : N.bodyRegion(run);
-  const word =
-    (p.sourceSorting ?? sorting) ? inspection.sortedKind(p.decision) : decisionWord(p.decision);
-  return kind === 'row' ? N.rowDecision(word, run) : N.bodyDecision(word, run);
-}
 
 function CarriedLine({ who, when }: { who: string | null; when: string | null | undefined }) {
   const stamp = formatDateTime(when);
@@ -67,7 +60,7 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
 
 /**
  * 한 장씩 확인 화면의 이어받은 판정과 재검토 필요 설명, 영역별 확인·해제.
- * 영역 기록은 사진 판정을 바꾸지 않고, 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
+ * 불량으로 확인한 영역은 그 사진에 대한 불량 의견이라 합격이던 사진이 재검 대기가 된다. 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
  */
 export function CarryPanel({
   projectId,
@@ -134,7 +127,7 @@ export function CarryPanel({
           <WarningBox
             tone="warn"
             title={C.needsReviewTitle}
-            body={previousLine(row, 'body', sorting) ?? C.needsReviewBody}
+            body={previousLine(row, 'body', sorting) ?? N.recheckBody(N.unknownReason)}
           >
             {row.previousDecision && (
               <SourcePhoto
@@ -210,6 +203,9 @@ export function CarryPanel({
                     <b>{C.regionLine(i + 1)}</b>
                   )}{' '}
                   · {stateWord(r.decision)}
+                  {r.defectStands && r.decision !== 'confirm' && (
+                    <> · {r.ownDefect ? C.stateOwnDefect : C.stateDefectStands}</>
+                  )}
                   {r.decision && (
                     <span className="small muted">
                       {' '}
@@ -221,7 +217,12 @@ export function CarryPanel({
                   <Button
                     size="sm"
                     aria-label={C.confirmAria(i + 1)}
-                    disabled={locked || !visible || review.isPending || r.decision === 'confirm'}
+                    disabled={
+                      locked ||
+                      !visible ||
+                      review.isPending ||
+                      (r.decision === 'confirm' && !(r.defectStands && !r.ownDefect))
+                    }
                     onClick={() => record(i, 'confirm', r.evidenceHash)}
                   >
                     {C.confirm}
@@ -229,7 +230,12 @@ export function CarryPanel({
                   <Button
                     size="sm"
                     aria-label={C.dismissAria(i + 1)}
-                    disabled={locked || !visible || review.isPending || r.decision === 'dismiss'}
+                    disabled={
+                      locked ||
+                      !visible ||
+                      review.isPending ||
+                      (r.decision === 'dismiss' && !r.ownDefect)
+                    }
                     onClick={() => record(i, 'dismiss', r.evidenceHash)}
                   >
                     {C.dismiss}
