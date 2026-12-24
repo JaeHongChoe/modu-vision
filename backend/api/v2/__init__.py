@@ -136,4 +136,5 @@ from .label_drafts import router as label_drafts_router; router.include_router(l
 
 from .inspection_region import router as inspection_region_router; router.include_router(inspection_region_router)
 
+from .line_response import router as line_response_router; router.include_router(line_response_router)
 from .line_originals import router as line_originals_router; router.include_router(line_originals_router)

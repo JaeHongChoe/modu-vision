@@ -15,6 +15,7 @@ const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격
 async function runInspection(page: Page) {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(h1(page)).toHaveText('검사를 마쳤지만 확인할 사진이 남아 있습니다', {
     timeout: 15_000,

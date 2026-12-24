@@ -141,6 +141,7 @@ test('학습 기록을 확인할 수 없으면 복구 안내를 보이고 빠진
     await expect(page.getByText('이 설치에서 열 수 있는 검사 기록이 없습니다.')).toBeVisible();
     await expect(page.getByText('아직 검사한 기록이 없습니다.')).toHaveCount(0);
     await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
     await page.unroute(results);
     await retry.click();
     await expect(start).toBeEnabled();

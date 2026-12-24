@@ -299,6 +299,8 @@ def old_root(root):
 
 
 def migrate(root, old, restore=False):
+    from backend.engine.model_files import is_setting
+
     new = str(root)
     if old != new and (not Path(old).is_absolute() or old == "/"):
         raise ValueError("잘못된 원본 데이터 경로")
@@ -331,6 +333,7 @@ def migrate(root, old, restore=False):
                     for part in ("originals", "manifests", "versions", ".retention", ".migrations")
                 )
                 or any(path.is_relative_to(folder) for folder in immutable)
+                or name == "projects" and is_setting(parts[1:])
             ):
                 continue
             if path.suffix in {".sqlite", ".sqlite3", ".db"} and old != new:
@@ -380,7 +383,7 @@ def migrate(root, old, restore=False):
                     )
     for project, previous in versions.items():
         if previous:
-            project_archive._rebind_training_version_aliases(project, previous)
+            project_archive._rebind_training_version_aliases(project, previous, keep=is_setting)
     for folder, (before, after) in specs.items():
         for path in [folder / name for name in ("local_job.json", "status.json", "terminal_status.json")] + [
             root / "state/local_jobs" / (folder.name + ".json")

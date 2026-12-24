@@ -710,3 +710,96 @@ read-only. Nothing is written except by ``mark_image_writes``, and every stateme
 실패는 모두 위의 두 시험입니다. 첫 실행에서 둘 다, 둘째 실행에서 앞의 시험이 준비 때문에 실패했고, 고친 뒤 51540074563에서 통과했습니다. 큰 백엔드 실행 셋은 마지막 커밋보다 앞의 커밋에서 돌렸습니다. `610cc5268` 뒤의 커밋은 `test_v2_field_learning.py`와 문서만 바꿉니다.
 
 돌리지 않은 것은 백엔드 전체, `web/e2e` 전체, Windows, GPU를 쓰는 시험입니다.
+
+## 18. 묶음 브랜치와 합친 것 · 2026년 12월 25일
+
+`JaeHongChoe/int-20261222-b2`의 `d70dc04fe`를 합쳤습니다. 합친 커밋은 `7934968c2`이고 부모는 `f5142f3b2`와 `d70dc04fe`입니다. 시작할 때 그 브랜치의 끝도 `d70dc04fe`였습니다. 합친 커밋 뒤의 `ac2821967`은 동작을 두 곳 바꾸고, `9fd006926`은 설명서만, `ae04dfd34`는 시험만 바꿉니다.
+
+### 충돌한 파일
+
+| 파일 | 남긴 것 |
+|---|---|
+| `backend/api/v2/line_inference.py` (9곳) | 묶음의 요청 경로 전부(`_too_late`, 보관한 불합격, `line_flights.evaluating`, `NotDelivered`, `_reads_differently`, `carries and stored is item`). 그 위에 이 브랜치의 것: 결정을 커밋한 뒤의 `line_originals.keep`, `looked_at`, `without_photos`, `check_photo`, 사진을 읽는 `unverified_photo`, `which_kept`로 다시 쓴 `unreadable_photos` |
+| `backend/api/v2/carried.py` | 묶음의 `record_line_copy`와 `keep_line_photo`의 이름, 인자, 돌려주는 값. 사진은 원장의 표 대신 `line_originals.keep_for_review`로 넘깁니다. `keep_line_photo`를 부르는 묶음의 자리 여섯 곳은 그대로입니다 |
+| `backend/api/v2/review_queue.py`, `backend/team_restore.py`, `backend/tests/test_crosscheck_paths.py`, `web/src/screens/admin/DecisionsPanel.tsx` | 가져오기만 겹쳤습니다. 둘 다 |
+| `backend/tests/test_one_verdict_at_every_exit.py` | 가져오기는 둘 다. `WAYS_OUT`은 묶음의 31줄과 이 브랜치의 3줄. 끝에 더한 시험은 묶음의 것 다음에 이 브랜치의 것 |
+| `docs/manual/administrator.md` | 묶음의 4단계와 그 앞의 이 브랜치 문장(고정한 사진이 있는 검사는 삭제할 수 없음) |
+| `docs/manual/inspector.md` | 묶음의 글과 이 브랜치의 한 문장(보관하지 못한 이유가 `원본 보관`에 나옴) |
+| `src/renderer/services/generated/apiTypes.ts`, `web/src/api/generated.ts` | 생성기가 만든 것. `docs/rebuild/assistant-coverage.md`도 같습니다 |
+
+`field_learning.py`는 충돌하지 않았습니다. `_present_truths`가 남고 `_unsettled_truth`는 없습니다. `backend/assistant/runtime.py`는 묶음과 같은 파일입니다.
+
+### 보관한 사진이 다시 쓰였는지
+
+답하는 곳은 사진마다 하나이고, 그 사진을 가진 저장소입니다. `which_kept`가 어느 저장소인지 말합니다.
+
+| 사진이 있는 곳 | 표시 |
+|---|---|
+| 원장 옆의 파일, 또는 파일로 가는 중인 메모리 | `Kept.mark` (파일 번호, 고친 시각, 바뀐 시각, 크기) |
+| 원장의 `mes.field_images` (이전 버전이 보관한 사진) | `mes.field_image_writes`의 수. `mark_image_writes`와 트리거는 rc-perf-1의 것 그대로이며 `backend/kept_line_photos.py`로 옮겼습니다 |
+
+`_readable`의 키는 원장, 해시, 표시, 크기입니다. 표시가 없는 사진과 읽지 못한 사진은 매번 읽습니다. 새 사진은 원장의 표에 쓰지 않습니다. 라인 요청은 사진을 읽는 동안 프로젝트의 잠금을 기다리지 않습니다(`looked_at`). `watch.py`는 묶음과 같은 파일입니다.
+
+### 합친 뒤에 바꾼 동작 (`ac2821967`)
+
+| 곳 | 전 | 지금 |
+|---|---|---|
+| `line_originals._held_sql` | 판정한 모델 파일이나 지정 회차가 기록에 없는 이전 버전의 자동 합격은 `합격` 사진이었습니다. 모든 화면은 `MODEL_FILES` 때문에 재검으로 보입니다 | 사람을 기다리는 사진입니다. 지우지 않고 백업에 넣습니다 |
+| `line_originals._make_room` | 프로젝트 설정을 읽지 못하면 사진을 보관하지 않았습니다. 묶음은 그때 라인에 재검으로 답하고 사진을 보관한다고 적습니다 | 재검 사진은 디스크에 자리가 있으면 보관합니다. 한도를 모르므로 다른 사진을 지우지 않습니다. 합격 사진은 전처럼 보관하지 않습니다 |
+
+### 뒷받침하지 않는 합격의 사진 (`610cc5268`)
+
+묶음의 조건 목록에 `MODEL_FILES`가 있는 채로 확인했습니다. `modelFingerprint`나 `designationRevision`이 없는 모델의 합격은 그 조건이 `model_files_unconfirmed`로 멈춥니다. 정리한 뒤에도 사진이 남고, 백업에 들어가고, `GET /field/line-photos`에 나오지 않습니다. 색인을 잃은 경우도 같습니다. 두 값을 모두 적은 합격의 사진은 전처럼 기간이 지나면 삭제합니다. 시험은 `test_line_originals_ledger.py`의 `test_a_pass_that_does_not_name_its_model_files_keeps_its_photo_and_is_no_decided_photo`입니다.
+
+### 하나씩만 있는지
+
+양쪽이 바꾼 파이썬 파일과 합치면서 손댄 파일 29개를 `ast`로 훑었습니다. 두 번 정의된 이름은 `test_review_verdict_fixes_2026_12_18.py`의 가져오기 `decision_records`와 `store`뿐이며, 두 부모에 모두 있던 것입니다. 표는 따로 보았습니다. `decision_reasons.MESSAGES` 91개, `WAYS_OUT` 34개, `NOT_ASKED` 19개, `pass_stops.CONDITIONS` 19개에 겹치는 키가 없습니다. `WAYS_OUT`에서 묶음보다 많은 3줄이 이 브랜치의 것이고, 나머지 표는 묶음과 같습니다.
+
+예상한 실패의 표시는 19개로 묶음과 같습니다. 더하거나 뺀 것은 없습니다.
+
+### 바뀐 시험
+
+기대값이 바뀐 시험은 이 브랜치의 하나이며 조정자가 정했습니다. `test_line_photo_parts.py`의 `test_two_files_of_one_picture_with_two_answers_are_not_frozen`은 `conflicting_truth` 대신 `line_not_confirmed`를 기대합니다. 묶음의 `b99a11fe9`가 `rejected_elsewhere`를 라인 기록에도 묻게 했으므로, 같은 사진이 불합격인 동안 그 합격은 모든 화면에서 재검입니다. 어느 쪽이든 고정하지 않습니다. 잠금 안에서 두 답을 견주는 확인은 새 시험 `test_two_answers_for_one_picture_are_compared_under_the_lock_as_well`이 그 조건을 뺀 채로 부릅니다. `GET /field/line-photos`는 그 기록을 재검과 이유 `conflicting_decisions`로 돌려주고, 화면은 재검인 기록을 고르는 목록에 넣지 않습니다(`operationToday.directConfirmation`). 고정할 수 있는 합격으로 보이는 곳은 없습니다.
+
+준비만 바뀐 시험은 다음과 같습니다. 확인은 그대로입니다.
+
+| 시험 | 준비 |
+|---|---|
+| 묶음의 `test_unproven_side_values_2026_12_22.py`, `test_a_statement_is_still_stored_when_no_photo_can_be_shown` | 원장의 표를 지우던 것을 보관한 파일을 지우는 것으로 |
+| 묶음의 `test_crosscheck_existing_linehard_2026_12_22.py`, `test_unreadable_after_scoring_requires_statement` | 같음. 파일이 없으면 준비가 실패합니다 |
+| `line_photos.record_pass`와 `web/e2e-http/line_originals_fixture.py` | 묶음의 `record_line` 인자, 합격이 적는 모델 파일. 이번 버전은 라인에 합격을 내보내지 않으므로 그 기록 하나에만 `PASS_RELEASED`를 켭니다 |
+| `test_crosscheck_lineorig_2026_12_22.py`의 두 시험 | `line_passes` |
+| `test_field_learning_stops.py`의 `frozen_with_a_candidate` | 지정할 모델의 파일 |
+| `test_line_originals.py`의 `test_a_file_without_a_hash_is_not_kept` | 부품 번호. 묶음은 나중에 찾을 수 없는 요청의 너무 큰 사진을 기록 없이 거절합니다 |
+
+### 확인할 사람이 먼저 읽을 곳
+
+1. `line_inference.unreadable_photos`와 `kept_line_photos.mark_image_writes`: 표시가 저장소마다 하나인지.
+2. `carried.keep_line_photo`와 `line_originals.keep_for_review`: 결정의 거래 안에서 사진을 메모리에 넘기고, 디스크는 기다리지 않습니다. 거래가 되돌려지면 어느 판정의 사진인지 알 수 없는 파일로 남고, 두 보관 기간 중 긴 기간이 지나면 삭제합니다.
+3. `line_originals._held_sql`과 `_make_room`: 합친 뒤에 바꾼 동작.
+
+### 알아 둘 것
+
+- **이번 버전에서는 거의 모든 라인 사진이 사람을 기다립니다.** 라인에 합격을 내보내지 않으므로(`line_pass_not_released`) 합격 후보의 사진도 재검 사진으로 보관하고, 사람이 확정할 때까지 지우지 않습니다. 5초마다 16시간 받고 사진이 3 MB이면 하루 약 35 GB이고, 1 TB 디스크의 기본 한도(50 GB)는 약 1.5일분입니다. 한도가 차면 새 재검은 사진 없이 남습니다. 관리자 안내에 적었습니다. 업데이트 안내에도 필요합니다.
+- 모델 파일을 적지 않은 합격은 `라인 재검` 목록이 묻지 않습니다. 멈춤은 기록을 다시 쓰지 않기 때문입니다. 그 사진은 누군가 결정 기록에서 다시 판정할 때까지 남습니다.
+- 접수 때의 값(`Intake`)이 없는 이전 버전의 합격도 묶음의 `line_basis`가 `stop_unconfirmed`로 멈춥니다. 모델 파일을 적은 기록이 접수 때의 값만 없는 경우의 사진은 `합격` 사진으로 세어 기간이 지나면 지웁니다. 결정에 든 조건은 `MODEL_FILES`이므로 넓히지 않았습니다.
+
+### 돌린 시험
+
+| 곳 | 커밋 | 무엇 | 결과 |
+|---|---|---|---|
+| 개발 서버(CPU) | 커밋하기 전의 합친 내용 | 라인 사진, 현장 학습, rc-perf-1과 fx-linehard-1의 시험. 파일 17개. `/tmp/ft-lineorig-1/t10a-*.txt` | 522개 통과, 14개 실패, 예상한 실패 2개. 실패는 모두 시험의 준비였습니다 |
+| 개발 서버(CPU) | 같은 내용, 준비를 고친 뒤 | 앞에서 실패한 시험. `t10b-*.txt` | 16개 통과 |
+| 개발 서버(CPU) | `9fd006926` | `test_one_verdict_at_every_exit.py` 전부. `t10c-1.txt` | 337개 통과, 예상한 실패 29개 |
+| 개발 서버(CPU) | `9fd006926` | hosted에서 돌리지 않는 시험 파일 5개와 `test_line_originals_ledger.py`. `t10c-2.txt`, `t10c-3.txt` | 96개 통과, 예상한 실패 2개 |
+| 개발 서버(CPU) | `ae04dfd34`와 같은 내용 | `test_line_photo_parts.py`에서 바꾼 시험과 새 시험. `t10d-1.txt` | 3개 통과 |
+| 개발 서버 | `ae04dfd34` | 생성기 셋. `t10-gen4.txt` | 커밋한 파일과 같음 |
+| hosted 백엔드 51632828884 | `9fd006926` | 이 변경이 닿는 시험. 파일 78개 | 2,775개 통과, 1개 실패, 예상한 실패 45개, 건너뜀 3개. 실패는 위에서 기대값을 정한 시험입니다 |
+| hosted web 51643906035 | `9fd006926` | 형식 검사, lint, 단위 시험, 빌드 | 성공 |
+| hosted http 51644951954 | `ae04dfd34` | 파일 13개 | 46개 통과 |
+| hosted team 51648977106 | `ae04dfd34` | 파일 5개 | 8개 통과 |
+| hosted assistant 51650590792 | `ae04dfd34` | 전부 | 46개 통과 |
+
+`9fd006926` 뒤의 커밋은 `test_line_photo_parts.py`와 이 문서만 바꿉니다.
+
+돌리지 않은 것은 백엔드 전체, `web/e2e`, Windows, GPU를 쓰는 시험입니다. 이전 버전이 만든 실제 설치에서 올리는 것도 확인하지 못했습니다. 이전 버전의 기록은 시험에서 필드를 비워 흉내 냈습니다.

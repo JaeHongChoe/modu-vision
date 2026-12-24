@@ -86,6 +86,7 @@ import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
 import { useOverviewTrends } from '../../api/trendsHooks';
+import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
@@ -1683,7 +1684,8 @@ function Inputs({
                         ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
-          </span>
+          </span>{' '}
+          <LineResponseLink projectId={project.id} />
         </p>
       )}
     </Card>

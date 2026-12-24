@@ -37,6 +37,7 @@ import {
 } from './training';
 import { ApiError } from './types';
 import { isRevisionConflict, storageWarning } from './errors';
+import { inspectionInterval } from './inspectionPolling';
 import type {
   Annotation,
   Photo,
@@ -910,8 +911,7 @@ export function useInspection(projectId: string, runId: string | undefined) {
     structuralSharing: shareInspectionData,
     enabled: runId !== undefined,
     // 팀원이 완료된 검사의 재검을 확정하거나 되돌릴 수 있다. 요약만 주기적으로 다시 읽는다.
-    refetchInterval: (q) =>
-      !storageWarning(q.state.error) && q.state.data && !isOpenRun(q.state.data) ? 10_000 : 1000,
+    refetchInterval: inspectionInterval,
   });
 }
 
@@ -1024,11 +1024,15 @@ function afterQuiet(qc: QueryClient, key: string, wait: number, work: () => void
   );
 }
 
-function invalidateEvidenceSoon(qc: QueryClient, projectId: string) {
+/** `runId`: 확정한 검사. 그 검사를 읽지 못하는 동안에는 프로젝트도 다시 읽지 않는다. 읽지 못한 프로젝트가 열어 둔 확인 화면을 닫는다. */
+function invalidateEvidenceSoon(qc: QueryClient, projectId: string, runId: string) {
   // 확정 전에 시작한 요약은 앞쪽에 이미 지난 판정이 담겼을 수 있다.
   const previous = qc.getQueryState(['home']);
   if (previous?.fetchStatus === 'fetching') void qc.cancelQueries({ queryKey: ['home'] });
   afterQuiet(qc, JSON.stringify(keys.project(projectId)), EVIDENCE_QUIET_MS, () => {
+    const run = qc.getQueryCache().find({ queryKey: keys.inspection(projectId, runId) });
+    if (run?.isActive() && run.state.data !== undefined && run.state.error)
+      return invalidateEvidenceSoon(qc, projectId, runId);
     invalidateEvidence(qc, projectId);
     // 확정 뒤 오늘로 돌아가거나 직접 다시 읽었다면 그 요청을 끝까지 쓴다.
     const current = qc.getQueryState(['home']);
@@ -1100,7 +1104,7 @@ export function settleDecision(
   });
   // 검사 목록은 다른 화면에 있다: 열려 있지 않으면 표시만 하고 그 화면을 열 때 읽는다.
   void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
-  invalidateEvidenceSoon(qc, projectId);
+  invalidateEvidenceSoon(qc, projectId, runId);
 }
 
 export function useDecideInspection(projectId: string, runId: string) {

@@ -67,6 +67,7 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   await expect(page).toHaveURL(/\/operate\/inspect$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(

@@ -80,6 +80,7 @@
 | `PUT /api/v2/projects/{project_id}/inference-keys/{kid}` | 직접 사용 | destructive | — | 구성원 | manage | 생산 라인 이름과 사진 도착 감시는 작업자가 직접 설정합니다. |
 | `POST /api/v2/projects/{project_id}/inference-keys/{kid}/resume` | 직접 사용 | direct | — | 구성원 | manage | 운영 모델을 확인한 후 담당자가 라인 입력을 재개합니다. |
 | `GET /api/v2/projects/{project_id}/inspection-folders` | `inspection_folders` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/inspection-folders/photos` | 직접 사용 | read | — | 구성원 | read | 검사를 시작하기 전에 고른 폴더의 사진 수는 시작 화면이 직접 읽습니다. |
 | `GET /api/v2/projects/{project_id}/inspection-region` | `inspection_region` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/inspection-region` | 직접 사용 | direct | — | 구성원 | manage | 검사 영역과 가릴 영역은 담당자가 사진 위에 직접 그리고 사유를 적습니다. |
 | `GET /api/v2/projects/{project_id}/inspections` | `list_inspections` | read | — | 구성원 | read | — |
@@ -136,6 +137,7 @@
 | `GET /api/v2/projects/{project_id}/line-originals` | 직접 사용 | read | — | 구성원 | read | 라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다. |
 | `PUT /api/v2/projects/{project_id}/line-originals/settings` | 직접 사용 | direct | — | 관리자 | admin | 라인 사진의 보관 기간과 한도는 서버 관리자가 저장 공간 화면에서 직접 정합니다. |
 | `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다. |
+| `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
@@ -299,5 +301,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 294개 중 도구 178개.
+전체 296개 중 도구 179개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

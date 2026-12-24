@@ -153,6 +153,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/p\/[^/]+\/operate\/records/, 'administrator', '5-결정-기록과-웹훅'],
   [/^\/p\/[^/]+\/operate\/trends/, 'administrator', '운영-추이'],
   [/^\/p\/[^/]+\/operate\/drift/, 'administrator', '변화-감지'],
+  [/^\/p\/[^/]+\/operate\/line-response/, 'line-response', ''],
   [/^\/p\/[^/]+\/operate/, 'administrator', '운영-영역'],
   [/^\/p\/[^/]+\/settings\/region/, 'quality', '검사-영역'],
   [/^\/p\/[^/]+\/settings/, 'administrator', '프로젝트-접근'],

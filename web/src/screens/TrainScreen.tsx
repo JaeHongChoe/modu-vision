@@ -62,6 +62,8 @@ import { record as R } from '../messages.record';
 import { home as H } from '../messages.home';
 import { reviewedPhotosByClass } from '../domain/dataset';
 import { trainingState as S } from '../messages.trainingState';
+import { sfTrain as SF } from '../messages.sfTrain';
+import { trainingsAhead } from '../api/trainingWait';
 import {
   DeviceProblemNote,
   FailureReason,
@@ -653,11 +655,13 @@ function GenericTrainScreen() {
         </Card>
         {!stopping && !reservation && job && job.status === 'running' && (
           <p className="hint center">
-            {project.data.sample
-              ? H.sampleGuide.running
-              : automaticRunning && searchJob && searchJob.candidates.length > 1
-                ? P.automaticContinues
-                : M.longRun}
+            {queued || reason
+              ? SF.waiting(job.ahead ?? trainingsAhead(waiting))
+              : project.data.sample
+                ? H.sampleGuide.running
+                : automaticRunning && searchJob && searchJob.candidates.length > 1
+                  ? P.automaticContinues
+                  : M.longRun}
           </p>
         )}
         {job && job.status === 'running' && (
