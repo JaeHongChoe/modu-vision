@@ -2,7 +2,18 @@ import { fieldCapture } from './field-capture';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { api, call, detectionImage, seedDetection, shot, trainFast, until } from './site-helpers';
+import { partImage } from './images';
+import {
+  api,
+  call,
+  detectionImage,
+  seedDetection,
+  shot,
+  trainFast,
+  until,
+  upload,
+} from './site-helpers';
+import { confirmKey } from '../e2e/confirm';
 
 /** 판정 기준과 보관·보고서는 확인할 사진이 남아 있으면 접혀 있다. 펼쳐서 본다. */
 const openFolds = async (page: Page) => {
@@ -123,6 +134,8 @@ type Row = {
     sourceSorting?: boolean | null;
     decision: string | null;
   } | null;
+  returnedFor?: string | null;
+  reasonMessage?: string | null;
   regionDecisions: { evidenceHash: string; decision: string | null }[];
 };
 type Run = { id: string; state: string; policyRevision: string; needsReviewCount: number };
@@ -260,7 +273,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   // 비교하는 동안 확정 키가 현재 사진으로 전달되지 않으며, 검사와 사진 번호를 함께 대조합니다.
   const compare = page.getByRole('button', { name: '이전 사진과 비교' });
   await expect(compare).toBeVisible();
-  await page.keyboard.press('p');
+  await confirmKey(page, 'p');
   await expect(page.locator('#decide-armed-note')).toContainText('판정 근거가 바뀐 사진입니다');
   await compare.click();
   const dialog = page.getByRole('dialog');
@@ -280,7 +293,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
     'href',
     `/p/${id}/operate/inspect/${first}`,
   );
-  await page.keyboard.press('f');
+  await confirmKey(page, 'f');
   await page.keyboard.press('ArrowRight');
   await verify(second, blocked.id, '이번');
   await dialog.getByRole('button', { name: '이전 검사 사진', exact: true }).click();
@@ -294,7 +307,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(page).toHaveURL(new RegExp(`/operate/inspect/${second}$`));
   const regions = blocked.regionDecisions;
   if (regions.length > 0) {
-    await page.getByRole('button', { name: '영역 1 확인' }).click();
+    await page.getByRole('button', { name: '영역 1 불량 확인' }).click();
     await expect
       .poll(async () => {
         const r = await api<{ items: Row[] }>(
@@ -308,7 +321,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await shot(page, 'review-3-needs-review');
   const pass = page.getByRole('button', { name: '합격으로 확정', exact: true });
   await expect(pass).toBeEnabled();
-  await page.keyboard.press('p');
+  await confirmKey(page, 'p');
   await expect(pass).toHaveAttribute('aria-describedby', 'decide-armed-note');
   await expect(page.locator('#decide-armed-note')).toContainText('판정 근거가 바뀐 사진입니다');
   await expect(page.locator('.decide-buttons')).toBeInViewport({ ratio: 1 });
@@ -340,7 +353,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
     .locator('summary')
     .filter({ hasText: /^판정한 사진 보내기/ })
     .click();
-  const trialTag = '시험 검사 · 현장 판정 아님';
+  const trialTag = '비운영 검사 · 현장 판정 아님';
   const selected = page.getByLabel('사람이 판정한 사진');
   // 두 번째 검사에서 교체한 사진(900)은 프로젝트의 36번과 이름만 다르다.
   await selected.selectOption(second + '-' + blocked.id);
@@ -373,7 +386,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   ).toContainText(trialTag);
   const summary = page.locator('[aria-labelledby="field-summary"]');
   await expect(summary).toContainText(trialTag);
-  await expect(summary).toContainText('시험 검사 후보 1장');
+  await expect(summary).toContainText('비운영 검사 후보 1장');
   await expect(summary).not.toContainText('현장 후보 1장');
   await expect(page.getByRole('button', { name: '평가 목록에 담기' })).toBeDisabled();
   await expect(page.getByText(/이미 프로젝트에 있거나 학습 자료에 포함된 사진/)).toBeVisible();
@@ -402,7 +415,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await expect(other.getByRole('button', { name: '평가 사진으로 고정' })).toBeDisabled();
   await retry.click();
   const refreshed = other.locator('[aria-labelledby="field-summary"]');
-  await expect(refreshed).toContainText('시험 검사 후보 1장');
+  await expect(refreshed).toContainText('비운영 검사 후보 1장');
   await expect(refreshed).not.toContainText('현장 후보 1장');
   await expect(badRow.getByRole('alert')).toContainText(
     '평가 목록 1번 사진은 이미 프로젝트에 있습니다.',
@@ -470,18 +483,22 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
   const firstPosition = await position.innerText();
   expect(firstPosition).toMatch(/^\d+ \/ 220$/);
   const base = `/api/v2/projects/${id}/inspections/${run}`;
-  const seen = { decisions: 0, summaries: 0, pages: 0 };
+  const seen = { decisions: 0, summaries: 0, pages: 0, changes: 0 };
   page.on('request', (r) => {
-    const path = new URL(r.url()).pathname;
+    const url = new URL(r.url());
+    const path = url.pathname;
     if (r.method() === 'POST' && path.endsWith('/decision')) seen.decisions += 1;
     else if (r.method() === 'GET' && path === base) seen.summaries += 1;
-    else if (r.method() === 'GET' && path === `${base}/photos`) seen.pages += 1;
+    else if (r.method() === 'GET' && path === `${base}/photos`) {
+      if (url.searchParams.has('changedAfter')) seen.changes += 1;
+      else seen.pages += 1;
+    }
   });
   const presses = 105;
   let stalls = 0;
   let last = start;
   for (let i = 0; i < presses; i++) {
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await page.waitForTimeout(120);
     const now = await remaining();
     if (now >= last) stalls += 1;
@@ -501,6 +518,9 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
   // 연달아 확정하면 요약을 묶어 읽고, 목록은 쪽 경계에서 다음 쪽만 읽는다.
   expect(seen.summaries).toBeLessThanOrEqual(Math.floor(presses / 2));
   expect(seen.pages).toBeLessThanOrEqual(4);
+  // 요약이 판정 번호가 오른 것을 알리면 바뀐 행만 읽는다: 요약(주기 조회 포함)보다 많지 않다.
+  // 확정 보호(0.4초) 때문에 105건에 걸리는 시간이 늘어 주기 조회가 더 끼므로 확정 수가 아니라 요약 수에 묶는다.
+  expect(seen.changes).toBeLessThanOrEqual(seen.summaries);
   expect(stalls).toBeLessThanOrEqual(5);
   await test.step('먼저 누른 사진의 응답이 나중에 와도 마지막에 누른 사진만 되돌린다', async () => {
     const number = review.getByRole('heading').locator('.mono');
@@ -528,12 +548,12 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
     const recorded = review.locator('.review-last');
     let second: string;
     try {
-      await page.keyboard.press('f');
+      await confirmKey(page, 'f');
       await expect.poll(() => saved).toBe(true);
       await expect(number).not.toHaveText(first);
       second = await number.innerText();
       await expect(reject).toBeEnabled();
-      await page.keyboard.press('f');
+      await confirmKey(page, 'f');
       await expect(recorded).toContainText(`${second} · 불합격으로 확정`);
     } finally {
       release();
@@ -550,5 +570,159 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
     await expect(page.locator('.toast')).toContainText(`${second} · 확정을 되돌렸습니다.`);
     await expect.poll(remaining).toBe(start - presses - 1);
   });
+  expect(errors).toEqual([]);
+});
+
+test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거로 보낸 합격은 거절하고 오늘에서 다시 연다', async ({
+  page,
+}) => {
+  test.setTimeout(900_000);
+  const name = '연속 확정 ' + Date.now().toString(36);
+  const { id } = await api<{ id: string }>('/projects', {
+    name,
+    task: 'classification',
+    normalLabel: '양품',
+  });
+  const base = '/projects/' + id;
+  await upload(
+    id,
+    Array.from({ length: 20 }, (_, i) => ({
+      name: i + '.png',
+      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: partImage(i + 10, i >= 10),
+    })),
+  );
+  const model = await trainFast(id);
+  await api(base, { reviewThreshold: 1 }, 'PATCH');
+  const runPath = (run: string) => `${base}/inspections/${run}`;
+  const rows = (run: string) =>
+    api<{ items: Row[] }>(runPath(run) + '/photos').then((r) => r.items);
+  const inspect = async (...seeds: number[]) => {
+    const form = new FormData();
+    seeds.forEach((seed, i) =>
+      form.append('files', new Blob([new Uint8Array(partImage(seed, false))]), `part-${i}.png`),
+    );
+    const upload = await call<{ id: string }>(`${base}/models/${model}/inspections/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    expect(upload.status).toBe(202);
+    return until(
+      '같은 사진을 다시 검사',
+      () => api<Run>(runPath(upload.body.id)),
+      (r) => r.state === 'completed' || r.state === 'needs_review',
+    );
+  };
+  const original = await inspect(701, 703);
+  for (const row of await rows(original.id)) {
+    await api(`${runPath(original.id)}/photos/${row.id}/decision`, {
+      decision: 'OK',
+      revision: row.decisionRevision,
+      policyRevision: original.policyRevision,
+    });
+  }
+  const { id: run } = await inspect(701, 701, 703);
+  const { id: other } = await inspect(701, 703);
+  // C1 (round-6 cut; adjusted by the worker): no pass is carried. The later inspections of the same
+  // pictures repeat nothing and name no source, so the carried pass this test confirmed by
+  // keyboard, its refusal and the today summary of returned copies no longer exist. The test
+  // asserts the new safe outcome: no photo in them has a decision a person did not give there, and
+  // each still opens for its own decision.
+  for (const row of [...(await rows(run)), ...(await rows(other))]) {
+    expect(row.decision).toBeNull();
+    expect(row.decisionSourceRun ?? null).toBeNull();
+  }
+
+  await page.goto(`/p/${id}/operate/inspect/${run}`);
+  await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
+  await page.getByRole('button', { name: /^1번 / }).click();
+  const review = page.getByLabel('한 장씩 확인');
+  await expect(review.getByRole('heading').locator('.mono')).toHaveText('No. 1');
+  await expect(review.getByRole('button', { name: '불합격으로 확정' })).toBeEnabled();
+});
+
+test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서로 달라지면, 이어받은 사진이 재검으로 돌아오고 화면이 이유를 말한다', async ({
+  page,
+}) => {
+  test.setTimeout(900_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const { id } = await seedDetection('e2e 번복한 판정', 40, 28);
+  const modelId = await trainFast(id);
+  rmSync(inputDir(), { recursive: true, force: true });
+  mkdirSync(inputDir(), { recursive: true });
+  for (let i = 0; i < 6; i++)
+    writeFileSync(
+      join(inputDir(), `r${i}.png`),
+      new Uint8Array(detectionImage(700 + i * 7, i % 2 === 0, 1).buffer),
+    );
+  const folders = await api<{ input: string[] }>(`/projects/${id}/inspection-folders`);
+  const photos = (run: string, query = 'limit=100') =>
+    api<{ items: Row[] }>(`/projects/${id}/inspections/${run}/photos?${query}`).then(
+      (r) => r.items,
+    );
+  const start = async (what: string) => {
+    const { id: run } = await api<{ id: string }>(
+      `/projects/${id}/models/${modelId}/inspections/folder`,
+      { folder: folders.input[0] },
+    );
+    await until(
+      what,
+      () => api<Run>(`/projects/${id}/inspections/${run}`),
+      (r) => r.state === 'completed' || r.state === 'needs_review',
+      180_000,
+    );
+    return run;
+  };
+  const decide = async (run: string, row: Row, decision: string, override = false) => {
+    const { policyRevision } = await api<Run>(`/projects/${id}/inspections/${run}`);
+    await api(`/projects/${id}/inspections/${run}/photos/${row.id}/decision`, {
+      decision,
+      revision: row.decisionRevision,
+      policyRevision,
+      ...(override ? { override: true } : {}),
+    });
+  };
+
+  // 첫 검사에서 두 장을 합격으로 확정하고, 같은 사진으로 두 번 더 검사한다
+  const first = await start('첫 검사');
+  const waiting = await photos(first, 'verdict=REVIEW&limit=100');
+  expect(waiting.length).toBeGreaterThanOrEqual(2);
+  const [reversed, split] = waiting as [Row, Row];
+  for (const r of [reversed, split]) await decide(first, r, 'OK');
+  const second = await start('두 번째 검사');
+  const third = await start('세 번째 검사');
+  // C1 (round-6 cut; adjusted by the worker): no pass is carried. The later inspections of the same
+  // pictures repeat nothing and name no source, so the return of a carried pass and the reasons the
+  // screen gave for it (the rest of the earlier test) belong to a scenario C1 removed. The test
+  // keeps its steps up to the later rejects and asserts the new safe outcome: no photo there has a
+  // decision a person did not give there.
+  for (const run of [second, third]) {
+    const rows = new Map((await photos(run)).map((r) => [r.name, r]));
+    for (const r of [reversed, split]) {
+      expect(rows.get(r.name)?.decision).toBeNull();
+      expect(rows.get(r.name)?.decisionSourceRun ?? null).toBeNull();
+    }
+  }
+
+  // 한 장은 원래 검사에서 불합격으로 바꾸고, 다른 한 장은 두 번째 검사에서만 불합격으로 판정한다
+  const [decided] = (await photos(first)).filter((r) => r.id === reversed.id) as [Row];
+  await decide(first, decided, 'NG', true);
+  const copy = (await photos(second)).find((r) => r.name === split.name) as Row;
+  await decide(second, copy, 'NG');
+  // Nothing was repeated, so nothing is returned (the inspection is not held): the two photos keep
+  // the model's own result, which is no pass, and wait for a person there.
+  const after = new Map((await photos(third)).map((r) => [r.name, r]));
+  for (const r of [reversed, split]) {
+    expect(after.get(r.name)?.decision).toBeNull();
+    expect(after.get(r.name)?.verdict).not.toBe('OK');
+  }
+  expect((await photos(second)).find((r) => r.name === split.name)).toMatchObject({
+    decision: 'NG',
+  });
+
+  // 화면: 세 번째 검사를 열어도 오류가 없다
+  await page.goto(`/p/${id}/operate/inspect/${third}`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 });

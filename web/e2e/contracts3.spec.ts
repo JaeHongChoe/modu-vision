@@ -43,7 +43,7 @@ test.describe('검출 결과 (실데이터 모양)', () => {
       '검증 불량 사진 19장 중 16장에서 실제 불량 위치를 찾았습니다',
     );
     await expect(reliable(page)).toContainText('검증 불량 사진 19장 중 16장');
-    await expect(unreliable(page)).toContainText('불량 62곳 중 35곳을 찾았습니다');
+    await expect(unreliable(page)).toContainText('불량 62곳 중 35곳을 찾았습니다 (56.4%)');
     await expect(reliable(page)).not.toContainText('정답과 짝이 맞지 않은 박스');
     await expect(unreliable(page)).toContainText(
       '정답과 짝이 맞지 않은 박스가 15개 있습니다. 같은 불량을 중복으로 표시한 경우도 포함합니다.',
@@ -139,6 +139,6 @@ test('검출·분할 설정: 목표 미검률과 표본 비율이 보이고, 먼
   // 근거 부족(miss_bound_exceeded)은 검출에서 먼저 허용을 받지 않는다
   await expect(card.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);
   await expect(card).toContainText(
-    '검출·영역 분할은 근거가 모자라다는 이유로 먼저 허용할 수 없습니다',
+    '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다',
   );
 });

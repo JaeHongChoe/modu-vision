@@ -69,7 +69,7 @@ test('동등성을 통과해도 느려진 실행은 결과와 적용 전에 모�
   await expect(report).toContainText('기준 실행 대비 0.82배');
   await expect(report).toContainText('기준 실행보다 느렸습니다');
   await expect(report).toContainText('가속 실행의 중앙값으로 나눈 값');
-  await expect(report).toContainText('합격 후보 기준(양품 확신도)50%');
+  await expect(report).toContainText('판정 기준(양품 확신도)50%');
   await expect(report).toContainText('불합격 기준(불량 확신도)60%');
   await report.getByRole('button', { name: '이 실행 방식 적용…' }).click();
   const dialog = page.getByRole('alertdialog');
@@ -106,7 +106,7 @@ test('판정 기준이 바뀌면 적용한 가속 실행 대신 기준 실행으
   await open(page, '&accel=stale');
   const current = page.getByRole('region', { name: '현재 실행 방식' });
   await expect(current).toContainText('적용했지만 기준 실행으로 판정 중');
-  await expect(current).toContainText('확인한 뒤 판정 기준(기준값·정상 이름표)이 바뀌었습니다.');
+  await expect(current).toContainText('확인한 뒤 판정 기준(기준값·양품 이름표)이 바뀌었습니다.');
   await expect(current).toContainText('가속 실행 1,204회, 기준 실행 37회');
   await expect(page.getByText('이 결과는 적용할 수 없습니다', { exact: false })).toBeVisible();
   await expect(row(page, 'OpenVINO')).toContainText('이전 통과 · 재확인 필요');
