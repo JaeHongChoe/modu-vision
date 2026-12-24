@@ -10,6 +10,7 @@ import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeLabelQuality } from './labelQuality';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
+import { createFakeLineResponse } from './lineResponse';
 import { createFakeAcceleration, sceneFromLocation } from './acceleration';
 import {
   addLabel,
@@ -1392,6 +1393,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           })),
       };
     },
+    lineResponse: createFakeLineResponse(opts.fieldScene ?? ''),
     trends: createFakeTrends({
       scene: opts.fieldScene ?? '',
       speedUp: opts.speedUp,

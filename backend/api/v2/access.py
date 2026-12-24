@@ -618,6 +618,7 @@ ROUTES = {
     "converted_labels": "export",
     "decisions": "read",
     "operation_day": "read",
+    "line_response": "read",
     "decision_summary": "read",
     "review_pace": "manage",
     "designations": "read",

@@ -16,6 +16,7 @@ import type {
 } from '../generated';
 import { fieldService } from '../field';
 import { trendsService } from '../trends';
+import { lineResponseService } from '../lineResponse';
 import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
@@ -1859,6 +1860,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     organize: createHttpOrganize(http),
     field: fieldService(http, pollMs),
     trends: trendsService(http),
+    lineResponse: lineResponseService(http),
     acceleration: accelerationService(http),
     calibration: createHttpCalibration(http),
     site: createHttpSite(http, async (id, expected) => (await latestModel(id, expected)).modelId),
