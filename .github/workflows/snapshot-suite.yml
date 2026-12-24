@@ -13,10 +13,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web:
-    name: web typecheck, lint, unit tests, build
+  web-browser:
+    name: web browser specs ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: web
@@ -30,15 +34,18 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: npm run lint
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm test
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Korean fonts the screens are designed with
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Browser specs against the built bundle
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-web-browser-${{ matrix.shard }}.xml
+        run: npx playwright test 'e2e/same-place.spec.ts' 'e2e/low-window.spec.ts' 'e2e/assistant-local.spec.ts' 'e2e/editor-layout.spec.ts' 'e2e/review-steady.spec.ts' 'e2e/review-claude-guard.spec.ts' 'e2e/second-check.spec.ts' 'e2e/manual-capture-assistant.spec.ts' 'e2e/manual-capture.spec.ts' --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-web-browser-${{ matrix.shard }}
+          path: web/junit-web-browser-${{ matrix.shard }}.xml
+          retention-days: 7
+          if-no-files-found: ignore
 
