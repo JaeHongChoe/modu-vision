@@ -45,6 +45,38 @@ const around = (r: typeof DEFECT, by = 0): [number, number][] => [
   [r.x - by, r.y + r.h + by],
 ];
 
+const OPEN_REQUEST =
+  '이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.';
+
+/** 긁힘으로 확인한 큰 사진 한 장의 분류 프로젝트. 관리자가 정상으로 바꾸자고 요청해 두었다 */
+async function sortedPlate(page: Page, userId: string) {
+  const name = '양품 요청 ' + randomBytes(4).toString('hex');
+  const id: string = (await send(page, '/projects', 'POST', { name, task: 'classification' })).value
+    .id;
+  const project = '/projects/' + id;
+  for (const label of ['정상', '긁힘'])
+    expect((await send(page, project + '/labels', 'POST', { name: label })).status).toBeLessThan(
+      300,
+    );
+  await importPhotos(page, id, [{ name: 'sorted.png', data: plate() }]);
+  expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
+  await send(page, project + '/access/assignment', 'PUT', { userId, role: 'labeller' });
+  await send(page, project + '/review/settings', 'PUT', { secondCheckPercent: 0 });
+  const [photo] = (await send(page, project + '/photos')).value.items;
+  const labelled = await send(page, `${project}/photos/${photo.id}`, 'PATCH', {
+    label: '긁힘',
+    revision: photo.revision ?? 0,
+  });
+  expect(labelled.status, JSON.stringify(labelled.value)).toBeLessThan(300);
+  const asked = await send(page, project + '/label-requests', 'POST', {
+    photos: [{ photoId: photo.id, revision: labelled.value.photo.revision }],
+    proposal: { kind: 'label', label: '정상' },
+    reason: '조명 반사로 보임',
+  });
+  expect(asked.status, JSON.stringify(asked.value)).toBeLessThan(300);
+  return { name, id, project, photo: photo.id as string };
+}
+
 for (const size of SIZES) {
   const at = `${size.width}×${size.height}`;
 
@@ -101,7 +133,7 @@ for (const size of SIZES) {
           await second.locator('.zs-viewport').focus();
           await second.keyboard.press('Shift+N');
           await expect(second.locator('.toast')).toHaveText(
-            '이 사진의 표시를 지우는 요청이 열려 있습니다. 요청을 먼저 결정하십시오.',
+            '이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.',
           );
           await capture(second, 'apart-segmentation-locked');
         }
@@ -302,6 +334,89 @@ for (const size of SIZES) {
     }
   });
 
+  for (const task of ['detection', 'segmentation'] as const)
+    test(`확인 요청이 열린 사진 ${at} ${task === 'detection' ? '박스' : '영역'}: 요청 밖에서는 아무도 표시를 고치지 못한다`, async ({
+      page,
+      browser,
+    }) => {
+      const errors: string[] = [];
+      const { context, second, userId } = await twoPeople(page, browser, size, errors);
+      try {
+        const plateOf = await plateProject(page, userId, task, [BOX], 0);
+        const before = await stored(page, plateOf);
+        const asked = await send(page, plateOf.project + '/label-requests', 'POST', {
+          photos: [{ photoId: plateOf.photo, revision: before.revision }],
+          proposal: { kind: 'no_defect' },
+          reason: '조명 반사로 보임',
+        });
+        expect(asked.status, JSON.stringify(asked.value)).toBeLessThan(300);
+        for (const person of [second, page]) {
+          await person.goto(`/p/${plateOf.id}/data`);
+          const told = person.getByRole('list', { name: '이 사진의 이름표 확인 요청' });
+          await expect(told).toContainText(OPEN_REQUEST);
+          await expect(told).toContainText('조명 반사로 보임');
+          await expect(told).toBeInViewport({ ratio: 1 });
+          await expect(person.locator('.zs-viewport')).toBeVisible();
+          if (task === 'detection') {
+            await expect(person.getByRole('button', { name: /^불량 없음/ })).toBeDisabled();
+            await zoomToDefect(person, 4);
+            await drag(person, [DEFECT.x + 6, DEFECT.y + 6], [DEFECT.x + 40, DEFECT.y + 40]);
+          } else {
+            await person.locator('.zs-viewport').focus();
+            await person.keyboard.press('Shift+N');
+            await expect(person.locator('.toast')).toHaveText(OPEN_REQUEST);
+          }
+          await person.waitForTimeout(1_500);
+          expect((await stored(page, plateOf)).revision).toBe(before.revision);
+          await capture(person, `open-request-${task}-${person === page ? 'asker' : 'other'}`);
+        }
+        // 요청한 사람은 요청을 취소하고 고칠 수 있다
+        const own = page.getByRole('list', { name: '이 사진의 이름표 확인 요청' });
+        await own.getByRole('button', { name: '요청 취소' }).click();
+        await expect(own).toHaveCount(0);
+        if (task === 'detection') {
+          await zoomToDefect(page, 4);
+          await drag(page, [DEFECT.x + 6, DEFECT.y + 6], [DEFECT.x + 40, DEFECT.y + 40]);
+          await expect
+            .poll(async () => (await stored(page, plateOf)).revision)
+            .toBeGreaterThan(before.revision);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+  test(`확인 요청이 열린 사진 ${at} 분류: 크게 보기와 사진 목록에서 옮겨지지 않는다`, async ({
+    page,
+    browser,
+  }) => {
+    const errors: string[] = [];
+    const { context, second, userId } = await twoPeople(page, browser, size, errors);
+    try {
+      const plateOf = await sortedPlate(page, userId);
+      await second.goto(`/p/${plateOf.id}/data?photo=${plateOf.photo}`);
+      const lightbox = second.locator('.lightbox');
+      await expect(
+        lightbox.getByRole('list', { name: '이 사진의 이름표 확인 요청' }),
+      ).toContainText(OPEN_REQUEST);
+      await lightbox.getByRole('button', { name: /^정상/ }).click();
+      await expect(lightbox.getByRole('alert')).toContainText(OPEN_REQUEST);
+      await capture(second, 'open-request-viewer');
+      await second.keyboard.press('Escape');
+      await expect(lightbox).toHaveCount(0);
+      const cell = second.locator('.grid').getByRole('checkbox').first();
+      await cell.check({ force: true });
+      await second.locator('.selbar').getByRole('button', { name: '정상으로 이동' }).click();
+      await expect(second.locator('.toast')).toContainText(OPEN_REQUEST);
+      await capture(second, 'open-request-board');
+      expect((await stored(page, plateOf)).label).toBe('긁힘');
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
   test(`내 영역의 자리에 다른 종류가 있으면 ${at}: 더하지 않고 까닭을 말한다`, async ({
     page,
     browser,
@@ -392,31 +507,9 @@ for (const size of SIZES) {
     const { context, second, userId } = await twoPeople(page, browser, size, errors);
     const bar = second.locator('.claim-bar');
     try {
-      const name = '양품으로 변경 ' + randomBytes(4).toString('hex');
-      const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
-      const id: string = created.value.id;
-      const project = '/projects/' + id;
-      for (const label of ['정상', '긁힘'])
-        expect(
-          (await send(page, project + '/labels', 'POST', { name: label })).status,
-        ).toBeLessThan(300);
-      await importPhotos(page, id, [{ name: 'sorted.png', data: plate() }]);
-      expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
-      await send(page, project + '/access/assignment', 'PUT', { userId, role: 'labeller' });
-      const photo = async () => (await send(page, project + '/photos')).value.items[0];
-      const first = await photo();
-      await send(page, `${project}/photos/${first.id}`, 'PATCH', {
-        label: '긁힘',
-        revision: first.revision ?? 0,
-      });
-      const asked = await send(page, project + '/label-requests', 'POST', {
-        photos: [{ photoId: first.id, revision: (await photo()).revision }],
-        proposal: { kind: 'label', label: '정상' },
-        reason: '조명 반사로 보임',
-      });
-      expect(asked.status, JSON.stringify(asked.value)).toBeLessThan(300);
-
-      await claim(second, name, /^이름표 (변경 확인|확인 요청)/);
+      const plateOf = await sortedPlate(page, userId);
+      const photo = () => stored(page, plateOf);
+      await claim(second, plateOf.name, /^이름표 (변경 확인|확인 요청)/);
       const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
       await expect(confirm).toBeEnabled();
       await plain(confirm);
@@ -429,6 +522,19 @@ for (const size of SIZES) {
       await bar.getByLabel('의견 (필수)').fill('확대하여 보니 반사광임');
       await expect(confirm).toHaveClass(/primary/);
       await capture(second, 'to-good-2-ready');
+      // 줄여 본 사진을 한 번에 양품으로 확정하지 않는다. 불량 자리를 100% 이상으로 본 뒤에는 한 번에 확정한다
+      expect(await zoom(second)).toBeLessThan(0.5);
+      await confirm.click();
+      await expect(bar.getByRole('alert')).toContainText(
+        /사진을 \d+%로 줄여 보고 있습니다\. .* 그대로 확정하려면 한 번 더 누르십시오\./,
+      );
+      await capture(second, 'to-good-3-reduced');
+      await second.waitForTimeout(1_500);
+      expect((await photo()).label).toBe('긁힘');
+      await zoomToDefect(second, 1);
+      await expect(second.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
+      await expect(bar.getByRole('alert')).toHaveCount(0);
+      await capture(second, 'to-good-4-seen');
       await confirm.click();
       await expect(second.locator('#main h1')).toHaveText('오늘');
       expect((await photo()).label).toBe('정상');

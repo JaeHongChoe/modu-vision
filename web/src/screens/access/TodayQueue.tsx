@@ -17,6 +17,7 @@ import { claim as C, queue as M } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
+import { imported as IM } from '../../messages.secondlabel';
 import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
@@ -125,7 +126,8 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
   if (g.kind === 'second' && first.firstReviewer) {
     // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
     const decision = first.source === 'photo' ? M.independent : firstDecision(first);
-    return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
+    const by = first.imported ? IM.by : M.firstBy;
+    return opening(by(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
   if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
     return opening(M.because(first.reason));

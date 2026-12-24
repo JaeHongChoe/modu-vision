@@ -412,6 +412,8 @@ def _restore(request, project, ids):
         require_quiet(request, project)
         added: list[str] = []
         names: dict[Path, set] = {}
+        from . import label_requests
+        waiting = label_requests.standing(state, found)
         with moves.journaled(project):
             for pid in ids:
                 photo = found[pid]
@@ -429,6 +431,7 @@ def _restore(request, project, ids):
                     moves.record_exclusion(project, pid, source, target, restoring=True)
                     os.replace(source, target)
                 state["photos"][pid] = photo
+            label_requests.follow(state, waiting)
             commit(project, state, lambda db: db.execute(
                 f"DELETE FROM excluded_photos WHERE id IN ({marks})", ids))
     return dict(restored=ids, labelsAdded=added)

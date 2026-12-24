@@ -78,6 +78,8 @@ export type QueueItem = {
   defectScore?: number | null;
   reason?: string;
   firstReviewer?: string;
+  /** 파일에서 가져온 이름표. firstReviewer는 가져온 사람이다 */
+  imported?: boolean;
   source?: 'photo' | 'inspection';
   decision?: string;
   /** 앞선 판정을 보지 않는 두 사람 확인: 서버가 첫 판정(decision)을 보내지 않는다. 판정을 직접 고른다. */

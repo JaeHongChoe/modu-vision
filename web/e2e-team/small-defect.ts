@@ -179,10 +179,11 @@ export async function drag(page: Page, from: [number, number], to: [number, numb
   await page.mouse.up();
 }
 
-export const capture = async (page: Page, name: string) => {
+export const capture = async (page: Page, name: string, loading = false) => {
   const dir = process.env.MV_SECONDLABEL_SHOTS;
   if (!dir) return;
-  await expect(page.getByText(/^(사진을|원본 해상도를) 불러오는 중…$/)).toHaveCount(0);
+  if (!loading)
+    await expect(page.getByText(/^(사진을|원본 해상도를) 불러오는 중…$/)).toHaveCount(0);
   await page.screenshot({ path: `${dir}/${page.viewportSize()!.width}-${name}.png` });
 };
 

@@ -900,7 +900,7 @@ export type DecidedPhoto = {
 
 export type DecisionConflict = {
   photoId: string;
-  code: "revision_conflict" | "photo_missing" | "draft_missing";
+  code: "revision_conflict" | "photo_missing" | "draft_missing" | "label_request_open";
   message: string;
 };
 
@@ -1501,7 +1501,6 @@ export type ExpertQuestions = {
   items: Array<ExpertQuestion>;
   width?: number | null;
   height?: number | null;
-  marked?: boolean;
 };
 
 export type ExplanationPhoto = {
@@ -2200,6 +2199,7 @@ export type LabelAgreementView = {
   item: string;
   photoId: string;
   firstReviewer: string | null;
+  imported?: boolean;
   secondReviewer: string;
   at: string;
   task: string;
@@ -2287,6 +2287,7 @@ export type LabelComparison = {
   photoId: string;
   photoName: string | null;
   firstReviewer: string | null;
+  imported?: boolean;
   secondReviewer: string;
   overall: number;
   below: boolean;
@@ -4388,6 +4389,7 @@ export type ReviewItem = {
   run?: string | null;
   source?: "photo" | "inspection" | null;
   firstReviewer?: string | null;
+  imported?: boolean;
   decision?: string | null;
   blind?: boolean;
   confirmsReject?: boolean;

@@ -1387,7 +1387,8 @@ async def bulk_move(project_id: str, request: Request):
 
 def _record_corrections(request, project, state, ids, label, reason):
     """Keep the reason of an ordinary relabel. A missed defect needs a second person before it becomes good."""
-    from .label_requests import refuse_label
+    from .label_requests import identity, refuse_label, refuse_open
+    refuse_open(state, ids, identity(request))
     refuse_label(project, state, ids, label)
     clean = (reason or "").strip()
     for pid in ids:
@@ -1652,6 +1653,8 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
             if project_normal_classes([new], state) and not project_normal_classes([old], state):
                 raise ApiV2Error(409, "label_exists", "양품 이름표가 전에 쓰던 이름입니다. 다른 이름을 입력하십시오.")
         _refuse_while_busy(request, project, "이름표 이름을 바꿀")
+        from . import label_requests
+        waiting = label_requests.standing(state)
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":
@@ -1676,6 +1679,7 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
                     if photo["label"] == old:
                         photo["revision"] = photo.get("revision", 0) + 1
                 store.rename_label(project, state, old, new)
+            label_requests.follow(state, waiting, (old, new))
         _commit_photos(project, state)
         return {"labels": store.all_labels(state), "counts": _counts(state, project), **_roles(project, state)}
 
@@ -1886,7 +1890,7 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     from . import review_queue, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
     device = training_device.problem(request) if project["task"] in ("classification", "detection", "segmentation", "anomaly") else None
-    checks = review_queue.training_label_checks(state, request) if project["task"] in (
+    checks = review_queue.training_label_checks(state, request, project["task"]) if project["task"] in (
         "classification", "anomaly", "detection", "segmentation") else {}
     from . import duplicate_labels
     init = initialization(project["task"])
@@ -3153,6 +3157,8 @@ def _put_annotation(request, project, photo_id, body):
         _refuse_while_busy(request, project, "박스를 수정", photo_edit=True)
         from .access import check_photo_claim
         check_photo_claim(request, state, photo_id)
+        from .label_requests import identity, refuse_open
+        refuse_open(state, [photo_id], identity(request))
         photo = _photo(project, state, photo_id)
         legacy_inputs.require_readable(photo)
         if not state.get("directionEnabled") and any(b.rotated and b.rotated.direction is not None for b in body.boxes):

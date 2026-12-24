@@ -34,6 +34,8 @@ export interface LabelRequestsApi {
     state: 'open' | 'decided' | 'all',
     limit: number,
     offset?: number,
+    /** 이 사진의 요청만 */
+    photoId?: string,
   ): Promise<LabelRequestPage>;
   ask(projectId: string, input: LabelRequestInput): Promise<LabelRequestsCreated>;
   withdraw(projectId: string, requestId: string, note: string): Promise<LabelRequestView>;
@@ -43,8 +45,11 @@ export function labelRequestsHttp(http: Http): LabelRequestsApi {
   const base = (id: string) => '/projects/' + encodeURIComponent(id) + '/label-requests';
   return {
     photo: (id, photo) => http.get(base(id) + '/photo/' + encodeURIComponent(photo)),
-    list: (id, state, limit, offset = 0) =>
-      http.get(`${base(id)}?state=${state}&limit=${limit}&offset=${offset}`),
+    list: (id, state, limit, offset = 0, photoId) =>
+      http.get(
+        `${base(id)}?state=${state}&limit=${limit}&offset=${offset}` +
+          (photoId === undefined ? '' : '&photoId=' + encodeURIComponent(photoId)),
+      ),
     ask: (id, input) => http.post(base(id), input),
     withdraw: (id, request, note) =>
       http.post(`${base(id)}/${encodeURIComponent(request)}/withdraw`, { note }),

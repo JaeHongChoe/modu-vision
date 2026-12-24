@@ -13,7 +13,7 @@ from backend.tests.test_api_v2 import imported, server, wait  # noqa: F401
 from backend.tests.test_api_v2_label_exchange import upload
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit  # noqa: F401
 from backend.tests.test_label_requests import (
-    act, as_user, ask, give_role, marked, missed, one, save, team,  # noqa: F401
+    act, as_user, ask, give_role, marked, missed, moved_on, one, save, team,  # noqa: F401
 )
 
 
@@ -291,10 +291,11 @@ def test_rename_after_agreement_preserves_both_people(missed, evaluate):
 
 
 def test_outdated_request_is_not_in_open_page(missed):
-    _, client, _, base, _, photo = missed
+    _, client, _, base, project, photo = missed
     request_change(client, base, photo)
     client.post(base + "/labels", json={"name": "흠집"}).raise_for_status()
-    relabel(client, base, photo, "흠집").raise_for_status()
+    assert relabel(client, base, photo, "흠집").json()["code"] == "label_request_open"
+    moved_on(project, photo["id"])
     pending = client.get(base + "/label-requests?state=open").json()
     closed = client.get(base + "/label-requests?state=decided").json()
     assert pending["totals"]["outdated"] == 1
@@ -433,10 +434,11 @@ def test_model_switch_and_stale_claim_do_not_authorize_edits(missed):
     colleague(app, client, request)
     item = "correction/" + request["id"]
     act(client, base, item, "claim").raise_for_status()
-    relabel(client, base, photo, "찍힘").raise_for_status()
+    assert relabel(client, base, photo, "찍힘").json()["code"] == "label_request_open"
+    moved_on(project, photo["id"])
     outdated = act(client, base, item, "agree")
     assert (outdated.status_code, outdated.json()["code"]) in ((404, "not_found"), (409, "label_request_outdated"))
-    assert one(client, base, photo["id"])["label"] == "찍힘"
+    assert one(client, base, photo["id"])["label"] == "NG"
 
 
 def test_project_scoped_lists_do_not_mix_requests(missed):

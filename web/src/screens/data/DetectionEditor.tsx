@@ -233,7 +233,7 @@ export function DetectionEditor({
     (!photo?.inputIssue && !assisting && !image.ready);
   const missingReview = hasPrelabel && (!review.view || review.query.isError);
   const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
-  const stageLocked = unavailable || separateDrafts || removed.on;
+  const stageLocked = unavailable || separateDrafts || removed.locked;
   const editingProposal = Boolean(review.editBox);
   useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
   useClaimedPhoto(photo?.id, {
@@ -265,7 +265,7 @@ export function DetectionEditor({
     classes,
     activeClass: cls,
     canLabel,
-    blocked: Boolean(unavailable || assisting || editingProposal),
+    blocked: Boolean(unavailable || assisting || editingProposal || removed.locked),
     selectedBoxId: selectedBox?.id ?? null,
     upcoming: () => list.slice(listIndex + 1).filter((p) => !p.inputIssue && !reviewed(p.id)),
     hasLabels: boxes.length > 0,

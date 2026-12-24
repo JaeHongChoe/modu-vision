@@ -6,6 +6,7 @@ import { Button } from '../../components/Button';
 import { markFrames, type MarkRect } from '../../domain/markOutline';
 import { answering as A, removal as M } from '../../messages.secondlabel';
 import { ExpertSlot } from './ExpertSlot';
+import { useClaimedRequest, useMarksHeld } from './useOpenRequest';
 import { READ_FIRST } from './useSeenAtFullSize';
 
 /**
@@ -72,19 +73,11 @@ const widen = ({ x, y, width, height }: MarkRect, by: number): MarkRect => ({
   height: height * by,
 });
 
-/** 맡은 `불량 없음` 요청의 사진인지. 결정할 때까지 그 사진의 표시는 고칠 수 없다. */
-export function useMarksHeld(photoId: string | undefined) {
-  const state = useLocation().state as { assignment?: QueueItem; photoId?: string } | null;
-  const item = state?.assignment;
-  return (
-    item?.kind === 'correction' &&
-    item.correction?.proposal.kind === 'no_defect' &&
-    photoId !== undefined &&
-    state?.photoId === photoId
-  );
-}
+/** 맡은 `불량 없음` 요청의 사진인지. 확정하면 지워질 표시를 보인다. */
+const useRemoving = (photoId: string | undefined) =>
+  useClaimedRequest(photoId)?.proposal.kind === 'no_defect';
 
-/** 맡은 질문의 사진인지. 표시가 있으면 표시로 확대해 연다. */
+/** 맡은 질문의 사진인지. 표시가 있으면 표시로 확대해 열고, 없으면 전체를 보이며 연다. */
 function useAskedPhoto(photoId: string | undefined) {
   const state = useLocation().state as { assignment?: QueueItem; photoId?: string } | null;
   return state?.assignment?.kind === 'expert' && photoId !== undefined && state.photoId === photoId;
@@ -92,10 +85,12 @@ function useAskedPhoto(photoId: string | undefined) {
 
 /**
  * 맡은 `불량 없음` 요청의 사진이 편집기에 열려 있으면, 확정할 때 지워질 표시를 하나씩 확대해 보인다.
- * 맡은 질문의 사진도 불량 표시가 있으면 표시로 확대해 연다. 그 표시는 고칠 수 있으므로 자리는 열 때의 것으로 둔다.
+ * 맡은 질문의 사진도 불량 표시가 있으면 표시로 확대해 연다. 표시가 없으면 지난번에 보던 자리가 아니라 전체를 연다.
+ * 그 표시는 고칠 수 있으므로 자리는 열 때의 것으로 둔다.
  */
 export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] | null) {
-  const on = useMarksHeld(photoId);
+  const on = useRemoving(photoId);
+  const locked = useMarksHeld(photoId);
   const asked = useAskedPhoto(photoId);
   const opened = useRef<{ photoId: string; key: string } | null>(null);
   const current = marks ? JSON.stringify(marks) : '';
@@ -107,7 +102,7 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
     () => ((on || asked) && key ? markFrames(JSON.parse(key) as MarkRect[]) : []),
     [on, asked, key],
   );
-  const framed = on || (asked && frames.length > 0);
+  const framed = on || asked;
   const [step, setStep] = useState(0);
   const at = Math.min(step, Math.max(0, frames.length - 1));
 
@@ -182,9 +177,11 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
     return () => reportMarks(null);
   }, [on, reportMarks, frames.length, unseen, next, at]);
   return {
-    /** 확정할 때 지워질 표시를 보이는 중. 표시를 고칠 수 없다 */
+    /** 확정할 때 지워질 표시를 보이는 중 */
     on,
-    /** 표시로 확대해 연 사진. 지난번에 보던 자리로 열지 않는다 */
+    /** 이름표 확인 요청이 열려 있어 표시를 고칠 수 없다 */
+    locked,
+    /** 표시로 확대해 열거나, 표시가 없어 전체로 연 사진. 지난번에 보던 자리로 열지 않는다 */
     framed,
     /** 마스크의 윤곽이 있어야 자리를 정할 수 있다 */
     traced: on || asked,

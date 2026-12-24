@@ -221,7 +221,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   // 이 사진의 불량 표시를 지우는 요청을 맡았으면 지울 영역으로 확대하고, 칠 대신 바깥 윤곽만 그린다.
   const [outline, setOutline] = useState<MaskOutline | null>(null);
   const removed = useRemovedMarks(photo.id, outline && outline.areas);
-  const disabled = held || removed.on;
+  const disabled = held || removed.locked;
   const claimed = useRef(removed.traced);
   claimed.current = removed.traced;
   const outlined = removed.on && strokes.length === 0 && draft.length === 0;

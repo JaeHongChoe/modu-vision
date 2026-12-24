@@ -147,6 +147,38 @@ def test_nobody_agrees_with_a_photo_without_a_label(team):
     assert refused.status_code == 409 and refused.json()["code"] == "label_missing"
 
 
+def test_a_photo_rejected_before_this_rule_returns_to_its_first_person(team):
+    app, client = team
+    path, photo = setup(app, client, "classification", labels=("scratch", "정상"), size=(64, 64))
+    as_user(client, "member")
+    client.patch(f"{path}/photos/{photo['id']}", json={"label": "scratch", "revision": 0}).raise_for_status()
+    project, _ = stored(app, path)
+    with store.project_lock(project), moves.journaled(project), store.transaction(project) as state:
+        store.move_photo(project, state, photo["id"], None)
+        state["photos"][photo["id"]]["reviewed"] = True
+    for name in ("admin", "member"):
+        as_user(client, name)
+        rows = [i for i in client.get(path + "/review").json()["items"] if i.get("photoId") == photo["id"]]
+        assert [i["kind"] for i in rows] == ["photo"], name
+    # Nobody counts it as confirmed: not the number told before the check is on, the person's own or a request.
+    as_user(client, "admin")
+    assert client.get(path + "/label-quality/waiting").json() == {"labels": 0, "imported": 0}
+    assert sum(p["confirmed"] for p in client.get(path + "/label-quality").json()["people"]) == 0
+    now = client.get(path + "/photos").json()["items"][0]
+    asked = client.post(path + "/label-requests", json={
+        "photos": [{"photoId": photo["id"], "revision": now["revision"]}],
+        "proposal": {"kind": "label", "label": "정상"}, "reason": "조명 반사로 보임"})
+    assert asked.status_code == 409 and asked.json()["code"] == "label_unconfirmed"
+    check = client.get(f"{path}/label-requests/photo/{photo['id']}").json()
+    assert (check["unconfirmed"], check["current"]["reviewed"]) == (True, False)
+    as_user(client, "member")
+    # The claim to label it again outlives the next stored change of the project.
+    act(client, path, rows[0]["id"], "claim").raise_for_status()
+    client.post(path + "/labels", json={"name": "dent"}).raise_for_status()
+    kept = [i for i in client.get(path + "/review").json()["items"] if i.get("photoId") == photo["id"]]
+    assert kept[0]["claimedBy"] == "member"
+
+
 # ---------------------------------------------------------------- a defect only the second person found (S288)
 
 

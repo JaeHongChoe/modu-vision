@@ -38,8 +38,6 @@ DEFAULT_THRESHOLD = 0.5
 MATCH_MIN = 0.1
 # Two areas of one class are the same defect when they share at least this part of the smaller one.
 SHARED_MIN = 0.1
-# Two marks of one small defect: up to this longest side a difference of the outline by a pixel or two decides the score.
-SMALL_MARK = 32
 KEEP = 5000
 Reason = Literal["missed_defect", "extra_label", "wrong_class", "inaccurate_region",
                  "definition_mismatch", "unclear_photo", "other"]
@@ -104,6 +102,8 @@ class LabelAgreementView(BaseModel):
     item: str
     photoId: str
     firstReviewer: str | None
+    # The label came with a file: ``firstReviewer`` brought it in and confirmed nothing.
+    imported: bool = False
     secondReviewer: str
     at: str
     task: str
@@ -173,6 +173,7 @@ class LabelComparison(BaseModel):
     photoId: str
     photoName: str | None
     firstReviewer: str | None
+    imported: bool = False
     secondReviewer: str
     overall: float
     below: bool
@@ -333,43 +334,6 @@ def separate_marks(pixels, regions):
     return total - 1 - len(seen), alone
 
 
-def outline_only(a, b):
-    """The pixels in which two masks differ only because two people outlined the same small defect.
-
-    Below about 30 pixels a hand cannot repeat an outline, and one pixel more on each side halves the overlap. An area
-    of ``a`` and an area of ``b`` that meet each other and nothing else count as the same mark when neither reaches
-    further than ``rim`` pixels outside the other: 2 for compact marks at least 4 pixels thick, 1 for long ones and
-    marks at least 2 thick (two scratches can lie 2 pixels from each other), 0 for a line of one pixel. What two people
-    marked beside each other stays two marks: each would reach out by the distance of the two defects. Only specks one
-    pixel wide with one free pixel between them, marked loosely, cannot be told from one dot. Larger areas are
-    compared pixel by pixel as before."""
-    import cv2
-
-    def holds(mark, side):
-        return cv2.erode(mark, np.ones((side, side), np.uint8)).any()
-
-    total, areas, stats, _ = cv2.connectedComponentsWithStats((a | b).astype(np.uint8), connectivity=8)
-    same = 0
-    for area in range(1, total):
-        left, top, width, height = stats[area, :4]
-        if max(width, height) > SMALL_MARK + 4:
-            continue
-        here = (slice(top, top + height), slice(left, left + width))
-        inside = areas[here] == area
-        pair = [np.pad(mask[here] & inside, 4).astype(np.uint8) for mask in (a, b)]
-        shared = int((pair[0] & pair[1]).sum())
-        if any(cv2.connectedComponents(mark, connectivity=8)[0] != 2 or max(cv2.boundingRect(mark)[2:]) > SMALL_MARK
-               for mark in pair) or shared < SHARED_MIN * min(int(mark.sum()) for mark in pair):
-            continue
-        # A compact mark holds a square of 4/7 of its length.
-        rim = min(2 if holds(mark, max(4, -(-4 * max(cv2.boundingRect(mark)[2:]) // 7))) else int(holds(mark, 2))
-                  for mark in pair)
-        wide = [cv2.dilate(mark, np.ones((2 * rim + 1, 2 * rim + 1), np.uint8)) for mark in pair]
-        if not ((pair[0] > wide[1]).any() or (pair[1] > wide[0]).any()):
-            same += int((pair[0] ^ pair[1]).sum())
-    return same
-
-
 def compare_mask(photo, regions):
     """The rows per class, and the positions of the regions the label lacks."""
     pixels, palette = first_mask(photo)
@@ -387,7 +351,7 @@ def compare_mask(photo, regions):
         missing, alone = separate_marks(a, [regions[index] for index in mine])
         only += [mine[index] for index in alone]
         rows.append(dict(cls=cls, unit="pixel", first=first, second=second, matched=inter,
-                         score=(inter + outline_only(a, b)) / union if union else 1.0,
+                         score=inter / union if union else 1.0,
                          # Counted per area: one that the other person left empty is a missed defect.
                          missedByFirst=len(alone), missedBySecond=missing))
     return rows, sorted(only)
@@ -555,7 +519,7 @@ def view(project, state, row, request):
                    previewUrl=source + "/preview",
                    originalUrl=source + "/original" if "export" in access.allowed_actions(assigned) else None),
         classes=class_names(project, state), threshold=threshold(state),
-        result=dict(record, firstMaskUrl=first_mask_url(project, pid)) if record else None,
+        result=dict(record, firstMaskUrl=first_mask_url(project, pid), imported=brought_in(record, photo)) if record else None,
     )
 
 
@@ -585,6 +549,8 @@ def submit_label_check(project_id: str, request: Request, body: SecondLabelInput
         records[body.item] = dict(
             item=body.item, photoId=row["photoId"], photoName=photo.get("file"), revision=photo.get("revision", 0),
             firstReviewer=row.get("firstReviewer"), secondReviewer=actor(request),
+            # Kept here, because a rejection or a later confirmation changes the photo.
+            imported=imported_label(photo),
             # When the first person confirmed the label: their work still counts if it is returned.
             firstAt=photo.get("reviewedAt") if photo.get("reviewedBy") == row.get("firstReviewer") else None,
             at=datetime.now(timezone.utc).isoformat(), task=project["task"], threshold=limit,
@@ -620,6 +586,8 @@ def check_decision(project, state, row, body):
         raise ApiV2Error(409, "independent_label_required", "독립 라벨을 먼저 제출하십시오.")
     note = body.note.strip()
     if body.action == "disagree":
+        from . import label_requests
+        label_requests.refuse_open(state, [row["photoId"]])
         if not body.reasons:
             raise ApiV2Error(422, "reject_reason_required", "반려 사유를 하나 이상 선택하십시오.")
         if "other" in body.reasons and not note:
@@ -651,9 +619,7 @@ def add_marks(project, state, photo, record):
     from . import label_requests, legacy_inputs
     pid, who = record["photoId"], record["secondReviewer"]
     legacy_inputs.require_readable(photo)
-    if any(r["proposal"]["kind"] == "revise" for _, r in label_requests.pending(state, pid, photo)):
-        raise ApiV2Error(409, "label_request_open",
-                         "이 사진의 표시를 고치는 확인 요청이 끝나지 않았습니다. 요청이 끝난 뒤 다시 동의하십시오.")
+    label_requests.refuse_open(state, [pid])
     names = class_names(project, state)
     if project["task"] == "detection":
         added = [record["secondBoxes"][index] for index in record["secondOnly"]]
@@ -749,6 +715,13 @@ def imported_label(photo):
     return bool(photo.get("labelSource")) and not photo.get("reviewedAt")
 
 
+def brought_in(record, photo):
+    """Whether the second person checked a label that came with a file. Records from before this was kept say it only
+    while the photo still holds that label."""
+    return record.get("imported", bool(photo) and photo.get("revision", 0) == record.get("revision")
+                      and imported_label(photo))
+
+
 def training_importers(photos):
     """Who brought in labels that a training used and that nobody confirmed on the screen. The model keeps them apart
     from its reviewers, so its report never names an importer as one."""
@@ -761,13 +734,14 @@ def training_importers(photos):
 def label_checks_waiting(project_id: str, request: Request) -> LabelChecksWaiting:
     """How many labels wait for a second person while the two-person check is on, asked whether it is on or not."""
     from . import photo_pages
+    project = routes._project(request)
     labels = imported = 0
-    with photo_pages.connection(routes._project(request)) as db:
+    with photo_pages.connection(project) as db:
         state, _ = photo_pages.metadata(db)
         answers = state.get("reviewResults", {})
         for pid, body in db.execute("select id,body from photos"):
             photo = json.loads(body)
-            if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo):
+            if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo, project["task"]):
                 continue
             key = review_claims.second_key("photo", pid, photo.get("revision", 0), review_claims.ON)
             if review_claims.answered(answers.get("second/" + key), "photo"):
@@ -798,8 +772,7 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
     task = project["task"]
     for photo in state["photos"].values():
         who = photo.get("reviewedBy")
-        confirmed = photo.get("reviewed") if "reviewed" in photo else bool(photo.get("label"))
-        if not who or not confirmed or photo.get("pendingLabel"):
+        if not who or review_claims.needs_label(photo, task):
             continue
         p = person(who)
         if imported_label(photo):
@@ -823,13 +796,16 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
         s = person(record["secondReviewer"])
         s["secondChecks"] += 1
         s["last"] = max(s["last"], datetime.fromisoformat(record["at"]).timestamp())
-        if record.get("firstReviewer"):
+        photo = state["photos"].get(record["photoId"])
+        imported = brought_in(record, photo)
+        # Whoever brought a label in confirmed nothing, so its check says nothing about their work.
+        if record.get("firstReviewer") and not imported:
             f = person(record["firstReviewer"])
             f["checkedByOthers"] += 1
             # A returned label leaves the photo unconfirmed, so the photo loop above no longer counts it.
             first_at = record.get("firstAt")
             if first_at is None:  # records written before firstAt was kept
-                photo = state["photos"].get(record["photoId"], {})
+                photo = photo or {}
                 first_at = photo.get("reviewedAt") if photo.get("reviewedBy") == record["firstReviewer"] else None
             if isinstance(first_at, (int, float)):
                 f["last"] = max(f["last"], first_at)
@@ -849,8 +825,8 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
             c["missedByFirst"] += row["missedByFirst"]
             c["missedBySecond"] += row["missedBySecond"]
         recent.append(dict(item=record["item"], photoId=record["photoId"], photoName=record.get("photoName"),
-                           firstReviewer=record.get("firstReviewer"), secondReviewer=record["secondReviewer"],
-                           threshold=record.get("threshold"), overall=record["overall"], below=record["below"],
+                           firstReviewer=record.get("firstReviewer"), imported=imported,
+                           secondReviewer=record["secondReviewer"], threshold=record.get("threshold"), overall=record["overall"], below=record["below"],
                            missedByFirst=record["missedByFirst"],
                            decision=decision, reasons=result.get("reasons", []) if decision == "disagree" else [],
                            note=result.get("note", ""), at=record["at"],

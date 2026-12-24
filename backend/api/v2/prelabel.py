@@ -701,7 +701,9 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
         at = now()
         before = dict(photo)
         label_id = apply_review(photo, batch, body, state.get("labels", []), username, at)
-        from .label_requests import refuse_missed_to_good
+        from .label_requests import refuse_missed_to_good, refuse_open
+        if body.revision != photo["revision"] or body.action == "confirm":
+            refuse_open(dict(state, photos={photo_id: before}), [photo_id], username)
         refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, db)
         db.execute("UPDATE prelabel_batches SET body=? WHERE job=? AND photo=?",
                    (json.dumps(batch), job_id, photo_id))

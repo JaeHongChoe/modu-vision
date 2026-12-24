@@ -102,6 +102,7 @@ class ReviewItem(ClaimView):
     run: str | None = None
     source: Literal["photo", "inspection"] | None = None
     firstReviewer: str | None = None
+    imported: bool = False   # a label that came with a file: ``firstReviewer`` brought it in
     decision: str | None = None
     # A blind second check: the first decision is not sent; the person sends their own verdict (``decide``).
     blind: bool = False
@@ -308,7 +309,7 @@ def _run_photo(identifier):
     return run, photo
 
 
-def training_label_checks(state, request):
+def training_label_checks(state, request, task=None):
     """Current project totals, including labels the person starting training cannot review themselves."""
     percent = review_claims.percent(state)
     actor = getattr(request.state, "team_actor", None)
@@ -318,7 +319,7 @@ def training_label_checks(state, request):
     decided = state.get("reviewResults", {})
     agreements = state.get("labelAgreements", {})
     for pid, photo in state["photos"].items():
-        if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo):
+        if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo, task):
             continue
         key = review_claims.second_key("photo", pid, photo.get("revision", 0), percent)
         if key is None:
@@ -485,11 +486,12 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             if p.get("inputIssue"):
                 continue
             fields = dict(photoId=pid, photoName=p.get("file"))
-            if review_claims.needs_label(p):
+            if review_claims.needs_label(p, project["task"]):
                 rejection = label_quality.active_rejection(state, pid, p)
                 yield row("photo", pid, **fields, **({"rejection": rejection} if rejection else {}))
             else:
-                yield from second("photo",pid,p.get("reviewedBy"),p.get("label") or "confirmed",p.get("revision",0), **fields)
+                yield from second("photo",pid,p.get("reviewedBy"),p.get("label") or "confirmed",p.get("revision",0), **fields,
+                                  **({"imported": True} if label_quality.imported_label(p) else {}))
             for item in label_requests.queue_items(corrections.get(pid, ()), p, actor):
                 yield dict(item, **fields)
             for item_id, question in review_claims.expert_requests(state, pid).items():

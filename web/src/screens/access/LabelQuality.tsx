@@ -15,7 +15,7 @@ import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
 import { list as LR } from '../../messages.labelRequests';
-import { extra as X, imported } from '../../messages.secondlabel';
+import { extra as X, imported as IM } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBook } from './DefectBook';
@@ -270,7 +270,11 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                         </Link>
                       )}
                     </th>
-                    <td>{person(r.firstReviewer) || S.none}</td>
+                    <td>
+                      {r.imported
+                        ? IM.by(person(r.firstReviewer))
+                        : person(r.firstReviewer) || S.none}
+                    </td>
                     <td>{person(r.secondReviewer)}</td>
                     <td className="num">
                       <Pill tone={r.below ? 'bad' : 'ok'}>{scoreText(r.overall, r.threshold)}</Pill>
@@ -466,7 +470,7 @@ function People({
                     <td className="num">
                       {num(p.confirmed)}
                       {(p.imported ?? 0) > 0 && (
-                        <div className="small muted">{imported.count(p.imported ?? 0)}</div>
+                        <div className="small muted">{IM.count(p.imported ?? 0)}</div>
                       )}
                     </td>
                     <td className="num">{num(p.confirmedRecent)}</td>

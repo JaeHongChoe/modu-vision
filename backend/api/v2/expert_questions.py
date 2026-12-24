@@ -16,7 +16,7 @@ from . import access, photo_pages, review_claims, routes, store
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/review/questions")
-access.ROUTES.update({"expert_questions": "label", "expert_answers": "read", "expert_answer_read": "label"})
+access.ROUTES.update({"expert_questions": "label", "expert_answers": "read", "expert_answer_read": "read"})
 EXCLUSIONS["expert_answer_read"] = "받은 답을 읽었다는 표시는 물은 사람이 화면에서 직접 남깁니다."
 
 
@@ -37,10 +37,9 @@ class ExpertQuestion(BaseModel):
 
 class ExpertQuestions(BaseModel):
     items: list[ExpertQuestion]
-    # Asked for one photo only: its size and whether it holds defect marks, so that a page can show it large enough.
+    # Asked for one photo only: its size, so that a page knows whether it was shown at full size.
     width: int | None = None
     height: int | None = None
-    marked: bool = False
 
 
 class ExpertAnswer(ExpertQuestion):
@@ -95,8 +94,7 @@ def expert_questions(project_id: str, request: Request, photoId: str | None = Qu
     items = waiting(state, photoId, photo.get("file")) + [q for q in answers(state) if q["photoId"] == photoId]
     items.sort(key=lambda q: (q["state"] == "open", q["answeredAt"] if q["state"] == "answered" else q["askedAt"]),
                reverse=True)
-    return ExpertQuestions(items=[dict(q, mine=q["askedBy"] == user) for q in items], width=photo.get("width"), height=photo.get("height"),
-                           marked=bool(photo.get("boxes") or any((photo.get("defectPixels") or {}).values())))
+    return ExpertQuestions(items=[dict(q, mine=q["askedBy"] == user) for q in items], width=photo.get("width"), height=photo.get("height"))
 
 
 @router.get("/answers", summary="내가 물은 내용에 온 답", openapi_extra=policy("read"))

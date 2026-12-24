@@ -40,6 +40,7 @@ EXCLUSIONS.update({
 
 SUPPORTED = ("classification", "anomaly", "detection", "segmentation")
 MIN_REASON = 2
+OPEN = "이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오."
 MARKS = ("label", "boxes", "maskClasses", "maskPng", "defectPixels", "labelmeShapes", "reviewed", "reviewedBy",
          "reviewedAt")
 ORIGINAL = (*MARKS, "split", "sha256")
@@ -214,6 +215,41 @@ def refuse_missed_to_good(project, state, before, after, db=None):
             moved.append(pid)
     if good or moved:
         raise confirmation_required(good or moved, moved=not good)
+
+
+def refuse_open(state, ids, user=None):
+    """While somebody else still has to answer a request, nothing outside it changes the label or the marks of its
+    photo; otherwise the answer is taken away from them, or two ordinary steps reach the label that was asked for.
+    Marks asked to be corrected change in the hands of the person who has claimed that request (``user``)."""
+    requests, found = by_photo(state), {}
+    for pid in ids:
+        for identifier, record in requests.get(pid, ()):
+            if outdated(record, state["photos"].get(pid)) or user is not None and record["proposal"]["kind"] == "revise" and (
+                    review_claims.active_claim(state, f"correction/{identifier}").get("owner") == user):
+                continue
+            found[pid] = identifier
+    if found:
+        names = [state["photos"][pid].get("file") or pid for pid in list(found)[:3]]
+        more = f" 외 {len(found) - 3}장" if len(found) > 3 else ""
+        raise ApiV2Error(409, "label_request_open", OPEN if len(ids) == 1 else
+                         f"고른 사진 가운데 {len(found)}장의 이름표 확인 요청이 열려 있습니다 ({', '.join(names)}{more}). "
+                         "요청을 먼저 결정하십시오.",
+                         details={"photoIds": sorted(found), "requestIds": sorted(found.values())})
+
+
+def standing(state, photos=None):
+    """The open requests that ``follow`` keeps alive when only the revision of their photo is about to move."""
+    photos = state["photos"] if photos is None else photos
+    return [record for record in open_requests(state).values() if not outdated(record, photos.get(record["photoId"]))]
+
+
+def follow(state, records, renamed=()):
+    """A new class name and a photo that comes back are no new label: a request on that photo still waits."""
+    for record in records:
+        if record["proposal"]["kind"] != "revise":
+            record["revision"] = state["photos"][record["photoId"]].get("revision", 0)
+        if renamed and record["proposal"].get("label") == renamed[0]:
+            record["proposal"] = dict(record["proposal"], label=renamed[1])
 
 
 def refuse_label(project, state, ids, label):
@@ -393,7 +429,7 @@ def summary(project, photo):
     elif task == "segmentation":
         classes = dict(photo.get("defectPixels") or {})
     return dict(label=photo.get("label") if task in ("classification", "anomaly") else None,
-                reviewed=not review_claims.needs_label(photo), classes=classes, reviewedBy=photo.get("reviewedBy"))
+                reviewed=not review_claims.needs_label(photo, task), classes=classes, reviewedBy=photo.get("reviewedBy"))
 
 
 def view(record, photo, user, manager, *, decided=False):
@@ -468,7 +504,7 @@ def checked_request(project, state, body):
     missed = missed_in_evaluations(project, state, chosen)
     rows = []
     for pid, photo in chosen.items():
-        if review_claims.needs_label(photo) and pid not in missed:
+        if review_claims.needs_label(photo, project["task"]) and pid not in missed:
             raise ApiV2Error(409, "label_unconfirmed", "아직 이름표를 확정하지 않은 사진입니다. 이름표를 먼저 확정하십시오.")
         proposal = checked_proposal(project, state, photo, body.proposal, pid in missed)
         for identifier, _ in pending(state, pid, photo):
@@ -596,7 +632,7 @@ def photo_label_check(project_id: str, photo_id: str, request: Request) -> dict:
         latest = _latest(db, state, photo_id, photo, identity(request), is_manager(state, request))
     return dict(photoId=photo_id, photoName=photo["file"], revision=photo.get("revision", 0),
                 current=summary(project, photo), missed=missed is not None, evaluatedLabel=(missed or {}).get("truth"),
-                unconfirmed=review_claims.needs_label(photo) and missed is None, proposals=proposals, request=latest)
+                unconfirmed=review_claims.needs_label(photo, task) and missed is None, proposals=proposals, request=latest)
 
 
 @router.get("/{request_id}", response_model=LabelRequestDetail, summary="이름표 확인 요청 한 건",
@@ -612,6 +648,8 @@ def label_request_detail(project_id: str, request_id: str, request: Request) -> 
         if record is None or not isinstance(record.get("originalRecord"), dict):
             raise ApiV2Error(409, "label_request_damaged", "이 요청의 기록을 읽을 수 없습니다. 담당자에게 문의하십시오.",
                              details={"requestId": request_id})
+        # The copy in the table is from the day of the request; its photo may have moved on with it (``follow``).
+        record.update(open_requests(saved).get(request_id, {}))
         photo = db.execute("SELECT body FROM photos WHERE id=?", (record["photoId"],)).fetchone()
     shown = view(record, json.loads(photo[0]) if photo else None, identity(request), is_manager(saved, request),
                  decided=record["state"] != "open")

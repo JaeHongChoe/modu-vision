@@ -28,6 +28,7 @@ const plain = (boxes: readonly Box[]) => JSON.stringify(boxes.map(withoutDirecti
  * - 박스를 그린 뒤 저절로 되는 저장은 묻지 않고 확인 전으로 저장한다. `사진 확인 완료`를 누르면 묻는다.
  * - 영역은 저장이 곧 확인이므로 처음 저장할 때 묻는다. 기다리기로 하면 그린 영역은 확인 전으로 저장한다.
  * - 이미 확인한 사진과 그 질문을 맡은 사람에게는 묻지 않는다.
+ * - 열린 질문을 읽지 못하면 확인하지 않고 그 까닭을 알린다. 그린 박스는 확인 전으로 저장한다.
  */
 export function AskedPhotoGuard({
   projectId,
@@ -70,12 +71,18 @@ export function AskedPhotoGuard({
     const dataset = () => cache.getQueryData<Dataset>(keys.dataset(projectId));
     const open = async (photoIds: readonly string[]) => {
       const queryKey = [...questionsKey(projectId), 'open'];
-      const found = await cache
-        .fetchQuery({ queryKey, queryFn: () => read(projectId), staleTime: 10_000 })
-        .catch(() => cache.getQueryData<{ items: ExpertQuestion[] }>(queryKey));
-      return (found?.items ?? []).filter(
-        (q) => photoIds.includes(q.photoId) && q.photoId !== held.current,
-      );
+      const asked = photoIds.filter((id) => id !== held.current);
+      const mine = (found?: { items: ExpertQuestion[] }) =>
+        (found?.items ?? []).filter((q) => asked.includes(q.photoId));
+      try {
+        return mine(
+          await cache.fetchQuery({ queryKey, queryFn: () => read(projectId), staleTime: 10_000 }),
+        );
+      } catch {
+        const known = mine(cache.getQueryData<{ items: ExpertQuestion[] }>(queryKey));
+        if (known.length || !asked.length) return known;
+        throw new ApiError('expert_questions_unread', M.unread);
+      }
     };
     const ask = (questions: ExpertQuestion[]) => {
       // 화면을 떠나며 보내는 저장에는 물을 수 없다. 확인 전으로 둔다.
@@ -94,11 +101,14 @@ export function AskedPhotoGuard({
         const data = dataset();
         const before = data?.kind === 'detection' ? data.annotations[photo.id] : undefined;
         if (annotation.reviewed && !before?.reviewed) {
-          const questions = await open([photo.id]);
-          if (questions.length) {
-            const drawn =
-              annotation.boxes.length > 0 && plain(before?.boxes ?? []) !== plain(annotation.boxes);
-            if (drawn || (await ask(questions)) === 'wait')
+          const drawn =
+            annotation.boxes.length > 0 && plain(before?.boxes ?? []) !== plain(annotation.boxes);
+          const questions = await open([photo.id]).catch((e) => {
+            if (!drawn) throw e;
+            return null;
+          });
+          if (!questions || questions.length) {
+            if (!questions || drawn || (await ask(questions)) === 'wait')
               return api.saveAnnotation(id, photo, { ...annotation, reviewed: false });
           }
         }

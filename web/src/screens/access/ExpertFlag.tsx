@@ -6,6 +6,7 @@ import { FormError } from '../../components/FormError';
 import { expertCheck as M } from '../../messages.access';
 import { question as Q } from '../../messages.secondlabel';
 import { ExpertSlot } from './ExpertSlot';
+import { OpenRequest } from './OpenRequest';
 import { PhotoQuestions } from './PhotoQuestions';
 import { questionsKey } from './useQuestions';
 
@@ -16,9 +17,14 @@ export function PhotoClaimSlot({ photoId, ready }: { photoId: string; ready: boo
     (node: HTMLDivElement | null) => attach?.(node && { node, ready }),
     [attach, ready],
   );
-  return slot?.photoId === photoId ? (
-    <div ref={host} className="expert-slot" aria-busy={!ready} />
-  ) : null;
+  return (
+    <>
+      <OpenRequest photoId={photoId} inViewer />
+      {slot?.photoId === photoId && (
+        <div ref={host} className="expert-slot" aria-busy={!ready} />
+      )}
+    </>
+  );
 }
 
 export function ExpertFlag({
@@ -44,8 +50,9 @@ export function ExpertFlag({
       return cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
     },
   });
-  if (!api) return null;
+  if (!api) return inViewer ? null : <OpenRequest photoId={photoId} inViewer={false} />;
   if (inViewer && slot?.kind === 'expert' && slot.photoId === photoId) return null;
+  const open = !inViewer && <OpenRequest photoId={photoId} inViewer={false} />;
   const form = (
     <details className="expert-flag">
       <summary>{shared ? M.title : M.localTitle}</summary>
@@ -92,6 +99,7 @@ export function ExpertFlag({
   );
   return (
     <>
+      {open}
       <PhotoQuestions projectId={projectId} photoId={photoId} inViewer={inViewer} />
       {form}
     </>

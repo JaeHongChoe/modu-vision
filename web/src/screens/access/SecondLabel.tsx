@@ -27,7 +27,7 @@ import {
 } from '../../domain/labelAgreement';
 import { common } from '../../messages';
 import { check as M, result as R } from '../../messages.labelQuality';
-import { compare as C, reduced, unfinished } from '../../messages.secondlabel';
+import { compare as C, imported as IM, reduced, unfinished } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBookPanel } from './DefectBook';
@@ -141,12 +141,6 @@ function Checker({
     onSuccess: (next) => cache.setQueryData(checkKey(projectId, view.item), next),
   });
   const result = view.result ?? null;
-  // 겹친 픽셀의 비율보다 점수가 높으면 작은 영역의 어긋난 윤곽을 같은 표시로 본 것이다
-  const forgiven = result?.classes.some(
-    (row) =>
-      row.unit === 'pixel' &&
-      row.score > row.matched / (row.first + row.second - row.matched) + 0.005,
-  );
   const width = view.photo.width ?? 1000;
   const height = view.photo.height ?? 750;
   const name = (cls: string) => className(view.task, cls);
@@ -248,7 +242,7 @@ function Checker({
                     onChange={(e) => setShowFirst(e.target.checked)}
                   />
                   <span className="lq-swatch first" aria-hidden="true" />
-                  {M.layerFirst(person(result.firstReviewer))}
+                  {result.imported ? IM.label : M.layerFirst(person(result.firstReviewer))}
                 </label>
                 <label className="check">
                   <input
@@ -309,7 +303,7 @@ function Checker({
                   image.notice ??
                   (firstMask.failed ? (
                     <div className="editor-photo-error" role="alert">
-                      <p>{C.maskFailed}</p>
+                      <p>{(result?.imported ? IM : C).maskFailed}</p>
                       <Button size="sm" onClick={firstMask.retry}>
                         {common.retry}
                       </Button>
@@ -353,7 +347,6 @@ function Checker({
                   ? M.leadLabel
                   : M.lead}
             </p>
-            {result && forgiven && <p className="small muted">{C.smallAreas}</p>}
           </div>
           {result ? (
             <ResultCard projectId={projectId} result={result} name={name} />
@@ -517,10 +510,10 @@ function ResultCard({
         </p>
       )}
       {!labelMode && result.classes.some((row) => row.missedBySecond > 0) && (
-        <WarningBox tone="warn" title={C.missedByMeTitle} body={C.missedByMe} />
+        <WarningBox tone="warn" title={C.missedByMeTitle} body={(result.imported ? IM : C).missedByMe} />
       )}
       {difference === 'second' && (
-        <WarningBox tone="warn" title={R.checkFirst} body={R.checkFirstBody} />
+        <WarningBox tone="warn" title={R.checkFirst} body={(result.imported ? IM : R).checkFirstBody} />
       )}
       {difference === 'labels' && (
         <WarningBox tone="warn" title={R.different} body={R.differentBody} />
@@ -588,7 +581,9 @@ function ResultCard({
         </div>
       )}
       <p className="small muted">
-        {M.firstReviewer(person(result.firstReviewer))}
+        {result.imported
+          ? IM.by(person(result.firstReviewer))
+          : M.firstReviewer(person(result.firstReviewer))}
         <span className="lq-sub">{R.submittedAt(formatDateTime(result.at) ?? '')}</span>
       </p>
     </Card>

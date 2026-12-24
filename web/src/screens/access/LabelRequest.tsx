@@ -1,7 +1,7 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
-import { useApi, useCapabilities, useProject, type Project } from '../../api';
+import { keys, useApi, useCapabilities, useProject, type Project } from '../../api';
 import {
   REQUEST_PAGE,
   type LabelProposal,
@@ -125,15 +125,9 @@ export function RequestNote({
   projectId: string;
   request: LabelRequestView;
 }) {
-  const api = useApi().labelRequests!;
   const task = useProject(projectId).data?.task;
   const person = usePersonName();
   const shared = Boolean(useCapabilities().teamSettings);
-  const cache = useQueryClient();
-  const withdraw = useMutation({
-    mutationFn: () => api.withdraw(projectId, request.id, ''),
-    onSettled: () => cache.invalidateQueries({ queryKey: requestsKey(projectId) }),
-  });
   const closed = request.state === 'withdrawn' ? S.withdrawnBy : S.decided;
   return (
     <div className="label-request small" role="note" data-state={request.state}>
@@ -150,13 +144,39 @@ export function RequestNote({
       {request.note && <p>{S.note(request.note)}</p>}
       {request.state === 'open' && <p>{shared ? S.waiting : `${S.waiting} ${M.single}`}</p>}
       {request.state === 'outdated' && <p>{S.outdated}</p>}
+      <WithdrawRequest projectId={projectId} request={request} />
+    </div>
+  );
+}
+
+/** 요청한 사람이나 담당자의 요청 취소 */
+export function WithdrawRequest({
+  projectId,
+  request,
+}: {
+  projectId: string;
+  request: LabelRequestView;
+}) {
+  const api = useApi().labelRequests!;
+  const cache = useQueryClient();
+  const withdraw = useMutation({
+    mutationFn: () => api.withdraw(projectId, request.id, ''),
+    onSettled: () =>
+      Promise.all([
+        cache.invalidateQueries({ queryKey: requestsKey(projectId) }),
+        // 고쳐 달라는 요청을 취소하면 요청하기 전의 표시로 돌아간다
+        cache.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+      ]),
+  });
+  return (
+    <>
       {request.canWithdraw && (
         <LinkButton disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>
           {S.withdraw}
         </LinkButton>
       )}
       {withdraw.error && <FormError>{withdraw.error.message}</FormError>}
-    </div>
+    </>
   );
 }
 

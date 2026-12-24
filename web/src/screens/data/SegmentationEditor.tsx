@@ -59,8 +59,8 @@ import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
 import { useHoldEditor } from './useOrganize';
 import { useClaimedPhoto } from '../access/ExpertSlot';
-import { useMarksHeld } from '../access/removedMarks';
-import { removal as RM } from '../../messages.secondlabel';
+import { useMarksHeld } from '../access/useOpenRequest';
+import { openRequest as OM } from '../../messages.secondlabel';
 import { maskRecovery as R } from '../../messages.editorFrame';
 
 interface Props {
@@ -345,7 +345,7 @@ export function SegmentationEditor({
     goToId(list[Math.max(0, Math.min(list.length - 1, listIndex + d))]?.id);
 
   const markNoDefect = () => {
-    if (marksHeld) return toast(RM.decideFirst);
+    if (marksHeld) return toast(OM.decideFirst);
     if (!showMask) return;
     if (waiting) return toast(S.noEmptySave(cur + 1));
     if (recovery.offer) return toast(S.recoveryPending);
@@ -360,7 +360,7 @@ export function SegmentationEditor({
   };
 
   const reviewable = !info.reviewed && !dirty && canvasState.painted;
-  const confirmPhoto = () => send();
+  const confirmPhoto = () => (marksHeld ? toast(OM.decideFirst) : send());
   pageKey.current = (e: KeyboardEvent) => {
     if (!editBlocked && (e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat) {
       const k = e.key.toLowerCase();

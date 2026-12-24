@@ -29,6 +29,39 @@ import { importPhotos, saveGoodLabel, send } from './two-people';
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
 
+test('브라우저를 50%로 줄인 화면: 사진의 100%를 원본 크기로 본 것으로 치지 않는다', async ({
+  page,
+  browser,
+}) => {
+  const errors: string[] = [];
+  const { context, second, userId } = await twoPeople(page, browser, SIZES[0], errors);
+  try {
+    // 브라우저의 축소는 devicePixelRatio로 드러난다
+    await second.addInitScript(() =>
+      Object.defineProperty(window, 'devicePixelRatio', { get: () => 0.5 }),
+    );
+    const plate = await plateProject(page, userId, 'detection', [BOX], 100);
+    await claim(second, plate.name, /^두 사람 확인/);
+    const submit = second.getByRole('button', { name: '내 표시 제출' });
+    await expect(submit).toBeEnabled();
+    await zoomToDefect(second, 1);
+    expect(await zoom(second)).toBeLessThan(2);
+    await expect(second.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
+    const percent = Math.floor((await zoom(second)) * 50 + 1e-6) + '%';
+    await submit.click();
+    const notice = second.getByRole('alert').filter({ hasText: '줄여 보고 있습니다' });
+    await expect(notice).toContainText(`사진을 ${percent}로 줄여 보고 있습니다.`);
+    await expect(second.getByRole('alertdialog')).toHaveCount(0);
+    await zoomToDefect(second, 2);
+    await expect(notice).toHaveCount(0);
+    await submit.click();
+    await expect(second.getByRole('alertdialog')).toContainText('표시한 불량이 없습니다.');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 for (const size of SIZES) {
   const at = `${size.width}×${size.height}`;
 
@@ -51,8 +84,11 @@ for (const size of SIZES) {
         await expect(second.locator('.lq-mark.first')).toHaveCount(0);
         const { scale } = await onScreen(second, 0, 0);
         expect(scale).toBeLessThan(1);
-        const percent = Math.round(scale * 100) + '%';
-        await expect(second.locator('.zs-zoom')).toHaveText(percent);
+        const percent = Math.floor((await zoom(second)) * 100 + 1e-6) + '%';
+        // 막대는 사진 단계의 변경이 합쳐지기 전에는 반올림한다. 합친 뒤에는 percent와 같다
+        await expect(second.locator('.zs-zoom')).toHaveText(
+          new RegExp(`^(${percent}|${Math.round((await zoom(second)) * 100)}%)$`),
+        );
         await expect(second.locator('.zs-viewport')).toBeInViewport({ ratio: 1 });
         await expect(submit).toBeInViewport({ ratio: 1 });
         await capture(second, 'box-1-open');

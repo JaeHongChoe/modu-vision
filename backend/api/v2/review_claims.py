@@ -40,12 +40,15 @@ def may_confirm(first, actor):
     return two_people(first, actor)
 
 
-def needs_label(photo):
-    """Same completion rule for the queue and its exclusive editing claim."""
-    return not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))
+def needs_label(photo, task=None):
+    """Same completion rule for the queue and its exclusive editing claim.
+
+    A sorted photo rejected before 2026-12-24 kept ``reviewed`` without a label: it needs one again."""
+    return (not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))
+            or (task in ("classification", "anomaly") and photo.get("label") is None))
 
 
-def reconcile_label_claims(db, state):
+def reconcile_label_claims(db, state, task=None):
     """End only finished editing claims, in the catalogue transaction that saves the label.
 
     Previously a completed task disappeared from the manager's list but still blocked corrections
@@ -66,7 +69,7 @@ def reconcile_label_claims(db, state):
             else:
                 row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
                 photo = json.loads(row[0]) if row else None
-            if photo is None or not needs_label(photo):
+            if photo is None or not needs_label(photo, task):
                 del claims[item]
         elif kind == "proposal":
             from .prelabel import batches_for

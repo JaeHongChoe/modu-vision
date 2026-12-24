@@ -200,7 +200,7 @@ def replace(db, project, state):
 def write_metadata(db, project, state):
     from .routes import _counts, _duplicates
 
-    review_claims.reconcile_label_claims(db, state)
+    review_claims.reconcile_label_claims(db, state, project["task"])
     from .label_requests import settle
     settle(db, state)
     counts = _counts(state, project)

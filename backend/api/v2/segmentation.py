@@ -200,6 +200,8 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             _refuse_while_busy(request, project, "마스크를 수정", photo_edit=True)
             from .access import check_photo_claim
             check_photo_claim(request, state, photo_id)
+            from .label_requests import identity, refuse_open
+            refuse_open(state, [photo_id], identity(request))
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")

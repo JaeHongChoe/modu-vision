@@ -246,6 +246,8 @@ def class_change_preview(core, user, name, args):
                 state["jobs"] = photo_pages.records(db, "jobs")
             for pid in photos:
                 access.check_photo_claim(scoped, state, pid)
+            if relabel or name == "put_annotation":
+                label_requests.refuse_open(dict(state, photos=photos), ids, label_requests.identity(scoped))
             if relabel and label is not None and project["task"] != "anomaly":
                 # The spelling the route will store (an existing label matched without regard to case).
                 label = store.clean_label(label)

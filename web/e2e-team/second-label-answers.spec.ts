@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { png } from '../e2e-http/images';
 import {
+  DEFECT,
   SIZES,
   capture,
   claim,
@@ -10,9 +11,10 @@ import {
   stored,
   twoPeople,
   zoom,
+  zoomToDefect,
   type Plate,
 } from './small-defect';
-import { importPhotos, login, send } from './two-people';
+import { importPhotos, login, secondPerson, send } from './two-people';
 
 /**
  * 담당자에게 물은 사람에게 답이 돌아오고, 답을 기다리는 사진은 묻지 않고 확인되지 않는다 (팀 서버의 두 사람).
@@ -70,7 +72,28 @@ for (const size of SIZES) {
         0,
       );
 
-      // 담당자: 물은 사람이 보이고, 표시가 없는 사진은 100%로 열린다. 원본이 오기 전에는 한 번에 답하지 못한다
+      // 열린 질문을 읽지 못하면 묻지 않고 확인하지 않는다. 까닭을 알리고 사진은 확인 전으로 남는다
+      const questions = /\/review\/questions$/;
+      await second.reload();
+      await expect(notice(second)).toContainText(QUESTION);
+      await second.route(questions, (route) => route.abort());
+      await none.click();
+      await expect(
+        second
+          .getByText('담당자에게 물은 내용이 있는지 확인하지 못해 이름표를 확정하지 않았습니다.')
+          .first(),
+      ).toBeVisible();
+      await expect(dialog(second)).toHaveCount(0);
+      expect((await stored(page, plate)).reviewed).toBeFalsy();
+      await capture(second, 'question-unread');
+      await second.unroute(questions);
+      await none.click();
+      await expect(dialog(second)).toContainText(QUESTION);
+      await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
+      expect((await stored(page, plate)).reviewed).toBeFalsy();
+
+      // 담당자: 물은 사람이 보이고, 표시가 없는 사진은 전체가 보이게 열린다. 줄여 본 채로는, 그리고
+      // 원본이 오기 전에는 한 번에 답하지 못한다
       let pass = () => {};
       const held = new Promise<void>((resolve) => (pass = resolve));
       await page.route(/\/full\.jpg/, async (route) => {
@@ -83,15 +106,38 @@ for (const size of SIZES) {
       await expect(bar).toContainText(QUESTION);
       const reply = bar.getByRole('button', { name: '답 보내기' });
       await expect(reply).toBeEnabled();
-      await expect.poll(() => zoom(page)).toBeGreaterThanOrEqual(1);
+      await expect.poll(() => zoom(page)).toBeGreaterThan(0);
+      expect(await zoom(page)).toBeLessThan(0.5);
+      /** 물은 점이 사진 칸 안에 보이는지 */
+      const dotShown = async () => {
+        const from = await onScreen(page, DEFECT.x, DEFECT.y);
+        const to = await onScreen(page, DEFECT.x + DEFECT.w, DEFECT.y + DEFECT.h);
+        const port = (await page.locator('.zs-viewport').boundingBox())!;
+        return (
+          from.x >= port.x &&
+          from.y >= port.y &&
+          to.x <= port.x + port.width &&
+          to.y <= port.y + port.height
+        );
+      };
+      expect(await dotShown()).toBe(true);
       await reply.click();
       await expect(bar.getByRole('alert')).toHaveText('답을 두 글자 이상 적으십시오.');
       await bar.getByLabel('답 (필수)').fill(ANSWER);
       await reply.click();
       await expect(bar.getByRole('alert')).toContainText(
+        /사진을 \d+%로 줄여 보고 있습니다\. 작은 불량은 보이지 않을 수 있습니다\./,
+      );
+      expect(await open(page, plate)).toHaveLength(1);
+      await capture(page, 'answering-reduced', true);
+      await zoomToDefect(page, 1);
+      expect(await zoom(page)).toBeGreaterThanOrEqual(1);
+      expect(await dotShown()).toBe(true);
+      await expect(bar.getByRole('alert')).toContainText(
         '원본 해상도의 사진을 아직 불러오지 못했습니다.',
       );
       expect(await open(page, plate)).toHaveLength(1);
+      // 물은 점을 원본 해상도로 본 뒤에는 한 번에 답한다
       pass();
       await expect(page.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
       await expect(bar.getByRole('alert')).toHaveCount(0);
@@ -197,8 +243,9 @@ for (const size of SIZES) {
 
   test(`가져온 이름표 ${at}: 확인한 사진과 따로 세고, 두 사람 확인을 켜기 전에 기다릴 수를 알린다`, async ({
     page,
+    browser,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     await page.setViewportSize(size);
     await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
     await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
@@ -260,6 +307,53 @@ for (const size of SIZES) {
     await capture(page, 'checks-waiting');
     await settings.getByLabel('모든 합격을 두 사람이 확인').check({ force: true });
     await capture(page, 'checks-waiting-chosen');
+
+    // 다른 사람이 가져온 이름표를 확인한다: 먼저 확인한 사람은 없고, 반려도 가져온 사람의 기록이 아니다
+    const project = '/projects/' + id;
+    const { context, second, username, userId } = await secondPerson(page, browser);
+    try {
+      await second.setViewportSize(size);
+      const role = { userId, role: 'labeller' };
+      expect((await send(page, project + '/access/assignment', 'PUT', role)).status).toBe(200);
+      const percent = { secondCheckPercent: 100 };
+      expect((await send(page, project + '/review/settings', 'PUT', percent)).status).toBe(200);
+      const brought = '가져온 이름표 (가져온 사람 admin)';
+      await second.goto('/');
+      const waiting = second.locator('.queue-row', { hasText: name });
+      await expect(waiting).toContainText(brought);
+      await expect(waiting).not.toContainText('먼저 확인함');
+      await capture(second, 'imported-today');
+      await claim(second, name, /^두 사람 확인/);
+      const photo = (await second.locator('p.lq-file').textContent()) ?? '';
+      const other = /p[13]\.png/.test(photo) ? '정상' : '불량';
+      await second.getByRole('radio', { name: other, exact: true }).check({ force: true });
+      await second.getByRole('button', { name: '내 이름표 제출' }).click();
+      await expect(second.getByRole('heading', { level: 1 })).toHaveText('종류별 일치 점수');
+      await expect(second.getByText(brought)).toBeVisible();
+      await expect(second.getByText('첫 확인자')).toHaveCount(0);
+      await capture(second, 'imported-result');
+      await second.getByRole('button', { name: '반려…' }).click();
+      await second.locator('.claim-bar').getByRole('checkbox').first().check({ force: true });
+      await second.getByRole('button', { name: '반려 확정' }).click();
+      await expect(second.locator('.toast')).toContainText('가져온 이름표를 반려했습니다.');
+
+      await page.goto(`/p/${id}/label-quality?view=agreement`);
+      const recent = page.getByRole('row').filter({ hasText: username });
+      await expect(recent).toContainText(brought);
+      await recent.scrollIntoViewIfNeeded();
+      await capture(page, 'imported-recent');
+      await page.goto(`/p/${id}/label-quality?view=people`);
+      await expect(row).toContainText('가져온 이름표 3');
+      // 확인받음, 반려받음, 받은 평균 점수
+      const cells = row.getByRole('cell');
+      await expect(cells.nth(5)).toHaveText('0');
+      await expect(cells.nth(6)).toHaveText('0');
+      await expect(cells.nth(7)).toHaveText('—');
+      await expect(page.getByText('화면에서 마지막으로 확인한 사람별로 셉니다.')).toBeVisible();
+      await capture(page, 'imported-people-checked');
+    } finally {
+      await context.close();
+    }
   });
 }
 

@@ -253,13 +253,21 @@ def test_request_refusals(missed):
     assert client.get(base + "/label-requests").json()["total"] == 2
 
 
+def moved_on(project, photo_id):
+    """The label changed under an open request, as servers before 2026-12-24 allowed: only the revision tells."""
+    with store.transaction(project) as state:
+        state["photos"][photo_id]["revision"] += 1
+
+
 def test_an_edit_after_the_request_makes_it_outdated(missed):
-    _, client, _, base, _, photo = missed
+    _, client, _, base, project, photo = missed
     request, = ask(client, base, photo, dict(kind="label", label="OK")).json()["items"]
     item = "correction/" + request["id"]
     url = f"{base}/photos/{photo['id']}"
     client.post(base + "/labels", json={"name": "긁힘"}).raise_for_status()
-    client.patch(url, json=dict(label="긁힘", revision=photo["revision"])).raise_for_status()
+    refused = client.patch(url, json=dict(label="긁힘", revision=photo["revision"]))
+    assert refused.status_code == 409 and refused.json()["code"] == "label_request_open"
+    moved_on(project, photo["id"])
     as_user(client, "member")
     assert not corrections(client, base)
     assert act(client, base, item, "claim").status_code == 404
@@ -656,7 +664,10 @@ def test_marks_saved_for_a_request_that_cannot_be_read_never_count_as_confirmed(
             db.execute(f"DROP TABLE {name}")
     before = model_manifests.truth(store.read_state(project)["photos"][photo_id])
     request, = ask(client, base, one(client, base, photo_id), dict(kind="revise")).json()["items"]
+    as_user(client, "member")
+    act(client, base, "correction/" + request["id"], "claim").raise_for_status()
     save(client, base, task, photo_id, one(client, base, photo_id)["revision"], False).raise_for_status()
+    as_user(client, "admin")
     damage(project, request["id"], lambda r: dict(photoId=r["photoId"]), copy=copy)
     state = store.read_state(project)
     seen = label_requests.original_photos(project, state)[photo_id]

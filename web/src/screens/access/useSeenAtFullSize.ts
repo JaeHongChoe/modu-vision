@@ -8,7 +8,8 @@ export const READ_FIRST = 700;
 
 /**
  * 사진 보기(ZoomStage)의 지금 배율과, 연 뒤로 원본 픽셀을 100% 이상으로 본 적이 있는지.
- * ZoomStage는 배율을 `data-zoom`으로 알리고, 원본 해상도 사진을 다 받으면 그 그림에 `ready`를 붙인다.
+ * ZoomStage는 배율을 브라우저 픽셀로 센 `data-zoom`으로 알리고, 원본 해상도 사진을 다 받으면 그 그림에 `ready`를 붙인다.
+ * 브라우저를 100%보다 줄이면 모니터의 픽셀은 그보다 적으므로 그만큼 낮춘 배율로 본다. 반대로 더 쳐주지는 않는다.
  * 원본을 따로 받는 사진(needsDetail)은 원본을 받기 전에는 확대해도 줄인 사진이므로 본 것으로 치지 않는다.
  */
 export function useSeenAtFullSize(
@@ -25,12 +26,13 @@ export function useSeenAtFullSize(
     const read = () => {
       const zoom = Number(el.querySelector<HTMLElement>('.zs-viewport')?.dataset.zoom ?? 0);
       if (!zoom) return;
-      setScale(zoom);
+      const counted = zoom * Math.min(1, window.devicePixelRatio || 1);
+      setScale(counted);
       const photo = el.querySelector<HTMLImageElement>('.zs-photo');
       const drawn = needsDetail
         ? el.querySelector('.zs-detail.ready') !== null
         : Boolean(photo?.complete && photo.naturalWidth);
-      if (zoom >= 1 && drawn) setSeen(true);
+      if (counted >= 1 && drawn) setSeen(true);
     };
     read();
     const watch = new MutationObserver(read);
@@ -41,7 +43,10 @@ export function useSeenAtFullSize(
       attributeFilter: ['data-zoom', 'class'],
     });
     el.addEventListener('load', read, true);
+    // 브라우저의 확대·축소를 바꾸면 창의 크기가 바뀐다
+    window.addEventListener('resize', read);
     return () => {
+      window.removeEventListener('resize', read);
       watch.disconnect();
       el.removeEventListener('load', read, true);
     };

@@ -94,8 +94,8 @@ export function fakeLabelRequests(
         request: of(id).find((r) => r.photoId === pid) ?? null,
       };
     },
-    async list(id, state, limit, offset = 0) {
-      const rows = of(id);
+    async list(id, state, limit, offset = 0, photoId) {
+      const rows = of(id).filter((r) => photoId === undefined || r.photoId === photoId);
       const count = (value: LabelRequestView['state']) =>
         rows.filter((r) => r.state === value).length;
       const open = rows.filter((r) => r.state === 'open');

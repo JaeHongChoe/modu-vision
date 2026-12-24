@@ -309,8 +309,11 @@ def test_withdrawing_a_correction_puts_the_marks_back(team):
     request, = ask(client, base, one(client, base, pid), dict(kind="revise")).json()["items"]
     revision = one(client, base, pid)["revision"]
     moved = dict(id="a", cls="scratch", x=120, y=60, w=40, h=20)
+    as_user(client, "member")
+    act(client, base, "correction/" + request["id"], "claim").raise_for_status()
     client.put(f"{base}/photos/{pid}/annotation",
                json=dict(revision=revision, reviewed=True, boxes=[moved])).raise_for_status()
+    as_user(client, "admin")
     client.post(f"{base}/label-requests/{request['id']}/withdraw", json={}).raise_for_status()
     assert model_manifests.truth(store.read_state(project)["photos"][pid]) == original
     alone = client.put(f"{base}/photos/{pid}/annotation",

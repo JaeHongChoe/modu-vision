@@ -675,7 +675,7 @@ g.lq-mark {
   gap: var(--s-1);
 }
 
-/* --- 표시를 지우는 이름표 변경 확인 (박스·마스크 편집기) ---
+/* --- 표시를 지우는 이름표 확인 요청 (박스·마스크 편집기) ---
    지울 자리를 덮지 않도록 박스의 선과 바탕을 없애고, 바깥에 4px 틈을 두어 윤곽만 그린다. */
 .stage.marks-outside .layer > .box[data-box-id],
 .stage.marks-outside .layer > .box[data-box-id].sel {

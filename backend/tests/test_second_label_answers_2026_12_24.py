@@ -101,6 +101,55 @@ def test_the_labels_that_would_wait_are_told_before_the_check_is_on(team):
     assert client.get(path + "/label-quality/waiting").status_code == 403
 
 
+def test_an_imported_label_has_no_first_confirmer_in_the_check_and_in_the_numbers(team):
+    """The importer confirmed nothing: a second person who returns the label judges the file and not the importer."""
+    app, client = team
+    _, path = imported_project(app, client)
+    give(app, client, path, "labeller")
+    # One photo is confirmed on the screen by the importer: its check counts for them as before.
+    seen = client.get(path + "/photos").json()["items"][0]
+    client.patch(f"{path}/photos/{seen['id']}",
+                 json={"label": seen["label"], "revision": seen["revision"]}).raise_for_status()
+    client.put(path + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    as_user(client, "member")
+    queue = [i for i in client.get(path + "/review?limit=100").json()["items"] if i["kind"] == "second"]
+    own, = [i for i in queue if not i.get("imported")]
+    assert own["photoId"] == seen["id"]
+    item = next(i for i in queue if i.get("imported"))
+    assert item["firstReviewer"] == "admin"
+    labels = {p["id"]: p["label"] for p in client.get(path + "/photos").json()["items"]}
+    other = next(label for label in labels.values() if label != labels[item["photoId"]])
+
+    act(client, path, item["id"], "claim").raise_for_status()
+    check = path + "/review/label-check"
+    result = client.post(check, json={"item": item["id"], "label": other}).raise_for_status().json()["result"]
+    assert result["imported"] is True and result["firstReviewer"] == "admin"
+    act(client, path, item["id"], "disagree", reasons=["wrong_class"]).raise_for_status()
+
+    def numbers():
+        told = client.get(path + "/label-quality").raise_for_status().json()
+        row = next(p for p in told["people"] if p["person"] == "admin")
+        return told, (row["checkedByOthers"], row["rejectedReceived"], row["meanAgreement"])
+
+    as_user(client, "admin")
+    told, row = numbers()
+    assert row == (0, 0, None)
+    # The photo went back and is no longer an imported label; the record still says that it was one.
+    assert [(r["imported"], r["decision"]) for r in told["recent"]] == [(True, "disagree")]
+    photo = next(p for p in client.get(path + "/photos").json()["items"] if p["id"] == item["photoId"])
+    client.patch(f"{path}/photos/{photo['id']}",
+                 json={"label": other, "revision": photo["revision"]}).raise_for_status()
+    assert numbers()[1] == (0, 0, None)
+
+    as_user(client, "member")
+    act(client, path, own["id"], "claim").raise_for_status()
+    result = client.post(check, json={"item": own["id"], "label": seen["label"]}).raise_for_status().json()["result"]
+    assert result["imported"] is False
+    act(client, path, own["id"], "agree").raise_for_status()
+    as_user(client, "admin")
+    assert numbers()[1] == (1, 0, 1.0)
+
+
 # ------------------------------------------------------------------ a question and its answer (S295)
 
 
@@ -127,7 +176,7 @@ def test_the_answer_reaches_the_person_who_asked_with_who_and_when(asked):
     question, = told["items"]
     assert (question["state"], question["askedBy"], question["reason"]) == ("open", "member", "긁힘인지 모르겠습니다.")
     assert question["mine"] is True
-    assert (told["width"], told["height"], told["marked"]) == (200, 100, False)
+    assert (told["width"], told["height"]) == (200, 100)
     assert answers(client, path) == []
 
     as_user(client, "admin")
@@ -149,6 +198,20 @@ def test_the_answer_reaches_the_person_who_asked_with_who_and_when(asked):
     kept, = questions(client, path, photo["id"])["items"]
     assert kept["mine"] and kept["read"]
     assert (kept["state"], kept["answeredBy"], kept["answer"]) == ("answered", "admin", "긁힘이 맞습니다. 표시하십시오.")
+
+
+def test_a_person_who_asked_and_lost_the_label_right_can_mark_the_answer_as_read(asked):
+    app, client, path, photo = asked
+    as_user(client, "admin")
+    item = questions(client, path, photo["id"])["items"][0]["item"]
+    act(client, path, item, "claim").raise_for_status()
+    act(client, path, item, "resolve", note="긁힘이 맞습니다.").raise_for_status()
+    give(app, client, path, "viewer")
+    as_user(client, "member")
+    assert client.post(path + "/review/flag", json={"photoId": photo["id"], "reason": "다시 묻습니다."}).status_code == 403
+    assert [a["item"] for a in answers(client, path)] == [item]
+    client.post(path + "/review/questions/read", json={"item": item}).raise_for_status()
+    assert answers(client, path) == []
 
 
 def test_answers_of_every_project_come_in_one_request_and_none_of_a_closed_one(asked):

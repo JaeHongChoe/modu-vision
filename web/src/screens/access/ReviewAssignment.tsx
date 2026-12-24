@@ -31,6 +31,7 @@ import { ask as AM, decide as RD, status as RS } from '../../messages.labelReque
 import {
   answering as EA,
   extra as X,
+  imported as IM,
   question as EQ,
   recorded as DONE,
   reduced,
@@ -108,38 +109,33 @@ export function ReviewAssignment({
   const [tried, setTried] = useState(false);
   // 내 표시에만 있는 불량을 이름표에 더할지 묻는 중
   const [asking, setAsking] = useState(false);
-  // 사유 없이 누른 단추 (이름표 변경 확인)
+  // 사유 없이 누른 단추 (이름표 확인 요청)
   const [unexplained, setUnexplained] = useState<'keep' | 'remove' | null>(null);
   // 보지 않은 표시가 남은 채 확정을 누른 뒤: 안내를 보이고, 이어진 빠른 누르기는 따로 한 확정으로 치지 않는다.
   const [stopped, setStopped] = useState(false);
   const pressedAt = useRef(-Infinity);
   const toast = useToast();
   // 질문에 답하는 사람도 줄여 본 사진으로 답하지 않는다 (팀 서버). 메모는 자기 것이라 묻지 않는다.
+  // 표시가 없는 사진은 전체를 보이며 연다. 가운데를 100%로 열면 물은 자리가 화면에 없어도 본 것이 된다.
   const answering = expert && shared;
-  const asked = usePhotoQuestions(projectId, answering ? item.photoId : undefined).data;
-  const showing = Boolean(answering && (editorPhoto?.shown || expertHost?.ready));
+  const project = useProject(projectId).data;
+  // 한 장에 이름표가 하나인 사진을 양품으로 바꾸는 확정도 불량 표시를 지우는 일과 같다. 서버도 사유를 요구하고,
+  // 줄여 본 사진으로 한 번에 확정하지 않는다.
+  const toGood =
+    correction?.proposal.kind === 'label' &&
+    correction.proposal.label === (project?.task === 'anomaly' ? 'good' : project?.normalLabel) &&
+    (correction.missed || correction.original.label !== correction.proposal.label);
+  const looking = answering || toGood;
+  const asked = usePhotoQuestions(projectId, looking ? item?.photoId : undefined).data;
+  const showing = Boolean(looking && (editorPhoto?.shown || expertHost?.ready));
   const stage = useSeenAtFullSize(
     wholePage,
     !asked || Math.max(asked.width ?? 0, asked.height ?? 0) > PREVIEW,
     showing,
   );
-  const second = useSecondPress(answering && !stage.seen);
-  // 표시가 있는 사진은 편집기가 표시로 확대해 연다. 표시가 없으면 어디를 볼지 모르므로 100%로 연다.
-  const openedAt = useRef<string | null>(null);
-  const showActual = useRef(stage.showActual);
-  showActual.current = stage.showActual;
-  const unmarked = showing && asked?.marked === false;
-  useEffect(() => {
-    if (!unmarked || !item || openedAt.current === item.id) return;
-    const frame = requestAnimationFrame(() => {
-      openedAt.current = item.id;
-      showActual.current();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [unmarked, item]);
+  const second = useSecondPress(looking && !stage.seen);
   // 이름표의 두 사람 확인: 독립 표시를 내야 결정할 수 있고, 일치 점수를 여기서 본다.
   const labelCheck = useLabelCheck(projectId, item);
-  const project = useProject(projectId).data;
   const canInspect = Boolean(project?.access?.actions.includes('inspect'));
   const blind = Boolean(
     api.labelQuality &&
@@ -156,7 +152,8 @@ export function ReviewAssignment({
     score.current.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
   }, [scoredItem]);
-  /** 오늘로 돌아갔을 때 보일 한 줄. 이름표 확인과 이름표 변경 확인만 알린다. */
+  const source = (text: string) => (result?.imported ? IM.instead(text) : text);
+  /** 오늘로 돌아갔을 때 보일 한 줄. 이름표 확인과 이름표 확인 요청만 알린다. */
   const outcome = (action: Action['action'], extraMarks?: 'add' | 'wrong') => {
     const agreed = action === 'agree';
     if (answering && action === 'resolve') {
@@ -169,12 +166,15 @@ export function ReviewAssignment({
     if (blind) {
       const only = result?.secondOnly?.length ?? 0;
       text = !agreed
-        ? DONE.rejected
+        ? result?.imported
+          ? DONE.rejectedImport
+          : DONE.rejected
         : extraMarks === 'add'
           ? DONE.added(only)
           : extraMarks === 'wrong'
             ? DONE.disowned(only)
             : DONE.agreed;
+      text = source(text);
     } else if (correction) {
       const { proposal } = correction;
       const marks = removedMarks(correction);
@@ -304,11 +304,6 @@ export function ReviewAssignment({
     if (secondOnly.length) return setAsking(true);
     save.mutate({ action: 'agree' });
   };
-  // 한 장에 이름표가 하나인 사진을 양품으로 바꾸는 확정도 불량 표시를 지우는 일과 같다. 서버도 사유를 요구한다.
-  const toGood =
-    correction?.proposal.kind === 'label' &&
-    correction.proposal.label === (project?.task === 'anomaly' ? 'good' : project?.normalLabel) &&
-    (correction.missed || correction.original.label !== correction.proposal.label);
   // 불량 표시를 지우는 확정은 원래 이름표 유지처럼 사유가 있어야 한다. 고치기에서 지워지는지는 서버가 세어 알린다.
   const deletes = Boolean(
     correction &&
@@ -330,6 +325,7 @@ export function ReviewAssignment({
       }
       if (quick) return;
     }
+    if (toGood) return second.press(() => save.mutate({ action: 'agree' }));
     save.mutate({ action: 'agree' });
   };
   const reject = () => {
@@ -343,6 +339,7 @@ export function ReviewAssignment({
     save.mutate({ action: 'disagree' });
   };
   const shortAnswer = answering && shortNote;
+  const unseen = answering ? EA : removal.good;
   const answer = () => {
     setTried(true);
     if (shortAnswer) return;
@@ -467,11 +464,13 @@ export function ReviewAssignment({
       {asking && (
         <fieldset className="lq-extra" aria-describedby={noteId + '-extra'}>
           <legend className="flabel">
-            {X.question(
-              secondOnly.length,
-              [...new Set(secondOnly.map((m) => (m ? className(result?.task ?? '', m.cls) : '')))]
-                .filter(Boolean)
-                .join(', '),
+            {source(
+              X.question(
+                secondOnly.length,
+                [...new Set(secondOnly.map((m) => (m ? className(result?.task ?? '', m.cls) : '')))]
+                  .filter(Boolean)
+                  .join(', '),
+              ),
             )}
           </legend>
           <span className="hint" id={noteId + '-extra'}>
@@ -641,9 +640,9 @@ export function ReviewAssignment({
       </div>
       {tried && noteNeeded && !note.trim() && <FormError>{D.needNote}</FormError>}
       {tried && shortAnswer && <FormError>{EA.need}</FormError>}
-      {second.warned && !shortAnswer && (
+      {second.warned && !shortNote && (
         <div className="lq-reduced" role="alert">
-          <p>{stage.scale < 1 ? EA.small(stage.scale) : EA.loading}</p>
+          <p>{stage.scale < 1 ? unseen.small(stage.scale) : unseen.loading}</p>
           {stage.scale < 1 && (
             <Button size="sm" onClick={stage.showActual}>
               {reduced.actual}
