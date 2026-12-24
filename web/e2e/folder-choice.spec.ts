@@ -320,7 +320,8 @@ const uncovered = (el: Locator) =>
 const LONG = '2공장 3층 외관 검사 라인 오후 교대 카메라 7 입고';
 
 /** 실시간 검사의 시작 막대에 있는, 지금 값으로 시작하면 하는 일 */
-const settings = (page: Page) => page.locator('.start-bar .watch-settings');
+const settings = (page: Page) =>
+  page.locator('.start-bar p').filter({ hasText: '사진이 들어오는 방식:' });
 
 for (const { width, height, panel } of [
   { width: 1366, height: 768, panel: true },

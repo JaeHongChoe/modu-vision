@@ -387,7 +387,7 @@ export function WatchStartView({ project }: { project: Project }) {
                 </div>
               )}
               {usable && (
-                <p className="watch-settings small">
+                <p className="small">
                   {watchSettings({
                     mode,
                     seconds: Number(quiet),
