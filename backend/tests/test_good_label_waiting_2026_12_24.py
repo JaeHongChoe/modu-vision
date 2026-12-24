@@ -172,7 +172,7 @@ def test_the_miss_stays_a_defect_until_two_people_settle_it(missed, evaluate):  
 
 
 def test_the_misses_of_a_model_that_only_sorted_stay_too(missed, evaluate):  # noqa: F811
-    """Its answers are read under the good label of today and not stored. The confirmed ones are stored with the change."""
+    """Its answers are read under the good label of today and recorded."""
     _, client, _, base, project, photo = missed
     other = next(pid for pid, row in store.read_state(project)["photos"].items()
                  if row["label"] == "NG" and pid != photo["id"])

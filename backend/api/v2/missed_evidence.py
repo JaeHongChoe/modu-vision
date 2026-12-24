@@ -9,7 +9,8 @@ the denominator, whatever its present label, the role of that label, an exclusio
 with the same content. The agreement of two people is itself a row here (``settled``), so a later rename cannot lose
 it. Marks two people corrected together (``truth``) replace the recorded region.
 
-``scan`` appends from every catalogue commit that writes a model's results. ``load`` reads the record. ``overlay``
+``scan`` appends from every catalogue commit that writes a model's results, and reads all of them again when the good
+label changes: what is a miss under today's good label is in the record, whichever model found it. ``load`` reads the record. ``overlay``
 gives the photos as evaluations, training and exports must see them.
 
 One result, or one row of the record, that cannot be interpreted holds its own name and stops nothing else: no save, no
@@ -25,6 +26,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections import Counter
 from functools import lru_cache
@@ -44,7 +46,9 @@ DETECTION_FILES = ("detection_evaluation.json", "detection_evaluation_override.j
 # still painted. Smaller corrections of the outline stay ordinary work.
 MIN_OVERLAP = .5
 ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)  # as decision_records.ODD: a record of another form
+CHUNK = 20  # Results read between two commits after a start.
 _named = set()
+_late = {}  # Projects whose results are read again after this start (``start_reading``), by the folder of their catalogue.
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS missed_truths(digest TEXT PRIMARY KEY, body TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS missed_defects(
@@ -113,15 +117,23 @@ def _detection_files(project, model_id):
     return [path for path in (root / name for name in DETECTION_FILES) if path.is_file() and not path.is_symlink()]
 
 
+def _good_names(meta):
+    """The good label of today with its earlier names, as the mark of a reading keeps it; "" while there is none."""
+    recorded = meta.get("normal_label")
+    return _encoded(sorted({name.casefold() for name in (recorded, *meta.get("normal_aliases", []))})) if recorded else ""
+
+
 def _outside(project, model_id, meta):
-    """What a result depends on besides the job row: the detector's files, or the cut-off in force."""
+    """What a result depends on besides the job row: the detector's files, the cut-off in force, or the good label."""
+    if project["task"] == "classification":
+        return _good_names(meta)
     if project["task"] == "detection":
         stats = []
         for path in _detection_files(project, model_id):
             info = path.stat()
             stats.append([path.name, info.st_mtime_ns, info.st_size])
         return json.dumps(stats) if stats else ""
-    return "" if project["task"] == "classification" else repr(meta.get("review_threshold"))
+    return repr(meta.get("review_threshold"))
 
 
 def _region(row):
@@ -153,12 +165,15 @@ def _found(project, model_id, job, meta, odd):
     task = project["task"]
     trained = job.get("manifestDigest")
     state = frozen_state(project, trained)
-    # Sorting has no good class. A later choice of one is applied to the old answers when they are read, not stored.
-    roles, live = state, False
-    if state is None or task == "classification" and store.normal_names(state) is None:
-        roles, live = meta, state is not None
-    good = ["good"] if task == "anomaly" else store.normal_names(roles) or [] if task == "classification" else []
-    common = dict(manifest=trained, good=good, regions=None, label=None, live=False)
+    # The good class the model was trained with, if it had one, and the one of today: what the result page counts as a
+    # miss under today's good label is a miss, whichever class was good before (R169).
+    readings = [names for names in (store.normal_names(roles) for roles in (state, meta) if roles is not None)
+                if names is not None] if task == "classification" else []
+    good = ["good"] if task == "anomaly" else next(iter(readings), [])
+    common = dict(manifest=trained, good=good, regions=None, label=None)
+
+    def normal(names, *classes):
+        return verdict.normal_classes(classes, names, None, fallback_unmatched=False)
 
     results = [("training", job.get(key)) for key in ("frozenResults", "evaluation")]
     if task == "detection":
@@ -181,10 +196,9 @@ def _found(project, model_id, job, meta, odd):
             pid = row.get("photoId") or (row.get("photo") or {}).get("id")
             if task == "classification":
                 prediction, truth = row.get("prediction"), row.get("truth")
-                if prediction and truth:
-                    names = verdict.project_normal_classes([prediction, truth], roles)
-                    if prediction in names and truth not in names:
-                        return dict(facts, photo=pid, label=truth, live=live, good=sorted({*good, prediction}))
+                for names in readings if prediction and truth else ():
+                    if normal(names, prediction, truth) == {prediction}:
+                        return dict(facts, photo=pid, label=truth, good=sorted({*names, prediction}))
             elif task == "detection" and row.get("missed"):
                 regions = [_region(box) for box in row["missed"]]
                 return dict(facts, photo=pid, regions=regions if all(regions) else None)
@@ -195,7 +209,7 @@ def _found(project, model_id, job, meta, odd):
             return [row for row in result.get("predictionRows") or () if row.get("photoId") in known] if known else ()
 
         def passed(row):
-            if row.get("prediction") in verdict.project_normal_classes([row["prediction"]], roles):
+            if any(normal(names, row["prediction"]) for names in readings):
                 return dict(facts, photo=row["photoId"])
 
         def judged(row):
@@ -255,8 +269,7 @@ def _stored_photo(db, meta, pid):
 
 
 def _rows(db, project, meta, model_id, job, known, odd):
-    """New record rows of one model. ``live`` rows depend on today's roles and are never stored. What cannot be
-    interpreted is named in ``odd``."""
+    """New record rows of one model. What cannot be interpreted is named in ``odd``."""
     seen = set(known)
     for fact in _found(project, model_id, job, meta, odd):
         pid, source = fact["photo"], fact["source"]
@@ -285,7 +298,7 @@ def _row(db, project, meta, model_id, fact):
         truth["label"] = truth.get("label") or "defect"
     truth.setdefault("file", pid)
     return dict(kind="missed", sha256=truth.get("sha256"), pixels=truth.get("pixelSha256"), photo=pid, model=model_id,
-                source=source, truth=truth, at=time.time(), live=fact["live"],
+                source=source, truth=truth, at=time.time(),
                 body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
                           good=fact["good"],
                           # When a person last said what this picture shows. A later agreement outweighs it.
@@ -317,16 +330,24 @@ def _measured(project, job, outside):
             and (any(job.get(key) for key in RESULTS) or project["task"] == "detection" and bool(outside)))
 
 
-def scan(db, project, meta, jobs, raw=None):
-    """Append what the results in ``jobs`` show. Called inside the commit that writes them."""
+def reading(project):
+    """After an update the results of this project are being read again: more misses may be found."""
+    return str(store.v2_dir(project)) in _late
+
+
+def scan(db, project, meta, jobs, raw=None, late=False):
+    """Append what the results in ``jobs`` show. Called inside the commit that writes them or changes the good label.
+    A commit leaves what is read after the start to that reading (``late``)."""
     if "task" not in project:
         # A caller that names only the folder cannot be judged here. Forget that these results were read, so that the
         # next reading of the record, which knows the task, reads them.
         if _ready(db):
             db.executemany("DELETE FROM missed_scans WHERE job=?", [(model_id,) for model_id in jobs])
         return
-    meta = {"photos": {}, **meta}  # The commit of a single job reads the settings without the photos.
-    ready = None
+    meta = {**meta, "photos": {}}  # Only the settings are needed. Looking for a label among all photos takes long.
+    ready = _ready(db)
+    stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if ready else {}
+    read = []
     for model_id, job in jobs.items():
         try:
             outside = _outside(project, model_id, meta)
@@ -335,31 +356,35 @@ def scan(db, project, meta, jobs, raw=None):
         except (OSError, *ODD):
             name_it(project, f"the results of model {model_id}")  # Not marked as read: every reading tries it again.
             continue
-        if ready is None:
-            ready = _ready(db)
-            stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if ready else {}
         body = (raw or {}).get(model_id) or json.dumps(job)
         stamp = hashlib.blake2b(body.encode(), digest_size=16).hexdigest() + "|" + outside
-        if stamps.get(model_id) == stamp:
+        stored = stamps.get(model_id, "")
+        if stored == stamp or not late and reading(project) and stored.partition("|")[0] == stamp.partition("|")[0]:
             continue
-        if not ready:
-            _create(db)
-            ready = True
-        known = list(rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=? AND kind='missed'", (model_id,)))
-        # ``live`` results are read again with every reading of the record: today's roles decide them, or a part of them
-        # cannot be interpreted and the reader has to be told so.
-        live, odd = False, []
-        for row in _rows(db, project, meta, model_id, job, known, odd):
-            if row["live"]:
-                live = True
-            else:
-                _append(db, row)
-                _keep_original(project, row["truth"])
-        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(live or bool(odd))))
+        known = list(rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=? AND kind='missed'",
+                             (model_id,))) if ready else ()
+        odd = []
+        rows = list(_rows(db, project, meta, model_id, job, known, odd))
+        for row in rows:
+            _keep_original(project, row["truth"])
+        read.append((model_id, stamp, rows, bool(odd)))
+    # Written at the end: reading many results takes long, and nobody else can write to the catalogue meanwhile.
+    if read and not ready:
+        _create(db)
+    for model_id, stamp, rows, odd in read:
+        for row in rows:
+            _append(db, row)
+        # ``live``: a part of these results cannot be interpreted. They are read again with every reading of the record,
+        # and the reader is told so.
+        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(odd)))
 
 
-def refresh(project):
-    """Bring the record up to date with every stored result: at start-up, and after a detector wrote its file."""
+def refresh(project, *, start=False, stop=None):
+    """Bring the record up to date with every stored result: at start-up, and after a detector wrote its file.
+
+    The mark of a reading names the good label it was made under. Earlier versions did not write it, so nothing tells a
+    model that was read without a good label from one that was read with it: each model of a project that has a good
+    label is read once more. That can take minutes in a large project, so a ``start`` leaves it to ``start_reading``."""
     from . import photo_pages
     if project.get("task") not in SUPPORTED:
         return
@@ -374,17 +399,52 @@ def refresh(project):
                 jobs[jid] = json.loads(raw[jid])
             except ODD:
                 name_it(project, f"the record of job {jid}")
-        scan(db, project, meta, jobs, raw)
+        if start and project["task"] == "classification" and _ready(db):
+            good = _good_names(meta)
+            if any(stamp.partition("|")[2] != good and jobs.get(jid) and _measured(project, jobs[jid], good)
+                   for jid, stamp in rows_of(db, "missed_scans", ("job", "stamp"))):
+                _late[str(store.v2_dir(project))] = project
+                return
+    names = list(jobs)
+    for first in range(0, len(names), CHUNK):
+        if stop is not None and stop.is_set():
+            return
+        with photo_pages.connection(project) as db:
+            scan(db, project, meta, {name: jobs[name] for name in names[first:first + CHUNK]}, raw, True)
 
 
 def refresh_at_start(project):
     """The step of a start. What it raises stops neither the other steps of this project nor another project: the next
     reading of the record reads the results (``load``)."""
     try:
-        refresh(project)
+        refresh(project, start=True)
     except Exception:
         logging.getLogger(__name__).exception("The record of missed defects of project %s was not brought up to date at the "
                                               "start", Path(project["project_dir"]).name)
+
+
+def start_reading(app):
+    """After a start: read what ``refresh`` left, away from the request path. Until a project is done, no change of one
+    person makes a defect good in it (``label_requests``); whoever else needs its record reads the rest at once."""
+    from . import decision_records
+    if not _late:
+        return None
+    stop = app.state.inspection_shutdown
+
+    def run():
+        for key, project in list(_late.items()):
+            try:
+                refresh(project, stop=stop)
+            except Exception:
+                logging.getLogger(__name__).exception("The record of missed defects of project %s was not brought up to date "
+                                                      "after the start", Path(project["project_dir"]).name)
+            finally:
+                _late.pop(key, None)  # What is left is read with the next reading of the record (``load``).
+
+    thread = threading.Thread(target=run, name="MissedDefects", daemon=True)
+    thread.start()
+    decision_records.background(app, thread)
+    return thread
 
 
 def agree(state, kind, photo_id, photo, request_id, asked, confirmed):
@@ -393,16 +453,6 @@ def agree(state, kind, photo_id, photo, request_id, asked, confirmed):
         kind=kind, sha256=photo.get("sha256"), pixels=photo.get("pixelSha256"), photo=photo_id, model="", source=request_id,
         truth={k: v for k, v in photo.items() if k not in DROPPED}, at=time.time(),
         body=dict(requestedBy=asked, confirmedBy=confirmed, requestId=request_id)))
-
-
-def store_live(project, state, records):
-    """The answers of a model that only sorted are read under today's roles and not stored. Before a role changes, the
-    misses that a person confirms are stored under the present one, in the same commit (``settle``)."""
-    rows = [row for record in records for row in record.active if row.get("live")]
-    if rows:
-        state.setdefault("missedAgreements", []).extend(rows)
-        for row in rows:
-            _keep_original(project, row["truth"])
 
 
 def settle(db, state):
@@ -531,21 +581,22 @@ def _facts_of(kind, body):
     return dict(facts, truthAt=float(facts["truthAt"]), good=[name for name in facts["good"] if name.casefold()])
 
 
-def load(project, state, db=None):
-    """The record, after adding results that no commit has read yet (a detector's own file, an upgraded project)."""
+def load(project, state, db=None, *, stored=False):
+    """The record, after adding results that no commit has read yet (a detector's own file, an upgraded project).
+    ``stored``: only what is in it already."""
     from . import photo_pages
     evidence = Evidence()
     if project.get("task") not in SUPPORTED:
         return evidence
     if db is None:
         with photo_pages.connection(project) as opened:
-            return load(project, state, opened)
+            return load(project, state, opened, stored=stored)
     from .approval_revision import previewing
     ready = _ready(db)
     scans = {job: (stamp, live) for job, stamp, live in rows_of(
         db, "missed_scans", ("job", "stamp", "live"))} if ready else {}
-    rows = []
-    for model_id, job in state["jobs"].items():
+    unread, again = {}, {}
+    for model_id, job in () if stored else state["jobs"].items():
         try:
             outside = _outside(project, model_id, state)
             if not _measured(project, job, outside):
@@ -555,18 +606,24 @@ def load(project, state, db=None):
             name_it(project, f"the results of model {model_id}")
             continue
         stamp, live = scans.get(model_id, (None, 0))
-        if live or stamp is None or stamp.partition("|")[2] != outside:
-            if not live and not previewing.get():
-                scan(db, project, state, {model_id: job})
-                ready = ready or _ready(db)
-                live = ready and (db.execute("SELECT live FROM missed_scans WHERE job=?", (model_id,)).fetchone() or [0])[0]
-            if live or previewing.get():
-                known = rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=?", (model_id,)) if ready else ()
-                odd = []
-                rows.extend(_rows(db, project, state, model_id, job, known, odd))
-                if odd:
-                    evidence.unread.add(model_id)
-                    name_it(project, f"model {model_id}: {', '.join(dict.fromkeys(odd))}")
+        if stamp is None or stamp.partition("|")[2] != outside:
+            unread[model_id] = job
+        elif live:
+            again[model_id] = job
+    if unread and not previewing.get() and _good_names(photo_pages.metadata(db)[0]) == _good_names(state):
+        scan(db, project, state, unread, None, True)
+        ready = _ready(db)
+        marks = dict(rows_of(db, "missed_scans", ("job", "live"))) if ready else {}
+        unread = {model_id: job for model_id, job in unread.items() if marks.get(model_id)}
+    # Not stored: a preview, a good label that is not saved yet, and what cannot be interpreted.
+    rows, meta = [], dict(state, photos={})
+    for model_id, job in {**again, **unread}.items():
+        known = rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=?", (model_id,)) if ready else ()
+        odd = []
+        rows.extend(_rows(db, project, meta, model_id, job, known, odd))
+        if odd:
+            evidence.unread.add(model_id)
+            name_it(project, f"model {model_id}: {', '.join(dict.fromkeys(odd))}")
     if ready:
         truths = {}
         for kind, sha, pixels, photo, model, source, truth, at, body in rows_of(
@@ -852,8 +909,8 @@ def still_missed(project, model_id, photo_ids):
         found = {photo for photo, in rows} & set(photo_ids)
         if not found:
             return found  # The usual case. The whole record is read only for a photo that has a miss of this model.
-        state = dict(photo_pages.metadata(db)[0], photos={}, jobs=photo_pages.records(db, "jobs"))
-        return found & {row["photo"] for record in load(project, state, db).unsettled() for row in record.active
+        # What is not read yet changes nothing here: it is a miss under today's good label, and the numbers count those.
+        return found & {row["photo"] for record in load(project, {}, db, stored=True).unsettled() for row in record.active
                         if (row["model"], row["source"]) == (model_id, "training")}
 
 

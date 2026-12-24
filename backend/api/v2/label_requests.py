@@ -194,6 +194,14 @@ def confirmation_required(ids, moved=False):
     return ApiV2Error(409, "label_confirmation_required", message, details={"photoIds": sorted(ids)})
 
 
+def refuse_unread(project):
+    """After an update the evaluations are read again. Until that ends every photo counts as one a model may have missed."""
+    if missed_evidence.reading(project):
+        raise ApiV2Error(409, "missed_defects_unread",
+                         "업데이트한 뒤 저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 불량을 "
+                         "양품으로 바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.")
+
+
 def refuse_missed_to_good(project, state, before, after, db=None):
     """Refuse a direct save after which the label no longer shows a recorded miss: a good photo, or marks that leave
     the recorded place. ``before`` and ``after`` map photo ids to records.
@@ -201,7 +209,13 @@ def refuse_missed_to_good(project, state, before, after, db=None):
     A finished label that already said something else stays editable; evaluations use the record in any case. While
     marks are being corrected for an open request they may move, because they count only after it is confirmed.
     """
-    evidence = missed_evidence.load(project, state, db)
+    if missed_evidence.reading(project):
+        good = {label for label in {photo.get("label") for photo in (*before.values(), *after.values())}
+                if is_good(project, state, dict(label=label))}
+        if any(photo.get("label") in good and before[pid].get("label") not in good for pid, photo in after.items()):
+            refuse_unread(project)
+    # What is still being read is a miss under today's good label: no other label takes such a photo out of the defects.
+    evidence = missed_evidence.load(project, state, db, stored=missed_evidence.reading(project))
     good, moved = [], []
     for pid, photo in after.items():
         record = evidence.of(pid, before[pid])
@@ -270,6 +284,7 @@ def refuse_good_class(project, state, label, confirmed=None):
     Returns the photos with an unsettled miss that the person confirmed."""
     if project["task"] != "classification" or is_good(project, state, dict(label=label)):
         return []
+    refuse_unread(project)
     with photo_pages.connection(project) as db:
         photos = {pid: json.loads(body) for pid, body in db.execute("SELECT id,body FROM excluded_photos")} if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='excluded_photos'").fetchone() else {}
@@ -285,7 +300,6 @@ def refuse_good_class(project, state, label, confirmed=None):
                 "양품 이름표로 지정해도 이 사진들은 확정할 때까지 불량으로 셉니다. 사진 수를 확인한 뒤 지정하십시오.")
         raise ApiV2Error(409, "good_label_waiting", f"‘{label}’ 이름표에 {', '.join(kinds)}이 있습니다. {rest}",
                          details={"openRequests": len(asked), "unsettledMisses": len(missed)})
-    missed_evidence.store_live(project, state, [evidence.of(pid, chosen[pid]) for pid in missed])
     return missed
 
 

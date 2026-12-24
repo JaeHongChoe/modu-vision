@@ -356,6 +356,9 @@ async def _admitted_lifespan(app: FastAPI):
             # Photos stored without a pixel hash get one, so copies of them are recognized by pixels too.
             from backend.api.v2 import duplicate_labels
             duplicate_labels.start_filling(app)
+            # The first start after an update reads the stored evaluations of a project once more.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.start_reading(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
