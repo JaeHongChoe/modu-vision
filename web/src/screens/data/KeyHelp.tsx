@@ -44,7 +44,7 @@ export function boxKeyRows(opts: {
   return [
     K.photos,
     // 확인하는 두 키는 접히지 않는 윗줄에 둔다.
-    opts.proposals ? K.proposalConfirm : LK.confirm,
+    opts.proposals ? LK.confirmProposals : LK.confirm,
     K.noDefect,
     LK.classes,
     K.undo,

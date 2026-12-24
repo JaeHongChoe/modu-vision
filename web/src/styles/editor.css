@@ -292,6 +292,11 @@
   color: var(--fail);
   flex-wrap: wrap;
 }
+/* 그린 것을 받지 않는 동안(사진을 불러오거나, 제안을 만들거나, 저장하는 동안)에는 십자 표시가 아니다 */
+:where(.det-main) .stage[aria-busy='true'],
+:where(.det-main) .stage[aria-busy='true'] button.box {
+  cursor: not-allowed;
+}
 /* 버린 변경: 저장 상태 아래에 있고, 편집 칸이 길면 확인을 누를 때까지 칸의 아래쪽에 붙어 보인다 */
 .stored-dropped {
   position: sticky;
@@ -307,6 +312,13 @@
   font-size: var(--fs-sm);
   color: var(--fail);
 }
+/* 지나가는 알림이 문장과 그 확인 단추를 가리지 않도록, 문장이 있는 동안에는 옆 칸(340px)의 왼쪽인 사진 위에 띄운다.
+   보조 도구가 켜져 있으면 문장은 옆 칸의 위쪽에 있고, 사진 아래에 채택·제외 단추가 있어 옮기지 않는다. */
+@media (min-width: 1061px) {
+  body:has(.detside .stored-dropped):not(:has(.assist-pane)) .toasts {
+    right: calc(340px + 2 * var(--s-5));
+  }
+}
 /* 편집 칸을 접으면 사진 위에 제 줄을 갖는다 */
 .det-main > .stored-dropped {
   position: static;
@@ -320,6 +332,15 @@
     grid-template-areas:
       'add undo assist . nav'
       'dropped dropped dropped dropped dropped'
+      'stage stage stage stage stage';
+  }
+  /* 영역 편집기: 마스크 도구의 줄은 그대로 두고 그 위에 넣는다 (editor-frame.css의 폭별 배치보다 먼저다) */
+  .data-screen .det[data-side='closed'] .det-main:has(> .maskedit):has(> .stored-dropped) {
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'add undo assist . nav'
+      'dropped dropped dropped dropped dropped'
+      'tools tools tools tools tools'
       'stage stage stage stage stage';
   }
   .data-screen .det-main > .stored-dropped {

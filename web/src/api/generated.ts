@@ -1153,6 +1153,7 @@ export type DraftEngine = {
   engine: "template" | "sam" | "grabcut";
   name: string;
   licence: string;
+  device?: "cpu" | "cuda" | null;
 };
 
 export type DraftEngines = {
@@ -4418,6 +4419,7 @@ export type SmartProposal = {
   tightBox: [number, number, number, number];
   rotatedBox: Array<[number, number]>;
   score: number;
+  replaces?: Array<string>;
 };
 
 export type SmartTransfer = {

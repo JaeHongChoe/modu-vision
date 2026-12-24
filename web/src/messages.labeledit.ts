@@ -3,6 +3,16 @@ import { num } from './domain/num';
 import { CLAIM_MINUTES } from './api/projectAccess';
 import type { KeyRow } from './messages.editor';
 
+/** 그린 것을 받지 않은 이유 ("3번 사진…"에 이어 쓴다). 기다리면 풀리는 것만 있다. */
+const EARLY = {
+  photo: '을 불러오는',
+  prelabel: '의 사전 박스를 불러오는',
+  proposal: '에서 제안을 만드는',
+  saving: '에서 앞 작업을 저장하는',
+  export: '에서 파일을 내보내는',
+};
+export type EarlyCause = keyof typeof EARLY;
+
 /**
  * 박스·영역 편집기에서 사진을 확인하는 일의 문구: 확인 완료, 확인 전으로 떠날 때의 안내, 키로 바꾸는 박스, 줄여 본 사진.
  * 용어는 messages.ts 머리의 용어 목록을 따른다.
@@ -55,6 +65,9 @@ export const labelEdit = {
   kindChoose: '종류 선택',
   kindApply: '이 종류로 저장',
   kindFirst: '종류가 목록에 없는 박스가 있습니다. 그 박스의 종류를 고른 뒤 확인하십시오.',
+  /** 받지 않는 동안 그린 것. 확인을 누를 때까지 보인다. */
+  drawnEarly: (photo: number, cause: EarlyCause, area: boolean) =>
+    `${num(photo)}번 사진${EARLY[cause]} 동안 ${area ? '그린 영역은' : '그리거나 옮긴 박스는'} 반영하지 않았습니다. 다시 하십시오.`,
   /** 다른 사람이 바꾼 사진에서, 이미 저장된 박스를 고치거나 지운 것을 서버의 박스로 되돌린 때. 확인을 누를 때까지 보인다. */
   storedDropped:
     '그 사이 다른 사람이 이 사진을 바꿔, 저장된 박스를 고친 내용은 반영하지 않았습니다.',
@@ -137,6 +150,7 @@ export const labelEdit = {
 /** 단축키 목록의 줄 */
 export const labelEditKeys = {
   confirm: ['C', '박스가 있는 사진을 확인 완료하고 다음 사진'] as KeyRow,
+  confirmProposals: ['C', '사전 박스를 모두 정한 사진을 확인 완료하고 다음 사진'] as KeyRow,
   confirmMask: ['C', '칠한 영역을 저장하고 확인 완료한 뒤 다음 사진'] as KeyRow,
   classes: ['1–9', '종류 선택 (클릭해 고른 박스가 있으면 그 박스의 종류를 바꿉니다)'] as KeyRow,
   over: ['Shift+끌기', '다른 박스 안에서도 새 박스 그리기'] as KeyRow,

@@ -38,6 +38,18 @@ async function open(page: Page, t: Tally, file: string) {
     .getByRole('button', { name: new RegExp('^' + esc(file)) })
     .click();
   t.clicks++;
+  await appeared(page, file);
+}
+
+/**
+ * 고른 사진이 화면에 나올 때까지 기다린다. 편집기는 사진을 불러오는 동안 끌기와 누르기를 받지 않는다. 스크립트는 사진이
+ * 나오기 전에 끌 수 있어 그 박스가 생기지 않았다(R132). 사람처럼 '사진을 불러오는 중…'이 사라진 뒤에 그린다.
+ */
+async function appeared(page: Page, file: string) {
+  const main = page.locator('.det-main');
+  await expect(main.locator('img.zs-photo').first()).toHaveAttribute('alt', file);
+  await expect(main.getByText('사진을 불러오는 중…')).toHaveCount(0, { timeout: 30_000 });
+  await expect(main.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** 원본 픽셀 사각형을 사진 위에서 끈다 */
@@ -413,7 +425,6 @@ async function segAssist(page: Page) {
     await expect(accept).toBeDisabled();
     await toggle.click();
     t.clicks++;
-    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page.getByRole('button', { name: '사진 확인 완료' }).click();
     t.clicks++;
     await expect.poll(() => reviewed(id, ids[i]!), { intervals: [50] }).toBe(true);

@@ -197,7 +197,7 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
     .getByRole('button', { name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하/ })
     .click();
   await expect(
-    page.getByText(/사진 1장을 처리했습니다. 제안이 없는 사진도 직접 확인하십시오/),
+    page.getByText(/사진 1장을 처리했습니다. 사전 박스가 없는 사진도 직접 확인하십시오/),
   ).toBeVisible({
     timeout: 120_000,
   });
@@ -222,7 +222,7 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   const count = proposed.batch.proposals.length;
   if (count === 0) {
     // 제안이 0개인 사진도 확인 대기다: 바로 확인을 완료한다
-    await expect(page.getByText('이 사진에는 제안이 없습니다')).toBeVisible();
+    await expect(page.getByText('이 사진에는 채택한 사전 박스가 없습니다')).toBeVisible();
   } else {
     await expect(page.locator('.box.proposal')).toHaveCount(count);
     await expect(page.locator('.box.proposal').first()).toHaveCSS('border-top-style', 'dashed');
@@ -307,7 +307,13 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
       await expect(page.locator('.box.proposal')).toHaveCount(left - 1);
     }
   }
+  // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 세고, 박스가 없는 줄여 본 사진은 한 번 더 눌러야 저장한다.
+  await page.waitForTimeout(500);
   await page.keyboard.press('c');
+  if (count === 0) {
+    await page.waitForTimeout(1100);
+    await page.keyboard.press('c');
+  }
   await until(
     '사진 확인 완료',
     () =>
@@ -322,6 +328,8 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   }>(`/projects/${id}/photos/${target.id}/prelabel`);
   expect(done.batch.counters.shown).toBe(count);
   expect(done.batch.counters.activeMs).toBeGreaterThan(0);
+  // 확인하면 다음 사진이 열린다. 기록은 확인한 사진의 옆 칸에 있다.
+  await page.getByRole('button', { name: /part-000\.png/ }).click();
   await page.getByText('검수 기록').click();
   await expect(page.getByText(/활성 검수 시간/)).toBeVisible();
   await shot(page, 'prelabel-4-confirmed');

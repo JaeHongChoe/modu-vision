@@ -106,6 +106,7 @@ class DraftEngine(BaseModel):
     engine: Literal["template", "sam", "grabcut"]
     name: str
     licence: str
+    device: Literal["cpu", "cuda"] | None = None  # where the separately installed engine computes
 
 
 class DraftEngines(BaseModel):
@@ -362,7 +363,8 @@ def sam_installed():
 
 def engines():
     outline = (
-        dict(engine="sam", name="SAM 2.1 Hiera Tiny", licence="Apache-2.0 (Meta) · 관리자 설치")
+        dict(engine="sam", name="SAM 2.1 Hiera Tiny", licence="Apache-2.0 (Meta) · 관리자 설치",
+             device="cuda" if os.environ.get("MODU_SMARTLABEL_DEVICE") == "cuda" else "cpu")
         if sam_installed()
         else dict(engine="grabcut", name="GrabCut (OpenCV)", licence="Apache-2.0 (OpenCV) · 모델 파일 없음")
     )

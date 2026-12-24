@@ -709,6 +709,75 @@ test('버린 변경의 문장은 다른 사진의 저장 알림에 밀려나지 
   expect(await photo(id, 1)).toEqual(now);
 });
 
+test('버린 변경의 확인을 이어서 두 번 눌러도 둘째 누름은 아래에 닿지 않는다', async ({ page }) => {
+  const { id } = await changedByAnother(page, '이어서 두 번 누름');
+  await open(page, id);
+  await page.locator('.strip button.thumb').first().click();
+  await at(page, 1, 2);
+  const now = await photo(id, 1);
+  let kept: [string, string] = ['', ''];
+  for (const folded of [false, true]) {
+    if (folded) {
+      // 확인을 누르기 전으로 돌려, 접은 칸에서도 본다.
+      await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), kept);
+      await page.reload();
+      await page.locator('.strip button.thumb').first().click();
+      await at(page, 1, 2);
+      await page.getByRole('button', { name: '편집 칸 접기' }).click();
+    }
+    await expect(dropped(page)).toContainText(DROPPED);
+    kept = await page.evaluate(() =>
+      Object.entries(localStorage).find(([k]) => k.startsWith('mv-box-keep:'))!,
+    );
+    const button = dropped(page).getByRole('button', { name: '확인', exact: true });
+    const r = await rect(button);
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    await page.mouse.click(x, y);
+    expect(await keptHere(page)).toEqual([]);
+    await page.waitForTimeout(150);
+    const under = await page.evaluate(
+      ([px, py]) => {
+        const el = document.elementFromPoint(px!, py!)?.closest('button');
+        return { line: Boolean(el?.closest('.stored-dropped')), disabled: el?.disabled };
+      },
+      [x, y],
+    );
+    expect(under).toEqual({ line: true, disabled: true });
+    await page.mouse.click(x, y);
+    await expect(dropped(page)).toHaveCount(0, { timeout: 1000 });
+  }
+  expect(await photo(id, 1)).toEqual(now);
+});
+
+test('버린 변경의 확인은 같은 사진을 연 다른 창이 남긴 박스를 지우지 않는다', async ({
+  page,
+  context,
+}) => {
+  const { id } = await changedByAnother(page, '창 두 개');
+  await api(`/projects/${id}/labels`, { name: '흠' });
+  const second = await context.newPage();
+  for (const p of [page, second]) {
+    await open(p, id);
+    await p.locator('.strip button.thumb').first().click();
+    await at(p, 1, 2);
+    await expect(dropped(p)).toContainText(DROPPED);
+  }
+  await second
+    .locator('.det-side-classes')
+    .getByRole('button', { name: '흠', exact: true })
+    .click();
+  await remove(id, '흠');
+  await drag(second, [0.6, 0.6], [0.8, 0.8]);
+  await expect(askKind(second)).toContainText("박스 1개의 종류 '흠'");
+  await saw(page);
+  await expect(dropped(page)).toHaveCount(0);
+  expect(await keptHere(page)).toMatchObject([{ boxes: [{ id: 'a' }, {}], lost: false }]);
+  await second.reload();
+  await second.locator('.strip button.thumb').first().click();
+  await at(second, 1, 2);
+  await expect(askKind(second)).toContainText("박스 1개의 종류 '흠'");
+});
+
 test('버린 변경의 문장은 사진이 5초 늦게 나와도 그 사진과 함께 있다', async ({ page }) => {
   const { id, other } = await changedByAnother(page, '늦게 나오는 사진');
   const { id: first } = await photo(id, 1);

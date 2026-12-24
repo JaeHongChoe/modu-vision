@@ -1,4 +1,4 @@
-import { labelEdit as L } from '../../messages.labeledit';
+import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
 import { reviewedAfter } from '../../domain/reviewedState';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
@@ -10,6 +10,8 @@ import { useMaskProposalHistory } from './useMaskProposalHistory';
 import { useMaskTools } from './useMaskTools';
 import { useEditorPhoto } from './openPhoto';
 import { AssistEditor } from './AssistEditor';
+import { useAssistLeave } from './useAssistLeave';
+import { useDrawnEarly } from './useDrawnEarly';
 import { photoWork as W } from '../../messages.photowork';
 import {
   DraftBar,
@@ -155,7 +157,7 @@ export function SegmentationEditor({
   const reload = useReloadEditedPhoto(projectId);
   const cache = useQueryClient();
   const [armed, setArmed] = useState(false);
-  const acceptPending = useRef<() => Promise<boolean>>(null);
+  const assist = useAssistLeave();
   const canLabel = Boolean(project && (project.access?.actions.includes('label') ?? true));
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
@@ -201,6 +203,21 @@ export function SegmentationEditor({
   const loading =
     Boolean(info) && !photo?.inputIssue && waiting && !canvasState.failed && !assisting;
   const editBlocked = locked || waiting || Boolean(recovery.offer) || !showMask;
+  /** 지금 그린 것을 받지 않지만 기다리면 풀리는 이유. 나머지는 그리지 못하는 까닭이 화면에 있다. */
+  const settled = Boolean(
+    photo?.inputIssue || stalePhoto || reloadFailed || managingClasses || exportChanged,
+  );
+  const early: EarlyCause | null =
+    settled || recovery.offer || !showMask || (canvasState.failed && !assisting)
+      ? null
+      : busySaving || assistBusy
+        ? 'saving'
+        : exportMask.isPending
+          ? 'export'
+          : loading
+            ? 'photo'
+            : null;
+  const drawnEarly = useDrawnEarly();
 
   // 저장하지 않은 획이 있으면 탭을 닫기 전에 브라우저가 확인한다.
   useEffect(() => {
@@ -381,7 +398,7 @@ export function SegmentationEditor({
   const goToId = async (id: string | undefined) => {
     if (saving.current || assistBusy || !id || id === photo.id) return;
     // 저장하지 않은 변경이 있으면 저장한 뒤에 옮긴다. 저장하지 못하면 이 사진에 머문다.
-    if (assisting && acceptPending.current && !(await acceptPending.current())) return;
+    if (assisting && !(await assist.leave(photo.file))) return;
     saveStrokes(() => {
       setPhotoId(id);
       void left(photo.id);
@@ -667,11 +684,15 @@ export function SegmentationEditor({
             disabled={locked || dirty || (!assisting && editBlocked)}
             allowed={canLabel}
             active={assisting}
-            acceptPending={acceptPending}
+            acceptPending={assist.pending}
+            note={assist.note}
             onMode={setArmed}
             onBusy={setAssistBusy}
             beforeAccept={history.before}
             revision={info.revision}
+            onRefused={(cause) => {
+              if (!settled) drawnEarly.tell(number, exportMask.isPending ? 'export' : cause);
+            }}
             onAccepted={async (_, revision) => {
               history.accepted(revision);
               if (info.reviewed) toast(L.reopenedByAssist(number));
@@ -720,6 +741,7 @@ export function SegmentationEditor({
               onShown={setShownId}
               warning={canvasState.painted || dirty ? null : reduced.notice}
               onProblem={onProblem}
+              onRefused={() => early && drawnEarly.tell(number, early, 'area')}
               overlay={<DraftOverlay state={drafts} size={draftHost.size} classes={classes} />}
               pick={
                 drafts.pick === 'similar'
@@ -754,6 +776,7 @@ export function SegmentationEditor({
               {M.next} <kbd aria-hidden="true">]</kbd>
             </Button>
           </div>
+          {panels.side === 'closed' && drawnEarly.line}
         </div>
 
         {panels.side === 'closed' ? (
@@ -809,7 +832,10 @@ export function SegmentationEditor({
                 )}
               </div>
               {assisting ? (
-                <p>{statusLabel}</p>
+                <>
+                  <p>{statusLabel}</p>
+                  {drawnEarly.line}
+                </>
               ) : (
                 <>
                   <div>
@@ -855,6 +881,7 @@ export function SegmentationEditor({
                     </Button>
                   </div>
                   {saveLine}
+                  {drawnEarly.line}
                   <div className="stack">
                     <span className="flabel" id="seg-export-label">
                       {M.exportTitle}

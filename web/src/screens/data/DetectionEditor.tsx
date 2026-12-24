@@ -1,9 +1,11 @@
-import { labelEdit as L } from '../../messages.labeledit';
+import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
+import { useAssistLeave } from './useAssistLeave';
+import { LINE_STAYS_MS, useDrawnEarly, useRefusedDrag } from './useDrawnEarly';
 import { photoWork as W } from '../../messages.photowork';
 import { DraftBar, DraftShortcut, DraftOverlay, draftKeyRows, useLabelDrafts } from './LabelDrafts';
 import type { LabelDraft } from '../../api/labelDrafts';
@@ -68,7 +70,11 @@ import { RotatedControls, ShapePicker } from './RotatedControls';
 import { BoxCaption, CornerHandles, HeadArrow } from './RotatedParts';
 import { rotated as RM } from '../../messages.rotated';
 import { ProposalLayer, ProposalSide } from '../prelabel/ProposalViews';
-import { useProposalReview } from '../prelabel/useProposalReview';
+import {
+  useProposalReview,
+  type Confirmed,
+  type ConfirmRules,
+} from '../prelabel/useProposalReview';
 import { reviewedCount } from '../../domain/dataset';
 import { board, detection as M, lightbox } from '../../messages';
 import { boxEditor as E, saveState as S, strip as STRIP } from '../../messages.editor';
@@ -202,15 +208,23 @@ export function DetectionEditor({
   /** 먼저 보일 줄인 사진과 확대하면 받을 원본 해상도 */
   const renditions = useMemo(() => (photo ? photoRenditions(photo) : { base: '' }), [photo]);
   const [armed, setArmed] = useState(false);
-  const acceptPending = useRef<() => Promise<boolean>>(null);
+  const assist = useAssistLeave();
   const canLabel = Boolean(
     projectQuery.data && (projectQuery.data.access?.actions.includes('label') ?? true),
   );
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
   const image = useStagePhoto(photo?.id, renditions.base, !assisting && !photo?.inputIssue);
+  /** 확인을 누른 버린 변경의 문장. 잠시 자리를 지켜, 두 번째 누름이 그 아래 단추에 닿지 않게 한다. */
+  const [leaving, setLeaving] = useState<string | null>(null);
+  useEffect(() => {
+    if (leaving === null) return;
+    const timer = setTimeout(() => setLeaving(null), LINE_STAYS_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
   const separateDrafts = !!photo && draftPhoto === photo.id && panels.side !== 'closed';
+  const confirmRules = useRef<ConfirmRules>(null!);
   const review = useProposalReview({
     projectId,
     photoId: photo?.id,
@@ -222,11 +236,8 @@ export function DetectionEditor({
     // 사전 박스 검수를 보내기 전에 이 사진의 박스 변경을 저장한다 (같은 리비전으로 보내게).
     settle: async () => {
       if (!photo) return { ok: false };
-      // 화면에 보이는 박스가 아직 저장되지 않았으면 제안 검수로도 사진을 확인하지 않는다.
-      if (addedOpen.current) {
-        toast(L.addedFirst);
-        return { ok: false };
-      }
+      // 화면에 보이는 박스가 아직 저장되지 않았거나 그리는 중이면 제안 검수로도 사진을 확인하지 않는다.
+      if (unfinished()) return { ok: false };
       const had = edits.hasChanges(photo.id);
       const ok = await edits.flush(photo.id);
       if (!had || !ok) return { ok };
@@ -237,6 +248,7 @@ export function DetectionEditor({
         revision: data?.kind === 'detection' ? data.annotations[photo.id]?.revision : undefined,
       };
     },
+    rules: confirmRules,
     stagePx: stageSize.read,
   });
   const boxes = photo ? edits.boxesOf(photo.id) : [];
@@ -255,6 +267,12 @@ export function DetectionEditor({
   const loading =
     Boolean(photo) && !photo?.inputIssue && !assisting && !image.ready && !image.failed;
   const act = useOneConfirmPerAct({ photoId: photo?.id, ready: image.ready, say: toast });
+  confirmRules.current = {
+    boxes: () => (photo ? edits.boxesOf(photo.id).length : 0),
+    refused: act.refused,
+    noDefect: reduced.pass,
+    spend: act.spend,
+  };
   const outdated = stalePhoto || (reloadFailed && status.photoId === photo?.id);
   const awaitingProposals =
     hasPrelabel && (!review.view || review.query.isError || review.query.isFetching);
@@ -269,6 +287,19 @@ export function DetectionEditor({
   const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
   const stageLocked = unavailable || separateDrafts;
   const editingProposal = Boolean(review.editBox);
+  /** 지금 끈 것을 받지 않지만 기다리면 풀리는 이유. 나머지는 그리지 못하는 까닭이 화면에 있다. */
+  const early: EarlyCause | null =
+    photo?.inputIssue || outdated || managingClasses || hideBoxes || separateDrafts || !cls
+      ? null
+      : loading
+        ? 'photo'
+        : review.busy
+          ? 'saving'
+          : missingReview && !assisting && !review.query.isError
+            ? 'prelabel'
+            : null;
+  const drawnEarly = useDrawnEarly();
+  const refusedDrag = useRefusedDrag((cause) => drawnEarly.tell(cur + 1, cause));
   useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
   const locked = stageLocked || editingProposal;
   useEffect(() => {
@@ -396,7 +427,7 @@ export function DetectionEditor({
   const goToId = async (id: string | undefined) => {
     if (assistBusy || !id || !photo || id === photo.id) return;
     // 이 사진의 남은 변경은 지금 보낸다 (기다리지 않고 넘긴다. 저장은 사진마다 이어진다).
-    if (assisting && acceptPending.current && !(await acceptPending.current())) return;
+    if (assisting && !(await assist.leave(photo.file))) return;
     void left(photo.id);
     if (addedBox) toast(L.addedDropped);
     setAdded(null);
@@ -478,6 +509,7 @@ export function DetectionEditor({
     displayPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    refusedDrag.press(e, early);
     if (stageLocked || !cls || !e.isPrimary || e.button !== 0) return;
     const pressed =
       e.target instanceof HTMLElement ? e.target.closest<HTMLButtonElement>('button.box') : null;
@@ -555,10 +587,12 @@ export function DetectionEditor({
     toast(L.drawOver);
   };
   const clearGesture = () => {
+    refusedDrag.cancel();
     gesture.current = null;
     setDraft(null);
   };
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    refusedDrag.release(e, gesture.current ? early : null);
     if (!e.isPrimary || !gesture.current) return;
     if (stageLocked || (editingProposal && !gesture.current.proposal)) return clearGesture();
     const { box, start, proposal } = gesture.current;
@@ -655,15 +689,36 @@ export function DetectionEditor({
 
   /** 그리는 중이거나 놓아 둔 박스가 있으면 확인하지 않는다: 화면에 보이는 박스가 빠진 채 확인된다. */
   const unfinished = () => {
-    const reason = gesture.current ? S.drawing : addedBox ? L.addedFirst : null;
+    const reason = gesture.current ? S.drawing : addedOpen.current ? L.addedFirst : null;
     if (reason) toast(reason);
     return reason !== null;
+  };
+
+  /** 사전 박스가 있는 사진의 확인 (C와 옆 칸의 단추). 세지 않는 누름과 줄여 본 사진의 물음은 저장하는 쪽이 묻는다. */
+  const confirmProposals = (store: () => Promise<Confirmed | null>) => {
+    if (!photo || locked || !review.batch || review.ordered.length || unfinished()) return;
+    const id = photo.id;
+    const number = cur + 1;
+    const say = (n: number) => toast(n ? L.confirmedBoxes(number, n) : board.markedNone(number));
+    // 이미 확인한 사진은 다시 보내지 않는다. 옆 칸을 접었으면 그 상태를 말하는 곳이 없어 한 줄로 답한다.
+    if (review.view?.photo.reviewed && review.batch.confirmedAt && !edits.hasChanges(id)) {
+      if (panels.side === 'closed') say(review.view.photo.boxes.length);
+      return;
+    }
+    const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
+    void store().then((saved) => {
+      if (!saved || currentPhoto.current !== id) return;
+      say(saved.boxes);
+      if (next) void goToId(next);
+    });
   };
 
   const confirmBoxes = () => {
     if (loading) return toast(L.loading);
     if (gone.length) return toast(L.kindFirst);
-    if (!photo || locked || awaitingProposals || review.batch) return;
+    if (!photo || locked) return;
+    if (review.batch) return confirmProposals(review.confirmByKey);
+    if (awaitingProposals) return;
     if (edits.reviewedOf(photo.id) || !edits.boxesOf(photo.id).length || unfinished()) return;
     if (act.refused()) return;
     act.spend();
@@ -686,8 +741,11 @@ export function DetectionEditor({
     if (unfinished()) return;
     if (awaitingProposals || review.ordered.length > 0) return toast(E.noDefectBlocked);
     if (edits.boxesOf(photo.id).length > 0) return toast(E.hasBoxes);
-    if (act.refused() || !reduced.pass()) return;
-    act.spend();
+    // 사전 박스가 있는 사진에서는 저장하는 쪽(review.confirm)이 같은 것을 묻는다.
+    if (!review.batch) {
+      if (act.refused() || !reduced.pass()) return;
+      act.spend();
+    }
     const id = photo.id;
     setSel(null);
     const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
@@ -732,7 +790,7 @@ export function DetectionEditor({
       } else if (e.key === 'N' && e.shiftKey && (!locked || loading)) {
         e.preventDefault();
         markNoDefect();
-      } else if (key === 'c' && !assisting && (!review.batch || loading)) {
+      } else if (key === 'c' && !assisting) {
         e.preventDefault();
         confirmBoxes();
       } else if (key === 'o' && !e.shiftKey && !assisting) {
@@ -824,14 +882,24 @@ export function DetectionEditor({
     />
   );
   /** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다: 이 사진이 열려 있는 동안, 확인을 누를 때까지 보인다. */
-  const droppedLine = edits.lostIn(photo.id) && (
-    <div key={photo.id} className="stored-dropped" role="alert">
-      <span>{L.storedDropped}</span>
-      <Button size="sm" onClick={() => edits.seenLost(photo.id)}>
-        {S.dismissConflict}
-      </Button>
-    </div>
-  );
+  const droppedLine =
+    edits.lostIn(photo.id) || leaving === photo.id ? (
+      <div key={photo.id} className="stored-dropped" role="alert">
+        <span>{L.storedDropped}</span>
+        <Button
+          size="sm"
+          disabled={!edits.lostIn(photo.id)}
+          onClick={() => {
+            edits.seenLost(photo.id);
+            setLeaving(photo.id);
+          }}
+        >
+          {S.dismissConflict}
+        </Button>
+      </div>
+    ) : (
+      drawnEarly.line
+    );
   return (
     <>
       <BoxExitGuard edits={edits} />
@@ -911,10 +979,16 @@ export function DetectionEditor({
             label={cls}
             allowed={canLabel}
             active={assisting}
-            acceptPending={acceptPending}
+            acceptPending={assist.pending}
+            note={assist.note}
+            changed={edits.hasChanges(photo.id)}
             onMode={setArmed}
             onBusy={setAssistBusy}
             disabled={Boolean(locked || edits.pending || review.batch)}
+            onRefused={(cause) => {
+              if (!(outdated || hideBoxes || separateDrafts || editingProposal || review.batch))
+                drawnEarly.tell(cur + 1, cause);
+            }}
             onAccepted={async (proposal, revision) => {
               const [x, y, w, h] = proposal.tightBox;
               const size = photo.original!;
@@ -972,7 +1046,7 @@ export function DetectionEditor({
                 ref={stage}
                 role="group"
                 aria-label={M.stageAria(photo.file)}
-                aria-busy={!image.ready && !image.failed}
+                aria-busy={(!image.ready && !image.failed) || early !== null}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -1130,7 +1204,14 @@ export function DetectionEditor({
                         {E.loadingProposals}
                       </p>
                     ))}
-                  {!separateDrafts && <ProposalSide review={review} boxes={boxes} />}
+                  {!separateDrafts && (
+                    <ProposalSide
+                      review={review}
+                      boxes={boxes}
+                      onConfirm={() => confirmProposals(review.confirm)}
+                      lineOpen={Boolean(droppedLine)}
+                    />
+                  )}
                   {review.batch && drafts.enabled && (
                     <>
                       <Button

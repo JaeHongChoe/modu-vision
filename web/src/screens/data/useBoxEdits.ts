@@ -578,7 +578,8 @@ export function useBoxEdits({
     seenLost: (photoId: string) => {
       lost.current.delete(photoId);
       const value = keptBoxes(projectId, owner).get(photoId);
-      if (value && editsRef.current[photoId] && !sameBoxes(value.boxes, value.stored))
+      // 이 창에 변경이 없어도, 같은 사진을 연 다른 창이 종류를 정하지 못해 남긴 박스일 수 있다.
+      if (value && !sameBoxes(value.boxes, value.stored))
         keepBoxes(projectId, photoId, { ...value, lost: false }, owner);
       else dropKept(projectId, photoId, owner);
       bump();

@@ -99,6 +99,8 @@ interface Props {
   onShown: (photoId: string | null) => void;
   /** 한도를 넘는 등 그릴 수 없을 때 알린다 */
   onProblem: (message: string) => void;
+  /** 사진·영역을 받거나 저장하는 동안 그려, 그린 것을 받지 않았다 */
+  onRefused: () => void;
   /** 사진 위에 함께 그리는 것 (초안 등). 원본 좌표를 백분율로 놓는다. */
   overlay?: ReactNode;
   /**
@@ -195,6 +197,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     warning,
     onShown,
     onProblem,
+    onRefused,
     overlay,
     pick = null,
   },
@@ -499,9 +502,9 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     if (!e.isPrimary && e.pointerType !== 'mouse') return;
     stage.current?.focus({ preventScroll: true });
     if (!showMask || tool === 'pan' || e.button !== 0) return;
+    if (disabled || !ready) return onRefused();
     const p = toImage(e.clientX, e.clientY);
     if (pick) {
-      if (disabled || !ready) return;
       setKeyCursor(null);
       if (pick.kind === 'point') return pick.onPick([Math.floor(p[0]), Math.floor(p[1])]);
       beforePress.current = [];
@@ -558,7 +561,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   };
 
   const onPointerUp = () => {
-    if (disabled || !ready || !showMask) return cancelGesture();
+    if (disabled || !ready || !showMask) {
+      // 그리는 사이에 막혔다: 지금까지 그린 것을 받지 않는다. 꼭짓점을 찍어 둔 도형은 놓는 때에 버리지 않는다.
+      if (brush.current || beforePress.current) onRefused();
+      return cancelGesture();
+    }
     if (pick?.kind === 'box') {
       if (draft.length === 2) {
         const [a, c] = draft as [[number, number], [number, number]];

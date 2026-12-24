@@ -260,6 +260,10 @@ test.describe('라벨 초안', () => {
     await drawer.locator('.draft-card-list input[type=checkbox]').first().uncheck();
     await expect(drawer.getByText(`선택한 초안 ${total - 1}개`, { exact: false })).toBeVisible();
     await drawer.getByRole('button', { name: '선택한 초안 채택' }).click();
+    const ask = page.getByRole('alertdialog', { name: `사진 11장의 초안 ${total - 1}개` });
+    // 묻는 동안에는 아무것도 저장하지 않았다: 목록이 그대로다
+    await expect(page.locator('.draft-card')).toHaveCount(11);
+    await ask.getByRole('button', { name: `초안 ${total - 1}개 채택` }).click();
     await expect(
       drawer.getByText(`초안 ${total - 1}개를 채택하고 0개를 제외했습니다.`),
     ).toBeVisible();

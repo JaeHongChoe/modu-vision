@@ -73,6 +73,7 @@ for (const method of ['hand', 'box', 'point'] as const) {
       hits,
       '/10 IoU>=0.7',
     );
+    expect(hits).toBe(files.length);
   });
 }
 
@@ -121,7 +122,6 @@ test('분할 제안을 채택하고 이전 마스크로 되돌립니다', async 
   await expect(redo).toBeEnabled();
   await redo.click();
   await expect(undo).toBeEnabled();
-  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.getByRole('button', { name: '사진 확인 완료' }).click();
   await expect(page.locator('.save-line')).toContainText('저장됨');
 });
