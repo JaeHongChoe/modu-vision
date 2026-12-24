@@ -108,7 +108,15 @@ test('보관 기한은 이미 있는 사본에 적용할지 묻고, 적용하면
 test('한 번에 많은 사본을 지우게 된 정리는 서버 날짜와 장수를 확인받은 뒤에 지운다', async ({
   page,
 }) => {
-  await page.goto('/admin/storage?fake=fast&record=team-backups,copies-question');
+  // 관리 첫 화면이 기다리는 질문을 먼저 알리고, 답하는 곳으로 간다
+  await page.goto('/admin?fake=fast&record=team-backups,copies-question');
+  const tile = page.locator('.summary-tile').and(page.getByLabel('저장 공간', { exact: true }));
+  await expect(tile).toHaveAttribute('data-tone', 'warn');
+  await expect(tile).toContainText(
+    '출력 폴더 ‘검사 결과 보관’의 사본 정리가 확인을 기다립니다. 지울 사본 1,250장',
+  );
+  await tile.getByRole('link', { name: '사본 정리 확인' }).click();
+  await expect(page).toHaveURL(/\/admin\/storage/);
   const card = page.getByRole('region', { name: '검사 사본 정리' });
   await expect(card).toContainText('사본 1,260장 중 1,250장을 한 번에 지우게 되어');
   await expect(card.getByRole('row', { name: /^서버 날짜/ })).toBeVisible();

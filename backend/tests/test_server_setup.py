@@ -606,7 +606,9 @@ def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not
         monkeypatch.setattr(disk_space, "capacity", lambda path, free=free: (10000, free, 10))
         found = backup_overview(tmp_path, True).files.model_dump()
         assert found == dict(count=3, bytes=870, keptCount=1, keptBytes=70, nextFits=fits,
-                             upgradesToRemove=[])
+                             upgradesToRemove=[], damaged=[], withoutRecord=[
+                                 dict(name="20261220T010203Z-0123456789ab-Abcdefgh.tar.gz", folder="backups", bytes=500),
+                                 dict(name="20261221T030000000000000Z.tar.gz", folder="backups/scheduled", bytes=300)])
     assert sorted(tmp_path.rglob("*")) == before, "nothing is deleted"
 
 

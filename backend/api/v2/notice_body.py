@@ -41,6 +41,7 @@ ALERTS = {
     "input_stopped": (*_ALERT, *_INPUT, "lastPhotoAt", "expectedIntervalSeconds"),
     "frozen_camera": (*_ALERT, *_INPUT, "consecutive"),
     "designation_removed": _ALERT, "backup_failed": _ALERT, "backup_overdue": _ALERT, "low_disk_space": _ALERT,
+    "copies_confirm": _ALERT, "copies_not_written": _ALERT, "backups_unreadable": _ALERT,
     "drift_alert": ("type", "project", "day", "timeZone", "modelId", "metric", "value", "threshold", "evidence"),
     "drift_watch": (*_ALERT, "eventId", "modelId", "state", "level", "photos"),
     "reject_suspended": (*_ALERT, "modelId", "decisionId", "samples", "overturned", "overturnLower95", "pendingAtStop",

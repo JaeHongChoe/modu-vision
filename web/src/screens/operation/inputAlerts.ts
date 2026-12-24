@@ -63,6 +63,8 @@ export function inputAlerts(
       const last = stamp(row.lastPhotoAt);
       if (last) issues.push(A.lastPhoto(last));
     }
+    const copies = row.copiesWaiting;
+    if (copies) issues.push(A.copiesWaiting(copies.name, copies.cause, copies.count));
     if (row.modelMismatch) {
       issues.push(A.mismatch);
       if (row.modelId && modelLabel) issues.push(A.model(modelLabel(row.modelId)));
@@ -81,12 +83,20 @@ export function inputAlerts(
   });
   return [
     ...inputs,
-    ...(status.storageIssues ?? []).map((issue) => ({
-      key: issue,
-      source: undefined,
-      soloMonitor: false,
-      text: A.storage[issue],
-      resume: undefined,
-    })),
+    // 쓰지 못한 사본(copies_not_written)은 위에서 그 검사 입력의 줄에 표시한다.
+    ...(status.storageIssues ?? []).flatMap((issue) =>
+      (issue === 'copies_confirm'
+        ? (status.copyQuestions ?? []).map((one) => A.copyQuestion(one.name, one.count))
+        : issue === 'copies_not_written'
+          ? []
+          : [A.storage[issue]]
+      ).map((text) => ({
+        key: issue + text,
+        source: undefined,
+        soloMonitor: false,
+        text,
+        resume: undefined,
+      })),
+    ),
   ];
 }

@@ -197,6 +197,7 @@ export interface FakeOptions {
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   upgrade-blocked 새로 합격한 사진이 나와 업그레이드 전환이 막힌 보고서 (team-backups와 함께)
    *   copies-question 한 번에 지울 사본이 많아 관리자의 확인을 기다리는 사본 정리 (team-backups와 함께)
+   *   storage-unreadable 읽을 수 없어 대조하지 못한 기록과, 성공한 기록이 없거나 손상된 백업 파일 (team-backups와 함께)
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
@@ -2113,7 +2114,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           '프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.',
         );
       if (!input.note.trim()) throw new ApiError('note_required', '확인한 내용을 입력하십시오.');
-      const known = scene.has('pass-copy-missing') ? ['run-live-3-14'] : [];
+      const known = [
+        ...(scene.has('pass-copy-missing') ? ['run-live-3-14'] : []),
+        ...(scene.has('pass-copy-noted') ? ['run-live-2-27', 'run-live-2-28'] : []),
+      ];
       const keys = input.items.map((item) => `${item.run}-${item.photoId}`);
       if (keys.some((key) => !known.includes(key) || acknowledgedCopies.has(key)))
         throw new ApiError(
@@ -2215,7 +2219,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           ? {
               passCopyIssues: {
                 missing: acknowledgedCopies.has('run-live-3-14') ? 0 : 1,
-                waiting: scene.has('pass-copy-noted') ? 2 : 1,
+                waiting: scene.has('pass-copy-noted')
+                  ? 4 - [27, 28].filter((pid) => acknowledgedCopies.has(`run-live-2-${pid}`)).length
+                  : 1,
                 noted: scene.has('pass-copy-noted') ? 2 : 0,
                 moved: 2,
                 acknowledged: acknowledgedCopies.has('run-live-3-14') ? 1 : 0,
@@ -2255,6 +2261,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                           target: '합격',
                           reason: 'copy_not_on_record',
                         },
+                        ...[27, 28]
+                          .filter((pid) => !acknowledgedCopies.has(`run-live-2-${pid}`))
+                          .map((pid) => ({
+                            run: 'run-live-2',
+                            photoId: pid,
+                            name: `cam2-0001${pid}.png`,
+                            folder: '2라인 입고',
+                            state: 'waiting' as const,
+                            at: '2026-12-01T05:15:30Z',
+                            target: '불합격',
+                            reason: 'folder_changed',
+                          })),
                         {
                           run: 'run-live-3',
                           photoId: 25,
@@ -2811,6 +2829,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       team: scene.has('team-backups'),
       upgradeBlocked: scene.has('upgrade-blocked'),
       copiesQuestion: scene.has('copies-question'),
+      unreadable: scene.has('storage-unreadable'),
       operating: () =>
         [...records.values()].flatMap(({ project }) => {
           const modelId = training.activeOf(project.id);

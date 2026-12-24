@@ -518,7 +518,10 @@ def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, mon
     if word != "OK":
         floor.say(part, word)
     live_copies.settle(floor.project, wait=5)
-    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    # From its comparison on the copy has a private name, so that nobody can change it on its way (R134, rule e). While the
+    # folder does not answer it is in no verdict folder, above all not in the pass folder.
+    held, = floor.out.glob(".modu-expired-*")
+    assert held.is_file() and floor.files(part.run) == []
     if expected != REVIEW:
         assert floor.issues() == (0, 1, [("waiting", REVIEW, expected)])
     answers.set()

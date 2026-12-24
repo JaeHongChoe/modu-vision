@@ -129,3 +129,40 @@ def test_no_period_and_no_folder_have_no_question(folder):
     folder.period(days=0)
     assert folder.confirm(25).json()["code"] == "copy_removal_not_waiting"
     assert folder.check()["question"] is None
+
+
+def test_a_record_whose_file_is_gone_is_no_copy_that_would_stay(folder):
+    """DR09: the share is taken of the copies that are there."""
+    over, gone = folder.add("over", 25, 40), folder.add("gone", 40, 1)
+    folder.period()
+    for path in gone:
+        path.unlink()
+    question = folder.check()["question"]
+    assert (question["count"], question["total"]) == (25, 25) and there(over) == 25
+
+
+def test_the_copies_that_were_asked_about_wait_whatever_arrives_meanwhile(folder):
+    """DR13: only the answer lets them go, or the clock when they are no longer over."""
+    over = folder.add("over", 25, 40)
+    folder.period()
+    assert folder.check()["question"]["count"] == 25
+    folder.add("fresh", 60, 1)
+    question = folder.check()["question"]
+    assert (question["count"], question["total"]) == (25, 85) and there(over) == 25
+    over += folder.add("later", 5, 35)
+    assert folder.check()["question"]["count"] == 30 and there(over) == 30
+    assert folder.confirm(30).status_code == 200
+    assert folder.check()["question"] is None and there(over) == 0
+
+
+def test_a_copy_that_cannot_be_looked_at_counts_as_one_that_would_go(folder, monkeypatch):
+    folder.add("over", 25, 40), folder.add("fresh", 24, 1)
+    folder.period()
+    whole = retention._there
+
+    def refuses(fd, row):
+        if "fresh" in row["path"]:
+            raise PermissionError(row["path"])
+        return whole(fd, row)
+    monkeypatch.setattr(retention, "_there", refuses)
+    assert folder.check()["question"]["count"] == 25

@@ -41,6 +41,15 @@ export const summary = {
     low: (minimum: string) =>
       `여유 공간이 최소 ${minimum}보다 적어 가져오기·학습·검사를 받지 않습니다.`,
     ok: (minimum: string) => `최소 여유 ${minimum} 아래로 내려가면 새 작업을 받지 않습니다.`,
+    question: (name: string, count: number, total: number) =>
+      `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${ko(count)}장 · 폴더에 있는 사본 ${ko(total)}장. 저장 공간 화면의 검사 사본 정리에서 답하십시오.`,
+    waiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
+      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+        cause === 'full'
+          ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
+          : '출력 폴더를 열거나 쓸 수 없습니다.'
+      } 기다리는 사본 ${ko(count)}장.`,
+    answer: '사본 정리 확인',
   },
   backup: {
     title: '백업',
@@ -127,6 +136,9 @@ export const summary = {
       backup_overdue: '예정된 시간 안에 백업이 끝나지 않음',
       low_disk_space: '데이터 디스크 여유 공간 부족',
       designation_removed: '운영 모델 지정 해제',
+      copies_confirm: '검사 사본 정리가 관리자의 확인을 기다림',
+      copies_not_written: '출력 폴더에 검사 사본을 쓰지 못함',
+      backups_unreadable: '가장 최근 백업을 끝까지 읽을 수 없음',
     } as Record<string, string>,
   },
   pretrained: {
@@ -273,6 +285,9 @@ export const pretrainedPath = {
 /** 저장 공간: 출력 폴더의 검사 사본 정리 결과. 서버가 기록한 사본만 자동으로 지운다. */
 export const copyReports = {
   title: '검사 사본 정리',
+  lowSpace: (count: number) =>
+    `지울 사본 ${ko(count)}장이 관리자의 확인을 기다리고 있습니다. 확인하면 공간이 늘어납니다.`,
+  lowSpaceLink: '검사 사본 정리에서 확인',
   lead: '서버가 출력 폴더에 직접 기록한 사본만 보관 기한이 지나면 지웁니다. 기록이 없는 사본은 자동으로 지우지 않으므로 필요 없으면 서버에서 직접 지우십시오.',
   loading: '검사 사본 정리 결과를 읽는 중입니다.',
   failed: '검사 사본 정리 결과를 읽지 못했습니다.',
@@ -318,7 +333,8 @@ export const copyReports = {
     keep: '지우지 않으려면 확인하지 말고 서버 날짜를 바로잡거나 보관 기한을 늘리십시오.',
     done: (when: string | null) =>
       `관리자가 확인했습니다${when ? ` · ${when}` : ''}. 사본을 지우는 중입니다.`,
-    team: '팀 설치의 관리자만 확인할 수 있습니다.',
+    waits:
+      '확인하면 다음 점검이 이 사본을 지웁니다. 확인하지 않으면 사본은 그대로 남고, 기한이 지난 사본이 없어질 때까지 계속 묻습니다.',
   },
   waitingNote:
     '점검이 도중에 끊겨 임시 이름으로 남은 파일입니다. 원래 폴더가 돌아오면 다음 점검에서 원래 이름으로 되돌리거나 기한이 지난 사본을 지웁니다. 폴더를 되돌릴 수 없으면 파일을 확인한 뒤 직접 옮기십시오.',
@@ -358,6 +374,10 @@ export const backups = {
     `이 중 직접 만든 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
   upgradesToRemove: (names: string[]) =>
     `다음 예약 백업이 성공하면 업그레이드 전 백업 ${ko(names.length)}개를 지웁니다. 필요하면 그 전에 다른 위치로 복사하십시오. ${names.join(', ')}`,
+  withoutRecord: (count: number) =>
+    `성공한 기록이 없는 백업 파일이 ${ko(count)}개 있습니다. 보관 개수에 넣지 않고 자동으로 지우지도 않습니다. 필요 없는 파일은 서버에서 직접 지우십시오.`,
+  damagedFiles: (count: number) =>
+    `끝까지 읽을 수 없는 백업 파일이 ${ko(count)}개 있습니다. 보관 개수에 넣지 않습니다. 이 파일로는 복원할 수 없으므로 새 백업을 실행하십시오.`,
   filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
   firstSize:
     '아직 백업이 없어 필요한 공간을 미리 알 수 없습니다. 첫 백업을 시작할 때 데이터 크기와 여유 공간을 비교합니다.',
@@ -377,6 +397,8 @@ export const backups = {
   issue: {
     backup_failed: '마지막 예약 백업이 실패했습니다. 실패 사유를 확인하십시오.',
     backup_overdue: '예정된 시간 안에 백업이 끝나지 않았습니다. 예약과 서버 상태를 확인하십시오.',
+    backups_unreadable:
+      '가장 최근 백업을 끝까지 읽을 수 없습니다. 읽을 수 있는 백업을 확인할 때까지 이전 백업을 지우지 않습니다.',
   } as Record<string, string>,
   empty: '아직 백업 기록이 없습니다. 첫 백업 후 이곳에서 성공 시각과 사진·판정 수를 확인하십시오.',
   historyTitle: '최근 백업',

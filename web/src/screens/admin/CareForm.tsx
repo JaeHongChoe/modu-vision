@@ -14,6 +14,7 @@ export function CareForm({
   busy,
   disabled = false,
   danger = false,
+  account = true,
   error,
   children,
   extra,
@@ -25,6 +26,8 @@ export function CareForm({
   busy: boolean;
   disabled?: boolean;
   danger?: boolean;
+  /** 계정이 없는 설치에서는 비밀번호를 묻지 않는다. */
+  account?: boolean;
   error: unknown;
   children?: ReactNode;
   /** 비밀번호를 함께 쓰는 둘째 단추 */
@@ -34,8 +37,9 @@ export function CareForm({
   const id = useId();
   const password = useRef<HTMLInputElement>(null);
   const send = (action: (password: string) => void) => {
-    const secret = password.current?.value;
     if (busy) return;
+    if (!account) return action('');
+    const secret = password.current?.value;
     if (!secret) {
       password.current?.focus();
       password.current?.reportValidity();
@@ -54,23 +58,25 @@ export function CareForm({
       }}
     >
       {children}
-      <div className="field">
-        <label htmlFor={id}>{C.password}</label>
-        <input
-          id={id}
-          ref={password}
-          className="input"
-          type="password"
-          aria-label={`${C.password} · ${label}`}
-          required
-          autoComplete="current-password"
-          disabled={busy}
-          aria-describedby={`${id}-hint`}
-        />
-        <span className="hint" id={`${id}-hint`}>
-          {C.passwordHint}
-        </span>
-      </div>
+      {account && (
+        <div className="field">
+          <label htmlFor={id}>{C.password}</label>
+          <input
+            id={id}
+            ref={password}
+            className="input"
+            type="password"
+            aria-label={`${C.password} · ${label}`}
+            required
+            autoComplete="current-password"
+            disabled={busy}
+            aria-describedby={`${id}-hint`}
+          />
+          <span className="hint" id={`${id}-hint`}>
+            {C.passwordHint}
+          </span>
+        </div>
+      )}
       {error ? <FormError>{error instanceof ApiError ? error.message : C.failed}</FormError> : null}
       <div className="row">
         <Button

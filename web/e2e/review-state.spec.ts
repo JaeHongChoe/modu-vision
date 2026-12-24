@@ -525,7 +525,7 @@ test('다른 이름으로 옮긴 사본은 두 경로를, 옮기지 못한 사�
   await expect(notice).toContainText('판정별 복사 폴더에서 직접 확인할 항목이 2건 있습니다.');
   const item = (name: string) => notice.getByRole('listitem').filter({ hasText: name });
   await expect(item('cam2-000523.png')).toContainText(
-    '서버가 만든 사본인지 확인하지 못해 합격 폴더에 넣지 않음',
+    '서버가 만든 사본인지 확인하지 못해 옮기지 않음',
   );
   await expect(item('cam2-000523.png').getByRole('button')).toHaveCount(0);
   await expect(item('cam2-000531.png')).toContainText(
@@ -534,6 +534,17 @@ test('다른 이름으로 옮긴 사본은 두 경로를, 옮기지 못한 사�
   await expect(item('cam2-000102.png')).toContainText('서버가 만들지 않은 파일이 있어 지우지 않음');
   await item('cam2-000531.png').getByRole('button', { name: '확인 내용 기록' }).click();
   await expect(notice.getByRole('form')).toContainText('No. 25');
+  await notice.getByRole('form').getByRole('button', { name: '취소' }).click();
+  // 사본을 만든 폴더가 연결되어 있지 않은 줄은 한꺼번에 기록할 수 있고, 기록하면 목록에서 빠진다
+  await expect(item('cam2-000127.png')).toContainText(
+    '사본을 만든 폴더가 아닌 다른 폴더가 연결되어 있음',
+  );
+  await notice.getByRole('button', { name: /사본 2장 한꺼번에 기록$/ }).click();
+  await expect(notice.getByRole('form')).toContainText('기록하면 목록에서만 빠지고');
+  await notice.getByRole('form').getByRole('textbox').fill('앞서 쓰던 디스크를 폐기함');
+  await notice.getByRole('form').getByRole('button', { name: '기록' }).click();
+  await expect(item('cam2-000127.png')).toHaveCount(0);
+  await expect(item('cam2-000128.png')).toHaveCount(0);
   await page.goto(address + '&role=inspector');
   await expect(notice).toContainText('표시된 부품과 파일을 확인한 뒤');
   await expect(notice.getByRole('button')).toHaveCount(0);

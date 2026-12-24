@@ -331,27 +331,56 @@ def prepare(root):
     return keep
 
 
-def upgrades_to_remove(root, now=None):
-    """The backups made before upgrades that the next successful scheduled backup deletes, newest first. A name stamped
-    later than now dates from before the clock was set back: it counts as oldest, otherwise it would push out every
-    backup made since. Only a backup that succeeded and opens counts among the ``UPGRADE_KEEP`` (backup_rotation.beyond).
-    Never the last success, and never the one a return still takes files from (upgrade_return.py); when either cannot be
-    read, none is deleted."""
-    from backend import backup_rotation, upgrade_return
+def _upgrades(root, now):
+    """(the backups made before upgrades, newest first, and the names that stay whatever their age), or None. A name
+    stamped later than now dates from before the clock was set back: it counts as oldest, otherwise it would push out
+    every backup made since. The last success stays, and the one a return still takes files from (upgrade_return.py);
+    when either cannot be read, the answer is None and none is deleted."""
+    from backend import upgrade_return
     from backend.team_restore import BACKUP_STATUS, read_backup_metadata
 
     try:
         held = {Path((record or {}).get("archive") or "").name
                 for record in (read_backup_metadata(root, BACKUP_STATUS), upgrade_return.record(root))}
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-        return []
+        return None
     limit = ((datetime.now(timezone.utc) if now is None else now) + timedelta(seconds=CLOCK_SLACK)).strftime("%Y%m%dT%H%M%S")
     names = [path.name for path in (root / "backups").iterdir()
              if UPGRADE_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()]
-    ordered = [root / "backups" / name
-               for name in sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True)]
-    return [path.name for path in backup_rotation.beyond(ordered, UPGRADE_KEEP, backup_rotation.successes(root))
-            if path.name not in held]
+    return sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True), held
+
+
+def upgrades_to_remove(root, now=None):
+    """The backups made before upgrades that the next successful scheduled backup deletes, newest first, when one of
+    those that stay is whole. Only a backup that succeeded and opens counts among the ``UPGRADE_KEEP``
+    (backup_rotation.beyond)."""
+    from backend import backup_rotation
+
+    found = _upgrades(root, now)
+    if found is None:
+        return []
+    folder = root / "backups"
+    return [path.name for path in backup_rotation.beyond(
+        [folder / name for name in found[0]], UPGRADE_KEEP, backup_rotation.successes(root),
+        backup_rotation.damaged(root, folder)) if path.name not in found[1]]
+
+
+def unread_backups(root):
+    """Is the newest backup on record, of the scheduled ones or of those made before upgrades, one that could not be
+    read to its end? The rotation found that out (backup_rotation.proven) and deletes nothing it still needs."""
+    from backend import backup_rotation
+
+    folder = root / "backups"
+    if not (folder / "scheduled" / backup_rotation.DAMAGED).exists():
+        return False
+    known = backup_rotation.successes(root)
+    upgrades = _upgrades(root, None)
+    for place, names in ((folder / "scheduled", backup_rotation.success_order(root, None)),
+                         (folder, upgrades[0] if upgrades else [])):
+        newest = next((name for name in names if name in known), None)
+        if newest is not None and newest in backup_rotation.damaged(root, place):
+            return True
+    return False
 
 
 def rotate(root, keep, made, now=None):
@@ -360,7 +389,8 @@ def rotate(root, keep, made, now=None):
 
     scheduled = root / "backups" / "scheduled"
     expired = [scheduled / name for name in backup_rotation.rotate(root, keep, made)]
-    for name in upgrades_to_remove(root, now):
+    names, held = _upgrades(root, now) or ([], set())
+    for name in backup_rotation.proven(root, root / "backups", names, UPGRADE_KEEP, backup_rotation.successes(root), held):
         (root / "backups" / name).unlink(missing_ok=True)
         expired.append(root / "backups" / name)
     return expired

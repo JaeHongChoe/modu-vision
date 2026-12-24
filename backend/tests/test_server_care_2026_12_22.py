@@ -343,7 +343,7 @@ def test_the_backup_just_made_survives_a_clock_that_was_set_back(timer):
     now = datetime.now(timezone.utc)
     future = [archive(timer.folder, now + timedelta(days=n)) for n in range(1, 4)]
     past = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 4)]
-    for path in past[::-1]:
+    for path in (*future, *past[::-1]):   # those of the clock that ran ahead were made first
         succeeded(timer.data, path)
     done = timer.run(MV_BACKUP_KEEP="3")
     assert done.returncode == 0, done.stderr

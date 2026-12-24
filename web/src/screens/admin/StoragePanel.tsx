@@ -14,7 +14,7 @@ import {
   ApiError,
   type DiskReport,
 } from '../../api';
-import { useBackups } from '../../api/setupHooks';
+import { useBackups, useCopyReports } from '../../api/setupHooks';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
@@ -34,6 +34,7 @@ import {
   knownSize,
   lifecycle,
 } from '../../messages.lifecycle';
+import { copyReports } from '../../messages.adminSetup';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
 import { durationText, record } from '../../messages.record';
@@ -45,6 +46,7 @@ const R = lifecycle.retention;
 export function StoragePanel() {
   const backups = useBackups();
   const server = useServerDisk();
+  const copies = useCopyReports();
   const { hash } = useLocation();
   const projects = useProjects();
   const [params, setParams] = useSearchParams();
@@ -89,6 +91,11 @@ export function StoragePanel() {
               server
               report={server.data}
               unavailable={server.data.unavailableProjects}
+              asked={copies.data?.items.reduce(
+                (sum, { question }) =>
+                  sum + (question && question.confirmedAt == null ? question.count : 0),
+                0,
+              )}
               retry={() => void server.refetch()}
             />
           )
@@ -200,11 +207,14 @@ function DiskCard({
   report,
   server = false,
   unavailable = 0,
+  asked = 0,
   retry,
 }: {
   report: DiskReport;
   server?: boolean;
   unavailable?: number;
+  /** 확인을 기다리느라 지우지 못한 사본의 수 */
+  asked?: number;
   retry: () => void;
 }) {
   const b = report.bytes;
@@ -240,9 +250,17 @@ function DiskCard({
   return (
     <Card pad className="stack disk-card">
       {lowSpace && (
-        <p role="alert" className="prelabel-note warn">
-          {M.nearlyFull(free, minimum)}
-        </p>
+        <div role="alert" className="prelabel-note warn stack-sm">
+          <p>{M.nearlyFull(free, minimum)}</p>
+          {asked > 0 && (
+            <p>
+              {copyReports.lowSpace(asked)}{' '}
+              <Link className="link" to="#copy-reports-title">
+                {copyReports.lowSpaceLink}
+              </Link>
+            </p>
+          )}
+        </div>
       )}
       {unavailable > 0 && (
         <RetryNotice message={M.unavailableProjects(unavailable)} onRetry={retry} />

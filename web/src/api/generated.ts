@@ -132,6 +132,7 @@ export type AlertsOverview = {
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
+  copiesWaiting?: Array<WaitingCopies>;
   projectsWithIssues?: number;
   projectsChecked?: number;
   affectedProjects?: Array<AlertProject>;
@@ -390,6 +391,12 @@ export type BackupControls = {
   scheduleCommands?: Array<string>;
 };
 
+export type BackupFile = {
+  name: string;
+  folder: "backups" | "backups/scheduled";
+  bytes: number;
+};
+
 export type BackupFiles = {
   count: number;
   bytes: number;
@@ -397,6 +404,8 @@ export type BackupFiles = {
   keptBytes: number;
   nextFits: boolean | null;
   upgradesToRemove?: Array<string>;
+  withoutRecord?: Array<BackupFile>;
+  damaged?: Array<BackupFile>;
 };
 
 export type BackupOverview = {
@@ -416,7 +425,7 @@ export type BackupOverview = {
   scheduledFailureAt?: string | null;
   scheduledFailureReason?: string | null;
   scheduledCutAt?: string | null;
-  issues?: Array<"backup_failed" | "backup_overdue">;
+  issues?: Array<"backup_failed" | "backup_overdue" | "backups_unreadable">;
   history?: Array<BackupRecord>;
   historyIncomplete?: boolean;
   files?: BackupFiles | null;
@@ -836,6 +845,14 @@ export type ConvertRequest = {
   boxes: Array<[number, number, number, number]>;
 };
 
+export type CopiesWaiting = {
+  name: string;
+  output: string | null;
+  cause: "full" | "unavailable";
+  since: string;
+  count: number;
+};
+
 export type CopyQuestion = {
   count: number;
   total: number;
@@ -845,7 +862,7 @@ export type CopyQuestion = {
 };
 
 export type CopyRemoval = {
-  password: string;
+  password?: string;
   name: string;
   count: number;
 };
@@ -1605,14 +1622,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -1987,6 +2004,7 @@ export type InputSource = {
   stopReason?: string | null;
   canResume?: boolean;
   duplicateFrames?: DuplicateFrames | null;
+  copiesWaiting?: CopiesWaiting | null;
 };
 
 export type InputStoppedNotice = {
@@ -2929,6 +2947,13 @@ export type OCRReading = {
   verdict: "OK" | "NG" | "REVIEW";
 };
 
+export type OpenQuestion = {
+  name: string;
+  output: string;
+  count: number;
+  total: number;
+};
+
 export type OpenWindow = {
   keyName?: string | null;
   openedAt: number;
@@ -2990,7 +3015,8 @@ export type OperationsStatus = {
   activeModelId: string | null;
   watches: Array<InputSource>;
   lineKeys: Array<InputSource>;
-  storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed">;
+  storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "copies_confirm" | "copies_not_written" | "backups_unreadable">;
+  copyQuestions?: Array<OpenQuestion>;
   backupScheduleRequired?: boolean;
   passCriterion?: OverviewPassCriterion | null;
   passCriterionRevision?: string | null;
@@ -4296,7 +4322,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -4678,6 +4704,7 @@ export type StorageOverview = {
   freeBytes: number;
   minimumFreeBytes: number;
   lowSpace: boolean;
+  copyQuestions?: Array<OpenQuestion>;
 };
 
 export type StorageWarning = {
@@ -4970,7 +4997,7 @@ export type UnlinkedRejects = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -5188,6 +5215,13 @@ export type ValidationFacts = {
 export type ValidationRecall = {
   photo: RecallCount | null;
   object: RecallCount;
+};
+
+export type WaitingCopies = {
+  name: string;
+  output: string | null;
+  cause: "full" | "unavailable";
+  count: number;
 };
 
 export type WaitingForFieldReview = {

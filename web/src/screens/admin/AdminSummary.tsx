@@ -328,12 +328,16 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   const st = diskCapacity(s.storage);
   const storageUnknown =
     st.ratio === null || st.lowSpace === null || st.lowSpace !== s.storage.lowSpace;
+  const questions = s.storage.copyQuestions ?? [];
+  const waiting = (changed ? null : s.alerts.copiesWaiting) ?? [];
   tiles.push({
     key: 'storage',
     title: M.storage.title,
-    tone: storageUnknown || st.lowSpace ? 'warn' : 'ok',
+    tone: storageUnknown || st.lowSpace || questions.length || waiting.length ? 'warn' : 'ok',
     value: M.storage.value(st.free, st.total),
     details: [
+      ...questions.map((q) => M.storage.question(q.name, q.count, q.total)),
+      ...waiting.map((w) => M.storage.waiting(w.name, w.cause, w.count)),
       ...(storageUnknown ? [M.storage.incomplete] : []),
       ...(st.lowSpace
         ? [M.storage.low(st.minimum)]
@@ -341,7 +345,9 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
           ? []
           : [M.storage.ok(st.minimum)]),
     ],
-    to: '/admin/storage',
+    ...(questions.length
+      ? { to: '/admin/storage#copy-reports-title', openLabel: M.storage.answer }
+      : { to: '/admin/storage' }),
   });
   tiles.push(backupTile(s.backup));
   tiles.push(gpu);

@@ -581,7 +581,8 @@ def test_an_undo_of_the_decision_that_ended_the_wait_brings_it_back(floor, monke
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
 def test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands(floor, monkeypatch, check):  # noqa: F811
     """J3-14: the ledger that is put back is from after the decision and from before the damage. Everything about the pass
-    can be read in it. A start that has to write the record from the damaged inspection asks for a person again."""
+    can be read in it. Its copy was taken out in between, and nothing says why (R142): it goes back when a person confirms
+    the photo again. A start that has to write the record from the damaged inspection asks for a person again."""
     monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(
         fieldConfig=config("model"), reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=True))
     part = floor.copied("sorted")
@@ -598,13 +599,24 @@ def test_an_older_ledger_with_the_whole_assignment_of_the_decision_stands(floor,
     floor.check(part, REVIEW)
     rewritten(floor, part, "an older ledger is put back", older)
     for _ in range(2):
-        floor.check(part, PASS)
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.said(part) == PASS and floor.files(part.run) == [(part.pid, REVIEW)]
+        item, = floor.api.get(floor.base + "/operations-status").json()["passCopyIssues"]["items"]
+        assert (item["reason"], item["place"], item["target"]) == ("elsewhere", REVIEW, PASS)
         assert stored(place, part.run)["fieldAssignment"] == whole and not entry(floor.api, floor.base, part.run)
         _restart(floor.project, service=True)
         a_round_of_the_loop(floor.project)
     rewritten(floor, part, "its record is gone", None)
-    floor.check(part, REVIEW)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
     assert decision_records.sample_unreadable(stored(place, part.run))
+    rewritten(floor, part, "an older ledger is put back", older)
+    live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.said(part) == PASS and floor.files(part.run) == [(part.pid, REVIEW)]   # the pass was only held
+    floor.say(part, "OK")
+    if check:
+        floor.second(part, "OK")
+    floor.check(part, PASS)
 
 
 def without_its_key(project):

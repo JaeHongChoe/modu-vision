@@ -78,7 +78,7 @@ it('옮기지 못한 까닭과, 다른 이름으로 옮긴 사본의 두 경로�
     ],
   });
   expect(shown).toContain('현재 판정의 폴더로 옮기지 못한 사본이 있습니다');
-  expect(shown).toContain('서버가 만든 사본인지 확인하지 못해 합격 폴더에 넣지 않음');
+  expect(shown).toContain('서버가 만든 사본인지 확인하지 못해 옮기지 않음');
   expect(shown).not.toContain('SomethingElse');
   expect(shown).toContain('이름이 같은 다른 파일(불합격/part.png)이 있어');
   expect(shown).toContain('불합격/part (보존 1).png');
@@ -86,4 +86,25 @@ it('옮기지 못한 까닭과, 다른 이름으로 옮긴 사본의 두 경로�
   // 옮기지 못한 사본은 기록할 수 없고, 확인할 파일은 기록해야 빠진다
   expect(shown.split('확인 내용 기록').length - 1).toBe(2);
   expect(show({ noted: 1, items: [] })).toContain('판정별 복사 폴더에서 확인할 파일이 있습니다');
+});
+
+it('사본을 만든 폴더가 연결되어 있지 않은 줄만 기록할 수 있고, 같은 폴더의 줄은 한꺼번에 기록한다', () => {
+  const waiting = {
+    run: 'abcdef0123',
+    name: 'part.png',
+    folder: 'out',
+    at: '2026-12-01T05:12:00Z',
+    state: 'waiting' as const,
+    target: '불합격',
+  };
+  const lines = (...reasons: string[]) =>
+    show({
+      waiting: reasons.length,
+      items: reasons.map((reason, index) => ({ ...waiting, photoId: index + 1, reason })),
+    });
+  const one = lines('folder_changed', 'folder_changed_name_taken', 'timeout');
+  expect(one.split('확인 내용 기록').length - 1).toBe(1);
+  expect(one).toContain('파일을 먼저 확인하십시오');
+  expect(one).not.toContain('한꺼번에 기록');
+  expect(lines('folder_changed', 'folder_changed')).toContain('사본 2장 한꺼번에 기록');
 });

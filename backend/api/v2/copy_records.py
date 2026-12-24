@@ -124,17 +124,38 @@ class Output:
             logging.getLogger(__name__).exception("검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
 
+@dataclass(frozen=True)
+class Record:
+    """One row of ``copies``: the file as it was written, the output folder it was written to (its file number and device),
+    and ``aside``, the private name somebody is giving it or gave it."""
+    item: Written
+    root_ino: int
+    root_dev: int | None
+    path: str
+    aside: str | None
+
+
 def written_to(data, output, paths):
-    """What the server wrote to any of these paths of the output folder: ``[(Written, root_ino, root_dev)]``. The record
-    follows a moved file a moment later (``moved``), so the caller names every folder the file may have come from. A
-    store that cannot be read names nothing: such a file has no proof."""
+    """What the server wrote to any of these paths of the output folder: ``[Record]``. The record follows a moved file a
+    moment later (``moved``), so the caller names every folder the file may have come from. A store that cannot be read
+    names nothing: such a file has no record."""
     if not (Path(data) / FILE).is_file():
         return []
+    query = f"select * from copies where path in ({','.join('?' * len(paths))}) and output=?"
+
+    def rows(db):
+        return [Record(Written(row["size"], row["mtime_ns"], row["ino"], row["sha256"]), row["root_ino"],
+                       row["root_dev"] if "root_dev" in row.keys() else None, row["path"], row["aside"])
+                for row in db.execute(query, (*paths, str(output)))]
     try:
-        with connection(data) as db:
-            return [(Written(row["size"], row["mtime_ns"], row["ino"], row["sha256"]), row["root_ino"], row["root_dev"])
-                    for row in db.execute(f"select * from copies where path in ({','.join('?' * len(paths))}) and output=?",
-                                          (*paths, str(output)))]
+        try:
+            # Read only: a full disk keeps nobody from reading what is on record.
+            with closing(sqlite3.connect((Path(data) / FILE).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+                db.row_factory = sqlite3.Row
+                return rows(db)
+        except sqlite3.Error:   # what a stop left has to be put right first
+            with connection(data) as db:
+                return rows(db)
     except (OSError, sqlite3.Error):
         logging.getLogger(__name__).exception("검사 사본의 기록을 읽지 못했습니다. 기록으로 확인해야 하는 사본은 옮기지 않습니다.")
         return []
@@ -165,17 +186,36 @@ def is_moving(output, path):
         return (str(output), path) in _moving
 
 
-def moved(data, output, renamed, found=(), made=()):
+def set_aside(data, output, record, path, aside):
+    """The mover is about to give this copy, which lies at ``path``, the private name ``aside`` at the top of the output
+    folder (``live_copies._Copy.hold``). On record first: after a stop the next check of the folder gives it its own name
+    back, as it does with a name of its own (``inspection_retention.sweep``). False: the record is gone, or that check has
+    the copy."""
+    with connection(data) as db, db:
+        return db.execute("update or replace copies set aside=?, path=? where output=? and path=? and ino=? and aside is ?",
+                          (aside, path, str(output), record.path, record.item.ino, record.aside)).rowcount == 1
+
+
+def back(data, output, aside):
+    """The copy has its own name again."""
+    with connection(data) as db, db:
+        db.execute("update copies set aside=null where output=? and aside=?", (str(output), aside))
+
+
+def moved(data, output, renamed, found=(), made=(), numbers=()):
     """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove.
     ``renamed``: (path before, path now), in their order; a copy that was replaced loses its record. ``found``: the same
     of a copy that lies in its place and may have been moved there by an attempt that was cut short; a record of that
-    place stays. ``made``: (path, file number) of the folders made for it inside a folder of the server's own."""
+    place stays. ``made``: (path, file number) of the folders made for it inside a folder of the server's own. ``numbers``:
+    (path now, file number) of what could only be copied and not renamed (``live_copies._rename``)."""
     try:
         if (Path(data) / FILE).is_file():
             with connection(data) as db, db:
                 for change, paths in (("replace", renamed), ("ignore", found)):
-                    db.executemany(f"update or {change} copies set path=? where output=? and path=?",
-                                   ((after, output, before) for before, after in paths))
+                    db.executemany(f"update or {change} copies set path=?{', aside=null' if paths is renamed else ''} "
+                                   "where output=? and path=?", ((after, output, before) for before, after in paths))
+                db.executemany("update copies set ino=? where output=? and path=?",
+                               ((ino, output, path) for path, ino in numbers))
                 db.executemany("""insert or replace into folders
                                   select registration, output, ?1, ?2, root_ino, written_at from folders
                                   where output=?3 and path=?4""",
@@ -229,6 +269,34 @@ class CopyQuestion(BaseModel):
     newestAt: float
     # Set when an administrator has confirmed; the check that follows deletes them.
     confirmedAt: float | None = None
+
+
+class OpenQuestion(BaseModel):
+    """A CopyQuestion nobody has answered yet: the output folder, how many copies would go, and out of how many."""
+    name: str
+    output: str
+    count: int = Field(ge=1)
+    total: int = Field(ge=1)
+
+
+def open_questions(data):
+    """``[OpenQuestion as a dict]``. Asked on every status poll, so it only reads, and an installation without a store
+    gets none."""
+    data, found = Path(data), []
+    paths = [data / FILE, data / "inspection-folders.sqlite"]
+    if not all(path.is_file() for path in paths):
+        return found
+    with closing(sqlite3.connect(paths[0].resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+        rows = db.execute("select registration,output,body from reports").fetchall() if db.execute(
+            "select 1 from sqlite_master where name='reports'").fetchone() else []
+    asked = {(registration, output): question for registration, output, body in rows
+             if (question := json.loads(body).get("question")) and not question.get("confirmedAt")}
+    if asked:
+        with closing(sqlite3.connect(paths[1].resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+            for registration, name, output in db.execute("select id,name,output from folders order by name"):
+                if question := asked.get((registration, output)):
+                    found.append(dict(name=name, output=output, count=question["count"], total=question["total"]))
+    return found
 
 
 class CopyReport(BaseModel):

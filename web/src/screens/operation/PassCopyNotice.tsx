@@ -18,16 +18,25 @@ const STATE = { missing: M.stateMissing, waiting: M.stateWaiting, noted: M.state
 
 function reason(item: PassCopyIssue) {
   if (item.state === 'noted')
-    return ` · ${item.reason === 'stage_left' ? M.stage(item.path) : M.beside(item.path, item.taken)}`;
+    return ` · ${
+      item.reason === 'stage_left'
+        ? M.stage(item.path)
+        : item.reason === 'elsewhere'
+          ? M.elsewhere
+          : M.beside(item.path, item.taken)
+    }`;
   const why = item.reason && M.why[item.reason];
   return why ? ` · ${why}` : '';
 }
+
+const away = (item: PassCopyIssue) => item.state === 'waiting' && item.reason === 'folder_changed';
 
 /**
  * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못한 것과, 현재 판정의 폴더로 아직 옮기지 못한 사본.
  * 합격 폴더에 없던 사본은 부품이 이미 넘어갔을 수 있으므로, 담당자나 관리자가 확인한 내용을
  * 적어야만 알림에서 빠진다. 다른 이름으로 옮긴 사본과 지우지 않은 준비 폴더도 같다(`noted`).
- * 아직 옮기지 못한 사본은 다른 폴더에 그대로 있으므로 기록할 수 없다.
+ * 아직 옮기지 못한 사본은 다른 폴더에 그대로 있으므로 기록할 수 없다. 사본을 만든 폴더가 연결되어 있지 않을 때만
+ * (`folder_changed`) 기록할 수 있고, 서버는 그 뒤에도 옮기려고 계속 시도한다.
  */
 export function PassCopyNotice({
   project,
@@ -49,6 +58,9 @@ export function PassCopyNotice({
   const noteId = useId();
   const canAcknowledge = project.access?.actions.includes('manage') ?? true;
   const missing = issues.items.filter((item) => item.state === 'missing');
+  const awayFolders = [...new Set(issues.items.filter(away).map((item) => item.folder))]
+    .map((name) => issues.items.filter((item) => away(item) && item.folder === name))
+    .filter((items) => items.length > 1);
   const [target, setTarget] = useState<PassCopyIssue[] | null>(null);
   const [note, setNote] = useState('');
   const [blank, setBlank] = useState(false);
@@ -125,7 +137,7 @@ export function PassCopyNotice({
             >
               {M.link}
             </Link>
-            {canAcknowledge && item.state !== 'waiting' && !target && (
+            {canAcknowledge && (item.state !== 'waiting' || away(item)) && !target && (
               <>
                 {' '}
                 <Button size="sm" onClick={() => open([item])}>
@@ -147,6 +159,13 @@ export function PassCopyNotice({
           {M.acknowledgeShown(missing.length)}
         </Button>
       )}
+      {canAcknowledge &&
+        !target &&
+        awayFolders.map(([first, ...others]) => (
+          <Button key={first!.folder} size="sm" onClick={() => open([first!, ...others])}>
+            {M.acknowledgeAway(folder(first!), others.length + 1)}
+          </Button>
+        ))}
       {target && (
         <form onSubmit={submit} aria-label={M.formLabel} noValidate>
           <p className="small">
@@ -179,7 +198,7 @@ export function PassCopyNotice({
               }}
             />
             <span id={`${noteId}-hint`} className={blank ? 'form-error' : 'hint'}>
-              {blank ? M.noteRequired : M.noteHint}
+              {blank ? M.noteRequired : target.every(away) ? M.awayHint : M.noteHint}
             </span>
           </div>
           {acknowledge.isError && (

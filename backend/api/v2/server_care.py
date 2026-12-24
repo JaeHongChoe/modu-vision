@@ -6,6 +6,7 @@ the installer registered, writes inside the data folder, and reads. Restoring ov
 back stay in the shell; this module only shows their commands. docs/rebuild/admin-server-care-2026-12-22.md
 """
 from datetime import datetime, timezone
+import logging
 import math
 import os
 from pathlib import Path
@@ -138,8 +139,9 @@ class CopyRetentionChange(BaseModel):
 
 
 class CopyRemoval(BaseModel):
-    """The answer to CopyReport.question of the output folder ``name``."""
-    password: str = Password
+    """The answer to CopyReport.question of the output folder ``name``. An installation without a team has no accounts:
+    whoever sits at it answers, and no password is asked for."""
+    password: str = Field(default="", max_length=1024)
     name: str = Field(min_length=1, max_length=200)
     count: int = Field(ge=1, strict=True)
 
@@ -264,6 +266,27 @@ class _Action:
     def refuse(self, status, code, message, **details):
         self.record("denied", reason=code)
         raise ApiV2Error(status, code, message, details=details or None)
+
+
+class _LocalAction:
+    """The same in an installation without a team: there is one person and no account. The server's log keeps the record."""
+    username = "process-token"
+
+    def __init__(self, name):
+        self.name = name
+
+    def record(self, decision="allowed", **details):
+        logging.getLogger(__name__).warning("%s · %s · %s", self.name, decision, details)
+
+    def refuse(self, status, code, message, **details):
+        self.record("denied", reason=code)
+        raise ApiV2Error(status, code, message, details=details or None)
+
+
+def _action_here(request, name, password):
+    if getattr(request.app.state, "team_accounts", None) is None:
+        return _LocalAction(name)
+    return _Action(request, name, password)
 
 
 def running_work():
@@ -531,7 +554,7 @@ def _earlier_copies(request, action, body, rule, same):
 @router.post("/server/copy-reports/confirm", openapi_extra=policy("direct", CopyRemoval, role="admin"))
 def confirm_copy_removal(request: Request, body: CopyRemoval) -> copy_records.CopyReports:
     """Let the clean-up go on that waits because it would remove most copies of an output folder at once."""
-    action, root = _Action(request, "server.copy_removal", body.password), data_root(request)
+    action, root = _action_here(request, "server.copy_removal", body.password), data_root(request)
     with inspection_folders.registry(request) as db:
         folder = db.execute("select id,output from folders where name=? and output is not null", (body.name,)).fetchone()
     if folder is None:

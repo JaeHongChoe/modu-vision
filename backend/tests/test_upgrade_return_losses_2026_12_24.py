@@ -281,3 +281,31 @@ def test_the_data_set_aside_never_shares_a_folder_with_an_earlier_return(site, m
     aside, _ = upgrade_return.put_back(data, checkout)
     assert aside.name == taken.name + "-2" and (taken / "projects").read_text() == "an earlier return"
     assert upgrade_return._aside(data, checkout) == aside
+
+
+NG_AFTER = [dict(actor="reviewer", at="2099-01-01T00:00:00+00:00", decision="NG")]
+BEFORE = [dict(actor="reviewer", at="2020-01-01T00:00:00+00:00", decision="NG")]
+
+
+@pytest.mark.parametrize("history, phase, stops", [
+    ([], "starting", False), (BEFORE, "starting", False), (NG_AFTER, "starting", True),
+    ([dict(actor="reviewer", decision="NG")], "starting", True),   # nobody can tell when
+    ([], "opened", True)])                                         # a person returns: they are asked in any case
+def test_a_record_written_again_from_its_inspection_stops_no_return_by_itself(site, history, phase, stops):  # noqa: F811
+    """The kept text of a decision cannot be read, and the first start of the new release wrote the record again."""
+    data, checkout = site
+    schema = "create table decisions(id text primary key, at text, body text)"
+    sql(kept(data, LEDGER), schema, ("insert into decisions values('d1','1','{')", ()))
+    sql(data / LEDGER, schema, ("insert into decisions values('d1','1',?)", (json.dumps(
+        dict(decisionId="d1", name="again.png", verdict="재검", overrideHistory=history)),)))
+    upgrade_return.mark(data, checkout, phase=phase)
+    rows = upgrade_return.losses(data)
+    row, = [row for row in rows if row.get("id") == "d1"]
+    assert row["kind"] == upgrade_changes.UNREAD
+    if stops:
+        with pytest.raises(upgrade_return.LossNotAccepted):
+            upgrade_return.put_back(data, checkout)
+        return
+    _, notes = upgrade_return.put_back(data, checkout)
+    again, = [Path(note.removeprefix("again ")) for note in notes if note.startswith("again ")]
+    assert "비교하지 못함: 판정 · 검사 · d1" in again.read_text(encoding="utf-8")

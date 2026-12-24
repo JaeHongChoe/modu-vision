@@ -96,6 +96,7 @@ describe('업그레이드 전후 판정 대조', () => {
     ];
     expect(page()).toContain(M.unread(4));
     expect(page()).toContain('r-1, r-2, r-3 외 1건');
+    expect(page()).not.toMatch(/<td>(?:(?!<\/td>).)*r-1/s);
     expect(scope()).toContain(M.unreadApproval);
     expect(scope()).toContain('r-1, r-2, r-3, r-4');
     // 대조하기 전에 막힌 보고서에는 표가 없다.

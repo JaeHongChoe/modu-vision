@@ -28,12 +28,12 @@ function UnreadRecords({ row, most }: { row: Unread; most?: number }) {
   );
 }
 
-function UnreadList({ rows }: { rows: Unread[] }) {
+function UnreadList({ rows, most }: { rows: Unread[]; most?: number }) {
   return (
     <ul className="care-findings small">
       {rows.map((row) => (
         <li key={row.projectId}>
-          {row.projectName} · <UnreadRecords row={row} />
+          {row.projectName} · <UnreadRecords row={row} most={most} />
         </li>
       ))}
     </ul>
@@ -43,10 +43,6 @@ function UnreadList({ rows }: { rows: Unread[] }) {
 function ReportFacts({ report }: { report: Report }) {
   const unresolved = report.outcome === 'kept' || report.outcome === 'return_failed';
   const unread = report.unreadRecords ?? [];
-  // 대조하기 전에 멈춘 보고서에는 프로젝트 표가 없다.
-  const unlisted = unread.filter(
-    (row) => !report.models.some((model) => model.projectId === row.projectId),
-  );
   return (
     <div className="stack-sm">
       <p>
@@ -89,7 +85,7 @@ function ReportFacts({ report }: { report: Report }) {
                       .filter((row) => row.projectId === model.projectId)
                       .map((row) => (
                         <div key={row.projectId} className="small">
-                          <UnreadRecords row={row} most={3} />
+                          {M.unread(row.total)}
                         </div>
                       ))}
                   </td>
@@ -104,7 +100,10 @@ function ReportFacts({ report }: { report: Report }) {
           </table>
         </div>
       )}
-      {unlisted.length > 0 && <UnreadList rows={unlisted} />}
+      {/* 번호는 길어서 표 안에 두면 열 제목이 끊긴다. */}
+      {unread.length > 0 && (
+        <UnreadList rows={unread} most={report.models.length > 0 ? 3 : undefined} />
+      )}
       {report.findings.length > 0 && (
         <>
           <h4 className="h4">{M.findingsTitle}</h4>

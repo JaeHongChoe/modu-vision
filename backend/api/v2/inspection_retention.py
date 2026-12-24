@@ -18,6 +18,7 @@ Everything else stays, is counted per output folder with the reason, and is show
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass, field
+import errno
 import logging
 import math
 import os
@@ -187,20 +188,14 @@ def _put_back(output, aside, folder, name):
     if _back_already(output, aside, folder, path):
         os.unlink(aside, dir_fd=output)
         return
-    for candidate in (name, f"{path.stem} (보존 {uuid.uuid4().hex[:8]}){path.suffix}"):
+    from . import live_copies
+
+    for candidate in (name, live_copies._free_name(name, folder)):
         try:
-            os.link(aside, candidate, src_dir_fd=output, dst_dir_fd=folder, follow_symlinks=False)
-            os.unlink(aside, dir_fd=output)
-            return
+            return live_copies._rename(aside, output, candidate, folder)
         except FileExistsError:
             continue
-        except OSError:
-            # No hard links on this volume.
-            try:
-                os.stat(candidate, dir_fd=folder, follow_symlinks=False)
-            except FileNotFoundError:
-                os.rename(aside, candidate, src_dir_fd=output, dst_dir_fd=folder)
-                return
+    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), name)
 
 
 def _back_already(output, aside, folder, path):
@@ -362,11 +357,14 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
         # The private names are on record first, so a stop in the middle leaves nothing nobody can place.
         names = {row["path"]: row["aside"] or ASIDE + uuid.uuid4().hex for row in rows}
         # A class name can begin with a dot. Only the private names are left out; the record protects the rest.
-        todo = [row for row in rows if not _private(row["path"])]
+        # One that the mover has under a private name of its own is looked at in the next check.
+        todo = [row for row in rows if not _private(row["path"]) and not (
+            row["aside"] and copy_records.is_moving(output, row["path"]))]
         report.left["unavailable"] += len(rows) - len(todo)
         with db:
-            db.executemany("update copies set aside=? where registration=? and path=?",
-                           ((names[row["path"]], registration, row["path"]) for row in todo))
+            todo = [row for row in todo if db.execute(
+                "update copies set aside=? where registration=? and path=? and aside is ?",
+                (names[row["path"]], registration, row["path"], row["aside"])).rowcount]
         settled, gone, kept = [], [], []
         for n, row in enumerate(todo):
             if stop():  # the period may have been changed after the last copy
@@ -395,8 +393,8 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
                     kept.append(row["path"])
         with db:
             db.executemany("delete from copies where registration=? and path=?", ((registration, path) for path in settled))
-            db.executemany("update copies set aside=null where registration=? and path=?",
-                           ((registration, path) for path in kept + gone))
+            db.executemany("update copies set aside=null where registration=? and path=? and aside=?",
+                           ((registration, path, names[path]) for path in kept + gone))
         _forget(db, registration, output, fd, gone)
     if not stop():
         _remove_empty_folders(db, own, root_ino, fd, since, cutoff, inputs)
@@ -470,8 +468,10 @@ def waiting(db, registration, output, fd):
     """{private name: recorded path, or "" without a record} of the first files an interrupted check renamed and nobody
     could give their own name back yet: their folder is gone, or their record is."""
     names = sorted(name for name in os.listdir(fd) if name.startswith(ASIDE))[:20]
-    return {name: (db.execute("select path from copies where registration=? and output=? and aside=?",
-                              (registration, str(output), name)).fetchone() or ("",))[0] for name in names}
+    found = {name: (db.execute("select path from copies where registration=? and output=? and aside=?",
+                               (registration, str(output), name)).fetchone() or ("",))[0] for name in names}
+    # (The mover holds one for a moment, on its way into the pass folder.)
+    return {name: path for name, path in found.items() if not (path and copy_records.is_moving(output, path))}
 
 
 def forget_missing(db, registration, output, fd, before, stop=lambda: False):
@@ -558,40 +558,53 @@ def _there(fd, row):
 
 def _question(db, registration, output, fd, now, at, previous):
     """What an administrator has to confirm before this check may delete, or None. It asks when it would remove more than
-    half of the copies on record of this output folder, and at least ``MANY`` of them. Fewer are asked about when the
+    half of the copies that are in this output folder now, and at least ``MANY`` of them. Fewer are asked about when the
     clock has gone on by the whole period or more since the last check that looked at the period: then also a copy that
-    was written just before that check is over. A question that was asked stays until it is answered or nothing is due.
+    was written just before that check is over. A record whose file is gone counts on neither side, and a file that
+    cannot be looked at counts as one that would go.
 
-    An answer covers the copies that were over when it was given, as long as they are no more than it named."""
+    The copies a question was asked about wait for its answer: whatever arrives meanwhile, they are free again only when
+    they are no longer over. An answer covers the copies that were over when it was given, as long as they are no more
+    than it named."""
     own, cutoff = (registration, str(output), os.fstat(fd).st_ino), at - now.days * 86400
-    total, newest, due = db.execute(
-        """select count(*), max(written_at), count(*) filter(where written_at>? and written_at<=?) from copies
-           where registration=? and output=? and root_ino=?""", (now.since, cutoff, *own)).fetchone()
-    seen = previous.get("comparedAt", previous.get("checkedAt"))
-    alert = bool(previous.get("question")) or seen is not None and at - seen >= now.days * 86400
-    if not due or due * 2 <= total or due < MANY and not alert:
+    over = "written_at>? and written_at<=?"
+    mine = "from copies where registration=? and output=? and root_ino=?"
+    due = db.execute(f"select count(*) {mine} and {over}", (*own, now.since, cutoff)).fetchone()[0]
+    seen, before = previous.get("comparedAt", previous.get("checkedAt")), previous.get("question")
+    alert = bool(before) or seen is not None and at - seen >= now.days * 86400
+    if not due or due < MANY and not alert:
         return None
-    there = []
-    for row in db.execute("""select * from copies where written_at>? and written_at<=? and registration=? and output=?
-                             and root_ino=? order by written_at""", (now.since, cutoff, *own)):
-        try:
-            if row["aside"] is not None and _still_aside(fd, row["aside"]) or _there(fd, row):
-                there.append(row["written_at"])
-            elif _gone(fd, row, Inputs(())):
-                total -= 1
-        except OSError:
-            continue  # it could not be removed either
+
+    def there(rows, unknown):
+        for row in rows:
+            try:
+                if row["aside"] is not None and _still_aside(fd, row["aside"]) or _there(fd, row):
+                    yield row["written_at"]
+            except OSError:
+                if unknown:
+                    yield row["written_at"]
+
+    going = list(there(db.execute(f"select * {mine} and {over}", (*own, now.since, cutoff)), True))
     answers = [(row["until"], row["count"]) for row in db.execute(
         "select until,count from answers where registration=? and output=?", own[:2])]
     if now.answered is not None:
         answers.append((now.answered - now.days * 86400, now.included))
-    asked = list(there)
+    asked = going
     for until, count in answers:
-        if sum(written <= until for written in there) <= count:
+        if sum(written <= until for written in going) <= count:
             asked = [written for written in asked if written > until]
-    if len(asked) * 2 <= total or len(asked) < MANY and not alert:
+    if not asked or len(asked) < MANY and not alert:
         return None
-    return dict(count=len(there), total=total, serverTime=at, newestAt=newest, until=cutoff)
+    asked_before = bool(before) and any(written <= before["until"] for written in asked)
+    answered, staying = len(going) - len(asked), []
+    for written in there(db.execute(f"select * {mine} and not ({over})", (*own, now.since, cutoff)), False):
+        staying.append(written)
+        if not asked_before and answered + len(staying) >= len(asked):
+            return None
+    if not asked_before and answered >= len(asked):
+        return None
+    return dict(count=len(going), total=len(going) + len(staying), serverTime=at, newestAt=max(going + staying),
+                until=cutoff)
 
 
 def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):

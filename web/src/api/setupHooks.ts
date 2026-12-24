@@ -84,6 +84,7 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       projectsChecked: total('projectsChecked'),
       projectsWithIssues: total('projectsWithIssues'),
       stoppedInputs: total('stoppedInputs'),
+      copiesWaiting: list.flatMap((page) => page.copiesWaiting ?? []),
       failedAlerts: total('failedAlerts'),
       retryingAlerts: total('retryingAlerts'),
       heldAlerts: total('heldAlerts'),

@@ -42,6 +42,7 @@ export function createFakeSetup(opts: {
   team: boolean;
   upgradeBlocked?: boolean;
   copiesQuestion?: boolean;
+  unreadable?: boolean;
   operating?: () => Array<{ projectId: string; projectName: string; modelId: string }>;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
@@ -171,6 +172,22 @@ export function createFakeSetup(opts: {
           ),
           nextFits: !opts.diskFull,
           upgradesToRemove: [],
+          ...(opts.unreadable && {
+            withoutRecord: [
+              {
+                name: 'before-upgrade-20261102T010000Z.tar.gz',
+                folder: 'backups',
+                bytes: 41_300_000_000,
+              },
+            ],
+            damaged: [
+              {
+                name: '20261219T180000000000000Z.tar.gz',
+                folder: 'backups/scheduled',
+                bytes: 42_100_000_000,
+              },
+            ],
+          }),
         }
       : null,
   });
@@ -239,6 +256,19 @@ export function createFakeSetup(opts: {
                 },
               ],
               photosTotal: blocked ? 3 : 2,
+              unreadRecords: opts.unreadable
+                ? [
+                    {
+                      projectId: target.projectId,
+                      projectName: target.projectName,
+                      total: 12,
+                      records: Array.from(
+                        { length: 12 },
+                        (_, n) => `${'7c1e4ab2'.repeat(4)}-${n + 1}`,
+                      ),
+                    },
+                  ]
+                : [],
               approval,
             },
           ]
@@ -480,10 +510,17 @@ export function createFakeSetup(opts: {
           freeBytes: (opts.diskFull ? 8 : 312) * GB,
           minimumFreeBytes: 20 * GB,
           lowSpace: opts.diskFull,
+          copyQuestions:
+            removal === 'asked'
+              ? [{ name: '검사 결과 보관', output: '/srv/inspection/sorted', ...REMOVAL }]
+              : [],
         },
         backup: backups(),
         alerts: {
-          storageIssues: opts.diskFull ? ['low_disk_space'] : [],
+          storageIssues: [
+            ...(opts.diskFull ? ['low_disk_space'] : []),
+            ...(removal === 'asked' ? ['copies_confirm'] : []),
+          ],
           failedAlerts: 0,
           stoppedInputs: 0,
           projectsWithIssues: 0,
@@ -599,7 +636,7 @@ export function createFakeSetup(opts: {
     },
     async confirmCopyRemoval(password, _name, count) {
       await sleep(120 / opts.speedUp);
-      confirmed(password);
+      if (opts.team) confirmed(password);
       if (removal !== 'asked' || count !== REMOVAL.count)
         throw fail('copy_removal_not_waiting', '확인을 기다리는 사본 정리가 없습니다.');
       removal = 'confirmed';

@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { CopyReport } from '../../api/setup';
 import { copyReports as M } from '../../messages.adminSetup';
@@ -10,7 +11,12 @@ vi.mock('../../api/setupHooks', () => ({
   useConfirmCopyRemoval: () => ({ isPending: false, error: null, mutate: vi.fn() }),
 }));
 
-const page = (team = true) => renderToStaticMarkup(<CopyReportCard team={team} />);
+const page = (team = true) =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <CopyReportCard team={team} />
+    </MemoryRouter>,
+  );
 
 describe('검사 사본 정리', () => {
   it('출력 폴더마다 지운 수와 남긴 수를 이유와 함께 보인다', () => {
@@ -98,9 +104,11 @@ describe('검사 사본 정리', () => {
     expect(html).toContain(M.question.confirm(1_250));
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[^<]*(<[^>]*>)*사본 지우기/);
     expect(html).toContain(M.leftValue(M.reasons.unconfirmed!, 1_250));
-    // 비밀번호로 확인할 관리자가 없는 설치에는 입력 칸을 보이지 않는다.
+    expect(html).toContain(M.question.waits);
+    expect(html).toContain('type="password"');
+    // 계정이 없는 설치에서는 화면을 쓰는 사람이 비밀번호 없이 답한다.
     expect(page(false)).not.toContain('type="password"');
-    expect(page(false)).toContain(M.question.team);
+    expect(page(false)).toContain(M.question.confirm(1_250));
   });
 
   it('확인한 뒤에는 다시 묻지 않는다', () => {

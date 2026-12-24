@@ -917,9 +917,11 @@ export const overview = {
     stateNoted: '파일 확인 필요',
     /** 옮기지 못한 까닭. 여기에 없는 까닭은 적지 않는다 */
     why: {
-      copy_not_on_record: '서버가 만든 사본인지 확인하지 못해 합격 폴더에 넣지 않음',
+      copy_not_on_record: '서버가 만든 사본인지 확인하지 못해 옮기지 않음',
       copy_name_taken: '옮길 폴더에 이름이 같은 다른 파일이 있음',
-      folder_changed: '사본을 만든 폴더가 아닌 다른 폴더가 같은 경로에 있음',
+      folder_changed: '사본을 만든 폴더가 아닌 다른 폴더가 연결되어 있음',
+      folder_changed_name_taken:
+        '사본을 만든 폴더가 아닌 다른 폴더가 연결되어 있고, 그 합격 폴더에 이름이 같은 다른 파일이 있음. 파일을 먼저 확인하십시오',
       timeout: '폴더가 응답하지 않음',
       PermissionError: '폴더를 읽거나 쓸 권한이 없음',
     } as Record<string, string>,
@@ -928,6 +930,9 @@ export const overview = {
       `이름이 같은 다른 파일(${taken})이 있어 합격 폴더의 사본을 다른 이름으로 옮김${path ? `: ${path}` : ''}`,
     stage: (path: string | null | undefined) =>
       `중단된 판정별 복사의 준비 폴더(${path})에 서버가 만들지 않은 파일이 있어 지우지 않음`,
+    /** 판정 기록 파일을 이전 것으로 되돌린 뒤, 기록은 합격 폴더라고 하지만 다른 폴더에 있는 사본 */
+    elsewhere:
+      '되돌린 판정 기록과 사본의 위치가 다름. 기록에 없는 판정이 옮겼을 수 있어 합격 폴더에 다시 넣지 않음. 사진을 확인하고 다시 판정하면 옮김',
     /** 옮기지 못한 사본이 지금 있는 폴더와 옮길 폴더. 아직 찾아보지 못했으면 지금 있는 폴더를 모른다 */
     way: (place: string | null | undefined, target: string) =>
       place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,
@@ -939,6 +944,9 @@ export const overview = {
       `합격 폴더에 없던 사본 가운데 ${num(count)}장은 담당자가 확인한 내용을 기록했습니다.`,
     acknowledge: '확인 내용 기록',
     acknowledgeShown: (count: number) => `합격 폴더에 없는 ${num(count)}장 한꺼번에 기록`,
+    /** 사본을 만든 폴더가 연결되어 있지 않은 줄을 출력 폴더별로 한꺼번에 기록 */
+    acknowledgeAway: (folder: string, count: number) =>
+      `${folder}: 앞서 연결했던 폴더의 사본 ${num(count)}장 한꺼번에 기록`,
     askManager:
       '해당 부품을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
     askManagerNoted:
@@ -949,6 +957,9 @@ export const overview = {
       count === 1
         ? `${names[0]}의 사본에 대해 확인한 내용을 기록합니다.`
         : `${names.slice(0, 3).join(', ')}${count > 3 ? ` 외 ${num(count - 3)}장` : ''}의 사본에 대해 확인한 내용을 기록합니다.`,
+    /** 옮기지 못한 사본을 기록할 때 */
+    awayHint:
+      '사본을 만든 폴더가 연결되어 있지 않습니다. 기록하면 목록에서만 빠지고, 서버는 그 폴더가 다시 연결되면 사본을 판정에 맞는 폴더로 옮깁니다. 바뀐 폴더와 해당 부품을 어떻게 확인했는지 입력하십시오.',
     noteLabel: '확인한 내용',
     noteHint:
       '해당 부품이나 파일을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 사본은 알림에서 빠집니다.',
@@ -1024,6 +1035,9 @@ export const overview = {
       pass_copy_missing: '거둔 합격의 사본 없음',
       line_pass_withdrawn: '라인 합격의 근거 판정 변경',
       passes_changed: '여러 기록의 합격 변경',
+      copies_confirm: '검사 사본 정리 확인 필요',
+      copies_not_written: '검사 사본 저장 대기',
+      backups_unreadable: '최근 백업을 읽을 수 없음',
     },
     delivery: (id: number) => `전송 번호 ${id}`,
     detail: (at: string, attempts: number, zone: string) =>
@@ -1039,7 +1053,16 @@ export const overview = {
         '승인된 사전 학습 파일 사용을 확인할 수 없어 운영 모델 지정이 해제되었습니다.',
       backup_overdue: '예정된 시간 안에 백업이 완료되지 않았습니다.',
       low_disk_space: '데이터 디스크의 여유 공간이 부족합니다.',
+      backups_unreadable: '가장 최근 백업을 끝까지 읽을 수 없습니다.',
     },
+    copyQuestion: (name: string, count: number) =>
+      `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${num(count)}장. 관리자가 관리 → 저장 공간에서 답해야 합니다.`,
+    copiesWaiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
+      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+        cause === 'full'
+          ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
+          : '출력 폴더를 열거나 쓸 수 없습니다.'
+      } 기다리는 사본 ${num(count)}장.`,
     resumeLine: '라인 입력 재개',
     resumeFailed: '검사 입력을 재개하지 못했습니다.',
     resumeUnknown: '입력 재개 결과를 확인하지 못했습니다.',

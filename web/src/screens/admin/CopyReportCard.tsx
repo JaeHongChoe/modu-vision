@@ -8,6 +8,7 @@ import { ReadFailure } from '../StorageReadNotice';
 import { formatEventTime } from '../../domain/format';
 import { copyReports as M } from '../../messages.adminSetup';
 import { CareForm } from './CareForm';
+import { useSettingsAnchor } from './useSettingsAnchor';
 
 const time = (seconds?: number | null) =>
   seconds == null ? null : formatEventTime(new Date(seconds * 1000).toISOString());
@@ -61,29 +62,30 @@ function RemovalQuestion({
           </tr>
         </tbody>
       </table>
-      <p className="small muted">{team ? Q.keep : Q.team}</p>
-      {team && (
-        <CareForm
-          label={`${Q.title} · ${name}`}
-          submit={Q.submit}
-          danger
-          busy={confirm.isPending}
-          disabled={checked !== count}
-          error={confirm.error}
-          onSubmit={(password) =>
-            confirm.mutate({ password, name, count }, { onError: () => setChecked(null) })
-          }
-        >
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={checked === count}
-              onChange={(event) => setChecked(event.target.checked ? count : null)}
-            />
-            <span>{Q.confirm(count)}</span>
-          </label>
-        </CareForm>
-      )}
+      <p className="small muted">
+        {Q.waits} {Q.keep}
+      </p>
+      <CareForm
+        account={team}
+        label={`${Q.title} · ${name}`}
+        submit={Q.submit}
+        danger
+        busy={confirm.isPending}
+        disabled={checked !== count}
+        error={confirm.error}
+        onSubmit={(password) =>
+          confirm.mutate({ password, name, count }, { onError: () => setChecked(null) })
+        }
+      >
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={checked === count}
+            onChange={(event) => setChecked(event.target.checked ? count : null)}
+          />
+          <span>{Q.confirm(count)}</span>
+        </label>
+      </CareForm>
     </div>
   );
 }
@@ -168,9 +170,10 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
 export function CopyReportCard({ team }: { team: boolean }) {
   const reports = useCopyReports();
   const items = reports.isSuccess ? reports.data.items : null;
+  useSettingsAnchor('copy-reports-title', !reports.isPending, 'start');
   return (
     <section aria-labelledby="copy-reports-title" className="stack copy-reports">
-      <h2 id="copy-reports-title" className="h3">
+      <h2 id="copy-reports-title" className="h3" tabIndex={-1}>
         {M.title}
       </h2>
       <p className="small muted">{M.lead}</p>

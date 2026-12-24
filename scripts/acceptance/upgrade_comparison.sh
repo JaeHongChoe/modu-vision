@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Upgrade between two real releases with really trained models: a release that lets rejects through is blocked and
-# returned, the real release goes through, and a person returns from it. Everything is installed, started and stopped in
-# a private scratch folder; no systemd unit is registered.
+# returned, the real release goes through, and a person returns from it: at once, after a photo was passed and copied, and
+# from the backup. Everything is installed, started and stopped in a private scratch folder; no systemd unit is registered.
 # Usage (development server, private TMPDIR):  upgrade_comparison.sh OLD_COMMIT NEW_COMMIT
 # The service is always stopped. The scratch folder is removed after success and kept after a failure.
 set -euo pipefail
@@ -181,9 +181,69 @@ running "$old"
 [[ $(records) == "$before" ]]
 say "a person returned: ${old:0:12} runs with the same decisions"
 
+# With the new release a person passes a photo that the old one rejected, and copies the inspection into an output folder.
+passed_and_copied() {
+    "$root/controller" stop
+    rm -rf -- "$root/out"
+    mkdir "$root/out"
+    printf '{"output": {"sorted": "%s"}}' "$root/out" > "$root/folders.json"
+    MODU_INSPECTION_FOLDERS="$root/folders.json" MODU_INSPECTION_ROOTS="$root/out" seed - "$MV_DATA" >> "$root/seed.log" 2>&1 <<'PY' || { tail -n 15 "$root/seed.log" >&2; exit 1; }
+import os, sys
+from pathlib import Path
+data = Path(sys.argv[1])
+for variable, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
+                         ("MODU_SPLIT_MANIFEST_DIR", "splits"), ("MODU_THUMBNAIL_CACHE_DIR", "thumbs")):
+    os.environ[variable] = str(data / folder)
+from fastapi.testclient import TestClient
+from backend.api.routes_project import _load_project_unfenced
+from backend.api.v2 import live_copies
+from backend.main import create_app
+folder, = (data / "projects").glob("합성 양불-*")
+app = create_app(project_dir=str(data / "projects"))
+app.state.device_preference = "cpu"
+with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+    def require(response):
+        assert response.is_success, response.text
+        return response.json()
+    base = f"/api/v2/projects/{_load_project_unfenced(folder)['id']}"
+    run, = [base + "/inspections/" + row["id"] for row in require(api.get(base + "/inspections"))["items"]
+            if len(require(api.get(f"{base}/inspections/{row['id']}/photos"))["items"]) == 10]
+    said = dict(decision="OK", revision=0, policyRevision=require(api.get(run))["policyRevision"], override=True)
+    rejected = next(row for row in require(api.get(run + "/photos"))["items"] if row["decision"] is None and row["verdict"] == "NG")
+    require(api.post(f"{run}/photos/{rejected['id']}/decision", json=said))
+    require(api.post(run + "/copy", json={"folder": "sorted"}))
+    live_copies.settle(_load_project_unfenced(folder), wait=None, join=True)
+PY
+    "$root/controller" start
+    running "$new"
+    [[ $(find "$root/out" -path "*/합격/*" -type f | wc -l) == 2 ]] || { find "$root/out" >&2; exit 1; }
+}
+# After the return the photo is a reject again and its copy lies with the rejects; the pass of the old release stays.
+copies_follow() {
+    if [[ $(find "$root/out" -path "*/합격/*" -type f | wc -l) != 1 || $(find "$root/out" -type f | wc -l) != 10 ||
+          -n $(find "$root/out" -name ".*" -print -quit) ]] || ! grep -q "합격 폴더의 사본 1장을 뺐습니다" "$1"; then
+        find "$root/out" >&2; tail -60 "$1" >&2; exit 1
+    fi
+}
+
+rc=0; upgrade "$new" copied || rc=$?
+[[ $rc == 0 ]] || { echo "the second upgrade ended with $rc" >&2; tail -40 "$root/copied.log" >&2; exit 1; }
+passed_and_copied
+rc=0; deploy/upgrade --return "$PWD" "$root/controller" > "$root/copies.log" 2>&1 || rc=$?
+cat "$root/copies.log"
+[[ $rc == 3 ]]
+digest=$(sed -n 's/.*--accept-loss \([0-9a-f]\{16\}\).*/\1/p' "$root/copies.log" | tail -1)
+rc=0; deploy/upgrade --return --accept-loss "$digest" "$PWD" "$root/controller" > "$root/copies.log" 2>&1 || rc=$?
+[[ $rc == 0 ]] || { tail -60 "$root/copies.log" >&2; exit 1; }
+running "$old"
+[[ $(records) == "$before" ]]
+copies_follow "$root/copies.log"
+say "a person returned after a pass was copied: its file left the pass folder"
+
 # The same once the copy is gone: it is made again from the backup, which holds neither the private key nor the runtimes.
 rc=0; upgrade "$new" again || rc=$?
-[[ $rc == 0 ]] || { echo "the second upgrade ended with $rc" >&2; tail -40 "$root/again.log" >&2; exit 1; }
+[[ $rc == 0 ]] || { echo "the third upgrade ended with $rc" >&2; tail -40 "$root/again.log" >&2; exit 1; }
+passed_and_copied
 deploy/upgrade --discard-previous "$PWD"
 rc=0; deploy/upgrade --return "$PWD" "$root/controller" > "$root/from-backup.log" 2>&1 || rc=$?
 name=$(sed -n 's/.* --from-backup \([^ ]*\) .*/\1/p' "$root/from-backup.log" | head -1)
@@ -197,6 +257,7 @@ rc=0; deploy/upgrade --return ${digest:+--accept-loss "$digest"} "$PWD" "$root/c
 [[ $rc == 0 ]] || { tail -60 "$root/from-backup.log" >&2; exit 1; }
 running "$old"
 [[ $(records) == "$before" ]]
+copies_follow "$root/from-backup.log"
 say "a person returned from the backup $name: ${old:0:12} runs with the same decisions"
 stop_service
 trap - EXIT

@@ -418,18 +418,63 @@ def pending_rows(request, project, root, recipe, db, load_model):
         if not options or request.app.state.inspection_shutdown.is_set():
             return
         if options.get("copyTo"):
-            with registry.registered(request, "output", options["copyTo"]) as (path, fd):
-                try:
-                    copy_watch_results(root, db, fd, recipe=recipe, project=project,
-                                       records=copy_records.Output(request, options["copyTo"], path, fd))
-                    live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
-                except ApiV2Error as exc:
-                    if exc.code != "disk_nearly_full":
-                        raise
-                    logging.warning("%s", exc.message)
-                    request.app.state.inspection_shutdown.wait(10)
-                    continue
+            if not write_watch_copies(request, project, root, db, recipe):
+                request.app.state.inspection_shutdown.wait(10)
+                continue
         request.app.state.inspection_shutdown.wait(.25)
+
+
+def write_watch_copies(request, project, root, db, recipe):
+    """Copy what is judged into the output folder of the watch. A full volume is waited for (False). A folder that cannot
+    be opened or written stops the watch, as any other fault of it. Both are written down until the copies are there."""
+    name, path = recipe["watch"]["copyTo"], None
+    try:
+        with registry.registered(request, "output", name) as (path, fd):
+            copy_watch_results(root, db, fd, recipe=recipe, project=project,
+                               records=copy_records.Output(request, name, path, fd))
+            live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
+    except (ApiV2Error, OSError) as exc:
+        refused = isinstance(exc, ApiV2Error)
+        full = exc.code == "disk_nearly_full" if refused else exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        if full or path is None or not refused:
+            _copies_wait(request, db, name, path, "full" if full else "unavailable")
+        if full:
+            logging.warning("%s", exc.message if refused else exc)
+            return False
+        if refused:
+            raise
+        raise ApiV2Error(503, "output_unavailable", f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오.") from exc
+    if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
+            "select 1 from copy_wait").fetchone():
+        db.execute("delete from copy_wait")
+        db.commit()
+    return True
+
+
+def _copies_wait(request, db, name, path, cause):
+    if db.in_transaction:
+        db.rollback()
+    if path is None:
+        with registry.registry(request) as folders:
+            row = folders.execute("select output from folders where name=?", (name,)).fetchone()
+        path = row["output"] if row else None
+    db.execute("create table if not exists copy_wait(name text, output text, cause text, at text)")
+    if (before := db.execute("select name,output,cause from copy_wait").fetchone()) is None or tuple(before) != (
+            name, path and str(path), cause):
+        db.execute("delete from copy_wait")
+        db.execute("insert into copy_wait values(?,?,?,?)", (name, path and str(path), cause,
+                                                             datetime.now(timezone.utc).isoformat()))
+    db.commit()
+
+
+def waiting_copies(db):
+    """The copies a watch could not write yet: {name, output, cause, since, count}, or None."""
+    if not db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone():
+        return None
+    row = db.execute("select name,output,cause,at from copy_wait").fetchone()
+    count = db.execute("""select count(*) from photos join snapshots on photos.id=snapshots.pid
+                          where result is not null and copied=0""").fetchone()[0]
+    return dict(name=row[0], output=row[1], cause=row[2], since=row[3], count=count) if row and count else None
 
 
 def copy_photo_name(dest, prefix, original):
@@ -515,7 +560,8 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, record
         if records is not None and place is not None:
             # Last, and outside the locks: until the row above is committed no change of the verdict can move the
             # copy, so nothing waits for this record. The mover may have taken it to another folder meanwhile.
-            label, name = place
+            label, name, number = place
+            written = replace(written, ino=number) if number else written
             records.wrote([(f"{_copy_folder(output_fd, label, name, written)}/{name}", written)])
 
 
@@ -531,8 +577,9 @@ def _copy_folder(output_fd, label, name, written):
 
 def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, project):
     """The staged bytes become the copy in the folder of the photo's verdict. The caller holds the project lock and
-    commits. The file is in the stored list before it is visible (``live_copies.plan``). Returns its folder and name, or
-    None when the copy that an earlier attempt left is the one that counts: nobody knows any more who wrote that file."""
+    commits. The file is in the stored list before it is visible (``live_copies.plan``). A name that is taken stays with the
+    file that has it, and the copy gets a free one. Returns its folder, its name, and its number if it had to be copied
+    (``live_copies._rename``), or None when the copy that an earlier attempt left is the one that counts."""
     pid, prefix = row["id"], f"{root.name}-{row['id']}-"
     listed = project is not None and recipe.get("mode") != "sorting"
 
@@ -551,21 +598,26 @@ def _publish_watch_copy(root, db, output_fd, temporary, row, limit, recipe, proj
         live_copies.copied(db, pid, *earlier)
         live_copies.found_again(project, db, root, pid, earlier[0])
         return None
+    free = None
     while True:
         label = label_now()
         with child_directory(output_fd, label) as dest:
-            name = copy_photo_name(dest, prefix, row["name"])
+            name = free or copy_photo_name(dest, prefix, row["name"])
             if listed:
                 live_copies.plan(db, root.name, recipe["watch"]["copyTo"], [(pid, name, row["name"], label)])
                 db.commit()
                 decision_records.begin_run_write(db, root)
                 if label_now() != label:   # changed while the list was stored (the ledger was free for a moment)
                     continue
-            os.replace(temporary, name, src_dir_fd=output_fd, dst_dir_fd=dest)
+            try:
+                number = live_copies._rename(temporary, output_fd, name, dest)
+            except FileExistsError:
+                free = live_copies._free_name(copy_photo_name(dest, prefix, row["name"]), dest)
+                continue
         live_copies.copied(db, pid, label, name)
         if listed:
             live_copies.published(db, root.name, pid=pid)
-        return label, name
+        return label, name, number
 
 
 def recover_watches(app):
@@ -3062,10 +3114,14 @@ def copy_file(source, dest_fd, name):
         check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
-            with os.fdopen(handle, "wb") as output:
-                while chunk := stream.read(1 << 20):
-                    content.update(chunk)
-                    output.write(chunk)
+            try:
+                with os.fdopen(handle, "wb") as output:
+                    while chunk := stream.read(1 << 20):
+                        content.update(chunk)
+                        output.write(chunk)
+            except BaseException:
+                os.unlink(name, dir_fd=dest_fd)   # half a photo, and nobody else's
+                raise
             info = os.stat(name, dir_fd=dest_fd, follow_symlinks=False)
             return copy_records.Written(info.st_size, info.st_mtime_ns, info.st_ino, content.hexdigest(), at)
         except OSError as exc:
@@ -3182,6 +3238,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
     missing = 0
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
+    prepared, snapshot = [], None   # (folder, file name, stored photo)
     try:
         from .lifecycle import check_space
 
@@ -3204,6 +3261,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     continue
                 with child_directory(stage_fd, label) as dest:
                     file_name = copy_photo_name(dest, f"{prefix}{pid}-", name)
+                    prepared.append((label, file_name, src))
                     written.append((label, file_name, copy_file(src, dest, file_name)))
                     folders[f"/{label}"] = os.fstat(dest).st_ino
                 files.append((pid, file_name, name, label))
@@ -3265,8 +3323,11 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                 # From here on every file follows its record (``live_copies.take_back``). What became a pass while the
                 # files were written was not listed yet when it did.
                 live_copies.compare(project, "c.run=? and c.snapshot=?", (root.name, snapshot))
-    finally:
-        shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
+    except BaseException:
+        # As after a stop: what the server prepared goes, and what somebody else put there stays and is named.
+        live_copies.not_published(project, root.name, folder, snapshot or stage, stage, parent_fd, prepared,
+                                  listed=[(pid, name) for pid, _, name, _ in files])
+        raise
     if listed:
         live_copies.settle(project)
     return dict(folder=folder, snapshot=snapshot, copied=copied)

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
+from . import alert_mail, alert_retries, copy_records, designation, decision_records, field_evidence, inspection, line_commissioning, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -21,6 +21,16 @@ from .errors import ApiV2Error, not_found
 router = APIRouter(prefix="/projects/{project_id}")
 DEFAULT_EXPECTED_INTERVAL = 300
 MAX_SAFE_INTEGER = 2**53 - 1
+
+
+class CopiesWaiting(BaseModel):
+    """Copies a watch has not written yet, because the volume of its output folder is full or the folder cannot be opened
+    or written. It ends when they are written."""
+    name: str
+    output: str | None
+    cause: Literal["full", "unavailable"]
+    since: str
+    count: int = Field(ge=1)
 
 
 class InputSource(BaseModel):
@@ -35,9 +45,13 @@ class InputSource(BaseModel):
     stopReason: str | None = None
     canResume: bool = False
     duplicateFrames: watch.DuplicateFrames | None = None
+    copiesWaiting: CopiesWaiting | None = None
 
 
-StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed"]
+# copies_confirm: a clean-up waits for an administrator (copyQuestions). copies_not_written: the volume of an output
+# folder is full or away (InputSource.copiesWaiting). backups_unreadable: the newest backup cannot be read to its end.
+StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed",
+                       "copies_confirm", "copies_not_written", "backups_unreadable"]
 
 
 class FailedAlert(BaseModel):
@@ -144,8 +158,9 @@ class PassCopyIssue(BaseModel):
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in.
     place: str | None = None
     target: str | None = None
-    # Why it waits or was noted: ``live_copies`` (copy_not_on_record, copy_name_taken, folder_changed, stage_left), else
-    # the code or the name of the error of the last attempt. Absent: not tried yet.
+    # Why it waits or was noted: ``live_copies`` (copy_not_on_record, copy_name_taken, folder_changed,
+    # folder_changed_name_taken, stage_left, elsewhere), else the code or the name of the error of the last attempt. Absent: not
+    # tried yet. A waiting copy can be acknowledged for ``folder_changed`` only.
     reason: str | None = None
     # Noted, both below the output folder: where the file or the hidden folder lies, and the file that had the name.
     path: str | None = None
@@ -159,7 +174,8 @@ class PassCopyIssues(BaseModel):
     it). ``waiting``: it lies in another folder than its verdict says, because the output folder could not be written
     yet, or because the server cannot prove that the file is its own copy; the server tries again. ``noted``: a person has
     to look at the output folder: a copy left the pass folder under another name because a file of somebody had its own,
-    or a hidden folder of an interrupted copy holds files the server did not put there."""
+    or a hidden folder of an interrupted copy holds files the server did not put there; or, with the reason ``elsewhere``,
+    the photo is a pass and its file lies in ``place`` after an older ledger was put back, until somebody judges it again."""
     missing: int
     waiting: int
     noted: int = 0
@@ -310,6 +326,8 @@ class OperationsStatus(BaseModel):
     watches: list[InputSource]
     lineKeys: list[InputSource]
     storageIssues: list[StorageIssue] = Field(default_factory=list)
+    # The clean-ups of the output folders of this server that wait for an administrator.
+    copyQuestions: list[copy_records.OpenQuestion] = Field(default_factory=list)
     backupScheduleRequired: bool = False
     passCriterion: OverviewPassCriterion | None = None
     passCriterionRevision: str | None = None
@@ -413,6 +431,7 @@ def _watch_source(project, root, active, default, now):
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]
         duplicates = watch.duplicate_frames(db)
+        copies = inspection.waiting_copies(db)
         activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
                     if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
                     else None)
@@ -422,7 +441,7 @@ def _watch_source(project, root, active, default, now):
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
     return dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
-                canResume=bool(error), duplicateFrames=duplicates)
+                canResume=bool(error), duplicateFrames=duplicates, copiesWaiting=copies)
 
 
 def catalog_state(project):
@@ -440,13 +459,16 @@ def status(project, *, now=None, state=None):
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
     default = expected_interval()
-    issues = storage_issues(Path(project["project_dir"]).parent.parent, now)
+    data = Path(project["project_dir"]).parent.parent
+    issues = storage_issues(data, now)
     if state.get("designationRemoval"):
         issues.append("designation_removed")
     needs_label = bool(state.get("normalLabelRequired"))
-    return dict(activeModelId=active, normalLabelRequired=needs_label,
-                watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
-                storageIssues=issues,
+    watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now)
+    if any(row["copiesWaiting"] for row in watches):
+        issues.append("copies_not_written")
+    return dict(activeModelId=active, normalLabelRequired=needs_label, watches=watches, storageIssues=issues,
+                copyQuestions=copy_records.open_questions(data) if "copies_confirm" in issues else [],
                 lineKeys=[dict(input_status(kid, model, active, last, armed, default,
                                             "stopped" if revoked or error or needs_label else "running", now=now),
                                displayName=name if line_keys.readable_name(name) else kid[:8],
@@ -575,7 +597,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
 
 @router.post("/operations-status/pass-copies/acknowledge", openapi_extra=policy("direct", PassCopyAcknowledgement))
 def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAcknowledgement) -> PassCopyAcknowledged:
-    """A manager or administrator records that the part behind a missing pass copy was dealt with."""
+    """A manager or administrator records that the part behind a missing pass copy was dealt with, or that the folder a
+    waiting copy was put in is not the one connected now."""
     from . import access, live_copies
 
     project = routes._project(request)
@@ -660,7 +683,28 @@ STORAGE_MESSAGES = {
     "backup_failed": "예약 백업이 실패했습니다. 백업 로그를 확인하십시오.",
     "backup_overdue": "예정된 시간 안에 백업이 완료되지 않았습니다.",
     "low_disk_space": "데이터 디스크의 여유 공간이 부족합니다.",
+    "backups_unreadable": "가장 최근 백업을 끝까지 읽을 수 없습니다. 읽을 수 있는 백업을 확인할 때까지 이전 백업을 지우지 않습니다.",
 }
+COPIES_WAIT = {
+    "full": "출력 폴더가 있는 디스크의 여유 공간이 부족합니다.",
+    "unavailable": "출력 폴더를 열거나 쓸 수 없습니다.",
+}
+
+
+def _storage_notices(current):
+    """{(kind, id): (type, message)} of what is wrong with the storage. Each output folder is told of on its own."""
+    found = {("storage", issue): (issue, STORAGE_MESSAGES[issue])
+             for issue in current["storageIssues"] if issue in STORAGE_MESSAGES}
+    for row in current["copyQuestions"]:
+        found["copies_confirm", row["name"]] = "copies_confirm", (
+            f"출력 폴더 ‘{row['name']}’의 사본 정리가 확인을 기다립니다. 지울 사본 {row['count']:,}장 · "
+            f"폴더에 있는 사본 {row['total']:,}장. 관리 → 저장 공간의 검사 사본 정리에서 답하십시오.")
+    for source in current["watches"]:
+        if row := source["copiesWaiting"]:
+            found["copies_not_written", source["id"]] = "copies_not_written", (
+                f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]} "
+                f"기다리는 사본 {row['count']:,}장.")
+    return found
 
 
 def storage_issues(root, now):
@@ -671,6 +715,10 @@ def storage_issues(root, now):
     _, free, minimum = capacity(root)
     if free < minimum:
         issues.append("low_disk_space")
+    if copy_records.open_questions(root):
+        issues.append("copies_confirm")
+    if backup_schedule.unread_backups(root):
+        issues.append("backups_unreadable")
 
     max_age = backup_schedule.alert_age(root) or 0
     failed_at, _ = backup_schedule.failure(root)
@@ -712,9 +760,8 @@ def queue_alerts(project, *, now=None):
         return
     active = {(kind, row["id"]): (row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
-    active.update({("storage", issue): (None, dict(
-        type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
-    )) for issue in current["storageIssues"]})
+    active.update({key: (None, dict(type=kind, project=project["id"], time=timestamp(now), message=message))
+                   for key, (kind, message) in _storage_notices(current).items()})
     with decision_records.connection(directory) as db:
         if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):
