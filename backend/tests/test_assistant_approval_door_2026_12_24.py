@@ -163,7 +163,8 @@ def test_a_line_record_without_its_photo_names_the_part(session):  # noqa: F811
     line_record(project, pid, "b" * 32, "재검", 42)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("delete from mes.field_images")
-        db.execute("update mes.decisions set body=json_set(body,'$.fieldImageAvailable',json('false'))")
+        db.execute("update mes.decisions set body=json_set(body,'$.fieldImageAvailable',json('false'),"
+                   "'$.fieldAssignment',json('{\"stream\":\"audit\"}'))")
     assert "부품을 확인" in no_card(session, pid, "합격으로 확정하십시오.", (
         "confirm_line", dict(project_id=pid, decision_id="b" * 32, body=dict(revision=0, verdict="OK"))),
         screen="line", decision="b" * 32)
@@ -286,17 +287,20 @@ def test_there_is_no_card_for_a_designation(session, monkeypatch, missed):  # no
     assert after.get("designationHistory") == before.get("designationHistory")
 
 
+RELEASE = dict(enabled=True, reason="miss_bound_exceeded", threshold=.5)
+
+
 def test_a_release_of_the_exception_has_no_card_and_a_withdrawal_has_one(session):  # noqa: F811
     pid, project, mid = finished_model(session)
     for written in ({}, dict(writtenReason=INVENTED)):
         assert "모델 번호 abcd12" in no_card(session, pid, "자동 합격 예외를 허용하십시오.", (
-            "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(enabled=True, **written))), screen="result")
+            "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(RELEASE, **written))), screen="result")
     _, card = propose(session, pid, "자동 합격 예외를 해제하십시오.", (
-        "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(enabled=False))))
+        "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(RELEASE, enabled=False))))
     assert card["type"] == "approval" and card["target"]["enabled"] is False, card
 
 
-@pytest.mark.parametrize(("tool", "body"), [("activate_model", {}), ("anomaly_auto_ok", dict(enabled=True))])
+@pytest.mark.parametrize(("tool", "body"), [("activate_model", {}), ("anomaly_auto_ok", RELEASE)])
 def test_a_model_that_is_not_there_is_not_named(session, tool, body):  # noqa: F811
     pid, _, _ = finished_model(session)
     _, end = propose(session, pid, "모델을 바꾸십시오.", (tool, dict(model_id="job_none0000", project_id=pid, body=body)))

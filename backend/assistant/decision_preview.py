@@ -223,9 +223,10 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         basis, unreadable = line_inference.decision_basis(db, item)
     known = (basis is not None
              and item.get("project") == target["project_id"] and item.get("decisionId") == target["decision_id"])
+    shown = basis == "photo" and not item.get("capture")   # a photo that is not proven to show the part decides nothing
     if known and target["verdict"] == "OK":
         # The same for every record and reader, so it tells nobody whether this one waits for a second person.
-        raise own_page.line_pass(target["decision_id"], _text(item.get("name")), basis == "photo")
+        raise own_page.line_pass(target["decision_id"], _text(item.get("name")), shown)
     # The statement that the part itself was checked is made on the review screen only.
     stated = target.get("partChecked") or target.get("note")
     _require(not (item.get("capture") and stated), UNPROVEN)
@@ -271,7 +272,7 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         if undoing:
             initial = outcome["verdict"]
             if initial == "OK" and now(item) != "OK":
-                raise own_page.line_pass(target["decision_id"], _text(item.get("name")), basis == "photo")
+                raise own_page.line_pass(target["decision_id"], _text(item.get("name")), shown)
     view = {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
             "recordedAt": _text(item.get("time")), "imageAvailable": basis == "photo",
             "revision": len(history), "previous": previous, "initial": initial, "standing": now(item)}
@@ -331,6 +332,18 @@ def _agreement_back(db, state, target, view, actor, sorting):
     return True
 
 
+def _refuse_pass(db, target, name):
+    """The same words for every photo and reader, so they tell nobody whether this one waits for a second person."""
+    from backend.api.v2 import inspection
+
+    if name != "review_inspection" or target["decision"] != "OK":
+        return
+    row = inspection.photo(db, target["pid"])
+    recipe = inspection.photo_recipe(db, json.loads(db.execute("select spec from run").fetchone()[0]), target["pid"])
+    if recipe.get("mode") != "sorting" and not inspection.failed(row):
+        raise own_page.photo_pass(target["jid"], target["pid"], _text(row["name"]))
+
+
 def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, reader=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
@@ -354,8 +367,6 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     previous = row.get("decision")
     failed = inspection.failed(row)
     sorting = recipe.get("mode") == "sorting"
-    if name == "review_inspection" and target["decision"] == "OK" and not sorting and not failed:
-        raise own_page.photo_pass(jid, pid, _text(row["name"]))
     initial = row.get("verdict")
     class_prediction = sorting and initial is None
     if class_prediction:
@@ -516,6 +527,7 @@ def decision_preview(core, user, name, target):
                 with inspection.connection(root) as db:
                     decision_records.attach(db, directory)
                     db.execute("begin")
+                    _refuse_pass(db, target, name)
                     plain = access.plain_reader(state, user)
                     waits = (plain and json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting"
                              and bool(review_claims.hidden_checks(db, state, target["jid"], plain, [target["pid"]])))

@@ -90,7 +90,6 @@ def test_saturated_false_pass_cannot_be_fixed_with_a_higher_cutoff():
 def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     import os
     import pytest
-    from backend.api.v2 import store
     from backend.tests.test_api_v2 import imported
     from backend.tests.test_getitune_journey import live_daemon
 
@@ -121,7 +120,9 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert held_out["missed"] == result["evaluationFacts"]["missed"]
         assert "testCounts" not in current
         assert dict(current, testCounts=held_out) == dict(policy, releaseRevision=current["releaseRevision"])
-        changed = api.patch(base, json={"reviewThreshold": .99}).json()["validationPolicy"]
+        # Without a training cutoff the threshold in force is 1: anything below it would be looser and is refused.
+        assert api.patch(base, json={"reviewThreshold": .99}).json()["code"] == "looser_pass_rule"
+        changed = api.patch(base, json={"reviewThreshold": 1}).json()["validationPolicy"]
         assert changed["releaseRevision"] != current["releaseRevision"]
         assert changed == api.get(base).json()["validationPolicy"]
         assert changed["reason"] == "no_training_pass_cutoff" and changed["reviewAllNormal"]
@@ -135,12 +136,7 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert metadata["policy"]["threshold"] == policy["effectiveThreshold"]
         assert metadata["policy"]["suspendOK"]
         assert metadata["manifestDigest"] == result["manifestDigest"]
-        # The route refuses the reset, which is looser than .99; a project may still hold such a state.
-        assert api.patch(base, json={"reviewThreshold": None}).json()["code"] == "looser_pass_rule"
-        with store.transaction(dict(project_dir=str(model.parents[3]), task="classification")) as state:
-            state["review_threshold"] = None
-            store.invalidate_pass_exceptions(state, "server", "판정 기준을 되돌렸습니다.")
-        restored = api.get(base).json()["validationPolicy"]
+        restored = api.patch(base, json={"reviewThreshold": None}).json()["validationPolicy"]
         # Restoring a cutoff restores the evidence, never the right to approve from
         # a dialog opened before either edit. Verify the entire policy on a fresh read.
         revision = api.get(base).json()["validationPolicy"]["releaseRevision"]

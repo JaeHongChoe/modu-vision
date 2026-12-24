@@ -6,6 +6,7 @@ import json
 import pytest
 
 from backend.api.v2 import store
+from backend.assistant import own_page
 from backend.assistant.decision_preview import decision_preview
 from backend.assistant.photo_edits import class_change_preview
 from backend.tests.test_api_v2 import imported, move_photos, photos, png, server  # noqa: F401
@@ -93,7 +94,11 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
     else:
         target = dict(project_id=pid, jid=item["run"], pid=photo, revision=1, override=True,
                       policyRevision=summary["policyRevision"], decision="OK", closureReason=None)
-        preview = decision_preview(core, user, "review_inspection", target)
+        with pytest.raises(own_page.OwnPage) as refused:   # R148: a pass is given on the review screen
+            decision_preview(core, user, "review_inspection", target)
+        require("admin" not in refused.value.detail, refused.value.detail)
+        undo = {key: target[key] for key in ("project_id", "jid", "pid", "revision", "policyRevision")}
+        preview = decision_preview(core, user, "undo_inspection", undo)
         require(preview["review"]["previous"] == "NG" and "admin" not in json.dumps(preview["review"]), preview["review"])
 
 

@@ -28,6 +28,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from backend.assistant import own_page
 from backend.api.v2 import (
     carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, opinions, pass_stops, store, verdicts,
 )
@@ -1775,6 +1776,8 @@ WAYS_OUT = {
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "decision_preview._from_line": (line_card,),
+    # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.
+    "pass_stops.line_passes_return": (line_list,),
     "line_inference.infer": (line_answer, line_resend),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
     "line_inference.confirm_line": (line_list,),
@@ -1880,13 +1883,15 @@ def test_an_undo_brings_no_pass_back(since, reviewers, monkeypatch):
 
 
 def test_a_pass_that_is_a_re_check_now_is_confirmed_like_any_other_photo(reviewers, monkeypatch):
-    """The model's pass under a hold is a photo a person has to confirm: no override is asked for, the card before it
-    says so, and a person's pass stands."""
+    """The model's pass under a hold is a photo a person has to confirm: no override is asked for, the card of a
+    reject says so, a pass is given on the review screen (R148), and a person's pass stands."""
     case = Case(reviewers, monkeypatch).automatic()
     refused = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
     assert (refused.status_code, refused.json()["code"]) == (409, "already_decided")
     hold(case.project)
-    card = approval_card(case, "review_inspection", 0, decision="OK", override=False, closureReason=None)
+    with pytest.raises(own_page.OwnPage):
+        approval_card(case, "review_inspection", 0, decision="OK", override=False, closureReason=None)
+    card = approval_card(case, "review_inspection", 0, decision="NG", override=False, closureReason=None)
     assert (card["previous"], card["initial"], card["recordedVerdict"]) == (None, "REVIEW", "OK"), card
     answer = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
     assert answer.status_code == 200, answer.text
