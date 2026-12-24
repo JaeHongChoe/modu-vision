@@ -940,7 +940,7 @@ def _model_passed(assignment):
 def withheld(assignment, given):
     """The answer that went out, on the assignment: ``given``: it was the model's own pass. A pass the model gave
     (``assign``) and a later hold took back is noted, so that a defect a person finds in the part is a miss of that pass."""
-    if assignment["automaticPass"] and not given:
+    if assignment.get("automaticPass") and not given:
         assignment["passWithheld"] = True
     assignment["automaticPass"] = given
 

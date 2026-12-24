@@ -724,7 +724,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                 item.pop("wouldPass"), photo_score=item.pop("fieldPhotoScore", item.get("score")),
                 approximate=part_id is None, received_at=received_at, rejected=item.get("modelVerdict") == "NG",
                 audit=commissioning is None, unproven=unproven or model_binding.stopped(project, item["modelId"], state))
-            passed = assignment["automaticPass"]
+            passed = bool(assignment.get("automaticPass"))
             item["fieldAssignment"] = assignment
             item["policy"] = dict(item["policy"], fieldConfig=config, automaticPassSuspended=assignment["suspended"],
                                   fieldReason=assignment["reason"], reentryEvidence=assignment.get("reentryEvidence"),
@@ -852,7 +852,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             db.rollback()
             line_commissioning.record(db, item, commissioning)
             return
-        if passed and item["verdict"] == "재검" and not item["fieldAssignment"]["automaticPass"]:
+        if passed and item["verdict"] == "재검" and not item["fieldAssignment"].get("automaticPass"):
             # One of the holds above took the pass back: a defect found in the part is a miss of it (``withheld``).
             item["fieldAssignment"]["passWithheld"] = True
         stored, later = item, {}
