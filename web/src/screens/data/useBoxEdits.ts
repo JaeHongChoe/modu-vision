@@ -5,6 +5,7 @@ import {
   keys,
   prelabelKeys,
   type PhotoPrelabel,
+  useApi,
   useReloadEditedPhoto,
   useSaveAnnotation,
   type Annotation,
@@ -71,6 +72,7 @@ export function useBoxEdits({
   /** 화면 아래 한 줄 알림 */
   say: (message: string) => void;
 }) {
+  const api = useApi();
   const qc = useQueryClient();
   const owner = useAccount()?.id;
   const save = useSaveAnnotation(projectId);
@@ -196,16 +198,17 @@ export function useBoxEdits({
     return true;
   }, []);
 
-  /** 다른 사람이 사진을 바꿨어도 종류가 없는 박스는 남긴다: 서버의 박스 위에 서버에 없는 박스를 더한다. */
+  /** 다른 사람이 사진을 바꿨어도 종류가 없는 박스는 남긴다: 서버의 박스 위에 저장하지 못한 박스를 더한다. */
   const carryOver = useCallback(
     (photoId: string, fresh: Annotation | undefined, classes: readonly string[]): boolean => {
       const edit = editsRef.current[photoId];
       if (!edit || !fresh || !goneKinds(edit.boxes, classes).length) return false;
+      const stored = bases.current.get(photoId)?.boxes.map((b) => b.id) ?? [];
       bases.current.set(photoId, fresh);
-      setLocal(photoId, {
-        boxes: restoreKept({ boxes: edit.boxes, reviewed: false, revision: -1 }, fresh),
-        reviewed: false,
-      });
+      setLocal(
+        photoId,
+        restoreKept({ boxes: edit.boxes, reviewed: false, revision: -1, stored }, fresh),
+      );
       histories.current.delete(photoId);
       return true;
     },
@@ -282,6 +285,7 @@ export function useBoxEdits({
           boxes: now.boxes,
           reviewed: now.confirming ?? now.reviewed,
           revision: bases.current.get(photoId)?.revision ?? null,
+          stored: bases.current.get(photoId)?.boxes.map((b) => b.id) ?? [],
         };
         if (keepBoxes(projectId, photoId, value, owner)) kept.current.add(photoId);
         else kept.current.delete(photoId);
@@ -401,18 +405,36 @@ export function useBoxEdits({
       if (!dataset.photos.some((p) => p.id === photoId)) continue;
       waiting.current.delete(photoId);
       if (editsRef.current[photoId]) continue;
-      const boxes = restoreKept(value, stored(photoId));
-      if (sameBoxes(boxes, stored(photoId).boxes)) {
+      const back = restoreKept(value, stored(photoId));
+      if (sameBoxes(back.boxes, stored(photoId).boxes)) {
         dropKept(projectId, photoId, owner);
         continue;
       }
-      setLocal(photoId, {
-        boxes,
-        reviewed: value.reviewed && stored(photoId).reviewed,
-      });
+      setLocal(photoId, back);
       schedule(photoId);
     }
   }, [dataset.photos, projectId, owner, setLocal, stored, schedule]);
+
+  // 사진 목록을 다 받았는데 남긴 박스의 사진이 없으면 서버에 다시 묻고, 정말 없으면 그 박스를 지운다. 화면의 목록은
+  // 전에 받은 것일 수 있어 그것만 보고 지우지 않는다.
+  const askedGone = useRef(false);
+  useEffect(() => {
+    const missing = [...(waiting.current?.keys() ?? [])];
+    if (dataset.more || !missing.length || askedGone.current) return;
+    askedGone.current = true;
+    void api
+      .getDataset(projectId, missing[0])
+      .then((now) => {
+        if (now.kind !== 'detection' || now.more) return;
+        const there = new Set(now.photos.map((p) => p.id));
+        for (const photoId of missing)
+          if (!there.has(photoId)) {
+            waiting.current?.delete(photoId);
+            dropKept(projectId, photoId, owner);
+          }
+      })
+      .catch(() => undefined); // 읽지 못했으면 다음에 열 때 다시 묻는다
+  }, [api, dataset.photos, dataset.more, projectId, owner]);
 
   /** 지금 화면의 박스와, 다음 편집이 이어받을 확인 상태 */
   const current = (photoId: string): PhotoState => {

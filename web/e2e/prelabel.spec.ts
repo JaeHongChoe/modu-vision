@@ -241,6 +241,7 @@ test('제안이 없는 사진도 Shift+N으로 검수 기록과 확인 상태를
   await expect(page.locator('.box.proposal')).toHaveCount(3);
   await page.keyboard.press(']');
   await expect(page.getByText('이 사진에는 제안이 없습니다.', { exact: false })).toBeVisible();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('Shift+N');
   await expect(page.locator('.reduced-photo')).toBeVisible();
   await page.waitForTimeout(1100); // 물음을 읽을 시간이 지난 뒤의 누름만 답이다

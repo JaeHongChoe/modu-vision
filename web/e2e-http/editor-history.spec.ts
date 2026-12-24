@@ -315,6 +315,7 @@ for (const task of ['detection', 'segmentation'] as const) {
     const current = page.locator('.strip .thumb[aria-current="true"]');
     await expect(current).toContainText('현재');
     await expect(current.locator('.tick,.flag')).toHaveCount(0);
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page
       .getByRole('button', {
         name: task === 'segmentation' ? '불량 없음으로 저장' : '불량 없음',
@@ -474,6 +475,7 @@ for (const format of ['마스크 PNG', 'LabelMe JSON']) {
     await page.goto(`/p/${id}/data`);
     await expect(mask(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
     await paint(page, [0.2, 0.3], [0.6, 0.5]);
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     // 확인한 사진만 내려받는다. C로 확인하면 다음 사진이 열리므로 돌아온다.
     await page.keyboard.press('c');
     await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
@@ -519,6 +521,7 @@ async function openTwoPhotos(page: Page, name: string) {
   );
   await page.goto(`/p/${id}/data`);
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   return id;
 }
 
@@ -611,6 +614,7 @@ test('앞선 사진의 박스 저장 오류는 다음 사진을 저장한 뒤에
   await page.getByRole('button', { name: new RegExp('^' + first!) }).click();
   await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
   await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect.poll(checked).toBe(2);
 });
@@ -685,6 +689,7 @@ test('마지막 영역을 지운 뒤 다음 사진으로 넘어가도 불량 없
   await expect(page.locator('.strip .flag')).toHaveCount(0);
   await page.keyboard.press('[');
   await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
   await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
   expect((await photosOf(id)).filter((photo) => photo.reviewed)).toHaveLength(1);
@@ -719,6 +724,7 @@ for (const task of ['detection', 'segmentation'] as const) {
     await expect(page.locator('.strip .flag')).toHaveCount(0);
     await expect(page.locator('.strip [aria-pressed="true"]')).toHaveCount(1);
     await expect(next).toHaveCount(0);
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page.getByRole('button', { name: /^불량 없음/ }).click();
     await expect(page.getByText('확인하지 않은 사진이 없습니다.')).toBeVisible();
     await expect(next).toHaveCount(0);

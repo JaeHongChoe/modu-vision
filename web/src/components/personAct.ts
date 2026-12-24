@@ -7,6 +7,8 @@ export interface PersonAct {
   readonly at: number;
   /** 누른 키나 포인터를 떼었는가 */
   released: boolean;
+  /** 실제로 누른 횟수 (두 번 클릭은 2, 누르고 있는 키의 되풀이는 세지 않는다) */
+  presses: number;
 }
 
 /** 이 시간 안에 이어서 누른 포인터는 두 번 클릭의 뒷부분으로 본다 (터치와 느린 두 번 클릭 설정까지) */
@@ -16,7 +18,7 @@ export const SAME_PLACE_PX = 24;
 
 /** 누름과 뗌에서 지금 동작을 정한다. 창의 이벤트와 떼어 시험한다. */
 export class ActTracker {
-  current: PersonAct = { at: -Infinity, released: true };
+  current: PersonAct = { at: -Infinity, released: true, presses: 0 };
   private held = new Map<string, PersonAct>();
   /** 마지막으로 포인터를 누른 동작과 때 */
   private pointer: PersonAct | null = null;
@@ -26,7 +28,7 @@ export class ActTracker {
   private pressed = false;
 
   private start(at: number, input: string) {
-    this.current = { at, released: false };
+    this.current = { at, released: false, presses: 1 };
     this.held.set(input, this.current);
   }
   keyDown(code: string, repeat: boolean, at: number) {
@@ -40,7 +42,10 @@ export class ActTracker {
     this.pointerAt = at;
     this.place = place;
     // 사이에 키를 눌렀으면 이어 누른 것이 아니다.
-    if (soon && this.pointer === this.current) return;
+    if (soon && this.pointer === this.current) {
+      this.current.presses += 1;
+      return;
+    }
     this.start(at, 'pointer');
     this.pointer = this.current;
   }
@@ -54,7 +59,7 @@ export class ActTracker {
     for (const input of [...this.held.keys()]) this.up(input);
   }
   click(clicks: number, at: number) {
-    if (!this.pressed && clicks <= 1) this.current = { at, released: true };
+    if (!this.pressed && clicks <= 1) this.current = { at, released: true, presses: 1 };
     this.pressed = false;
   }
 }

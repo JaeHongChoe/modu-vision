@@ -295,7 +295,7 @@ export function SegmentationEditor({
     photoId: photo?.id,
     ready: Boolean(photo) && shownId === photo?.id && !assisting,
   });
-  const act = useOneConfirmPerAct();
+  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: !loading, say: toast });
   const left = useLeftUnconfirmed({
     projectId,
     current: photo?.id,
@@ -393,7 +393,7 @@ export function SegmentationEditor({
     goToId(list[Math.max(0, Math.min(list.length - 1, listIndex + d))]?.id);
 
   const markNoDefect = () => {
-    if (!showMask || act.spent()) return;
+    if (!showMask) return;
     if (loading) return toast(L.loading);
     if (waiting) return toast(S.noEmptySave(cur + 1));
     if (recovery.offer) return toast(S.recoveryPending);
@@ -402,7 +402,7 @@ export function SegmentationEditor({
     if (areas) return toast(L.hasAreas(areas));
     if (dirty || canvasState.painted || canvas.current?.strokes().length)
       return toast(S.maskPaintedNoDefect);
-    if (!reduced.pass()) return;
+    if (act.refused() || !reduced.pass()) return;
     act.spend();
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), () => {
       toast(board.markedNone(cur + 1));
@@ -417,8 +417,9 @@ export function SegmentationEditor({
     // 방금 마친 획은 아직 화면 상태(reviewable)에 없을 수 있다. 편집 영역에 직접 묻는다.
     const pending = canvas.current?.strokes().length ?? 0;
     if (showMask && loading) return toast(L.loading);
-    if (!showMask || waiting || act.spent() || (!reviewable && pending === 0)) return;
+    if (!showMask || waiting || (!reviewable && pending === 0)) return;
     if (recovery.offer) return toast(S.recoveryPending);
+    if (act.refused()) return;
     act.spend();
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
       if (!mask.reviewed || !hasAreas(mask)) return toast(S.emptyMask(cur + 1));

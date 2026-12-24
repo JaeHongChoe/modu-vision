@@ -5,6 +5,7 @@ import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
 import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
+import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
 import { TodayQueue, useQueueRows } from './access/TodayQueue';
@@ -78,6 +79,7 @@ export function StartScreen() {
   usePageTitle(H.title);
   const preview = useFirstProjects();
   const projects = useProjects();
+  useGoneKeeps(projects.data);
   const { projectAccess: access, site } = useApi();
   const hasSummary = Boolean(site?.getHome);
   const queue = useHome(projects.data);

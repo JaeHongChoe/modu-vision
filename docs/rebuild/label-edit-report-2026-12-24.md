@@ -550,12 +550,29 @@ For the last deleted mark the page said it already: `L.emptiedConfirmed` for box
 
 ### What was run in this half
 
+The last commit with code is `2903e5426`; only this report comes after it.
+
 | What | Where | Commit | Result |
 | --- | --- | --- | --- |
+| Lint, type check, unit tests, build | hosted, run 51458346497 | `2903e5426` | passed |
+| Whole suite `web/e2e` | hosted, run 51463311612 | `2903e5426` | 497 passed, 53 skipped, 1 failed: `training-state.spec.ts` line 158, the known failure of the hosted machines; six repeats passed on the development server at `1c23def43` |
+| `web/e2e-http`: label-tools, label-confirm, editor-history, label-drafts, assist, viewer, data-readiness, input-upgrade | hosted, run 51460496911 | `2903e5426` | 110 passed, 4 skipped |
+| `label-confirm.spec.ts`; `journey.spec.ts`, the detection journey | development server | the content of `2903e5426` | 31 passed; 1 passed |
+| Whole suite `web/e2e-team` | hosted, run 51455562169 | `21a1b4b73` | 79 passed, 2 skipped, 1 failed: `admin-setup.spec.ts` line 560, known (pretrained files are switched off there) |
+| `editor-history.spec.ts`; `oriented.spec.ts` with training | development server | after `21a1b4b73`, before the change of the double-click rule | 32 passed; 2 passed |
+| 18 specs of `web/e2e-http` | hosted, run 51448611065 | `1c23def43` | 157 passed, 4 skipped, 6 failed; see below |
+| Whole suite `web/e2e` | hosted, run 51447381230 | `524121281` | the same result as the last one |
 | `test_api_v2_label_drafts.py`; `test_api_v2_detection.py`; the tests of pre-labels, 보조 도구 and nested import | development server | `16c12e0d5`, the last commit with server code | 14, 21 and 20 passed |
-| `label-confirm.spec.ts` | development server | `4b562f4e3` | 31 passed; with the rule of the repair switched off its six new tests fail |
-| Lint, type check, unit tests, build | hosted, run 51446724960 | `524121281` | passed |
-| Whole suite `web/e2e` | hosted, run 51447381230 | `524121281` | 497 passed, 53 skipped, 1 failed: `training-state.spec.ts` line 158, the known failure of the hosted machines; six repeats of it passed on the development server |
+| `label-confirm.spec.ts` with the rule of the repair switched off | development server | `4b562f4e3` | its six new tests fail, as they should |
+
+The six failures of run 51448611065:
+
+- Three in `editor-history.spec.ts`: the confirm buttons looked ready while a photo was loading, and a press then only got the message. Repaired in the code with `aria-disabled`; the spec is unchanged and passes.
+- The detection journey: ten quick clicks on one button. The spec now waits 0.6 s between them. The search for the cause also showed that quick clicks at different places were counted as one act; that is repaired in the code.
+- `oriented.spec.ts` line 248, the place of a number in the chart of a training result. It depends on the model trained in the run and fails at the same assertion in hosted runs of other branches. It passed on the development server.
+- The journey "이상 영역 찾기": its training never ends on the hosted machines. It was not run on the development server.
+
+Not run: the other specs of `web/e2e-http`, the rest of the backend suite, and `web/e2e-team` after `21a1b4b73`. The code changed after that commit only in the double-click rule and the look of the two confirm buttons.
 
 ### What was looked at in this half
 

@@ -76,18 +76,26 @@ describe('다시 읽은 종류', () => {
 });
 
 describe('남긴 박스', () => {
-  const kept = { boxes: [box('1', '이물'), box('2', '긁힘')], reviewed: false, revision: 3 };
+  const kept = {
+    boxes: [box('1', '이물'), box('3', '이물'), box('2', '긁힘')],
+    reviewed: true,
+    revision: 3,
+    stored: ['1', '3'],
+  };
   it('사진이 그대로면 남긴 그대로 놓는다', () => {
-    expect(restoreKept(kept, { boxes: [box('1', '이물', { x: 8 })], revision: 3 })).toBe(
-      kept.boxes,
-    );
+    const now = { boxes: [box('1', '이물', { x: 8 }), box('3', '이물')], revision: 3 };
+    expect(restoreKept(kept, { ...now, reviewed: true })).toEqual({
+      boxes: kept.boxes,
+      reviewed: true,
+    });
+    expect(restoreKept(kept, { ...now, reviewed: false }).reviewed).toBe(false);
   });
-  it('사진이 바뀌었으면 서버의 박스를 두고 없는 박스만 더한다', () => {
+  it('사진이 바뀌었으면 저장하지 못한 박스만 더하고 다시 확인받는다: 그 사이 지운 박스는 돌아오지 않는다', () => {
     const server = [box('1', '이물', { x: 8 }), box('9', '이물')];
-    expect(restoreKept(kept, { boxes: server, revision: 4 })).toEqual([
-      ...server,
-      box('2', '긁힘'),
-    ]);
+    expect(restoreKept(kept, { boxes: server, reviewed: true, revision: 4 })).toEqual({
+      boxes: [...server, box('2', '긁힘')],
+      reviewed: false,
+    });
   });
 });
 

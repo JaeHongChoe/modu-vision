@@ -246,7 +246,6 @@ export function DetectionEditor({
   const justDrawn = held?.by === 'drawn' && held.id === sel ? selectedBox : null;
   const cls = handPicked?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
   const reduced = useReducedPhoto({ root: fit, photoId: photo?.id, ready: image.ready });
-  const act = useOneConfirmPerAct();
   const status = edits.statusFor(photo?.id ?? '');
   const conflict = status.kind === 'error' && status.code === 'revision_conflict';
   const reloadFailed = status.kind === 'error' && status.code === 'annotation_reload_failed';
@@ -255,6 +254,7 @@ export function DetectionEditor({
   /** 사진을 아직 받는 중이다 (받지 못했으면 사진 자리에 그 이유와 다시 불러오는 단추가 있다) */
   const loading =
     Boolean(photo) && !photo?.inputIssue && !assisting && !image.ready && !image.failed;
+  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: !loading, say: toast });
   const outdated = stalePhoto || (reloadFailed && status.photoId === photo?.id);
   const awaitingProposals =
     hasPrelabel && (!review.view || review.query.isError || review.query.isFetching);
@@ -663,8 +663,9 @@ export function DetectionEditor({
   const confirmBoxes = () => {
     if (loading) return toast(L.loading);
     if (gone.length) return toast(L.kindFirst);
-    if (!photo || locked || awaitingProposals || review.batch || act.spent()) return;
+    if (!photo || locked || awaitingProposals || review.batch) return;
     if (edits.reviewedOf(photo.id) || !edits.boxesOf(photo.id).length || unfinished()) return;
+    if (act.refused()) return;
     act.spend();
     const id = photo.id;
     const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
@@ -681,11 +682,11 @@ export function DetectionEditor({
 
   const markNoDefect = () => {
     if (loading) return toast(L.loading);
-    if (!photo || locked || act.spent()) return;
+    if (!photo || locked) return;
     if (unfinished()) return;
     if (awaitingProposals || review.ordered.length > 0) return toast(E.noDefectBlocked);
     if (edits.boxesOf(photo.id).length > 0) return toast(E.hasBoxes);
-    if (!reduced.pass()) return;
+    if (act.refused() || !reduced.pass()) return;
     act.spend();
     const id = photo.id;
     setSel(null);

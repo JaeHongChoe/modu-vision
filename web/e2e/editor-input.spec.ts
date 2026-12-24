@@ -107,6 +107,7 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await page.keyboard.press(']');
   await expect(position(page)).toHaveText('16 / 24');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   // 줄여 본 사진이라 한 번 더 눌러야 기록한다.
   await page.keyboard.press('Shift+N');
   await expect(page.locator('.reduced-photo')).toContainText('줄여 보고 있습니다');
@@ -124,6 +125,7 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await open.click();
   await expect(position(page)).toHaveText('15 / 24');
   await expect(stage(page)).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(16);
 });
@@ -396,6 +398,7 @@ test('마스크 편집기: 획을 놓자마자 ]를 눌러도 그 획을 저장�
   await page.locator('.toast').getByRole('button').click();
   await expect(pos).toHaveText(first);
   await expect(mask).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect.poll(reviewed).toBe(before + 1);
 });

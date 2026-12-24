@@ -469,6 +469,91 @@ for (const viewport of [
   });
 }
 
+for (const when of ['화면을 떠난 사이에', '종류를 묻기 전에'] as const)
+  test(`${when} 다른 사람이 지운 박스는 남긴 박스와 함께 돌아오지 않고, 바뀐 사진은 확인 전이다`, async ({
+    page,
+  }) => {
+    const id = await project('detection', '그 사이 바뀐 사진', small(2));
+    const [a, b] = [
+      { id: 'a', cls: '이물', x: 20, y: 20, w: 30, h: 30 },
+      { id: 'b', cls: '이물', x: 180, y: 110, w: 30, h: 30 },
+    ];
+    await put(id, 1, [a, b], true);
+    await put(id, 2, [a], true);
+    const openFirst = async () => {
+      await open(page, id);
+      await page.waitForLoadState('networkidle');
+      await page.locator('.strip button.thumb').first().click();
+      await at(page, 1, 2);
+    };
+    await openFirst();
+    await expect(boxes(page)).toHaveCount(2);
+    await remove(id, '긁힘');
+    if (when === '종류를 묻기 전에') await put(id, 1, [a], true);
+    await drag(page, [0.35, 0.35], [0.5, 0.5]);
+    await expect(askKind(page)).toContainText("박스 1개의 종류 '긁힘'");
+    if (when === '화면을 떠난 사이에') {
+      await expect(boxes(page)).toHaveCount(3);
+      await page.locator('a[href="/"]').first().click();
+      await expect(page.locator('#main h1')).toHaveText('오늘');
+      await put(id, 1, [a], true);
+      await openFirst();
+      await expect(askKind(page)).toContainText("박스 1개의 종류 '긁힘'");
+    }
+    await expect(boxes(page)).toHaveCount(2);
+    await expect(page.locator('.boxlist-head')).toContainText('확인 전');
+    await askKind(page).getByRole('combobox').selectOption('이물');
+    await askKind(page).getByRole('button', { name: '이 종류로 저장' }).click();
+    await expect.poll(async () => (await photo(id, 1)).boxes).toHaveLength(2);
+    const now = await photo(id, 1);
+    expect(now.reviewed).toBe(false);
+    expect(now.boxes!.map((x) => x.id)).toContain('a');
+    expect(now.boxes!.map((x) => x.id)).not.toContain('b');
+  });
+
+test('없어진 사진과 프로젝트에 남긴 박스는 이 브라우저에서 지운다', async ({ page }) => {
+  const id = await project('detection', '지울 사진', small(3));
+  const other = await project('detection', '남을 프로젝트', small(1));
+  /** 이 브라우저에 박스를 남긴 사진 */
+  const left = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('mv-box-keep:'))
+        .map((k) => k.split('/').at(-1)!)
+        .sort(),
+    );
+  const keep = async (project: string) => {
+    await open(page, project);
+    await page.waitForLoadState('networkidle');
+    await remove(project, '긁힘');
+    await drag(page, [0.2, 0.2], [0.4, 0.4]);
+    await expect(askKind(page)).toContainText("박스 1개의 종류 '긁힘'");
+    await page.locator('a[href="/"]').first().click();
+    await expect(page.locator('#main h1')).toHaveText('오늘');
+  };
+  await keep(id);
+  await keep(other);
+  const [first, second] = (await photosOf(id)).map((p) => p.id);
+  const stays = (await photosOf(other))[0]!.id;
+  // 같은 프로젝트의 둘째 사진에도 남은 박스가 있다.
+  await page.evaluate(
+    ([from, to]) => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith(`/${from}`))!;
+      localStorage.setItem(key.replace(from!, to!), localStorage.getItem(key)!);
+    },
+    [first, second],
+  );
+  await expect.poll(left).toEqual([first, second, stays].sort());
+  // 사진이 없어졌다: 그 프로젝트를 열면 지운다. 있는 사진과 다른 프로젝트의 것은 그대로다.
+  await api(`/projects/${id}/photos/${first}`, undefined, 'DELETE');
+  await open(page, id);
+  await expect.poll(left).toEqual([second, stays].sort());
+  // 프로젝트가 없어졌다: 오늘 화면이 지운다.
+  await api(`/projects/${id}`, undefined, 'DELETE');
+  await page.goto('/');
+  await expect.poll(left).toEqual([stays]);
+});
+
 test('저장된 박스가 없던 종류의 이름이 바뀌면 새 이름을 짐작으로 내놓고 사람이 정한다', async ({
   page,
 }) => {

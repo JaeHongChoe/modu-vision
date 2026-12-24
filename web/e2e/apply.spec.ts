@@ -131,6 +131,7 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await segmentationProject(page);
   await page.getByRole('button', { name: /IMG_012/ }).click();
   await ready(page);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
   await expect(
     page.getByText('12번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
@@ -149,6 +150,7 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
   await page.getByRole('button', { name: '14번 사진 열기' }).click();
   await ready(page);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect(page.getByText('확인한 사진 12 / 14장')).toBeVisible();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
