@@ -166,6 +166,8 @@ def seed(api, data):
             rows = api.get(f"{base}/inspections/{jid}/photos").json()["items"]
             # A person decides two photos: one pass and one reject.
             for row, decision in zip([r for r in rows if r.get("verdict") == "REVIEW"][:2], ("OK", "NG")):
+                api.get(f"{base}/inspections/{jid}/photos/{row['id']}/image")   # a pass needs the photo opened first
+                time.sleep(.5)
                 decided = api.post(f"{base}/inspections/{jid}/photos/{row['id']}/decision",
                                    json={"decision": decision, "revision": row.get("decisionRevision", 0),
                                          "policyRevision": summary.get("policyRevision")})

@@ -46,9 +46,12 @@ def blind(team, monkeypatch):
     decide(api, run, summary, photo, "NG", 0, visibleMs=617).raise_for_status()
     assert not api.get(base + "/review?kind=second").json()["items"]
     api.headers.update(login(api, "member"))
-    item = second_item(api, base)
-    assert item["blind"] and "decision" not in item
-    act(api, base, item, "claim").raise_for_status()
+    # A first reject is everybody's verdict; a second person is asked for it without being told who gave it or when.
+    jid = run.rsplit("/", 1)[1]
+    asked = second_item(api, base)
+    assert asked["id"] == f"second/inspection/{jid}-{photo}/1" and asked["blind"] and asked["confirmsReject"], asked
+    assert not {"decision", "firstReviewer", "at"} & set(asked) and "admin" not in json.dumps(asked), asked
+    item = dict(id=asked["id"], run=jid)
     return app.state.core, api, pid, base, run, summary, photo, item, user
 
 
@@ -62,11 +65,14 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
     """Adjusted by the worker (ruling of 2026-12-23): the current verdict and every count are the same for every reader,
     and a reject is one at once. What the first person said (name, opinion, time, history) stays hidden."""
     core, api, pid, base, run, summary, photo, item, user = blind
-    if path in ("claimed", "pending"):
-        params = {"after": photo - 1, "limit": 1} if path == "claimed" else {"awaitingSecond": True}
-        row, = api.get(run + "/photos", params=params).json()["items"]
+    if path == "claimed":
+        row, = api.get(run + "/photos", params={"after": photo - 1, "limit": 1}).json()["items"]
         assert row["id"] == photo
+        # The current verdict (NG) is told to every reader; who gave it, when, and what it replaced are not.
         require(row["decision"] == "NG" and not any(row.get(key) for key in ("reviewer", "reviewedAt", "previousDecision")), row)
+    elif path == "pending":
+        answer = api.get(run + "/photos", params={"awaitingSecond": True})   # a list for managers and administrators
+        require(answer.status_code == 403 and "NG" not in answer.text, answer.text)
     elif path == "counts":
         status = api.get(run).json()
         # Adjusted by the worker (ruling of 2026-12-23, 11:36): how many photos wait for a second person is told to an
@@ -94,13 +100,12 @@ def test_second_reviewer_cannot_read_first_verdict(blind, path):
 def test_second_pass_must_dispute_the_first_reject(blind):
     _, api, _, base, run, summary, photo, item, _ = blind
     result = decide(api, run, summary, photo, "OK", 1, override=True, visibleMs=550)
-    if result.status_code in (403, 409):
-        return
     result.raise_for_status()
     status = api.get(run).json()
+    assert api.get(run + "/photos").json()["items"][0]["returnedForDisagreement"]
     row, = records(api.get(run + "/results.csv"))
     require(not status["counts"].get("OK") or row["현재 판정"] != "합격",
-            (status["counts"], status.get("secondChecks"), row["현재 판정"]))
+            (status["counts"], row["현재 판정"]))
 
 
 def test_blind_search_and_aggregate_say_the_current_verdict_and_not_who_gave_it(blind):
@@ -152,9 +157,13 @@ def test_setting_change_during_claim_and_cached_agreement(blind):
         api.put(base + "/review/settings", json={
             "secondCheckPercent": 100, "secondCheckBlind": enabled}).raise_for_status()
         api.headers.update(login(api, "member"))
-        refreshed = second_item(api, base)
-        assert refreshed["id"] == item["id"]
-        assert refreshed.get("decision") == (None if enabled else "NG")
+        if enabled:
+            hidden = second_item(api, base)
+            assert hidden["blind"] and not {"decision", "firstReviewer", "at"} & set(hidden), hidden
+        else:
+            refreshed = second_item(api, base)
+            assert refreshed["id"] == item["id"] and refreshed["decision"] == "NG"
+            act(api, base, item, "claim").raise_for_status()
     assert act(api, base, item, "agree", visibleMs=800).status_code == 409
     from backend.tests.test_crosscheck_verdict import project_of
     history = store.read_state(project_of(core, pid))["accessHistory"]
@@ -205,7 +214,7 @@ def test_line_pending_pass_does_not_reveal_first_opinion(pending_line):
         response = api.get(base + "/decisions?format=" + fmt)
         response.raise_for_status()
         assert note not in response.text and "visibleMs" not in response.text
-    require(note not in json.dumps(row, ensure_ascii=False) and row["overrideHistory"][-1].get("decision") != "OK",
+    require(note not in json.dumps(row, ensure_ascii=False) and not row["overrideHistory"],
             "first decision or part check visible")
 
 
@@ -285,6 +294,7 @@ def test_csv_from_remote_browser_keeps_site_zone(blind, monkeypatch):
     _, api, _, _, run, *_ = blind
     api.headers.update(login(api, "admin"))   # the time of the first opinion is hidden from the second person
     monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
+    api.headers.update(login(api, "admin"))  # the time of a hidden decision is hidden as well
     local, = records(api.get(run + "/results.csv"))
     assert local["검토 시각(Asia/Seoul)"]
     remote, = records(api.get(run + "/results.csv?timeZone=UTC"))

@@ -76,7 +76,7 @@ _PRECONDITIONS = {
     "inspect_uploaded": {"handle"},
     "review_region": {"body.evidenceHash"},
     "review_inspection": {"body.revision", "body.policyRevision"},
-    "undo_inspection": {"revision", "policyRevision"},
+    "undo_inspection": {"revision", "policyRevision", "records"},
     "delete_region_draft": {"revision"},
     "import_labels_folder": {"body.previewToken"},
     "import_staged_labels": {"body.previewToken"},

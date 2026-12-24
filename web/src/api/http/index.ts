@@ -1741,7 +1741,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     decideInspection(projectId, runId, rowId, decision, guard): Promise<InspectionRow> {
       // 사진 번호(주소)와 화면이 보인 기록 번호(revision)를 함께 보낸다: 그사이 사진의 판정 기록이 바뀌었으면
       // 서버가 409(revision_conflict)로 거절하고, 다른 사진에 적용되지 않는다.
-      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남긴다. 0.4초 미만의 합격은 서버도 거절한다.
+      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남기는 참고 값이다. 합격은 서버가 사진을 보낸 기록으로 받는다.
       return decisions.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision`,
         {
@@ -1757,7 +1757,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     settleInspection(projectId, runId, rowId, decision, reason, guard): Promise<InspectionRow> {
       return http.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/settlement`,
-        { decision, reason, revision: guard.revision, policyRevision: guard.policyRevision },
+        {
+          decision,
+          reason,
+          revision: guard.revision,
+          policyRevision: guard.policyRevision,
+          visibleMs: shownFor(guard.visibleMs),
+        },
       );
     },
     undoInspection(projectId, runId, rowId, guard): Promise<InspectionRow> {
@@ -1765,6 +1771,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         revision: String(guard.revision),
         policyRevision: guard.policyRevision,
       });
+      if (guard.records) query.set('records', guard.records);
       return http.delete<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision?${query}`,
       );

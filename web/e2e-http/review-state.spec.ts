@@ -7,6 +7,7 @@ import {
   api,
   call,
   detectionImage,
+  openPhotos,
   seedDetection,
   shot,
   trainFast,
@@ -293,7 +294,8 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
     'href',
     `/p/${id}/operate/inspect/${first}`,
   );
-  await confirmKey(page, 'f');
+  // 비교 창이 사진을 가려 확정을 받지 않는 동안이므로, 받을 때까지 기다리지 않고 바로 누른다.
+  await page.keyboard.press('f');
   await page.keyboard.press('ArrowRight');
   await verify(second, blocked.id, '이번');
   await dialog.getByRole('button', { name: '이전 검사 사진', exact: true }).click();
@@ -614,7 +616,12 @@ test('같은 사진 두 장을 키보드로 연달아 확정하면 이전 근거
     );
   };
   const original = await inspect(701, 703);
-  for (const row of await rows(original.id)) {
+  const shown = await rows(original.id);
+  await openPhotos(
+    runPath(original.id),
+    shown.map((row) => row.id),
+  );
+  for (const row of shown) {
     await api(`${runPath(original.id)}/photos/${row.id}/decision`, {
       decision: 'OK',
       revision: row.decisionRevision,
@@ -676,6 +683,7 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
   };
   const decide = async (run: string, row: Row, decision: string, override = false) => {
     const { policyRevision } = await api<Run>(`/projects/${id}/inspections/${run}`);
+    if (decision !== 'NG') await openPhotos(`/projects/${id}/inspections/${run}`, [row.id]);
     await api(`/projects/${id}/inspections/${run}/photos/${row.id}/decision`, {
       decision,
       revision: row.decisionRevision,

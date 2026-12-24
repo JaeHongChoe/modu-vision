@@ -435,7 +435,7 @@ def test_reviewer_revision_race(tmp_path, monkeypatch):
     monkeypatch.setattr(line.store, "metadata", lambda project: ({}, {}))
     barrier = Barrier(2)
     def decide(user):
-        req = SimpleNamespace(state=SimpleNamespace(team_actor={"username":user}))
+        req = SimpleNamespace(state=SimpleNamespace(team_actor=dict(id=user, username=user, administrator=True)))
         barrier.wait()
         try:
             line.confirm_line("p", "a", line.LineConfirmation(revision=0, verdict="NG"), req)

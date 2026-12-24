@@ -17,7 +17,7 @@ from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -82,6 +82,11 @@ class LineDecision(BaseModel):
     def _shown(cls, value):
         # An earlier version's entry that cannot be read is answered as such (X10); the record keeps it.
         return decision_records.shown_history(value) if isinstance(value, list) else value
+
+
+class LineConfirmed(LineDecision):
+    """The record after a person's decision, with the number to send for the next one."""
+    revision: int
 
 
 class KeySettings(BaseModel):
@@ -881,11 +886,12 @@ class LineConfirmation(BaseModel):
     expectedClaim: review_claims.ClaimGuard = None
     revision: int
     verdict: Literal["OK", "NG"] | None
-    # A pass on a record whose photo was not kept: the person states that the part itself was checked,
-    # and how. Both are required for such a pass and are stored with the decision.
+    # A pass without the photo (it was not kept, or nobody opened it): the person states that the part itself was
+    # checked, and how. Both are required for such a pass and are stored with the decision.
     partChecked: bool = False
     note: str = Field(default="", max_length=1000)
     # How long the photo (or the part-check form of a record without one) was on screen before the decision (ms).
+    # Recorded for the review pace. It decides nothing.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
 
 
@@ -1027,7 +1033,7 @@ def after_undo(item, user):
 
 
 @router.put("/line-decisions/{decision_id}/confirmation", openapi_extra=policy("write", LineConfirmation))
-def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineDecision:
+def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
     repeats.ensure(project)  # before the ledger is reserved below
     with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
@@ -1045,20 +1051,37 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             raise not_found("현장 검사")
         history = item["overrideHistory"]
         user = inspection.actor(request)
-        if len(history) != body.revision:
+        waiting = item.get("lineSecondCheck") or {}
+        second = waiting.get("state") == "pending" and waiting.get("first") != user
+        from .access import blind_reader, unaware
+        actor = getattr(request.state, "team_actor", None)
+        blind = blind_reader(project, state, actor)
+        if (body.revision != len(history)
+                # This account is not told that there is a decision to take back: the answer of an undecided record.
+                or (blind and second and body.verdict is None)):
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
-        inspection.refuse_hasty_pass(body.visibleMs, body.verdict == "OK")
         unreadable = False
         if basis == "photo" and body.verdict is not None:
             # The kept photo is compared with the record before a decision is taken. One that cannot be read
             # any more is no photo to decide on: the record is decided like one whose photo was not kept.
             basis, unreadable = decision_basis(db, item)
-        # Nobody saw a photo of this part. Turning it into a pass says that the part itself was checked, and
-        # how. Confirming a pass the line was already given makes nothing more lenient and needs no statement.
-        checked = basis == "part" and body.verdict == "OK" and bool(body.partChecked and body.note.strip())
+        # A pass rests on the photo this account was sent, or on the statement that the part itself was checked,
+        # and how. The second person has only the photo. Without a photo, confirming a pass the line was already
+        # given makes nothing more lenient and needs no statement.
+        stated = bool(body.partChecked and body.note.strip())
+        rests = None
+        # Without a statement, a record without a photo gets the same refusal whether or not a pass is waiting.
+        if body.verdict == "OK" and (basis == "photo" or stated):
+            rests = shown.require(project, state, user, shown.line(decision_id), stated=stated and not second)
         event = line_action(item, user, body.verdict, percent=review_claims.percent(state),
-                            decision_id=decision_id, checked=checked, note=body.note.strip(), unreadable=unreadable)
-        if basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격" and not checked:
+                            decision_id=decision_id, checked=rests == "part", note=body.note.strip(), unreadable=unreadable)
+        if event.get("secondCheck") in ("agreed", "disagreed"):
+            said = [entry for entry in history if isinstance(entry, dict)]
+            event["firstOpinionHidden"] = unaware(state, actor, next(
+                (entry for entry in reversed(said) if entry.get("actor") == waiting.get("first")), {}), said)
+        if basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격" and rests is None:
+            if not shown.part_check_allowed(state):
+                raise ApiV2Error(422, "part_check_off", shown.PART_OFF)
             raise ApiV2Error(422, "part_check_required", PART_CHECK_UNREADABLE if unreadable else PART_CHECK)
         # Every action is appended to the record's history and what stands is derived from the whole history
         # and the current facts (``verdicts.line``). Nothing is restored from a saved earlier state.
@@ -1080,7 +1103,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             for change in history:
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
-        return item
+        return dict(item, revision=len(history))
 
 
 class LineSettlement(BaseModel):
@@ -1142,4 +1165,5 @@ def line_review_photo(project_id: str, decision_id: str, request: Request):
         if view_only:
             image.thumbnail((2048, 2048))
         image.save(out, format="PNG")
-    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+    return shown.sent_response(request, project, shown.line(decision_id), out.getvalue(), media_type="image/png",
+                               headers={"Cache-Control": "no-store"})

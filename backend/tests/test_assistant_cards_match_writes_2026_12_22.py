@@ -9,6 +9,7 @@ import pytest
 
 from backend.api.v2 import decision_records, photo_pages, project_removal, store
 from backend.tests.assistant_every_tool import Everything
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, wait as wait_job
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_assistant_approval_delivery import second_window, submit
@@ -54,6 +55,7 @@ def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent,
     if first:
         client.headers.update(login(client, "member"))
         for ident, _ in cases:
+            look_line(client, base, ident)
             client.put(f"{base}/line-decisions/{ident}/confirmation",
                        json=dict(revision=0, verdict=first, visibleMs=900)).raise_for_status()
         client.headers.update(login(client, "admin"))

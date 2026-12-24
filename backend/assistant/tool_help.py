@@ -124,7 +124,7 @@ AREAS = {
         "list_inspections": "List inspection runs and their current states.",
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
                              "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
-                             "A person who can still decide second does not receive those two fields.",
+                             "A person who decides photos and manages nothing does not receive those two fields.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
         "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
         "acceleration_check": "Read one accelerated-runtime equivalence check report.",
@@ -135,7 +135,7 @@ AREAS = {
         "inspection_image": "Get a server-only handle for an inspected photo and optional overlay.",
         "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo.",
         "review_inspection": "Record the human's explicit photo decision after approval. Use the photo's decisionRevision and the run's policyRevision together. Never infer a pass.",
-        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so.",
+        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. It takes back only what the user said: their decision, their agreement as the second person (the first decision stays and waits for a second person again; the result has tookBack \"agreement\") or their own opinion in a disagreement (tookBack \"opinion\"). On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so. records (undo or disagreement) is what the request is to record. Leave it out: the approved card's word is sent.",
         "copy_inspection": "Copy inspected photos by verdict to the approved registered output folder.",
         "operation_day": "Read today's inspection date on the server and its inclusive start and exclusive end in UTC.",
         "decision_summary": "Count production verdicts and direct confirmations. For today use start and end from operation_day. Trials are separate.",

@@ -1,3 +1,4 @@
+import { askPhotosAgain } from '../photoAsk';
 import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
 import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
@@ -58,6 +59,7 @@ function serverError(code: string, message: string, details?: Record<string, unk
         })),
     );
   }
+  if (code === 'photo_not_shown') askPhotosAgain();
   return new ApiError(code, text, errorReferences(code, details));
 }
 

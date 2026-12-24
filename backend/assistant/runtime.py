@@ -1057,6 +1057,9 @@ class Runtime:
                     if reviewed is None:
                         reject(412, approval_values.CHANGED)
                     reviewed.check(name, payload, r.get("pending_event"))
+                    if name == "undo_inspection":
+                        # The word of the card, whatever the model wrote or left out: the server records that or nothing.
+                        args["records"] = reviewed_decision["review"]["recordedAs"]
                     if name in approval_values.SCREEN_MEASURED:
                         # The screen measures exposure while the card is open. Check every
                         # approved tool value first, then attach only that screen measurement.
@@ -1270,6 +1273,9 @@ class Runtime:
                     "review", {}).get("recordedAs") == "disagreement":
                 # What the person approved: someone else's decision was not taken back but disputed.
                 result["recordedAs"] = "disagreement"
+            if name == "undo_inspection" and (back := (reviewed_decision or {}).get("review", {}).get(decision_preview.TAKES_BACK)):
+                # Only what the person had said themselves was taken back: their agreement, or their own opinion.
+                result["tookBack"] = back
             if name == "review_region" and reviewed_decision and reviewed_decision["review"]["region"]["endsPass"]:
                 result["passEnded"] = True
             if name in {"import_photos", "get_job"} and raw.get("kind") == "import":
@@ -1531,8 +1537,14 @@ class Runtime:
             return await asyncio.to_thread(r["check_class_change"], name, args)
         if name == "cancel_job":
             return await job_preview.preview(r, base, target)
+        if name == "review_action":
+            decision_preview.require_own_screen(name, args)
         if name in decision_preview.DECISIONS:
-            return await asyncio.to_thread(r["check_decision"], name, target)
+            decided = await asyncio.to_thread(r["check_decision"], name, target)
+            if decided["review"].get("blind"):
+                # The card cannot say that it would replace someone's hidden verdict.
+                reject(409, decision_preview.HIDDEN)
+            return decided
         if name == "revoke_inference_key":
             key = await asyncio.to_thread(r["check_operation"], name, target)
             if not key or key["revoked"]:

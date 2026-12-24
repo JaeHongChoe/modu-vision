@@ -1259,14 +1259,16 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
     previousSettings: { ...target.previousSettings, secondCheckBlind: true },
     nextSettings: { ...requested, secondCheckBlind: true },
   };
-  expect(roleChange('review_settings', masked)).toContain('앞선 판정 가림 → 앞선 판정 가림');
+  expect(roleChange('review_settings', masked)).toContain(
+    '첫 확인자의 이름과 의견 표시 안 함 → 첫 확인자의 이름과 의견 표시 안 함',
+  );
   const reveal = { ...masked, nextSettings: { ...requested, secondCheckBlind: false } };
   expect(roleChange('review_settings', reveal)).toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const explicit = roleChange('review_settings', {
     ...reveal,
     requestedSettings: reveal.nextSettings,
   });
-  expect(explicit).toContain('앞선 판정 가림 → 앞선 판정 표시');
+  expect(explicit).toContain('첫 확인자의 이름과 의견 표시 안 함 → 첫 확인자의 이름과 의견 표시');
   expect(explicit).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const unchangedRate = roleChange('review_settings', { ...target, otherSamplePercent: 99 });
   expect(unchangedRate).toContain('두 번째 확인을 중지합니다.');
@@ -1589,6 +1591,35 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
   expect(
     roleChange('undo_inspection', { ...undo, review: { ...storedPhoto, recordedAs: 'other' } }),
   ).toContain('사진과 판정 내용을 대조할 수 없습니다');
+  // 두 번째 사람이 본인의 답을 되돌린다: 다른 의견이 아니며, 다른 사람의 판정은 그대로 남는다.
+  const own = (review: object) =>
+    roleChange('undo_inspection', { ...undo, review: { ...storedPhoto, recordedAs: 'undo', ...review } });
+  const agreed = { takesBack: 'agreement', previous: 'OK', initial: 'OK', reviewAfterUndo: true };
+  const waitsAgain = own(agreed);
+  expect(waitsAgain).toContain('본인의 동의 되돌리기 · 합격 → 재검(두 사람 확인 대기)');
+  expect(waitsAgain).toContain('이 사진은 두 번째 확인을 다시 기다립니다.');
+  expect(waitsAgain).not.toContain('다른 의견');
+  expect(waitsAgain).not.toContain('최초 판정');
+  expect(own({ ...agreed, previous: 'NG', initial: 'NG', reviewAfterUndo: false })).toContain(
+    '본인의 동의 되돌리기 · 불합격 상태가 유지됩니다.',
+  );
+  const opinion = { takesBack: 'opinion', previous: null, needsReview: true };
+  const settled = own({ ...opinion, initial: 'NG', reviewAfterUndo: false });
+  expect(settled).toContain('본인의 의견 되돌리기 · 재검 → 불합격');
+  expect(settled).not.toContain('재검으로 남습니다');
+  const recheck = own({ ...opinion, initial: 'OK', reviewAfterUndo: true });
+  expect(recheck).toContain('본인의 의견 되돌리기 · 재검 상태가 유지됩니다.');
+  expect(recheck).toContain('되돌려도 합격으로 돌아가지 않고 재검으로 남습니다.');
+  // 카드의 말과 기록될 말이 맞지 않으면 승인할 수 없다.
+  for (const wrong of [
+    { recordedAs: 'disagreement' },
+    { recordedAs: undefined },
+    { previous: null },
+    { takesBack: 'other' },
+    { takesBack: 'opinion' },
+    { waitsForSecond: true },
+  ])
+    expect(own({ ...agreed, ...wrong })).toContain('사진과 판정 내용을 대조할 수 없습니다');
   // 되돌리면 되살아나는 합격이 두 번째 사람을 기다린다: 합격으로 돌아간다고 하지 않는다.
   const waiting = roleChange('undo_inspection', {
     ...undo,

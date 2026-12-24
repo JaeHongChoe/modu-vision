@@ -172,7 +172,7 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
         : b[k] !== a[k] ||
           !(
             (tool === 'field_settings' && k === 'fieldPendingHours') ||
-            (tool === 'review_settings' && k === 'secondCheckBlind')
+            (tool === 'review_settings' && (k === 'secondCheckBlind' || k === 'partCheckAllowed'))
           ),
     ) ||
     (expected !== undefined &&
@@ -194,10 +194,19 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
       const S = settings.second;
       const lines: string[] = [];
       if (!int(before, 0, 100) || !int(after, 0, 100)) return null;
-      if (sameKeys(a, ['secondCheckPercent', 'secondCheckBlind'])) {
+      // 이전 서버의 응답에는 가림이나 부품 직접 확인 설정이 없을 수 있다.
+      const extra = Object.keys(a).filter((k) => k !== 'secondCheckPercent');
+      if (extra.some((k) => k !== 'secondCheckBlind' && k !== 'partCheckAllowed')) return null;
+      if (extra.includes('secondCheckBlind')) {
         if (typeof blind !== 'boolean' || typeof next !== 'boolean') return null;
         lines.push(S.blindNow(blind) + ' → ' + S.blindNow(next));
-      } else if (!sameKeys(a, ['secondCheckPercent'])) return null;
+      }
+      if (extra.includes('partCheckAllowed')) {
+        const part = a.partCheckAllowed;
+        const partNext = b.partCheckAllowed;
+        if (typeof part !== 'boolean' || typeof partNext !== 'boolean') return null;
+        lines.push(S.partNow(part) + ' → ' + S.partNow(partNext));
+      }
       const audit = target.otherSamplePercent;
       if (!int(audit, 1, 100)) return null;
       const waiting = target.waitingChecks;

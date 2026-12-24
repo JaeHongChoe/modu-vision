@@ -1,10 +1,13 @@
 """승인 카드를 본 뒤 바뀐 값과 도구가 만든 측정값이 저장되지 않는지 두 번째 검토자가 확인합니다."""
 
 import asyncio
+import time
 
 import pytest
 
-from backend.api.v2 import approval_revision, decision_records, designation, photo_pages, routes, store
+from backend.api.v2 import approval_revision, decision_records, designation, photo_pages, routes, shown, store
+from backend.assistant import decision_preview
+from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_assistant_approval_delivery import second_window
 from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401
@@ -34,8 +37,20 @@ def propose(session, project, tool, prompt="요청한 작업을 준비하십시�
     return rid, wait(session[1], rid, "approval", "failed")["events"][-1]
 
 
+def see(client, target):
+    """Whoever approves a pass has opened the photo and has had the card for the shortest look (``shown``)."""
+    base = "/api/v2/projects/" + target["project_id"]
+    if "decision_id" in target:
+        look_line(client, base, target["decision_id"])
+    else:
+        look(client, f"{base}/inspections/{target['jid']}", target["pid"])
+    time.sleep(shown.MIN_SHOWN + .05)
+
+
 def finish(client, rid, card, **more):
     assert card["type"] == "approval", card
+    if decision_preview.is_pass(card["tool"], card["target"]):
+        see(client, card["target"])
     respond(client, rid, "approval", card, approve=True, **more)
     return wait(client, rid, "done", "failed")
 
@@ -49,7 +64,9 @@ def second_check(session, monkeypatch, *, blind):  # noqa: F811
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "두 사람 확인", ["a.png"])
     person = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
-    client.put(base + "/access/assignment", json=dict(userId=person, role="inspector")).raise_for_status()
+    # An inspector from whom the first opinion is hidden is not told that a pass waits, and finds no second check to take.
+    role = "manager" if blind else "inspector"
+    client.put(base + "/access/assignment", json=dict(userId=person, role=role)).raise_for_status()
     client.put(base + "/review/settings",
                json=dict(secondCheckPercent=100, secondCheckBlind=blind)).raise_for_status()
     decide(client, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status()

@@ -80,7 +80,12 @@ function undoRecords(row: InspectionRow): InspectionRow['undoRecords'] {
 /** 이견이 새로 기록된 사진: 담당자의 정리를 기다린다. 앞서 정리한 것이 있으면 함께 보인다. */
 function disputeAgain(row: InspectionRow): SettlementState {
   const last = row.settlement?.last;
-  return { canSettle: true, toSettle: true, last: last ? { ...last, disputedSince: true } : null };
+  return {
+    canSettle: true,
+    toSettle: true,
+    rejects: 1,
+    last: last ? { ...last, disputedSince: true, canUndo: false } : null,
+  };
 }
 
 const RESULT_BY: ((n: number) => { verdict: InspectionVerdict; reason?: string; score: number })[] =
@@ -497,7 +502,8 @@ export class FakeInspections {
     const run = this.runs.get(runId);
     const row = run?.projectId === projectId ? run.rows.find((r) => r.id === rowId) : undefined;
     if (!run || !row || row.decision === null) return;
-    run.audit.push({ rowId, event: 'undo', before: row.decision, after: null });
+    this.before.set(`${runId}-${rowId}`, { ...row });
+    run.audit.push({ rowId, event: 'disagreement', before: row.decision, after: null });
     row.decision = null;
     row.reviewer = null;
     row.reviewedAt = null;
@@ -505,6 +511,36 @@ export class FakeInspections {
     row.decisionRevision += 1;
     row.returnedForDisagreement = true;
     this.withdraw(run, rowId, null);
+  }
+
+  /** 두 번째 사람의 동의: 확정은 그대로이고, 그 사람이 되돌릴 수 있다 */
+  agreed(projectId: string, runId: string, rowId: number) {
+    const run = this.get(projectId, runId);
+    const row = run.rows.find((r) => r.id === rowId);
+    if (row) this.before.set(`${runId}-${rowId}`, { ...row });
+  }
+
+  /** 본인이 방금 남긴 기록(두 번째 의견, 이견 정리) 앞의 사진. 그 기록을 되돌리면 서버처럼 이 상태가 된다. */
+  private before = new Map<string, InspectionRow>();
+
+  /** 방금 남긴 두 번째 의견이나 이견 정리를 되돌린다. 그 뒤에 다른 기록이 있으면 null이다. */
+  private takeBack(run: FakeRun, row: InspectionRow): InspectionRow | null {
+    const key = `${run.id}-${row.id}`;
+    const prior = this.before.get(key);
+    this.before.delete(key);
+    if (!prior || row.decisionRevision > prior.decisionRevision + 1) return null;
+    const settled = Boolean(row.settlement?.last?.canUndo);
+    run.audit.push({ rowId: row.id, event: 'undo', before: row.decision, after: prior.decision });
+    if (prior.decision === 'OK' && !settled && row.decision === null)
+      // 되돌리기는 다른 사람의 합격을 되살리지 않는다: 사진은 재검으로 남는다 (서버 verdicts 규칙 6).
+      Object.assign(row, {
+        decisionRevision: row.decisionRevision + 1,
+        needsReview: true,
+        returnedFor: 'decision_undone',
+        returnedForDisagreement: false,
+      });
+    else Object.assign(row, prior, settled ? { decisionRevision: row.decisionRevision + 1 } : {});
+    return this.view(run, row);
   }
 
   private tick(run: FakeRun) {
@@ -769,6 +805,16 @@ export class FakeInspections {
     return {
       ...row,
       undoRecords: undoRecords(row),
+      rejectedBefore:
+        row.decision === 'NG' ||
+        run.audit.some(
+          (entry) =>
+            entry.rowId === row.id &&
+            (entry.event === 'disagreement' ||
+              entry.event === 'settlement' ||
+              entry.before === 'NG' ||
+              entry.after === 'NG'),
+        ),
       defectScore: fakeDefectScore(this.taskOf(run.projectId), row),
       thumbnailUrl: this.imageUrl(run.projectId, run.id, row.id, false),
       previewUrl: this.imageUrl(run.projectId, run.id, row.id, false),
@@ -806,6 +852,7 @@ export class FakeInspections {
       throw new ApiError('invalid_decision', '판정 값을 확인하세요.');
     if (isProcessingFailed(row) && decision === 'OK')
       throw new ApiError('processing_failed', '처리하지 못한 사진은 합격으로 확정할 수 없습니다.');
+    this.before.delete(`${runId}-${rowId}`);
     const before = row.decision;
     if (
       decision === 'OK' &&
@@ -866,17 +913,20 @@ export class FakeInspections {
         '정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.',
       );
     if (!reason.trim()) throw new ApiError('invalid_request', '정리 사유를 입력하십시오.');
+    this.before.set(`${runId}-${rowId}`, { ...row });
     run.audit.push({ rowId, event: 'settlement', before: row.disputedDecision, after: decision });
     // 정리해도 사람마다의 의견은 남는다. 같은 정리를 다시 묻지 않는다.
     row.settlement = {
       canSettle: true,
       toSettle: false,
+      rejects: 1,
       last: {
         decision,
         reason: reason.trim(),
         by: '시험 사용자',
         at: new Date().toISOString(),
         disputedSince: false,
+        canUndo: true,
       },
     };
     if (decision === 'OK' && row.disputedDecision === 'NG') {
@@ -906,8 +956,15 @@ export class FakeInspections {
     const row = run.rows.find((r) => r.id === rowId);
     if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
     this.guard(run, row, guard);
+    const taken = this.takeBack(run, row);
+    if (taken) return taken;
     if (row.decision === null) throw new ApiError('no_decision', '되돌릴 확정 판정이 없습니다.');
     const before = row.decision;
+    if (guard.records && guard.records !== undoRecords(row))
+      throw new ApiError(
+        'undo_records_changed',
+        '되돌릴 기록이 바뀌어 아무것도 기록하지 않았습니다. 최신 판정을 확인하십시오.',
+      );
     if (undoRecords(row) === 'disagreement') {
       // 서버처럼: 다른 사람의 확정은 되돌리지 않고 다른 의견으로 기록한다. 사진은 재검 대기가 된다.
       run.audit.push({ rowId, event: 'disagreement', before, after: null });

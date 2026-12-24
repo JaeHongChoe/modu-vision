@@ -629,13 +629,18 @@ it.each([
     { verdict: 'REVIEW', needsReview: true, recordedAs: 'disagreement' },
     '다른 의견으로 기록했습니다',
   ],
+  [
+    { verdict: 'REVIEW', needsReview: true, tookBack: 'agreement' },
+    '본인이 기록한 동의를 되돌렸습니다',
+  ],
+  [{ verdict: 'NG', needsReview: false, tookBack: 'opinion' }, '본인이 기록한 의견을 되돌렸습니다'],
 ] as const)('확정을 되돌린 뒤 응답에 따라 현재 판정을 알립니다 (%j)', (response, expected) => {
   const step = stepOf([call('undo_inspection'), ok('undo_inspection', response)]);
   const text = describeStep(step, labels).lines.join(' ');
   expect(text).toContain(expected);
   if (expected !== '재검 대기') expect(text).not.toContain('재검 대기');
   if (!expected.startsWith('자동')) expect(text).not.toContain('자동 판정');
-  if (expected.startsWith('다른 의견')) expect(text).not.toContain('확정을 되돌렸습니다');
+  if (/^(다른 의견|본인이)/.test(expected)) expect(text).not.toContain('확정을 되돌렸습니다');
 });
 
 it.each([

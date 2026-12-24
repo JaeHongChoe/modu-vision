@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useApi, type Project } from '../../api';
+import { photoToCheck, useApi, usePhotoAsk, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
 import type { LineConfirmation } from '../../api/generated';
 import { useOperationDay } from '../../api/operationDay';
@@ -48,6 +48,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const clock = calendar.error ? undefined : calendar.data;
   const zone = clock?.legacy ? undefined : clock?.timeZone;
   const [image, setImage] = useState<'loading' | 'failed' | 'ready'>('loading');
+  const ask = usePhotoAsk();
   const [armed, setArmed] = useState<number | null>(null);
   const passReady = usePendingPass(armed);
   const [saved, setSaved] = useState<(Change & { outcome: Outcome }) | null>(null);
@@ -87,9 +88,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
           ? 'disagreed'
           : null;
       setSaved(
-        body.verdict
-          ? { item, outcome, body: { ...body, revision: result.overrideHistory.length } }
-          : null,
+        body.verdict ? { item, outcome, body: { ...body, revision: result.revision } } : null,
       );
     },
     onSettled: async () => {
@@ -185,7 +184,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       return;
     }
     setArmed(null);
-    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 0.4초 미만의 합격은 서버도 거절한다.
+    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 합격은 서버가 사진을 보낸 기록으로 받는다.
     const visibleMs = shownFor(token?.visibleMs);
     save.mutate({
       item,
@@ -341,7 +340,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                   fill
                   image={null}
                   losslessSource
-                  src={api!.linePhotoUrl!(id, decisionId)}
+                  src={photoToCheck(api!.linePhotoUrl!(id, decisionId), ask)}
                   name={photoName}
                   alt={photoName}
                   resetKey={decisionId}
@@ -467,6 +466,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                             ? carryNotice.recheckReason.settlement_open
                             : M.saved(saved.body.verdict === 'OK')}
                     </strong>
+                  ) : gate.covered && !noPhoto && canDecide ? (
+                    R.notInView
                   ) : null}
                 </div>
               </div>
@@ -480,6 +481,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     opinion={item.disagreement.opinion}
                     busy={settle.isPending}
                     error={settle.error}
+                    asks={{ guard, state: item.disagreement.settlement }}
                     onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
                   />
                 )}

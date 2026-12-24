@@ -10,6 +10,7 @@ import pytest
 from starlette.requests import Request
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, report_tables, store
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs, trends
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
@@ -366,6 +367,7 @@ def test_role_change_cannot_supply_second_vote(reviewers, team):
     assert other.post(base + "/review/actions", json=dict(item=target, action="claim")).status_code in (404, 409)
     assert not passed(api, run)
     assert api.post(base + "/review/actions", json=dict(item=target, action="claim")).is_success
+    look(api, run, 1)
     assert api.post(base + "/review/actions", json=dict(item=target, action="decide", verdict="OK", visibleMs=600)).is_success
     assert passed(api, run) == 1
 
@@ -377,13 +379,12 @@ def test_undo_against_second_check(reviewers):
     api, other, base, project = reviewers
     percent(api, base, 100)
     run, summary = first_pass(api, base)
-    target = f"second/inspection/{run_id(run)}-1/1"
-    other.post(base + "/review/actions", json=dict(item=target, action="claim")).raise_for_status()
+    look(other, run, 1)    # for an inspector the photo is an ordinary re-check, and the ordinary answer is the second opinion
     ready = Barrier(2, timeout=15)
 
     def agree():
         ready.wait()
-        return other.post(base + "/review/actions", json=dict(item=target, action="decide", verdict="OK", visibleMs=600))
+        return decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=600)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(agree)

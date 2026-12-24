@@ -243,6 +243,11 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       );
       break;
     case 'undo_inspection':
+      if (r.tookBack === 'agreement' || r.tookBack === 'opinion') {
+        const own = L.decision.ownUndo;
+        lines.push(r.tookBack === 'agreement' ? own.agreementDone : own.opinionDone, ...recorded(r));
+        break;
+      }
       lines.push(
         r.recordedAs === 'disagreement'
           ? L.decision.disagreed

@@ -65,6 +65,7 @@ from backend.api.v2 import (
     access, carried, decision_records, inspection, line_inference, opinions, review_claims, store, verdicts,
 )
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.photo_shown import keep_line_photo, look, look_line
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
@@ -1453,6 +1454,7 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
             override=True))
     api = clients[action[1]]
     current = photo(api, run, pid)
+    look(api, run, pid)
     if name == "decide":
         # A settled pass that asks this person: the request of the review screen, which sends no ``override`` for it.
         # A reader who is not told what was said sees an ordinary re-check there.
@@ -1475,18 +1477,12 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
              if item["kind"] == "second" and item.get("run") == run_id(run) and str(item.get("photoId")) == str(pid)]
     if not found:
         return None
-    # The check is blind (the default): the second person does not see the first decision and gives their own
-    # verdict; giving the other one of pass and reject is recorded as a disagreement.
-    assert found[0].get("blind") and "decision" not in found[0], found[0]
-    # Construct the opposite vote from the manager's view. The inspector reads the same current verdict (a reject as a
-    # reject, a pass as a re-check), and not who gave it or when.
-    first = said(photo(clients["admin"], run, pid))
-    assert first in ("OK", "NG")
-    if action[1] == "member":
-        assert ((current["decision"] or current["verdict"]) == ("NG" if first == "NG" else "REVIEW")
-                and current["reviewer"] is None and current["reviewedAt"] is None), current
-    other = "NG" if first == "OK" else "OK"
-    for step in (dict(action="claim"), dict(action="decide", verdict=other)):
+    # The first decision is shown here: with it hidden an inspector is not told that a second opinion is wanted, so
+    # they could not choose to disagree or to take the decision back (``test_first_opinion_unseen_2026_12_22``).
+    # They state the other verdict of pass and reject, which is recorded as a disagreement with that opinion.
+    first = said(current)
+    assert said(found[0]) == first in ("OK", "NG"), found[0]
+    for step in (dict(action="claim"), dict(action="decide", verdict="NG" if first == "OK" else "OK")):
         answer = api.post(base + "/review/actions", json={"item": found[0]["id"], "note": "긁힘이 보입니다.", **step})
         if not answer.is_success:
             return answer
@@ -1555,7 +1551,7 @@ def test_real_stack_every_sequence_on_an_inspected_photo_the_model_passed(team, 
     clients = _people(app, api, base, monkeypatch)
     stand_in(monkeypatch, model_pass)
     assert allow_exception(api, base).status_code == 200
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
 
     def passed():
         model = Photo("model_pass")
@@ -1583,7 +1579,7 @@ def test_real_stack_every_sequence_on_a_photo_that_repeats_a_persons_pass(team, 
     _, base, project = goodbad(app.state.core, api, "이어받은 판정 열거")
     clients = _people(app, api, base, monkeypatch)
     stand_in(monkeypatch, held_pass)
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
 
     # C1: no pass is repeated. The photo that repeated its original's pass before the cut now holds the model's held
     # result and waits for a person, so the sequences start there. The second person states a verdict (blind check).
@@ -1597,15 +1593,17 @@ def test_real_stack_every_sequence_on_a_photo_that_repeats_a_persons_pass(team, 
     source = upload(api, base, names)
     source_summary = terminal(api, source)
     for pid in range(1, len(paths) + 1):   # the originals: a person passes each picture
+        look(api, source, pid)
         assert api.post(f"{source}/photos/{pid}/decision", json=dict(
             decision="OK", revision=0, policyRevision=source_summary["policyRevision"])).status_code == 200
-    # ... and a second person agrees (blind: their own verdict). A pass that still waits for its second person is
+    # ... and a second person agrees (their own verdict, on the photo they opened). A pass that still waits for its second person is
     # no decision to repeat.
     from backend.tests.test_carried_decisions import run_id
     checks = [item for item in _pages(clients["member"], base + "/review")
               if item["kind"] == "second" and item.get("run") == run_id(source)]
     assert len(checks) == len(paths), checks
     for item in checks:
+        look(clients["member"], source, int(item["photoId"]))
         for step in (dict(action="claim"), dict(action="decide", verdict="OK", visibleMs=600)):
             answer = clients["member"].post(base + "/review/actions", json={"item": item["id"], **step})
             assert answer.is_success, answer.text
@@ -1821,6 +1819,7 @@ def _reject_pictures(api, base, indices):
 
 
 def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa: F811
+    from backend.tests.test_api_v2 import png
     from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in
 
     app, api = team
@@ -1834,7 +1833,11 @@ def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa:
         plan += [(kind, path) for path in _paths(Line(kind, 100, PEOPLE_OF_THE_REAL_TIER), REAL_LINE_ACTIONS, 2,
                                                  Line.resend)]
     _line_records(project, monkeypatch, len(plan))
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    for index in range(len(plan)):   # a second person agrees on the photo only
+        keep_line_photo(project, f"line-{index}", png(dot=index))
+    # Every action is tried as it is, also taking back another person's waiting pass, which a person who must not
+    # know of it cannot do: the first verdict is shown here.
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     for index, (kind, _) in enumerate(plan):
         if kind != "model_pass":
             _as_an_earlier_version_left_the_line(project, f"line-{index}", kind)
@@ -1866,6 +1869,8 @@ def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa:
                 verdict = action[2] if action[0] == "decide" else None
                 body = dict(revision=len(model.item["overrideHistory"]), verdict=verdict,
                             **(STATED if verdict == "OK" else {}))
+                if verdict == "OK":
+                    look_line(clients[action[1]], base, identifier)
                 started = time.monotonic()
                 answer = clients[action[1]].put(f"{base}/line-decisions/{identifier}/confirmation", json=body)
                 timings.append(time.monotonic() - started)

@@ -68,6 +68,15 @@ const passForTwo = (current: string, disputed: boolean) => [
   D.twoPeople,
 ];
 
+/** 되돌리기가 두 번째 사람 본인의 답만 되돌리면 그 답. 다른 값이거나 기록될 말과 맞지 않으면 null이다. */
+function ownAnswer(review: Record<string, unknown>) {
+  const { takesBack, recordedAs, previous, waitsForSecond } = review;
+  if (takesBack === undefined) return undefined;
+  if (recordedAs !== 'undo' || waitsForSecond !== undefined) return null;
+  if (takesBack === 'agreement') return previous === null ? null : takesBack;
+  return takesBack === 'opinion' && previous === null ? takesBack : null;
+}
+
 function regionChange(target: ApprovalItem['target'], review: Record<string, unknown>) {
   const value = review.region;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -296,9 +305,17 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     const waits = review.waitsForSecond === true;
     if (!validWait(review.waitsForSecond)) return null;
     if (tool === 'undo_inspection') {
-      if (!version || !human || !integer(revision, 1)) return null;
+      const own = ownAnswer(review);
+      if (!version || !(human || own === 'opinion') || !integer(revision, 1)) return null;
       if (review.recordedAs !== undefined && !recordedAs(review.recordedAs)) return null;
-      if (review.recordedAs === 'disagreement') {
+      if (own === null) return null;
+      if (own) {
+        // 두 번째 사람이 본인의 답을 되돌린다: 다른 사람의 판정은 그대로 남는다.
+        const recheck = own === 'agreement' ? D.waiting : '재검';
+        lines.push(D.ownUndo.change(own, human ?? '재검', reviewAfterUndo ? recheck : machine));
+        lines.push(D.ownUndo[own]);
+        if (own === 'opinion' && reviewAfterUndo) lines.push(D.ownUndo.recheck);
+      } else if (review.recordedAs === 'disagreement') {
         // 다른 사람의 확정은 되돌리지 않는다: 다른 의견으로 기록되고 사진은 재검 대기가 된다.
         lines.push(D.disagreement(human, '재검토 필요'), D.disagreementNote);
       } else if (waits) {
@@ -344,7 +361,7 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     if (inherited) lines.push(D.inherited);
     if (failed) lines.push(D.failed);
     if (recordedVerdict) lines.push(I.recordedVerdict(asVerdict(recordedVerdict)!));
-    else if (needsReview || (human && tool !== 'undo_inspection'))
+    else if (!review.takesBack && (needsReview || (human && tool !== 'undo_inspection')))
       lines.push('최초 판정 · ' + machine);
   }
   if (trial) lines.push(D.trial);

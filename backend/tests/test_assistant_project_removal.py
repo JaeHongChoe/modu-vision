@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import decision_records, project_removal
+from backend.api.v2 import decision_records, project_removal, shown
 from backend.assistant.approval_delivery import NOT_SHOWN
+from backend.tests.photo_shown import look
 from backend.tests.test_assistant_decision_preview import inspection_project, pending
 from backend.tests.test_assistant_product_journeys import API, BASE, session, wait
 from backend.tests.test_crosscheck_verdict import project_of
@@ -142,6 +143,18 @@ def test_a_lock_that_the_server_makes_meanwhile_does_not_refuse_the_removal(sess
     kept.write_text("기록")
     assert project_removal.preview(project).files != before
     kept.unlink()
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True))
+    assert client.get(f"{API}/{pid}").status_code == 404
+
+
+def test_a_photo_that_somebody_opens_meanwhile_does_not_refuse_the_removal(session, inspection_project):
+    """The server notes which photo it sent to whom. That is no record of the project (``shown``)."""
+    app, client = session
+    target, path, _ = inspection_project
+    pid = target["project_id"]
+    rid, _, event = pending(session, "delete_project", dict(project_id=pid))
+    look(client, path, 1)
+    assert (project_path(app, pid) / "v2" / shown.FILE).is_file()
     assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True))
     assert client.get(f"{API}/{pid}").status_code == 404
 

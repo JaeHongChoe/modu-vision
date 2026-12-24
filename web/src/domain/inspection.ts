@@ -298,13 +298,17 @@ export const availableReview = (
 ) => rows.find((row) => isPending(row) && claims?.[row.id] !== 'other');
 
 /** 검사 결과와 결정 기록에서 현재 판정에 대한 확인을 같은 말로 표시한다. */
-export function secondCheckText(check: NonNullable<InspectionRow['secondCheck']>) {
-  return {
+export function secondCheckText(
+  check: NonNullable<InspectionRow['secondCheck']>,
+  basis?: InspectionRow['secondOpinionBasis'],
+) {
+  const text = {
     pending: M.secondCheckPending,
     agreed: M.secondCheckAgreed,
     disagreed: M.secondCheckDifference,
     unmatched: M.secondCheckUnmatched,
   }[check];
+  return basis ? `${text} · ${M.secondOpinionBasis[basis]}` : text;
 }
 
 /**
@@ -404,9 +408,11 @@ export function decisionStatus(row: InspectionRow, who: string | null, sorting =
   if (said !== null) {
     const first =
       sorting && !row.closureReason ? M.sorted(said, who) : M.decisionDone(decisionWord(said), who);
-    if (!row.secondCheck) return first;
-    const opinion = secondCheckText(row.secondCheck);
-    return opinion ? `${first} · ${opinion}` : first;
+    // 화면에서 사진을 보고 확정한 판정과 구분한다.
+    const basis = row.partCheck ? `${first} · ${M.decisionPart}` : first;
+    if (!row.secondCheck) return basis;
+    const opinion = secondCheckText(row.secondCheck, row.secondOpinionBasis);
+    return opinion ? `${basis} · ${opinion}` : basis;
   }
   if (row.verdict === 'REVIEW')
     return row.returnedForDisagreement ? M.decisionReturned : M.decisionPending;

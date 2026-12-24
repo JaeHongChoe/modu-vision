@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import approval_revision, decision_records, photo_pages, store
+from . import approval_revision, decision_records, photo_pages, shown, store
 from .errors import ApiV2Error, storage_full
 
 CHANGED = "카드를 만든 뒤 프로젝트가 바뀌었습니다. 삭제할 내용을 다시 확인하십시오."
@@ -68,7 +68,8 @@ def _runs(directory):
 # Progress of work that the server does by itself. Nothing in them is a person's.
 PROGRESS = {"original_transfer", "transfer_rate", "suffixes", "training_keys"}
 # Files whose content is compared as records, or that hold only measurements and progress of the server.
-RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite"}
+RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite",
+           shown.FILE}
 
 
 def _keeps(row):

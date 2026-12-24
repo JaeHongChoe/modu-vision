@@ -1,5 +1,6 @@
 import { confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { shownFor } from '../api/inspection';
+import { reviewFlow as RF } from '../messages.review';
 import { usePersonName } from '../screens/TeamSession';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FilesRequest } from './FilesRequest';
@@ -790,6 +791,7 @@ function Approval({
             !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
               <p className="tl-note">{M.approval.lead}</p>
             )}
+          {picture && guard.covered && <p className="tl-note">{RF.notInView}</p>}
           <div className="tl-acts">
             <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
               {M.approval.reject}

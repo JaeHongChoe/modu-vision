@@ -136,7 +136,8 @@ def settlement_state(said):
     last = said.settlement
     if last is None and not said.can_be_settled:
         return None
-    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle, last=last and dict(
+    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle,
+                rejects=sum(o.opinion == DEFECT for o in said.opinions), last=last and dict(
         decision=last.decision, reason=last.reason, by=last.person, at=last.at, disputedSince=last.disputed_since))
 
 
@@ -280,7 +281,8 @@ def with_agreements(events, run, pid, state):
     place in the order where it was given: the catalogue says after which revision and which region answer
     (``afterRevision``, ``afterRegion``). An agreement of an earlier version says neither, and its time is no order. It
     is read against passing: an agreement with a pass came at once after that pass, one with a reject as late as it
-    can have come."""
+    can have come. One that its author took back is there with its undo right after it (``review_claims.undone_answers``):
+    it says nothing any more, and neither does what they had said before it."""
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return events
@@ -291,9 +293,10 @@ def with_agreements(events, run, pid, state):
         key = f"second/inspection/{run}-{pid}/{event['rev']}"
         check = results.get(key)
         row = dict(event="decision", decision=event["verdict"], actor=event["actor"], at=event["at"], pid=pid)
-        if review_claims.second_check_matches(check, key, run, row) and check["action"] == "agree":
-            found.append((index, check, dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"],
-                                             verdict=event["verdict"], sorting=event.get("sorting"), apart=True)))
+        for given in [*review_claims.undone_answers(state, key), check]:
+            if review_claims.second_check_matches(given, key, run, row) and given["action"] == "agree":
+                found.append((index, given, dict(rev=event["rev"], kind=AGREE, actor=given["who"], at=given["at"],
+                                                 verdict=event["verdict"], sorting=event.get("sorting"), apart=True)))
     if not found:
         return events
     places = []
@@ -307,6 +310,9 @@ def with_agreements(events, run, pid, state):
         else:
             place = _last_stood(events, index)
         places.append((place, agreement))
+        if undone := check.get("undone"):
+            places.append((place, dict(rev=agreement["rev"], kind=UNDO, actor=undone["who"], at=undone["at"],
+                                       target=agreement["rev"], apart=True)))
     return _inserted(events, places)
 
 
@@ -398,8 +404,9 @@ def read(events):
             continue
         if kind == UNDO:
             taken = next((entry for entry in [*live, *disputes] if name and entry[0] == name
-                          and entry[2]["rev"] == event.get("target") and not entry[2].get("apart")), None)
-            if taken is not None:   # an agreement (``apart``) has the number of its decision
+                          and entry[2]["rev"] == event.get("target")
+                          and bool(entry[2].get("apart")) == bool(event.get("apart"))), None)
+            if taken is not None:   # an agreement (``apart``) has the number of its decision, and an undo of its own
                 live = [entry for entry in live if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
                 disputes = [entry for entry in disputes if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
             continue

@@ -25,6 +25,7 @@ PART = "사진이 보관되지 않은 라인 기록의 합격은 여기서 확�
 PART_UNREADABLE = "보관한 사진을 읽을 수 없는 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
 # The photo of such a line record is not proven to show its part, kept or not. Whoever checked the part records it.
 UNPROVEN = "실물을 확인한 사람이 직접 기록해야 합니다."
+PART_STATEMENT = "부품을 직접 확인했다는 기록은 도우미에서 남길 수 없습니다. 사진을 확인하고 확정하십시오."
 # An approval here is the decision of the person who gives it, never a second person's confirmation.
 # A second opinion of any kind, on a photo or a line record and by whoever, is given on the review screen.
 SECOND = ("두 번째 확인은 검토 화면에서 사진을 직접 보고 하십시오. "
@@ -34,6 +35,9 @@ HIDDEN = OWN_SCREEN_ONLY = WAITING = SECOND
 # confirmed as good become a pass. What the record would become is not said, for whoever may be the second person would
 # learn from it whether somebody was first. After the approval the state is told as it was recorded.
 TWO_PEOPLE = "needsTwoPeople"
+# On the card of an undo that takes back what this person said as the second one: "agreement" with the first decision, or
+# their own "opinion" on a photo about which people disagree.
+TAKES_BACK = "takesBack"
 # For whoever must not learn a first verdict: the same words for every line photo in re-check. A refusal of only
 # those that wait for a second person would tell that the first person passed them.
 RECHECK = ("두 사람 확인을 사용하는 프로젝트에서는 재검 중인 라인 사진의 판정을 도우미에서 기록하지 않습니다. "
@@ -90,6 +94,7 @@ def request_decision(name, args, target, body):
     if name == "confirm_line":
         _number(fields["revision"])
     elif name == "review_inspection":
+        _require(not fields["partChecked"] and not fields["note"], PART_STATEMENT)
         _text(fields["decision"])
         if fields["closureReason"]:
             _text(fields["closureReason"])
@@ -222,16 +227,17 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
     history = item.get("overrideHistory")
     previous = item.get("humanVerdict")
     _require(isinstance(history, list) and previous in ("OK", "NG", None))
+    current = target["revision"] == len(history)
     waiting = item.get("lineSecondCheck") if (item.get("lineSecondCheck") or {}).get("state") == "pending" else None
     if waiting:
         # One person's pass waits for a different person. Its author may reject it or take it back here.
         # The second confirmation is made on the review screen, looking at the photo.
         if waiting.get("first") != actor or target["verdict"] == waiting.get("decision"):
             raise HTTPException(409, WAITING)
-        _require(len(history) == target["revision"], CHANGED)
+        _require(current, CHANGED)
         previous = waiting.get("decision")
     else:
-        _require(len(history) == target["revision"] and previous != target["verdict"], CHANGED)
+        _require(current and previous != target["verdict"], CHANGED)
     _require(not (basis == "part" and target["verdict"] == "OK"), PART_UNREADABLE if unreadable else PART)
     initial = {**WORDS, "재검": "REVIEW"}.get(item.get("initialVerdict", item.get("verdict")))
     _require(initial is not None)
@@ -310,36 +316,41 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     return meta, out, waits
 
 
-def _hidden(db, state, user, target, sorting):
-    """Does the photo wait for this person's second opinion, and are they not told so?"""
-    from backend.api.v2 import access, review_claims
+def _agreement_back(db, state, target, view, actor, sorting):
+    """Whether the undo takes back this person's own agreement, by the question the route asks
+    (``review_queue.undo_agreement``). The photo's history does not hold an agreement. The card then says that the first
+    decision stays and waits for a second person again."""
+    from backend.api.v2 import review_claims, review_queue
 
-    return (access.role(state, user) not in ("admin", "manager") and not sorting and bool(review_claims.hidden_checks(
-        db, state, target["jid"], (user or {}).get("username", "process-token"), [target["pid"]])))
+    jid, pid = target["jid"], target["pid"]
+    if view["previous"] is None or (own := review_queue.own_agreement(db, state, jid, pid, actor)) is None:
+        return False
+    left = dict(state, reviewResults={key: said for key, said in state["reviewResults"].items() if key != own})
+    view.update(recordedAs="undo", initial=view["previous"], initialClass=sorting and not view["processingFailed"],
+                reviewAfterUndo=bool(review_claims.unconfirmed_passes(db, left, jid, [pid])))
+    view[TAKES_BACK] = "agreement"
+    return True
 
 
-def _from_inspection(db, target, name, project=None, user=None, state=None):
+def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
+    """``plain``: this account, when somebody's pass waits for the second person and they are not told so
+    (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
+    it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``)."""
     from backend.api.v2 import decision_records, inspection, pass_stops, review_claims
+    from backend.api.v2.errors import ApiV2Error
 
     pid, jid = target["pid"], target["jid"]
     row = inspection.photo(db, pid)
     evidence = inspection.carry.read(db, pid) or {}
     revision = inspection.decision_revision(db, row)
     spec = json.loads(db.execute("select spec from run").fetchone()[0])
-    # Does the photo wait for this person's second opinion, of which they are not told?
-    unsaid = project is not None and _hidden(db, state or {}, user, target, spec.get("mode") == "sorting")
-    if unsaid:
-        # The card and every refusal are made from the photo as this person is shown it. A waiting pass is a re-check
-        # like any other, whose decision the route records as their second opinion (``review_queue.second_in_review``).
-        # A reject is one for every reader. Neither card says that somebody was first.
-        if row.get("decision") == "OK":
-            row = dict(row, verdict="REVIEW", decision=None)
-        evidence = dict(evidence, regions=decision_records.unanswered_regions(
-            evidence.get("regions"), (user or {}).get("username")))
     policy = inspection.policy_revision(jid, spec, db)
     actor = (user or {}).get("username", "process-token")
     # An older photo from a live input can belong to a different model.
     recipe = inspection.photo_recipe(db, spec, pid)
+    if plain:
+        row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
+        evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
     previous = row.get("decision")
     failed = inspection.failed(row)
     sorting = recipe.get("mode") == "sorting"
@@ -375,12 +386,21 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
     if target["revision"] is not None:
         _require(revision == target["revision"] and target["policyRevision"] == policy, CHANGED)
     if name == "undo_inspection":
-        _require(previous is not None, CHANGED)
+        _require(previous is not None or project is not None and not plain, CHANGED)
+        if project is not None and _agreement_back(db, state or {}, target, view, actor, sorting):
+            return view
         if project is not None:
             # An undo does not always return to the model's verdict: the card shows what it leaves, by the
             # rule the undo itself applies.
-            meta, out, waits = _inspection_after(
-                db, project, state or {}, target, recipe, spec, actor, previous=previous, revision=revision)
+            try:
+                meta, out, waits = _inspection_after(
+                    db, project, state or {}, target, recipe, spec, actor, previous=previous, revision=revision)
+            except ApiV2Error as error:
+                _require(previous is not None or error.code != "no_decision", CHANGED)
+                raise
+            if previous is None:
+                # No decision stands because people disagree: only what this person said themselves is taken back.
+                view[TAKES_BACK] = "opinion"
             # On someone else's decision the undo is recorded as a disagreement: the card says so.
             view["recordedAs"] = "disagreement" if meta["kind"] == inspection.verdicts.DISAGREE else "undo"
             if out["needsReview"]:
@@ -413,7 +433,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
             db, project, state or {}, target, recipe, spec, actor, decision=decision, closure_reason=closure,
             previous=previous, revision=revision)
         passing = decision == "OK" and not sorting and not failed
-        if passing and meta["kind"] == inspection.verdicts.DISAGREE:
+        if passing and not plain and meta["kind"] == inspection.verdicts.DISAGREE:
             view["recordedAs"] = "disagreement"   # someone else's reject stands: this pass does not replace it
         if passing and review_claims.checking(state or {}):
             view[TWO_PEOPLE] = True
@@ -428,10 +448,18 @@ def _from_inspection(db, target, name, project=None, user=None, state=None):
     return view
 
 
+def is_pass(name, target):
+    """Whether approving lets the part go on. A sorting class does, like a pass; closing a failed photo does not."""
+    if name == "confirm_line":
+        return target["verdict"] == "OK"
+    return name == "review_inspection" and not target["closureReason"] and (
+        target["decision"] == "OK" or target["review"]["mode"] == "sorting")
+
+
 def _refuse_second_opinion(db, state, target, person):
     """Nothing is recorded here on a photo that waits for its second person, except by the one who decided it first.
     One answer for every such photo and every tool, so it tells nothing about the first decision. Asked for readers
-    who are told that the photo waits (``_hidden``)."""
+    who are told that the photo waits."""
     from backend.api.v2 import review_claims
 
     if any(outcome == "pending" for _, outcome in review_claims.inspection_check_outcomes(
@@ -464,7 +492,7 @@ def claimed_by_other(state, name, target, owner):
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, read_form, store
+    from backend.api.v2 import access, decision_records, inspection, pass_stops, read_form, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -486,19 +514,32 @@ def decision_preview(core, user, name, target):
                 with decision_records.connection(directory) as db:
                     raw = _snapshot(db, ident)
                     view = _from_line(raw, target, user, db, state, project,
-                                      access.second_person_reader(state, user))
+                                      access.second_person_reader(project, state, user))
                     _check_image(db, target, raw, view)
             else:
                 root = inspection.receipt(project, target["jid"])
                 with inspection.connection(root) as db:
                     decision_records.attach(db, directory)
                     db.execute("begin")
-                    if not _hidden(db, state, user, target, False):
-                        # Whoever is told that the photo waits confirms it on the review screen. For anybody else it is
-                        # a re-check like any other: a refusal would tell them that somebody was first.
+                    plain = access.plain_reader(state, user)
+                    waits = (plain and json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting"
+                             and bool(review_claims.hidden_checks(db, state, target["jid"], plain, [target["pid"]])))
+                    # A waiting pass is a re-check like any other for this person: a refusal would tell them that
+                    # somebody was first. A reject that waits is one for everybody, and is answered in the second check.
+                    unseen = waits and inspection.photo(db, target["pid"])["decision"] == "OK"
+                    hidden = waits and not unseen
+                    if not waits:
+                        # Whoever is told that the photo waits confirms it on the review screen.
                         _refuse_second_opinion(db, state, target, owner)
-                    view = _from_inspection(db, target, name, project, user, state)
+                    elif hidden and name == "review_region":
+                        # Also the refusal of an unchanged answer would tell what the first person said.
+                        raise HTTPException(409, HIDDEN)
+                    view = _from_inspection(db, target, name, project, user, state, plain if unseen else None)
                     raw = _snapshot(db, ident)
+                    if hidden:
+                        # The card shows the verdict every reader gets, not who said it. It is not offered (``Runtime``).
+                        view["blind"] = True
+                        view.pop(pass_stops.RECORDED, None)
                     _check_image(db, target, raw, view, root)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None

@@ -20,7 +20,7 @@ FIELDS = {
     "allowedGpuIndices": "허용할 GPU 번호", "maxConcurrentJobs": "동시 작업 수", "keepRecentModels": "최근 모델 보관 수",
     "fieldSettings": "현장 설정", "fieldAuditPercent": "표본 확인 비율", "fieldPendingHours": "표본 확인 기한",
     "goodOnlyStartingMode": "불량 검증 전 처리", "secondCheckPercent": "두 사람 확인 비율",
-    "secondCheckBlind": "첫 판정 가리기", "visibleMs": "사진 표시 시간",
+    "secondCheckBlind": "첫 확인자의 이름과 의견 표시 안 함", "partCheckAllowed": "부품 직접 확인 합격", "visibleMs": "사진 표시 시간",
     "reviewRate": "재검 비율", "passToFailRate": "합격에서 불합격으로 바뀐 비율",
     "inputRelativeChange": "입력 변화율", "publication": "사진 도착 확인 방법", "quietSeconds": "쓰기 완료 대기 시간",
     "temporaryPattern": "임시 파일 규칙", "expectedIntervalSeconds": "예상 도착 간격", "maxAttempts": "최대 시도 횟수",

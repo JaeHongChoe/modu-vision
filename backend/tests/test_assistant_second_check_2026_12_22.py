@@ -16,6 +16,7 @@ import pytest
 from backend.api.v2 import decision_records, store
 from backend.assistant import decision_preview
 from backend.tests.assistant_every_tool import Everything, call_every
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa: F401
 from backend.tests.test_team_assistant import session  # noqa: F401
@@ -43,7 +44,10 @@ def as_admin(it):
 
 def decide_first(it, verdict):
     as_admin(it)
-    it.client.post(f"{it.base}/inspections/{it.run}/photos/1/decision", json=dict(
+    run = f"{it.base}/inspections/{it.run}"
+    if verdict == "OK":
+        look(it.client, run, 1)   # nobody passes a photo they were not shown (``shown``)
+    it.client.post(f"{run}/photos/1/decision", json=dict(
         decision=verdict, revision=0, policyRevision=it.policy, visibleMs=900)).raise_for_status()
 
 
@@ -131,15 +135,15 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
                     assert view["needsTwoPeople"] is True and not {"outcome", "waitsForSecond"} & view.keys(), view
                 else:
                     assert view["outcome"] == dict(verdict="NG", secondCheck=None) and "needsTwoPeople" not in view, view
-    # What still differs, each by a rule of the server and the same on the screens: the list of what to confirm names the
-    # kind of an item (one source with ``rc-guard-1`` at the merge), and no report is issued while an opinion waits.
+    # What still differs, by a rule of the server and the same on the screens: no report is issued while an opinion waits.
+    # The list of what to confirm names an ordinary re-check since the merge with ``rc-guard-1``.
     if seen:
         left = difference(seen[None], seen["OK"])
-        assert left.keys() == {"download_report", "review_queue"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
+        assert left.keys() == {"download_report"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
 
 
-# The number of a photo's own state, which counts any change of it, and the kind of the item in the review queue.
-AS_ANY_RECHECK = re.compile(r'"(?:decisionRevision|revision|stateRevision)": \d+,? ?|"kind": "(?:second|inspection)",? ?')
+# The number of a photo's own state, which counts any change of it.
+AS_ANY_RECHECK = re.compile(r'"(?:decisionRevision|revision|stateRevision)": \d+,? ?')
 
 
 def difference(one, other):

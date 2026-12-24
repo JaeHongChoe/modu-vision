@@ -264,8 +264,12 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     project=routes._project(request)
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
                         require_revision=bool(getattr(request.state, "team_actor", None)))
-    if decision_records.hidden_review(d, store.metadata(project)[0], getattr(request.state, "blind_reader", None)):
-        raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
+    blind = getattr(request.state, "blind_reader", None)
+    if decision_records.hidden_review(d, store.metadata(project)[0], blind):
+        # Sent like a photo nobody decided: it is proposed by its current verdict, and by nobody's opinion.
+        photo = dict(photo, decision=None, reviewer=None, reviewedAt=None,
+                     verdict="NG" if photo["decision"] == "NG" else "REVIEW")
+        d = dict(d, humanVerdict=None)
     if photo.get("decision") == "OK" and not d.get("sorting") and _unsettled(d, store.metadata(project)[0]):
         raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING, "두 사람 확인이 끝나면 이름표 후보로 보낼 수 있습니다.")
     if inspection.failed(photo) or _closed(d, photo):
@@ -316,7 +320,22 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             history = item["events"]
             records = _legacy_records(project, history)
             return dict(photoId=pid, proposedLabel=proposed, pendingReview=pending,
-                        provenance=[_restore(e, records) for e in history])
+                        provenance=[_restore(e, records) for e in _withheld(project, history, state, blind)])
+
+
+def _withheld(project, events, state, blind):
+    """An earlier proposal of the same photo names who decided it: not to somebody who can still give the second
+    opinion on that decision."""
+    if not blind:
+        return events
+    with decision_records.connection(store.v2_dir(project)) as db:
+        read = decision_records.record_recovery.readable    # a record nobody can read may be one that waits
+        hidden = {did for did, body in db.execute(
+            "select id,body from mes.decisions where id in (select value from json_each(?))",
+            (json.dumps([event["decisionId"] for event in events]),))
+            if (record := read(body)) is None or decision_records.hidden_review(record, state, blind)}
+    return [dict(event, reviewer=None, reviewedAt=None, decision=None) if event["decisionId"] in hidden else event
+            for event in events]
 
 
 def _counts():
@@ -403,7 +422,10 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
                 raise invalid(index, did, "이미 프로젝트에 있습니다.")
             if digest in state.get("frozenTrainingSplits", {}):
                 raise invalid(index, did, "이미 학습 자료에 포함되었습니다.")
-            if not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
+            hidden = decision_records.hidden_review(d, state, getattr(request.state, "blind_reader", None))
+            if hidden and getattr(request.state, "tell_waiting", True):    # the manager holds the second check; which verdict waits is not said
+                raise invalid(index, did, "두 사람 확인을 마치지 않아 비교에 쓸 수 없습니다.")
+            if hidden or not p.get("reviewer") or p.get("decision") not in ("OK","NG"):
                 raise invalid(index, did, "사람의 합격·불합격 판정이 없습니다.")
             if _unsettled(d, state):
                 raise ApiV2Error(409, decision_records.SECOND_CHECK_PENDING,

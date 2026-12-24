@@ -401,7 +401,7 @@ def test_two_approved_settings_race(session, monkeypatch):
     for end, blind in zip(results, [True, False]):
         if end["state"] == "done":
             assert client.get(f"{API}/{pid}/review/settings").json() == dict(
-                secondCheckPercent=100, secondCheckBlind=blind)
+                secondCheckPercent=100, secondCheckBlind=blind, partCheckAllowed=True)
         else:
             assert end["events"][-1]["status"] == 412
 

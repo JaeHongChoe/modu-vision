@@ -79,7 +79,7 @@ export interface InspectionRun {
   closedFailureCount?: number | null;
   /** 사람을 기다리는 재검 수: 아직 판정하지 않은 사진과 두 번째 사람이 확인하지 않은 합격 */
   reviewCount: number;
-  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 첫 판정을 가려야 하는 사람에게는 오지 않는다. */
+  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
   /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */
   decisionVersion?: number;
@@ -270,6 +270,10 @@ export interface InspectionRow extends AnomalyThresholds {
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
+  secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
+  /** 요청한 본인이 두 번째 사람으로 한 동의가 이 확정의 근거이다. 다른 사람에게는 누구의 동의인지 보내지 않는다. */
+  secondOpinionOwn?: boolean;
   /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
   settledPassAsks?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
@@ -289,6 +293,13 @@ export interface InspectionRow extends AnomalyThresholds {
   disputedOpinion?: string | null;
   /** 담당자와 관리자에게만: 정리할 이견이 있는지와 마지막 이견 정리. 이견도 정리도 없으면 없다. */
   settlement?: SettlementState | null;
+  /**
+   * 사람이 불합격으로 판정했거나, 이견이 있었거나, 담당자가 이견을 정리한 적이 있다 (판정한 사람이 되돌린 것도 센다).
+   * 누구의 판정인지와 몇 번인지는 보내지 않으며, 첫 의견이 있다는 뜻도 아니다. 이전 서버면 없다.
+   */
+  rejectedBefore?: boolean;
+  /** 사람을 기다리는 이 사진에 요청한 사람이 앞서 직접 내린 판정. 다른 사람의 판정은 보내지 않는다. */
+  ownEarlierVerdict?: 'OK' | 'NG' | null;
   /** 서버가 줄인 사진 (긴 변 256 px) */
   thumbnailUrl?: string;
   /** 크게 볼 사진 (긴 변 2048 px, 원본 그대로) */
@@ -298,6 +309,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 사진을 보지 않고 부품을 직접 확인해 합격으로 확정한 기록 (외부 요청만 보낸다) */
+  partCheck?: { by?: string | null; at?: string | null; note: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */
   decisionSourceRun?: string | null;
   decisionSourcePhotoId?: number | null;
@@ -349,6 +362,8 @@ export interface DecisionGuard {
   policyRevision: string;
   closureReason?: string;
   override?: boolean;
+  /** 되돌리기에만: 화면이 알린 기록(행의 undoRecords). 서버가 다른 것을 기록하게 되면 409로 거절한다. */
+  records?: 'undo' | 'disagreement';
   /**
    * 확정을 누른 순간까지 사진이 화면에 다 그려져 보인 시간(ms). 화면이 재서 넣고, 서버가 확정과 같은 기록에
    * 남긴다. 없으면 잰 값이 없는 확정으로 센다 (API·도우미·이전 화면).

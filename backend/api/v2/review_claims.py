@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -152,6 +153,64 @@ def second_check_matches(check, key, jid, row):
         return False
 
 
+def basis_of(opinion):
+    """Whether the first person's name and opinion were displayed to the account that gave this second opinion, as it
+    was stored with it: ``hidden`` (not displayed), ``readable`` (displayed, or the server cannot say that they were
+    not) or ``unknown`` for an opinion of a version that did not store it. It says nothing of what the person knew."""
+    return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
+
+
+BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 확인할 수 없음", "unknown": "기록 없음"}
+
+
+def photo_basis(state, jid, pid, revision):
+    """``basis_of`` the latest second opinion on an inspected photo, up to decision ``revision`` (an undo can let an
+    earlier decision stand). None without one."""
+    found = _latest_opinion(state, jid, pid, revision)
+    return found and basis_of(found)
+
+
+def agreed_by(db, state, jid, pid, revision, user):
+    """Whether the outcome ``agreed`` of the decision that stands rests on an agreement ``user`` gave as the second person.
+    The latest stored answer alone does not say so: it can be a reject that a settlement went past, or an agreement whose
+    author rejected the photo afterwards in the ordinary review. ``db``: the run; ``revision``: the photo's latest. A file
+    that cannot be read that way says False: one photo's sentence never fails the list it stands in."""
+    results = state.get("reviewResults")
+    agreed = [number for number in range(revision, 0, -1)
+              if isinstance(results, dict)
+              and isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict)
+              and found.get("who") == user and found.get("action") == "agree"]
+    if not agreed or agreed[0] == revision:   # an agreement with the latest entry: nobody has said anything since
+        return bool(agreed)
+    from . import opinions, photo_history, verdicts
+    from .decision_records import ODD
+    from .inspection_evidence import read as details_of
+
+    try:
+        tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+        if not {"status_items", "decisions", "photos"} <= tables:   # as ``_check_outcomes`` and ``_settled_outcomes`` ask
+            return False
+        spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
+                                        tables=tables)
+        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state))
+        mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
+        if mine is None or mine.act != verdicts.AGREE:
+            return False   # they said something else since, or took it back
+        # A settled pass rests on people's goods (``_settled_outcomes``), any other decision on the answer to itself.
+        return user in opinions.settled(events)[1] or mine.revision == (history.standing()["decision"] or {}).get("rev")
+    except (*ODD, sqlite3.Error):
+        return False
+
+
+def _latest_opinion(state, jid, pid, revision):
+    results = state.get("reviewResults")
+    for number in range(revision, 0, -1) if isinstance(results, dict) else ():
+        if isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict):
+            return found
+    return None
+
+
 ON = 100   # the two-person check of this release: off (0) or every pass (100)
 
 
@@ -215,6 +274,49 @@ def answered(check, source):
     second person again (in the queue and in every count, ``inspection_check_outcome``)."""
     return check is not None and not (source == "inspection" and isinstance(check, dict)
                                        and check.get("action") == "disagree")
+
+
+# In the number of a second opinion whose author took it back: ``<item>/undone/<n>``. Under a number of its own it is
+# no answer to anything any more, for every reader of the answers, and it stays on record.
+UNDONE = "undone"
+
+
+def undone_answers(state, item):
+    """The answers to a second check that their authors took back, oldest first. ``undone`` says who did and when."""
+    results, found = state.get("reviewResults"), []
+    while isinstance(results, dict) and isinstance(
+            answer := results.get(f"{item}/{UNDONE}/{len(found) + 1}"), dict):
+        found.append(answer)
+    return found
+
+
+def take_answer_back(state, item, user, at):
+    """Inside the catalogue transaction. Returns the answer, which counts no more."""
+    results = state["reviewResults"]
+    number = len(undone_answers(state, item)) + 1
+    answer = results[f"{item}/{UNDONE}/{number}"] = dict(results.pop(item), undone=dict(who=user, at=at))
+    return answer
+
+
+def took_back(state, jid, pid, revision, user):
+    """Whether ``user`` has taken back an agreement they gave while the photo had this number."""
+    prefix, results = f"second/inspection/{jid}-{pid}/", state.get("reviewResults")
+    return any(isinstance(answer, dict) and (answer.get("undone") or {}).get("who") == user
+               and answer.get("afterRevision") == revision
+               for key, answer in (results.items() if isinstance(results, dict) else ()) if key.startswith(prefix))
+
+
+def require_records(expected, kind):
+    """An undo whose sender said what they expect it to record (``undoRecords`` of the photo they were shown) records
+    that or nothing. ``kind``: what it would record. ``expected`` None: they did not say."""
+    from . import verdicts
+
+    if expected == "undo" and kind == verdicts.DISAGREE:
+        raise ApiV2Error(409, "undo_records_changed",
+                         "되돌릴 본인의 기록이 남아 있지 않아 아무것도 기록하지 않았습니다. 최신 판정을 확인하십시오.")
+    if expected == "disagreement" and kind != verdicts.DISAGREE:
+        raise ApiV2Error(409, "undo_records_changed",
+                         "마지막 기록이 본인의 것이어서 다른 의견으로 기록하지 않았습니다. 최신 판정을 확인하십시오.")
 
 
 # A pass whose second person has not confirmed it (or whose confirmation cannot be matched) is no pass yet:
@@ -487,10 +589,13 @@ def inspection_check_progress(db, state, run_id, *, by_photo=None):
 
 
 def inspection_check_version(state, run_id):
-    """One immutable result per confirmed revision. A claim alone does not change the report."""
+    """Changes with every answer and with every one that is taken back. A claim alone does not change the report."""
     results = state.get("reviewResults", {})
     prefix = f"second/inspection/{run_id}-"
-    return sum(key.startswith(prefix) for key in results) if isinstance(results, dict) else 0
+    if not isinstance(results, dict):
+        return 0
+    # An answer taken back counts for both, so that the number never returns to an earlier one.
+    return sum(2 if f"/{UNDONE}/" in key else 1 for key in results if key.startswith(prefix))
 
 
 def inspection_claims(state, run_id, username, *, second=False):
