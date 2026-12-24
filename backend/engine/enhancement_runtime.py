@@ -11,9 +11,10 @@ LEARNED = {"realesrnet", "restoration"}
 
 
 class Processor:
-    def __init__(self, recipe, graph=None):
+    def __init__(self, recipe, graph=None, *, display=False):
         self.recipe = recipe
         self.graph = graph
+        self.display = display
 
     @cached_property
     def session(self):
@@ -28,6 +29,8 @@ class Processor:
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
+        if self.display:
+            return ort.InferenceSession(str(self.graph), options, providers=["CPUExecutionProvider"])
         return session(self.graph, options)
 
     def __call__(self, image):

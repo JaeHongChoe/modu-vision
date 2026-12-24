@@ -12,7 +12,8 @@ import { listZip, readEntry } from '../src/domain/zip';
 import { writeFolder, writeInspectionPhotos, writeSegmentationSet } from './images';
 import { pretrainedPath } from '../src/messages.adminSetup';
 import { chooseTask } from '../e2e/home';
-import { resultWhileMoving } from './site-helpers';
+import { api, backend, call, confirmScratchStart, resultWhileMoving, token } from './site-helpers';
+import { confirmKey } from '../e2e/confirm';
 
 /** 판정 기준과 보관·보고서는 확인할 사진이 남아 있으면 접혀 있다. 펼쳐서 본다. */
 const openFolds = async (page: Page) => {
@@ -29,36 +30,8 @@ const openFolds = async (page: Page) => {
  * 사진은 모두 시험이 만든 합성 PNG이고, 폴더 검사의 입력·보관 폴더는 global-setup이 서버에 등록한 임시 폴더다.
  */
 const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
-const backend = () => process.env.MV_E2E_BACKEND_URL as string;
-const token = () => process.env.MV_E2E_BACKEND_TOKEN as string;
 const inspectIn = () => process.env.MV_E2E_INSPECT_IN as string;
 const inspectOut = () => process.env.MV_E2E_INSPECT_OUT as string;
-
-const call = async <T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<{ status: number; body: T }> => {
-  const res = await fetch(`${backend()}/api/v2${path}`, {
-    ...init,
-    headers: {
-      'X-Vision-Token': token(),
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-  });
-  const text = await res.text();
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = text;
-  }
-  return { status: res.status, body: body as T };
-};
-const api = async <T>(path: string): Promise<T> => {
-  const r = await call<T>(path);
-  if (r.status >= 400) throw new Error(`${path} → ${r.status}`);
-  return r.body;
-};
 
 const shot = async (page: Page, name: string, fullPage = true) => {
   if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
@@ -213,7 +186,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     `/projects/${projectId}/photos/${target.id}/mask`,
     {
       method: 'PUT',
-      body: JSON.stringify({
+      json: {
         revision: saved.revision,
         reviewed: true,
         base: 'current',
@@ -227,7 +200,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
             ],
           },
         ],
-      }),
+      },
     },
   );
   expect(other.status).toBe(200);
@@ -273,6 +246,9 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
   await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
+  await expect(page).toHaveURL(/\/train$/);
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await resultWhileMoving(page, 1_200_000);
 
@@ -352,7 +328,11 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   if (uncertain)
     await expect(review).toContainText(`영역 확률이 재검 구간에 든 사진은 ${uncertain}장입니다.`);
   // 검증 사진 모두 불량인 경우에는 이 묶음이 비어 있을 수 있다.
-  await expect(page.locator('.segmentation-review')).not.toContainText('폴더 검사의 한 장씩 확인');
+  if (heldGood + uncertain)
+    await expect(review).toContainText(
+      '사진을 확대해 정답 영역과 모델이 찾은 영역을 비교하십시오.',
+    );
+  else await expect(review).toHaveCount(0);
   // 새 기본 학습은 시험 사진을 따로 두지 않고 검증으로 모델을 고른다.
   await expect(
     page.getByRole('table', {
@@ -522,7 +502,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     { OK: '합격', NG: '불합격', REVIEW: '재검' }[j.verdict] as string,
     { timeout: 60_000 },
   );
-  await expect(page.locator('#testres')).toContainText('시험 검사 · 현장 판정 아님');
+  await expect(page.locator('#testres')).toContainText('비운영 검사 · 현장 판정 아님');
   await expect(page.locator('#testres .mask-compare img.mask-overlay')).toBeVisible();
   const regions = page.getByRole('list', { name: '모델이 찾은 영역별 확률과 면적' });
   const ordered = [...j.regions].sort((a, b) => b.confidence - a.confidence);
@@ -552,7 +532,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   const expand = page.locator('#testres').getByRole('button', { name: 'new.png 크게 보기' });
   await expect(page.locator('#testres .judged-name')).toHaveText('new.png');
   await expand.press('Enter');
-  await expect(dialog).toContainText('시험 검사 · 현장 판정 아님');
+  await expect(dialog).toContainText('비운영 검사 · 현장 판정 아님');
   await expect(dialog.locator('.mask-overlay')).toBeVisible();
   await dialog.getByRole('button', { name: '100%', exact: true }).click();
   await expect(dialog.locator('.zs-coord')).toHaveAttribute('title', /원본 96 × 96 px/);
@@ -605,7 +585,9 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
       `${ev.photos}장 중 재검 ${ev.review}장 + 표본 약 ${ev.rejectSample}장`,
     );
     if (forecast.auditPercent > 0)
-      await expect(workload).toContainText('시험 검사에서는 현장 확인 표본을 뽑지 않습니다.');
+      await expect(workload).toContainText(
+        '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+      );
   }
   const use = page.getByTestId('decision-strip').locator('[data-figure="use"]');
   await expect(use.locator('[data-verdict]')).toHaveAttribute('data-verdict', 'improve');
@@ -617,7 +599,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
   await expect(page.getByText(pretrainedPath.serverAdmin).first()).toBeVisible();
   await expect(page.getByRole('link', { name: pretrainedPath.link })).toHaveCount(0);
-  await expect(page.locator('.footbar')).toContainText('시험 검사 · 현장 판정 아님');
+  await expect(page.locator('.footbar')).toContainText('비운영 검사 · 현장 판정 아님');
   await page.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '사진 선택' }).click();
@@ -643,7 +625,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(run.state).toBe('completed');
   expect(run.processed).toBe(6);
   expect(run.trial).toBe(true);
-  await expect(page.getByText('시험 검사 · 현장 판정 아님').first()).toBeVisible();
+  await expect(page.getByText('비운영 검사 · 현장 판정 아님').first()).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     run.reviewCount > 0 ? '검사를 마쳤지만 확인할 사진이 남아 있습니다' : '검사를 마쳤습니다',
   );
@@ -661,7 +643,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     await expect(page.getByText('재검: 60% 이상 80% 미만')).toBeVisible();
     await expect(page.getByText('합격 후보: 60% 미만')).toBeVisible();
   }
-  await expect(page.getByText(/시험 검사에서는 합격 후보도 재검합니다/)).toBeVisible();
+  await expect(page.getByText(/비운영 검사에서는 합격 후보도 재검합니다/)).toBeVisible();
   await shot(page, 'seg-4-inspection');
   // 보통의 검사: 불합격 사진을 열면 모델이 찾은 영역이 사진 위에 그려져 있다
   if (rows.some((r) => r.verdict === 'NG')) {
@@ -675,7 +657,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     await page.getByLabel('한 장씩 확인').scrollIntoViewIfNeeded();
     if (rows.find((row) => row.verdict === 'NG')?.regionDecisions?.length) {
       await expect(page.getByText('영역 1 · 아직 정하지 않음', { exact: true })).toBeVisible();
-      const confirm = page.getByRole('button', { name: '영역 1 확인' });
+      const confirm = page.getByRole('button', { name: '영역 1 불량 확인' });
       await confirm.hover();
       await expect(
         page.locator('.review-image .zs-outlines [data-highlighted="1"] .line rect'),
@@ -723,7 +705,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(
     await call(`/projects/${projectId}/models/${latestModelId}/active`, {
       method: 'PUT',
-      body: JSON.stringify({ reason: '운영 확인' }),
+      json: { reason: '운영 확인' },
     }),
   ).toMatchObject({ status: 409, body: { code: 'pretrained_required' } });
 
@@ -738,11 +720,12 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  // 모델: 양품/불량 분류 (정상 이름표를 서버가 이름으로 알아본다)
+  // 모델: 양품/불량 분류 (양품 이름표를 서버가 이름으로 알아본다)
   const projectId = await startProject(page, 'e2e 검사', '양품/불량 분류');
   await pickFolder(page, writeFolder(work, 10, ['양품', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await resultWhileMoving(page, 240_000);
   const project = await api<{ latestModelId: string }>(`/projects/${projectId}`);
@@ -811,7 +794,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     const registeredName = '사라질 입력 ' + '구분해야 하는 이름'.repeat(10) + ' 마지막';
     const folder = await call<{ id: string }>(registry, {
       method: 'POST',
-      body: JSON.stringify({ name: registeredName, input: incoming }),
+      json: { name: registeredName, input: incoming },
     });
     expect(folder.status).toBeLessThan(300);
     await page.reload();
@@ -841,7 +824,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await expect(page.getByRole('slider')).toHaveCount(0);
   await page.getByRole('radio', { name: '서버 폴더' }).check();
   await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('라인 1 입고');
-  const trial = '시험 검사 · 현장 판정 아님';
+  const trial = '비운영 검사 · 현장 판정 아님';
   await expect(page.locator('.footbar')).toContainText(trial);
   await shot(page, 'inspect-1-start');
   await page.getByRole('radio', { name: '서버 폴더' }).check();
@@ -883,7 +866,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await openFolds(page);
   await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
   await expect(page.getByText("서버 폴더 '라인 1 입고'").first()).toBeVisible();
-  await expect(page.getByText('정상 이름표: 양품')).toBeVisible();
+  await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
   // 서버가 줄인 사진: 열 수 있는 사진은 섬네일이 보이고, 열 수 없는 사진은 깨진 그림 대신 이유를 말한다
   const rowImages = page.locator('table.run-table img.run-thumb');
   await expect(rowImages.first()).toBeVisible();
@@ -959,7 +942,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(stale.decisionRevision).toBe(0);
   const staleDecision = await call(`${runPath}/photos/${stale.id}/decision`, {
     method: 'POST',
-    body: JSON.stringify({ decision: 'NG' }),
+    json: { decision: 'NG' },
   });
   expect(staleDecision.status).toBe(200);
   // 화면은 확정 기록 번호 0을 들고 있다: 서버가 다른 곳의 확정을 알아보고 409로 거절한다
@@ -969,8 +952,8 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     await review1.getByRole('button', { name: '불합격으로 마감' }).click();
   } else {
     await expect(review1.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
-    await page.keyboard.press('p');
-    if ((await page.locator('.decide-armed').count()) > 0) await page.keyboard.press('p');
+    await confirmKey(page, 'p');
+    if ((await page.locator('.decide-armed').count()) > 0) await confirmKey(page, 'p');
   }
   await expect(
     page.getByText(/다른 곳에서 먼저 확정되거나 되돌려져 기록하지 않았습니다/).first(),
@@ -999,7 +982,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     await expect(
       review1.getByRole('button', { name: '불합격으로 확정', exact: true }),
     ).toBeEnabled();
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(page.getByText('불합격으로 확정해 서버에 기록했습니다.').first()).toBeVisible();
     const recorded = (
       await api<{ items: InspectionRow[] }>(`${runPath}/photos?verdict=REVIEW&limit=100`)
@@ -1046,29 +1029,36 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     }
     const failedOk = await call(`${runPath}/photos/${brokenRow.id}/decision`, {
       method: 'POST',
-      body: JSON.stringify({
+      json: {
         decision: 'OK',
         revision,
         policyRevision,
-      }),
+      },
     });
     expect(failedOk.status).toBe(422);
     // 처리 불가 사유를 남겨 불합격으로 마감할 수 있습니다.
     const closureReason = '파일을 다시 받습니다.';
     const failedNg = await call<InspectionRow>(`${runPath}/photos/${brokenRow.id}/decision`, {
       method: 'POST',
-      body: JSON.stringify({
+      json: {
         decision: 'NG',
         revision,
         policyRevision,
         closureReason,
-      }),
+      },
     });
     expect(failedNg.status).toBe(200);
     expect(failedNg.body.closureReason).toBe(closureReason);
   }
   // 나머지를 모두 불합격으로 확정한다 (처리하지 못한 사진은 합격으로 확정할 수 없다)
+  // 확정을 받을 사진이 남아 있는 동안만 누른다 (마지막 사진 뒤에는 확정을 받을 사진이 없다)
   for (let i = 0; i < pending.length + 1; i++) {
+    const shown = page.locator('.review[data-confirm-photo]');
+    const ready = await shown.waitFor({ timeout: 5_000 }).then(
+      () => true,
+      () => false,
+    );
+    if (!ready) break;
     await page.keyboard.press('f');
     await page.waitForTimeout(400);
   }
@@ -1105,15 +1095,17 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     .split(/\r?\n/);
   expect(run.trial).toBe(true);
   await expect(
-    page.getByRole('button', { name: '시험 검사 보고서 · 현장 판정 아님' }),
+    page.getByRole('button', { name: '비운영 검사 보고서 · 현장 판정 아님' }),
   ).toBeVisible();
   await expect(page.locator('.outputs')).toContainText(trial);
   expect(download.suggestedFilename().startsWith(trial + '_')).toBe(true);
-  expect(lines[0]).toBe(
-    '번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각,현재 판정,재검토 사유,검사 구분',
+  // 시각 열 이름에 표시 시간대를 적는다 (저장은 UTC, 표시와 내보내기만 바꾼다)
+  expect(lines[0]).toMatch(
+    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각\([A-Za-z_/+-]+\),현재 판정,재검토 사유,당시 판정,검사 구분,지금 합격으로 내보내지 않는 이유$/,
   );
   expect(lines).toHaveLength(42);
-  expect(lines.slice(1).every((line) => line.endsWith(',' + trial))).toBe(true);
+  // 비운영 검사는 합격을 내보내지 않으므로 마지막 열은 비어 있다
+  expect(lines.slice(1).every((line) => line.endsWith(`,${trial},`))).toBe(true);
   expect(lines.find((l) => l.includes('broken.png'))).toContain('사진을 열 수 없습니다.');
 
   // 판정별 폴더로 복사: 보관 폴더에 새 하위 폴더가 생기고 합격·불합격·재검으로 나뉜다
