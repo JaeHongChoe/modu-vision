@@ -25,6 +25,10 @@ restart, or a further change in between, ends in the right folder. ``compare`` f
 (a condition of ``pass_stops`` that began or ended): the whole list at each start, and in the follow-up loop every file
 whose record says pass, a person's as well as the model's, because something outside the record can decide about each.
 
+OUT OF THE PASS FOLDER FIRST. When passes end, their files leave the pass folder before anything else is done for them
+(``_leave``): all of them, by renames, from a plan that is on the disk once for the whole set. They are compared with their
+photos and recorded afterwards, in groups (``_record_left``).
+
 INTO THE PASS FOLDER a file goes only while nobody can change the answer: the verdict is read and the file renamed in
 one step under the project lock and the write locks of the inspection and the ledger (rule C5), for at most
 ``LOCKED_SECONDS``. So it is for the first publication (``StagedCopy.publish``, ``show``) and for a move. Its bytes are
@@ -196,7 +200,8 @@ _QUEUE = """create table if not exists mes.live_copy_returns(
     run text not null, pid integer not null, publication text not null default '', name text not null, photo text,
     folder text not null, state text not null, reason text, actor text, at text not null, settledAt text, detail text,
     upgrade integer not null default 0, ackBy text, ackAt text, ackNote text, snapshot text,
-    target text, recheck integer not null default 0, place text, primary key(run, pid, publication))"""
+    target text, recheck integer not null default 0, place text, leaves text, leftAt text,
+    primary key(run, pid, publication))"""
 
 
 def schema(db):
@@ -204,12 +209,13 @@ def schema(db):
     watch's copy names no ``publication``; that of a per-verdict copy the folder named with its time (also ``snapshot``).
     ``target``: the folder a file that could not be moved belongs in, for the person who reads the status. ``recheck``: a
     file reported as gone is looked for once more. ``place``: where on the server the output folder is that a person has
-    to look into."""
+    to look into. ``leaves``: the server set out to take the file out of the pass folder, to this place (``folder/name``), and
+    what became of it is not in the list yet; ``leftAt``: when it was out (``_leave``)."""
     db.execute(_QUEUE)
     if "publication" not in _columns(db, "live_copy_returns") or _columns(db, "export_copy_returns"):
         _one_queue(db)
     present = _columns(db, "live_copy_returns")
-    for column in ("place text", "target text", "recheck integer not null default 0", "snapshot text"):
+    for column in ("place text", "target text", "recheck integer not null default 0", "snapshot text", "leaves text", "leftAt text"):
         if column.split()[0] not in present:
             _add_column(db, "mes.live_copy_returns", column)
     if db.execute("select 1 from mes.live_copy_returns where publication!='' and snapshot is null limit 1").fetchone():
@@ -1781,17 +1787,19 @@ def _same_photo(one, other, name, called=None):
         return False
 
 
-def _other_name(directory, name, place):
+def _other_name(directory, name, place, *, there=False):
     """A free name for a file from the folder ``place`` whose own name another file has. The number of its inspection
-    and photo stays in front."""
+    and photo stays in front. ``there``: the last such name that a file has already, or None."""
     from . import inspection
 
+    last = None
     number = re.match(r"(?:[0-9a-f]{32}-)?[1-9][0-9]*-", name)
     prefix = number[0] if number else ""
     for count in range(1, 1000):
         free = inspection.copy_photo_name(directory, f"{prefix}{place}에서_옮김{count if count > 1 else ''}-", name[len(prefix):])
         if _entry(directory, free) is None:
-            return free
+            return last if there else free
+        last = free
     raise OSError(errno.EEXIST, "no free name")
 
 
@@ -1899,6 +1907,8 @@ def _move(project, row, known_pass):
                 name = row["name"] = _name_there(fd, row, row.get("exact", known_pass))
                 places = _places(fd, name, target)
                 original = _original(row, opened, output, _inside(output, row))
+                if original and PASS not in places and (moved := _went_out(project, row, output, fd, name)):
+                    return moved
                 # What a later attempt can decide waits for it. What was never recorded nobody but a person can say.
                 unsure = PLACE_CHANGED if original is False or row.get("inside") else PLACE_UNKNOWN
                 if row.get("snapshot") and row.get("tells") and places and _same_folder(row.get("output"), output) != "other" and (
@@ -2141,6 +2151,44 @@ def _seen(row, output, place):
         row["seen"].update(place=place, output=identity(output), inside=_inside(output, row, place))
 
 
+def _went_out(project, row, output, fd, name, *, flushed=False):
+    """Of a file that the server set out to take out of the pass folder (``leaves``), and that is not there any more: what
+    ``_move`` answers when it has just moved it. Its bytes are compared here, after it left. None: it is not where it was to
+    go either, and whoever asks goes on looking. ``flushed``: the drive has the moves."""
+    folder, _, goes = (row.get("leaves") or "").partition("/")
+    if not goes or not row.get("tells"):
+        return None
+    try:
+        directory = os.open(folder, _DIRECTORY, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    try:
+        if _entry(directory, goes) is None:
+            # Before a stop it was compared, and got the name of a file that is not the photo (``_replaced``).
+            goes = _other_name(directory, name, PASS, there=True)
+            if goes is None:
+                return None
+        if goes != name and _same_photo(directory, directory, goes, name):
+            os.replace(goes, name, src_dir_fd=directory, dst_dir_fd=directory)   # one file with the bytes of both, as ``_into``
+            goes, flushed = name, False
+        if not flushed:
+            try:
+                _flush(directory)
+                _flush_folder(fd, PASS)
+            except OSError as exc:
+                raise _NotFlushed(exc, folder) from exc
+    finally:
+        os.close(directory)
+    names = {PASS: goes}
+    if _replaced(project, row, fd, folder, name, names):
+        if not row["seen"].get("name"):
+            return MISSING, REPLACED, None
+    elif goes != name:
+        _two_files(project, row, fd, folder, name, names)
+    _seen(row, output, folder)
+    return MOVED, None, folder
+
+
 def _strange(project, row, fd, folder, name):
     """Does the file there have other bytes than the photo? Not when nothing says what bytes the photo had."""
     digests = _digests(_root(project, row), row["pid"])
@@ -2259,6 +2307,256 @@ def _open(project, run, *, write=False, listed=False):
             else:
                 decision_records.attach(db, directory)
             yield db, root
+
+
+# ---------------------------------------------------------------- the files of ended passes leave first
+
+LEFT_AT_ONCE = 1000       # how many files leave between two questions what their records say now
+RECORDED_AT_ONCE = 200    # how many of these are recorded in one step, which holds the locks
+
+
+def _folder_of(row):
+    """What identifies the folder that a listed file was put in."""
+    return row["folder"], row["registration"], row["output"], row["inside"]
+
+
+def _leave(project, retry):
+    """THE FILES OF ENDED PASSES LEAVE THE PASS FOLDER FIRST: all that wait, by renames, before any of them is read, compared or
+    recorded. Whoever takes files from that folder in the meantime takes them as passes.
+
+    What is known before the first rename is on the disk once for the whole set: where each file goes (``leaves``). After a stop
+    a file is in the pass folder, and leaves again, or where that says, and is recorded from there (``_went_out``). That a group
+    is out is one more step for the group (``leftAt``). The bytes are compared when a file is recorded: one that is not the photo
+    leaves all the same. No file is replaced: where another has the name, the file gets one that says where it came from.
+
+    The names come from the records. Left to a move of its own (``_settle_file``) is a file whose name alone does not say that it is
+    the copy: in a folder that is not known to be the one it was put in, of an earlier version that did not record it, and one
+    that shares its name with the copy of another record. So is a file that is the only one: nothing comes before its rename."""
+    directory = store.v2_dir(project)
+    with decision_records.connection(directory) as db:
+        rows = [row for row in _due(db, retry) if row["published"] and (row["label"] == PASS or row["entering"])
+                and row["target"] in (REVIEW, REJECT) and not row["leftAt"] and row["output"]
+                and plain(row["name"]) and (not row["snapshot"] or plain(row["snapshot"]))]
+        shared = set(db.execute("""select snapshot,name from mes.copy_files where snapshot!='' and published=1
+                                   group by 1,2 having count(distinct run)>1""")) if any(row["snapshot"] for row in rows) else ()
+    rows = [row for row in rows if (row["snapshot"], row["name"]) not in shared]
+    if len(rows) < 2:
+        return 0
+    groups = {}
+    for row in rows:
+        # An earlier version did not record the registration: then the time of its inspection says which it was.
+        groups.setdefault((row["snapshot"], row["label"], *_folder_of(row), None if row["registration"] else row["run"]), []).append(row)
+    closed, out = set(), 0
+    while groups:
+        plans = {}
+        for group, waiting in groups.items():
+            first = waiting[0]
+            if not _locate(project, first):
+                found = _in_time(first["open"], partial(_ways_out, project, first, waiting, group in closed), MOVE_SECONDS)
+                if found[0] == FOUND and found[1]:
+                    plans[group] = found[1]
+        if not plans:
+            break
+        with decision_records.connection(directory) as db:
+            db.execute("begin immediate")
+            db.executemany(f"update mes.live_copy_returns set leaves=?,leftAt=null where {_ROW}",
+                           ((f"{folder}/{goes}", *_key(row)) for ways in plans.values() for row, folder, goes in ways))
+        again = {}
+        for group, ways in plans.items():
+            done, refused = _go_out(project, groups[group][0], ways)
+            out += done
+            if refused and group not in closed:
+                closed.add(group)   # its reject folder cannot be written: the rest leaves for the review folder
+                again[group] = [row for row, _, _ in refused]
+        groups = again
+    return out
+
+
+@contextmanager
+def _put_in(project, first):
+    """The folder that holds the verdict folders these files were put in, or None when it is not known to be that one."""
+    with _output(project, first["open"]) as opened:
+        fd = output = opened[1]
+        if first["snapshot"]:
+            try:
+                fd = os.open(first["snapshot"], _DIRECTORY, dir_fd=output)
+            except FileNotFoundError:
+                yield None   # it was taken as a whole
+                return
+        try:
+            yield fd if _original(first, opened, output, _inside(output, first)) else None
+        finally:
+            if fd != output:
+                os.close(fd)
+
+
+def _ways_out(project, first, rows, reject_closed):
+    """``(file, folder, its name there)`` of those that lie in the pass folder. Only names are read."""
+    from . import inspection
+
+    ways, taken, opened = [], {}, {}
+    try:
+        with _put_in(project, first) as fd:
+            if fd is None:
+                return FOUND, ways, None
+            try:
+                opened[PASS] = os.open(PASS, _DIRECTORY, dir_fd=fd)
+            except FileNotFoundError:
+                return FOUND, ways, None
+            there = set(os.listdir(opened[PASS]))
+            for row in rows:
+                name, folder = _name_there(fd, row, row["exact"]), REVIEW if reject_closed else row["target"]
+                if name not in there:
+                    continue   # what became of it is said when it is recorded
+                if folder not in opened:
+                    try:
+                        with inspection.child_directory(fd, folder) as directory:
+                            opened[folder], taken[folder] = os.dup(directory), set(os.listdir(directory))
+                    except OSError:
+                        if folder != REJECT:
+                            raise
+                        with inspection.child_directory(fd, REVIEW) as directory:   # as ``_into``
+                            opened[folder], taken[folder] = os.dup(directory), set(os.listdir(directory))
+                        reject_closed = True
+                goes = _other_name(opened[folder], name, PASS) if name in taken[folder] else name
+                taken[folder].add(goes)
+                row["name"] = name
+                ways.append((row, REVIEW if reject_closed else folder, goes))
+            return FOUND, ways, None
+    except (ApiV2Error, OSError, sqlite3.Error) as exc:
+        return FAILED, type(exc).__name__, None
+    finally:
+        for directory in opened.values():
+            os.close(directory)
+
+
+def _go_out(project, first, ways):
+    """The renames of one folder. Before each group of them its records are asked again: a pass that stands again stays.
+    Returns how many files are out, and those that the reject folder did not take."""
+    directory, out = store.v2_dir(project), 0
+    while ways:
+        now, ways = ways[:LEFT_AT_ONCE], ways[LEFT_AT_ONCE:]
+        with decision_records.connection(directory) as db:
+            now = _still_ended(project, db, now)
+        while now:
+            given_up = threading.Event()
+            found = _in_time(first["open"], partial(_renamed_out, project, first, now, given_up), MOVE_SECONDS, given_up)
+            if found[0] != FOUND:
+                return out, []   # it does not answer: they wait, and are looked for where the plan says
+            tried, gone, refused = found[1]
+            if gone:
+                at = datetime.now(timezone.utc).isoformat()
+                with decision_records.connection(directory) as db:
+                    db.execute("begin immediate")
+                    db.executemany(f"update mes.live_copy_returns set leftAt=? where {_ROW} and leaves is not null",
+                                   ((at, *_key(row)) for row in gone))
+            out += len(gone)
+            if refused:
+                return out, now[tried:] + ways
+            if not tried:
+                return out, []
+            now = now[tried:]
+    return out, []
+
+
+def _still_ended(project, db, ways):
+    from . import pass_stops
+
+    state = _settings(project)
+    stops = pass_stops.Stops(project, state, db) if state is not None else None
+    kept = []
+    for way in ways:
+        row = way[0]
+        try:
+            passes = verdict_now(project, db, state, row["run"], row["pid"], stops=stops).label == PASS
+        except Exception:   # what cannot be asked is no pass
+            passes = False
+        if not passes:
+            kept.append(way)
+    return kept
+
+
+def _renamed_out(project, first, ways, given_up):
+    """``(how many were tried, the files that are out, whether the reject folder refused the next one)``."""
+    from . import inspection
+
+    began, tried, gone, opened = time.monotonic(), 0, [], {}
+    try:
+        with _put_in(project, first) as fd:
+            if fd is None:
+                return FAILED, PLACE_CHANGED, None
+            opened[PASS] = os.open(PASS, _DIRECTORY, dir_fd=fd)
+            refused = False
+            for row, folder, goes in ways:
+                if given_up.is_set() or time.monotonic() - began > MOVE_SECONDS / 4:
+                    break
+                try:
+                    if folder not in opened:
+                        with inspection.child_directory(fd, folder) as directory:
+                            opened[folder] = os.dup(directory)
+                    if _entry(opened[folder], goes) is None:   # else somebody has just put a file there: its own move sees to it
+                        os.replace(row["name"], goes, src_dir_fd=opened[PASS], dst_dir_fd=opened[folder])
+                        gone.append(row)
+                except FileNotFoundError:
+                    pass   # it was taken since
+                except OSError:
+                    if folder != REJECT:
+                        raise
+                    refused = True
+                    break
+                tried += 1
+            _flush(*opened.values())
+            return FOUND, (tried, gone, refused), None
+    except (ApiV2Error, OSError, sqlite3.Error) as exc:
+        return FAILED, type(exc).__name__, None
+    finally:
+        for directory in opened.values():
+            os.close(directory)
+
+
+def _record_left(project, rows):
+    """Files of one inspection that left one pass folder together (``_leave``): each is compared with its photo, without any
+    lock, and then the list, the receipt and the queue say of all of them where they lie, in one step. Returns the keys of
+    those that need a look of their own: not found where they were to go, or their verdict changed since."""
+    from . import unstarted
+
+    keys, first = [_key(row) for row in rows], dict(rows[0])
+    if _locate(project, first):
+        return keys
+
+    def look():
+        try:
+            with _put_in(project, first) as fd, _output(project, first["open"]) as opened:
+                if fd is None:
+                    return FOUND, [], None
+                _flush_folder(fd, *FOLDERS)
+                began, found = time.monotonic(), []
+                there = set(os.listdir(directory := os.open(PASS, _DIRECTORY, dir_fd=fd)))
+                os.close(directory)
+                for row in rows:
+                    if time.monotonic() - began > MOVE_SECONDS / 4:
+                        break
+                    row = dict(row, open=first["open"], owner=first["owner"], path=first["path"], seen={}, tells=True)
+                    row["name"] = _name_there(fd, row, row["exact"])
+                    found.append((row, None if row["name"] in there else _went_out(project, row, opened[1], fd, row["name"], flushed=True)))
+                return FOUND, found, None
+        except (ApiV2Error, OSError, sqlite3.Error) as exc:
+            return FAILED, type(exc).__name__, None
+
+    state, found, _ = _in_time(first["open"], look, MOVE_SECONDS)
+    if state != FOUND:
+        return keys
+    alone = keys[len(found):] + [_key(row) for row, moved in found if moved is None]
+    found = [one for one in found if one[1] is not None]
+    if found:
+        try:
+            with _open(project, first["run"], write=True, listed=True) as (db, root):
+                changed = [_key(row) for row, moved in found if _record(project, db, root, row, moved, row["label"] == PASS)]
+        except Exception as exc:   # none of them is recorded: each is asked by itself
+            unstarted.say(store.v2_dir(project), "Files that left the pass folder together are recorded one by one", exc)
+            return keys
+        alone += changed
+    return alone
 
 
 def _settle_file(project, row):
@@ -2397,7 +2695,7 @@ def _record(project, db, root, row, moved, known_pass):
         state = MOVED
     placed = state == FAILED and detail in (RELEASED, PLACE_CHANGED, PLACE_UNKNOWN)
     if placed and not reported:
-        if now.label == PASS and row["label"] == PASS and row["published"]:
+        if now.label == PASS and row["label"] == PASS and row["published"] and not row.get("leaves"):
             db.execute(f"delete from mes.live_copy_returns where {_ROW}", _key(row))
             return False   # it lies where it belongs, as far as anybody knows, and nothing has to be moved
         if detail == RELEASED and not risky:
@@ -2417,6 +2715,8 @@ def _record(project, db, root, row, moved, known_pass):
         return False
     db.execute(f"update mes.live_copy_returns set state=?,settledAt=?,detail=?,target=?,place=?,recheck=0 where {_ROW}",
                (state, at, detail, now.label, path, *_key(row)))
+    if state != FAILED:   # a file that is only not found now may be where it was to go when the folder answers
+        db.execute(f"update mes.live_copy_returns set leaves=null,leftAt=null where {_ROW} and leaves is not null", _key(row))
     if (risky and now.label != PASS and not queued[3] and row["upgrade"] != LISTED
             and (state == MISSING or placed and state == FAILED)):
         _notify(db, project, row, at, detail)
@@ -2512,8 +2812,9 @@ def _lies(project, db, root, row, place, now):
         output, inside = seen["output"], seen["inside"]
     else:
         output, inside = row["output"], row["inside"] if place == row["label"] else None
-    row.update(label=place, published=1, stage=None, entering=0, output=output, inside=inside)
+    row.update(label=place, published=1, stage=None, entering=0, output=output, inside=inside, leaves=None, leftAt=None)
     _put(db, row, place, now)
+    db.execute(f"update mes.live_copy_returns set leaves=null,leftAt=null where {_ROW} and leaves is not null", _key(row))
     _found_goes(project, db, row, place, now, seen.pop("other", None))
     if root is not None and row["snapshot"]:
         exported(db, row["snapshot"], row["folder"], [(row["pid"], row["name"], place)], registration=row["registration"],
@@ -3325,39 +3626,68 @@ def _rests_on(project, state):
 
 def _carry_out(project, retry):
     """One pass over the project's queue, in the mover's thread and with no lock held during a move, but for the one
-    rename into the pass folder."""
+    rename into the pass folder. The files that have to leave the pass folder leave it first (``_leave``), all of them; what
+    became of each is compared and recorded afterwards."""
     from . import unstarted
 
     directory = store.v2_dir(project)
     if retry:
+        with unstarted.logged(directory, "The files of ended passes could not leave the pass folder first"):
+            _leave(project, retry)   # what waits already, before anything is compared
         for step in (unfinished, _compare_due):
             # (The moves that wait are tried again all the same.)
             with unstarted.logged(directory, f"The copied files could not be compared with their records ({step.__name__})"):
                 step(project)
         open_questions(project)   # since when
-    states = (PENDING, FAILED) if retry else (PENDING,)
-    marks = ",".join("?" * len(states))
-    listed = [column for column in _FILE if column not in ("run", "pid", "snapshot", "folder", "name", "photo")]
-    names = ("run", "pid", "name", "photo", "folder", "state", "reason", "snapshot", "actor", "upgrade", "detail", *listed)
+    with unstarted.logged(directory, "The files of ended passes could not leave the pass folder first"):
+        _leave(project, retry)
     with decision_records.connection(directory) as db:
-        rows = [dict(zip(names, row)) for row in db.execute(f"""
-                    select q.run,q.pid,q.name,q.photo,q.folder,q.state,q.reason,q.publication,q.actor,q.upgrade,q.detail,
-                           {','.join('c.' + column for column in listed)}
-                    from mes.live_copy_returns q left join mes.copy_files c
-                      on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
-                    where q.state in ({marks}) and not (q.state='{FAILED}' and q.detail is '{PLACE_UNKNOWN}' and q.ackAt is not null)
-                       or q.state='{MISSING}' and (q.recheck=1 or ? and q.detail='{NO_PASS_FOLDER}')
-                       or q.state='{GONE}' and q.detail='{REPLACED}' and q.recheck=1 order by q.at""",
-                    (*states, int(retry)))]
+        rows = _due(db, retry)
+    left = {}
     for row in rows:
-        # One inspection that cannot be read keeps its file on record and stops no other.
-        with unstarted.logged(directory, f"A copied file was left in its queue ({row['run']}-{row['pid']})"):
-            if row["published"] is None:   # queued by an earlier version, which kept no list
-                row.update(_from_receipt(project, row))
-            for _ in range(ROUNDS):
-                if not _settle_file(project, row):
-                    break
+        if row["leaves"]:
+            left.setdefault((row["run"], row["snapshot"], *_folder_of(row)), []).append(row)
+        else:
+            _settle_alone(project, row)
+    for together in left.values():
+        for first in range(0, len(together), RECORDED_AT_ONCE):
+            for key in _record_left(project, together[first:first + RECORDED_AT_ONCE]):
+                with decision_records.connection(directory) as db:
+                    row = next(iter(_due(db, retry, key)), None)
+                if row:
+                    _settle_alone(project, row)
     return len(rows)
+
+
+def _due(db, retry, key=None):
+    """The rows of the queue that a pass carries out, each with what the list says of its file. ``key``: only this one."""
+    states = (PENDING, FAILED) if retry else (PENDING,)
+    listed = [column for column in _FILE if column not in ("run", "pid", "snapshot", "folder", "name", "photo")]
+    names = ("run", "pid", "name", "photo", "folder", "state", "reason", "snapshot", "actor", "upgrade", "detail", "target",
+             "leaves", "leftAt", *listed)
+    return [dict(zip(names, row)) for row in db.execute(f"""
+                select q.run,q.pid,q.name,q.photo,q.folder,q.state,q.reason,q.publication,q.actor,q.upgrade,q.detail,q.target,
+                       q.leaves,q.leftAt,{','.join('c.' + column for column in listed)}
+                from mes.live_copy_returns q left join mes.copy_files c
+                  on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
+                where (q.state in ({','.join('?' * len(states))})
+                         and not (q.state='{FAILED}' and q.detail is '{PLACE_UNKNOWN}' and q.ackAt is not null)
+                       or q.state='{MISSING}' and (q.recheck=1 or ? and q.detail='{NO_PASS_FOLDER}')
+                       or q.state='{GONE}' and q.detail='{REPLACED}' and q.recheck=1)
+                      {'and q.run=? and q.pid=? and q.publication=?' if key else ''} order by q.at""",
+                (*states, int(retry), *(key or ())))]
+
+
+def _settle_alone(project, row):
+    from . import unstarted
+
+    # One inspection that cannot be read keeps its file on record and stops no other.
+    with unstarted.logged(store.v2_dir(project), f"A copied file was left in its queue ({row['run']}-{row['pid']})"):
+        if row["published"] is None:   # queued by an earlier version, which kept no list
+            row.update(_from_receipt(project, row))
+        for _ in range(ROUNDS):
+            if not _settle_file(project, row):
+                break
 
 
 def _from_receipt(project, row):
