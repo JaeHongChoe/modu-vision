@@ -258,13 +258,13 @@ def test_a_return_waits_for_an_inspection_that_does_not_open(plant, told, by_han
 def test_an_inspection_whose_file_opens_again_after_a_start_goes_on(plant, monkeypatch, live, lost):  # noqa: F811
     """R218: nobody does anything for it. ``lost``: the project file says no more than which project it is for some rounds,
     when the inspection is back: the inspection waits for that too, and is not closed as failed."""
-    odd, client, backs, judged = plant.odd, plant.client, [], []
+    odd, client, backs, judged, stopped, stored = plant.odd, plant.client, [], [], [], []
     names = ("one.png", "two.png", "three.png")
 
     def answer_of(name):
         judged.append(name)
-        if name == names[0]:   # the service stops while the model looks at the first photo
-            assert plant.app.state.inspection_shutdown.wait(30)
+        if name == names[1] and not stopped:   # the service stops while the model looks at the second photo
+            stopped.append(plant.app.state.core.state.inspection_shutdown.wait(30))
         return dict(prediction="OK", confidence=.99, verdict="REVIEW", heldModelGood=True)
 
     def records():
@@ -278,9 +278,19 @@ def test_an_inspection_whose_file_opens_again_after_a_start_goes_on(plant, monke
         sent = client.post(odd.base + "/models/model/inspections/upload",
                            files=[("files", (one, shade(100 + 10 * at), "image/png")) for at, one in enumerate(names)])
         run = odd.base + "/inspections/" + sent.raise_for_status().json()["id"]
-        until(lambda: judged, 30)
+        until(lambda: judged == [*names[:2]], 30)
     name, manifest = run_id(run), odd.settings.parent.parent / "project.json"
-    plant.restarted(lambda: backs.append(a_folder(inspection.home(odd.project) / name / "run.sqlite")))
+    file = inspection.home(odd.project) / name / "run.sqlite"
+
+    def results():
+        with closing(sqlite3.connect(file)) as db:
+            return [row[0] for row in db.execute("select result from photos order by id")]
+
+    def between():
+        stored.extend(results())
+        backs.append(a_folder(file))
+
+    plant.restarted(between)
     kept = manifest.read_bytes()
     try:
         until(lambda: name in unstarted.unreadable_inspections(odd.project), 60)
@@ -288,7 +298,9 @@ def test_an_inspection_whose_file_opens_again_after_a_start_goes_on(plant, monke
         assert shown["inspections"] == [name] and client.get(run).status_code == 503
         if live:   # it comes while the file cannot be read
             (plant.place / "cam1" / "meanwhile.png").write_bytes(shade(90))
-        assert judged == ([] if live else [names[0]]) and inspection.ledger().get(name).state == "running"
+        # What the model says of a photo after the stop began is not kept: that photo is still to be judged.
+        assert live or stopped == [True] and judged == [*names[:2]] and [one is None for one in stored] == [False, True, True]
+        assert inspection.ledger().get(name).state == "running"
         if lost:
             manifest.write_text(json.dumps({key: json.loads(kept)[key] for key in ("id", "task")}), encoding="utf-8")
     finally:
@@ -300,19 +312,14 @@ def test_an_inspection_whose_file_opens_again_after_a_start_goes_on(plant, monke
         assert saw == dict(unreadable=[name], state="running")
     until(lambda: name not in unstarted.unreadable_inspections(odd.project), 60)
     # A list of the inspections would start the worker by itself: none is asked for before this inspection went on.
-    file, count = inspection.home(odd.project) / name / "run.sqlite", 2 if live else 3
-
-    def done():
-        with closing(sqlite3.connect(file)) as db:
-            return db.execute("select count(*) from photos where result is not null").fetchone()[0] == count
-
-    until(done, 30)
+    until(lambda: len(results()) == (2 if live else 3) and None not in results(), 30)
+    assert results()[0] == stored[0]   # judged before the stop, and not again
     if live:
         plant.sees(odd, "later")
         assert client.get(run).json().get("stopReason") is None and len(records()) == 3
     else:
         until(lambda: inspection.ledger().get(name).state == "completed", 30)
-        assert judged == list(names) and len(records()) == 3 and client.get(run).json()["processed"] == 3
+        assert judged == [*names[:2], *names[1:]] and len(records()) == 3 and client.get(run).json()["processed"] == 3
     assert stopped_now(plant, odd) is None
 
 
