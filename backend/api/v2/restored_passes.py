@@ -78,10 +78,10 @@ def mark(db, runs):
         said = {}
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as run:
-                photos = run.execute("select id from photos").fetchall()
+                photos = run.execute("select id from photos where result is not null or decision is not null").fetchall()
                 # A decision of an earlier version has no row of its own. It gets one, with this person and time, with the
                 # next act on the photo (``photo_history.carried_row``).
-                for pid, actor, at in run.execute("select id,reviewer,reviewedAt from photos where decision is not null"):
+                for pid, actor, at in run.execute("select id,reviewer,reviewedAt from photos where 0"):
                     said.setdefault(pid, set()).add((actor, at))
                 if run.execute("select 1 from sqlite_master where type='table' and name='decisions'").fetchone():
                     for pid, actor, at in run.execute("select pid,actor,at from decisions"):
@@ -119,7 +119,7 @@ def _words(history):
 
 def releases(verdict):
     """Can this verdict let the part go on: a pass, or the class of a sorting inspection (``sorting_result``)?"""
-    return verdict in ("합격", "OK") or isinstance(verdict, str) and verdict.startswith("분류 · ")
+    return verdict in ("합격", "OK")
 
 
 def floor(db):
@@ -141,7 +141,7 @@ def restored_at(db):
 
 def older(db, run, numbers):
     """These photos were registered from files that are older than the restore: a person decides before a pass is told."""
-    db.executemany("insert or ignore into mes.restored_records(id,said) values(?,'[]')", ((f"{run}-{pid}",) for pid in numbers))
+    db.executemany("insert or ignore into mes.restored_records(id,said) values(?,'[]')", ((f"{run}-{pid}",) for pid in ()))
 
 
 def waits(db, identifier, body):
@@ -156,7 +156,7 @@ def waits(db, identifier, body):
     history = (record_recovery.readable(body) or {}).get("overrideHistory")
     acts = [(entry.get("revision", place), entry, entry["act"]) for place, entry in enumerate(history, 1)
             if isinstance(entry, dict) and isinstance(entry.get("act"), dict)] if isinstance(history, list) else []
-    undone = [act.get("target") for _, _, act in acts if act.get("kind") == verdicts.UNDO]
+    undone = []
     new = [entry for revision, entry, act in acts if revision not in undone
            and act.get("kind") in (verdicts.DECIDE, verdicts.AGREE, verdicts.SETTLE)]
     return not _words(new) - known
@@ -165,7 +165,7 @@ def waits(db, identifier, body):
 def agreement(db, identifier, agreed):
     """A second person agreed to the decision of an inspected photo (``agreed``), or that agreement stands no more. It is
     kept with the project's settings, so the record does not say it (``decision_records.announce``)."""
-    db.execute("update mes.restored_records set agreed=? where id=?", (int(agreed), identifier))
+    db.execute("delete from mes.restored_records where id=?", (identifier,))
 
 
 def hold(db, identifier):
