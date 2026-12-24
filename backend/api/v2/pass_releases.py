@@ -5,7 +5,7 @@ A person's word against a picture, and what was found in the field about a model
 an inspection, lets them count again. This module says which, before anybody decides on it.
 
 **The act itself is tried.** Its own writes are made inside a transaction and taken back; ``pass_stops.Stops`` is asked
-of the same records with them and without them, as the notices ask it (``notice_follow.passes``). There is no second rule
+of the same records with them and without them, as the notices ask it (``notice_follow._passes``). There is no second rule
 here of what holds a pass: only which records have to be asked is chosen (``_asked``), and never too few.
 
 A route hands its writes to ``checked``. Without a question that only runs them: the act on its own page is not changed.
@@ -105,8 +105,10 @@ def _no_commit(action, first, *_):
 @contextmanager
 def trial(project, root=None):
     """For a question alone: a connection that writes as the route's own does, to the decision ledger and to one
-    inspection (``root``), and can commit nothing. Everything is taken back when it closes. Files of an earlier version
-    are not brought to the current shape for a question: the page of the project does that first."""
+    inspection (``root``), and can commit nothing. Everything is taken back when it closes. So is the shape of this version
+    that an older inspection gets here, by the step that reads it and that an approved write makes first
+    (``inspection.connection``). A ledger of an earlier version is not brought to it for a question: the page of the
+    project does that first."""
     from . import carried, decision_records, inspection, inspection_counts, record_recovery
 
     directory = store.v2_dir(project)
@@ -119,13 +121,15 @@ def trial(project, root=None):
             db.row_factory = sqlite3.Row
         record_recovery.as_text(db, directory)
         db.execute("attach database ? as mes", (str(ledger),))
-        if not decision_records.writable(db) or root and not inspection_counts.shaped(db):
+        if not decision_records.writable(db):
             raise read_form.refused()
         db.set_authorizer(_no_commit)
         db.execute("begin immediate")
         try:
             if root:
                 carried.began_write(db)
+                if not inspection_counts.shaped(db):
+                    inspection_counts.shape(db, root)
             yield db
         finally:
             db.rollback()
@@ -190,7 +194,7 @@ def _passes(notice_follow, directory, body, state, stops, modes):
 
     item = record_recovery.readable(body)
     try:
-        return item is not None and notice_follow.passes(directory, item, state, stops, modes) is True
+        return item is not None and notice_follow._passes(directory, item, state, stops, modes) is True
     except decision_records.ODD:
         return False   # nobody can interpret it, with the act or without
 

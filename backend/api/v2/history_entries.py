@@ -92,7 +92,7 @@ def _verdict(value, entry, graded):
 
 
 # What only some entries have, and what it is there. ``reason``: why a manager settled, null in an entry of another kind.
-OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands,
+OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, viaAssistant=_flag,
                 reason=lambda value, entry, graded: value is None or says(value),
                 # A pass on the part itself, which 3352e2280 to 8e5b61092 (2026-12-22 and 23) took for an inspected photo.
                 partChecked=_flag, note=_text)
@@ -147,7 +147,7 @@ LINE_OPTIONAL = dict(
     opinion=lambda value: value is None or value in VERDICTS, secondCheck=lambda value: value in ("pending", "agreed", "disagreed"),
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
     partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
-    visibleMs=lambda value: type(value) is int and value >= 0,
+    visibleMs=lambda value: type(value) is int and value >= 0, viaAssistant=lambda value: value is True,
     # Beside a second person's answer: were the first one's name and opinion kept from them (``access.unaware``)?
     firstOpinionHidden=lambda value: isinstance(value, bool),
     # After an undo: whose decision stands again, and since when.

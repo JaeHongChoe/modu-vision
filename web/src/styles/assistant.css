@@ -62,6 +62,10 @@
   border-left: 1px solid var(--line);
   min-width: 0;
 }
+/* 키보드로 보낸 뒤 초점이 패널에 머무는 동안의 표시. 패널 밖으로 그리면 화면 가장자리에서 잘린다. */
+.assistant-panel:focus-visible {
+  outline-offset: -3px;
+}
 .assistant-panel .storage-route,
 .as-screen .storage-route {
   display: inline-block;

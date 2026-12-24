@@ -12,6 +12,7 @@ import { assistantUx as AU } from '../messages.review';
 import { helpPath } from '../screens/help/manual';
 import { announcements, type Signatures } from './announce';
 import { Composer, type ComposerActions } from './Composer';
+import { useKeepFocus } from './keepFocus';
 import { PastRuns } from './PastRuns';
 import { ProviderNotice } from './ProviderNotice';
 import { RunTimeline } from './RunTimeline';
@@ -115,6 +116,8 @@ export function AssistantPanel({
   const active = view ? isActive(view.state) : false;
   const changedConnection =
     active && !providerBlocked && (run.connectionChanged || connection !== view?.connection);
+  const root = useRef<HTMLElement>(null);
+  useKeepFocus(root);
   const body = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const signatures = useRef<{ id: string; sigs: Signatures | null }>({ id: '', sigs: null });
@@ -194,6 +197,9 @@ export function AssistantPanel({
       <aside
         className={`assistant-panel${editorOpen ? ' over-editor' : ''}`}
         id="assistant-panel"
+        ref={root}
+        // 빈 곳을 눌러도 초점이 화면이 아니라 도우미에 남는다.
+        tabIndex={-1}
         data-assistant-panel
         data-help={helpPath('quality', '도우미')}
         aria-label={M.panelLabel}

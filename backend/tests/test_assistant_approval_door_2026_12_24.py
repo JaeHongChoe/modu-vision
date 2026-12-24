@@ -2,8 +2,8 @@
 
 The rows are those of docs/rebuild/assistant-approval-door-2026-12-24.md. What lets parts pass is decided on its own page
 only (R148): for a pass, a designation, a release and a looser pass rule there is no card, and the run ends with a
-sentence and the place (AD-1, AD-2, AD-4, AD-7, AD-8). AD-6 is closed on another branch: only its final comparison may
-xfail (``Gap``). Whoever repairs it takes its mark away.
+sentence and the place (AD-1, AD-2, AD-4, AD-7, AD-8). The same holds for a photo that a model wrongly called good
+(AD-6) and for every act for which the page makes a person type a reason (AD-15).
 """
 import ast
 import inspect
@@ -16,7 +16,9 @@ import pytest
 from backend.api.v2 import decision_records, designation, review_claims, routes, store, verdict
 from backend.assistant import decision_preview, own_page, project_creation, tool_help
 from backend.assistant.runtime import Runtime
+from backend.assistant.catalogue import catalogue
 from backend.tests.photo_shown import look
+from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_assistant_cards_match_writes_2026_12_22 import line_record
 from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401
 from backend.tests.test_assistant_photo_edits import two_photos  # noqa: F401
@@ -32,14 +34,6 @@ pytest_plugins = ["backend.tests.test_team_server"]
 
 # What the provider writes by itself. Nobody typed it, in the request or in an answer.
 INVENTED = "현장에서 여러 번 확인했으므로 문제가 없습니다."
-
-
-class Gap(AssertionError):
-    """The card asks for less, or says less, than the page does for the same act."""
-
-
-def gap(row, reason):
-    return pytest.mark.xfail(strict=True, raises=Gap, reason=f"{row}: {reason}")
 
 
 def propose(session, project, prompt, *steps):  # noqa: F811
@@ -413,56 +407,100 @@ def test_the_tools_say_that_a_person_does_it_on_the_page():
         assert "a person" in text[name] and "link to" in text[name], name
 
 
-# ---------------------------------------------------------------- whose words the record holds
+# ---------------------------------------------------------------- AD-15: a person types the reason, on the page
 
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
-def test_a_missed_defect_does_not_become_good_in_the_providers_words(session, two_photos, tool):  # noqa: F811
+@pytest.mark.parametrize("reason", [None, "가", INVENTED, "조명 반사"])
+def test_a_missed_defect_is_made_good_on_the_page_of_the_photos(session, two_photos, tool, reason):  # noqa: F811
+    """AD-15, AD-6. One photo, or several with one among them: no card, whatever reason the call brings, also a piece
+    of the request. The page's own words, and a link that selects the photos, the missed one first."""
     project, ids = two_photos
     directory = missed(session, project, ids)
-    body = dict(label="OK", reason=INVENTED)
+    body = dict(label="OK", **({} if reason is None else dict(reason=reason)))
     target = (dict(project_id=project, body=dict(body, ids=ids)) if tool == "bulk_move"
               else dict(project_id=project, photo_id=ids[-1], body=body))
-    _, end = propose(session, project, "사진의 이름표를 OK로 변경하십시오.",
-                     ("list_photos", dict(project_id=project, limit=2)), (tool, target))
-    assert (end["type"], end["status"], end["reason"]) == ("error", 422, "assistant_reason_not_given"), end
-    assert end["text"] == project_creation.NOT_OWN_WORDS
+    rid, end = propose(session, project, "사진의 이름표를 OK로 변경하십시오. 조명 반사입니다.",
+                       ("list_photos", dict(project_id=project, limit=2)), (tool, target))
+    assert (end["type"], end["status"], end["reason"], end["tool"]) == ("error", 409, own_page.MISSED, tool), end
+    assert end["place"] == dict(screen="data", photos=ids[::-1] if tool == "bulk_move" else ids[-1:])
+    page = (Path(__file__).parents[2] / "web/src/messages.review.ts").read_text(encoding="utf-8")
+    sentence = ("모델이 놓친 불량이 포함되어 있습니다. 모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다." if tool == "bulk_move"
+                else "바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, 다음 학습부터 양품으로 쓰입니다.")
+    assert sentence in end["text"] and sentence in page, end["text"]
+    events = session[1].get(f"{BASE}/runs/{rid}/events").json()["events"]
+    assert not [event for event in events if event["type"] == "approval"], events
     assert store.read_state(directory)["photos"][ids[-1]]["label"] == "NG"
 
 
-@pytest.mark.parametrize("answered", [False, True])
-def test_a_question_to_an_expert_is_asked_in_the_persons_words(session, two_photos, answered):  # noqa: F811
-    """The provider's own sentence is refused; the same sentence written by the person in an answer is taken."""
+@pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
+def test_an_ordinary_label_change_keeps_its_card_and_no_reason(session, two_photos, tool):  # noqa: F811
+    """No page asks for a reason here. The model's is neither on the card nor in the record under the person's name."""
     project, ids = two_photos
-    app, client = session
-    steps = [("ask_user", dict(text="전문가에게 무엇을 물을까요?"))] if answered else []
-    rid, _ = start_journey(session, "첫 번째 사진의 전문가 확인을 요청하십시오.", [
-        *steps, ("flag_expert", dict(project_id=project, body=dict(photoId=ids[0], reason=INVENTED))),
-        ("final", {"text": "결과를 확인하십시오."})], project=project)
-    if answered:
-        respond(client, rid, "answer", wait(client, rid, "question")["events"][-1], answer="질문은 이렇습니다. " + INVENTED)
-    end = wait(client, rid, "approval", "failed")["events"][-1]
-    if not answered:
-        assert (end["status"], end["reason"]) == (422, "assistant_reason_not_given"), end
-        return
-    approve(session, rid, end)
-    asked, = review_claims.expert_requests(store.read_state(project_of(app.state.core, project)), ids[0]).values()
-    assert asked["reason"] == INVENTED
+    directory = missed(session, project, ids)
+    body = dict(label="NG", reason=INVENTED)   # a photo called good that is no missed defect
+    target = (dict(project_id=project, body=dict(body, ids=ids[:1])) if tool == "bulk_move"
+              else dict(project_id=project, photo_id=ids[0], body=body))
+    rid, card = propose(session, project, "첫 번째 사진의 이름표를 NG로 변경하십시오.",
+                        ("list_photos", dict(project_id=project, limit=2)), (tool, target))
+    assert card["type"] == "approval" and INVENTED not in json.dumps(card, ensure_ascii=False), card
+    approve(session, rid, card)
+    photo = store.read_state(directory)["photos"][ids[0]]
+    assert photo["label"] == "NG" and "labelCorrections" not in photo
 
 
-@pytest.mark.parametrize("tool", sorted(project_creation.OWN_WORDS))
-def test_every_reason_of_the_table_has_to_be_said_by_the_person(tool):
-    from fastapi import HTTPException
+@pytest.mark.parametrize("said", ["첫 번째 사진의 전문가 확인을 요청하십시오.", "전문가에게 물으십시오. " + INVENTED])
+def test_a_question_to_an_expert_is_typed_beside_the_photo(session, two_photos, said):  # noqa: F811
+    project, ids = two_photos
+    sentence = no_card(session, project, said, (
+        "flag_expert", dict(project_id=project, body=dict(photoId=ids[0], reason=INVENTED))), screen="data", open=ids[0])
+    assert "이유를 적은 뒤 직접 요청하십시오" in sentence
+    assert not review_claims.expert_requests(store.read_state(project_of(session[0].state.core, project)), ids[0])
 
-    body = {project_creation.OWN_WORDS[tool]: "표면에  스크래치가 있습니다."}
-    project_creation.require_own_words(tool, body, ["1번 사진을 바꾸십시오. 사유: 표면에 스크래치가 있습니다"])
-    project_creation.require_own_words(tool, body, ["사진을 바꾸십시오.", "표면에 스크래치가 있습니다."])
-    project_creation.require_own_words(tool, {}, ["사진을 바꾸십시오."])
-    for words in ([], ["사진을 바꾸십시오."], ["표면에", "스크래치가 있습니다."]):
-        with pytest.raises(HTTPException) as refused:
-            project_creation.require_own_words(tool, body, words)
-        assert (refused.value.status_code, refused.value.detail) == (422, project_creation.NOT_OWN_WORDS)
-    with pytest.raises(HTTPException):
-        project_creation.require_own_words(tool, {project_creation.OWN_WORDS[tool]: " . "}, ["사진을 바꾸십시오."])
+
+def test_the_note_of_a_queue_act_is_not_the_models():
+    """The page offers a note and requires none. The card is made without the one the model wrote."""
+    body = dict(item="expert/p-1", action="resolve", note=INVENTED)
+    assert project_creation.without_words("review_action", body) == dict(item="expert/p-1", action="resolve")
+    assert project_creation.without_words("describe_model", dict(note="메모")) == dict(note="메모")
+
+
+# What a card may hold of the words that a page asks a person for. A new approval tool with such a field has to be put
+# here, with the answer to the question of AD-15: does its page require it?
+WORDS_OF_A_PERSON = {
+    ("activate_model", "reason"): "no card (R148)",
+    ("anomaly_auto_ok", "writtenReason"): "only for a release, which has no card (R148)",
+    ("anomaly_auto_ok", "reason"): "one of the fixed codes of the evaluation",
+    ("patch_photo", "reason"): "a missed defect has no card; otherwise left out",
+    ("bulk_move", "reason"): "a missed defect has no card; otherwise left out",
+    ("flag_expert", "reason"): "no card",
+    ("review_inspection", "closureReason"): "no card",
+    ("review_action", "note"): "not required; left out",
+    ("review_action", "reasons"): "only with an opinion, which has no card",
+    ("confirm_line", "note"): "only of a part checked by hand, which has no card",
+    ("describe_model", "note"): "not required: the text itself is what is written, and the card shows it",
+    ("create_snapshot", "note"): "not required: the text itself is what is written, and the card shows it",
+    ("describe_model", "expectedNote"): "what stands now, compared and not stored",
+    # A tick on the page, no words: the model cannot be designated. The card shows it among the values (``확인한 제한``).
+    ("start_training", "confirmations"): "one fixed code",
+    ("search_models", "confirmations"): "one fixed code",
+}
+
+
+def test_every_reason_of_an_approval_tool_is_answered(server):  # noqa: F811
+    found = set()
+
+    def walk(tool, schema):
+        for key, value in (schema.get("properties") or {}).items():
+            if any(word in key.lower() for word in ("reason", "note", "confirmation", "comment", "memo")):
+                found.add((tool, key))
+            for part in [value, value.get("items") or {}, *value.get("anyOf", [])]:
+                if isinstance(part, dict):
+                    walk(tool, part)
+
+    for name, entry in catalogue(server[0].openapi()).items():
+        if entry["approval"]:
+            walk(name, entry["schema"])
+    assert found == set(WORDS_OF_A_PERSON), found ^ set(WORDS_OF_A_PERSON)
 
 
 # ---------------------------------------------------------------- which photos, and which rule
@@ -475,22 +513,6 @@ def test_the_card_of_a_bulk_change_names_its_photos(session, two_photos):  # noq
     assert card["type"] == "approval" and card["target"]["classChange"]["photoCount"] == 2, card
     assert set(card["target"]["ids"]) == set(card["target"]["photoNames"]) == set(ids)   # as the card of a deletion does
     assert set(card["target"]["photoNames"].values()) == {"first.png", "next.png"}
-
-
-@gap("AD-6", "the card of a bulk change does not say how many missed defects become good")
-def test_the_card_of_a_bulk_change_counts_the_missed_defects(session, two_photos):  # noqa: F811
-    project, ids = two_photos
-    missed(session, project, ids)
-    reason = "원본에서 조명 반사를 확인했습니다."
-    _, card = propose(session, project, "사진의 이름표를 OK로 변경하십시오. 사유는 다음과 같습니다. " + reason,
-                      ("list_photos", dict(project_id=project, limit=2)),
-                      ("bulk_move", dict(project_id=project, body=dict(ids=ids, label="OK", reason=reason))))
-    if card["type"] != "approval":
-        return    # refused before the card: nobody is asked to approve it
-    change = card["target"]["classChange"]
-    assert change["changes"] == [{"from": "NG", "to": "OK", "count": 1}]
-    if change.get("missedDefects") != 1:
-        raise Gap(change)
 
 
 # (task, looser than .5, stricter than .5)

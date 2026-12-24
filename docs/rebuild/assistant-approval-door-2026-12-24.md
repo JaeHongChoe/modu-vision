@@ -2,7 +2,7 @@
 
 Read on `23b3eb90f` (head of rc-astra-1, with the joined verdict rules). No product file was changed. `AGENTS.md` does not exist in this tree; `CONTRIBUTING.md`, `UX-CONTRACT.md`, `DESIGN.md` and `docs/CODE_GUIDE.md` were read instead.
 
-**Closed since on rc-astra-1 (ruling R148):** AD-1, AD-2, AD-3, AD-4, AD-5, AD-7, AD-8, AD-10, AD-11 and the 0.4 s row of rank 2. AD-6 and AD-9 stay marked until fx-secondlabel-1 and fx-labelio-1 are joined. What was done, with file and line, is in the section "AD 회차" of `crosscheck-astra-join-final-2026-12-23.md`. The text below is the state that was read then.
+**Closed since on rc-astra-1 (ruling R148):** AD-1, AD-2, AD-3, AD-4, AD-5, AD-7, AD-8, AD-10, AD-11 and the 0.4 s row of rank 2. AD-6 was closed one round later (W2, ruling AD-15). AD-9 stays marked until fx-labelio-1 is joined. What was done, with file and line, is in the sections "AD 회차" and "After the live walk" of `crosscheck-astra-join-final-2026-12-23.md`. The text below is the state that was read then.
 
 ## Result
 

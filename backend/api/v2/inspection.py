@@ -1945,6 +1945,15 @@ def attach_undo_records(db, request, jid, items):
         item["undoRecords"] = None if found is None else ("undo" if found[0] == verdicts.UNDO else "disagreement")
 
 
+def settlement_of(db, state, jid, spec, pid, tables=None):
+    """The history of an inspected photo and what a manager is told about a disagreement on it
+    (``opinions.settlement_state``). ``db``: the run with the ledger attached."""
+    history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid), photo_recipe(db, spec, pid),
+                                    tables=photo_history._tables(db) if tables is None else tables)
+    events = opinions.with_agreements(history.actions(), jid, pid, state)
+    return history, opinions.settlement_state(opinions.read(opinions.from_fold(events)))
+
+
 def attach_settlements(db, request, jid, items):
     """For a manager: whether people disagree on each photo, the last settlement, and whether one is asked for now."""
     from .access import role
@@ -1970,10 +1979,8 @@ def attach_settlements(db, request, jid, items):
         pid = item["id"]
         if pid not in found:
             continue
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
-                                        photo_recipe(db, spec, pid), tables=tables)
-        events = opinions.with_agreements(history.actions(), jid, pid, state)
-        item["settlement"] = said = opinions.settlement_state(opinions.read(opinions.from_fold(events)))
+        history, said = settlement_of(db, state, jid, spec, pid, tables)
+        item["settlement"] = said
         if said and said["last"]:
             # Whoever settled can take that back while nobody has said anything since, whatever stands on the photo now
             # (``undoRecords`` speaks only of a photo with a decision).
@@ -2061,9 +2068,12 @@ def checks_now(request, project):
 def attach_second_checks(db, request, jid, items):
     """Expose only the state of this revision, never the other person's notes or identity."""
     checked = decision_records.photo_part_checks(db, {row["id"]: row for row in items if row.get("decision")})
+    through = decision_records.decided_through_assistant(db, [row["id"] for row in items])
     for row in items:
         if row["id"] in checked:
             row["partCheck"] = checked[row["id"]]
+        if row["id"] in through:
+            row["viaAssistant"] = True
     state = getattr(request.state, "inspection_check_state", {})
     if not review_claims.checking(state):
         return
@@ -2087,6 +2097,7 @@ def attach_second_checks(db, request, jid, items):
             row.update(previousDecision=None, reviewer=None, reviewedAt=None, settlement=None, opinionHidden=True,
                        regionDecisions=decision_records.unanswered_regions(row.get("regionDecisions"), reader))
             row.pop("partCheck", None)    # there only when somebody stated it: an empty one would tell so
+            row.pop("viaAssistant", None)
 
 
 PASS_FACTS = """json_extract(e.details, '$.needsReview') as blocked, json_extract(e.details, '$.inputIssue') as issue,
@@ -2373,6 +2384,18 @@ def scored_region(spec, item):
     return None
 
 
+def came_back(item, details, revision, jid, reviews):
+    """Is this photo a re-check because two people's opinions differ? Only that exact decision's undo is a handoff. It
+    discloses neither the other person's identity nor their note nor the original verdict. ``reviews``: the second
+    people's answers (``reviewResults``)."""
+    if not (item.get("decision") is None and revision >= 2
+            and (details.get("needsReview") or item.get("verdict") == "REVIEW")):
+        return False
+    key = f"second/inspection/{jid}-{item['id']}/{revision - 1}"
+    return (details.get("disagreedRevision") == revision and details.get("returnedFor") not in (
+        verdicts.SETTLEMENT_OPEN, verdicts.REGION_DEFECT)) or reviews.get(key, {}).get("action") == "disagree"
+
+
 def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
     if spec is None:
         spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
@@ -2401,14 +2424,8 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
         item["heatmapUrl"] = url + "?size=2048&overlay=true"
     code = details.get("inputIssue") or decision_records.inspection_reason(item, details)
     revision = decision_revision(db, item)
-    if (reviews is not None and item.get("decision") is None
-            and revision >= 2 and (details.get("needsReview") or item.get("verdict") == "REVIEW")):
-        # Only this exact decision's undo is a handoff. Do not disclose the other
-        # person's identity, their note or the original verdict to an inspector.
-        key = f"second/inspection/{root.name}-{item['id']}/{revision - 1}"
-        if (details.get("disagreedRevision") == revision and details.get("returnedFor") not in (
-                verdicts.SETTLEMENT_OPEN, verdicts.REGION_DEFECT)) or reviews.get(key, {}).get("action") == "disagree":
-            item["returnedForDisagreement"] = True
+    if reviews is not None and came_back(item, details, revision, root.name, reviews):
+        item["returnedForDisagreement"] = True
     if failed(item) and item.get("decision") == "NG" and decision_records.has_decision_notes(db):
         note = db.execute("select reason from decision_notes where pid=? and revision=?",
                           (item["id"], revision)).fetchone()
@@ -2807,6 +2824,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                 else "decision" if decision is not None or disagreement else "undo")
         if visible_ms is not None and (decision is not None or disagreement):
             meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
+        meta.update(shown.by_assistant(request))
         if name != "undo" and decision_records.unusable(row):
             meta["sampleUnreadable"] = True   # decided knowing of it: the photo no longer waits for that (``derive``)
         history.append(current + 1, name, stood, out["decision"], user, at, meta)
@@ -3076,6 +3094,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             part_checked -= review_claims.hidden_checks(db, check_state, root.name, reader, list(part_checked))
         if part_checked:
             header.append("부품 직접 확인")
+        through = decision_records.decided_through_assistant(db)
         stops = None
         if project is not None and not sorting:
             # Every verdict of a row is the one of now; why a pass is none any more is named beside it.
@@ -3115,7 +3134,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             for row in batch:
                 item = checked_result(values(row), dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"],
                                                         needsReview=row["blocked"]))
-                item["reviewer"] = person(item.get("reviewer"))
+                item["reviewer"] = decision_records.with_assistant(person(item.get("reviewer")), row["id"] in through)
                 if blind_sample(item):
                     item.update(prediction="표본 확인" if task == "classification" else None, confidence=None, score=None)
                 count = inspection_prediction(item, task) if task in SPATIAL_COLUMNS else None

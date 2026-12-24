@@ -1,5 +1,5 @@
 import { assistantLocal as L } from '../messages.assistantLocal';
-import { projectFieldChange } from './settingsApproval';
+import { change, projectFieldChange } from './settingsApproval';
 import type { ApprovalItem } from './timeline';
 
 const copy = L.project;
@@ -35,6 +35,14 @@ function value(key: string, v: unknown, next: boolean) {
   }
 }
 
+/** null로 되돌린 목표는 기본값이다. */
+const stored = (key: string, v: unknown) =>
+  v === null && key === 'missRateTarget'
+    ? 0.05
+    : v === null && key === 'targetReviewShare'
+      ? 0.1
+      : v;
+
 /** 승인에 쓰인 시점의 값만 대조한다. 설정을 새로 읽어 과거 기록을 바꾸지 않는다. */
 export function projectChanges(target: ApprovalItem['target']) {
   const {
@@ -47,6 +55,7 @@ export function projectChanges(target: ApprovalItem['target']) {
   } = target;
   if (!id || !projectName || !previousProject || typeof previousProject !== 'object') return null;
   const rows: string[] = [];
+  const changed = new Set<string>();
   for (const [key, proposed] of Object.entries(changes)) {
     if (key === 'fieldSettings') {
       const fields = projectFieldChange(previousProject[key], proposed);
@@ -64,10 +73,14 @@ export function projectChanges(target: ApprovalItem['target']) {
         ? copy.reset(String(base))
         : value(key, proposed, true);
     if (before === null || after === null) return null;
-    rows.push(copy.change(copy.fields[key as keyof typeof copy.fields], before, after));
+    const same = stored(key, proposed) === current;
+    if (!same) changed.add(key);
+    const label = copy.fields[key as keyof typeof copy.fields];
+    rows.push(`${label} · ${change(before, same ? before : after)}`);
   }
-  if (typeof changes.normalLabel === 'string') rows.push(copy.normalEffect);
-  if (Object.hasOwn(changes, 'missRateTarget')) rows.push(copy.missEffect);
-  if (Object.hasOwn(changes, 'targetReviewShare')) rows.push(copy.shareEffect);
+  // 바뀌지 않는 값에는 그 값의 효과를 말하지 않는다. 서버도 아무것도 바꾸지 않는다.
+  if (changed.has('normalLabel') && changes.normalLabel !== null) rows.push(copy.normalEffect);
+  if (changed.has('missRateTarget')) rows.push(copy.missEffect);
+  if (changed.has('targetReviewShare')) rows.push(copy.shareEffect);
   return rows.length ? rows : null;
 }

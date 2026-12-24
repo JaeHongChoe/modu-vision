@@ -289,10 +289,11 @@ def class_change_preview(core, user, name, args):
     )
     if relabel and label:
         from backend.api.v2.routes import missed_corrections
-        if len((parsed.reason or "").strip()) < 2 and missed_corrections(project, state, ids, label):
-            summary["reasonRequired"] = True
-        if parsed.reason:
-            summary["reason"] = parsed.reason.strip()
+
+        from .own_page import missed_defects
+        if missed := missed_corrections(project, state, ids, label):
+            # The page asks for a reason, with the photo in view. No card, whatever reason the call brings (AD-15).
+            raise missed_defects(ids, missed, photos[ids[0]].get("label"), label)
     if name == "put_annotation":
         summary["boxCount"] = len(parsed.boxes)
         summary["moved"] = sorted(moved, key=lambda row: (row["cls"] or "", json.dumps(row, sort_keys=True)))

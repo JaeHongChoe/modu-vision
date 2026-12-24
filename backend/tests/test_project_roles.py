@@ -497,16 +497,23 @@ def test_admin_transfers_project_ownership_with_audit(team):
 
 @pytest.mark.parametrize("assigned", ["viewer", "inspector", "labeller"])
 def test_owner_with_restricted_role_cannot_manage_team_default(team, assigned):
+    from backend.api.routes_project import _load_project_unfenced
+    from backend.api.v2 import store
+
     app, client = team
     member = login(client, "member")
     created = client.post("/api/v2/projects", headers=member, json={"name": "권한 확인"}).json()
     path = "/api/v2/projects/" + created["id"]
     uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     change = {"mode": "team", "defaultRole": "inspector"}
+    with store.transaction(_load_project_unfenced(
+            next(app.state.core.state.project_dir.glob("*-" + created["id"])))) as state:
+        state.setdefault("projectRoles", {})[uid] = assigned   # as an earlier version allowed
     for role in (assigned, None):
-        admin = login(client, "admin")
-        assert client.put(path + "/access/assignment", headers=admin,
-                          json={"userId": uid, "role": role}).is_success
+        if role is None:
+            admin = login(client, "admin")
+            assert client.put(path + "/access/assignment", headers=admin,
+                              json={"userId": uid, "role": None}).is_success
         member = login(client, "member")
         access = client.get(path).json()["access"]
         assert access["role"] == (role or "manager")

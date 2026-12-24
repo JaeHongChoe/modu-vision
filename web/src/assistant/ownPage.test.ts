@@ -48,6 +48,7 @@ describe('사람이 화면에서 직접 하는 일 (R148)', () => {
       'settings',
       'settings#second-check',
       'settings#pass-targets',
+      'settings#project-members',
       'operate/inspect',
       'data',
       'operate/drift',
@@ -93,21 +94,36 @@ describe('사람이 화면에서 직접 하는 일 (R148)', () => {
     expect(html).not.toContain('승인하고 실행');
   });
 
-  it('기록할 사유를 사람이 적지 않았으면 직접 적으라고 안내한다', () => {
+  it('놓친 불량은 사진을 고른 사진과 이름표 화면으로 잇는다 (AD-15)', () => {
+    const ids = ['p_' + 'a'.repeat(32), 'p_' + 'b'.repeat(32)];
+    expect(ownPageLink('demo', { screen: 'data', photos: ids })).toEqual({
+      to: `/p/demo/data?show=${ids[0]}%2C${ids[1]}`,
+      label: '사진과 이름표에서 사진 2장 선택',
+    });
+    expect(ownPageLink('demo', { screen: 'data', open: ids[0] })).toEqual({
+      to: '/p/demo/data',
+      label: '사진과 이름표에서 사진 열기',
+      state: { photoId: ids[0] },
+    });
+    for (const photos of [[], [...ids, '../..'], 'p_1'])
+      expect(ownPageLink('demo', { screen: 'data', photos })?.to).toBe('/p/demo/data');
+    const text = '선택한 사진 2장에 모델이 놓친 불량이 포함되어 있습니다.';
     const html = render(
       [
         {
           type: 'error',
-          status: 422,
-          reason: 'assistant_reason_not_given',
-          tool: 'flag_expert',
-          text: '작업을 하지 않았습니다.',
+          status: 409,
+          reason: 'assistant_missed_defect',
+          tool: 'bulk_move',
+          place: { screen: 'data', photos: ids },
+          text,
         },
       ],
       'failed',
     );
-    expect(html).toContain('직접 적은 사유가 필요합니다');
-    expect(html).toContain('사유나 메모를 요청에 그대로 적어');
+    expect(html).toContain('모델이 놓친 불량입니다');
+    expect(html).toContain(text);
+    expect(html).toContain('사진 2장 선택');
   });
 });
 

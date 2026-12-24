@@ -401,7 +401,8 @@ export function previousDecisionLine(
 }
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
-export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
+export function decisionStatus(row: InspectionRow, by: string | null, sorting = false): string {
+  const who = by && row.viaAssistant ? M.viaAssistant(by) : by;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);

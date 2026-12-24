@@ -760,6 +760,9 @@ def make_inspection(request, project, root, generated, job_id=None):
         outcomes, moments = [], [row[6] for row in changes.rows] + [row[5] for row in region_changes.rows]
         reviewers.update(row[5] for row in changes.rows if row[5])
         reviewers.update(row[4] for row in region_changes.rows if row[4])
+        through, decided = decision_records.through_assistant(db), decision_records.decided_through_assistant(db)
+        for row in changes.rows:   # beside the name, after the names were counted
+            row[5] = decision_records.with_assistant(row[5], (row[0], row[1]) in through)
         by_photo = {}
         progress = review_claims.inspection_check_progress(db, current, jid, by_photo=by_photo)
         if progress:
@@ -774,6 +777,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         if check_summary:
             info.rows.append(["두 사람 확인 이력", check_summary])
             reviewers.update(row[4] for row in checks.rows)
+            for row in checks.rows:
+                row[3] = decision_records.with_assistant(row[3], (row[0], row[1]) in through)
             moments.extend(row[6] for row in checks.rows)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
         unconfirmed, stopped, heading = set(), {}, pass_stops.HEADING
@@ -809,6 +814,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             actor = person(value["reviewer"])
             if actor:
                 reviewers.add(actor)
+                actor = decision_records.with_assistant(actor, pid in decided)
             if stored and not histories.get(pid):
                 changes.rows.append([pid,1,"기존 판정",None,human(pid,stored),person(raw["reviewer"]),timestamp(raw["reviewedAt"])])
             for index, region in enumerate(details.get("regions",[]),1):

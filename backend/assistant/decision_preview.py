@@ -42,6 +42,10 @@ OVER_A_WAITING_PASS = "reviewIfPassWaits"
 # On the card of an undo that takes back what this person said as the second one: "agreement" with the first decision, or
 # their own "opinion" on a photo about which people disagree.
 TAKES_BACK = "takesBack"
+# Two people's opinions on the item differ. ``RETURNED``: it came back for that, which the review screen tells everybody.
+# ``OPINIONS``: the verdict that keeps its weight and the other opinion, which it tells only a manager who is to settle it.
+RETURNED = "returnedForDisagreement"
+OPINIONS = "opinions"
 # For whoever must not learn a first verdict: the same words for every line photo in re-check. A refusal of only
 # those that wait for a second person would tell that the first person passed them.
 RECHECK = ("두 사람 확인을 사용하는 프로젝트에서는 재검 중인 라인 사진의 판정을 도우미에서 기록하지 않습니다. "
@@ -91,21 +95,33 @@ def request_decision(name, args, target, body):
                 "policyRevision": _hex(args.get("policyRevision"), 64)}
     schema = {"review_inspection": Review, "review_region": RegionDecision, "confirm_line": LineConfirmation}[name]
     _require(body.keys() <= schema.model_fields.keys())
+    # A pass is refused with its own sentence and the way to the photo (``own_page``), whatever version of the record the
+    # request names or leaves out. So that is looked at only after it is known that this is none (``decision_preview``).
+    passes = body.get({"review_inspection": "decision", "confirm_line": "verdict"}.get(name)) == "OK"
+    given = {key: body.get(key) for key in ("revision", "policyRevision") if key in schema.model_fields} if passes else {}
     try:
-        fields = schema.model_validate(body, strict=True).model_dump()
+        fields = schema.model_validate({**body, **dict.fromkeys(given), **({"revision": 0} if name == "confirm_line" and passes
+                                                                           else {})}, strict=True).model_dump()
     except ValidationError:
         raise HTTPException(422, UNAVAILABLE) from None
+    fields.update(given)
     if name == "confirm_line":
-        _number(fields["revision"])
+        if not passes:
+            _number(fields["revision"])
     elif name == "review_inspection":
         _require(not fields["partChecked"] and not fields["note"], PART_STATEMENT)
         _text(fields["decision"])
         if fields["closureReason"]:
             _text(fields["closureReason"])
-        if fields["override"] or fields["revision"] is not None or fields["policyRevision"] is not None:
-            _number(fields["revision"])
-            _hex(fields["policyRevision"], 64)
+        if not passes:
+            _require_version(fields)
     return fields
+
+
+def _require_version(fields):
+    if fields["override"] or fields["revision"] is not None or fields["policyRevision"] is not None:
+        _number(fields["revision"])
+        _hex(fields["policyRevision"], 64)
 
 
 def _region(row, evidence, target):
@@ -210,8 +226,33 @@ def _line_after(db, item, target, actor, state, project, unreadable=False):
     return event, after
 
 
+def _two_opinions(view, state, user, settlement, standing, opinion):
+    """What the review screen tells a manager who is asked to settle (``SettlePanel``). ``settlement``: reads it
+    (``opinions.settlement_state``), asked only for a manager."""
+    from backend.api.v2 import access
+
+    if access.role(state, user) in ("admin", "manager") and (settlement() or {}).get("toSettle"):
+        view[OPINIONS] = dict(standing=standing, opinion=opinion)
+
+
+def _line_disagreement(item, state, user, view):
+    """``view`` with the two opinions on a line record, by the fields the review queue reads (``_LINE_COLUMNS``)."""
+    from backend.api.v2 import opinions, verdicts
+
+    last = (item.get("overrideHistory") or [{}])[-1]
+    if (item.get("reasons") or [None])[0] == verdicts.SETTLEMENT_OPEN:
+        standing, opinion = "NG", "OK"
+    elif last.get("event") == "disagreement":
+        standing, opinion = (last.get("act") or {}).get("verdict") or last.get("previous"), last.get("opinion")
+    else:
+        return
+    if standing in ("OK", "NG"):
+        _two_opinions(view, state, user, lambda: opinions.settlement_state(opinions.reading(item, state)),
+                      standing, opinion if opinion in ("OK", "NG") else None)
+
+
 def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=None):
-    from backend.api.v2 import line_inference, line_revision, pass_stops, review_claims
+    from backend.api.v2 import line_inference, line_revision, pass_stops, review_claims, verdicts
 
     item = json.loads(raw) if raw else {}
     actor = (user or {}).get("username", "process-token")
@@ -275,7 +316,13 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
                 raise own_page.line_pass(target["decision_id"], _text(item.get("name")), shown)
     view = {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
             "recordedAt": _text(item.get("time")), "imageAvailable": basis == "photo",
-            "revision": len(history), "previous": previous, "initial": initial, "standing": now(item)}
+            "revision": len(history), "previous": previous, "initial": initial, "standing": now(item),
+            # What the review screen says of the part: which one it is, and what the line was told of it.
+            "partId": _text(item["partId"]) if item.get("partId") else None,
+            "lineAnswer": "OK" if item.get("sourceDecisionChanged") else None if verdicts.first_answer_unknown(item) else
+            {**WORDS, "재검": "REVIEW"}.get(verdicts.line_base(item)["verdict"])}
+    if state is not None:
+        _line_disagreement(item, state, user, view)
     if view["standing"] == "REVIEW" and WORDS.get(item.get("verdict")) == "OK":
         view[pass_stops.RECORDED] = "OK"   # what was answered, beside what it is now
     if outcome is not None:
@@ -287,8 +334,7 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
     return view
 
 
-def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, closure_reason=None,
-                      previous=None, revision=0):
+def _inspection_after(db, project, state, target, recipe, spec, actor, *, decision=None, previous=None, revision=0):
     """What a decision or an undo (``decision`` None) would leave on an inspected photo: the recorded action, what
     stands after it, and whether that is a pass a second person still has to confirm. By the derivation, the
     comparison with a repeat's original and the setting that the change itself applies; nothing is written."""
@@ -299,7 +345,7 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     pid, jid, trial = target["pid"], target["jid"], bool(spec.get("trial"))
     at = datetime.now(timezone.utc).isoformat()
     history, event, meta, out = inspection.photo_action(
-        db, project, jid, pid, recipe, trial, actor, decision=decision, closure_reason=closure_reason,
+        db, project, jid, pid, recipe, trial, actor, decision=decision, closure_reason=None,
         previous=previous, revision=revision + 1, at=at)
     if carried.copy_reason(db, jid, pid, out, inspection.carry.read(db, pid), trial,
                            lambda: inspection.deleted_run_ids(state), state=state):
@@ -385,6 +431,14 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
             "policyRevision": policy, "previous": previous, "initial": initial, "initialClass": class_prediction,
             "needsReview": bool(evidence.get("needsReview")), "inherited": bool(evidence.get("sourceRun")),
             "reviewAfterUndo": bool(evidence.get("blockOnUndo"))}
+    if state is not None:
+        if inspection.came_back(row, evidence, revision, jid, state.get("reviewResults", {})):
+            view[RETURNED] = True
+        if revision > 1 and not sorting:
+            _two_opinions(view, state, user, lambda: inspection.settlement_of(db, state, jid, spec, pid)[1],
+                          *((evidence["disputedDecision"], evidence.get("disputedOpinion"))
+                            if evidence.get("needsReview") and evidence.get("disputedDecision")
+                            else (previous or "NG", "OK")))   # as ``ReviewMode`` names them
     # Said to be a pass, but none now: it waits for its second person or is stopped, as every other exit says.
     said_pass = not sorting and not failed and not view["needsReview"] and (previous or initial) == "OK"
     held = said_pass and project is not None and bool(
@@ -435,30 +489,27 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
         view.update(now)
         initial = now["initial"]
     decision = target["decision"]
-    closure = target["closureReason"]
     if failed:
-        _require(decision == "NG", BLOCKED)
-        _require(closure and not target["override"])
-    else:
-        _require(not closure and decision in (recipe["classes"] if sorting else ("NG",)))
+        _require(decision == "NG" and not target["override"], BLOCKED)
+        raise own_page.closing(jid, pid, view["photoName"])
+    _require(not target["closureReason"] and decision in (recipe["classes"] if sorting else ("NG",)))
     if not target["override"] and not (view["needsReview"] or view["inherited"]):
         _require(not class_prediction and initial == "REVIEW" and previous is None, CHANGED)
     if project is not None:
         _, out, _ = _inspection_after(
-            db, project, state or {}, target, recipe, spec, actor, decision=decision, closure_reason=closure,
-            previous=previous, revision=revision)
+            db, project, state or {}, target, recipe, spec, actor, decision=decision, previous=previous, revision=revision)
         after = "REVIEW" if out["needsReview"] or out["decision"] is None else out["decision"]
         view["outcome"] = {"verdict": after, "secondCheck": None}
-        if reader and decision == "NG" and not sorting and not failed:   # a photo nobody could process has no pass
+        if reader and decision == "NG" and not sorting:
             view[OVER_A_WAITING_PASS] = True
     return view
 
 
 def is_pass(name, target):
-    """Whether approving lets the part go on. A sorting class does, like a pass; closing a failed photo does not."""
+    """Whether approving lets the part go on. A sorting class does, like a pass."""
     if name == "confirm_line":
         return target["verdict"] == "OK"
-    return name == "review_inspection" and not target["closureReason"] and (
+    return name == "review_inspection" and (
         target["decision"] == "OK" or target["review"]["mode"] == "sorting")
 
 
@@ -528,6 +579,8 @@ def decision_preview(core, user, name, target):
                     decision_records.attach(db, directory)
                     db.execute("begin")
                     _refuse_pass(db, target, name)
+                    if name == "review_inspection":
+                        _require_version(target)
                     plain = access.plain_reader(state, user)
                     waits = (plain and json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting"
                              and bool(review_claims.hidden_checks(db, state, target["jid"], plain, [target["pid"]])))
@@ -587,7 +640,7 @@ def _refuse_release(core, project, user, state, name, target, view, second):
                                            opinion=target["decision"])
             else:
                 inspection.change_decision(request, *place, target["decision"], view["revision"], view["policyRevision"],
-                                           target["override"], closure_reason=target["closureReason"])
+                                           target["override"])
     except ApiV2Error as exc:
         if exc.status >= 500 or exc.code == read_form.refused().code:
             raise

@@ -144,6 +144,8 @@ class InspectionPhoto(BaseModel):
     closureReason: str | None = None
     # A pass given without the photo: who stated that the part itself was checked, and how.
     partCheck: PartStatement | None = None
+    # The decision that stands was given on a card of the assistant. Absent: nothing is known of the way.
+    viaAssistant: bool | None = None
     boxes: list[dict] | None = None
     regions: list[dict] | None = None
     readings: list[dict] | None = None

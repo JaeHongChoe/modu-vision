@@ -309,6 +309,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 지금 판정을 도우미의 승인 카드로 기록했는가. 없으면 알 수 없다 */
+  viaAssistant?: boolean | null;
   /** 사진을 보지 않고 부품을 직접 확인해 합격으로 확정한 기록 (외부 요청만 보낸다) */
   partCheck?: { by?: string | null; at?: string | null; note: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */

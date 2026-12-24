@@ -691,6 +691,8 @@ it('대기 중인 판정 안내는 확인한 것으로 읽지 않고 다음 행�
         standing: 'REVIEW',
         outcome: { verdict: 'NG', secondCheck: null },
         imageAvailable: true,
+        partId: null,
+        lineAnswer: 'REVIEW',
       },
     },
   };

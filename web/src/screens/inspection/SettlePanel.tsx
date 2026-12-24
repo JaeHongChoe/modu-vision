@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError, useApi, useUndoInspection } from '../../api';
 import type { InspectionRow, SettlementState } from '../../api/inspection';
 import type { QueueItem } from '../../api/projectAccess';
+import { inPanel } from '../../assistant/activity';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { useToast } from '../../components/Toast';
@@ -61,6 +62,7 @@ function SettlementUndo({ photo, fresh }: { photo: SettledPhoto; fresh: boolean 
         e.key.toLowerCase() !== 'z' ||
         e.altKey ||
         e.shiftKey ||
+        inPanel(e) ||
         t instanceof HTMLInputElement ||
         t instanceof HTMLTextAreaElement ||
         t instanceof HTMLSelectElement ||

@@ -4,6 +4,7 @@ import { num } from '../domain/num';
 import { inspection as I } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { carry } from '../messages.line';
+import { lineReview, reviewFlow as RF } from '../messages.review';
 import type { ApprovalItem } from './timeline';
 
 const D = L.decision;
@@ -72,6 +73,23 @@ const passForTwo = (current: string, disputed: boolean) => [
   ...(disputed ? [D.disagreementRecorded] : []),
   D.twoPeople,
 ];
+
+/**
+ * 두 사람의 의견이 다른 사진과 라인 기록. 검토 화면의 문장을 그대로 쓴다: 되돌아온 사진이라는 사실은 누구에게나,
+ * 두 의견은 이견을 정리할 담당자에게만 서버가 보낸다. 읽을 수 없으면 카드를 믿지 않는다(null).
+ */
+function twoOpinions(review: Record<string, unknown>) {
+  const { returnedForDisagreement: returned, opinions } = review;
+  if (returned !== undefined && returned !== true) return null;
+  const lines: string[] = returned ? [RF.returned] : [];
+  if (opinions === undefined) return lines;
+  if (!opinions || typeof opinions !== 'object') return null;
+  const { standing, opinion } = opinions as Record<string, unknown>;
+  const kept = asVerdict(standing);
+  const other = asVerdict(opinion);
+  if (!kept || (opinion !== null && !other)) return null;
+  return [...lines, other ? I.settle.both(kept, other) : I.settle.one(kept)];
+}
 
 /** 되돌리기가 두 번째 사람 본인의 답만 되돌리면 그 답. 다른 값이거나 기록될 말과 맞지 않으면 null이다. */
 function ownAnswer(review: Record<string, unknown>) {
@@ -156,6 +174,9 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   const current = review.standing === 'REVIEW' ? '재검' : asVerdict(review.standing);
   const opinion = asVerdict(verdict);
   const forTwo = twoPeople(review, verdict === 'OK');
+  const { partId, lineAnswer } = review;
+  const told = lineAnswer === null ? lineReview.noPhoto.unknown : asCurrent(lineAnswer);
+  const differ = twoOpinions(review);
   const after = verdict === null || forTwo ? machine : opinion && outcomeOf(review, asVerdict);
   const stamp = typeof recordedAt === 'string' ? formatEventTime(recordedAt, true) : null;
   if (
@@ -167,6 +188,9 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
     !current ||
     (previous !== null && !asVerdict(previous)) ||
     !after ||
+    !told ||
+    !differ ||
+    (partId !== null && !readable(partId)) ||
     forTwo === null ||
     previous === verdict ||
     (previous !== null && revision === 0) ||
@@ -189,7 +213,9 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
     return null;
   const lines = [
     '라인 검사 · 결정 번호 ' + id.slice(0, 8),
+    lineReview.part(partId ?? lineReview.noPhoto.unknown),
     stamp,
+    ...differ,
     ...(forTwo
       ? passForTwo(current, disputed)
       : disputed
@@ -210,6 +236,7 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   if (verdict === null && initial === 'OK' && !disputed && !waits) lines.push(D.undoPass);
   if (verdict === 'OK') lines.push(D.pass);
   if (review.recordedVerdict === 'OK') lines.push(I.recordedVerdict('합격'));
+  lines.push(lineReview.noPhoto.automatic + ' · ' + told, lineReview.notice);
   if (!imageAvailable) lines.push(D.noImage);
   const verification: Verification = {
     photo: review.photoName,
@@ -288,11 +315,13 @@ export function decisionChange({ tool, target }: ApprovalItem) {
   const sorting = mode === 'sorting' && !failed;
   const machine = initialClass ? label(initial) : asCurrent(initial);
   const human = previous === null ? null : sorting ? label(previous) : asCurrent(previous);
-  if (!machine || (previous !== null && !human)) return null;
+  const differ = twoOpinions(review);
+  if (!machine || (previous !== null && !human) || !differ) return null;
   const current = needsReview ? '재검토 필요' : (human ?? machine);
   const lines = [
     name,
     (watch ? '실시간 검사 ' : '검사 ') + jid.slice(0, 8) + ' · 사진 ' + num(pid) + ' · ' + model,
+    ...differ,
   ];
   const verification: Verification = {
     photo: name,

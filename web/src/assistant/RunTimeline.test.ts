@@ -1190,7 +1190,7 @@ it('표본 확인 비율을 줄여도 두 사람 확인이 더 크면 그 비율
   expect(result).not.toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
   for (const item of [
     '표본 확인 비율 · 60% → 15%',
-    '표본 확인 기한 · 48시간 → 48시간',
+    '표본 확인 기한 · 48시간 · 현재 설정과 같습니다.',
     '검증될 때까지 보류 (기본) → 불량 검증 없음 · 합격 허용',
     '불량이 합격으로 나갈 수 있습니다',
     // 두 사람 확인은 꺼짐 또는 모든 합격이다. 이전 판이 저장한 37%는 켜짐(100%)으로 읽는다.
@@ -1260,7 +1260,7 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
     nextSettings: { ...requested, secondCheckBlind: true },
   };
   expect(roleChange('review_settings', masked)).toContain(
-    '첫 확인자의 이름과 의견 표시 안 함 → 첫 확인자의 이름과 의견 표시 안 함',
+    '첫 확인자의 이름과 의견 표시 안 함 · 현재 설정과 같습니다.',
   );
   const reveal = { ...masked, nextSettings: { ...requested, secondCheckBlind: false } };
   expect(roleChange('review_settings', reveal)).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
@@ -1838,6 +1838,43 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
   }
 });
 
+it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장을 함께 적는다', () => {
+  const card = (more: Record<string, unknown>) =>
+    roleChange('review_inspection', {
+      ...proposal,
+      decision: 'NG',
+      review: {
+        ...storedPhoto,
+        previous: null,
+        needsReview: true,
+        outcome: { verdict: 'NG', secondCheck: null },
+        ...more,
+      },
+    });
+  const returned = '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.';
+  const both = '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.';
+  expect(card({})).not.toContain(returned);
+  const inspector = card({ returnedForDisagreement: true });
+  expect(inspector).toContain(returned);
+  expect(inspector).not.toContain('다른 사람의 의견은');
+  const manager = card({
+    returnedForDisagreement: true,
+    opinions: { standing: 'OK', opinion: 'NG' },
+  });
+  expect(manager).toContain(returned);
+  expect(manager).toContain(both);
+  expect(card({ opinions: { standing: 'NG', opinion: null } })).toContain(
+    '불합격 판정에 다른 의견이 기록되어 있습니다.',
+  );
+  for (const bad of [
+    { returnedForDisagreement: 'yes' },
+    { opinions: null },
+    { opinions: { standing: 'REVIEW', opinion: 'NG' } },
+    { opinions: { standing: 'OK', opinion: '모름' } },
+  ])
+    expect(card(bad)).toContain('사진과 판정 내용을 대조할 수 없습니다');
+});
+
 it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현장 대조를 요구합니다', () => {
   const review = {
     photoName: '재검.png',
@@ -1849,6 +1886,8 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
     previous: 'NG',
     standing: 'NG',
     recordedAt: '2026-01-01T00:00:00Z',
+    partId: '부품-7',
+    lineAnswer: 'REVIEW',
   };
   const id = 'a'.repeat(32);
   const target = {
@@ -1862,6 +1901,19 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
   const html = roleChange('confirm_line', target);
   expect(html).toContain('사람의 판정 되돌리기 · 불합격 → 재검');
   expect(html).toContain('/line-decisions/' + id + '/photo');
+  // 라인 재검 화면이 말하는 세 가지: 어느 부품인가, 라인에 무엇이라고 답했는가, 그 답은 바뀌지 않는다.
+  for (const text of [
+    '부품 번호 부품-7',
+    '라인에 자동으로 답한 판정 · 재검',
+    '장비에 이미 보낸 응답은 바뀌지 않습니다.',
+  ])
+    expect(html).toContain(text);
+  const unknown = roleChange('confirm_line', {
+    ...target,
+    review: { ...review, partId: null, lineAnswer: null },
+  });
+  expect(unknown).toContain('부품 번호 기록 없음');
+  expect(unknown).toContain('라인에 자동으로 답한 판정 · 기록 없음');
   const disputed = roleChange('confirm_line', {
     ...target,
     review: { ...review, initial: 'OK', recordedAs: 'disagreement' },
@@ -1974,6 +2026,7 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
       ...review,
       photoName: '사진-1.png',
       initial: 'NG',
+      lineAnswer: 'NG',
       outcome: { verdict: 'NG', secondCheck: null },
     },
   });
@@ -2001,6 +2054,8 @@ it('라인 검사 확정과 되돌리기를 구분하고 미보관 사진은 현
     { revision: 1 },
     { review: { ...review, recordedAt: '금일' } },
     { review: { ...review, standing: undefined } },
+    { review: { ...review, partId: undefined } },
+    { review: { ...review, lineAnswer: undefined } },
   ])
     expect(roleChange('confirm_line', { ...target, ...bad })).toContain(
       '사진과 판정 내용을 대조할 수 없습니다',

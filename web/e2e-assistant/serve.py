@@ -7,6 +7,7 @@ inject. Which scenario runs is chosen by markers in the user's message, so the b
 sentences. Training uses the backend's smoke profile (64 px ResNet-18, no downloaded weights).
 """
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -35,6 +36,12 @@ def scenario(ctx):
         if not answers:
             return "ask_user", {"text": "계속 진행하시겠습니까?"}
         return "final", {"text": "답변을 확인했습니다."}
+    if "[호출]" in message:
+        # The test names the one call itself: [호출] {"tool": ..., "args": {...}}
+        call = json.loads(message.partition("[호출]")[2])
+        if last(history, call["tool"]) is None:
+            return call["tool"], call["args"]
+        return "final", {"text": "요청하신 일을 마쳤습니다."}
     if "[기본 변경]" in message:
         if last(history, "set_access") is None:
             return "set_access", dict(scope, body={"mode": "team", "defaultRole": "inspector"})

@@ -727,8 +727,9 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     from .designation import _actor
                     store.invalidate_pass_exceptions(
                         state, _actor(request), "판정 기준 또는 자동 합격 목표가 바뀌어 자동 합격 예외를 해제했습니다.")
-                elif "missRateTarget" in fields:
-                    # An explicit target save has always cleared the model's early release, even if unchanged.
+                elif "missRateTarget" in fields and reviewed is None:
+                    # An explicit target save has always cleared the model's early release, even if unchanged. An approved
+                    # card (``reviewed``) that names the value in force has said that nothing changes.
                     state.pop("autoOkOverride", None)
         if previous_target is not None:
             from . import field_evidence

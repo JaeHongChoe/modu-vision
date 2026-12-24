@@ -37,6 +37,10 @@ const threshold = (value: unknown, key: string): value is number =>
   value >= 0 &&
   (key === 'inputRelativeChange' || value <= 1);
 
+/** 바꾸기 전과 뒤. 같은 값이면 바뀌는 것이 없다고 말한다. */
+export const change = (before: string, after: string) =>
+  before === after ? `${before} · ${M.same}` : `${before} → ${after}`;
+
 export function projectFieldChange(previous: unknown, proposed: unknown): string[] | null {
   if (!record(previous) || !record(proposed) || !record(proposed.expected)) return null;
   const { expected, ...changes } = proposed;
@@ -66,9 +70,9 @@ function fieldRows(a: Values, b: Values) {
   )
     return null;
   const lines = [
-    `${F.fieldName.audit} · ${p1}% → ${p2}%`,
-    `${F.fieldName.hours} · ${h1}${F.hoursUnit} → ${h2}${F.hoursUnit}`,
-    `${F.fieldName.mode} · ${F.mode[m1].label} → ${F.mode[m2].label}`,
+    `${F.fieldName.audit} · ${change(`${p1}%`, `${p2}%`)}`,
+    `${F.fieldName.hours} · ${change(`${h1}${F.hoursUnit}`, `${h2}${F.hoursUnit}`)}`,
+    `${F.fieldName.mode} · ${change(F.mode[m1].label, F.mode[m2].label)}`,
   ];
   return { lines, h1, h2, p1, p2, m1, m2 };
 }
@@ -136,8 +140,9 @@ function driftChange(a: Values, req: Values, b: Values, reset: unknown): string[
       return null;
     if (after > before) wider = true;
     if (after !== before) changed = true;
+    const [now, next] = [percent.format(before), percent.format(after)];
     lines.push(
-      `${drift.settings.fields[key]} · ${percent.format(before)} → ${percent.format(after)}${requested ? '' : ' (' + M.unchanged + ')'}`,
+      `${drift.settings.fields[key]} · ${requested ? change(now, next) : `${now} → ${next} (${M.unchanged})`}`,
     );
   }
   if (!Number.isSafeInteger(b.revision) || b.revision !== a.revision + Number(changed)) return null;
@@ -199,13 +204,13 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
       if (extra.some((k) => k !== 'secondCheckBlind' && k !== 'partCheckAllowed')) return null;
       if (extra.includes('secondCheckBlind')) {
         if (typeof blind !== 'boolean' || typeof next !== 'boolean') return null;
-        lines.push(S.blindNow(blind) + ' → ' + S.blindNow(next));
+        lines.push(change(S.blindNow(blind), S.blindNow(next)));
       }
       if (extra.includes('partCheckAllowed')) {
         const part = a.partCheckAllowed;
         const partNext = b.partCheckAllowed;
         if (typeof part !== 'boolean' || typeof partNext !== 'boolean') return null;
-        lines.push(S.partNow(part) + ' → ' + S.partNow(partNext));
+        lines.push(change(S.partNow(part), S.partNow(partNext)));
       }
       const audit = target.otherSamplePercent;
       if (!int(audit, 1, 100)) return null;
@@ -230,7 +235,8 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
       const after = b.keepRecentModels;
       if (!sameKeys(a, ['keepRecentModels']) || !retention(before) || !retention(after))
         return null;
-      const line = `${M.retention} · ${amount(before)} → ${amount(after)}`;
+      const line = `${M.retention} · ${change(amount(before), amount(after))}`;
+      if (before === after) return [line];
       return after === null
         ? [line, M.stopCleanup]
         : [line, after === 0 ? M.removeAll : M.removeOlder, M.protected];

@@ -8,8 +8,10 @@ import { actionProblem, type ActionProblem, storageWarning } from '../api/storag
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { assistant as M } from '../messages';
 import { userIsBusy, watchActivity } from './activity';
+import { forgetOthers, readStored, waitingCards, writeStored } from './remembered';
 import { savedRemoval } from './removal';
 import { useAssistantApi } from './context';
+import { useAccount } from '../screens/TeamSession';
 import { attachmentDenied } from './useAttachment';
 import {
   applyKeyReceipts,
@@ -29,27 +31,10 @@ import {
 } from './timeline';
 import { isActive, type EventsPage, type RunState, type ServerEvent } from './types';
 
-const KEY = 'mv-assistant-run:';
 const POLL_ACTIVE_MS = 700;
 const POLL_WAITING_MS = 1500;
 const POLL_LOST_MS = 2500;
 const PAGE = 250;
-
-function readStored(scope: string): string | null {
-  try {
-    return localStorage.getItem(KEY + scope);
-  } catch {
-    return null;
-  }
-}
-function writeStored(scope: string, id: string | null) {
-  try {
-    if (id) localStorage.setItem(KEY + scope, id);
-    else localStorage.removeItem(KEY + scope);
-  } catch {
-    /* 저장소를 못 쓰면 기억하지 않는다 */
-  }
-}
 
 export interface RunView {
   connection?: string;
@@ -104,6 +89,9 @@ export function useAssistantRun(project: string | undefined, connection?: string
   const qc = useQueryClient();
   const navigate = useNavigate();
   const scope = project ?? 'start';
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const person = useAccount()?.id ?? '';
 
   const [view, setView] = useState<RunView | null>(null);
   const [lost, setLost] = useState<RunControls['lost']>(false);
@@ -130,6 +118,29 @@ export function useAssistantRun(project: string | undefined, connection?: string
   navigateRef.current = navigate;
 
   useEffect(() => watchActivity(), []);
+
+  // 다른 사람이 로그인했으면 앞사람의 요청을 잊고, 이 사람의 승인을 기다리는 요청이 있으면 그것을 연다.
+  // 기억한 요청을 여는 아래 효과보다 먼저 실행되어야 한다.
+  useEffect(() => {
+    if (!forgetOthers(person)) return;
+    viewRef.current = null;
+    setView(null);
+    setAttached(null);
+    let left = false;
+    void api
+      .listRuns(undefined, { limit: PAGE, offset: 0 })
+      .then((runs) => {
+        if (left) return;
+        const cards = waitingCards(runs);
+        for (const [key, id] of cards) if (!readStored(key)) writeStored(key, id);
+        const id = cards.get(scopeRef.current);
+        if (id && !viewRef.current) setAttached((now) => now ?? { id, live: false });
+      })
+      .catch(() => undefined); // 지난 요청 목록에서 직접 열 수 있다
+    return () => {
+      left = true;
+    };
+  }, [api, person]);
 
   // 화면(프로젝트)이 바뀌면 그 화면에서 보던 기록으로 바꾼다. 진행 중이거나 같은 프로젝트의 기록이면 그대로 둔다.
   useEffect(() => {

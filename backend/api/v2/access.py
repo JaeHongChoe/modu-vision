@@ -367,6 +367,8 @@ def allowed_actions(assigned):
     return [action for action, roles in ALLOWED.items() if assigned == "admin" or assigned in roles]
 
 
+OWNER_ROLE = ("프로젝트 소유자에게는 개별 역할을 지정할 수 없습니다. 소유자의 역할을 바꾸려면 서버 관리자가 "
+              "프로젝트 설정에서 프로젝트 소유권을 다른 구성원에게 먼저 이전해야 합니다.")
 DEFAULT_ROLE_DENIAL = "서버 관리자 또는 담당자 권한이 있는 프로젝트 소유자만 기본 역할을 바꿀 수 있습니다."
 
 
@@ -608,10 +610,14 @@ def transfer_ownership(project_id: str, request: Request, body: OwnershipTransfe
 @router.put("/access/assignment", openapi_extra=policy("destructive", Assignment))
 def assign_role(project_id: str, request: Request, body: Assignment) -> dict:
     from .routes import _project
-    if not any(user["id"] == body.userId for user in team_users(request)):
+    member = next((user for user in team_users(request) if user["id"] == body.userId), None)
+    if member is None:
         raise ApiV2Error(404,"unknown_user","사용자를 찾을 수 없습니다.")
     with store.transaction(_project(request)) as state:
         require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
+        if body.role is not None and is_owner(state, member):
+            # Anybody with this right could lower the owner, who could not undo it. One that stands can be taken away.
+            raise ApiV2Error(409, "owner_role", OWNER_ROLE)
         _check_review(request, state)
         assignments = state.setdefault("projectRoles", {})
         if body.role is None:

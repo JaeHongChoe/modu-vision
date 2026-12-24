@@ -146,22 +146,14 @@ def require_access_request(tool, target, words):
         raise HTTPException(422, NOT_REQUESTED)
 
 
-# A reason or a note that the page makes a person type is kept as that person's words, so a card takes no other.
-OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "flag_expert": "reason",
-             "review_inspection": "closureReason", "review_action": "note"}
-NOT_OWN_WORDS = ("기록할 사유나 메모는 요청한 사람이 직접 적은 말이어야 하므로 작업을 하지 않았습니다. "
-                 "사유나 메모를 요청에 그대로 적어 다시 요청하십시오.")
+# Words that a record keeps as the person's own. Where the page requires them the act has no card (``own_page``, AD-15).
+# Elsewhere they are left out of the call: the model has no words of its own for the person to have said.
+OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "review_action": "note"}
 
 
-def _spoken(text):
-    return re.sub(r"\s+", " ", plain(text)).casefold().strip(" .,!\"'‘’“”")
-
-
-def require_own_words(tool, body, words):
-    """``words``: what the person wrote in this run, the request and the answers to the questions."""
-    given = (body or {}).get(OWN_WORDS[tool]) if tool in OWN_WORDS else None
-    if given and not (isinstance(given, str) and _spoken(given) and any(_spoken(given) in _spoken(said) for said in words)):
-        raise HTTPException(422, NOT_OWN_WORDS)
+def without_words(tool, body):
+    key = OWN_WORDS.get(tool)
+    return {k: v for k, v in body.items() if k != key} if key and isinstance(body, dict) else body
 
 
 def _named_ratio(clauses, key, value):

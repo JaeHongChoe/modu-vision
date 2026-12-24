@@ -1,29 +1,37 @@
-"""What a person does on its own page only (R148).
+"""What a person does on its own page only (R148, AD-15).
 
 The assistant makes no card for an act after which an inspected part counts as passed and did not before, the acted-on
 one or another (``releases``), for the designation of an operating model, for a release of the automatic-pass
 exception, and for any value of a project setting under which a pass is easier than under the one in force
-(``settings_preview.EASIER``). The run ends with a sentence that names what was meant, and the panel links to the page.
+(``settings_preview.EASIER``). Nor for an act for which the page makes a person type a reason (AD-15): a reason that the
+model proposes, or a piece of the request, is not the person's. The run ends with a sentence that names what was meant,
+and the panel links to the page.
 The sentence and the place go to the person only: neither is handed to the provider.
 """
 from fastapi import HTTPException
 
+from backend.contracts.josa import particle
+
 REASON = "assistant_own_page"
+MISSED = "assistant_missed_defect"
+MAX_PHOTOS = 200   # the photos a link selects on the board, as many as the link of a card does
 MODEL = "operate/model"
 RESULT = "result"
 SECOND_CHECK = "settings#second-check"
 PASS_TARGETS = "settings#pass-targets"
+MEMBERS = "settings#project-members"
 DATA = "data"
 DRIFT = "operate/drift"
 RUNS = "operate/inspect"
 
 
 class OwnPage(HTTPException):
-    """``place``: the page, and on the review screens the one photo or line record."""
+    """``place``: the page, on the review screens the one photo or line record, and on the page of the photos those to
+    select (``photos``) or the one to open (``open``)."""
 
-    def __init__(self, text, **place):
+    def __init__(self, text, code=REASON, **place):
         super().__init__(409, text)
-        self.place = place
+        self.code, self.place = code, place
 
 
 def photo_pass(run, photo, name):
@@ -68,6 +76,11 @@ def designation(name):
                    "운영의 모델 화면에서 평가 결과를 확인한 뒤 직접 지정하십시오.", screen=MODEL)
 
 
+def model_in_use():
+    """The words of the page (``deleteModelInUse``)."""
+    return OwnPage("이 모델은 지금 사용 중입니다. 다른 모델을 사용하도록 바꾸기 전에는 삭제할 수 없습니다.", screen=MODEL)
+
+
 def release(name):
     return OwnPage(f"{name} 모델의 자동 합격 예외는 허용할 수 없습니다. 목표를 충족하는 새 평가나 현장 표본 확인이 끝나면 "
                    "자동 합격이 열립니다. 결과 화면에서 평가를 확인하십시오.", screen=RESULT)
@@ -92,7 +105,35 @@ def easier_setting(names, screen):
 
 def normal_label():
     return OwnPage("양품 이름표를 정하거나 바꾸면 이미 학습한 모델의 평가와 판정의 뜻이 달라집니다. 도우미에서는 저장하지 않습니다. "
-                   "데이터 화면에서 이름표를 확인한 뒤 직접 지정하십시오.", screen=DATA)
+                   "사진과 이름표 화면에서 양품 이름표를 확인한 뒤 직접 지정하십시오.", screen=DATA)
+
+
+def missed_defects(photos, missed, previous, label):
+    """Photos to be called good (``photos``), some of which a model called good and a person a defect (``missed``). The
+    page's own words (``relabelGood`` in ``web/src/messages.review.ts``). ``previous``: the label of the first photo."""
+    to = f"'{label}'" + particle(label, "으로/로")
+    fact = (f"이 사진은 지금 '{previous}' 사진입니다. {to} 바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, "
+            "다음 학습부터 양품으로 쓰입니다." if len(photos) == 1 and previous else
+            f"선택한 사진 {len(photos):,}장에 모델이 놓친 불량이 포함되어 있습니다. "
+            "모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다.")
+    return OwnPage(fact + " 도우미에서는 바꾸지 않습니다. 사진과 이름표 화면에서 사진을 크게 보고 바꾸는 사유를 적은 뒤 직접 바꾸십시오.",
+                   code=MISSED, screen=DATA, photos=sorted(photos, key=lambda pid: pid not in missed)[:MAX_PHOTOS])
+
+
+def expert_request(photo):
+    return OwnPage("전문가 확인을 요청하려면 확인이 필요한 이유를 요청하는 사람이 적어야 합니다. 도우미에서는 요청하지 않습니다. "
+                   "사진과 이름표 화면에서 사진을 열고 이유를 적은 뒤 직접 요청하십시오.", screen=DATA, open=photo)
+
+
+def closing(run, photo, name):
+    return OwnPage(f"처리하지 못한 사진 ‘{name}’의 마감에는 처리 불가 사유를 사람이 적어야 합니다. 도우미에서는 마감하지 않습니다. "
+                   "검토 화면에서 사유를 적은 뒤 직접 마감하십시오.", screen="photo", run=run, photo=photo)
+
+
+def owner_role():
+    from backend.api.v2.access import OWNER_ROLE
+
+    return OwnPage(OWNER_ROLE, screen=MEMBERS)
 
 
 def refused_rule(message):

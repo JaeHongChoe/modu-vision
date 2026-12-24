@@ -1085,6 +1085,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         was_pass = item.get("verdict") == "합격"
         if body.visibleMs is not None and body.verdict is not None:
             event["visibleMs"] = body.visibleMs   # appended with the action, never changed afterwards
+        event.update(shown.by_assistant(request))
         history.append(event)
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))

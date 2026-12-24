@@ -391,14 +391,16 @@ export const assistantLocal = {
     photo: '검토 화면에서 사진 열기',
     line: '라인 재검 화면에서 열기',
     settings: '프로젝트 설정 보기',
+    photos: (n: number) => `사진과 이름표에서 사진 ${num(n)}장 선택`,
+    open: '사진과 이름표에서 사진 열기',
     endings: {
       ownPage: {
         title: '화면에서 직접 처리하십시오',
         body: '도우미에서 하지 않는 작업입니다. 해당 화면에서 내용을 확인한 뒤 직접 처리하십시오.',
       },
-      reasonNotGiven: {
-        title: '직접 적은 사유가 필요합니다',
-        body: '기록할 사유나 메모를 요청에 그대로 적어 다시 요청하십시오.',
+      missedDefect: {
+        title: '모델이 놓친 불량입니다',
+        body: '도우미에서는 바꾸지 않습니다. 사진과 이름표 화면에서 사진을 크게 보고 바꾸는 사유를 적은 뒤 직접 바꾸십시오.',
       },
     },
   },

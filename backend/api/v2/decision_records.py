@@ -515,6 +515,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if isinstance(meta.get("visibleMs"), int):
                 # How long the photo was on the reviewer's screen, as recorded with the action (absent: unmeasured).
                 event["visibleMs"] = meta["visibleMs"]
+            if meta.get("viaAssistant") is True:
+                event["viaAssistant"] = True   # given on a card of the assistant (``shown.by_assistant``)
             if meta.get("partChecked"):
                 event.update(partChecked=True, note=meta.get("note"))   # a pass given on the part itself
         if history and history[-1]["event"] in RESTORING and item.get("decision") is not None:
@@ -1336,6 +1338,30 @@ def photo_part_checks(db, photos):
         histories.setdefault(pid, []).append(dict(actor=actor, at=at, event=event, partChecked=True, note=note))
     found = {pid: part_check(history, photos[pid]) for pid, history in histories.items()}
     return {pid: checked for pid, checked in found.items() if checked}
+
+
+def through_assistant(db, photos=None):
+    """The actions of a run (on ``photos`` only) that a person gave on a card of the assistant: ``{(photo, revision)}``."""
+    if not db.execute("select 1 from main.sqlite_master where name='decision_actions' and type='table'").fetchone():
+        return set()
+    only = "" if photos is None else "pid in (select value from json_each(?)) and "
+    return {tuple(row) for row in db.execute(f"""select pid, revision from main.decision_actions
+        where {only} case when json_valid(body) then json_extract(body,'$.viaAssistant') end""",
+        () if photos is None else (json.dumps(list(photos)),))}
+
+
+def decided_through_assistant(db, photos=None):
+    """The photos whose decision that stands was given so. The photo names its author and time, as its entry does."""
+    given = through_assistant(db, photos)
+    if not given:
+        return set()
+    return {pid for pid, revision in db.execute("""select d.pid, d.revision from main.decisions d join main.photos p
+        on p.id=d.pid and p.decision is not null and p.reviewer=d.actor and p.reviewedAt=d.at
+        where d.pid in (select value from json_each(?))""", (json.dumps([pid for pid, _ in given]),)) if (pid, revision) in given}
+
+
+def with_assistant(name, through):
+    return f"{name} (도우미 승인)" if name and through else name
 
 
 def hidden_review(row, state, reader):

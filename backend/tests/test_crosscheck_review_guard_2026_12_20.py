@@ -253,10 +253,9 @@ def test_missed_defect_requires_a_durable_reason(server, method):
         if method == "reason":
             body["reason"] = reason
         if method == "assistant":
-            preview = class_change_preview(app, {}, "patch_photo", {
-                "project_id": pid, "photo_id": key, "body": body})
-            assert preview["classChange"]["reasonRequired"]
-            assert preview["classChange"]["changes"] == [{"from": "NG", "to": "OK", "count": 1}]
+            with pytest.raises(own_page.OwnPage) as refused:   # AD-15: no card, the person types the reason on the page
+                class_change_preview(app, {}, "patch_photo", {"project_id": pid, "photo_id": key, "body": body})
+            assert refused.value.place["photos"] == [key]
         reply = api.patch(base + "/photos/" + key, json=body)
     saved = store.read_state(project)
     if method == "reason":
@@ -267,8 +266,8 @@ def test_missed_defect_requires_a_durable_reason(server, method):
         assert reply.json()["code"] == "correction_reason_required"
         if method == "bulk":
             payload = dict(ids=[key], revisions={key: photo["revision"]}, label="OK", reason=reason)
-            preview = class_change_preview(app, {}, "bulk_move", {"project_id": pid, "body": payload})
-            assert preview["classChange"]["reason"] == reason
+            with pytest.raises(own_page.OwnPage):   # also with a reason in the call
+                class_change_preview(app, {}, "bulk_move", {"project_id": pid, "body": payload})
             api.post(base + "/photos/move", json=payload).raise_for_status()
     if method in ("bulk", "reason"):
         changed = store.read_state(project)["photos"][key]

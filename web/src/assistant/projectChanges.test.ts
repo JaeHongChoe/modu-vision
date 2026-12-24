@@ -56,6 +56,26 @@ it('판정 기준을 되돌리는 카드는 저장된 값과 적용될 값을 �
   expect(projectChanges(target)).toEqual(['재검 기준값 · 0.9 → 기본값']);
 });
 
+it('바뀌지 않는 값은 현재 설정과 같다고만 말한다', () => {
+  const same = '현재 설정과 같습니다.';
+  for (const missRateTarget of [0.05, null])
+    expect(
+      projectChanges({ ...scope, missRateTarget, previousProject: { missRateTarget: 0.05 } }),
+    ).toEqual(['목표 미검률 · 5% · ' + same]);
+  expect(
+    projectChanges({
+      ...scope,
+      normalLabel: '양품',
+      targetReviewShare: 0.2,
+      previousProject: { normalLabel: '양품', targetReviewShare: 0.1 },
+    }),
+  ).toEqual([
+    '양품 이름표 · ‘양품’ · ' + same,
+    '확인으로 보낼 양품 비율 · 10% → 20%',
+    '확인으로 보낼 양품 비율은 다음 학습부터 적용됩니다.',
+  ]);
+});
+
 it('승인 값이 없거나 범위와 대상 이름이 다르면 승인할 수 없다', () => {
   for (const target of [
     { ...scope, name: '새 이름' },
@@ -83,7 +103,7 @@ it('현장 설정을 함께 승인하면 생략한 기한을 유지하고 다른
   };
   const lines = projectChanges(target)?.join(' ');
   expect(lines).toContain('5% → 10%');
-  expect(lines).toContain('48시간 → 48시간');
+  expect(lines).toContain('48시간 · 현재 설정과 같습니다.');
   expect(lines).toContain('10% → 12%');
   expect(
     projectChanges({

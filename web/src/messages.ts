@@ -2870,6 +2870,8 @@ export const inspection = {
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
   decisionPart: '부품 직접 확인',
+  /** 도우미의 승인 카드로 기록한 판정: 사람의 이름 옆에 붙인다 */
+  viaAssistant: (who: string) => `${who} (도우미 승인)`,
   decisionPending: '확정 대기',
   decisionReturned: '두 사람 확인에서 의견이 갈려 재검 대기',
   decisionRecheck: '재검토 필요',

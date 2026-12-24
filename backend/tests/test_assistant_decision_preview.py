@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.api.v2 import inspection
-from backend.assistant import decision_preview
+from backend.assistant import decision_preview, own_page
 from backend.assistant.runtime import approval_target
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png
@@ -172,17 +172,17 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
 
 
 @pytest.mark.parametrize("tool,params", [
-    ("review_inspection", {"body": {"decision": "OK", "override": True}}),
+    ("review_inspection", {"body": {"decision": "NG", "override": True}}),
     ("review_inspection", {"body": {"decision": "OK", "override": 1}}),
-    ("review_inspection", {"body": {"decision": "OK", "revision": 0}}),
-    ("review_inspection", {"body": {"decision": "OK", "policyRevision": "a" * 64}}),
+    ("review_inspection", {"body": {"decision": "NG", "revision": 0}}),
+    ("review_inspection", {"body": {"decision": "NG", "policyRevision": "a" * 64}}),
     ("review_inspection", {"body": {"decision": "NG", "review": {"photoName": "다른 사진"}}}),
     ("review_inspection", {"body": {"decision": "NG"}, "pid": "01"}),
     ("undo_inspection", {"revision": 0, "policyRevision": "a" * 64}),
     ("undo_inspection", {"revision": 1, "policyRevision": "a" * 63}),
     ("review_region", {"index": -1, "body": {"decision": "confirm", "evidenceHash": "a" * 64}}),
     ("review_region", {"index": 1, "body": {"decision": "dismiss", "evidenceHash": "a" * 63}}),
-    ("confirm_line", {"body": {"verdict": "OK", "revision": -1}}),
+    ("confirm_line", {"body": {"verdict": "NG", "revision": -1}}),
     ("confirm_line", {"body": {"revision": 1}}),
     ("confirm_line", {"body": {"verdict": "NG", "revision": False}}),
 ], ids=["no-override-version", "numeric-override", "missing-policy", "missing-revision", "spoofed-preview",
@@ -261,8 +261,10 @@ def test_sorting_label_ok_is_not_an_accept_and_a_failed_photo_never_passes(monke
             decision_preview._from_inspection(db, target, "review_inspection")
         assert exc.value.detail == decision_preview.BLOCKED
         closed = approval_target("review_inspection", {**args, "body": {"decision":"NG", "closureReason":"원본 판독 불가"}})
-        confirmed = decision_preview._from_inspection(db, closed, "review_inspection")
-        assert confirmed["processingFailed"] and not confirmed["imageAvailable"]
+        # AD-15: the page makes the person type why, so a photo that could not be processed is closed there.
+        with pytest.raises(own_page.OwnPage) as exc:
+            decision_preview._from_inspection(db, closed, "review_inspection")
+        assert exc.value.place == dict(screen="photo", run=args["jid"], photo=1) and "부품.png" in exc.value.detail
 
 
 def test_region_approvals_use_run_local_references_without_disclosing_pixels_or_reviewer():

@@ -422,6 +422,9 @@ function editor(event: Change) {
   return typeof user === 'string' && user ? user : null;
 }
 
+const by = (event: Change, name: string) =>
+  name && event.viaAssistant === true ? I.viaAssistant(name) : name;
+
 function changeLabel(event: Change, { source, sorting }: Decision) {
   // 다른 사람의 판정에 남긴 다른 의견은 되돌림이 아니다: 되돌리기를 눌렀어도 그 판정은 그대로 기록에 남는다.
   if (event.event === 'disagreement') return L.decisions.disagreement;
@@ -504,7 +507,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
                 {typeof event.at === 'string'
                   ? (operationStamp(event.at, timeZone, true) ?? M.noTime)
                   : M.noTime}{' '}
-                · {person(editor(event)) || M.noActor}
+                · {by(event, person(editor(event))) || M.noActor}
               </p>
               {typeof event.closureReason === 'string' && (
                 <p className="small">{RF.closure.line(event.closureReason)}</p>
@@ -534,7 +537,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
   const person = usePersonName();
   const [open, setOpen] = useState(false);
   const editors = [
-    ...new Set(d.overrideHistory.map(editor).filter((actor): actor is string => actor !== null)),
+    ...new Set(d.overrideHistory.map((event) => by(event, person(editor(event)))).filter(Boolean)),
   ];
   const closure = d.overrideHistory.at(-1)?.closureReason;
   const count = d.overrideHistory.length;
@@ -583,7 +586,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
         >
           {count ? L.decisions.editedTimes(count) : L.decisions.details}
         </LinkButton>
-        {editors.length > 0 && <div>{editors.map(person).join(', ')}</div>}
+        {editors.length > 0 && <div>{editors.join(', ')}</div>}
         {typeof closure === 'string' && <div>{RF.closure.line(closure)}</div>}
         <Drawer
           open={open}

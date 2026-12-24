@@ -75,7 +75,9 @@ _PRECONDITIONS = {
     "reevaluate": {"expectedRegionRevision"},
     "inspect_uploaded": {"handle"},
     "review_region": {"body.evidenceHash"},
-    "review_inspection": {"body.revision", "body.policyRevision"},
+    # ``override`` says only that something is recorded on the photo already. From a reader who is not told that a first
+    # opinion waits (``access.plain_reader``) it would be the one line that tells it.
+    "review_inspection": {"body.revision", "body.policyRevision", "body.override"},
     "undo_inspection": {"revision", "policyRevision", "records"},
     "delete_region_draft": {"revision"},
     "import_labels_folder": {"body.previewToken"},

@@ -917,7 +917,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_copy_review') key = 'operationReview';
     else if (last?.code === 'assistant_copy_incomplete') key = 'operationIncomplete';
     else if (last?.code === 'assistant_own_page') key = 'ownPage';
-    else if (last?.code === 'assistant_reason_not_given') key = 'reasonNotGiven';
+    else if (last?.code === 'assistant_missed_defect') key = 'missedDefect';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
     else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
     else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
@@ -991,8 +991,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   const roleScreen =
     last?.tool === 'set_access' ? 'settings#project-access' : 'settings#project-members';
   // 사진·모델의 이름은 서버가 보낸 문장에 있다. 화면의 문장은 그 문장이 없을 때만 쓴다.
-  const own = key === 'ownPage' ? ownPageLink(project, last?.place) : null;
-  const told = key === 'ownPage' && last?.text ? last.text : undefined;
+  const onPage = key === 'ownPage' || key === 'missedDefect';
+  const own = onPage ? ownPageLink(project, last?.place) : null;
+  const told = onPage && last?.text ? last.text : undefined;
   const stop =
     key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
   const screen = stop
@@ -1067,7 +1068,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   return (
     <li className={`tl-item ending ${key}`}>
       <div
-        className={`tl-card ending ${key === 'cancelled' || key === 'ownPage' ? '' : 'warn'}`}
+        className={`tl-card ending ${key === 'cancelled' || onPage ? '' : 'warn'}`}
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>

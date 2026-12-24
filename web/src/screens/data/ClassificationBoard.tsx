@@ -339,14 +339,25 @@ export function ClassificationBoard({
     return m;
   }, [bins]);
 
-  // 도우미 승인 카드의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다.
+  // 도우미의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다. 아직 받지 않은
+  // 사진이 있으면 덜 받은 칸을 하나씩 모두 받은 뒤에 고른다.
   const [search, setSearch] = useSearchParams();
   const showParam = search.get('show');
   const showDone = useRef(false);
+  const showLoaded = useRef(new Set<string>());
   useEffect(() => {
-    if (!showParam || showDone.current) return;
+    if (!showParam || showDone.current || loadBin.isPending) return;
+    const asked = showParam.split(',');
+    const part = asked.every((id) => id in dataset.photos)
+      ? undefined
+      : bins.find((b) => b.ids.length < b.total && !showLoaded.current.has(b.key));
+    if (part) {
+      showLoaded.current.add(part.key);
+      loadBin.mutate({ bin: part.key, count: 'all' });
+      return;
+    }
     showDone.current = true;
-    const want = showParam.split(',').filter((id) => id in dataset.photos);
+    const want = asked.filter((id) => id in dataset.photos);
     setSelected(new Set(want));
     const first = want[0];
     if (first) {
@@ -368,7 +379,7 @@ export function ClassificationBoard({
       },
       { replace: true },
     );
-  }, [showParam, dataset.photos, bins, binOf, setSearch]);
+  }, [showParam, dataset.photos, bins, binOf, setSearch, loadBin]);
 
   // 옮기거나 뺀 뒤 사라진 사진은 선택에서 뺀다. 조건이 있는 칸 전체 선택은 사진보다 번호가 먼저 올 수 있으므로
   // 아직 받지 않은 사진이 아니라, 받아 두었다가 없어진 사진만 뺀다.

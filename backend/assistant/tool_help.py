@@ -26,8 +26,8 @@ AREAS = {
         "detection_original": "Get a server-only handle for the original photo.",
         "verify_photos": "Check indexed originals for missing or changed files and report counts.",
         "reindex_photos": "Rebuild the photo index after administrator approval and return the changes.",
-        "bulk_move": "Assign selected photo IDs to a different classification label. A reason must be the person's own words from the request or an answer: ask for it. Give every photo's current revision in revisions (read the photo list first); a stale or missing revision is refused.",
-        "patch_photo": "Change a photo's class, split, or grouping metadata. A reason must be the person's own words from the request or an answer: ask for it. A class change names the photo's current revision (read the photo first); a stale or missing revision is refused.",
+        "bulk_move": "Assign selected photo IDs to a different classification label. Give no reason. A photo that a model wrongly called good is not made good here: the run ends with a link to the page. Give every photo's current revision in revisions (read the photo list first); a stale or missing revision is refused.",
+        "patch_photo": "Change a photo's class, split, or grouping metadata. Give no reason. A photo that a model wrongly called good is not made good here: the run ends with a link to the page. A class change names the photo's current revision (read the photo first); a stale or missing revision is refused.",
         "delete_photo": "Delete one project photo and its labels after approval.",
         "delete_photos": "Delete the specified photo IDs and their labels after approval.",
         "create_label": "Create a label in the current project and return the updated label list.",
@@ -95,7 +95,8 @@ AREAS = {
         "designations": "List who designated which operating model, when, why, and with what validation counts.",
         "designation_preview": "Show what designating a model changes and its validation counts next to the current model's.",
         "describe_model": "Change a model's display name or memo.",
-        "delete_model": "Delete a model's files after administrator approval.",
+        "delete_model": ("Delete a model's files after administrator approval. A model in operation is not deleted: "
+                         "calling this for it ends the run with a link."),
         "model_results": (
             "Open results only when requested. This can run a candidate's first test evaluation. "
             "Use project_models for recorded metrics or validation-only questions. Identify legacy records. Give the split and "
@@ -137,7 +138,7 @@ AREAS = {
                               "re-check now (reasonCode says why). Never report recordedVerdict as the verdict.",
         "inspection_image": "Get a server-only handle for an inspected photo and optional overlay.",
         "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
-        "review_inspection": "Record the human's explicit reject, or the class in a sorting project, after approval. Use the photo's decisionRevision and the run's policyRevision together. A pass (OK) is never recorded here: a person confirms it on the review screen, looking at the photo, and calling this with OK ends the run with a link to the photo. Do not promise a pass. closureReason must be the person's own words from the request or an answer: ask for it.",
+        "review_inspection": "Record the human's explicit reject, or the class in a sorting project, after approval. Use the photo's decisionRevision and the run's policyRevision together. A pass (OK) is never recorded here: a person confirms it on the review screen, looking at the photo, and calling this with OK ends the run with a link to the photo. Do not promise a pass. A photo that could not be processed is closed there too, with a reason the person types: leave closureReason out.",
         "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. It takes back only what the user said: their decision, their agreement as the second person (the first decision stays and waits for a second person again; the result has tookBack \"agreement\") or their own opinion in a disagreement (tookBack \"opinion\"). On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so. records (undo or disagreement) is what the request is to record. Leave it out: the approved card's word is sent. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
         "copy_inspection": "Copy inspected photos by verdict to the approved registered output folder.",
         "operation_day": "Read today's inspection date on the server and its inclusive start and exclusive end in UTC.",
@@ -186,9 +187,9 @@ AREAS = {
         "confirm_line": "Record the human reviewer's explicit line reject, or revert their verdict, at the specified revision after approval. A pass (OK) is never recorded here: a person confirms it on the line review screen, and calling this with OK ends the run with a link to the record. Do not promise a pass. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
         "get_review_settings": "Read whether the two-person check is on (secondCheckPercent 100: every person's pass waits for a second person who agrees) or off (0).",
         "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100; no other value than 0 or 100 is accepted), hide the first person's opinion (secondCheckBlind true) or end passes by checking the part itself (partCheckAllowed false). The other direction of each makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
-        "flag_expert": "Flag one photo for expert review with a reason after approval. The reason must be the person's own words from the request or an answer: ask for it.",
+        "flag_expert": "Never recorded here: the person types the question for the expert beside the photo. Calling this with the photoId ends the run with a link to the photo. Do not promise a request.",
         "disagreements": "List second-review disagreements and their item IDs.",
-        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. A note must be the person's own words from the request or an answer. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. Give no note: a person writes one on the page. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",
         "label_quality": "Summarise blind second-label agreement per defect class, rejection reasons and each labeller's workload.",
         "defect_book": "Read the project's defect definitions, criteria and reference photo list per class.",
@@ -221,7 +222,8 @@ AREAS = {
         "set_access": ("Change only explicitly requested project access using the exact losingAccess IDs from "
                        "project_access. The user must name the sharing scope and any new team default role."),
         "assign_role": ("Set or clear a project role after approval using a user ID from project_access. "
-                        "The user must specify both the account and the role or removal. Ask if unsure."),
+                        "The user must specify both the account and the role or removal. Ask if unsure. The project's owner "
+                        "gets no individual role: calling this for the owner ends the run with a link."),
         "configure": "Replace or clear a configured webhook URL after approval. First-time signing key setup takes place in the admin screen.",
         "get_gpu_settings": "Read the server GPU allowlist and concurrency limits.",
         "set_gpu_settings": "Change the server GPU allowlist and concurrency limits after administrator approval.",

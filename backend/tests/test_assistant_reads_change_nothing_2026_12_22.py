@@ -77,6 +77,7 @@ NO_CARD = {
     "paired_training": "the engine for photo restoration is not part of the test environment",
     "activate_model": "a person designates on the model page (R148)",
     "anomaly_auto_ok": "only for an anomaly model",
+    "flag_expert": "a person types the question beside the photo (AD-15)",
     **dict.fromkeys(["cancel_embeddings", "cancel_inspection", "cancel_job", "watch_control"], "nothing is running"),
     "configure": "needs a receiver that an administrator has set (test_assistant_product_journeys.py)",
     "compare_models": "needs two finished models with the same evaluation photos",

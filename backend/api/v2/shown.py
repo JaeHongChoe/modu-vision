@@ -76,6 +76,12 @@ def assistant_app(app):
     return call
 
 
+def by_assistant(request):
+    """What a history entry says of a decision that a person gave on a card of the assistant. Without it an entry says
+    nothing of the way: those of earlier versions have none."""
+    return {"viaAssistant": True} if request.scope.get(ASSISTANT) else {}
+
+
 def _open(path, mode):
     db = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=5)
     # A power cut may lose the latest rows. Showing a photo must not wait for the disk.

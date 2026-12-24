@@ -321,6 +321,8 @@ def approval_target(name, args):
         from backend.api.v2.routes import ProjectPatchBody
         from pydantic import ValidationError
 
+        if "variant" in body:
+            reject(422)   # not in the catalogue
         try:
             body = ProjectPatchBody.model_validate(body, strict=True).model_dump(exclude_unset=True)
         except ValidationError:
@@ -1510,12 +1512,17 @@ class Runtime:
             await asyncio.to_thread(task_preview.check, name, project.get("task"), args)
         if name == "review_action":
             decision_preview.require_own_screen(name, args)
+        if name == "flag_expert":
+            asked = args["body"]
+            raise own_page.expert_request(asked.get("photoId") if isinstance(asked, dict) else None)
         if name == "activate_model" or name == "anomaly_auto_ok" and target["enabled"]:
             # The model's own page decides (R148). A withdrawal of the exception ends passes, and keeps its card.
             shown = await asyncio.to_thread(r["model_name"], r["project"], args["model_id"])
             if shown is None:
                 reject(422, approval_values.UNAVAILABLE)
             raise (own_page.designation if name == "activate_model" else own_page.release)(shown)
+        if name == "delete_model" and target["model_id"] == project.get("activeModelId"):
+            raise own_page.model_in_use()
         if name in model_version.TOOLS:
             found = await asyncio.to_thread(r["check_model"], r["project"], model_version.requested(args))
             if r.setdefault("reviewed_model", found) != found:
@@ -1779,6 +1786,8 @@ class Runtime:
                 args = dict(args, body=project_creation.prepare(args["body"], words))
             if name == "patch_project":
                 args = dict(args, body=project_creation.prepare_edit(args["body"], words))
+            if name in project_creation.OWN_WORDS:
+                args = dict(args, body=project_creation.without_words(name, args.get("body")))
             # Use the same resolved values for the human-only preview and the route invocation.
             resolved = approval_values.canonical_body(name, resolve_aliases(r, args))
             if name in {"patch_photo", "bulk_move"}:
@@ -1813,7 +1822,6 @@ class Runtime:
                 reject(422, comparison_preview.VALIDATION_ONLY)
             if name in {"set_access", "assign_role"}:
                 project_creation.require_access_request(name, target, words)
-            project_creation.require_own_words(name, resolved.get("body"), words)
             if name in {"rename_label", "delete_label"}:
                 resolved = dict(resolved, label=target["label"])
             if name == "patch_project" and target.get("normalLabel") is not None:
@@ -1828,8 +1836,6 @@ class Runtime:
             title = label_folder_title(target) if name == "import_labels_folder" else self.entries[name]["title"]
             if name == "watch_control":
                 title = "실시간 검사 일시 정지" if target["action"] == "pause" else "실시간 검사 다시 시작"
-            if (target.get("classChange") or {}).get("reasonRequired"):
-                reject(422, "놓친 불량을 양품으로 바꾸는 사유를 두 글자 이상 적으십시오.")
             approved = await self.pause(
                 r,
                 "approval",
@@ -2041,9 +2047,7 @@ class Runtime:
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
             elif isinstance(exc, own_page.OwnPage):
-                extra.update(reason=own_page.REASON, tool=r.get("active_tool"), place=exc.place)
-            elif detail == project_creation.NOT_OWN_WORDS:
-                extra.update(reason="assistant_reason_not_given", tool=r.get("active_tool"))
+                extra.update(reason=exc.code, tool=r.get("active_tool"), place=exc.place)
             elif status == 507:
                 extra["reason"] = "disk_nearly_full"
             elif status == 412 and detail == DESTINATION_CHANGED:

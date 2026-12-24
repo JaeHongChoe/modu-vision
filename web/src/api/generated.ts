@@ -1983,6 +1983,7 @@ export type InspectionPhoto = {
   processingError?: string | null;
   closureReason?: string | null;
   partCheck?: PartStatement | null;
+  viaAssistant?: boolean | null;
   boxes?: Array<{ [key: string]: unknown }> | null;
   regions?: Array<{ [key: string]: unknown }> | null;
   readings?: Array<{ [key: string]: unknown }> | null;
