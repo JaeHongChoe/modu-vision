@@ -2,7 +2,6 @@
 
 import io
 import json
-from functools import lru_cache
 from pathlib import Path
 import uuid
 import cv2
@@ -12,7 +11,6 @@ from PIL import Image, ImageDraw
 from backend.engine.patchcore_tiles import score_map
 
 
-@lru_cache(maxsize=3)
 def session(root):
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4

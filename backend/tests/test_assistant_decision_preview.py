@@ -63,6 +63,19 @@ def approve(client, initiated, *, changed=False):
         assert provider.calls == [event["tool"], "final"]
 
 
+def test_review_approval_records_the_screen_time_instead_of_tool_arguments(session, inspection_project):
+    _, client = session
+    args, path, policy = inspection_project
+    approve(client, pending(session, "review_inspection", dict(args, body=dict(decision="NG"))))
+    rid, _, event = pending(session, "review_inspection", dict(args, body=dict(
+        decision="OK", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
+    assert all(row["path"] != "body.visibleMs" for row in event["writeValues"]["rows"])
+    respond(client, rid, "approval", event, approve=True, visibleMs=471)
+    assert wait(client, rid, "done", "failed")["state"] == "done"
+    row, = client.get(path.split("/inspections/")[0] + "/decisions").json()["items"]
+    assert row["overrideHistory"][-1]["visibleMs"] == 471
+
+
 def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspection_project):
     _, client = session
     args, path, policy = inspection_project
@@ -87,6 +100,7 @@ def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspec
     assert current()["decision"] == "NG"
     undo = pending(session, "undo_inspection", dict(args, policyRevision=policy, revision=1))
     assert undo[-1]["target"]["review"]["previous"] == "NG"
+    assert undo[-1]["target"]["review"]["recordedAs"] == "undo"   # the same person's own decision
     assert undo[-1]["target"]["policyRevision"] == policy
     approve(client, undo)
     assert current()["decision"] is None and current()["decisionRevision"] == 2
@@ -188,7 +202,11 @@ def test_line_approval_includes_undo_effect_but_not_operator_identity():
     assert view["previous"] == "NG" and view["initial"] == "REVIEW"
     assert view["photoName"] == "재검.png" and view["revision"] == 1 and view["imageAvailable"]
     assert "담당자" not in str(view)
-    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None}):
+    # Which line records can be decided is the confirmation route's rule: a kept photo that was scored is enough without
+    # a field assignment. A record with neither a kept photo nor an assignment, or never scored, cannot be decided.
+    assert decision_preview._from_line(json.dumps({**item, "fieldAssignment": None, "modelVerdict": "REVIEW"}), target)["imageAvailable"]
+    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None},
+                   {"fieldAssignment": None, "modelVerdict": "REVIEW", "fieldImageAvailable": False}):
         with pytest.raises(HTTPException, match="422"):
             decision_preview._from_line(json.dumps({**item, **broken}), target)
     for changed in ({"overrideHistory": []}, {"humanVerdict": None}):

@@ -142,10 +142,10 @@ def test_a_sqlite_io_error_on_a_full_volume_is_refused_with_the_free_space_messa
     """A write-ahead log or shared-memory file that cannot grow on a full disk surfaces as SQLite's "disk I/O error",
     not SQLITE_FULL (seen in the full-disk sweep of designation and inspection, where the job ledger opens in WAL
     mode). While the volume is out of room it answers 507 like any other shortage; on a roomy volume the same error
-    is still a server fault."""
+    is one of a file that cannot be read, and no shortage."""
     import sqlite3
 
-    from backend.api.v2 import lifecycle, receiving
+    from backend.api.v2 import lifecycle, receiving, unstarted
     from backend.tests.test_team_server import login
 
     app, client = team
@@ -170,8 +170,8 @@ def test_a_sqlite_io_error_on_a_full_volume_is_refused_with_the_free_space_messa
     assert sent.status_code == 507, sent.text
     assert sent.json()["code"] == "disk_nearly_full"
     monkeypatch.setattr(lifecycle, "capacity", lambda path: (real(path)[0], 1 << 40, 0))
-    with pytest.raises(sqlite3.OperationalError):  # raised on to the server's fault handling, as before
-        send()
+    sent = send()   # a file that cannot be read, whatever the room: the answer says who has to do what (R7-4)
+    assert (sent.status_code, sent.json()["code"]) == (503, unstarted.FILE), sent.text
 
 
 def test_a_change_from_a_session_that_cannot_be_extended_on_a_full_disk_still_gets_an_answer(team):
