@@ -22,6 +22,7 @@ import locale
 import math
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import statistics
@@ -38,6 +39,7 @@ sys.path[:0] = [str(ROOT), str(HERE)]
 
 TASKS = ("classification", "anomaly", "detection", "segmentation")
 SIZE = (1280, 960)
+ORIGIN = "https://bench.test"
 FINISHED = ("completed", "needs_review", "aborted", "failed", "interrupted", "stopped", "done")
 
 
@@ -88,7 +90,7 @@ class Server:
         designation.needs_pretrained_file = lambda project, model_id: False
         designation.undesignate_unapproved = lambda project: None
         from backend.team_server import make_app
-        self.app = make_app(data, data / "web", "https://bench.test", behind_proxy=True)
+        self.app = make_app(data, data / "web", ORIGIN, behind_proxy=True)
         self.port = free_port()
         config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", access_log=False,
                                 timeout_graceful_shutdown=5)
@@ -115,6 +117,19 @@ class Server:
     def client(self):
         session = self.requests.Session()
         session.headers["X-Vision-Token"] = self.token
+        return session
+
+    def administrator(self):
+        """A signed-in session of the first administrator of this scratch installation, for the settings that the
+        process key may not change (server folders). The password exists only in this process."""
+        from backend.team_server import COOKIE
+        accounts, password = self.app.state.accounts, secrets.token_hex(24)
+        accounts.bootstrap("throughput", password)
+        signed_in = accounts.login("throughput", password, transport="cookie")
+        session = self.requests.Session()
+        # The proxy in front of a team server ends HTTPS and says so; requests would not send a secure cookie here.
+        session.headers.update({"Cookie": f"{COOKIE}={signed_in['token']}", "X-CSRF-Token": signed_in["csrf_token"],
+                                "Origin": ORIGIN, "X-Forwarded-Proto": "https"})
         return session
 
     def call(self, session, method, path, **kwargs):
@@ -485,7 +500,7 @@ def run_measurement(args, rows):
                    missingTimers=server.missing, cpuCount=os.cpu_count(), runs=[], device=device_facts())
     m = Measure(server, rows, images, args)
     try:
-        api = server.client()
+        api = server.administrator()
         for task in rows:
             for i in range(4):
                 for side in ("in", "out"):

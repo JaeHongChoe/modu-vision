@@ -125,6 +125,7 @@ AREAS = {
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
                              "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
                              "A person who can still decide second does not receive those two fields.",
+        "list_pass_copies": "List pass copies that need a person, and copies that wait to be moved to the folder of their verdict; page with offset.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
         "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
         "acceleration_check": "Read one accelerated-runtime equivalence check report.",

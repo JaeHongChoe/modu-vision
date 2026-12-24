@@ -867,6 +867,12 @@ export type ConvertRequest = {
   boxes: Array<[number, number, number, number]>;
 };
 
+export type CopiesNotCompared = {
+  since: string;
+  folders: Array<FolderNotCompared>;
+  inspections: number;
+};
+
 export type CreateRun = {
   source_folder: string;
   task: "classification" | "detection" | "segmentation" | "anomaly";
@@ -2004,6 +2010,11 @@ export type FolderName = {
   outputName?: string | null;
 };
 
+export type FolderNotCompared = {
+  folder: string;
+  reason: "no_answer" | "unconfirmed" | "missing" | "other";
+};
+
 export type FolderRegistration = {
   name: string;
   outputName?: string | null;
@@ -2015,7 +2026,15 @@ export type FolderRegistry = {
   items: Array<RegisteredFolder>;
   roots: Array<string>;
   allowedFolders?: Array<AllowedFolder>;
+  grantsReview?: GrantsReview | null;
   orderRevision: string;
+  changeable: boolean;
+};
+
+export type FolderRelease = {
+  password?: string | null;
+  statement: string;
+  copies: string;
 };
 
 export type Freeze = {
@@ -2083,6 +2102,13 @@ export type GeometryMeasureRequest = {
 export type GoldPolicyRequest = {
   include_gold_in_training: boolean;
   actor?: string;
+};
+
+export type GrantsReview = {
+  at: string;
+  result: "kept" | "moved" | "copied" | "unrecorded";
+  kept: number;
+  waiting: number;
 };
 
 export type HeldNotices = {
@@ -3067,31 +3093,51 @@ export type PassCopyAcknowledged = {
 export type PassCopyAcknowledgement = {
   items: Array<PassCopyRef>;
   note: string;
+  removed?: boolean;
 };
 
 export type PassCopyIssue = {
   run: string;
   photoId: number;
+  publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "unlisted";
   at: string;
+  file?: string | null;
+  path?: string | null;
+  folderChanged?: boolean;
   place?: string | null;
   target?: string | null;
+  cause?: "name_taken" | "other_file" | "not_comparable" | null;
+  finding?: number | null;
+  other?: string | null;
 };
 
 export type PassCopyIssues = {
   missing: number;
   waiting: number;
+  released?: number;
+  unconfirmed?: number;
+  unclear?: number;
+  found?: number;
+  elsewhere?: number;
+  foreign?: number;
+  unlisted?: number;
+  folderChanged?: number;
   moved?: number;
   acknowledged?: number;
   settingsUnreadSince?: string | null;
+  notCompared?: CopiesNotCompared | null;
   items: Array<PassCopyIssue>;
+  next?: number | null;
 };
 
 export type PassCopyRef = {
   run: string;
   photoId: number;
+  publication?: string | null;
+  finding?: number | null;
 };
 
 export type PassCriterion = {
@@ -3710,6 +3756,7 @@ export type RegisteredFolder = {
   input: string | null;
   output: string | null;
   outputName?: string | null;
+  outputMark?: "confirmed" | "unconfirmed" | "missing" | "other" | null;
   issues?: {
     [key: string]: string;
   };
@@ -5303,6 +5350,7 @@ export interface ApiRequestBody {
   "POST /api/v2/server/inspection-folders": FolderRegistration;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolderAddition;
   "PATCH /api/v2/server/inspection-folders/{identifier}": FolderName;
+  "POST /api/v2/server/inspection-folders/{identifier}/release": FolderRelease;
   "POST /api/v2/server/pretrained/uploads/{upload_id}/complete": LicenceReview;
   "POST /api/v2/server/pretrained/{recipe}/approval": LicenceReview;
   "POST /api/v2/server/pretrained/{recipe}/uploads": UploadStart;
@@ -5471,6 +5519,7 @@ export interface ApiResponseBody {
   "POST /api/v2/server/inspection-folders": RegisteredFolder;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolder;
   "PATCH /api/v2/server/inspection-folders/{identifier}": RegisteredFolder;
+  "POST /api/v2/server/inspection-folders/{identifier}/confirm-output": RegisteredFolder;
   "GET /api/v2/server/member-allowances": MemberAllowances;
   "GET /api/v2/server/original-transfers": OriginalTransfers;
   "GET /api/v2/server/pretrained": PretrainedFiles;

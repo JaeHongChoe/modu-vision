@@ -45,7 +45,8 @@ ALERTS = {
     "drift_watch": (*_ALERT, "eventId", "modelId", "state", "level", "photos"),
     "reject_suspended": (*_ALERT, "modelId", "decisionId", "samples", "overturned", "overturnLower95", "pendingAtStop",
                          "limit"),
-    "pass_copy_missing": (*_ALERT, "runId", "photoId", "name", "folder", "reason"),
+    "pass_copy_missing": (*_ALERT, "runId", "photoId", "name", "folder", "reason", "file", "folderChanged",
+                          "folderUnconfirmed", "folderReleased"),
     "line_pass_withdrawn": (*_ALERT, "decisionId", "name", "partId", "reason"),
     # Many records at once (``notice_follow``): how many, and where the list is. No name of a photo or a part.
     "passes_changed": (*_ALERT, "change", "cause", "ended", "standing", "lines", "notices", "list"),

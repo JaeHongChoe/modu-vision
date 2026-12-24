@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, store
+from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -202,11 +202,12 @@ def test_live_copy_leaves_the_pass_folder_in_the_same_operation_as_the_pass(watc
         time.sleep(1)  # several copy passes of the watch change nothing
         assert copies() == {"재검": ["a.png"]}
         return
-    # A pass rejected in its own inspection: the request that took it back also moved the copy. (Adjusted: the folder
-    # follows the verdict, so a reject is in 불합격; it was 재검.)
+    # A pass rejected in its own inspection: the request that took it back also moved the copy. It does not wait longer
+    # than REQUEST_SECONDS for a drive that takes its time over the flush, so neither does this test count on it.
+    # (Adjusted: the folder follows the verdict, so a reject is in 불합격; it was 재검.)
+    until(lambda: returns(project) == [("a.png", "sorted", "moved", reason)])
     assert copies() == {"불합격": ["a.png"]}
     assert passed(api, run) == 0
-    assert returns(project) == [("a.png", "sorted", "moved", reason)]
     assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
     time.sleep(1)  # several copy passes of the watch change nothing
     assert copies() == {"불합격": ["a.png"]}
@@ -230,6 +231,47 @@ def test_a_pass_taken_back_while_its_copy_is_being_written_never_reaches_the_pas
     until(lambda: copies() == {"불합격": ["a.png"]})
     assert rejected == [200] and passed(api, run) == 0
     assert returns(project) == []   # nothing had to be taken back
+
+
+def test_a_pass_taken_back_before_its_copy_is_published_never_reaches_the_pass_folder(watching, monkeypatch):
+    api, base, project, start, drop, copies = watching
+    assert allow_exception(api, base).status_code == 200
+    run = start()
+    name, rejected = inspection.copy_photo_name, []
+
+    def reject_first(*args):
+        # The folder has been chosen for a pass, and the file is about to be published there.
+        if not rejected:
+            rejected.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
+        return name(*args)
+
+    published = []
+    monkeypatch.setattr(inspection, "copy_photo_name", reject_first)
+    monkeypatch.setattr(live_copies.StagedCopy, "confirm", published.append)  # only a published pass gets here
+    drop("a.png", 200)
+    until(lambda: copies() == {"불합격": ["a.png"]})
+    assert rejected == [200] and passed(api, run) == 0
+    assert not published and returns(project) == []  # nothing had to be taken back
+
+
+def test_a_pass_taken_back_right_after_its_copy_is_published_leaves_the_pass_folder(watching, monkeypatch):
+    api, base, project, start, drop, copies = watching
+    assert allow_exception(api, base).status_code == 200
+    run = start()
+    confirm, seen = live_copies.StagedCopy.confirm, []
+
+    def reject_first(staged):
+        # The file is in the pass folder. The watch has not put its copy on record yet.
+        seen.append(copies())
+        seen.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
+        confirm(staged)
+
+    monkeypatch.setattr(live_copies.StagedCopy, "confirm", reject_first)
+    drop("a.png", 200)
+    until(lambda: len(seen) == 2 and copies() == {"불합격": ["a.png"]})  # the file moves before the request answers
+    assert seen == [{"합격": ["a.png"]}, 200] and passed(api, run) == 0
+    # The server moves the file, makes that durable on the drive, and only then puts it on record.
+    until(lambda: returns(project) == [("a.png", "sorted", "moved", "decision_changed")])
 
 
 def test_a_photo_whose_original_was_gone_at_copy_time_raises_no_missing_copy_notice(watching, monkeypatch):
@@ -294,7 +336,6 @@ def test_a_copy_already_taken_from_the_pass_folder_is_recorded_shown_and_notifie
 
 
 def test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can(watching):
-    from backend.api.v2 import live_copies
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     run = start()
@@ -313,8 +354,9 @@ def test_a_copy_whose_folder_cannot_be_reached_waits_and_leaves_when_it_can(watc
     # The server keeps trying by itself: nobody has to decide anything again or restart it.
     live_copies._retry_at.clear()
     until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
-    live_copies.settle(project, wait=None, join=True)   # the file is there a moment before the move is on record
-    assert api.get(base + "/operations-status").json()["passCopyIssues"] is None
+    # The move is made durable on the drive before it is on record: until then the copy is still shown as waiting.
+    live_copies.settle(project, wait=None, join=True)
+    until(lambda: api.get(base + "/operations-status").json()["passCopyIssues"] is None)
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
 
 
@@ -442,6 +484,7 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
     with monkeypatch.context() as earlier:
         earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
         earlier.setattr(copy_verdict, "copy_verdict", lambda label, item, facts, now: (label, None))
+        earlier.setattr(live_copies, "take_back", lambda *args, **kwargs: False)   # it asked once, before the copy
         run = start()
         drop("a.png", 200, "a")
         until(lambda: copies() == {"합격": ["a.png"]})
@@ -475,7 +518,6 @@ def test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_fold
 
 
 def test_a_region_decision_takes_an_earlier_versions_copy_of_a_rejected_photo_out_of_the_pass_folder(watching, monkeypatch):
-    from backend.api.v2 import live_copies
     api, base, project, start, drop, copies = watching
     # The minute loop of this version finds such a copy by itself and moves it, whenever its round comes. It takes no part:
     # the earlier version had none, and the request below has to move the copy without it.

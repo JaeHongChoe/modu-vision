@@ -30,7 +30,8 @@ from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 MEMORY = ((carried, ("_built", "_dirty", "_stale", "_behind", "_checking", "_failed", "_without_settings")),
-          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting")),
+          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting", "_unseen", "_corrected", "_unread_runs", "_open_since",
+                         "_closed", "_withheld")),
           (pass_stops, ("_unread", "_said", "_not_started", "_beginning")), (decision_records, ("_sure",)))
 
 
@@ -49,7 +50,7 @@ class Plant:
         out = self.place / "out"
         known = set(out.iterdir())
         self.client.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
-        copy, = {path for path in out.iterdir() if not path.name.startswith(".")} - known
+        copy, = {path for path in out.iterdir() if path.is_dir() and not path.name.startswith(".")} - known
         watch = self.client.post(base + "/models/model/inspections/watch",
                                  json={"folder": f"cam{number}", "quietSeconds": .1}).raise_for_status()
         part = self.parts[name] = SimpleNamespace(

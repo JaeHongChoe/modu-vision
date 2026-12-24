@@ -407,13 +407,18 @@ def followed_copy(case):
             os.close(descriptor)
 
     starts, run = (PASS, REVIEW), case.root.name
+    original = case.root / "1"   # only the photo that was judged goes into the pass folder
+    photo = original.read_bytes() if original.is_file() else b"photo"
     with mock.patch.object(live_copies, "_output", output):
         for start in starts:
             (target / f"from-{start}" / start).mkdir(parents=True)
-            (target / f"from-{start}" / start / "1-followed.png").write_bytes(b"photo")
+            (target / f"from-{start}" / start / "1-followed.png").write_bytes(photo)
             with decision_records.connection(store.v2_dir(case.project)) as db:
                 db.execute("begin immediate")
-                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}")
+                # As every publication writes it: a file goes into the pass folder only of the folder it was put in.
+                place = target.stat()
+                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}",
+                                 output=f"{place.st_dev}:{place.st_ino}")
                 live_copies.published(db, run, f"from-{start}")
         with decision_records.connection(store.v2_dir(case.project)) as db:
             said, = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
@@ -1748,6 +1753,7 @@ WAYS_OUT = {
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
     "live_copies._compare": (followed_copy,),
+    "live_copies._correct": (followed_copy,),   # moves nothing: the list says where a file lies, and the comparison follows
     "live_copies._record": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
