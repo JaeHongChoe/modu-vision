@@ -342,6 +342,91 @@ def test_a_file_that_comes_after_the_pause_is_not_counted_by_a_look_that_had_beg
         until(lambda: waiting() == 2)
 
 
+@pytest.mark.parametrize("then", ["during the pause", "after a resume", "after a stop"])
+def test_a_photo_stored_before_the_pause_gets_its_record(tmp_path, tmp_path_factory, monkeypatch, then):
+    """Neither file is a picture, so each is stored with its result. The pause is pressed in one listing between the two."""
+    import json
+    import threading
+    import time
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.api.v2 import decision_records, inspection
+    from backend.tests.test_api_v2 import create
+    from backend.tests.test_operating_model import mark_designated
+
+    folder = tmp_path_factory.mktemp("share") / "in"
+    folder.mkdir()
+    (folder / "a.jpg").write_bytes(b"no picture")
+    (folder / "b.jpg").write_bytes(b"no picture either")
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {"cam": str(folder)}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(inspection.routes, "_model", lambda *a, **kwargs: None)
+    monkeypatch.setattr(inspection, "classifier", lambda *args: object())
+    arrived, go, ended, listing, reading = (threading.Event(), threading.Event(), threading.Event(), inspection.watch.scan,
+                                            inspection.watch.snapshot)
+    looks = []   # the records at the start of each listing after the one that the pause ended
+
+    def records(root):
+        with decision_records.connection(Path(root).parents[1]) as db:
+            return dict(db.execute("select id,body from mes.decisions"))
+
+    def look(root, *args, **kwargs):
+        if ended.is_set():
+            looks.append(records(root))
+        try:
+            return listing(root, *args, **kwargs)
+        except inspection.watch.Paused:
+            ended.set()
+            raise
+
+    def read(fd, name, *args):
+        if name == "b.jpg" and not arrived.is_set():
+            arrived.set()
+            assert go.wait(30)
+        return reading(fd, name, *args)
+
+    monkeypatch.setattr(inspection.watch, "scan", look)
+    monkeypatch.setattr(inspection.watch, "snapshot", read)
+
+    def until(predicate):
+        deadline = time.monotonic() + 20
+        while not predicate():
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+        project = create(api)
+        mark_designated(tmp_path / "projects", project, "test")
+        base = "/api/v2/projects/" + project
+        started = api.post(base + "/models/test/inspections/watch",
+                           json={"folder": "cam", "quietSeconds": .1, "maxAttempts": 1}).raise_for_status().json()["id"]
+        run = base + "/inspections/" + started
+        root = next((tmp_path / "projects").glob(f"**/{started}"))
+        assert arrived.wait(20)
+        assert api.post(run + "/watch/pause").raise_for_status().json()["state"] == "paused"
+        go.set()
+        assert ended.wait(20)
+        if then == "during the pause":
+            until(lambda: list(records(root)) == [f"{started}-1"])
+            answer = api.get(run).raise_for_status().json()
+            assert (answer["state"], answer["total"]) == ("paused", 1)
+        elif then == "after a resume":
+            api.post(run + "/watch/resume").raise_for_status()
+            until(lambda: len(records(root)) == 2)
+            assert list(looks[0]) == [f"{started}-1"], "it is there before the next listing"
+            assert records(root)[f"{started}-1"] == looks[0][f"{started}-1"]
+        else:
+            api.post(run + "/cancel").raise_for_status()
+            until(lambda: api.get(run).raise_for_status().json()["state"] == "aborted")
+            assert api.get(run).raise_for_status().json()["total"] == 1
+            assert list(records(root)) == [f"{started}-1"]
+
+
 @pytest.mark.parametrize("ledger_state", ["missing", "other_project"])
 def test_unlinked_watch_cannot_start_or_block_another_project(tmp_path, monkeypatch, ledger_state):
     import json

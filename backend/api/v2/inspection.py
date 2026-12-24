@@ -412,7 +412,7 @@ def pending_rows(request, project, root, recipe, db, load_model):
                                    record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
                                    first_photo=restored_passes.first_photo(db, root.name), registered=registered)
                     except watch.Paused:
-                        continue
+                        pass   # what was stored before the pause still gets its record below
             elif not loaded:
                 load_model(recipe)
                 loaded = True

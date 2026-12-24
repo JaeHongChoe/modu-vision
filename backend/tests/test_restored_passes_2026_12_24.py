@@ -638,6 +638,34 @@ def test_the_first_look_asks_no_clock_and_another_folder_under_the_name_is_a_new
     assert lying(tmp_path / "restored") >= (folder / "c.png").stat().st_ctime_ns
 
 
+def test_another_volume_mounted_at_the_same_place_is_a_new_folder(two_projects, tmp_path, monkeypatch):  # noqa: F811
+    """The top folder of every volume has the same file number, so the folder here stays and only its file system changes."""
+    source, pid, _, _ = two_projects
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"a")
+    team_restore.backup(source, tmp_path / "backup.tar.gz")
+    team_restore.restore(tmp_path / "restored", tmp_path / "backup.tar.gz")
+
+    def lying(volume):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            with monkeypatch.context() as mounted, decision_records.connection(store_of(tmp_path / "restored", pid)) as db:
+                mounted.setattr(restored_passes.os, "fstatvfs", lambda _: SimpleNamespace(f_fsid=volume))
+                return restored_passes.lying(db, "cam", fd)
+        finally:
+            os.close(fd)
+
+    first = lying(1)
+    time.sleep(.05)
+    (folder / "b.png").write_bytes(b"b")
+    changed = (folder / "b.png").stat().st_ctime_ns
+    assert lying(1) == first < changed, "the same volume: the stored answer"
+    assert lying(2) >= changed, "another volume is looked at anew"
+    assert lying(1) == first, "the first volume again"
+    assert lying(0) >= changed and lying(0) == lying(0), "a file system without a number is one volume"
+
+
 def test_an_inspection_whose_file_is_damaged_halfway_keeps_what_was_read(tmp_path):
     path = tmp_path / "half" / "run.sqlite"
     path.parent.mkdir()

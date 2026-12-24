@@ -64,6 +64,7 @@ def schema(db, place="mes"):
                    held integer not null default 0, agreed integer not null default 0)""")
     db.execute(f"create table if not exists {place}.restored_revision(id integer primary key check(id=1), floor integer not null)")
     db.execute(f"create table if not exists {place}.restored_runs(id text primary key, first integer not null)")
+    # ``inode``: the file number of the folder and the number of its file system (``lying``).
     db.execute(f"""create table if not exists {place}.restored_folders(
         folder text not null, inode text not null, latest integer not null, primary key(folder, inode))""")
 
@@ -162,10 +163,16 @@ def first_photo(db, run):
 def lying(db, folder, fd):
     """The latest change time (nanoseconds) among what lay in this input folder when the project first looked into it after its
     restore: a file up to it lay there. 0: the project was never restored. None: a part of the folder cannot be read, so nobody
-    knows, and the next look is the first one. Another folder under the same name is a new one (its file number)."""
+    knows, and the next look is the first one.
+
+    Another folder under the same name is a new one, and so is another volume mounted at the same place: the key is the file
+    number and the number of the file system (``f_fsid``, 0 where it gives none), because the top folder of every volume has
+    the same file number. Two things the key cannot see. Some file systems take their number from the device: another volume
+    under a device number that was used before gets the answer of the first. Some shares get another number at every mount:
+    a restored project then holds what lies in the folder at the first look after each mount."""
     if not floor(db):
         return 0
-    key = folder, str(os.fstat(fd).st_ino)
+    key = folder, f"{os.fstat(fd).st_ino}-{os.fstatvfs(fd).f_fsid}"
     row = db.execute("select latest from mes.restored_folders where folder=? and inode=?", key).fetchone()
     if row:
         return row[0]
