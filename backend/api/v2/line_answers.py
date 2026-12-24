@@ -26,6 +26,7 @@ import uuid
 import anyio
 from fastapi.concurrency import run_in_threadpool
 
+from backend import line_timing
 from . import carried, decision_records, store, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
@@ -386,6 +387,7 @@ def _conflict(message="같은 키로 다른 검사 요청을 보냈습니다."):
     raise ApiV2Error(409, "idempotency_conflict", message)
 
 
+@line_timing.finds_stored
 def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unproven, only_key):
     """The stored answer of this request key, or the key is taken for a photo that is judged now. A request key belongs to
     the line key that used it first: another device is refused, whatever it sends. A stored answer of a version that kept
@@ -460,7 +462,7 @@ def schema(db):
 
 # What a scored photo says, without the answer that was made of it.
 _LATE = ("modelVerdict", "modelWouldPass", "prediction", "score", "regions", "alignment", "upright", "modelVersion",
-         "policy", "policyVersion")
+         "modelFingerprint", "policy", "policyVersion")
 
 
 def is_reject(scored):
@@ -527,6 +529,7 @@ def finding_of(db, key):
     return db.execute("select fingerprint,line_key,decision from mes.line_findings where key=? order by at limit 1", (key,)).fetchone()
 
 
+@line_timing.finds_stored
 def found(project, key):
     """The scored item of that reject, or None. It answers the request; the photo is not evaluated again."""
     with decision_records.connection(store.v2_dir(project)) as db:

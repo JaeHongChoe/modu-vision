@@ -35,7 +35,9 @@ test('라인 호출 예는 새 학습을 운영 모델로 안내하지 않고 �
   await page.getByRole('button', { name: '키 발급', exact: true }).click();
   await page.getByRole('button', { name: '복사했습니다. 닫기' }).click();
   const example = page.getByLabel('라인 PC 호출 예 (Python)');
-  const card = example.locator('..');
+  // 예제는 접혀 있다. 모델 안내는 접힌 곳 밖에 있으므로 카드 전체를 본다.
+  const card = page.locator('.card', { has: example });
+  await card.locator('summary', { hasText: '예제 프로그램과 호출 규칙 보기' }).click();
   await expect(card).toContainText('학습을 마친 모델이 없');
   await expect(example).toContainText('MODEL = "operating"');
   await expect(example).toContainText('Idempotency-Key');
@@ -286,7 +288,8 @@ test('라인 키의 설정과 회수는 간격을 두고 호출 예 전체를 �
   const b = await revoke.boundingBox();
   expect(a && b && Math.max(b.x - a.x - a.width, b.y - a.y - a.height)).toBeGreaterThanOrEqual(8);
   const code = page.getByLabel('라인 PC 호출 예 (Python)');
-  const card = code.locator('..');
+  const card = page.locator('.card', { has: code });
+  await card.locator('summary', { hasText: '예제 프로그램과 호출 규칙 보기' }).click();
   await expect(card).toContainText('학습을 마친 모델이 없');
   const all = card.getByRole('button', { name: '전체 코드 보기' });
   await expect(all).toHaveAttribute('aria-expanded', 'false');

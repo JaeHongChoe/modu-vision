@@ -16,6 +16,7 @@ expected values are ``(shown, handed out, stop)``. A record that is no pass beca
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import shutil
@@ -29,7 +30,8 @@ from urllib.parse import urlencode
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, opinions, pass_stops, store, verdicts,
+    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, model_binding,
+    opinions, pass_stops, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -44,6 +46,7 @@ from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import (  # noqa: F401  (fixtures)
     STATED, Receiver, line, percent, second_person,
 )
+from backend.tests.whole_records import drawn
 
 PASS, REVIEW, REJECT = "합격", "재검", "불합격"
 DEFECT, GOOD = dict(verdict="NG"), dict(verdict="OK", visibleMs=600, **STATED)
@@ -58,7 +61,7 @@ class Case:
         self.monkeypatch = monkeypatch
         self.receiver = Receiver(monkeypatch, self.project)
         self.state = self.happened = None
-        self.original_passes = 0
+        self.original_passes = self.line_waits = 0
 
     def automatic(self, answer=model_pass):
         stand._STORED_EVALUATION_PASSES["on"] = True
@@ -144,6 +147,24 @@ def passed_again(case):
                  visibleMs=600).raise_for_status()
 
 
+def on_the_line(*story):
+    """People act on a line record of the same picture, after the pass."""
+    def happen(case):
+        from backend.tests.test_line_dispute_2026_12_24 import Line
+
+        Line(SimpleNamespace(manager=case.api, first=case.api, second=case.other, base=case.base, project=case.project,
+                             monkeypatch=case.monkeypatch)).tell(*story)
+        case.line_waits = 1
+    return happen
+
+
+def passed_again_after_the_line(case):
+    on_the_line(("first", "OK"), ("second", None))(case)
+    revision = case.api.get(case.run + "/photos").raise_for_status().json()["items"][0]["decisionRevision"]
+    stand.decide(case.api, case.run, case.api.get(case.run).json(), 1, "OK", revision, override=True,
+                 visibleMs=600).raise_for_status()
+
+
 def followed(case):
     """The inspection file was changed by hand to make the state: the ledger follows it as it is now. Otherwise the
     difference itself would hold the pass (``carried.follows``)."""
@@ -170,6 +191,20 @@ def without_basis(case):
     case.record(lambda row: [row.pop(key, None) for key in ("passBasis", "receivedAt", "pixels")])
     with inspection.connection(case.root) as db:
         db.execute("update photos set result=json_remove(result,'$.receivedAt')")
+        db.commit()
+    followed(case)
+
+
+MASKED = dict(revision=1, include=[], exclude=[dict(kind="rect", points=[[0, 0], [.5, .5]], handling="mask", reason="지그")])
+
+
+def judged_masked(case):
+    """The region did not change: the same place was hidden when the model passed the photo."""
+    case.settings(**{inspection_region.KEY: MASKED})
+    region = inspection_region.receipt({inspection_region.KEY: MASKED})
+    case.record(lambda row: row["passBasis"].update(region=region["digest"]))
+    with inspection.connection(case.root) as db:
+        db.execute("update run set spec=json_set(spec,'$.policyState.inspectionRegion',json(?))", (json.dumps(MASKED),))
         db.commit()
     followed(case)
 
@@ -275,6 +310,25 @@ def not_evaluated(case):
     stand._STORED_EVALUATION_PASSES["on"] = False
 
 
+def other_model_files(case):
+    (model_binding.folder(case.project, "model") / "weights.bin").write_bytes(b"other files")
+
+
+def model_change_recorded(case):
+    """Another photo found other files; the old ones are back by now."""
+    with store.transaction(case.project) as state:
+        state[model_binding.KEY]["changedAt"] = datetime.now(timezone.utc).isoformat()
+
+
+def without_model_files(case):
+    """A photo whose record does not say which files judged it."""
+    case.record(lambda row: row["passBasis"].pop("modelFingerprint"))
+    with inspection.connection(case.root) as db:
+        db.execute("update photos set result=json_remove(result,'$.modelFingerprint')")
+        db.commit()
+    followed(case)
+
+
 STATES = {
     "the model's pass": (Case.automatic, None, (PASS, PASS, None)),
     "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (REVIEW, REVIEW, "drift_hold")),
@@ -285,6 +339,14 @@ STATES = {
     "no good label": (Case.automatic, lambda case: case.settings(normalLabelRequired=True), (REVIEW, REVIEW, "normal_label_required")),
     "another inspection region": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: dict(
         revision=1, include=[dict(kind="rect", points=[[0, 0], [.5, .5]])], exclude=[])}), (REVIEW, REVIEW, inspection_region.CHANGED_REASON)),
+    "something is hidden from the model now": (Case.automatic, lambda case: case.settings(**{inspection_region.KEY: MASKED}),
+                                               (REVIEW, REVIEW, inspection_region.HIDDEN_REASON)),
+    "judged with the same place hidden, by an earlier version": (
+        Case.automatic, judged_masked, (REVIEW, REVIEW, inspection_region.HIDDEN_REASON)),
+    "other model files": (Case.automatic, other_model_files, (REVIEW, REVIEW, model_binding.REASON)),
+    "a change of the model files on record": (Case.automatic, model_change_recorded, (REVIEW, REVIEW, model_binding.REASON)),
+    "no model files kept": (Case.automatic, without_model_files, (REVIEW, REVIEW, model_binding.UNCONFIRMED)),
+    "a person's pass, other model files": (Case.by_person, other_model_files, (PASS, PASS, None)),
     "the evaluation no longer allows it": (Case.automatic, not_evaluated, (REVIEW, REVIEW, "pass_candidate_held")),
     "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
     "the hold cannot be read": (Case.automatic, unreadable, (REVIEW, None, pass_stops.UNREADABLE)),
@@ -300,6 +362,12 @@ STATES = {
     "a person's pass, then the same picture rejected in another inspection": (
         Case.by_person, rejected_elsewhere, (REVIEW, REVIEW, None)),
     "a person's pass given after that reject": (Case.by_person, passed_again, (REVIEW, REVIEW, "conflicting_decisions")),
+    # A line record of the same picture (C3): a dispute there sends the photo back like a reject, a wait without one does not.
+    "a person's pass, then the same picture disputed on the line": (
+        Case.by_person, on_the_line(("first", "OK"), ("second", None)), (REVIEW, REVIEW, None)),
+    "a person's pass given after that dispute": (Case.by_person, passed_again_after_the_line, (REVIEW, REVIEW, "conflicting_decisions")),
+    "a person's pass, then a line record of the same picture waits": (
+        Case.by_person, on_the_line(("first", "OK"), ("first", None)), (REVIEW, REVIEW, "conflicting_decisions")),
     "a person's pass, no identity of the picture, then rejected": (
         Case.by_person, rejected_without_identity, (REVIEW, REVIEW, "conflicting_decisions")),
     "waits for its second person": (Case.by_person, waiting, (REVIEW, REVIEW, None)),
@@ -389,13 +457,18 @@ def followed_copy(case):
             os.close(descriptor)
 
     starts, run = (PASS, REVIEW), case.root.name
+    original = case.root / "1"   # only the photo that was judged goes into the pass folder
+    photo = original.read_bytes() if original.is_file() else b"photo"
     with mock.patch.object(live_copies, "_output", output):
         for start in starts:
             (target / f"from-{start}" / start).mkdir(parents=True)
-            (target / f"from-{start}" / start / "1-followed.png").write_bytes(b"photo")
+            (target / f"from-{start}" / start / "1-followed.png").write_bytes(photo)
             with decision_records.connection(store.v2_dir(case.project)) as db:
                 db.execute("begin immediate")
-                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}")
+                # As every publication writes it: a file goes into the pass folder only of the folder it was put in.
+                place = target.stat()
+                live_copies.plan(db, run, str(target), [(1, "1-followed.png", "part.png", start)], snapshot=f"from-{start}",
+                                 output=f"{place.st_dev}:{place.st_ino}")
                 live_copies.published(db, run, f"from-{start}")
         with decision_records.connection(store.v2_dir(case.project)) as db:
             said, = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
@@ -438,6 +511,7 @@ ITS_OWN_REASON = {
     "the model's pass, a region confirmed as a defect": verdicts.REGION_DEFECT,
     "the model's pass, the confirmed region answered as good by another": verdicts.REGION_DEFECT,
     "a person's pass, then the same picture rejected in another inspection": verdicts.CONFLICT,
+    "a person's pass, then the same picture disputed on the line": verdicts.CONFLICT,
 }
 
 
@@ -616,7 +690,7 @@ def day_count(case):
     day = trends(case.api, case.base)
     others = int(case.happened in (rejected_elsewhere, passed_again, rejected_without_identity))
     assert day["failed"] == others, day
-    return _count(day["passed"] - case.original_passes, day["pending"])
+    return _count(day["passed"] - case.original_passes, day["pending"] - case.line_waits)
 
 
 def pass_filter(case):
@@ -1153,8 +1227,10 @@ def test_settings_from_before_the_pass_do_not_let_it_out(reviewers, monkeypatch)
     assert decision_list(case) == (REVIEW, "model_not_designated")
 
 
-def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(reviewers, monkeypatch):
-    """A reject of the same picture in another inspection changes neither this inspection nor the settings."""
+@pytest.mark.parametrize("change", (rejected_elsewhere, other_model_files))
+def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(change, reviewers, monkeypatch):
+    """A reject of the same picture in another inspection changes neither this inspection nor the settings, and other
+    model files change nothing that is recorded before the next photo."""
 
     case = Case(reviewers, monkeypatch).automatic()
     real, done = inspection.copy_file, []
@@ -1163,7 +1239,7 @@ def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(re
         real(*args)
         if not done:
             done.append(True)
-            rejected_elsewhere(case)
+            change(case)
 
     monkeypatch.setattr(inspection, "copy_file", during)
     with pytest.raises(ApiV2Error) as refused:
@@ -1171,6 +1247,64 @@ def test_a_pass_stopped_while_the_copy_is_made_does_not_reach_the_pass_folder(re
     assert refused.value.code == "copy_results_changed"
     monkeypatch.setattr(inspection, "copy_file", real)
     assert sorted_folder(case) == REVIEW
+
+
+def test_the_servers_own_round_finds_the_model_files_by_the_folder_of_the_project(reviewers, monkeypatch):
+    """The follow-up loop (``carried.follow_up``) knows a project by its number, its task and its folder. The files of a
+    pass that stands stay in the pass folder then, and those of a pass that other model files stop leave it."""
+    case = Case(reviewers, monkeypatch).automatic()
+    seen = SimpleNamespace(id=case.id, root=case.root,
+                           project={key: case.project[key] for key in ("id", "task", "project_dir")})
+    assert followed_copy(seen) == PASS
+    other_model_files(case)
+    assert followed_copy(seen) == REVIEW
+
+
+def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_the_folder(reviewers, monkeypatch):
+    """The same for the two other conditions that read the model's folder, as they are and with nothing standing in for
+    them: the stored evaluation of the model, and which photos it was trained with (without them no evidence from the
+    field counts). The pass stands with both; with either of them gone it does not, so both were asked."""
+    from backend.tests.test_operating_model import stand_in_weights
+
+    case, model = Case(reviewers, monkeypatch), "job_known_by_folder"
+    directory, folder = store.v2_dir(case.project), model_binding.folder(case.project, model)
+
+    def evaluated(missed):
+        with store.transaction(case.project) as state:
+            state["jobs"][model]["frozenResults"] = dict(
+                split="val", confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
+
+    photos = json.dumps([dict(file="good/a.png", split="train", label="good", sha256="a" * 64)]).encode()
+    frozen = directory / "family-inputs" / ("anomaly-v2-" + hashlib.sha256(photos).hexdigest())
+    frozen.mkdir(parents=True)
+    (frozen / "photos.json").write_bytes(photos)
+    stand_in_weights(case.project, model)
+    (folder / "patchcore-input.json").write_text(
+        json.dumps(dict(paths=[str(frozen.resolve() / "good/a.png")])), encoding="utf-8")
+    with store.transaction(case.project) as state:
+        store.add_job(state, model, "training", last_state="done")
+        state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    evaluated(missed=0)
+    stand_in(monkeypatch, model_pass)
+    case.run = upload(case.api, case.base, ["part.png"], model=model)
+    terminal(case.api, case.run)
+    rule = field_evidence.configuration(model, dict(
+        independentDefects=30, independentMisses=0, missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded"),
+        store.metadata(case.project)[0])
+    case.record(lambda row: row.update(
+        fieldAssignment=drawn(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)))
+    with decision_records.connection(directory) as db:
+        db.execute("insert or replace into mes.field_summary(key,body) values(?,?)", (rule["key"], json.dumps(
+            dict(field_evidence.empty(), caught=field_evidence.needed(0, 0, rule["target"])))))
+    seen = SimpleNamespace(id=case.id, root=case.root,
+                           project=dict(id=case.project["id"], task="anomaly", project_dir=case.project["project_dir"]))
+    assert followed_copy(seen) == PASS
+    evaluated(missed=1)
+    assert followed_copy(seen) == REVIEW
+    evaluated(missed=0)
+    assert followed_copy(seen) == PASS
+    (frozen / "photos.json").write_bytes(b"[]")
+    assert followed_copy(seen) == REVIEW
 
 
 @pytest.mark.parametrize("word,shown", [("OK", REVIEW), ("NG", "불합격")])
@@ -1730,6 +1864,7 @@ WAYS_OUT = {
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
     "live_copies._compare": (followed_copy,),
+    "live_copies._correct": (followed_copy,),   # moves nothing: the list says where a file lies, and the comparison follows
     "live_copies._record": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
@@ -1972,10 +2107,11 @@ NOT_ASKED = {
     "unlinked_reject": REPEATS,
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
-    "inspection_region": JUDGED_BY,
+    "inspection_region": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
     "capture": {**REPEATS, photo_own: NOTHING_NAMED, photo_person: NOTHING_NAMED},
     "refused": {**REPEATS, photo_own: NOTHING_NAMED, photo_person: NOTHING_NAMED},
     "line_basis": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
+    "model_files": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
     "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "change_watch": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
     "being_written": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: BEFORE_ITS_COPY, photo_person: LOOKED},
@@ -2062,3 +2198,63 @@ def test_a_line_is_refused_a_persons_pass_after_a_change_and_then_every_exit_say
     assert (refused["verdict"], refused["reasons"]) == (REVIEW, ["drift_hold"])
     assert line_list(case) == (REVIEW, "drift_hold") and line_notice(case) == REVIEW
     assert line_decision(case) == PASS and line_list(case) == (PASS, None)
+
+
+@pytest.mark.parametrize("scored", (True, False))
+def test_a_line_is_refused_a_persons_pass_after_other_model_files(scored, reviewers, line, monkeypatch):
+    """The same for the files of the operating model (``Condition.to_line`` of ``model_files``). A photo the model never
+    judged (a timeout) names no files: that alone refuses nothing, and a change of them since its arrival does."""
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project, send=line[1], confirm=line[0])
+    assert line_decision(case) == PASS
+    if not scored:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("update mes.decisions set body=json_remove(body,'$.modelFingerprint') where json_extract(body,'$.source')='api'")
+            db.commit()
+    assert line_resend(case) == PASS
+    other_model_files(case)
+    assert line_list(case) == (PASS, None)
+    refused = case.send().raise_for_status().json()
+    assert (refused["verdict"], refused["reasons"]) == (REVIEW, [model_binding.REASON])
+    assert line_list(case) == (REVIEW, model_binding.REASON)
+
+
+@pytest.mark.parametrize("exit", (line_list, line_notice, line_resend))
+def test_other_model_files_take_back_the_models_own_line_pass_at_every_exit(exit, reviewers, line, monkeypatch):
+    """No person has decided this one: every exit says so at once, without the line asking again."""
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1])
+    before, after = ((PASS, None), (REVIEW, model_binding.REASON)) if exit is line_list else (PASS, REVIEW)
+    assert exit(case) == before
+    other_model_files(case)
+    assert exit(case) == after
+
+
+def of_an_earlier_version(case):
+    """The record as a version wrote it that kept neither the model files nor the designation."""
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("""update mes.decisions set body=json_remove(body,'$.modelFingerprint','$.designationRevision')
+                      where json_extract(body,'$.source')='api'""")
+        db.commit()
+
+
+@pytest.mark.parametrize("exit", (line_list, line_notice, line_resend))
+def test_the_models_own_line_pass_of_an_earlier_version_is_a_recheck_at_every_exit(exit, reviewers, line, monkeypatch):
+    """Nothing says which files gave it, and nothing fills that in later (``model_binding.pass_stop``)."""
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1])
+    of_an_earlier_version(case)
+    assert exit(case) == ((REVIEW, model_binding.UNCONFIRMED) if exit is line_list else REVIEW)
+
+
+def test_a_persons_line_pass_of_an_earlier_version_stands_until_the_line_asks_again(reviewers, line):
+    """The person's word does not rest on the files. Whether the model changed since the photo arrived cannot be told, so
+    the line that asks once more is refused, and from then on the record says so, until a person decides it anew."""
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project, send=line[1], confirm=line[0])
+    assert line_decision(case) == PASS
+    of_an_earlier_version(case)
+    assert line_list(case) == (PASS, None)
+    refused = case.send().raise_for_status().json()
+    assert (refused["verdict"], refused["reasons"]) == (REVIEW, [model_binding.UNCONFIRMED])
+    assert line_list(case) == (REVIEW, model_binding.UNCONFIRMED)

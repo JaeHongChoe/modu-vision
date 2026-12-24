@@ -18,8 +18,9 @@ from fastapi.responses import Response
 from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from backend import line_timing
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, pass_invariant, pass_stops, review_claims, routes, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -169,29 +170,24 @@ def _require_line_role(state):
 
 
 def prepare_line_model(request, project, model_id):
-    from backend.engine.patch_runtime import load
+    from backend.engine import model_files
     _require_line_role(store.metadata(project)[0])
     routes._model(request, project, model_id, kind="inspection")
     root = Path(project["models_dir"]) / model_id
-    # A job can keep its creation time while the graph, external weights or metadata change.
     if "created_at" not in store.job_entry(project, model_id):
         raise ValueError("training_history_unavailable")
-    runtime = load(root)
-    if runtime is None:
-        if project["task"] == "classification":
-            runtime = inspection.classifier(model_id, root.parent)
-        elif project["task"] == "detection":
-            runtime = inspection.Detector(project, model_id)
-        elif project["task"] == "segmentation":
-            from backend.engine.segmentation_runtime import Segmenter
-            runtime = Segmenter(root)
-    identity = inspection.carry.runtime_identity(root)
-    spec = inspection.freeze_policy(project, model_id)
+    # A job can keep its creation time while its files change. What is compared here is what judges the photo.
+    # The kind of the model, its criterion and the evaluation the criterion rests on come from the same read.
+    files = model_binding.load(project, model_id)
+    with model_files.using(files):
+        runtime = model_files.bind(inspection.open_runtime(project, model_id), files)
+        identity = inspection.carry.runtime_identity(root, files)
+        spec = inspection.freeze_policy(project, model_id)
     if spec["mode"] == "sorting":
         raise ApiV2Error(409, "line_model_mode", "양품과 불량을 판정하는 운영 모델을 지정하십시오.")
     if spec["policy"] is None:
         raise ValueError("policy_unavailable")
-    return spec, runtime, identity
+    return dict(spec, modelFingerprint=files.digest, modelFiles=files), runtime, identity
 
 
 @router.post("/inference-keys/{kid}/resume", response_model=bool, openapi_extra=policy("direct"))
@@ -229,10 +225,16 @@ _rejected: contextvars.ContextVar = contextvars.ContextVar("line_reject", defaul
 
 
 def evaluate(request, project, model_id, data, name):
+    from backend.engine import model_files
+    root = Path(project["models_dir"]) / model_id
+    model_binding.finish_evaluation(project, model_id)
+    stamp = inspection.carry.runtime_stamp(root)
     spec, runtime, identity = prepare_line_model(request, project, model_id)
+    files = spec.pop("modelFiles", None)
     state = spec["policyState"]
     facts = spec["policy"]
-    result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
+    with model_files.using(files):
+        result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
     verdict = result.get("verdict")
     from .anomaly import review_reason
     reason = result.get("processingError") or review_reason(result)
@@ -247,8 +249,10 @@ def evaluate(request, project, model_id, data, name):
             verdict, reason = "REVIEW", "inspection_region_changed" if region_only else "pass_candidate_held"
     from .field_evidence import photo_score, score_valid, would_pass
     valid = score_valid(result, spec)
-    # What the model itself said, whatever people said of the same picture.
-    said = dict(modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
+    # What the model itself said, whatever people said of the same picture, and the files that judged it, also where only a
+    # reject or a re-check came of it (model_binding.pass_stop).
+    said = dict(modelFingerprint=spec.get("modelFingerprint"),
+                modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
                 **({"prediction": result["prediction"]} if isinstance(result.get("prediction"), str) else {}),
                 fieldPhotoScore=photo_score(result, spec) if valid else None, fieldScoreValid=valid,
                 wouldPass=would_pass(result, spec) if valid else None, modelVerdict=result.get("verdict"),
@@ -257,6 +261,13 @@ def evaluate(request, project, model_id, data, name):
                 regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
     if result.get("verdict") == "NG" and (keep := _rejected.get()) is not None:
         keep(dict(said, verdict=inspection.LABEL["NG"], reasons=["NG"]))
+    if stamp is None or inspection.carry.runtime_stamp(root) != stamp:
+        # The model files or the accelerated runtime changed while this photo was judged. No identity is recorded,
+        # and only a reject stands: it is the answer of the files that were compared.
+        identity = None
+        same = model_binding.unchanged(project, model_id)  # noted in the project record whatever this photo's verdict is
+        if verdict == "OK":
+            verdict, reason = "REVIEW", "changed_evidence" if same else model_binding.REASON
     region_decisions = []
     source_run = carried = check = pixels = None
     directory = inspection.home(project)
@@ -294,6 +305,7 @@ def evaluate(request, project, model_id, data, name):
                 verdict=inspection.LABEL[verdict], reasons=[reason or verdict])
 
 
+@line_timing.holds_slot
 def _evaluate(request, project, model_id, data, name, keep):
     """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
     model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
@@ -630,6 +642,7 @@ def _settings(project):
         raise SettingsUnreadable from exc
 
 
+@line_timing.settles
 def _record_unread(project, item, key, data):
     """A line answer while the project's settings cannot be read: never a pass and never an error. The record is written
     without them; a re-check of the model keeps its reason and a reject stays a reject."""
@@ -652,6 +665,7 @@ def _region_revision(state):
     return (state.get(inspection_region.KEY) or {}).get("revision", 0)
 
 
+@line_timing.settles
 def record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
                 admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
                 wait_limit, deadline, answering):
@@ -773,8 +787,13 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             item.update(verdict="재검", reasons=[reason], decisionSourceRun=None, carriedDecision=None)
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if drift_held and (item["verdict"] == "합격" or item["reasons"] == ["pass_candidate_held"]):
-            item.update(verdict="재검", reasons=[field_evidence.DRIFT_HOLD], decisionSourceRun=None,
+        # Nothing passes while something is hidden from the model, not even a repeated decision.
+        region_hidden = (inspection_region.hidden(state)
+                         or ((item.get("policy") or {}).get("inspectionRegion") or {}).get("masked"))
+        if (drift_held or region_hidden) and (item["verdict"] == "합격" or item["reasons"][:1] in (
+                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON])):
+            item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden
+                                               else field_evidence.DRIFT_HOLD], decisionSourceRun=None,
                         carriedDecision=None, regionDecisions=[])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
@@ -809,11 +828,13 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # withdrawal (above), the answer then repeats nothing and waits for a person.
             item.update(decisionSourceRun=None, carriedDecision=None, regionDecisions=[])
         if item["verdict"] == "재검":
-            keep_for_review = keep_for_review or (item.get("reasons") or [None])[0] == pass_invariant.HELD
+            keep_for_review = keep_for_review or (item.get("reasons") or [None])[0] in (
+                pass_invariant.HELD, model_binding.REASON)
         if commissioning is None and line_answers.take(db, item):
             keep_for_review = True  # the model's reject came after the answer (a timeout) and is part of the record
         if keep_for_review and item["verdict"] == "재검" and data and item.get("photoHash"):
             db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
+            mark_image_writes(db)
             db.execute("insert or ignore into mes.field_images values(?,?)", (item["photoHash"], data))
             item["fieldImageAvailable"] = True
         if normal_revision is not None:
@@ -943,6 +964,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
     # Which line sent this record: the key's number and the equipment name it had at this moment. A person who
     # must find the part of a record without a photo starts there. Records of earlier versions have none.
     item["lineKey"] = dict(id=key_id, name=line_keys.key_name(key_folder, key_id))
+    item["designationRevision"] = admission[1]  # stored with the decision, like the model files (model_binding.pass_stop)
     if unproven:
         item["capture"] = "unproven"  # no value is a proof in this release
     data = None
@@ -1235,7 +1257,8 @@ def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Requ
         return dict(decisionId=item["decisionId"], verdict=item["verdict"], reasons=item.get("reasons") or [])
 
 
-_readable = set()  # (ledger file, digest, size) of the kept photos this process has compared and decoded once
+# (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
+_readable = set()
 _readable_guard = threading.Lock()
 
 
@@ -1260,6 +1283,24 @@ def _ledger(db):
     return next((row[2] for row in db.execute("pragma database_list").fetchall() if row[1] == "mes"), None)
 
 
+def mark_image_writes(db):
+    """Let the ledger give a kept photo a new mark in every transaction that writes it or gives its name to other
+    bytes, whoever writes. Photos kept before get their first mark here, so none stays without one."""
+    if db.execute("select 1 from mes.sqlite_master where name='field_image_rewritten'").fetchall():
+        return
+    own = not db.in_transaction
+    db.execute("create table if not exists mes.field_image_writes(digest text primary key, n integer not null)")
+    db.execute("drop trigger if exists mes.field_image_updated")  # it did not see a change of the name alone
+    db.execute("""insert or ignore into mes.field_image_writes(digest,n) select digest,random() from mes.field_images
+                  where digest is not null""")
+    for event, name in (("insert", "field_image_added"), ("update of digest,data", "field_image_rewritten")):
+        db.execute(f"""create trigger if not exists mes.{name} after {event} on field_images begin
+            insert into field_image_writes values(new.digest,random())
+            on conflict(digest) do update set n=excluded.n; end""")
+    if own:
+        db.commit()
+
+
 def _review_bytes(db, item):
     """Bind the photo being shown or confirmed to the exact retained input."""
     digest = item.get("photoHash")
@@ -1282,25 +1323,33 @@ def _review_bytes(db, item):
 def unreadable_photos(db, digests):
     """Which of the kept line photos named by ``digests`` cannot be shown or compared any more (gone, not
     the bytes that were judged, or not decodable): the same answer as ``_review_bytes``, for the review
-    queue. A photo that was read once is not read again by this process; one that fails is read every time.
+    queue. A photo that was read once is read again only after another write of it, which the ledger marks
+    (a replaced photo can have the same length); one that fails is read every time.
     Every statement is read to its end, so the ledger can be detached afterwards."""
     ledger = _ledger(db)
     has_images = bool(db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchall())
     bad = set()
+    counted = has_images
+    if has_images:
+        try:
+            mark_image_writes(db)
+        except sqlite3.OperationalError:
+            counted = False  # the ledger is busy or read-only: read every photo this time
     for digest in digests:
-        rows = (db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchall()
+        key = None
+        if counted and digest:
+            writes = db.execute("select n from mes.field_image_writes where digest=?", (digest,)).fetchall()
+            size = db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchall()
+            # No mark on either side says nothing about the bytes: such a photo is read every time.
+            key = (ledger, digest, writes[0][0], size[0][0]) if writes and size else None
+            with _readable_guard:
+                if key is not None and key in _readable:
+                    continue
+        rows = (db.execute("select data from mes.field_images where digest=?", (digest,)).fetchall()
                 if has_images and digest else [])
-        if not rows:
+        if not rows or _photo_fault(rows[0][0], digest):
             bad.add(digest)
-            continue
-        key = ledger, digest, rows[0][0]
-        with _readable_guard:
-            if key in _readable:
-                continue
-        data = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchall()[0][0]
-        if _photo_fault(data, digest):
-            bad.add(digest)
-        else:
+        elif key:
             with _readable_guard:
                 _readable.add(key)
     return bad

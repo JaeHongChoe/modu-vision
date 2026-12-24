@@ -10,13 +10,15 @@ import { ApiError } from '../types';
 
 /**
  * 가짜 가속 실행. 주소의 ?accel=… 로 장면을 고른다 (쉼표로 여러 개):
- *   (없음)   OpenVINO는 쓸 수 있고 TensorRT는 설치되지 않은 서버. 확인은 통과한다.
- *   gpu      검사 전용 GPU에 TensorRT도 쓸 수 있다.
- *   refuse   확인에서 불합격 1장이 재검으로 바뀌어 사용을 거절한다.
- *   applied  OpenVINO를 이미 적용했고 적용 중이다.
- *   stale    적용했지만 판정 기준이 바뀌어 기준 실행으로 판정하고 있다.
+ *   (없음)   OpenVINO는 측정할 수 있고 TensorRT는 설치되지 않은 서버. 확인은 기준을 충족한다.
+ *   gpu      검사 전용 GPU에서 TensorRT를 측정할 수 있다.
+ *   refuse   확인에서 불합격 1장이 재검으로 바뀌어 기준을 충족하지 못한다.
+ *   earlier  이전 버전에서 OpenVINO를 적용한 기록이 남아 있다. 판정에는 쓰지 않는다.
+ *   stale    측정한 뒤 판정 기준이 바뀌었다.
  *   none     가속 실행을 하나도 쓸 수 없다.
- *   slow     동등성은 통과하지만 한 장 처리 시간은 늘어난다.
+ *   stateful 앞서 판정한 사진에 따라 결과가 달라져 사진마다 모델을 새로 준비한다.
+ *   unshown  앞 사진의 영향을 받지 않는다고 구조로 확인할 수 없어 사진마다 모델을 새로 준비한다.
+ *   slow     기준은 충족하지만 한 장 처리 시간은 늘어난다.
  */
 export interface FakeAccelerationOptions {
   scene: string[];
@@ -26,12 +28,10 @@ export interface FakeAccelerationOptions {
 }
 
 interface State {
-  applied: { runtime: AccelerationRuntime; checkId: string; at: string } | null;
-  stale: boolean;
+  earlier: { runtime: AccelerationRuntime; checkId: string; at: string } | null;
   checks: CheckReport[];
   events: AccelerationEvent[];
   running: { report: CheckReport; timer: ReturnType<typeof setInterval> } | null;
-  usage: Record<string, number>;
 }
 
 const CPU = { kind: 'cpu' as const, name: 'x86-64 서버 CPU', cores: 32 };
@@ -85,6 +85,16 @@ function passedReport(id: string, modelId: string, runtime: AccelerationRuntime,
         acceleratedVerdict: 'NG',
         referenceScore: 0.61204,
         acceleratedScore: 0.61211,
+      },
+      {
+        photoId: 'p-0244',
+        name: 'part-0244.png',
+        truth: '양품',
+        kind: 'stricter',
+        referenceVerdict: 'OK',
+        acceleratedVerdict: 'REVIEW',
+        referenceScore: 0.49996,
+        acceleratedScore: 0.50003,
       },
     ],
     reference: { medianMs: 184.2, p95Ms: 231.5, inferenceMs: 151.8 },
@@ -156,20 +166,21 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
     const id = `${projectId}/${modelId}`;
     let s = states.get(id);
     if (!s) {
-      s = { applied: null, stale: false, checks: [], events: [], running: null, usage: {} };
-      if (scene.has('applied') || scene.has('stale')) {
+      s = { earlier: null, checks: [], events: [], running: null };
+      if (scene.has('earlier') || scene.has('stale')) {
         const report = passedReport('acc_seed01', modelId, 'openvino', total);
         s.checks.push({ ...report, current: !scene.has('stale') });
-        s.applied = { runtime: 'openvino', checkId: report.id, at: '2026-12-12T01:25:10+00:00' };
-        s.stale = scene.has('stale');
-        s.events.push({
-          at: '2026-12-12T01:25:10+00:00',
-          actor: 'admin',
-          action: 'applied',
-          runtime: 'openvino',
-          checkId: report.id,
-        });
-        s.usage = scene.has('stale') ? { openvino: 1204, reference: 37 } : { openvino: 1241 };
+        if (scene.has('earlier')) {
+          s.earlier = { runtime: 'openvino', checkId: report.id, at: '2026-12-12T01:25:10+00:00' };
+          s.events.push({
+            at: '2026-12-12T01:25:10+00:00',
+            actor: 'admin',
+            action: 'applied',
+            runtime: 'openvino',
+            checkId: report.id,
+            stricter: report.counts?.stricter ?? null,
+          });
+        }
       }
       states.set(id, s);
     }
@@ -204,18 +215,22 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
       referenceRuntime: 'cpu',
       referenceDevice: CPU,
       runtimes: runtimes(),
-      applied: s.applied
+      earlierApproval: s.earlier
         ? {
-            runtime: s.applied.runtime,
-            checkId: s.applied.checkId,
-            appliedAt: s.applied.at,
+            runtime: s.earlier.runtime,
+            checkId: s.earlier.checkId,
+            appliedAt: s.earlier.at,
             appliedBy: 'admin',
-            active: !s.stale,
-            problem: s.stale ? 'criterion_changed' : null,
+            reason: 'measurement_only',
           }
         : null,
-      usage: { ...s.usage },
-      lastFallback: s.stale ? { reason: 'criterion_changed', at: 1765503000 } : null,
+      sessionReuse: {
+        state: scene.has('stateful') ? 'differs' : scene.has('unshown') ? 'not_shown' : 'reused',
+        refused: scene.has('unshown') ? ['RandomNormalLike'] : [],
+        photos: total,
+        differing: scene.has('stateful') ? 7 : 0,
+        checkedAt: '2026-12-12T01:10:00+00:00',
+      },
       inspection: scene.has('gpu')
         ? {
             device: 'cuda:0',
@@ -338,34 +353,17 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
       s.running = null;
       return cancelled;
     },
-    apply: async (p, m, runtime, checkId) => {
-      const s = state(p, m);
-      const check = s.checks.find((c) => c.id === checkId);
-      if (!check || check.state !== 'passed' || check.runtime !== runtime)
-        throw new ApiError('check_not_passed', '통과한 동등성 확인만 적용할 수 있습니다.');
-      if (!check.current)
-        throw new ApiError(
-          'check_outdated',
-          '확인한 뒤 모델 파일, 실행 환경 또는 판정 기준이 바뀌었습니다. 다시 확인하십시오.',
-        );
-      const at = new Date().toISOString();
-      s.applied = { runtime, checkId, at };
-      s.stale = false;
-      s.events.push({ at, actor: 'admin', action: 'applied', runtime, checkId });
-      return view(p, m);
-    },
     release: async (p, m) => {
       const s = state(p, m);
-      if (s.applied) {
+      if (s.earlier) {
         s.events.push({
           at: new Date().toISOString(),
           actor: 'admin',
           action: 'released',
-          runtime: s.applied.runtime,
-          checkId: s.applied.checkId,
+          runtime: s.earlier.runtime,
+          checkId: s.earlier.checkId,
         });
-        s.applied = null;
-        s.stale = false;
+        s.earlier = null;
       }
       return view(p, m);
     },

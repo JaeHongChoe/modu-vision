@@ -39,9 +39,9 @@ def run(mode, tmp_path, body, *, overrides=None, **kw):
             await line.warm()
             await body(line)
             wrong = audit(line.ladder.outputs, line.stub, line.camera)
-            assert wrong == [], wrong
+            assert wrong == [], f"{wrong!r}{line.story()}"
             tracebacks = [l for l in line.gateway.lines() if "Traceback" in l]
-            assert tracebacks == [], line.gateway.lines()[-40:]
+            assert tracebacks == [], line.story()
             return line
     return asyncio.run(main())
 
@@ -49,7 +49,7 @@ def run(mode, tmp_path, body, *, overrides=None, **kw):
 async def normal(line, seqs, overrides=None):
     for seq in seqs:
         entry = await line.ladder.cycle(seq)
-        assert entry["output"] == expected(seq, overrides), (entry, line.gateway.lines()[-20:])
+        assert entry["output"] == expected(seq, overrides), line.story(entry)
 
 
 async def busy(line, seq, timeout=1.0):
@@ -86,7 +86,7 @@ def toward(mode, side):
 def test_pass_and_reject_follow_the_model(mode, tmp_path):
     async def body(line):
         await normal(line, range(1, 9))
-        assert {e["output"] for e in line.ladder.outputs} == {"pass", "reject"}
+        assert {e["output"] for e in line.ladder.outputs} == {"pass", "reject"}, line.story(*line.ladder.outputs)
     run(mode, tmp_path, body)
 
 
@@ -97,7 +97,7 @@ def test_gateway_sigkill_mid_part_then_restart(mode, tmp_path):
         raised = await busy(line, 2)
         line.gateway.kill()
         entry = await finish(line, 2, raised, "killed")
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         line.gateway.start()
         await normal(line, [3, 4, 5])
     run(mode, tmp_path, body, overrides={2: ("pass", ("late", .4))})
@@ -111,7 +111,7 @@ def test_gateway_restart_mid_part_is_recheck(mode, tmp_path):
         line.gateway.stop()
         line.gateway.start()
         entry = await finish(line, 2, raised, "restarted")
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         await normal(line, [3, 4])
     run(mode, tmp_path, body, overrides={2: ("pass", ("late", .4))})
 
@@ -125,7 +125,7 @@ def test_trigger_raised_before_gateway_start_is_recheck(mode, tmp_path):
         raised = time.monotonic()
         line.gateway.start()
         entry = await finish(line, 2, raised, "raised before start")
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         assert not any(r["part"] == "2" for r in line.stub.records)
         await normal(line, [3, 4])
     run(mode, tmp_path, body)
@@ -137,7 +137,7 @@ def test_server_down_is_recheck(mode, tmp_path):
         await normal(line, [1])
         line.stub.stop()
         entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         line.stub.start()
         await normal(line, [3, 4])
     run(mode, tmp_path, body)
@@ -149,7 +149,7 @@ def test_server_unavailable_503_is_recheck(mode, tmp_path):
         await normal(line, [1])
         line.stub.mode = "unavailable"
         entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         line.stub.mode = "ok"
         await normal(line, [3, 4])
     run(mode, tmp_path, body)
@@ -161,7 +161,7 @@ def test_server_slow_past_deadline_never_turns_into_pass(mode, tmp_path):
         await normal(line, [1])
         line.stub.mode, line.stub.delay = "slow", 1.6
         entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck" and entry["words"][4] == 3, entry
+        assert entry["output"] == "recheck" and entry["words"][4] == 3, line.story(entry)
         await asyncio.sleep(1.0)  # the late pass arrives while the next idle settles
         line.stub.mode = "ok"
         await normal(line, [3, 4])
@@ -174,11 +174,11 @@ def test_late_camera_frame_is_recheck(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
         entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck" and entry["words"][4] == 3, entry
+        assert entry["output"] == "recheck" and entry["words"][4] == 3, line.story(entry)
         await asyncio.sleep(1.0)  # the late frame lands after the part closed and is never used
         await normal(line, [3, 4], {})
         entry = await line.ladder.cycle(5)
-        assert entry["output"] == "pass"  # a frame that is late but inside the deadline still counts
+        assert entry["output"] == "pass", line.story(entry)  # a frame that is late but inside the deadline still counts
     run(mode, tmp_path, body, overrides={2: ("pass", ("late", 1.6)), 5: ("pass", ("late", .3))})
 
 
@@ -187,7 +187,7 @@ def test_missing_camera_frame_is_recheck(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
         entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         await normal(line, [3])
     run(mode, tmp_path, body, overrides={2: ("pass", "none")})
 
@@ -204,7 +204,7 @@ def test_two_frames_for_one_part_is_recheck(mode, tmp_path):
         await normal(line, [1])
         line.stub.mode, line.stub.delay = "slow", .15
         entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck" and entry["words"][4] == 4, entry
+        assert entry["output"] == "recheck" and entry["words"][4] == 4, line.story(entry)
         line.stub.mode = "ok"
         await normal(line, [3])
     run(mode, tmp_path, body, overrides={2: ("pass", "double")})
@@ -215,7 +215,7 @@ def test_trigger_pulse_too_short_is_not_a_pass(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
         entry = await line.ladder.cycle(2, hold=False)
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         await normal(line, [3, 4])
     run(mode, tmp_path, body)
 
@@ -227,14 +227,14 @@ def test_next_number_without_returning_to_zero_is_recheck(mode, tmp_path):
         await line.ladder.idle()
         raised = time.monotonic()
         await line.ladder.trigger(2)
-        output, decision, _ = await line.ladder.result(2, raised)
-        assert output == "pass"
+        output, decision, words = await line.ladder.result(2, raised)
+        assert output == "pass", line.story((output, decision, words))
         line.ladder.outputs.append({"seq": 2, "output": output, "decision": decision, "raised": raised,
                                     "finished": time.monotonic(), "ready": True, "note": None, "words": None})
         raised = time.monotonic()
         await line.ladder.trigger(3)  # no zero in between
         entry = await finish(line, 3, raised, "no zero")
-        assert entry["output"] == "recheck" and entry["words"][4] == 2, entry
+        assert entry["output"] == "recheck" and entry["words"][4] == 2, line.story(entry)
         assert not any(r["part"] == "3" for r in line.stub.records)
         await normal(line, [4, 5])
     run(mode, tmp_path, body)
@@ -256,9 +256,9 @@ def test_reused_number_needs_its_own_new_frame(mode, tmp_path):
             await line.warm()
             first = await line.ladder.cycle(7)
             second = await line.ladder.cycle(7)
-            assert first["output"] == "pass" and second["output"] == "recheck", (first, second)
+            assert first["output"] == "pass" and second["output"] == "recheck", line.story(first, second)
             third = await line.ladder.cycle(8)
-            assert third["output"] == "reject"
+            assert third["output"] == "reject", line.story(third)
             assert audit(line.ladder.outputs, line.stub, line.camera) == []
             keys = [r["key"] for r in line.stub.records if r["part"] == "7"]
             assert len(keys) == len(set(keys)) == 1
@@ -274,14 +274,14 @@ def test_plc_heartbeat_stopped_is_recheck(mode, tmp_path):
         raised = time.monotonic()
         await line.ladder.trigger(2)
         entry = await finish(line, 2, raised, "frozen before trigger")
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         assert not any(r["part"] == "2" for r in line.stub.records)
         line.ladder.freeze = False
         await normal(line, [3])
         raised = await busy(line, 4)
         line.ladder.freeze = True
         entry = await finish(line, 4, raised, "frozen while busy")
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         line.ladder.freeze = False
         await normal(line, [5, 6])
     run(mode, tmp_path, body, overrides={4: ("pass", ("late", .8))})
@@ -301,9 +301,9 @@ def test_partition_in_one_direction_is_recheck(mode, side, tmp_path):
             # gateway keeps the last command until the connection timeout (320 ms here), so the
             # model's own verdict on this part may still arrive (the audit checks it is that).
             # A longer partition is test_io_partition_past_the_connection_timeout_is_recheck.
-            assert entry["output"] in ("recheck", expected(2, {2: ("pass", ("late", .3))}))
+            assert entry["output"] in ("recheck", expected(2, {2: ("pass", ("late", .3))})), line.story(entry)
         else:
-            assert entry["output"] == "recheck"
+            assert entry["output"] == "recheck", line.story(entry)
         await asyncio.sleep(.5)
         line.end.proxy.heal()
         await normal(line, [3, 4, 5])
@@ -319,7 +319,7 @@ def test_io_partition_past_the_connection_timeout_is_recheck(side, tmp_path):
         raised = await busy(line, 2)
         line.end.proxy.hold[toward(mode, side)] = True
         entry = await finish(line, 2, raised, f"long partition toward {side}")
-        assert entry["output"] == "recheck"
+        assert entry["output"] == "recheck", line.story(entry)
         line.end.proxy.heal()
         await normal(line, [3, 4, 5])
         if side == "gateway":
@@ -334,7 +334,7 @@ def test_cable_pull_mid_part_is_recheck(mode, tmp_path):
         raised = await busy(line, 2)
         line.end.proxy.kill()
         entry = await finish(line, 2, raised, "cable pulled")
-        assert entry["output"] in ("recheck", "pass")
+        assert entry["output"] in ("recheck", "pass"), line.story(entry)
         await normal(line, [3, 4])
     run(mode, tmp_path, body, overrides={2: ("pass", ("late", .3))})
 
@@ -386,6 +386,6 @@ def test_wall_clock_jump_changes_nothing(mode, tmp_path):
         raised = await busy(line, 5)
         clock.write_text("-7200", encoding="utf-8")
         entry = await finish(line, 5, raised, "clock stepped back mid-part")
-        assert entry["output"] == "pass"
+        assert entry["output"] == "pass", line.story(entry)
         await normal(line, [6, 7, 8])
     run(mode, tmp_path, body, overrides={5: ("pass", ("late", .3))}, clock_file=clock)

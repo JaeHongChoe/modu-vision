@@ -832,6 +832,10 @@ def toml_value(value):
 WINDOWS_HOST = """
 import asyncio, os, pathlib, sys, threading
 import gateway
+if os.environ.get("MODU_TEST_TRACE"):
+    sys.path.append(os.environ["MODU_TEST_TRACE"])
+    import linetrace
+    linetrace.gateway_side()
 stop = threading.Event()
 threading.Thread(target=lambda: (sys.stdin.buffer.read(), stop.set()), daemon=True).start()
 sys.stderr.reconfigure(encoding="utf-8")
@@ -1094,7 +1098,13 @@ class Line:
         await self.end.stop()
         self.stub.stop()
 
+    def story(self, *entries):
+        """What an assertion about an entry prints. One text: pytest shortens the parts of any other value."""
+        return "\n".join(["", *(f"entry {entry!r}" for entry in entries),
+                          f"PLC side: {self.ladder.comm_errors} failed exchanges, now {time.monotonic():.3f}",
+                          "gateway:", *self.gateway.lines()[-60:]])
+
     async def warm(self, timeout=20):
         """Wait until the line has settled into idle once (gateway imports, connections)."""
         if not await self.ladder.idle(timeout):
-            raise AssertionError(f"line never reached idle; gateway log tail: {self.gateway.lines()[-15:]}")
+            raise AssertionError(f"line never reached idle{self.story()}")

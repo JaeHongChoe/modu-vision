@@ -271,7 +271,7 @@ def test_commission_with_broker(tmp_path, broker):
         error.add_note("\n".join([
             *(f"broker {at} trigger={m['trigger']} sequence={m['sequence']} late={m['late']} waiting={rows}"
               for at, m, (*_, rows) in zip(broker.arrived, broker.messages, broker.received)),
-            *(line for line in log if "MQTT" in line or " result=" in line or "commissioning mode" in line)]))
+            *(line for line in log if "MQTT" in line or "TRACE" in line or " result=" in line or "commissioning mode" in line)]))
         raise
 
 
