@@ -43,7 +43,7 @@ Later decisions:
 - **C in the area editor** also saves strokes that are not saved yet. On a confirmed photo it acts only when such strokes exist.
 - **A confirmation that fails to save** is not carried into a later edit (spec "저장하지 못한 확인은…").
 - **C right after a stroke.** C pressed in the moment a stroke or a polygon ends saves and confirms that area too. An earlier commit of this branch did nothing there, because the page had not drawn the new state yet (spec "다각형을 닫자마자…").
-- **100 %** means what the tool bar shows as 100 %. On this branch the bar rounds, so that is 99.5 % and more. With `fx-stage-1` the bar rounds down and the rule becomes 100 % and more (section 6).
+- **100 %** means what the tool bar shows as 100 %. On this branch the bar rounds, so that is 99.5 % and more. With `fx-stage-1` the bar rounds down, and the rule becomes: a part of the photo was drawn from its original at 100 % or more (section 6).
 - **Strip of the area editor** shows the word 영역 instead of a number, because the page does not know how many areas other photos have. The number in the refusal is the count of connected painted regions of each kind.
 - **Rotated boxes.** The setting 방향 있음 was shown only while a confirmed photo had a rotated box. A photo with a freshly drawn box is no longer confirmed, so the setting would have disappeared. It now also shows while the selected box is rotated (`RotatedControls.tsx:112`).
 - **미확인만.** C opens the next unconfirmed photo at once. The line "현재 사진 확인됨" and the button "다음 미확인 사진" are therefore no longer reached by saving.
@@ -337,7 +337,8 @@ Compared with `git diff -U0` from the merge base of each branch and with `git me
 | `SegmentationEditor.tsx` | `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `ft-labelask-1`, `au-copy-1`, `fx-classboard-1`, `fx-labelio-1`, `fx-secondlabel-1` | conflict with `fx-secondlabel-1` only |
 | `MaskCanvas.tsx` | `fx-secondlabel-1` | conflict in one line |
 | `web/src/screens/access/ReviewAssignment.tsx` | `ft-labelask-1`, `fx-classboard-1`, `fx-labelio-1`, `fx-secondlabel-1` | merges clean: one import and the block that showed `M.noLongerMine` |
-| `web/src/api/http/index.ts` (line 1074) | many | merges clean; no branch changes this line |
+| `web/src/api/http/index.ts` (line 1074, and the new method `projectFound` after `getProject`) | many | merges clean |
+| `web/src/api/types.ts` (one optional method after `getProject`) | many | merges clean |
 | `backend/api/v2/detection.py` (lines 59-108) | `fx-evalsplit-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1`, `fx-labelio-1` | merges clean; no branch changes these lines |
 | `backend/api/v2/label_drafts.py` (`decide_label_drafts`, near line 974) | `rc-astra-1` | merges clean |
 | `web/e2e/label-drafts.spec.ts` | `au-copy-1`, `fx-proposals-1` | merges clean; one expected text here |
@@ -374,26 +375,33 @@ This replaces the earlier text of this report, which named a function that calls
 
 The question is answered in one function, `useSeenAtFull` in `web/src/components/useReducedPhoto.tsx`. Its only caller is `useReducedPhoto`, which each editor calls once. It reads the number in `data-zoom` of `.zs-viewport`, never the text of `.zs-zoom`. The bar of that branch shows the counted scale and rounds down: 99.6 % reads 99 %, and at a browser zoom of 50 % `data-zoom` 1 reads 50 %. The code here would still take both as full size and confirm 불량 없음 without the question. At the merge, in `useReducedPhoto.tsx`:
 
-- `useSeenAtFull` and `useReducedPhoto` get the editor's `stageRef`, and `read()` becomes
+- `useSeenAtFull` and `useReducedPhoto` get the editor's `stageRef`. Two questions are then asked separately: was the photo seen at 100 %, and which number stands in the sentence.
 
   ```ts
-  const read = useCallback(() => {
-    const now = stage.current?.values();
-    return !now || now.originalNotSeen !== null ? null : now.scaleBrowserPixels;
+  /** Seen at 100 %: a part of the original has been drawn at 100 % or more. */
+  const isFull = useCallback(() => {
+    const now = stage.current?.values(1);
+    return (
+      !!now &&
+      now.originalNotSeen === null &&
+      now.shareSeenAtAskedScale !== null &&
+      now.shareSeenAtAskedScale.share > 0
+    );
   }, [stage]);
+  /** The number for the sentence only. */
+  const read = useCallback(() => stage.current?.values()?.scaleBrowserPixels ?? null, [stage]);
   ```
 
-- `isFull` compares with 1 and rounds down like the bar: `const isFull = (scale: number) => Math.floor(scale * 100 + 1e-3) >= 100;`. Its comment about 99.6 % goes.
+- Every place that asks `isFull(read())` or `isFull(scale)` today asks `isFull()`. The old `isFull` with its number, and its comment about 99.6 %, go.
 - `percent()` says the bar's number: `viewer.zoomValue(Math.floor(scale * 100 + 1e-3) / 100)`.
 - `toFull` can use the stage's own way: `stage.current?.goTo(1)`.
 - The observer of `data-zoom` stays as the signal to read again; the press reads by itself (`seenNow`).
-- Line 46 of this report changes with it: 100 % then means `scaleBrowserPixels` of 1 and more.
+- `partial()` (is a part of the photo outside the stage?) stays a question of its own. The share does not answer it. It reads the sizes of `.zs-viewport` and its content and should take the stage's own frame.
+- "**100 %**" in section 3 of this report changes with it, as written there.
 
-The condition `originalNotSeen === null` matters: today 100 % counts while the original of a photo above 2,048 px is still loading. While `read()` gives `null`, `percent()` gives `null` too, and the question then shows 맞춤 instead of a number.
+`originalNotSeen === null` alone is not enough. It says `'not-loaded'` only after a part of the original has failed to load; while the original is still on its way it is `null`, like after it has been drawn. A scale of 1 with `originalNotSeen === null` would therefore count a photo above 2,048 px as seen while only its reduced copy is on the screen. The share counts only what has stood on the screen from the original for that branch's own time (`SEEN_MS`), so it is 0 until then. The arrival of the original does not change `data-zoom`; the press asks anew, so a question that is already open goes at the next press or change of zoom. An earlier version of this report had this wrong.
 
-Three tests of `web/e2e-http/label-confirm.spec.ts` compare the text of the bar with the sentence of the question: they read the bar in lines 315, 459 and 869 (306, 446 and 680 at `6559b919b`). With `percent()` left as it is they fail wherever the two round differently; with the replacement they hold, because both texts come from one number.
-
-`partial()` in the same file (is a part of the photo outside the stage?) reads the sizes of `.zs-viewport` and its content and should take the stage's own frame.
+Three tests of `web/e2e-http/label-confirm.spec.ts` compare the text of the bar with the sentence of the question: they read the bar in lines 315, 459 and 947 (306, 446 and 680 at `6559b919b`). With `percent()` left as it is they fail wherever the two round differently; with the replacement they hold, because both texts come from one number.
 
 Letters the two editors bind, all inside the editors:
 
@@ -618,19 +626,19 @@ Seen and left: on a very small box the name of a neighbouring box can cover one 
 | Point | What a person gets | Where | Proof |
 | --- | --- | --- | --- |
 | 1 | A photo is confirmed only by a press that began 0.4 s after the photo stood on the screen, however long it is held. This holds for C, 사진 확인 완료, Shift+N and 불량 없음 in both editors. The time is `MIN_DWELL_MS` of the review page of an inspection, imported. A press that is not taken says "사진이 방금 바뀌어 이 누름은 세지 않았습니다. 사진을 본 뒤 다시 누르십시오." | `useOneConfirmPerAct` and `refusal` in `useReducedPhoto.tsx`; `presses` in `personAct.ts`; both editors | unit tests in `personAct.test.ts`; `label-confirm.spec.ts`, for each editor: "다음 사진이 나오기 전에 시작한 누름은…", "다음 사진이 나오자마자 누른 C와 Shift+N은…", and the two double-click tests, which now also expect the sentence |
-| 2 | Boxes kept in the browser: a stored box that a colleague deleted stays deleted, and a photo that changed is 확인 전. Kept boxes of a photo or project that is gone are removed | `restoreKept`, `keptProjects`, `dropKeptProject` in `boxKeep.ts`; `useBoxEdits.ts`; `useGoneKeeps.ts`; one line in `StartScreen.tsx` | unit test "사진이 바뀌었으면 저장하지 못한 박스만…"; `label-tools.spec.ts` "…다른 사람이 지운 박스는…" (twice: changed while the person was away, and before the kind is asked) and "없어진 사진과 프로젝트에…" |
+| 2 | Boxes kept in the browser: a stored box that a colleague deleted stays deleted, and a photo that changed is 확인 전. Kept boxes of a photo that is gone are removed; those of a project that is gone after seven days (section 12) | `restoreKept`, `keptProjects`, `projectFound`, `projectNotFound` in `boxKeep.ts`; `useBoxEdits.ts`; `useGoneKeeps.ts`; one line in `StartScreen.tsx` | unit test "사진이 바뀌었으면 저장하지 못한 박스만…"; `label-tools.spec.ts` "…다른 사람이 지운 박스는…" (twice: changed while the person was away, and before the kind is asked) and "없어진 사진에 남긴 박스는 지우고…" |
 | 5 | A photo that opened partly in view and is now whole on the screen at 100 % or more counts as seen | `note()` in `useSeenAtFull` | `label-confirm.spec.ts` "일부만 보이며 열린 사진도…" |
 
 Each new test fails without its repair. This was run on the development server with the repair taken out: for point 1 two unit tests and four browser tests in each editor, for point 2 the unit test and all three browser tests (removal of photos and of projects separately), for point 5 its test.
 
 ### Behaviour chosen where the points left room
 
-- **When the clock starts.** At the first painted frame in which the photo of this number is ready; in the area editor its areas must have been read too. Reading the same photo again does not start it anew.
+- **When the clock starts.** At the first painted frame in which the photo itself is on the screen; in the area editor its areas must have been read too. This holds also for a photo that is loaded again after a failure and for one opened with 보조 도구 on (section 12). Reading the same photo again does not start it anew.
 - **When the sentence comes.** Once for each physical press, so a person who clicks on without a pause sees it at the first click that does not count and at each one after it. A held key says it once, also when the line has disappeared in the meantime. A second click that still falls on the same photo says nothing: that act has confirmed the photo, and "사진이 방금 바뀌어" would be false.
 - **Other reasons come first.** A press while the photo loads says that it is loading. A press that could do nothing anyway (boxes under 불량 없음, an open outline, a photo already confirmed) keeps its old answer. In the area editor the second click of a double click on 사진 확인 완료 can fall on the same button of a photo without areas; it is unavailable there and says nothing.
 - **An early press does not raise the question** about a reduced photo and does not answer it.
-- **Gone photos and projects.** The list alone is not enough: it can be an earlier one, and the server leaves out projects whose settings it cannot read for a moment. So the page asks the server again and removes the boxes only when the photo is not in the complete list or the server answers that the project does not exist. Photos are checked when their project is opened, projects on 오늘.
-- **A project the account may no longer open** gets the same answer from the server as a deleted one, on purpose. Its kept boxes are therefore removed too. If the account gets the project back later, those unsaved boxes are gone.
+- **Gone photos and projects.** The list alone is not enough: it can be an earlier one, and the server leaves out projects whose settings it cannot read for a moment. So the page asks the server again. The boxes of a photo go when the photo is not in the complete list of its project. The boxes of a project go only when the server has not found the project for seven days, because its "not found" also stands for a project it cannot open at the moment: settings that cannot be read, maintenance, a conflict. Photos are checked when their project is opened, projects on 오늘.
+- **A project the account may no longer open** gets the same answer from the server as a deleted one, on purpose. Its kept boxes therefore go after the same seven days. If the account gets the project back within that time, they are shown again.
 
 ### Changed expectations of existing tests
 
@@ -645,7 +653,7 @@ All are one added wait of 0.5 s between the opening of a photo and the press tha
 | `web/e2e/apply.spec.ts` | 2 |
 | `web/e2e/adopt.spec.ts`, `web/e2e/prelabel.spec.ts` | 1 each |
 
-`web/e2e-http/label-timing.spec.ts` runs only on request and was not changed or run. If one of its methods presses C within 0.4 s of a photo's opening, that press is now refused and the method needs a wait.
+`web/e2e-http/label-timing.spec.ts` runs only on request. It needed the same wait; see section 12.
 
 ### What was run
 
@@ -670,3 +678,44 @@ Not run: the other specs of `web/e2e-http`. The backend suite and `web/e2e-team`
 ### What was looked at
 
 The new sentence in both editors at 1366x768 and 1920x1080, after a real double click on 불량 없음. It stands in one line at the lower right and covers neither the photo's buttons nor the confirm button. At 1366x768 it covers part of the help text below the box list for the 3 seconds it is shown. The captures are not in the repository.
+
+## 12. The repair after the examination of `17f1719f1`
+
+### What changed
+
+| Point | What a person gets | Where | Commit | Proof |
+| --- | --- | --- | --- | --- |
+| 1 | The 0.4 s run from the moment the photo itself is on the screen, also after "사진 다시 불러오기" and after 보조 도구 was on and is switched off. Before, a press 50 ms after the photo appeared confirmed it in both cases | `ready: image.ready` in `DetectionEditor.tsx`, `ready: !waiting` in `SegmentationEditor.tsx`. `loading` stays for the notice and the buttons | `3815ce233` | `label-confirm.spec.ts`, for each editor: "받지 못해 다시 불러온 사진도…" and "보조 도구를 켠 채 열고 끈 사진도…". Each presses 50 ms after the photo appears: not confirmed, the sentence is shown, the same press after the minimum confirms |
+| 2 | Boxes kept for a project stay for seven days after the first "not found" and are not shown meanwhile. When the project is found again the note goes and the boxes are there | `GONE_AFTER_MS`, `projectFound`, `projectNotFound` in `boxKeep.ts`; `useGoneKeeps.ts`; the new method `projectFound` in `web/src/api/http/index.ts`, which asks for the project only and not for its running job | `06c835878` | `label-tools.spec.ts` "없어진 사진에 남긴 박스는 지우고, 프로젝트는 일주일 뒤에도 찾지 못할 때만 지운다"; unit tests in `projectFound.test.ts` |
+| 3 | A change of a stored box that is dropped is said, and nothing is sent when no box is added, so the colleague's boxes and confirmation stay | `restoreKept` in `boxKeep.ts` answers `added` and `lost`; `carryOver`, the restoring effect and `tellLost` in `useBoxEdits.ts`; one effect in `DetectionEditor.tsx`; `storedDropped` in `messages.labeledit.ts` | `874518bea` | `label-tools.spec.ts` "화면을 떠난 사이에…저장된 박스를 고친 것만 남으면…", "열어 둔 사이에…" (the same) and "저장된 박스를 고치고 새 박스도 그렸으면…"; all three read the server afterwards. Unit test "저장된 박스를 고치거나 지운 것이…" |
+| 4 | This report: "seen at 100 %" for `fx-stage-1` uses the share | section 6 | this commit | |
+
+Each new browser test and the unit test of `projectFound` were seen failing on the development server with the repair taken out. For point 3 the open page then said "저장됨", as the examiner had measured.
+
+### Behaviour chosen where the points left room
+
+- **When the sentence of point 3 comes.** It says "이 사진", and a kept photo is often not the one that opens first. So it comes when that photo is on the screen, once, and only then the kept entry goes. On a page that stays open and has nothing to add, the usual notice of a conflict comes in the save line instead.
+- **What counts as a dropped change.** A stored box that the person moved, gave another kind or deleted, and that the server does not have in the person's version. If both did the same, nothing is said.
+- **One case without the sentence.** A new box and a dropped change are kept, the photo is not opened, and the missing kind is created again meanwhile: the new box is then saved from the background. The sentence comes only if the photo is opened before the page is left.
+
+### Changed expectations of existing tests
+
+A wait of 0.5 s before the press: 1 place in `web/e2e-http/assist.spec.ts`, 3 in `web/e2e-http/label-timing.spec.ts` (`3815ce233`, `d02247f06`). The wall time that the timing spec prints is therefore 0.5 s longer for each photo; its counts of clicks and keys and its estimate do not change. The test about gone photos and projects has a new name, and its project part expects the seven days.
+
+### What was run
+
+The last commit that changes the page is `874518bea`; `d02247f06` changes only `label-timing.spec.ts`.
+
+| What | Where | Commit | Result |
+| --- | --- | --- | --- |
+| Lint, type check, unit tests, build | hosted, run 51507596691 | `874518bea` | passed |
+| `web/e2e-http`: label-confirm, label-tools, assist, editor-history | hosted, run 51507976439 | `874518bea` | 102 passed, 4 skipped |
+| `web/e2e-http/photo-work.spec.ts` alone | hosted, run 51509496582; development server | `d02247f06`; `874518bea` | 22 passed; 22 passed |
+| Whole suite `web/e2e` | hosted, run 51510114300 | `d02247f06` | 497 passed, 53 skipped, 1 failed: `training-state.spec.ts` line 158, the known failure of the hosted machines |
+| `label-timing.spec.ts`, 8 photos: `seg-hand`, `seg-convert`, `pads-hand` | development server | `d02247f06` | the first two passed. `seg-hand` failed before the added wait. `pads-hand` still fails in line 135, where it waits for "저장됨" after drawing and before any confirmation; it is the method that section 7 names as failing on the base too |
+
+Not run: the other methods of `label-timing.spec.ts`, the other specs of `web/e2e-http`, `web/e2e-team` and the backend suite. No server file changed.
+
+### What was looked at
+
+The new sentence at 1366x768 and 1920x1080: alone, and together with the panel that asks for the kind. It stands in one line at the lower right and covers neither the photo's buttons nor the panel. At 1366x768 it covers the lower end of the side column for the 3 seconds it is shown, at 1920x1080 a part of the help below the box list. The notice of a conflict on the open page was looked at too; there the message about the changed kind stands over its last line for the rest of its 3 seconds. The captures are not in the repository.
