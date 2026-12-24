@@ -609,6 +609,8 @@ class ModelResultsResponse(Extensible):
     inputFormatBlocked: bool = False
     currentLabels: dict[str, CorrectionTarget | None] | None = None
     evaluationFacts: ValidationFacts | None = None
+    unreadResults: list[Literal["training", "reevaluation", "comparison"]] | None = None
+    """Stored results of this model with a part that cannot be read. How many defects it missed is unknown then."""
     recallFirstSorting: RecallFirstSorting | None = None
     validationRecall: ValidationRecall | None = None
     pretrainedWeights: PretrainedWeights | None = None

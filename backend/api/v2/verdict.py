@@ -23,16 +23,17 @@ def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Opt
 
 def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],
                    *, fallback_unmatched=True) -> set:
-    """The model classes that mean normal: the project's recorded normal label first (compared without case);
+    """The model classes that mean normal: the project's recorded normal label first (``store.role_key``);
     the legacy fallback to model roles or built-in names is disabled for unmatched project labels."""
     if recorded is None:
         # A category named 'OK' is still a category if the user selected no good class.
         return set()
     from backend.engine.class_semantics import ROLE_NORMAL, class_role
+    from .store import role_key
     classes = [str(name) for name in classes]
-    wanted = {name.casefold() for name in recorded if name}
+    wanted = {role_key(name) for name in recorded if name}
     if wanted:
-        matched = {name for name in classes if name.casefold() in wanted}
+        matched = {name for name in classes if role_key(name) in wanted}
         if matched or not fallback_unmatched:
             return matched
     return {name for name in classes if class_role(name, model_roles) == ROLE_NORMAL}

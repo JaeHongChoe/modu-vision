@@ -235,7 +235,7 @@ def evaluation_answers(task, state, source=None):
     # A recorded miss counts as a defect even if its label has the good role today.
     defective |= {pid for pid, photo in photos.items() if photo.get("recordedMiss")}
     return EvaluationAnswers(task, source, frozenset(photos), frozenset(defective),
-                             frozenset(name.casefold() for name in good))
+                             frozenset(store.label_key(name) for name in good))
 
 
 @lru_cache(maxsize=256)
@@ -327,7 +327,7 @@ def _scored(project, item, metrics, answers=None):
                 label = row.get("prediction")
                 if not isinstance(label, str) or not label or not 0 <= score <= 1:
                     return False
-                predicted_good |= label.casefold() in answers.good
+                predicted_good |= store.label_key(label) in answers.good
             missed = row["photoId"] in answers.defective and predicted_good
             if row.get("missed") is not missed:
                 return False
@@ -362,7 +362,7 @@ def _normal_changed(state, answers):
     if names is None:
         return bool(answers.good)
     if names:
-        return not answers.good or not answers.good.issubset(name.casefold() for name in names)
+        return not answers.good or not answers.good.issubset(store.label_key(name) for name in names)
     return False  # Legacy projects without explicit roles use the model's original classes.
 
 

@@ -35,9 +35,14 @@ export interface ValidationFacts {
  * missed_defects: 평가에서 놓친 불량이 있음. missed_locations: 놓친 불량은 없지만 위치를 찾지 못한 불량 사진이 있음(검출·분할).
  * no_defect_comparison: 비교할 검증 불량이 없거나 알 수 없음.
  * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
+ * results_unreadable: 저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량을 셀 수 없음
  */
 export type DesignationWarning =
-  'missed_defects' | 'missed_locations' | 'no_defect_comparison' | 'held_out_not_recomputed';
+  | 'missed_defects'
+  | 'missed_locations'
+  | 'no_defect_comparison'
+  | 'held_out_not_recomputed'
+  | 'results_unreadable';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
@@ -82,6 +87,8 @@ export interface DesignationPreview extends Pick<
   | 'candidateTraining'
   | 'currentTraining'
   | 'candidateHeldOut'
+  | 'candidateUnread'
+  | 'currentUnread'
 > {
   classificationMode?: InspectionMode | null;
   passCriterion?: PassCriterion | null;

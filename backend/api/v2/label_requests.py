@@ -291,7 +291,7 @@ def refuse_good_class(project, state, label, confirmed=None):
                   for pid, body in db.execute("SELECT id,body FROM excluded_photos")} if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='excluded_photos'").fetchone() else {}
     photos.update(state["photos"])
-    chosen = {pid: photo for pid, photo in photos.items() if (photo.get("label") or "").casefold() == label.casefold()}
+    chosen = {pid: photo for pid, photo in photos.items() if store.same_label(photo.get("label") or "", label)}
     asked = sorted({record["photoId"] for record in standing(state, photos)} & chosen.keys())
     evidence = missed_evidence.load(project, state)
     missed = sorted(pid for pid, photo in chosen.items() if evidence.of(pid, photo))

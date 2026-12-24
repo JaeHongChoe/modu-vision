@@ -51,6 +51,7 @@ const FROM_SERVER: Record<string, string> = {
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
+  '저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다': 'backend/api/v2/missed_evidence.py',
   '<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개':
     'backend/team_restore.py',
   '작업 중단 처리 · <작업 번호>': 'backend/team_restore.py',

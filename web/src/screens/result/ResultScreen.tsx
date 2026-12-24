@@ -12,6 +12,7 @@ import {
 } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
+import { operation } from '../../messages.operation';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
 import { canTrain } from '../../domain/resumeStep';
@@ -214,6 +215,13 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
+      {!!data.unreadResults?.length && (
+        <WarningBox
+          tone="warn"
+          title={operation.dialog.unreadTitle}
+          body={M.unreadResults(data.unreadResults)}
+        />
+      )}
       {view}
       <div className="result-improve">
         <ImproveEntry project={project.data} />

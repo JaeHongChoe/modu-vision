@@ -124,6 +124,7 @@ type ApiError = {code: string, message: string}
 | 404 | `not_found` | 모르는 프로젝트, 다른 프로젝트의 사진·작업·모델 id, 없는 경로 |
 | 409 | `training_running`, `import_running` | 학습·가져오기 중에 새 학습, 사진 추가·삭제, 사진 이름표 변경, 이름표 만들기·이름 바꾸기·지우기, 프로젝트 지우기 |
 | 409 | `label_exists`, `label_name_used`, `label_not_empty` | 이미 있는 이름표, 다른 이름표가 쓰던 이름, 사진이 남은 이름표 지우기 |
+| 409 | `label_source_name_used` | 가져오는 폴더나 이름표 파일, 재색인하는 사진 폴더의 이름이 다른 이름표가 쓰던 이름임. 지금 이름표를 알면 `details.names[].label`에 있다 |
 | 409 | `good_label_unread` | 저장된 평가를 다 읽지 않아 양품 이름표 지정을 해제할 수 없음(양품 이름표 지우기 포함). 읽지 못한 모델은 `details.modelIds` |
 | 409 | `idempotency_conflict` | 이미 쓴 Idempotency-Key를 다른 사진 묶음에 다시 씀 |
 | 409 | `project_open`, `project_outside_root` | 기존 데스크톱 화면이 연 프로젝트, 서버 프로젝트 폴더 밖의 프로젝트 지우기 |

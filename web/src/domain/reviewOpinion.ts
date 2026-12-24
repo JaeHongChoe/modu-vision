@@ -10,6 +10,7 @@ import { anomaly as A } from '../messages';
 import { anomalyBand } from './anomaly';
 import { reviewFlow as RF } from '../messages.review';
 import { carryNotice, watchHistory } from '../messages.inspect';
+import { sameLabel } from './searchText';
 import { scorePercentText } from './thresholdText';
 import {
   isAuditSample,
@@ -51,7 +52,7 @@ export function modelOpinion(
     };
   const conf = typeof row.confidence === 'number' ? row.confidence : null;
   if ((task === 'goodbad' || task === 'kinds') && row.prediction && normalLabel) {
-    const good = row.prediction === normalLabel;
+    const good = sameLabel(row.prediction, normalLabel);
     return {
       lean: good ? 'good' : 'defect',
       line: RF.opinion.classified(good, conf === null ? null : scorePercentText(conf)),

@@ -124,7 +124,7 @@ def _detection_files(project, model_id):
 def _good_names(meta):
     """The good label of today with its earlier names, as the mark of a reading keeps it; "" while there is none."""
     recorded = meta.get("normal_label")
-    return _encoded(sorted({name.casefold() for name in (recorded, *meta.get("normal_aliases", []))})) if recorded else ""
+    return _encoded(sorted({store.role_key(name) for name in (recorded, *meta.get("normal_aliases", []))})) if recorded else ""
 
 
 def _covers(project, stamp, outside):
@@ -154,6 +154,31 @@ def _outside(project, model_id, meta):
 def _region(row):
     keys = ("x", "y", "w", "h")
     return {k: float(row[k]) for k in keys} if all(isinstance(row.get(k), (int, float)) for k in keys) else None
+
+
+@lru_cache(maxsize=8)
+def _detector_file(path, changed, size):
+    """The stored evaluation of a detector. Callers only read it."""
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _answered(row):
+    """What the photo showed and what the model said. Without both nobody can tell whether the model missed it."""
+    truth, prediction = row["truth"], row["prediction"]
+    if not (isinstance(truth, str) and truth and isinstance(prediction, str) and prediction):
+        raise ValueError("answer")
+    return truth, prediction
+
+
+def _is_defect(task, row):
+    """What the evaluation says about the photo; one that does not say it cannot be read."""
+    if task == "detection":
+        return row.get("defective") is True  # Its misses are in ``mistakes``.
+    if task == "anomaly":
+        return {"good": False, "defect": True}[row["label"]]
+    if type(row["defective"]) is not bool:
+        raise ValueError("defective")
+    return row["defective"]
 
 
 def _found(project, model_id, job, meta, odd):
@@ -194,7 +219,8 @@ def _found(project, model_id, job, meta, odd):
     if task == "detection":
         for path in _detection_files(project, model_id):
             try:
-                results.append(("training", json.loads(path.read_text(encoding="utf-8"))))
+                info = path.stat()
+                results.append(("training", _detector_file(str(path), info.st_mtime_ns, info.st_size)))
             except (OSError, ValueError):
                 odd.append(path.name)  # The result screen refuses the same file. The other results still count.
     cutoff = meta.get("review_threshold")
@@ -210,8 +236,8 @@ def _found(project, model_id, job, meta, odd):
         def mistake(row):
             pid = row.get("photoId") or (row.get("photo") or {}).get("id")
             if task == "classification":
-                prediction, truth = row.get("prediction"), row.get("truth")
-                for names in readings if prediction and truth else ():
+                truth, prediction = _answered(row)
+                for names in readings:
                     if normal(names, prediction, truth) == {prediction}:
                         return dict(facts, photo=pid, label=truth, good=sorted({*names, prediction}))
             elif task == "detection" and row.get("missed"):
@@ -228,8 +254,7 @@ def _found(project, model_id, job, meta, odd):
                 return dict(facts, photo=row["photoId"])
 
         def judged(row):
-            defective = row.get("label") == "defect" if task == "anomaly" else row.get("defective") is True
-            if not defective:
+            if not _is_defect(task, row):
                 return None
             if "OK" in (row.get("verdictAtThreshold"), row.get("verdict")):
                 return dict(facts, photo=row.get("photoId"))
@@ -243,6 +268,8 @@ def _found(project, model_id, job, meta, odd):
                     return dict(facts, photo=row.get("photoId"), source=f"cutoff:{cutoff}", cutoff=cutoff)
 
         yield from each(source, lambda: result.get("mistakes"), mistake)
+        if task == "classification":
+            yield from each(source, lambda: result.get("predictionRows"), lambda row: _answered(row) and None)
         if task == "classification" and state is not None:
             yield from each(source, flagged, passed)
         yield from each(source, lambda: result.get("photos"), judged)
@@ -270,6 +297,43 @@ def _found(project, model_id, job, meta, odd):
                             manifest=item.get("manifestDigest") or trained, cutoff=None)
 
         yield from each(f"evaluation {index + 1}", lambda: (item.get("metrics") or {}).get("photos"), evaluated)
+
+
+UNREAD_KINDS = ("training", "reevaluation", "comparison")  # The first one has the model's own detector files too.
+
+
+def unreadable(project, model_id, entry):
+    """Which of this model's stored results have a part that cannot be interpreted. Nobody can say how many defects such a
+    model missed: its numbers are unknown, never zero. Read from the results themselves, not from the marks of the last
+    reading, so it holds whoever damaged them and whenever."""
+    if project.get("task") not in SUPPORTED:
+        return []
+    odd = []
+    try:
+        # Whether a row can be read depends neither on the good label nor on the photos of the training.
+        for _ in _found(project, model_id, dict(entry, manifestDigest=None), {}, odd):
+            pass
+    except (OSError, *ODD):
+        odd.append("training")
+    kinds = {"reevaluation" if name.startswith("evaluation") else "comparison" if name == "comparisonScores" else "training"
+             for name in odd}
+    return [kind for kind in UNREAD_KINDS if kind in kinds]
+
+
+def readable_rows(project, result):
+    """The stored result without the rows that cannot be interpreted, for a page that shows the others."""
+    checks = dict(mistakes=_answered if project["task"] == "classification" else dict.keys,
+                  photos=lambda row: _is_defect(project["task"], row))
+
+    def kept(rows, check):
+        for row in rows if isinstance(rows, list) else ():
+            try:
+                check(row)
+            except ODD:
+                continue
+            yield row
+
+    return {**result, **{key: list(kept(result[key], check)) for key, check in checks.items() if result.get(key) is not None}}
 
 
 def _stored_photo(db, meta, pid):
@@ -678,7 +742,7 @@ class Record:
 
     @property
     def good(self):
-        return {name.casefold() for row in self.active for name in row["body"]["good"] or ()}
+        return {store.label_key(name) for row in self.active for name in row["body"]["good"] or ()}
 
     @property
     def roles_known(self):
@@ -735,7 +799,7 @@ def _facts_of(kind, body):
     regions = facts["regions"]
     if regions is not None and not (isinstance(regions, list) and all(_region(region) for region in regions)):
         raise ValueError("regions")
-    return dict(facts, truthAt=float(facts["truthAt"]), good=[name for name in facts["good"] if name.casefold()])
+    return dict(facts, truthAt=float(facts["truthAt"]), good=[name for name in facts["good"] if store.label_key(name)])
 
 
 def load(project, state, db=None, *, stored=False):
@@ -875,9 +939,9 @@ def shows_defect(project, state, record, photo):
         if not record.roles_known:
             # Which class was good at that time cannot be read: only the recorded defect itself is certainly one.
             recorded = renamed(state, record.truth).get("label")
-            return bool(recorded) and label.casefold() == recorded.casefold()
-        own = {name.casefold() for name in label_names.names_of(state, label)}  # Under any name it had, or has.
-        return not own & set(record.good) and label not in verdict.project_normal_classes([label], state)
+            return bool(recorded) and store.same_label(label, recorded)
+        own = {store.label_key(name) for name in label_names.names_of(state, label)}  # Under any name it had, or has.
+        return own.isdisjoint(record.good) and label not in verdict.project_normal_classes([label], state)
     if not record.placed:
         return False  # Whether the marks are still in the recorded place cannot be told: two people have to look.
     if task == "segmentation":
@@ -1060,7 +1124,7 @@ def still_missed(project, model_id, photo_ids, good=None):
         return found & {row["photo"] for record in load(project, {}, db, stored=True).unsettled() for row in record.active
                         if (row["model"], row["source"]) == (model_id, "training") and (
                             good is None or not row["body"]["good"]
-                            or not good.isdisjoint(name.casefold() for name in row["body"]["good"]))}
+                            or not good.isdisjoint(store.label_key(name) for name in row["body"]["good"]))}
 
 
 def keep_misses(project, state, model_id, entry, facts, assessment=None):
@@ -1070,10 +1134,15 @@ def keep_misses(project, state, model_id, entry, facts, assessment=None):
     count as good, and its miss would be gone, as soon as that class becomes the good one. Until the miss is settled the
     photo counts among the defects and among the missed ones, and not among the overcalls. ``state`` has the roles that
     ``facts`` were read under, and ``assessment`` is what they were read from, if it is one. The numbers of the training
-    itself (``recorded_role_state``) do not grow by what is a miss only since another label became the good one.
+    itself (``recorded_role_state``) do not grow by what is a miss only since another label became the good one. None, not
+    known, if a stored result of the model cannot be read.
     """
     from .verdict import project_normal_classes
-    if not facts or project.get("task") != "classification":
+    if not facts:
+        return facts
+    if unreadable(project, model_id, entry):
+        return None  # What cannot be read may hold more misses.
+    if project.get("task") != "classification":
         return facts
     rows = {}
     for result in (entry.get(key) for key in ("evaluation", "frozenResults", "resultSummary")):
@@ -1083,7 +1152,7 @@ def keep_misses(project, state, model_id, entry, facts, assessment=None):
                     rows.setdefault(_photo_of(row), row)
     good = project_normal_classes({row[key] for row in rows.values() for key in ("truth", "prediction")}, state)
     unseen = {pid for pid, row in rows.items() if row["truth"] in good or row["prediction"] not in good}
-    trained = {name.casefold() for name in store.normal_names(state) or ()} if state.get("rolesOfTraining") else None
+    trained = {store.label_key(name) for name in store.normal_names(state) or ()} if state.get("rolesOfTraining") else None
     missed = still_missed(project, model_id, unseen, trained)
     if not missed:
         return facts

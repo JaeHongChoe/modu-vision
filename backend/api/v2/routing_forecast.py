@@ -213,15 +213,15 @@ def field_gate(project, model_id, state):
 
 def labelled_defects(project, state):
     from . import missed_evidence, photo_pages
-    normal = {name.casefold() for name in (store.normal_names(state) or [])}
+    normal = {store.label_key(name) for name in (store.normal_names(state) or [])}
     with photo_pages.connection(project) as db:
         rows = db.execute("select label, count(*) from photos where label is not null group by label").fetchall()
     if not normal:
         return None
     evidence = missed_evidence.load(project, state)
-    return sum(n for label, n in rows if str(label).casefold() not in normal) + sum(
+    return sum(n for label, n in rows if store.label_key(str(label)) not in normal) + sum(
         not missed_evidence.good_example(photo, True, evidence.of(pid, photo))
-        for pid, photo in state["photos"].items() if str(photo.get("label")).casefold() in normal)
+        for pid, photo in state["photos"].items() if store.label_key(str(photo.get("label"))) in normal)
 
 
 def field_batch(project, model_id, state, gate, percent):

@@ -20,6 +20,7 @@ import { inspection as M, verdictWord } from '../messages';
 import { overview } from '../messages.operation';
 import type { TaskKind, Verdict } from '../api/types';
 import { reviewFloor } from './segmentation';
+import { sameLabel } from './searchText';
 import { exactThreshold, thresholdPercent } from './thresholdText';
 
 /** 저장 응답이 밀려도 다음 사진을 볼 수 있게 작은 사진만 더 준비합니다.
@@ -552,7 +553,7 @@ export function suspicion(
   if (task === 'anomaly')
     return typeof row.score === 'number' && Number.isFinite(row.score) ? row.score : null;
   if (task === 'goodbad' && normalLabel && row.prediction && typeof row.confidence === 'number')
-    return row.prediction === normalLabel ? 1 - row.confidence : row.confidence;
+    return sameLabel(row.prediction, normalLabel) ? 1 - row.confidence : row.confidence;
   return null;
 }
 

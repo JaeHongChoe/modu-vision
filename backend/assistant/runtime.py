@@ -17,7 +17,7 @@ from backend.api.v2 import approval_revision, line_keys, photo_approval, photo_t
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.errors import ApiV2Error, storage_full
-from backend.api.v2.store import clean_label
+from backend.api.v2.store import clean_label, named
 
 from .catalogue import catalogue
 from .photo_edits import (
@@ -1563,7 +1563,7 @@ class Runtime:
                 except ApiV2Error:
                     reject(422, NORMAL_LABEL_MISSING)
                 # Show the spelling used by the route, including labels beyond the provider's summary.
-                found = next((n for n in r["project_labels"] if n.casefold() == label.casefold()), None)
+                found = named(r["project_labels"], label)
                 if found is None:
                     reject(422, NORMAL_LABEL_MISSING)
                 target["normalLabel"] = found

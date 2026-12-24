@@ -1,4 +1,4 @@
-import { searchText } from './searchText';
+import { sameLabel, searchText } from './searchText';
 import type { ClassificationDataset, Dataset, DetectionDataset, Label, Photo } from '../api/types';
 
 export const UNLABELED = 'unlabeled';
@@ -269,5 +269,5 @@ export function labelTone(
   if (!normalLabel && legacyNormalLabels?.length)
     return legacyNormalLabels.includes(name) ? 'ok' : 'bad';
   if (!normalLabel) return undefined;
-  return name.trim().toLowerCase() === normalLabel.trim().toLowerCase() ? 'ok' : 'bad';
+  return sameLabel(name, normalLabel) ? 'ok' : 'bad';
 }

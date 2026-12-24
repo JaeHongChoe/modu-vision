@@ -461,6 +461,7 @@ export const data = {
   privacy: '사진은 사내 서버에만 저장됩니다.',
   privacyShort: '사내 서버에만 저장',
   errorTitle: '사진을 읽지 못했습니다',
+  renameTitle: '이름을 바꿔야 가져올 수 있습니다',
   pickOther: '다른 폴더 선택',
   tree: {
     anomaly: ['부품_사진/', '├ good/', '└ defect/'],
@@ -910,7 +911,15 @@ export const train = {
   speeds: { fast: '빠르게', normal: '보통', precise: '꼼꼼하게' },
 } as const;
 
+const unreadResults = {
+  training: '학습할 때의 평가',
+  reevaluation: '현재 이름표로 다시 평가한 결과',
+  comparison: '모델을 비교한 결과',
+} as const;
+
 export const result = {
+  unreadResults: (parts: readonly (keyof typeof unreadResults)[]) =>
+    `${parts.map((part) => unreadResults[part]).join(', ')}에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다. 읽을 수 있는 사진만 아래에 표시합니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.`,
   inputHold: {
     tag: '사용 중지',
     title: '학습·평가 사진의 형식 문제로 모델 사용을 중지했습니다',

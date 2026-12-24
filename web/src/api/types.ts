@@ -666,6 +666,8 @@ export interface Results {
   inputFormatBlocked?: boolean;
   modelDisplayName?: string | null;
   evaluationFacts?: ValidationFacts | null;
+  /** 저장된 결과 가운데 읽을 수 없는 부분. 있으면 놓친 불량의 수를 알 수 없다. */
+  unreadResults?: ('training' | 'reevaluation' | 'comparison')[] | null;
   /** 분류: 결과 응답의 validationPolicy에서 읽은 자동 합격의 근거 (지금 목표 기준) */
   passEvidence?: PassEvidence | null;
   anomaly?: AnomalyResults;

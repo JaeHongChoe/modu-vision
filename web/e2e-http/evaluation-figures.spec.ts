@@ -23,6 +23,53 @@ test('업데이트로 해제한 이전 예외는 지정 이력에서 담당자�
   }
 });
 
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+] as const)
+  test(`읽을 수 없는 평가는 놓친 불량 0장으로 보이지 않는다 (${width})`, async ({ page }) => {
+    const id = (await fixture('evaluation_fixture', 'unread-results')).trim();
+    const look = async (name: string) => {
+      if (process.env.MV_CAPTURE_DIR)
+        await page.screenshot({ path: join(process.env.MV_CAPTURE_DIR, `${name}-${width}.png`) });
+    };
+    await page.setViewportSize({ width, height });
+    await page.goto(`/p/${id}/result`);
+    const title = page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true });
+    await expect(title).toBeVisible();
+    await expect(
+      page.getByText(/학습할 때의 평가에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지/),
+    ).toBeVisible();
+    await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+    await look('unread-result');
+
+    await page.goto(`/p/${id}/operate/model`);
+    const open = page.getByRole('button', { name: '운영 모델로 지정…' }).first();
+    await expect(open).toBeVisible();
+    await look('unread-models');
+    await open.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('저장된 평가 결과를 읽을 수 없습니다');
+    await expect(dialog).toContainText('놓친 불량이 몇 장인지 알 수 없습니다.');
+    await expect(dialog.getByRole('row', { name: /놓친 불량/ }).first()).toContainText(
+      '알 수 없음',
+    );
+    await expect(dialog).not.toContainText(/놓친 불량 0장|0장 놓침/);
+    await look('unread-choice');
+    // 사유 없이는 지정하지 않는다.
+    await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
+    await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(dialog).toContainText('지정 사유를 적으십시오.');
+    await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
+    await expect(
+      dialog.getByText(/서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오/),
+    ).toBeVisible();
+    await look('unread-choice-details');
+  });
+
 test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({
   page,
   request,

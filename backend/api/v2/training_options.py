@@ -865,13 +865,14 @@ def classification_comparison(state):
     """Score and reopen category errors using the same frozen names and explicit renames."""
     from . import label_names, store, verdict
     normal = verdict.project_normal_classes(store.all_labels(state), state)
-    earlier = {label: {name.casefold() for name in names} for label, names in label_names.history(state)[0].items()}
-    good_names = {name.casefold() for name in (store.normal_names(state) or [])}
+    earlier = {label: {store.label_key(name) for name in names} for label, names in label_names.history(state)[0].items()}
+    good_names = {store.label_key(name) for name in (store.normal_names(state) or [])}
 
     def misclassified(truth, prediction):
         # Treat only an explicit rename as the same class, never two unrelated good-sounding names.
-        return truth != prediction and prediction.casefold() not in earlier.get(truth, ()) and not (
-            truth in normal and truth.casefold() in good_names and prediction.casefold() in good_names)
+        actual, said = store.label_key(truth), store.label_key(prediction)
+        return actual != said and said not in earlier.get(truth, ()) and not (
+            truth in normal and actual in good_names and said in good_names)
 
     return normal, misclassified
 
