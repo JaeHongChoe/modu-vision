@@ -488,7 +488,9 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(notice).toContainText(
     '합격 판정을 거둔 사진 1장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.',
   );
-  await expect(notice).toContainText('사본을 현재 판정의 폴더로 아직 옮기지 못했습니다.');
+  await expect(notice).toContainText(
+    '사진 1장의 사본을 현재 판정의 폴더에서 확인하지 못했습니다. 판정은 저장되었지만 사본을 아직 옮기지 못했거나, 그 폴더의 파일이 사본과 다릅니다.',
+  );
   await expect(notice).toContainText('그 밖에 2장의 사본은 현재 판정의 폴더로 옮겼습니다.');
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(2);

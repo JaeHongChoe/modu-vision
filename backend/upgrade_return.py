@@ -740,6 +740,17 @@ STAYS = {
     "copy_replaced": "옮기는 동안 같은 이름의 다른 파일이 저장되어 그 파일을 그대로 둠",
     "copy_replaced_moved": "옮기는 동안 같은 이름의 다른 파일이 저장되어 사본 대신 그 파일이 옮겨짐",
 }
+# Why the kept data gives the photo no pass (``_unfinished``). None: its verdict there is another one, or none is there.
+NO_PASS = {
+    None: "되돌린 데이터에서는 합격이 아닌 사진입니다.",
+    "alone": "되돌린 데이터에 한 사람의 합격만 있고 두 번째 사람의 확인이 없는 사진입니다.",
+    "differs": "되돌린 데이터에서 두 번째 사람이 합격에 동의하지 않은 사진입니다.",
+    "repeats": "다른 검사의 합격을 이어받았을 뿐 이 검사에서 사람이 판정하지 않은 사진입니다.",
+    "unclear": "두 사람이 확인했는지를 되돌린 데이터에서 읽을 수 없는 사진입니다.",
+}
+# The versions up to 2026-12-21 show a pass that waits for its second person as a pass. This name in this file tells them
+# from the later ones.
+HOLDS = "unconfirmed_passes", "backend/api/v2/review_claims.py"
 
 
 def _outputs(data):
@@ -817,8 +828,44 @@ def _kept_folders(ledger, run):
     return found
 
 
-def _kept_verdicts(ledger, run):
-    """{photo: the folder of its verdict} of the kept ledger. A person's defect counts whatever the record was given."""
+def _unfinished(body, run, photo, state):
+    """Why this kept pass is none (a key of ``NO_PASS``), or None: it stands. One rule for every version, from the kept
+    data alone (R179): with the two-person check on, a person's pass needs an agreement with the decision that stands. A
+    manager's settlement is an end. A pass that repeats the decision of another record has no word of its own.
+    ``decision_records.pass_held`` is not asked: it holds every pass that two people completed up to 2026-12-19."""
+    if body.get("decisionSourceRun") or body.get("carriedDecision"):
+        return "repeats"
+    if body.get("humanVerdict") != "OK":
+        return None   # the model's
+    if state is None:
+        return "unclear"
+    percent = state.get("secondCheckPercent", 0)
+    if type(percent) is int and percent == 0:   # review_claims.percent
+        return None
+    history, answers = body.get("overrideHistory"), state.get("reviewResults")
+    if (not isinstance(history, list) or not history or not all(isinstance(entry, dict) for entry in history)
+            or not isinstance(answers, (dict, type(None)))):
+        return "unclear"
+    last = stands = history[-1]
+    if last.get("event") in ("undo", "disagreement"):   # history_entries.checked_entry
+        stands = next((entry for entry in reversed(history) if entry.get("stands")), last)
+    if stands.get("decision") != "OK" or not stands.get("revision"):
+        return "unclear"
+    if stands.get("event") == "settlement":
+        return None
+    if stands.get("event") not in ("decision", "undo"):
+        return "unclear"
+    answer = (answers or {}).get(f"second/inspection/{run}-{photo}/{stands['revision']}")
+    action = answer.get("action") if isinstance(answer, dict) else None
+    if action == "agree":
+        return None
+    # A disagreement with a decision that stands again was withdrawn.
+    return "differs" if action == "disagree" and stands is last else "alone"
+
+
+def _kept_verdicts(ledger, run, state):
+    """{photo: (the folder of its verdict, why a pass is none)} of the kept ledger. A person's defect counts whatever the
+    record was given."""
     found = {}
     if ledger is None or not ledger.is_file():
         return found
@@ -829,18 +876,20 @@ def _kept_verdicts(ledger, run):
             try:
                 body, photo = json.loads(body), int(identifier.rpartition("-")[2])
                 verdict = REJECT if body.get("humanVerdict") == "NG" else body.get("verdict")
-                found[photo] = {PASS: PASS, "OK": PASS, REJECT: REJECT, "NG": REJECT}.get(verdict, REVIEW)
+                folder = {PASS: PASS, "OK": PASS, REJECT: REJECT, "NG": REJECT}.get(verdict, REVIEW)
+                why = _unfinished(body, run, photo, state) if folder == PASS else None
+                found[photo] = (REVIEW if why else folder, why)
             except upgrade_changes.READING:
                 continue  # unknown
     return found
 
 
-def _copy_losses(ledger, ledger_before, earlier, outputs, add):
+def _copy_losses(ledger, ledger_before, earlier, state, outputs, add):
     """The files in a pass folder whose photo is no pass by the kept data, each with the folder it belongs in then
     (``target``). The verdict decides, not only the place on record: a rejection can still have waited for its folder. Where
     the kept data has a ledger, only a verdict in it that can be read keeps a copy in the pass folder: a receipt proves that
     the program put the file there, and not that the part passes. (Every release with a ledger writes the verdict with the
-    result of the photo, and so before any copy.)"""
+    result of the photo, and so before any copy.) ``state``: the kept settings, or None when they cannot be read."""
     def place(row):
         return row["folder"], row.get("snapshot") or "", row["name"]
     listed, known = {place(row) for row in _listed_passes(ledger_before) if row["sure"]}, {}
@@ -848,12 +897,12 @@ def _copy_losses(ledger, ledger_before, earlier, outputs, add):
     for row in _listed_passes(ledger):
         run, photo, snapshot = row.get("run"), row.get("pid"), row.get("snapshot") or ""
         if run not in known:
-            known[run] = (_kept_folders(ledger_before, run), _kept_verdicts(ledger_before, run),
+            known[run] = (_kept_folders(ledger_before, run), _kept_verdicts(ledger_before, run, state),
                           _receipts(earlier, run) if run else set())
         folders, verdicts, receipts = known[run]
         folder = folders.get((photo, snapshot)) or (
             PASS if (snapshot, photo) in receipts or place(row) in listed else None)
-        verdict = verdicts.get(photo)
+        verdict, why = verdicts.get(photo, (None, None))
         if folder in (None, PASS):
             folder = verdict or (REVIEW if judged else folder) or REVIEW
         if folder == PASS:
@@ -862,7 +911,8 @@ def _copy_losses(ledger, ledger_before, earlier, outputs, add):
         path = "/".join(filter(None, (output or f"출력 폴더 ‘{row['folder']}’", snapshot, PASS, row["name"])))
         # Told, and no reason against a return by itself: that one must not leave the line without a server.
         add(COPY, path, output=row["folder"], name=row.get("photo"), sure=row["sure"], told=True, run=run, pid=photo,
-            snapshot=snapshot, file=row["name"], target=folder if folder in (REJECT, REVIEW) else REVIEW)
+            snapshot=snapshot, file=row["name"], target=folder if folder in (REJECT, REVIEW) else REVIEW,
+            **({"noPass": why} if why and folder != REJECT else {}))
 
 
 def _ask_copies(data, rows, note=None):
@@ -887,6 +937,21 @@ def _ask_copies(data, rows, note=None):
     if note:
         return read(note.read_text(encoding="utf-8")) if note.exists() else done
     return read(getattr(answer, "stdout", None) or "")
+
+
+def _say_what_is_shown(facts, rows):
+    """``shown`` of each copy that leaves although its kept record says pass: does the version that comes back show the
+    photo as a pass? True, False, or None: not known. A repeated pass was one in every version that kept it."""
+    rows = [row for row in rows if row.get("noPass")]
+    if not rows:
+        return
+    try:
+        found = subprocess.run(["git", "grep", "-q", HOLDS[0], facts["previous"], "--", HOLDS[1]], cwd=facts["checkout"],
+                               capture_output=True).returncode
+    except (OSError, KeyError):
+        found = None
+    for row in rows:
+        row["shown"] = row["noPass"] == "repeats" or {0: False, 1: True}.get(found)
 
 
 def _look_at_copies(data, rows):
@@ -943,7 +1008,7 @@ def _project_losses(project, earlier, ledger_before, outputs, add):
     add.part("자동 불합격 중지", _stop_losses, ledger, ledger_before, add)
     add.part("사진", _photo_losses, project, earlier, add)
     add.part("작업", _job_losses, project, earlier, add)
-    add.part("`합격` 폴더의 사본", _copy_losses, ledger, ledger_before, earlier, outputs, add)
+    add.part("`합격` 폴더의 사본", _copy_losses, ledger, ledger_before, earlier, states[1], outputs, add)
 
 
 def losses(data):
@@ -973,6 +1038,7 @@ def losses(data):
         _project_losses(project, earlier, before.get(project.name), outputs,
                         _Losses(rows, project.name, title, since))
     rows = _look_at_copies(data, rows)
+    _say_what_is_shown(facts, rows)
     return sorted(rows, key=lambda row: not row.get("reject")) + upgrade_changes.compare(data, kept)
 
 
@@ -1012,25 +1078,44 @@ def _why(code):
 
 def _copy_text(rows, most=None, done=False):
     """The copies in the pass folders that are no pass by the kept data. A site may ship from there, so the files are named
-    and not only counted: first those that stay. ``done``: after the return."""
+    and not only counted: first those that stay, and each reason with a count of its own. ``done``: after the return."""
     copies, lines = [row for row in rows if row["kind"] == COPY], []
 
     def named(found, title, more):
-        if found:
-            lines.append(title)
-            lines.extend(f"- {upgrade_changes.plain(row['id'], 4096)}{more(row)}" for row in found[:most])
-            if most is not None and len(found) > most:
-                lines.append(f"  … 나머지 {len(found) - most:,}장은 전체 목록에 있습니다.")
+        for why, reason in NO_PASS.items():
+            group = [row for row in found if row.get("noPass") == why]
+            if group:
+                lines.append(title.format(len(group), reason))
+                lines.extend(f"- {upgrade_changes.plain(row['id'], 4096)}{more(row)}" for row in group[:most])
+                if most is not None and len(group) > most:
+                    lines.append(f"  … 나머지 {len(group) - most:,}장은 전체 목록에 있습니다.")
     stays = [row for row in copies if row["stays"] not in (None, "gone")]
     gone, moves = ([row for row in copies if row["stays"] == state] for state in ("gone", None))
-    named(stays, f"{'출력' if done else '되돌려도 출력'} 폴더의 {PASS} 폴더에 사본 {len(stays):,}장이 그대로 남습니다. 되돌린 데이터에서는 "
-          "합격이 아니며 서버가 옮기지 못하므로 라인 입력을 열기 전에 빼십시오.",
+    named(stays, f"{'출력' if done else '되돌려도 출력'} 폴더의 {PASS} 폴더에 사본 {{:,}}장이 그대로 남습니다. {{}} 서버가 옮기지 못하므로 "
+          "라인 입력을 열기 전에 빼십시오.",
           lambda row: ("" if row["sure"] else " (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)") + f" · {_why(row['stays'])}")
-    named(gone, f"되돌린 데이터에서 합격이 아닌 사본 {len(gone):,}장이 {PASS} 폴더에 없습니다. 이미 가져갔을 수 있으므로 해당 부품을 "
-          "찾아 확인하십시오.", lambda row: "")
-    named(moves, f"{'되돌리면서' if done else '되돌리면'} {PASS} 폴더의 사본 {len(moves):,}장을 {'뺐습니다' if done else '뺍니다'}. 되돌린 "
-          "데이터에서는 합격이 아닌 사진입니다.", lambda row: f" → {row.get('put') or row['target']}")
+    named(gone, f"목록에 있는 사본 {{:,}}장이 {PASS} 폴더에 없습니다. {{}} 이미 가져갔을 수 있으므로 해당 부품을 찾아 확인하십시오.",
+          lambda row: "")
+    named(moves, f"{'되돌리면서' if done else '되돌리면'} {PASS} 폴더의 사본 {{:,}}장을 {'뺐습니다' if done else '뺍니다'}. {{}}",
+          lambda row: f" → {row.get('put') or row['target']}")
+    shown = [row for row in moves if row.get("shown", False) is not False]
+    if shown:
+        repeats = {row["noPass"] == "repeats" for row in shown}
+        kinds = [text for repeated, text in ((False, "두 번째 사람이 확인하지 않은 합격"), (True, "이어받은 합격")) if repeated in repeats]
+        ends = "할 수 있습니다" if any(row["shown"] is None for row in shown) else "합니다"
+        lines.append(f"이전 버전은 {'과 '.join(kinds)}도 합격으로 보므로, 파일을 {REVIEW} 폴더로 옮겨도 그 사진 {len(shown):,}장을 "
+                     f"합격으로 표시{ends}.")
     return lines
+
+
+def _left_to_do(rows):
+    """What a person has to do about the copies after a return, in one line: the lists are long, and the line that asks for
+    it stands above them (``deploy/upgrade`` prints this one last)."""
+    stays = sum(row["stays"] not in (None, "gone") for row in rows)
+    gone = sum(row["stays"] == "gone" for row in rows)
+    asked = [*([f"{PASS} 폴더에 그대로 남은 사본 {stays:,}장을 빼십시오."] if stays else []),
+             *([f"{PASS} 폴더에 없는 사본 {gone:,}장의 부품을 찾아 확인하십시오."] if gone else [])]
+    return " ".join(["라인 입력을 열기 전에 할 일이 있습니다.", *asked, "파일의 경로는 위 목록에 있습니다."]) if asked else None
 
 
 def loss_text(rows):
@@ -1301,7 +1386,8 @@ def put_back(data, checkout, accepted=None):
             again = Path(json.loads((code / SEAL).read_text(encoding="utf-8"))["again"])
             text = again.read_text(encoding="utf-8")
             again.write_text(text.replace(planned, "\n".join(_copy_text(facts["copies"], done=True)), 1), encoding="utf-8")
-            facts.update(copies=[], copiesTold=_copy_text(facts["copies"], COPIES_SHOWN, done=True))
+            facts.update(copies=[], copiesTold=_copy_text(facts["copies"], COPIES_SHOWN, done=True),
+                         leftToDo=_left_to_do(facts["copies"]))
             write_record(data, checkout, facts)
         # The tool found no local change before it started, so whatever differs now is the upgrade's own.
         # What counts is what lies there afterwards. Git ends badly over a file it could not replace even when that file
@@ -1347,6 +1433,8 @@ def put_back(data, checkout, accepted=None):
         notes.append(f"이전 커밋 {facts['previous'][:12]} · 판정 기록 {sum(found.values()):,}건 확인")
         if again := json.loads((code / SEAL).read_text(encoding="utf-8")).get("again"):
             notes.append(f"again {again}")
+        if facts.get("leftToDo"):
+            notes.append(f"last {facts['leftToDo']}")
         if reinstall:
             notes.append("reinstall")
     return aside, notes

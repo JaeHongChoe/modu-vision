@@ -12,12 +12,12 @@ import time
 import pytest
 
 from backend.api.v2 import copy_records, decision_records, inspection, inspection_retention, live_copies as live, store
+from backend.tests.output_copies import NAME, publish, site  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
     PASS, REJECT, REVIEW, a_round_of_the_loop, a_stopped_copy, floor, ledger_goes, until,
 )
 from backend.tests.test_copy_retention_2026_12_22 import opened
-from backend.tests.test_crosscheck_deletion_2026_12_24 import NAME, publish, site  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)

@@ -3,6 +3,7 @@
 The copies are real files in a registered output folder, and the moves are made by the program that a return starts."""
 from contextlib import closing
 import json
+from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
@@ -12,9 +13,7 @@ import pytest
 
 from backend import upgrade_return as undo
 from backend.api.v2 import copy_records, live_copies as live
-from backend.tests.test_crosscheck_deletion_2026_12_24 import (  # noqa: F401
-    drain, publish, pytestmark, site,
-)
+from backend.tests.output_copies import drain, publish, pytestmark, site  # noqa: F401
 
 RUN = "a" * 32
 CUT = '{"verdict": "합'
@@ -252,3 +251,34 @@ def test_a_program_that_cannot_move_them_stops_no_return(site, monkeypatch):  # 
     asked, told, written = made.back()
     assert made.places(1) == [live.PASS]
     assert all("사본 1장이 그대로 남습니다" in text and name(1) in text for text in (asked, told, written))
+
+
+def test_what_a_person_has_to_do_is_said_last(site, monkeypatch, tmp_path):  # noqa: F811
+    """The lists before it can be many screens long. The function is the one of ``deploy/upgrade``."""
+    made = Return(site, monkeypatch, {pid: (live.REJECT, live.REJECT) for pid in (1, 2, 3)})
+    (made.out / live.PASS / name(1)).unlink()
+    (made.out / live.PASS / name(2)).write_bytes(b"of somebody else")
+    _, told, _ = made.back()
+    (tmp_path / "told").write_text(f"{told}\naside {tmp_path}\n", encoding="utf-8")
+    (tmp_path / "return.json").write_text('{"previous": "abc"}')
+    source = (Path(undo.__file__).parents[1] / "deploy" / "upgrade").read_text(encoding="utf-8")
+    code = source[source.index("put_back() {"):]
+    done = subprocess.run(["bash", "-euo", "pipefail", "-c", f"""
+{code[:code.index(chr(10) + "}") + 2]}
+kept=$1 data=$1 checkout=$1 way=$1 controller=true mode=return confirmed=1
+tool() {{ if [[ $2 == put-back ]]; then cat "$kept/told"; fi; }}
+git() {{ return 1; }}
+start_service() {{ :; }}
+confirm_start() {{ :; }}
+put_back""", "bash", str(tmp_path)], capture_output=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+    *before, started, last = done.stdout.splitlines()
+    assert started.startswith("이전 버전으로 되돌리고") and not any(line.startswith("last ") for line in before)
+    assert last == (f"라인 입력을 열기 전에 할 일이 있습니다. {live.PASS} 폴더에 그대로 남은 사본 1장을 빼십시오. {live.PASS} 폴더에 없는 "
+                    "사본 1장의 부품을 찾아 확인하십시오. 파일의 경로는 위 목록에 있습니다.")
+
+
+def test_nothing_is_left_to_do_about_copies_that_were_moved(site, monkeypatch):  # noqa: F811
+    made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT)})
+    _, told, _ = made.back()
+    assert "\nlast " not in told

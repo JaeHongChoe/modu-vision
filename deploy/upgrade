@@ -141,13 +141,14 @@ lost_records() {  # writes the list, prints it, and leaves the digest in $digest
 }
 
 put_back() {  # code, runtimes and data together, then the old service. 0 once it answers again
-    local text aside again previous
+    local text aside again last previous
     previous=$(sed -n 's/.*"previous": "\([0-9a-f]*\)".*/\1/p' "$kept/return.json")
     "$controller" stop || true
     text=$(tool upgrade_return.py put-back "$data" "$checkout" "$@") || return $?  # said out loud: in a trap a bare return means the status before it
     aside=$(sed -n 's/^aside //p' <<< "$text")
     again=$(sed -n 's/^again //p' <<< "$text")
-    sed '/^aside /d; /^again /d; /^reinstall$/d' <<< "$text"
+    last=$(sed -n 's/^last //p' <<< "$text")
+    sed '/^aside /d; /^again /d; /^last /d; /^reinstall$/d' <<< "$text"
     if grep -qx reinstall <<< "$text" || { git cat-file -e "HEAD:backend/team_server.py" 2>/dev/null &&
             ! .team-backend/bin/python -c 'import backend.team_server' >/dev/null 2>&1; }; then
         echo "이전 버전의 실행 환경이 온전하지 않아 다시 설치합니다."
@@ -176,6 +177,7 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     else
         echo "이전 버전으로 되돌리고 서비스의 시작을 요청했습니다: $previous"
     fi
+    if [[ -n $last ]]; then echo "$last"; fi
 }
 
 start_service() { "$controller" start 9>&-; }  # the lock of this upgrade is not the service's
