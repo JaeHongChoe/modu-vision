@@ -3,7 +3,7 @@
 import pytest
 from httpx import Cookies
 
-from backend.api.v2 import review_claims, store
+from backend.api.v2 import pass_releases, review_claims, store
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_review_claude_astra_fix_2026_12_22 import finish, propose
@@ -88,9 +88,16 @@ class Second:
 
 @pytest.fixture
 def sent(monkeypatch):
-    """What each undo that reached the server said it expects to record."""
+    """What each undo that reached the server to be stored said it expects to record. The card itself only asks what the
+    undo would let count as passed (``pass_releases.asking``)."""
     said, ask = [], review_claims.require_records
-    monkeypatch.setattr(review_claims, "require_records", lambda expected, kind: said.append(expected) or ask(expected, kind))
+
+    def records(expected, kind):
+        if not pass_releases.only_asked():
+            said.append(expected)
+        return ask(expected, kind)
+
+    monkeypatch.setattr(review_claims, "require_records", records)
     return said
 
 

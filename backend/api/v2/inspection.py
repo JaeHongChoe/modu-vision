@@ -1946,12 +1946,12 @@ def attach_undo_records(db, request, jid, items):
 
 
 def settlement_of(db, state, jid, spec, pid, tables=None):
-    """The history of an inspected photo and what a manager is told about a disagreement on it
+    """The history of an inspected photo, what people said on it, and what a manager is told about a disagreement there
     (``opinions.settlement_state``). ``db``: the run with the ledger attached."""
     history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid), photo_recipe(db, spec, pid),
                                     tables=photo_history._tables(db) if tables is None else tables)
     events = opinions.with_agreements(history.actions(), jid, pid, state)
-    return history, opinions.settlement_state(opinions.read(opinions.from_fold(events)))
+    return history, events, opinions.settlement_state(opinions.read(opinions.from_fold(events)))
 
 
 def attach_settlements(db, request, jid, items):
@@ -1979,8 +1979,8 @@ def attach_settlements(db, request, jid, items):
         pid = item["id"]
         if pid not in found:
             continue
-        history, said = settlement_of(db, state, jid, spec, pid, tables)
-        item["settlement"] = said
+        history, events, item["settlement"] = settlement_of(db, state, jid, spec, pid, tables)
+        said = item["settlement"]
         if said and said["last"]:
             # Whoever settled can take that back while nobody has said anything since, whatever stands on the photo now
             # (``undoRecords`` speaks only of a photo with a decision).

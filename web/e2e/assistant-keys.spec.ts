@@ -116,7 +116,8 @@ const CASES: Case[] = [
       'Control+z',
       '0',
     ],
-    works: 'e',
+    // 도우미가 열려 있으면 편집 칸이 접혀 도구의 이름이 보이지 않는다. 사진이 넘어가는 것을 본다.
+    works: ']',
   },
   {
     name: '검사 영역',
@@ -163,7 +164,7 @@ const CASES: Case[] = [
       await expect(start).toBeVisible({ timeout: 20_000 });
       await start.click();
       await expect(main.getByText(/사진 \d+장을 처리했습니다/)).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('.proposal-current')).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator('.box.proposal').first()).toBeVisible({ timeout: 20_000 });
     },
     keys: ['a', 'e', 'r', 'n', 'p', 'c', 'Shift+N', 'Escape'],
     works: 'n',

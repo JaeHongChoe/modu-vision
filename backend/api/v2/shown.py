@@ -79,7 +79,7 @@ def assistant_app(app):
 def by_assistant(request):
     """What a history entry says of a decision that a person gave on a card of the assistant. Without it an entry says
     nothing of the way: those of earlier versions have none."""
-    return {"viaAssistant": True} if request.scope.get(ASSISTANT) else {}
+    return {"viaAssistant": True} if getattr(request, "scope", {}).get(ASSISTANT) else {}
 
 
 def _open(path, mode):

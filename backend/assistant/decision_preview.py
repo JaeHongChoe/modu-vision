@@ -435,7 +435,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
         if inspection.came_back(row, evidence, revision, jid, state.get("reviewResults", {})):
             view[RETURNED] = True
         if revision > 1 and not sorting:
-            _two_opinions(view, state, user, lambda: inspection.settlement_of(db, state, jid, spec, pid)[1],
+            _two_opinions(view, state, user, lambda: inspection.settlement_of(db, state, jid, spec, pid)[2],
                           *((evidence["disputedDecision"], evidence.get("disputedOpinion"))
                             if evidence.get("needsReview") and evidence.get("disputedDecision")
                             else (previous or "NG", "OK")))   # as ``ReviewMode`` names them
