@@ -117,7 +117,7 @@ def test_the_missing_file_comes_first_and_only_when_no_file_was_used():
 def test_a_person_who_switched_the_file_off_is_not_sent_to_the_administrator():
     """S360: the file is installed, so asking for it is the wrong advice."""
     sentence = NOTHING_LEARNED[SWITCHED_OFF_EXIT]
-    assert "관리자" not in sentence and sentence.index("가중치를 켜고") < sentence.index("사진을 늘리")
+    assert "관리자" not in sentence and sentence.index("가중치를 켜고") < sentence.index("사진을 늘려")
     ends = [nothing_learned_exit(recipe) for recipe in (
         dict(pretrained=False), dict(pretrained=False, pretrainedSwitchedOff=True), dict(pretrained=True),
         dict(pretrained=False, pretrainedSwitchedOff=True, advanced=dict(warmStart="job_1")))]

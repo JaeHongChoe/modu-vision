@@ -112,12 +112,12 @@ export function FailureReason({
     : own
       ? S.serverReasonNext(own, admin)
       : synthesis && (!failure || failure.code === 'unknown')
-      ? S.history.checkSynthesis
-      : dataBlocked && (!failure || failure.code === 'unknown')
-        ? S.checkDataFirst
-        : admin
-          ? cause.admin
-          : cause.member;
+        ? S.history.checkSynthesis
+        : dataBlocked && (!failure || failure.code === 'unknown')
+          ? S.checkDataFirst
+          : admin
+            ? cause.admin
+            : cause.member;
   return (
     <div className="stack-sm training-cause">
       <p>

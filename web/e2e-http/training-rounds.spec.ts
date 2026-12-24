@@ -280,9 +280,7 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 모든 �
   await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
   const { latestSearchId } = await api<{ latestSearchId: string }>(`/projects/${id}`);
   const search = await api<SearchJob>(`/projects/${id}/jobs/${latestSearchId}`);
-  expect(search.candidates.map((c) => c.state)).toEqual(
-    fromNothing ? ['done'] : ['done', 'done'],
-  );
+  expect(search.candidates.map((c) => c.state)).toEqual(fromNothing ? ['done'] : ['done', 'done']);
   test.info().annotations.push({ type: 'sample', description: `${search.elapsedSeconds}s` });
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   await capture(page, 'sample-result');

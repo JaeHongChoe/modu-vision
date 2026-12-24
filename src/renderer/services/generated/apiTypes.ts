@@ -789,6 +789,9 @@ export type ComparedModel = {
   notRecomputed?: number | null;
   modelId: string;
   defects?: number | null;
+  goods?: number | null;
+  rejectedGoods?: number | null;
+  locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;
   orientedMetrics?: OrientedMetrics | null;
@@ -4152,7 +4155,7 @@ export type RoutedCounts = {
 export type RoutingForecast = {
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
   auditPercent: number;
   basis?: "random_within_training";
   regionMismatch?: "held" | "evaluated" | null;
@@ -4584,7 +4587,7 @@ export type TrainingDeviceState = {
 };
 
 export type TrainingFailure = {
-  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "unknown";
+  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "unknown";
   detail?: string | null;
 };
 

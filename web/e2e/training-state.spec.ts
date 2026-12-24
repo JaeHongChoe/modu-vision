@@ -149,7 +149,9 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await expect(notice).toContainText('운영 사용을 막고');
   await expect(notice.locator('dd').last()).toHaveText('시험·운영 검사 시작 불가');
   await expect(notice).toContainText('시험 불량 사진 120장 중 3장');
-  await expect(notice).toContainText('불량 사진 800장으로 학습한 모델도 시험 불량 사진 120장 중 12~23장');
+  await expect(notice).toContainText(
+    '불량 사진 800장으로 학습한 모델도 시험 불량 사진 120장 중 12~23장',
+  );
   await expect(notice).toContainText('합격으로 본 사진은 모두 사람이 확인');
   // 만들기 전에 승인된 파일이 없다고 경고하고 등록 화면으로 가는 길을 준다
   const warning = main.getByTestId('pretrained-create-warning');

@@ -119,7 +119,9 @@ for (const labels of [
       await expect(page.getByText('학습 방식')).toHaveCount(0);
       await atBothSizes(page, `start-${labels.length}-nothing`, scratch);
     } else {
-      await expect(few).toContainText(weak.fewPhotos.body('양품', 24));
+      // 장수가 같으면 어느 이름표를 들어도 맞다.
+      const said = await few.textContent();
+      expect(labels.filter((l) => said?.includes(weak.fewPhotos.body(l, 24)))).toHaveLength(1);
       await expect(scratch).toHaveCount(0);
       await expect(page.getByText('학습 방식')).toHaveCount(1);
       await atBothSizes(page, `start-${labels.length}-few`, few);
@@ -146,7 +148,11 @@ test('고급 학습: 모든 모델에 파일 상태가 있고, 가중치를 끄�
   expect((await states.allTextContents()).sort()).toEqual(
     models
       .map((m) =>
-        m.weightLicence.status === 'unused' ? file.unused : m.pretrainedAvailable ? file.yes : file.no,
+        m.weightLicence.status === 'unused'
+          ? file.unused
+          : m.pretrainedAvailable
+            ? file.yes
+            : file.no,
       )
       .sort(),
   );

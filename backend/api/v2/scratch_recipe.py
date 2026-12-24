@@ -77,13 +77,14 @@ def facts(state, defaults, options=None):
 
 def choice(request, project, state):
     """For the advanced settings: what a start of an EfficientNet model without pretrained weights would be."""
-    from . import routes
+    from . import routes, store
     from .errors import ApiV2Error
     from .training_options import Advanced
 
     try:
-        defaults = routes._training_request(request, {**project, "source_dataset_dir": ""}, "fast", model="recipe",
-                                            input_state=state, advanced=Advanced(pretrained=False)).config_overrides or {}
+        defaults = routes._training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))}, "fast",
+                                            model="recipe", input_state=state,
+                                            advanced=Advanced(pretrained=False)).config_overrides or {}
     except ApiV2Error:
         return None
     if defaults.get("engine") != "getitune":

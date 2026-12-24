@@ -108,6 +108,13 @@ def test_a_value_somebody_typed_stays_and_an_empty_one_follows_the_rule(server_o
     assert resolved(warmStart="job_" + "0" * 32)[0]["epochs"] == 5
 
 
+def test_the_advanced_settings_know_the_length_of_a_start_from_nothing(server_of, tmp_path):
+    # As the catalogue calls it: a project of the store has no folder of training photos of its own yet.
+    project = dict(task="classification", project_dir=str(tmp_path))
+    assert scratch_recipe.choice(server_of("cuda:0", file=True), project, photos(24)) == dict(
+        photos=34, rounds=35, batchSize=16, minimumSteps=100)
+
+
 def test_the_page_names_the_file_that_would_change_the_training(server_of, monkeypatch):
     request = server_of("cpu")
     # The fast classification is the default for two or more labels (R224), and the server's setting does not concern
