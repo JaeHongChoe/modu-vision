@@ -202,13 +202,7 @@ def waits(db, identifier, body):
     row = db.execute("select said,agreed from mes.restored_records where id=?", (identifier,)).fetchone()
     if row is None or row[1]:
         return False
-    history = (record_recovery.readable(body) or {}).get("overrideHistory")
-    acts = [(entry.get("revision", place), entry, entry["act"]) for place, entry in enumerate(history, 1)
-            if isinstance(entry, dict) and isinstance(entry.get("act"), dict)] if isinstance(history, list) else []
-    undone = [act.get("target") for _, _, act in acts if act.get("kind") == verdicts.UNDO]
-    new = {(str(entry.get("actor")), entry["at"]) for revision, entry, act in acts if revision not in undone
-           and act.get("kind") in (verdicts.DECIDE, verdicts.AGREE, verdicts.SETTLE)}
-    return not new - {tuple(word) for word in json.loads(row[0])}
+    return not _decided(record_recovery.readable(body) or {}) - {tuple(word) for word in json.loads(row[0])}
 
 
 def marked(db, identifier):

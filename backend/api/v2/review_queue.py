@@ -954,7 +954,7 @@ def _agreements(project):
     for a restored record: an agreement that was not stored after all must release no pass."""
     agreed = []
     yield agreed
-    for identifier in ():
+    for identifier in agreed:
         decision_records.agreement_stored(store.v2_dir(project), identifier)
 
 
