@@ -134,6 +134,48 @@ def test_board_columns_page_on_the_server(server, project):
     assert page(api, project, filter={}, bin="", limit=5)["items"] == []
 
 
+def test_photo_name_order_precedes_pagination_and_matches_filtered_selection(server, project):
+    from backend.api.v2 import photo_pages
+
+    app, api = server
+    root = base(project)
+    # All files in one folder drop can have the same arrival time. Deliberately make the stored
+    # arrival order the reverse of the label's file order so sorting just the current page fails.
+    with photo_pages.connection(scoped(app, project)) as db:
+        ordered = db.execute("SELECT id FROM photos ORDER BY filename,id").fetchall()
+        for i, (pid,) in enumerate(ordered):
+            db.execute("UPDATE photos SET added=? WHERE id=?", (-i, pid))
+    expected = [k for k, in ordered]
+    assert [r["id"] for r in photos(api, project)["items"]] == expected[::-1]
+    chunk = photos(api, project, limit=3, order="name")
+    cursor = chunk["nextCursor"]
+    assert cursor.startswith("name:p_") and ".png" not in cursor
+    items = list(chunk["items"])
+    while chunk["nextCursor"]:
+        chunk = photos(api, project, limit=3, order="name", cursor=chunk["nextCursor"])
+        items.extend(chunk["items"])
+    assert [row["id"] for row in items] == expected
+    assert [row["name"] for row in items] == sorted(names(api, project), key=str.casefold)
+    assert [r["id"] for r in photos(api, project, limit=3, order="name", cursor="6")["items"]] == expected[6:9]
+    for label in ("OK", "NG"):
+        members = [row["id"] for row in items if row["label"] == label]
+        assert [row["id"] for row in photos(api, project, label=label, order="name")["items"]] == members
+        body = dict(filter={"q": "-"}, order="name", bin=label, limit=3)
+        first = page(api, project, withIds=True, **body)
+        rows = list(first["items"])
+        part = first
+        while part["nextCursor"]:
+            part = page(api, project, cursor=part["nextCursor"], **body)
+            rows.extend(part["items"])
+        assert [r["id"] for r in rows] == first["ids"] == members
+        assert first["labels"] == [label] * len(members)
+        assert first["selectionRevision"] == page(api, project, withIds=True, bin=label)["selectionRevision"]
+    for args in ({"cursor": cursor}, {"order": "name", "cursor": "name:p_" + "0" * 32},
+                 {"order": "name", "cursor": "name:invalid"}, {"order": "unsupported"}):
+        assert api.get(root + "/photos", params=args).status_code == 422
+        assert api.post(root + "/photo-search", json=args).status_code == 422
+
+
 def test_exclude_restore_and_purge_keep_the_photo_whole(server, project):
     app, api = server
     from backend.api.v2 import store

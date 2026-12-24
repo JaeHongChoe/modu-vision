@@ -205,7 +205,9 @@ def test_old_project_migrates_and_cancels_waiting_slot(tmp_path, server):
         split="train",
     )
     store.state_file(project).write_text(json.dumps(old), encoding="utf-8")
-    assert store.read_state(project) == old
+    # R6-4 (adjusted by the worker): the catalogue carries the state's revision from the migration on.
+    migrated = store.read_state(project)
+    assert migrated.pop("stateRevision") == 0 and migrated == old
     _, api = server
     base = "/api/v2/projects/" + create(api)
     jid = api.post(base + "/imports/reserve").json()["id"]
