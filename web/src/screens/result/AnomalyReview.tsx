@@ -7,7 +7,7 @@ import { usePersonName } from '../TeamSession';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { record as REC } from '../../messages.record';
 import { ApiError, useAnomalyChange, useJudgePhoto, type Photo, type Project } from '../../api';
-import type { AnomalyPhoto, AnomalyPrediction, AnomalyResults } from '../../api/anomaly';
+import type { AnomalyPhoto, AnomalyResults } from '../../api/anomaly';
 import type { PassEvidence } from '../../api/passEvidence';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -16,6 +16,7 @@ import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { HeatmapControls, HeatmapImage } from '../../components/HeatmapOverlay';
 import { Tag } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
@@ -29,6 +30,7 @@ import {
   missStatement,
   previewAnomalyCounts,
   scoreDigits,
+  scoreRelation,
   thresholdRange,
   moveThreshold,
   thresholdFormatter,
@@ -161,10 +163,13 @@ function unverified(facts: AnomalyResults, evidence: PassEvidence | null): boole
 function useAnomalyScore(facts: AnomalyResults) {
   const digits = useMemo(
     () =>
-      scoreDigits([
-        ...facts.photos.map((p) => p.score).filter((s): s is number => s !== null),
-        facts.threshold,
-      ]),
+      scoreDigits(
+        [
+          ...facts.photos.map((p) => p.score).filter((s): s is number => s !== null),
+          facts.threshold,
+        ],
+        [facts.threshold, facts.failThreshold],
+      ),
     [facts],
   );
   return { digits, fmt: (n: number) => formatScore(n, digits) };
@@ -527,6 +532,7 @@ function PhotoGroup({
       <div className={compact ? 'anomaly-grid' : 'wrongs'}>
         {visible.map((p) => {
           const photo = photoOf(p);
+          const relation = scoreRelation(p.score, threshold, fmt);
           const thumb = (
             <button
               type="button"
@@ -551,6 +557,7 @@ function PhotoGroup({
                 <span className="muted">
                   {p.score === null ? M.scoreMissing : fmt(p.score)} ·{' '}
                   {p.split === 'test' ? M.splitTest : M.splitVal}
+                  {relation && ` · ${relation}`}
                 </span>
               </figcaption>
             </figure>
@@ -610,14 +617,14 @@ function PhotoFacts({
       </VerdictBadge>
     </>
   );
+  const relation = scoreRelation(p.score, threshold, fmt);
   const score =
     p.score === null ? (
       M.scoreMissing
     ) : (
       <span title={M.scoreLine(String(p.score), String(threshold))}>
         {M.scoreLine(fmt(p.score), fmt(threshold))}
-        {fmt(p.score) === fmt(threshold) &&
-          ` · ${p.score === threshold ? M.scoreEqual : M.scoreRounded}`}
+        {relation && ` · ${relation}`}
       </span>
     );
   const split = p.split === 'test' ? M.splitTest : M.splitVal;
@@ -637,126 +644,6 @@ function PhotoFacts({
         {score} · {split}
       </p>
     </>
-  );
-}
-
-function HeatmapControls({
-  overlay,
-  opacity,
-  onOverlay,
-  onOpacity,
-}: {
-  overlay: boolean;
-  opacity: number;
-  onOverlay: (v: boolean) => void;
-  onOpacity: (v: number) => void;
-}) {
-  return (
-    <div className="heatmap-controls">
-      <label className="check">
-        <input type="checkbox" checked={overlay} onChange={(e) => onOverlay(e.target.checked)} />
-        {M.heatmap}
-      </label>
-      <label className="range-field">
-        {M.opacity}
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={5}
-          value={opacity}
-          disabled={!overlay}
-          onChange={(e) => onOpacity(e.target.valueAsNumber)}
-        />
-        <span className="small muted">{opacity}%</span>
-      </label>
-      <span className="small muted">{M.heatmapHint}</span>
-    </div>
-  );
-}
-
-/** 원본(또는 크게 보기용) 사진 위에 같은 크기의 이상 영역 PNG를 겹친다. 사진 비율을 지켜 두 장이 어긋나지 않는다. */
-function HeatmapImage({
-  src,
-  name,
-  heatmap,
-  opacity,
-  prediction,
-  fill = false,
-  outline = null,
-}: {
-  src: string;
-  name: string;
-  heatmap: string | null;
-  opacity: number;
-  prediction?: AnomalyPrediction;
-  fill?: boolean;
-  /** 크게 보기: 기준 이상 영역의 원본 해상도 경계(축소된 열지도에서 사라지는 작은 영역도 남는다). */
-  outline?: string | null;
-}) {
-  const [ratio, setRatio] = useState<number | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [outlineFailed, setOutlineFailed] = useState<string | null>(null);
-  const { width, height, regions } = prediction ?? {};
-  const r = ratio ?? (width && height ? width / height : 1);
-  return (
-    <div
-      className={fill ? 'heat-frame fill' : 'heat-frame'}
-      style={{ ['--ratio' as string]: String(r) }}
-    >
-      <div className="heat-image">
-        <img
-          src={src}
-          alt={name}
-          draggable={false}
-          onLoad={(e) => setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
-        />
-        {heatmap && failed !== heatmap && (
-          <img
-            className="heat-overlay"
-            src={heatmap}
-            alt={M.heatmap}
-            style={{ opacity: opacity / 100 }}
-            onError={() => setFailed(heatmap)}
-          />
-        )}
-        {outline && outlineFailed !== outline && (
-          <img
-            className="heat-overlay heat-outline"
-            src={outline}
-            alt=""
-            onError={() => setOutlineFailed(outline)}
-          />
-        )}
-        {heatmap && width && height && regions && (
-          <svg
-            className="heat-overlay"
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            {regions.map(({ x, y, w, h }, i) => (
-              <rect
-                key={i}
-                x={x}
-                y={y}
-                width={w}
-                height={h}
-                fill="none"
-                stroke="#fff"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-          </svg>
-        )}
-        {heatmap && failed === heatmap && (
-          <span className="heatmap-error small" role="status">
-            {M.heatmapFailed}
-          </span>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -930,11 +817,6 @@ function ThresholdCard({
             <p className="small muted">{M.factFailures(preview.processingFailures)}</p>
           )}
         </div>
-        {!frozen && project.passEvidence?.passCriterion?.exceptionEnabled && (
-          <p className="small" role="note">
-            {common.revokePassException}
-          </p>
-        )}
         <div className="threshold-acts">
           {frozen ? (
             <Button type="button" disabled={draft === initial} onClick={() => setDraft(initial)}>
