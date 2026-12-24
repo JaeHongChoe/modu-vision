@@ -9,9 +9,9 @@ import pytest
 from PIL import Image
 
 from backend import kept_line_photos
-from backend.api.v2 import anomaly, decision_records, field_learning, line_originals as photos, store
+from backend.api.v2 import anomaly, decision_records, field_learning, line_originals as photos, pass_stops, store, verdicts
 from backend.tests.test_api_v2 import png
-from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze, member_of
+from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze, ledger, member_of
 from backend.tests.test_line_originals import fresh, line, sha  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
@@ -53,12 +53,36 @@ def test_a_picture_in_the_catalogue_is_not_frozen_from_another_file(line):
     assert not store.read_state(line.project).get("fieldHoldout")
 
 
-def test_two_files_of_one_picture_with_two_answers_are_not_frozen(line):
+def two_answers(line):
+    """One picture in two files of one part: a person rejected the first and passed the second."""
     first = png(83)
     a = line.confirmed(first, "NG", partId="one")
     b = line.confirmed(other_file(first), "OK", name="part.bmp", partId="one")
     ids = [a["decisionId"], b["decisionId"]]
-    refused(line.field("holdout", decisionIds=ids, decisionRevisions=dict.fromkeys(ids, 1)), "conflicting_truth")
+    return b, lambda: line.field("holdout", decisionIds=ids, decisionRevisions=dict.fromkeys(ids, 1))
+
+
+def test_two_files_of_one_picture_with_two_answers_are_not_frozen(line):
+    """The pass reads as a re-check everywhere while the same picture is rejected (``rejected_elsewhere`` of
+    ``pass_stops``), so it is no confirmed photo."""
+    passed, freeze_both = two_answers(line)
+    refused(freeze_both(), "line_not_confirmed")
+    assert not store.read_state(line.project).get("fieldHoldout")
+    with decision_records.connection(store.v2_dir(line.project)) as db:
+        stops = pass_stops.Stops(line.project, store.metadata(line.project)[0], db)
+        assert stops.reason(ledger(line, passed)) == verdicts.CONFLICT
+    shown, = (row["decision"] for row in listed(line) if row["decision"]["decisionId"] == passed["decisionId"])
+    assert (shown["verdict"], shown["reasons"]) == ("재검", [verdicts.CONFLICT])
+
+
+def test_two_answers_for_one_picture_are_compared_under_the_lock_as_well(line, monkeypatch):
+    """The second line behind the rule above, which normally answers first: without that condition the two answers are
+    compared with each other under the project's lock."""
+    _, freeze_both = two_answers(line)
+    monkeypatch.setattr(pass_stops, "CONDITIONS", tuple(
+        one for one in pass_stops.CONDITIONS if one.name != "rejected_elsewhere"))
+    refused(freeze_both(), "conflicting_truth")
+    assert not store.read_state(line.project).get("fieldHoldout")
 
 
 def test_a_number_from_a_record_that_was_never_chosen_counts(line):
