@@ -1,6 +1,6 @@
 # Report: the review pages use what the photo stage knows (branch `fx-stagepages-1`, 2026-12-24)
 
-**Head of the code: `e8ccb5f87`.** The branch starts at `8cadbacdf` and holds `fx-stage-1` at `fafbafe41`, merged in two steps (`bd7df01e5`, `b98c3892b`).
+**Head of the code: `299a0c49a`.** The branch starts at `8cadbacdf` and holds `fx-stage-1` at `fafbafe41`, merged in two steps (`bd7df01e5`, `b98c3892b`), and `fx-secondcheck-1` at `4c1eb8729`, merged once (`299a0c49a`).
 
 The photo stage (`ZoomStage`) is the part of the screen that shows one photo. Since the branch `fx-stage-1` it can say how large the photo is shown, which parts were on the screen and whether the original arrived. This branch makes the three pages where a person confirms a verdict use these values: the review of an inspection (`ReviewMode`, "한 장씩 확인"), the second check (`SecondInspectionCheck`, "두 사람 확인") and the review of a line photo (`LineReview`, "라인 확인").
 
@@ -31,7 +31,7 @@ With each confirmation the server now also keeps what was on the screen. **No ve
 | `original` | the original did not arrive, or its size could not be read, or the page offers only a preview | the stage's `originalNotSeen` |
 | `judgement` | the pass goes against the model or an earlier person; on the line page always | the rule that was there before |
 
-If no reason holds, the first press records. If at least one holds, the first press records nothing, **one** notice lists all of them, and the second press records. There are never more than two presses, however many reasons hold. The rule is the same in the three pages: `ReviewMode.tsx:552`, `SecondInspectionCheck.tsx:302`, `LineReview.tsx:200`.
+If no reason holds, the first press records. If at least one holds, the first press records nothing, **one** notice lists all of them, and the second press records. There are never more than two presses, however many reasons hold. The rule is the same in the three pages: `ReviewMode.tsx:552`, `SecondInspectionCheck.tsx:303`, `LineReview.tsx:200`.
 
 - A pass at the fitted view is not asked for the reason `part`. It is asked for `original`.
 - A pass is **not** asked merely because the photo was never enlarged. The opening sentence and the mark of point 2 say that; the record of point 3 keeps it.
@@ -164,7 +164,7 @@ The list of keys (the "?" button) names N, L and G on every review page: `web/sr
 | Server, refusal | 프로젝트 담당자만 찾아야 하는 가장 작은 불량의 크기를 정할 수 있습니다. | a role that may not state the size |
 | List of keys | the three lines for N, L and G quoted under point 4 | every review page |
 
-**Two help texts corrected, for the term pass.** `web/src/messages.review.ts:187` (the line under the confirm buttons) and `web/src/messages.workscreen.ts:120` (the list of keys) said when a pass takes one press and when two. Since point 1 that was incomplete. Both now read: "모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 확대한 뒤 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더". The coordinator compared the old text on 22 branches; no other branch changes it.
+**Two help texts corrected, for the term pass.** `web/src/messages.review.ts:186` (the line under the confirm buttons) and `web/src/messages.workscreen.ts:120` (the list of keys) said when a pass takes one press and when two. Since point 1 that was incomplete. Both now read: "모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 확대한 뒤 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더". The coordinator compared the old text on 22 branches; no other branch changes it.
 
 ## For the manuals (not changed here)
 
@@ -184,7 +184,9 @@ In the table of keys of `quality.md` the line "`사진 보기`" gets `N`, `L` an
 
 ## At the merge
 
-Every file that existed before and is changed here. The files of the photo stage itself came with the merge of `fx-stage-1` and are not listed. The branches are those that the tool `who-changes` names on 2026-12-24.
+Every file that existed before and is changed here. The files of the photo stage itself came with the merge of `fx-stage-1` and are not listed. The branches are those that the tool `who-changes` names on 2026-12-24. `fx-secondcheck-1` is still named there, but its state `4c1eb8729` is already in this branch; only what it commits later is open.
+
+**The merge of `fx-secondcheck-1` (`299a0c49a`) has one hunk that is unlike both parents:** the parameters of `change_decision` in `backend/api/v2/inspection.py`, which now end in `records=None, seen=None`. That was also the only conflict. `undo_inspection` keeps its parameter `records` and both uses, `attach_second_checks` keeps its call of `review_claims.agreed_by`, and the undo of the second check sends `records` and does not touch `seen`. Running the two scripts that generate the types changes nothing. The files that came with that branch and are not changed here are listed in its own report (`secondcheck-report-2026-12-24.md`).
 
 | File | What changed | Branches that change the same file |
 |---|---|---|
@@ -227,7 +229,7 @@ Every file that existed before and is changed here. The files of the photo stage
 
 ## What I looked at myself
 
-I opened the real pages on the development server with photos I had made: 5,000x4,000 and 1,600x1,200 pixels, plain grey with a thin grid, no defect. A script opened each case at 1366x768 and 1920x1080, took a picture and measured the boxes. I read six of the 24 pictures myself and the measurements of all. The pictures are not in the repository. This was before the last merge of the photo stage; since then the tool bar rounds its number down, and nothing else in these pictures changes.
+**The review of an inspection.** I opened the real pages on the development server with photos I had made: 5,000x4,000 and 1,600x1,200 pixels, plain grey with a thin grid, no defect. A script opened each case at 1366x768 and 1920x1080, took a picture and measured the boxes. I read six of the 24 pictures myself and the measurements of all. The pictures are not in the repository. This was before the last merge of the photo stage; since then the tool bar rounds its number down, and nothing else in these pictures changes.
 
 | Case | 1366x768 | 1920x1080 |
 |---|---|---|
@@ -247,13 +249,42 @@ I opened the real pages on the development server with photos I had made: 5,000x
 - At 1366x768 the notice with both reasons pushes the help text under the buttons down, so its end has to be scrolled to. The buttons and the notice are fully visible.
 - Looking found one fault: the link to the settings stopped with the new card half below the window at 1366x768, because the cards above it filled later. This is corrected (`SmallestDefectCard.tsx`) and has a test.
 
-I did not look at a real defect on a real photo, at a screen with a display scale other than 100 %, or at the second check and the line page with my own eyes; those two pages are covered by the tests only.
+**The second check and the line page**, after the merge of `fx-secondcheck-1`, on a real server with accounts, with the same two kinds of photo and at both window sizes. The second check was opened by a second person with the role manager, once without the first verdict on the page ("합격", "불합격") and once with it ("판정에 동의", "다른 의견"; only the large photo). A script took 22 pictures of the second check and 16 of the line page and measured the boxes in all of them. I read three pictures of each page myself.
+
+| Case | Second check, 1366x768 | Second check, 1920x1080 | Line page, 1366x768 | Line page, 1920x1080 |
+|---|---|---|---|---|
+| Size unknown, 5,000x4,000 | "... 11%로 줄어 보입니다 ...", "축소 표시" | the same with 19% | the same with 13% | the same with 20% |
+| Size unknown, 1,600x1,200 | the same with 38% | the same with 64% | the same with 43% | the same with 69% |
+| 4 pixels, both photos | "... 보이지 않습니다 ...", "300%로 확대", "확대 필요" | the same | the same | the same |
+| Pass, whole photo seen | not opened | not opened | one notice with the sentence of the line page only | the same |
+| Pass, part seen | one notice: the part, then the sentence about the verdict | the same | the same | the same |
+| Pass, part seen and original missing (5,000x4,000) | one notice with all three sentences and one request | the same | not opened | not opened |
+| Size of the photo area while the opening sentence is shown | 952x467 | 1506x779 | 952x525 | 1506x837 |
+
+- On both pages neither the sentence nor the notice covers the photo, no visible text is cut, the tool bar stays in one line and the page itself does not scroll. The buttons and the whole notice are visible in every case.
+- The request names the button of the page: "‘합격’(P)", "‘판정에 동의’(A)" or "‘합격으로 확정’(P)".
+- **At 1366x768 the right column of the second check is longer than the window.** "맡기 해제" always lies below the edge, and the column has to be scrolled to reach it. This is so without a notice too; the notice pushes it further down by 37 to 126 pixels. On the line page this button is at the top and always visible.
+- "‘판정에 동의’(A)을 한 번 더 누르십시오" has the wrong particle after the button's name ("을" instead of "를"). The sentence was there before this branch and I did not change it; it belongs to the term pass.
+
+I did not look at a real defect on a real photo or at a screen with a display scale other than 100 %. The missing original on the line page is covered by the tests only.
 
 ## What ran
 
 "Server" is the development server. "Hosted" is a machine of the public test service; the number is that of the run. Nothing ran on the Mac.
 
-**After the last merge of the photo stage** (commit `544cd09d8`; the head differs from it only in line breaks of two files):
+**After the merge of `fx-secondcheck-1`** (commit `299a0c49a`):
+
+| What | Where | Result |
+|---|---|---|
+| Type check, lint, all unit tests of the web part, build | hosted 51488289906 | green |
+| The eleven specs of `web/e2e` named below | hosted 51488759035 | 137 passed |
+| `web/e2e-http`: `stage-pages`, `review-state`, `line-review`, `viewer`, `line-confirm-click` | hosted 51489484868 | 18 passed |
+| `web/e2e-team`: `second-check`, `second-check-undo`, `line-review`, `waiting-pass` | hosted 51492719549 | 6 passed |
+| The backend test files that name `visibleMs`, with `test_secondcheck_undo_2026_12_24`, and `test_smallest_defect_2026_12_24` | hosted | not finished when this was written |
+| `test_review_security_third_fx_verdictout_1_2026_12_22` | server | 1 passed, 1 expected failure |
+| The two scripts that generate the types of the interface | server | no difference to the files in the branch |
+
+**After the last merge of the photo stage** (commit `544cd09d8`; `e8ccb5f87` differs from it only in line breaks of two files):
 
 | What | Where | Result |
 |---|---|---|
@@ -262,8 +293,8 @@ I did not look at a real defect on a real photo, at a screen with a display scal
 | `web/e2e`: `stage-pages`, `review-dwell`, `review-state`, `review-steady`, `crosscheck-review-guard`, `review-claude-guard`, `second-check`, `adopt`, `stage`, `viewer`, `line` | server | 137 passed |
 | `web/e2e-http/stage-pages` (real backend, a small model trained for it) | server | 6 passed |
 | `web/e2e-http`: `stage-pages`, `review-state`, `line-review`, `viewer`, `line-confirm-click` | hosted 51478756363 | 18 passed |
-| The eleven specs of `web/e2e` named above, at the head | hosted 51482766199 | 137 passed |
-| `web/e2e-team`: `second-check`, `second-check-undo`, `line-review`, `waiting-pass`, at the head | hosted 51484628472 | 6 passed |
+| The eleven specs of `web/e2e` named above, at `e8ccb5f87` | hosted 51482766199 | 137 passed |
+| `web/e2e-team`: `second-check`, `second-check-undo`, `line-review`, `waiting-pass`, at `e8ccb5f87` | hosted 51484628472 | 6 passed |
 
 **Before that merge, at `e829a2053` or a commit named here.** The merge changed no backend file.
 
@@ -281,6 +312,6 @@ I did not look at a real defect on a real photo, at a screen with a display scal
 
 - The one failure in run 51456457552 was my own new test of the second check. It waited for a sentence the page does not have. It is corrected and passes.
 - One test of `stage.spec` ("조각: 다시 받기가 성공한 뒤에만 본 것이 늘고 값과 안내가 풀린다") failed once on the server before the last merge. It opens the stage's own test page, without code of this branch. It passed 16 of 16 times when repeated. The author of the stage has corrected the test since (`ff9088e9c`), and it passes after the merge.
-- The hosted web check (51463889839) stops at the formatting of `web/src/screens/inspection/SecondCheckNotice.test.tsx`. That file came with the base and `fx-secondcheck-1` works on it, so I did not change it. **The hosted web check stays red until it is formatted there.** Lint, types and unit tests are proven on the server instead.
+- The hosted web check (51463889839) stopped at the formatting of `web/src/screens/inspection/SecondCheckNotice.test.tsx`, a file that came with the base. `fx-secondcheck-1` has formatted it (`f96508ad4`), and **the hosted web check is green since the merge** (51488289906).
 
 **The whole backend suite was not run**, and neither were the browser specs that are not named here.
