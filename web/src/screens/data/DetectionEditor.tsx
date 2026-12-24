@@ -884,7 +884,7 @@ export function DetectionEditor({
   /** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다: 이 사진이 열려 있는 동안, 확인을 누를 때까지 보인다. */
   const droppedLine =
     edits.lostIn(photo.id) || leaving === photo.id ? (
-      <div key={photo.id} className="stored-dropped" role="alert">
+      <div key={photo.id} className="stored-dropped" data-keep-clear role="alert">
         <span>{L.storedDropped}</span>
         <Button
           size="sm"

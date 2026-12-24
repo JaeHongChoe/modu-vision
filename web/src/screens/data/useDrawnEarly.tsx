@@ -44,6 +44,7 @@ export function useDrawnEarly() {
     <div
       key={`${first.photo}:${first.cause}:${first.mark}`}
       className="stored-dropped"
+      data-keep-clear
       role="alert"
     >
       <span>{L.drawnEarly(first.photo, first.cause, first.mark === 'area')}</span>
