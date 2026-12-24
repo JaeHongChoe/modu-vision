@@ -359,11 +359,18 @@ for (const size of SIZES) {
           if (task === 'detection') {
             await expect(person.getByRole('button', { name: /^불량 없음/ })).toBeDisabled();
             await zoomToDefect(person, 4);
+            await expect(person.getByRole('button', { name: '+ 박스 추가' })).toBeDisabled();
+            const boxes = person.locator('.stage .box');
+            const at = await boxes.first().boundingBox();
             await drag(person, [DEFECT.x + 6, DEFECT.y + 6], [DEFECT.x + 40, DEFECT.y + 40]);
+            // 저장이 거절되기 전에 화면에서도 옮겨지지 않는다
+            expect(await boxes.first().boundingBox()).toEqual(at);
           } else {
             await person.locator('.zs-viewport').focus();
             await person.keyboard.press('Shift+N');
             await expect(person.locator('.toast')).toHaveText(OPEN_REQUEST);
+            await drag(person, [1_000, 1_000], [2_000, 1_600]);
+            await expect(person.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
           }
           await person.waitForTimeout(1_500);
           expect((await stored(page, plateOf)).revision).toBe(before.revision);

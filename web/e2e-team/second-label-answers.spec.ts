@@ -326,7 +326,7 @@ for (const size of SIZES) {
       await claim(second, name, /^두 사람 확인/);
       const photo = (await second.locator('p.lq-file').textContent()) ?? '';
       const other = /p[13]\.png/.test(photo) ? '정상' : '불량';
-      await second.getByRole('radio', { name: other, exact: true }).check({ force: true });
+      await second.getByRole('radio', { name: other, exact: true }).check();
       await second.getByRole('button', { name: '내 이름표 제출' }).click();
       await second.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
       await expect(second.locator('.lq-result')).toBeVisible();
