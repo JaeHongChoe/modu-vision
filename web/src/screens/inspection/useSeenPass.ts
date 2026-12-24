@@ -14,90 +14,10 @@ const CHECK_MS = 150;
 /** 사진 보기가 있는 화면이 넘기는 것. 사진 보기가 없는 화면은 null을 넘긴다. */
 export interface SeenSource {
   stage: RefObject<StageHandle | null>;
-  /** 사진 보기를 담은 칸 (확정 보호가 재는 칸과 같다) */
-  viewport: RefObject<HTMLElement | null>;
   /** 가장 작은 불량의 크기 (원본 픽셀). 모르면 null */
   smallest: number | null;
   /** 사진 위에 박스·영역이나 모델이 본 곳이 겹쳐 있다 */
   overlay: boolean;
-}
-
-/** 보는 자리. frame이 같을 때만 at의 차이가 사람이 움직인 것이다. */
-export interface Place {
-  /** 칸의 크기, 크기가 달라진 횟수, 원본 크기를 아는가 */
-  frame: string;
-  at: string;
-}
-const moved = (from: Place | null, to: Place | null) =>
-  from !== null && to !== null && from.frame === to.frame && from.at !== to.at;
-
-function placeOn(viewport: HTMLElement | null, original: boolean, resizes: number): Place | null {
-  const frame = viewport?.querySelector('.zs-viewport');
-  const photo = frame?.querySelector<HTMLElement>('.zs-content');
-  if (!frame || !photo) return null;
-  const { width, height } = frame.getBoundingClientRect();
-  // 창 크기가 바뀌거나 원본 크기가 늦게 오면 사진이 다시 놓인다. 이것은 사람이 움직인 것이 아니다. 도구 막대의 줄 수가
-  // 잠깐 바뀌면 칸은 처음 크기로 돌아와도 사진은 다른 자리에 놓이므로, 크기가 달라진 횟수도 견준다.
-  // 밝기·대비와 표시는 자리가 아니다: 놓인 자리와 크기만 견준다.
-  const { transform, left, top, width: size } = photo.style;
-  return {
-    frame: `${width}x${height}:${resizes}:${original}`,
-    at: [transform, left, top, size].join(),
-  };
-}
-
-/** 합격을 기다리는 동안 지켜보는 자리 */
-export interface Watch {
-  /** 견줄 자리. 칸이 달라져 새 자리를 아직 정하지 못했으면 null */
-  start: Place | null;
-  /** 달라진 칸에서 마지막으로 살핀 자리. moved: 그 칸에서 자리가 이미 한 번 달라졌다 */
-  next?: Place & { moved?: boolean };
-}
-
-/**
- * 살핀 자리 하나를 더한다. 사람이 사진을 움직였으면 null이다. 칸이 달라지면 사진은 조금 뒤에 다시 놓이므로,
- * 이어서 두 번 같은 자리일 때 그 자리를 새로 견줄 자리로 삼는다. 다시 놓이는 일은 칸마다 한 번이다: 같은 칸에서
- * 자리가 두 번 달라졌으면 사람이 움직인 것이다.
- */
-export function follow({ start, next }: Watch, now: Place | null): Watch | null {
-  if (!now) return { start, next };
-  if (start?.frame === now.frame) return moved(start, now) ? null : { start };
-  if (next?.frame !== now.frame) return { start: null, next: now };
-  if (next.at === now.at) return { start: now };
-  return next.moved ? null : { start: null, next: { ...now, moved: true } };
-}
-
-const sizeOf = (frame: Element) => {
-  const { width, height } = frame.getBoundingClientRect();
-  return `${width}x${height}`;
-};
-
-/** 사진 칸의 크기가 달라진 횟수와 마지막으로 달라진 때. 사진 보기는 그 조금 뒤에 사진을 다시 놓는다. */
-function useResizes(viewport: RefObject<HTMLElement | null> | null) {
-  const seen = useRef({ frame: null as Element | null, size: '', count: 0, at: 0 }).current;
-  const watch = useRef<ResizeObserver | null>(null);
-  // 사진마다 칸이 새로 생길 수 있어 그릴 때마다 같은 칸인지 본다.
-  useEffect(() => {
-    const frame = viewport?.current?.querySelector('.zs-viewport') ?? null;
-    if (frame === seen.frame) return;
-    watch.current?.disconnect();
-    seen.frame = frame;
-    if (!frame) return;
-    watch.current = new ResizeObserver(() => {
-      const size = sizeOf(frame);
-      if (size === seen.size) return;
-      Object.assign(seen, { size, count: seen.count + 1, at: performance.now() });
-    });
-    watch.current.observe(frame);
-  });
-  useEffect(
-    () => () => {
-      watch.current?.disconnect();
-      seen.frame = null;
-    },
-    [seen],
-  );
-  return seen;
 }
 
 interface Asked {
@@ -125,10 +45,9 @@ export function useSeenPass(
     shown.current = next;
     setAsked(next);
   }, []);
-  const first = useRef<{ judgement: boolean; watch: Watch; at: number } | null>(null);
+  const first = useRef<{ judgement: boolean; moves: number | null; at: number } | null>(null);
   const latest = useRef({ source, disarm });
   latest.current = { source, disarm };
-  const resizes = useResizes(source?.viewport ?? null);
 
   const look = useCallback(() => {
     const now = latest.current.source;
@@ -137,15 +56,11 @@ export function useSeenPass(
       : undefined;
   }, []);
 
-  const place = useCallback(
-    (view: ReturnType<typeof look>) =>
-      placeOn(
-        latest.current.source?.viewport.current ?? null,
-        view?.scaleBrowserPixels != null,
-        resizes.count,
-      ),
-    [resizes],
-  );
+  /**
+   * 사람이 사진을 움직인 일의 번호. 창이나 도구 막대가 달라져 사진이 다시 놓인 것은 들지 않는다. 사진 보기가 없으면 null이고,
+   * 새로 열린 사진 보기는 앞의 것과 다른 번호를 준다: 기다리는 사이에 보기가 없어지거나 새로 열려도 기다림은 끝난다.
+   */
+  const moves = useCallback(() => latest.current.source?.stage.current?.moves() ?? null, []);
 
   /** 지금 화면에 있는 것을 확정 기록에 남길 모양으로. 사진 보기가 없으면 undefined */
   const record = useCallback(
@@ -173,20 +88,15 @@ export function useSeenPass(
       if (!pass) return { ask: false, seen: record(false) };
       const view = look();
       const reasons = passReasons({ view, judgement });
-      const at = place(view);
       // 물은 뒤 아직 살피지 못한 사이에 움직였으면 처음 누른 것이고, 말하지 않은 사유가 생겼으면 그 말을 먼저 한다.
       const told =
-        armed && !moved(first.current?.watch.start ?? null, at)
+        armed && first.current?.moves === moves()
           ? reasons.every((reason) => shown.current?.reasons.includes(reason))
           : !reasons.length;
       if (told) return { ask: false, seen: record(true) };
       first.current = {
         judgement,
-        // 칸이 막 달라졌으면 사진이 아직 옛 자리에 있을 수 있다: 견줄 자리는 뒤에 정한다.
-        watch:
-          at && performance.now() - resizes.at < CHECK_MS
-            ? { start: null, next: at }
-            : { start: at },
+        moves: moves(),
         at: performance.now(),
       };
       tell({
@@ -196,7 +106,7 @@ export function useSeenPass(
       });
       return { ask: true };
     },
-    [armed, look, place, tell, record, resizes],
+    [armed, look, moves, tell, record],
   );
 
   useLayoutEffect(() => {
@@ -210,10 +120,8 @@ export function useSeenPass(
       const old = shown.current;
       if (!start || !old) return;
       const view = look();
-      const watch = follow(start.watch, place(view));
       const reasons = passReasons({ view, judgement: start.judgement });
-      if (!watch || !reasons.length) return latest.current.disarm();
-      start.watch = watch;
+      if (start.moves !== moves() || !reasons.length) return latest.current.disarm();
       const original = view?.originalNotSeen ?? null;
       if (old.reasons.join() === reasons.join() && old.original === original) return;
       const more = reasons.some((reason) => !old.reasons.includes(reason));
@@ -221,7 +129,7 @@ export function useSeenPass(
     };
     const timer = window.setInterval(check, CHECK_MS);
     return () => window.clearInterval(timer);
-  }, [armed, look, place, tell]);
+  }, [armed, look, moves, tell]);
 
   const round = armed && asked ? asked.round : 0;
   // 기다리는 동안 새 사유가 더해지면 그 문장도 읽을 시간을 준다.

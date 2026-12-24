@@ -1,8 +1,10 @@
 # Report: the review pages use what the photo stage knows (branch `fx-stagepages-1`, 2026-12-24)
 
-**Head of the code: `62820f6f5`.** The branch starts at `8cadbacdf` and holds `fx-stage-1` at `fafbafe41`, merged in two steps (`bd7df01e5`, `b98c3892b`), and `fx-secondcheck-1` at `4c1eb8729`, merged once (`299a0c49a`).
+**Head of the code: `8f209051a`.** The branch starts at `8cadbacdf` and holds `fx-stage-1` at `fafbafe41`, merged in two steps (`bd7df01e5`, `b98c3892b`), and `fx-secondcheck-1` at `4c1eb8729`, merged once (`299a0c49a`), and `fx-lowwindow-1` at `ebd6882b8`, merged once (`c113512ec`).
 
-**This is the second round.** The head of the first round, `34519cc7d`, was examined and sent back for two required points; three smaller ones came with them. The section "The second round" says what each became, the rest of the report is brought up to date.
+**After the second round the branch was joined with `fx-lowwindow-1`.** The section "The join with `fx-lowwindow-1`" says what that changed; where it differs from an older sentence in this report, that section holds.
+
+**The second round.** The head of the first round, `34519cc7d`, was examined and sent back for two required points; three smaller ones came with them. The section "The second round" says what each became, the rest of the report is brought up to date.
 
 The photo stage (`ZoomStage`) is the part of the screen that shows one photo. Since the branch `fx-stage-1` it can say how large the photo is shown, which parts were on the screen and whether the original arrived. This branch makes the three pages where a person confirms a verdict use these values: the review of an inspection (`ReviewMode`, "한 장씩 확인"), the second check (`SecondInspectionCheck`, "두 사람 확인") and the review of a line photo (`LineReview`, "라인 확인").
 
@@ -43,11 +45,105 @@ With each confirmation the server now also keeps what was on the screen. **No ve
 - **R122.** Damage deeper in `smallest-defect.sqlite` answers 500 until the file is deleted. The reading in `smallest_mask` has to catch the error, delete the file and measure once more: a few lines and a test. Nothing is lost, all sizes can be measured again.
 - **R123.** One stored `seen` takes 380 to 417 bytes in the project's state (measured on typical values). 100,000 agreements add 40 MB, and reading the state takes 0.3 seconds longer, at every request. To keep it outside, an agreement writes it into a table beside the decisions, under the number of the check, in the same step as the answer; no page reads it from the state today, so no reader changes. States that already have it need no conversion.
 
+## The join with `fx-lowwindow-1`
+
+The merge commit is `c113512ec` (`fx-lowwindow-1` at `ebd6882b8` into `707686198`). After it come `d2357ab78` (F1), `6aab76498` (F3) and `6a6dbaf4d` (the place of the opening sentence in the lowest window), `8dd80d9f4` (one test) and `8f209051a` (a missing notice, see below), then this report.
+
+### The points of the join
+
+| Point | Where | How it is |
+|---|---|---|
+| The notice stands whenever the pass is armed | `web/src/screens/access/SecondInspectionCheck.tsx:503` | with the text of `passNotice`, no longer only with `passAsks` |
+| Settling as a pass | `web/src/screens/inspection/SettlePanel.tsx:226` and `:228` | the act is named only after the first press was answered with a notice |
+| Settling as a reject | `web/src/screens/inspection/SettlePanel.tsx:247` to `:249` | `guard.takes`, then `acted`, then `onSettle` with what was on the screen |
+| A refused press ends the wait | `web/src/screens/inspection/SettlePanel.tsx:211`, `web/src/screens/inspection/ReviewMode.tsx:481`, `web/src/screens/inspection/LineReview.tsx:162`, `web/src/screens/access/SecondInspectionCheck.tsx:162` | |
+| `acted` together with `pressed.seen` | `web/src/screens/inspection/ReviewMode.tsx:597`, `web/src/screens/access/SecondInspectionCheck.tsx:332`; on the line page `web/src/screens/inspection/LineReview.tsx:210` | |
+| The line with `M.inspectPixels` | `web/src/screens/inspection/ReviewMode.tsx` | not in the file; the moved block is that of `fx-lowwindow-1` |
+| Sentences in `.check-status` | `web/src/screens/access/SecondInspectionCheck.tsx:509` | I add none there; those of `fx-lowwindow-1` keep their `<span>` |
+| The last rule of `seen.css` | `6aab76498` | removed after looking at 1093x514 and 911x412: the new layout places the form itself |
+| `approvalAct` and the helpers of `journey.spec.ts` | `web/src/assistant`, `web/e2e-assistant` | identical with `ebd6882b8` |
+
+### F1. The first press right after enlarging is no longer lost
+
+**The cause is not quite the one that was read from the code.** I traced the losses at 1093x614. About 0.1 seconds after the press the tool bar changes between two lines and one. The frame of the photo goes from 338 to 371 pixels and back to 338 within a few hundredths of a second, between two looks. The frame then has its old size, but the photo stands 16.5 pixels lower, and that counted as moved.
+
+So the asked repair alone was not enough: with "two looks in a row" the notice still went in 1 of 25, 4 of 70 and 11 of 70 quick presses. In my script the press follows the enlarging after about 0.02 seconds, faster than a person.
+
+**As built** (`web/src/screens/inspection/useSeenPass.ts`): every change of the frame's size makes a new frame, also when the old size comes back (`useResizes`, `:76`). In a new frame the place counts as the start only when two looks in a row found it (`follow`, `:62`). The same holds when the frame changed less than 0.15 seconds before the press (`:187`).
+
+**After it: none lost in 160 presses** (100 at 1093x614, 20 each at 1093x514, 911x512 and 911x412).
+
+**What it costs.** If a person moves the photo once within about 0.3 seconds after such a change of the frame, that one movement is not noticed, and the wait goes on. Going on moving is noticed.
+
+**Tests.** `web/e2e/stage-pages.spec.ts`, three new cases at two sizes: the frame changes just before the press, after it, and for a moment only. All six fail with the old hook. `useSeenPass.test.ts`, 4 new.
+
+### F3. A disputed photo can be settled to 합격 at 911x512 and 911x412
+
+| Window | On `707686198` (the examiner) | Merged, before the repair | Now |
+|---|---|---|---|
+| 911x512 | photo and button never in view together | together with one, two and three sentences | the same, and the photo's box is 57 pixels higher (341 instead of 284) |
+| 911x412 | possible after scrolling the column and the page | with two and three sentences the button was out of view after the first press; the form had 92 pixels for 216 | photo, whole notice and button together with one, two and three sentences |
+
+**Two changes in the layout, none in what the guard asks:**
+
+- **In a low window (at least 600 wide, at most 560 high) the opening sentence stands in the side column**, not in a line above the photo (`ReviewSight.tsx`, `sideNote`). That line took 57 pixels from the photo and the form. Closing the sentence now moves neither the photo nor the buttons there. This also repaired six tests of `fx-lowwindow-1` that failed on the merged tree at 911x412.
+- **The button of the settlement stays in view when the notice is longer than the form** (`web/src/styles/workscreen.css:846`).
+
+**What a person does not see at once.** On a disputed photo at 1093x514, 911x512 and 911x412 the form takes the room, and the opening sentence is reached by scrolling the text of the side column. The mark "축소 표시" or "확대 필요" with the key G stays in the tool bar. On an ordinary photo the whole sentence is in view when the review opens; at 911x412 the reason for the re-check is then below it, and the lower edge of its two buttons is cut by about 9 pixels. On a photo with marked areas the reason comes first.
+
+**One case where the opening sentence is mostly hidden:** at 911x412, on a photo the model could not process, the form "불합격으로 마감" takes the room and only the first line of the sentence is in view (35 of 104 pixels), the rest by scrolling. The browser fixtures put such a photo first, so a review opens in this state there; I did not check the order on the real server. A pass is not possible on them, and the mark in the tool bar stays on every photo. I left it so.
+
+**Tests.** `web/e2e-team/stage-settle.spec.ts` now runs at 1366x768, 1920x1080, 911x512 and 911x412. With the opening sentence open it asks each time that the photo, the notice and the button are in view together and the page has not scrolled, for one, two and three sentences, and it records two passes and two rejects. `web/e2e/stage-pages.spec.ts` has one new test at 911x412 for the place of the opening sentence.
+
+### Found by the lanes: a refused press without a notice
+
+At `6a6dbaf4d` `operation.spec.ts` failed in the hosted run and in 6 of 6 repeats on the development server. **It was a fault of the merged tree, not of the machine.** The gate counts two times: since any part of the photo is in view, and since the whole photo is. When the second starts later, a press for a pass or a kind in between is refused as "part". That is right, but no notice stood there, because the whole photo was in view by then. Such a press now gets the sentence for a press that came too early (`web/src/screens/inspection/useConfirmGate.ts:212`). **What the gate accepts is unchanged.** The test then passed in 6 of 6 repeats. It had passed on each branch alone; I did not trace why the second count starts later on the merged tree.
+
+### What I looked at
+
+On a real team server with two accounts and photos of 2,400x1,800 pixels. The look was made at `6a6dbaf4d`, before the last change of a notice. I measured every case below and read the pictures of the sizes from 1366x768 down.
+
+| | 1920x1080, 1366x768, 1093x614, 1093x514, 911x512, 911x412 |
+|---|---|
+| Settlement to 합격, one, two and three sentences, opening sentence not closed (also at 1536x864 and 1280x720) | photo, notice and button in view together, nothing covered, the page does not scroll |
+| Settlement to 불합격 | one press. Recorded at 1093x514 and 911x412 in the look and at 1920x1080 and 911x412 in the test. At the other sizes the form before the press is the same as for 합격; I did not record a reject there |
+| Second check, agreeing with a pass, with the sentence for a part and with that for the original added | photo, notice and both answers in view |
+| First review, before the press and with its notice (from 1366x768 down) | in view; buttons do not move |
+
+**Seen and not changed:** at 911x412 the file name in the side column is cut while the settlement form is open. The tool bar has two lines from 1093 pixels of width down, which takes 33 pixels from the photo.
+
+### What ran
+
+At `8f209051a`; the backend tests at `8dd80d9f4` and the three files on the server at `6a6dbaf4d`, no backend file differs between them. Nothing ran on the Mac.
+
+| What | Where | Result |
+|---|---|---|
+| Type check, lint, all unit tests of the web part, build | hosted 51599979327 | green |
+| All of `web/e2e` | hosted 51600697324 | 627 passed, 1 failed, 53 skipped |
+| `web/e2e-team`: `stage-settle`, `line-review`, `second-check-undo`, `second-check`, `waiting-pass`, `review-claude-guard` | hosted 51603291337 | 8 passed, 0 failed |
+| `web/e2e-http`: `stage-pages`, `operation`, `review-state`, `line-review`, `viewer`, `line-confirm-click` | hosted 51593688613 | 21 passed, 1 failed |
+| `viewer.spec.ts` of `web/e2e-http` again | hosted 51606399626 | 2 passed, 0 failed |
+| The backend test files that name `visibleMs` (without the three below), and `test_smallest_defect_2026_12_24` | hosted 51579927726 | 1,340 passed, 0 failed, 69 expected failures |
+| All of `web/e2e-assistant`, run 1 | hosted 51604753149 | 43 passed, 0 failed |
+| The three files `backend/tests/test_review_security_third_*` | development server | 6 passed, 3 expected failures (5; 1 and 1; 0 and 2) |
+
+**What did not pass at `8f209051a`:** in `web/e2e` only `training-state.spec.ts`, the known failure named below. In `web/e2e-http` the one error is `viewer.spec.ts`, "20 MP 검사 사진: …": the test lost the connection (`write EPIPE`) while it uploaded the photo, before a page opened. The same happened once in the second round. The repeat passed (last line of `web/e2e-http`).
+
+**The first pass over the lanes, at `6a6dbaf4d`:** web 51566946317 (green), `web/e2e` 51567942657 (626 passed, 2 failed), team 51564360256 (8 passed, 0 failed), http 51574590149 (21 passed, 1 failed), assistant 51572279660 (43 passed, 0 failed). `stage-pages.spec.ts` again at `8dd80d9f4`: 51591437922 (16 passed, 0 failed). The failures and what became of them:
+
+- `training-state.spec.ts`, "불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다": known, not from this branch. The reports of `fx-stage-1` and `fx-lowwindow-1` name it too; it fails on the older commit `b7b1ccc33`, and the second says that `ds-simple-1` repairs it.
+- `stage-pages.spec.ts`, "911×412: 여는 안내는 옆 칸에서 다 보이고, …": my own new test. It opened a run whose first photo could not be processed, and there the sentence is mostly hidden (the case above). It had passed before only when it happened to move on to the next photo. The test now opens a run without such a photo (`8dd80d9f4`); 16 of 16 repeats passed on the development server.
+- `operation.spec.ts`: a real fault, repaired in `8f209051a` (see above).
+
+The assistant lane was green both times. On the development server `low-window`, `same-place`, `stage-pages`, `review-steady`, `review-state`, `review-dwell` and `second-check` of `web/e2e` passed together with the content of `8f209051a` (112), and 86 unit tests of the review and access pages.
+
+**Not run:** the rest of the backend suite, the other specs of `web/e2e-http` and `web/e2e-team`, and the two scripts that generate the types (the join changes no backend file). `web/e2e-team/stage-pages.spec.ts`, named in the task, does not exist; the specs of this name are in `web/e2e` and `web/e2e-http`, and both ran. I did not look at the line page in a low window; `line-review.spec.ts` compares its positions at 911x412.
+
 ## The points
 
 ### Point 1. The press at a pass (S179, S123)
 
-**What happens now.** When a person presses the key or the button for a pass, the page reads the values of the photo stage at that moment (`web/src/screens/inspection/useSeenPass.ts:107`). A pure function decides which reasons hold (`web/src/domain/passReasons.ts:23`). There are three reasons:
+**What happens now.** When a person presses the key or the button for a pass, the page reads the values of the photo stage at that moment (`web/src/screens/inspection/useSeenPass.ts:171`). A pure function decides which reasons hold (`web/src/domain/passReasons.ts:23`). There are three reasons:
 
 | Name in the record | When | From where |
 |---|---|---|
@@ -55,7 +151,7 @@ With each confirmation the server now also keeps what was on the screen. **No ve
 | `original` | the original did not arrive, or its size could not be read, or the page offers only a preview | the stage's `originalNotSeen` |
 | `judgement` | the pass goes against the model or an earlier person; on the line page always | the rule that was there before |
 
-If no reason holds, the first press records. If at least one holds, the first press records nothing, **one** notice lists all of them, and the second press records. There are never more than two presses, however many reasons hold. The rule is the same in the three pages: `ReviewMode.tsx:552`, `SecondInspectionCheck.tsx:303`, `LineReview.tsx:200`.
+If no reason holds, the first press records. If at least one holds, the first press records nothing, **one** notice lists all of them, and the second press records. There are never more than two presses, however many reasons hold. The rule is the same in the three pages: `ReviewMode.tsx:590`, `SecondInspectionCheck.tsx:328`, `LineReview.tsx:204`.
 
 - A pass at the fitted view is not asked for the reason `part`. It is asked for `original`.
 - A pass is **not** asked merely because the photo was never enlarged. The opening sentence and the mark of point 2 say that; the record of point 3 keeps it.
@@ -254,11 +350,7 @@ Every file that existed before and is changed here. The files of the photo stage
 3. Where `visibleMs` is taken out for a reader who must not see it: the same for `seen`.
 4. In `web/src/domain/seenRecord.ts`: `LINE_ROUTE_TAKES_SEEN = true`, and the last lines of the last test in `web/e2e-http/stage-pages.spec.ts`, which expect that nothing is sent.
 
-**With `fx-lowwindow-1`:**
-
-- Its block in `SecondInspectionCheck.tsx` shows the notice only with `passAsks`. A pass that waits for `part` or `original` would then have no notice, and the second press would record. The block has to show it whenever the pass is armed, with the text of `passNotice`.
-- In `SettlePanel.tsx` its `acted('settle:OK')` belongs after `if (pressed.ask) return setArmed(true)`, and `useSeenPass` stays.
-- The last rule in `web/src/styles/seen.css` (the block with the form is not held at the top) becomes unnecessary with its new layout of the right column and can go; `stage-settle.spec.ts` shows whether the notice is still reached.
+**`fx-lowwindow-1` is merged**, see the section on the join.
 
 **Not only the text has to agree at the merge.** A branch that adds a new way to confirm a pass on a review page has to call `press` of `useSeenPass` before it records. Otherwise that way has no notice. A branch that changes the order of the hooks in `ReviewMode.tsx` has to keep `hasOverlay`, `useReviewSight` and `useSeenPass` in this order.
 
@@ -286,7 +378,7 @@ Every file that existed before and is changed here. The files of the photo stage
 | Pass, original missing, fitted | one notice, "원본 미수신" and "다시 받기" in the tool bar | the same |
 | Pass, both | one notice with both sentences and one request | the same |
 
-- The opening sentence lies in a line of its own above the photo, the notice in the column on the right. **Neither covers the photo, and no text is cut.** The tool bar stays in one line in every case, also with "다시 받기" and the mark together.
+- The opening sentence lies in a line of its own above the photo (since the join in the side column when the window is at most 560 pixels high), the notice in the column on the right. **Neither covers the photo, and no text is cut.** The tool bar stays in one line in every case, also with "다시 받기" and the mark together.
 - **The opening sentence costs 48 pixels of height.** At 1366x768 the photo is 418 pixels high instead of 466 while the sentence is open. "안내 닫기" gives them back.
 - At 1366x768 the notice with both reasons pushes the help text under the buttons down, so its end has to be scrolled to. The buttons and the notice are fully visible.
 - Looking found one fault: the link to the settings stopped with the new card half below the window at 1366x768, because the cards above it filled later. This is corrected (`SmallestDefectCard.tsx`) and has a test.

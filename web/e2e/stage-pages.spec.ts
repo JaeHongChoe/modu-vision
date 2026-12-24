@@ -105,27 +105,27 @@ for (const size of [
       test(`${when} 사진 칸의 높이가 달라져 사진이 늦게 다시 놓여도 기다리던 합격은 남는다`, async ({
         page,
       }) => {
-        // 사진 보기가 새 높이를 늦게 읽게 한다: 합격을 받는 쪽이 새 칸의 옛 자리를 한 번 본 바로 뒤에 읽는다.
+        // 사진 보기가 새 높이를 늦게 읽게 한다: 칸이 이미 커진 뒤에도 사진은 놓아줄 때까지 옛 자리에 있다.
         await page.addInitScript(() => {
-          const held: (() => void)[] = [];
-          let holds = false;
-          Object.assign(window, { holdStage: () => (holds = true) });
+          let held: (() => void)[] | null = null;
+          Object.assign(window, {
+            holdStage: () => (held = []),
+            placeStage: () => {
+              const runs = held ?? [];
+              held = null;
+              for (const run of runs) run();
+            },
+          });
           const Real = window.ResizeObserver;
           window.ResizeObserver = class extends Real {
             constructor(run: ResizeObserverCallback) {
               super((entries, self) => {
                 const stage = entries.some((e) => e.target.classList.contains('zs-viewport'));
-                if (holds && stage) held.push(() => run(entries, self));
+                if (held && stage) held.push(() => run(entries, self));
                 else run(entries, self);
               });
             }
           };
-          const find = Element.prototype.querySelector;
-          Element.prototype.querySelector = function (this: Element, what: string) {
-            if (what === '.zs-content' && held.length)
-              for (const run of held.splice(0)) window.setTimeout(run);
-            return find.call(this, what);
-          } as typeof find;
         });
         // 창을 키운다: 줄이는 동안에는 사진이 잠시 창 밖에 걸쳐 기다리던 합격이 거두어진다
         await page.setViewportSize({ width: size.width, height: size.height - 40 });
@@ -140,9 +140,14 @@ for (const size of [
         if (when === '누른 뒤에') await ask();
         const photo = page.locator('.review .zs-content');
         const before = await photo.getAttribute('style');
-        await page.evaluate(() => (window as unknown as { holdStage: () => void }).holdStage());
+        const stage = (what: 'holdStage' | 'placeStage') =>
+          page.evaluate((w) => (window as unknown as Record<string, () => void>)[w]!(), what);
+        await stage('holdStage');
         await page.setViewportSize(size);
         if (when === '누르기 바로 전에') await ask();
+        else await page.waitForTimeout(200);
+        expect(await photo.getAttribute('style')).toBe(before);
+        await stage('placeStage');
         await expect.poll(() => photo.getAttribute('style')).not.toBe(before);
         await page.waitForTimeout(600);
         await expect(armed(page)).toBeVisible();
@@ -194,6 +199,108 @@ for (const size of [
       }
     });
   });
+
+for (const size of [
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+])
+  test(`도우미가 사진 칸을 좁힌 바로 뒤에 사진을 움직이면 다시 묻고, 열기만 하면 기다린다 ${size.width}×${size.height}`, async ({
+    page,
+  }) => {
+    // 1366에서는 사진 칸이 새 폭에 맞는 높이를 한 화면 늦게 받아, 그사이 칸의 아래 끝이 창 밖에 있다. 가려졌는지 살피는
+    // 차례가 그 순간에 오면 기다림이 끝난다(다시 묻는다). 열기만 한 때를 볼 때에는 그 차례를 잠깐 멈춘다.
+    await page.addInitScript(() => {
+      const every = window.setInterval;
+      let held = false;
+      Object.assign(window, { holdChecks: (on: boolean) => (held = on) });
+      window.setInterval = ((run: () => void, ms: number) =>
+        every(() => {
+          if (!held || ms !== 150) run();
+        }, ms)) as typeof window.setInterval;
+    });
+    const holdChecks = (on: boolean) =>
+      page.evaluate(
+        (on) => (window as unknown as { holdChecks: (on: boolean) => void }).holdChecks(on),
+        on,
+      );
+    await page.setViewportSize(size);
+    await openReview(page);
+    const stage = page.locator('.review .zs-viewport');
+    const panel = page.locator('.assistant-toggle');
+    if ((await panel.getAttribute('aria-expanded')) === 'true') await panel.click();
+    await expect(panel).toHaveAttribute('aria-expanded', 'false');
+    /** 합격이 기다리는 동안 도우미를 열고, 정한 때에 사진을 끈 뒤 P를 누른다. 기록했으면 true */
+    const carried = async (after: number | null) => {
+      await toModelGood(page);
+      const no = await number(page).innerText();
+      await page.keyboard.press('0');
+      await expect(armed(page)).toHaveCount(0);
+      await enlarge(page);
+      await confirmKey(page, 'p');
+      await expect(armed(page)).toBeVisible();
+      await page.waitForTimeout(800);
+      const wide = (await stage.boundingBox())!;
+      if (after === null) await holdChecks(true);
+      await panel.click();
+      if (after !== null) {
+        await page.waitForTimeout(after);
+        await page.mouse.move(wide.x + 120, wide.y + 120);
+        await page.mouse.down();
+        await page.mouse.move(wide.x + 150, wide.y + 140);
+        await page.mouse.up();
+      } else {
+        await expect.poll(async () => (await stage.boundingBox())!.width).toBeLessThan(wide.width);
+        await page.waitForTimeout(300);
+        await holdChecks(false);
+        await page.waitForTimeout(400);
+        await expect(armed(page)).toBeVisible();
+        // 글자를 쓰는 칸에서 나온다. 끌지 않고 누르기만 한 것은 움직인 것이 아니다.
+        await page.mouse.click(wide.x + 120, wide.y + 120);
+      }
+      await page.keyboard.press('p');
+      await page.waitForTimeout(600);
+      const recorded = (await number(page).innerText()) !== no;
+      await panel.click();
+      await expect.poll(async () => (await stage.boundingBox())!.width).toBe(wide.width);
+      return recorded;
+    };
+    for (const after of [30, 150]) expect(await carried(after), `${after}ms`).toBe(false);
+    expect(await carried(null)).toBe(true);
+  });
+
+test('사진의 한쪽이 가려졌다 드러난 바로 뒤의 합격은 받지 않고 너무 이르다고 말한다', async ({
+  page,
+}) => {
+  await openReview(page);
+  await toModelGood(page);
+  const no = await number(page).innerText();
+  await page.locator('.review[data-confirm-photo]').waitFor();
+  const said = page.locator('.review .decide-status');
+  // 가려진 동안에는 불합격만 받는다. 드러난 것을 화면이 살피기 전과 다시 재는 동안의 P를 한 번에 본다.
+  const heard = await page.evaluate(async () => {
+    const photo = document.querySelector('.review .zs-viewport')!.getBoundingClientRect();
+    const cover = document.createElement('div');
+    cover.style.cssText = `position:fixed;z-index:9999;left:${photo.left}px;top:${photo.top}px;width:80px;height:80px;background:#fff`;
+    document.body.append(cover);
+    await new Promise((done) => setTimeout(done, 900));
+    const covered = document.querySelector('.review .decide-status')!.textContent;
+    cover.remove();
+    for (const type of ['keydown', 'keyup'])
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent(type, { key: 'p', code: 'KeyP', bubbles: true, cancelable: true }),
+      );
+    return covered;
+  });
+  expect(heard).toContain('사진');
+  await expect(said).toHaveText(
+    '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
+  );
+  await page.waitForTimeout(500);
+  await expect(number(page)).toHaveText(no);
+  // 잰 뒤의 같은 키는 받는다
+  await confirmKey(page, 'p');
+  await expect(page.locator('.review-last')).toContainText(`${no} · 합격으로 확정`);
+});
 
 test('911×412: 여는 안내는 옆 칸에서 다 보이고, 닫아도 사진과 확정 단추가 움직이지 않는다', async ({
   page,

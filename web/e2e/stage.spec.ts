@@ -281,6 +281,224 @@ test.describe('실제 한 장씩 확인', () => {
 });
 
 test.describe('사진 칸이 내주는 함수와 값', () => {
+  test('사람이 사진을 움직이는 모든 일은 움직인 번호를 바꾼다', async ({ page }) => {
+    await openBench(page);
+    const cdp = await page.context().newCDPSession(page);
+    const box = (await viewport(page).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const key = (name: string) => () => page.keyboard.press(name);
+    const call = (run: () => unknown) => () => page.evaluate(run).then(() => undefined);
+    const button = (name: string | RegExp) => () =>
+      page.locator('.zs-toolbar').getByRole('button', { name }).click();
+    const fitFirst = (run: () => Promise<void>) => async () => {
+      await page.evaluate(() => window.bench.stage.fit());
+      const from = await still();
+      await run();
+      return from;
+    };
+    /** 번호와 보기가 더 달라지지 않을 때의 번호 */
+    const still = async () => {
+      const read = () =>
+        page.evaluate(() => ({
+          moves: window.bench.stage.moves(),
+          at: document.querySelector('.zs-content')!.getAttribute('style'),
+        }));
+      let now = await read();
+      for (;;) {
+        await page.waitForTimeout(120);
+        const next = await read();
+        if (next.moves === now.moves && next.at === now.at) return next;
+        now = next;
+      }
+    };
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', apart = 0) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: apart
+          ? [
+              { x: x - apart, y, id: 1 },
+              { x: x + apart, y, id: 2 },
+            ]
+          : [],
+      });
+    const acts: [string, () => Promise<Awaited<ReturnType<typeof still>> | void>][] = [
+      [
+        '끌기',
+        async () => {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x - 60, y - 40, { steps: 3 });
+          await page.mouse.up();
+        },
+      ],
+      [
+        '두 손가락',
+        async () => {
+          await touch('touchStart', 60);
+          await touch('touchMove', 110);
+          await touch('touchEnd');
+        },
+      ],
+      [
+        '휠',
+        async () => {
+          await page.mouse.move(x, y);
+          await page.mouse.wheel(0, -240);
+        },
+      ],
+      [
+        '가로 휠',
+        async () => {
+          await page.mouse.move(x, y);
+          await page.mouse.wheel(120, 0);
+        },
+      ],
+      ['두 번 누르기', () => page.mouse.dblclick(x, y)],
+      [
+        '전체 사진 그림 누르기',
+        () => page.locator('.zs-nav').click({ position: { x: 12, y: 12 } }),
+      ],
+      [
+        '방향키',
+        async () => {
+          await viewport(page).focus();
+          await page.keyboard.press('ArrowRight');
+        },
+      ],
+      ['+', key('+')],
+      ['−', key('-')],
+      ['0', key('0')],
+      ['Shift+0', fitFirst(key('Shift+0'))],
+      ['N', key('n')],
+      ['L', fitFirst(key('l'))],
+      ['G', key('g')],
+      ['확대 단추', button('확대')],
+      ['축소 단추', button('축소')],
+      ['맞춤 단추', button('맞춤')],
+      ['100% 단추', fitFirst(button('100%'))],
+      ['goTo', call(() => window.bench.stage.goTo(2))],
+      ['backToLast', fitFirst(call(() => window.bench.stage.backToLast()))],
+      ['nextPart', call(() => window.bench.stage.nextPart())],
+      ['fit', call(() => window.bench.stage.fit())],
+    ];
+    for (const [name, act] of acts) {
+      await page.evaluate(() => window.bench.stage.goTo(1, { x: 2400, y: 1900, w: 200, h: 200 }));
+      const start = await still();
+      const before = (await act()) ?? start;
+      const after = await still();
+      expect(after.moves, name).toBeGreaterThan(before.moves);
+      // 번호만 바뀐 것이 아니라 사진이 정말 움직였다
+      expect(after.at, name).not.toBe(before.at);
+    }
+  });
+
+  test('사진을 다시 놓는 일과 움직이지 않는 일은 움직인 번호를 그대로 둔다', async ({ page }) => {
+    const size = { width: 1366, height: 768 };
+    await openBench(page, size);
+    const moves = () => page.evaluate(() => window.bench.stage.moves());
+    const at = () => page.locator('.zs-content').getAttribute('style');
+    const stays = async (name: string, run: () => Promise<unknown>, placed = true) => {
+      const [before, place] = [await moves(), await at()];
+      await run();
+      if (placed) await expect.poll(at, name).not.toBe(place);
+      await page.waitForTimeout(300);
+      if (!placed) expect(await at(), name).toBe(place);
+      expect(await moves(), name).toBe(before);
+    };
+    const bar = (display: string) => () =>
+      page.locator('.zs-toolbar').evaluate((e: HTMLElement, d) => (e.style.display = d), display);
+    for (const enlarged of [false, true]) {
+      const how = enlarged ? '100%' : '맞춤';
+      if (enlarged) await page.evaluate(() => window.bench.stage.goTo(1));
+      await stays(`${how}: 창이 작아진다`, () =>
+        page.setViewportSize({ width: 1300, height: 700 }),
+      );
+      await stays(`${how}: 창이 커진다`, () => page.setViewportSize(size));
+      await stays(`${how}: 도구 막대가 없어진다`, bar('none'));
+      await stays(`${how}: 도구 막대가 돌아온다`, bar(''));
+      await stays(
+        `${how}: 표시를 켠다`,
+        () => page.evaluate(() => window.bench.marks(true)),
+        false,
+      );
+      await stays(
+        `${how}: 표시를 끈다`,
+        () => page.evaluate(() => window.bench.marks(false)),
+        false,
+      );
+    }
+    // 사진의 끝에서 더 밀어도 움직이지 않는다
+    await page.evaluate(() => window.bench.stage.goTo(1, { x: 0, y: 0, w: 1, h: 1 }));
+    const box = (await viewport(page).boundingBox())!;
+    await stays(
+      '끝에서 더 끌기',
+      async () => {
+        await page.mouse.move(box.x + 100, box.y + 100);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 160, box.y + 140, { steps: 3 });
+        await page.mouse.up();
+      },
+      false,
+    );
+    // 원본 크기를 늦게 알게 되면 배율의 뜻이 바뀌어도 보이던 자리에 다시 놓일 뿐이다
+    await page.evaluate(() => window.bench.mode('no-size'));
+    await page.waitForTimeout(300);
+    await page.keyboard.press('+');
+    await page.waitForTimeout(300);
+    const [before, zoom] = [await moves(), await zoomOf(page)];
+    await page.evaluate(() => window.bench.mode('full'));
+    await expect.poll(() => zoomOf(page)).not.toBe(zoom);
+    await page.waitForTimeout(300);
+    expect(await moves()).toBe(before);
+  });
+
+  test('기다리는 사이에 사진 보기가 없어지거나 새로 열리면 합격을 다시 묻는다', async ({
+    page,
+  }) => {
+    await openBench(page);
+    const waiting = page.locator('.review');
+    const pass = () => page.evaluate(() => window.bench.pass());
+    const mount = async (on: boolean) => {
+      await page.evaluate((m) => window.bench.mount(m), on);
+      await expect(viewport(page)).toHaveCount(on ? 1 : 0);
+      if (on) await drawn(page, 'a');
+    };
+    // 아무 일도 없으면 두 번째 누름에 기록한다
+    expect(await pass()).toBe('asked');
+    await page.waitForTimeout(500);
+    await expect(waiting).toHaveAttribute('data-waiting', 'true');
+    expect(await pass()).toBe('recorded');
+
+    // 움직인 뒤 바로 새로 열려도, 움직이지 않고 새로 열려도 처음 누른 것이 된다
+    for (const move of [true, false]) {
+      await mount(false);
+      await mount(true);
+      const seen = await page.evaluate(async (moves) => {
+        const frames = async () => {
+          for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        };
+        const { bench } = window;
+        const said = [bench.pass()];
+        const numbers = [bench.stage.moves()];
+        await frames();
+        if (moves) bench.stage.goTo(1);
+        numbers.push(bench.stage.moves());
+        bench.mount(false);
+        await frames();
+        bench.mount(true);
+        await frames();
+        numbers.push(bench.stage.moves());
+        said.push(bench.pass());
+        return { said, numbers };
+      }, move);
+      expect(seen.said).toEqual(['asked', 'asked']);
+      expect(seen.numbers.slice(0, 2)).not.toContain(seen.numbers[2]);
+      await mount(false);
+      // 보기가 없는 동안에도 기다림은 끝난다
+      await expect(waiting).toHaveAttribute('data-waiting', 'false');
+    }
+  });
+
   test('밝기는 넘긴 사진과 돌아온 사진에 남지 않고, 조정한 동안에는 값이 그렇다고 말한다', async ({
     page,
   }) => {
@@ -541,6 +759,43 @@ async function walk(page: Page) {
     await page.waitForTimeout(750);
   }
 }
+
+test('911~1920픽셀의 모든 폭에서 원본을 받는 동안에도 도구 막대의 줄 수와 사진 칸이 그대로다', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  let give = () => {};
+  const net: Net = {};
+  await openBench(page, undefined, net);
+  await page.evaluate(() => window.bench.bar(true));
+  const height = async () => (await viewport(page).boundingBox())!.height;
+  // 받는 중인 막대를 폭마다 받기 전의 막대와 견준다: 조각을 붙잡아 둔 채 창을 바꾼다
+  const widths = Array.from({ length: 1920 - 911 + 1 }, (_, i) => 911 + i).filter(
+    (w) => w % 7 === 0 || [911, 1093, 1140, 1366, 1920].includes(w),
+  );
+  const heights = async (busy: number) => {
+    const seen: number[] = [];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 768 });
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+      seen.push(Math.round((await height()) * 100) / 100);
+      expect(await page.locator('.zs-original').count(), `${width}`).toBe(busy);
+    }
+    return seen;
+  };
+  const rest = await heights(0);
+  await page.setViewportSize({ width: 911, height: 768 });
+  net.hold = new Promise((done) => (give = done));
+  await page.evaluate(() => window.bench.stage.goTo(1));
+  await expect(page.getByText('원본 해상도를 불러오는 중…')).toBeVisible();
+  const loading = await heights(1);
+  give();
+  await expect(page.getByText('원본 해상도를 불러오는 중…')).toHaveCount(0);
+  const differ = widths.filter((_, i) => rest[i] !== loading[i]);
+  expect(differ).toEqual([]);
+});
 
 test.describe('받지 못한 원본은 본 것이 아니다', () => {
   test.use({ viewport: { width: 1366, height: 768 } });

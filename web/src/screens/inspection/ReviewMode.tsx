@@ -521,13 +521,8 @@ export function ReviewMode({
   });
   const covered = (showOverlay && hasOverlay) || mapUrl !== null;
   const seenFrom = useMemo(
-    () => ({
-      stage,
-      viewport: confirmGate.viewport,
-      smallest: sight.smallest,
-      overlay: covered,
-    }),
-    [confirmGate.viewport, sight.smallest, covered],
+    () => ({ stage, smallest: sight.smallest, overlay: covered }),
+    [sight.smallest, covered],
   );
   const disarm = useCallback(() => setArmed(null), []);
   const {

@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { ZoomStage, type StageHandle, type ZoomTiles } from '../src/components/ZoomStage';
 import { MenuButton } from '../src/components/MenuButton';
 import { ToastProvider, useToast } from '../src/components/Toast';
 import type { StageValues } from '../src/domain/stageView';
+import { Button } from '../src/components/Button';
+import { useSeenPass } from '../src/screens/inspection/useSeenPass';
 import '../src/styles/index.css';
+import '../src/styles/seen.css';
 
 // 사진 보기를 한 장씩 확인과 같은 배치(사진 칸과 320픽셀 옆 칸)에 놓은 시험 화면.
 // 화면이 쓰게 될 함수와 값(stageRef, needed, onValues)을 실제 부품으로 시험한다. 사진은 시험이 주소로 준다.
@@ -23,6 +26,12 @@ export interface Bench {
   marks: (on: boolean) => void;
   toast: (message: string) => void;
   dialog: (open: boolean) => void;
+  /** 한 장씩 확인의 도구 막대처럼 픽셀 값의 자리와 줄어 보인다는 표시를 둔다 */
+  bar: (full: boolean) => void;
+  /** 사진 보기를 걷거나 새로 연다 */
+  mount: (on: boolean) => void;
+  /** 합격을 누른다. 한 번 더 물었으면 asked, 기록했으면 recorded */
+  pass: () => 'asked' | 'recorded';
   keys: string[];
   told: StageValues[];
 }
@@ -49,8 +58,21 @@ function Screen() {
   const [way, setWay] = useState<'tiles' | 'detail'>('tiles');
   const [marks, setMarks] = useState(false);
   const [dialog, setDialog] = useState(false);
+  const [mounted, setMounted] = useState(true);
+  const [bar, setBar] = useState(false);
   const stage = useRef<StageHandle>(null);
   const toast = useToast();
+  // 한 장씩 확인처럼 합격을 두 번에 받는다. 판정의 사유가 있는 합격이라 맞춤에서도 묻는다.
+  const [armed, setArmed] = useState(false);
+  const disarm = useCallback(() => setArmed(false), []);
+  const source = useMemo(() => ({ stage, smallest: null, overlay: false }), []);
+  const { press } = useSeenPass(source, armed, disarm);
+  const pass = useRef<Bench['pass']>(() => 'asked');
+  pass.current = () => {
+    const { ask } = press(true, true);
+    setArmed(ask);
+    return ask ? 'asked' : 'recorded';
+  };
   const photo = PHOTOS[at]!;
   const base = `/bench/${photo.id}/base.svg${marks ? '?marks=1' : ''}`;
   const tiles = useMemo<ZoomTiles>(
@@ -69,13 +91,18 @@ function Screen() {
   useEffect(() => {
     window.bench = {
       ...window.bench,
-      stage: stage.current!,
+      get stage() {
+        return stage.current!;
+      },
       open: setAt,
       mode: setMode,
       way: setWay,
       marks: setMarks,
       toast: (message) => toast(message),
       dialog: setDialog,
+      bar: setBar,
+      mount: setMounted,
+      pass: () => pass.current(),
       keys: window.bench?.keys ?? [],
       told: window.bench?.told ?? [],
     };
@@ -92,7 +119,7 @@ function Screen() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <div className="review" style={{ padding: '120px 24px 16px' }}>
+    <div className="review" data-waiting={armed} style={{ padding: '120px 24px 16px' }}>
       <div style={{ position: 'absolute', top: 80, left: 400 }}>
         <MenuButton
           label="시험 메뉴"
@@ -105,23 +132,33 @@ function Screen() {
       </div>
       <div className="review-grid">
         <div className="review-image" style={{ height: 'calc(100vh - 136px)' }}>
-          <ZoomStage
-            fill
-            stageRef={stage}
-            needed={NEEDED}
-            onValues={(v) => window.bench.told.push(v)}
-            image={mode === 'full' ? { width: photo.width, height: photo.height } : null}
-            src={base}
-            baseLongSide={2048}
-            tiles={mode === 'full' && way === 'tiles' ? tiles : null}
-            detailSrc={
-              mode === 'full' && way === 'detail' ? `/bench/${photo.id}/full.svg` : undefined
-            }
-            alt={photo.id}
-            name={photo.id}
-            resetKey={photo.id}
-            adjustScope="bench"
-          />
+          {mounted && (
+            <ZoomStage
+              fill
+              stageRef={stage}
+              needed={NEEDED}
+              onValues={(v) => window.bench.told.push(v)}
+              image={mode === 'full' ? { width: photo.width, height: photo.height } : null}
+              src={base}
+              baseLongSide={2048}
+              tiles={mode === 'full' && way === 'tiles' ? tiles : null}
+              detailSrc={
+                mode === 'full' && way === 'detail' ? `/bench/${photo.id}/full.svg` : undefined
+              }
+              alt={photo.id}
+              name={photo.id}
+              resetKey={photo.id}
+              adjustScope="bench"
+              pixels={bar ? { key: photo.id, read: () => new Promise(() => {}) } : null}
+              toolbarEnd={
+                bar && (
+                  <Button size="sm" variant="ghost" className="sight-mark">
+                    축소 표시 <kbd>G</kbd>
+                  </Button>
+                )
+              }
+            />
+          )}
         </div>
         <div className="review-side">
           <div style={{ height: 120 }} />

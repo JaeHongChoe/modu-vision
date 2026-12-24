@@ -410,6 +410,158 @@ for (const size of SIZES)
     });
   });
 
+/** 기다리는 합격이 사진을 움직인 뒤에도 남는지 볼 때의 횟수와 사진의 수 */
+const TRIES = 8;
+const PHOTOS = 1;
+/** 한 사진에서 해 볼 횟수: N이 마지막 부분을 지나 맞춤으로 돌아가기 전에 다음 사진으로 간다 */
+const PER_PHOTO = 12;
+/**
+ * 사진 칸의 크기가 달라지는 사이에 사진을 움직이고 P를 누르는 여러 차례. 칸이 달라지면 N의 차례가 처음부터라 같은 자리에
+ * 머물 수 있으므로 방향키로 움직인다. 창이 30픽셀 낮아지면 칸이 잠깐 창 밖으로 나가 그것만으로 기다림이 끝나므로,
+ * 한 번씩 달라지는 차례에서는 창을 높인다. 차례마다 처음 크기로 돌아와 시작한다.
+ */
+const MOVES: [
+  string,
+  { width: number; height: number }[],
+  (page: Page, n: number) => Promise<void>,
+][] = [
+  [
+    '안내대로 N을 누른 바로 뒤 (도구 막대의 줄 수가 달라지던 폭)',
+    [
+      { width: 1093, height: 614 },
+      { width: 1140, height: 700 },
+    ],
+    async (page, n) => {
+      await page.keyboard.press('n');
+      await page.waitForTimeout(170 + (n % 14) * 10);
+    },
+  ],
+  [
+    '칸이 한 번 달라지고 0.2초 안에 움직인 뒤',
+    [
+      { width: 1093, height: 614 },
+      { width: 1366, height: 768 },
+    ],
+    async (page, n) => {
+      await resize(page, 30);
+      await page.waitForTimeout([0, 30, 80, 150][n % 4]!);
+      await page.keyboard.press(n % 2 ? 'ArrowLeft' : 'ArrowRight');
+      await page.waitForTimeout([10, 60, 150, 250][Math.floor(n / 4) % 4]!);
+    },
+  ],
+  [
+    '칸이 두 번 달라지고 그때마다 움직인 뒤',
+    [
+      { width: 1093, height: 614 },
+      { width: 1366, height: 768 },
+    ],
+    async (page, n) => {
+      for (const key of ['ArrowRight', 'ArrowDown']) {
+        await resize(page, 30);
+        await page.waitForTimeout([0, 30, 80, 150][n % 4]!);
+        await page.keyboard.press(key);
+        await page.waitForTimeout([10, 60, 150][Math.floor(n / 4) % 3]!);
+      }
+    },
+  ],
+  [
+    '창의 가장자리를 끄는 동안 여러 번 움직인 뒤',
+    [
+      { width: 1093, height: 614 },
+      { width: 1366, height: 768 },
+    ],
+    async (page, n) => {
+      for (let step = 1; step <= 24; step++) {
+        await resize(page, n % 2 ? 6 : -6);
+        if (step % 4 === 0) await page.keyboard.press(n % 2 ? 'ArrowLeft' : 'ArrowRight');
+        await page.waitForTimeout(20);
+      }
+    },
+  ],
+];
+const resize = async (page: Page, by: number) => {
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: height + by });
+};
+for (const [what, sizes, between] of MOVES)
+  for (const size of sizes)
+    test(`${what}에는 합격을 다시 묻는다 ${size.width}×${size.height}`, async ({ page }) => {
+      test.setTimeout(900_000);
+      const names = Array.from({ length: PHOTOS }, (_, i) => `moved-${i}.png`);
+      const run = await inspect(Object.fromEntries(names.map((name) => [name, photo(3000, 2400)])));
+      await page.setViewportSize(size);
+      const name = page.locator('.review .review-side .name');
+      let recorded = 0;
+      let left = 0;
+      for (let n = 0; n < TRIES; n++) {
+        if (page.viewportSize()!.height !== size.height) {
+          await page.setViewportSize(size);
+          await page.waitForTimeout(400);
+        }
+        if (left === 0) {
+          await open(page, run, names.shift()!);
+          await enlarge(page);
+          left = PER_PHOTO;
+        }
+        // 앞의 차례에서 다시 물은 누름이 이번 차례의 첫 누름이다: N은 늘 아직 받지 않은 자리로 간다.
+        // 그 누름이 칸이 달라진 바로 뒤라 받지 않은 것이면 여기서 누른다.
+        if ((await armed(page).count()) === 0) {
+          await ready(page);
+          await page.keyboard.press('p');
+        }
+        await expect(armed(page)).toContainText(PART);
+        await page.waitForTimeout(800);
+        const before = await name.innerText();
+        await between(page, n);
+        await page.keyboard.press('p');
+        await page.waitForTimeout(500);
+        left -= 1;
+        if ((await name.count()) && (await name.innerText()) === before) continue;
+        recorded += 1;
+        left = 0;
+      }
+      console.log(`${what} ${size.width}×${size.height}: ${recorded}/${TRIES}`);
+      expect(recorded).toBe(0);
+    });
+
+for (const size of [{ width: 1093, height: 614 }, { width: 1140, height: 700 }, ...SIZES])
+  test(`N을 스무 번 누르는 동안 사진 칸의 높이가 그대로다 ${size.width}×${size.height}`, async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    const run = await inspect({ 'steady.png': photo(3000, 2400) });
+    await page.setViewportSize(size);
+    // 조각이 조금 늦게 오는 서버처럼: 받는 중이라는 말이 나왔다 사라지는 것을 놓치지 않는다
+    await page.route(/\/view\/\d+\/\d+\/\d+\.jpg/, async (route) => {
+      await new Promise((done) => setTimeout(done, 80));
+      await route.continue();
+    });
+    await open(page, run, 'steady.png');
+    await enlarge(page);
+    await page.locator('.review .zs-viewport').evaluate((frame) => {
+      const seen = { heights: [] as number[], loading: 0 };
+      Object.assign(window, { steady: seen });
+      const look = () => {
+        const { height } = frame.getBoundingClientRect();
+        if (seen.heights.at(-1) !== height) seen.heights.push(height);
+        if (document.querySelector('.review .zs-original')) seen.loading += 1;
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    for (let i = 0; i < 20; i++) {
+      await page.keyboard.press('n');
+      await page.waitForTimeout(400);
+    }
+    const seen = await page.evaluate(
+      () => (window as unknown as { steady: { heights: number[]; loading: number } }).steady,
+    );
+    console.log(`${size.width}×${size.height}`, JSON.stringify(seen));
+    expect(seen.loading).toBeGreaterThan(0);
+    expect(seen.heights).toHaveLength(1);
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+
 test.describe('브라우저 배율 50%', () => {
   // 1366×768 화면에서 브라우저 배율을 50%로 두면 창은 2732×1536 브라우저 픽셀이고 장치 픽셀 비는 0.5다
   test.use({ viewport: { width: 2732, height: 1536 }, deviceScaleFactor: 0.5 });

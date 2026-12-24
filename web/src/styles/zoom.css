@@ -103,6 +103,18 @@
 .zs-toolbar[data-tight]:has(.zs-original) .zs-pixel {
   display: none;
 }
+/* 받는 중이라는 말은 조각을 받을 때마다 잠깐 나온다. 픽셀 값의 자리를 겹쳐 쓰므로 나오고 사라져도 막대가 쓰는 폭이 같고,
+   막대의 줄 수와 사진의 자리가 그대로다. '다시 받기'가 함께 있으면(.zs-coord 바로 앞이 아니면) 위의 규칙을 따른다. */
+@media (min-width: 601px) {
+  .zs-toolbar[data-tight]:has(.zs-pixel) .zs-original:has(+ .zs-coord) {
+    min-width: 11em;
+  }
+  .zs-toolbar[data-tight]:has(.zs-original + .zs-coord) .zs-pixel {
+    display: inline;
+    visibility: hidden;
+    margin-left: calc(-11em - var(--s-2));
+  }
+}
 /* 원본 크기를 아직 묻는 짧은 동안에는 번쩍이지 않게 하고, 답이 없으면 보인다 */
 .zs-status.original-not-seen {
   animation: zs-appear 0s linear 0.5s both;
@@ -120,7 +132,8 @@
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
-  min-width: 16ch;
+  /* 가장 긴 좌표의 폭 (ZoomStage.tsx의 Readout) */
+  min-width: max(16ch, var(--zs-coord, 16ch));
   text-align: right;
   white-space: nowrap;
 }
