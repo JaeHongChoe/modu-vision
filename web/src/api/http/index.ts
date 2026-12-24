@@ -236,7 +236,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   async function patchSettings(
     id: string,
     settings:
-      | { normalLabel: string | null }
+      | { normalLabel: string | null; unsettledMisses?: number }
       | { directionEnabled: boolean }
       | { reviewThreshold: number | null }
       | Omit<PassTargetsChange, 'expectedRevision'>,
@@ -679,9 +679,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
 
-    async setNormalLabel(id, label) {
+    async setNormalLabel(id, label, unsettledMisses) {
       requireProject(id);
-      const p = await projectCall(() => patchSettings(id, { normalLabel: label }));
+      const p = await projectCall(() => patchSettings(id, { normalLabel: label, unsettledMisses }));
       return toProject(p);
     },
 

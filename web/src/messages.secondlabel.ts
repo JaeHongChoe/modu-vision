@@ -5,8 +5,9 @@
  */
 import { num } from './domain/num';
 
-/** 줄여 본 배율. 100%에 이르지 않은 사진을 100%라고 하지 않게 내린다 */
-const down = (scale: number) => `${Math.floor(scale * 100 + 1e-6)}%`;
+/** 줄여 본 배율(%). 100%에 이르지 않은 사진을 100%라고 하지 않게 내린다 */
+export const wholePercent = (scale: number) => Math.floor(scale * 100 + 1e-6);
+const down = (scale: number) => `${wholePercent(scale)}%`;
 
 /** 줄여 본 사진을 표시 없이 제출할 때 */
 export const reduced = {
@@ -21,6 +22,17 @@ export const reduced = {
 export const openRequest = {
   region: '이 사진의 이름표 확인 요청',
   decideFirst: '이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.',
+} as const;
+
+/** 확인을 기다리는 사진이 있는 이름표를 양품 이름표로 지정하려 할 때 */
+export const goodLabel = {
+  requests: (label: string, count: number) =>
+    `‘${label}’ 이름표에 이름표 확인 요청이 열린 사진이 ${num(count)}장 있어 지정하지 않았습니다. 요청을 먼저 결정하십시오.`,
+  missesLater: (count: number) =>
+    `모델이 찾지 못한 불량으로 남은 사진도 ${num(count)}장 있습니다. 요청을 모두 결정하면 이 사진 수를 확인하고 지정할 수 있습니다.`,
+  misses: (label: string, count: number) =>
+    `‘${label}’ 이름표에 모델이 찾지 못한 불량으로 남은 사진이 ${num(count)}장 있습니다. 양품 이름표로 지정해도 이 기록은 남고, 사진마다 확정할 때까지 불량으로 셉니다. 그대로 지정하려면 아래 단추를 누르십시오.`,
+  confirm: (count: number) => `${num(count)}장을 불량으로 두고 지정`,
 } as const;
 
 /** 다 그리지 않은 표시 */

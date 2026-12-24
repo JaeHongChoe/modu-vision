@@ -141,6 +141,9 @@ export function RequestNote({
         {request.decidedBy && ` · ${closed(person(request.decidedBy))}`}
         {` · ${formatDateTime(request.decidedAt ?? request.requestedAt)}`}
       </p>
+      {typeof request.reducedScale === 'number' && (
+        <p className="lq-miss">{S.reduced(request.reducedScale)}</p>
+      )}
       {request.note && <p>{S.note(request.note)}</p>}
       {request.state === 'open' && <p>{shared ? S.waiting : `${S.waiting} ${M.single}`}</p>}
       {request.state === 'outdated' && <p>{S.outdated}</p>}

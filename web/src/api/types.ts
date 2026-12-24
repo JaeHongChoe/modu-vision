@@ -781,6 +781,17 @@ export class AllowedFolderInUse extends ApiError {
   }
 }
 
+/** 확인을 기다리는 사진이 있어 양품 이름표로 지정하지 않았다. 놓친 불량은 그 장수를 보내면 지정한다 */
+export class GoodLabelWaiting extends ApiError {
+  constructor(
+    message: string,
+    readonly openRequests: number,
+    readonly unsettledMisses: number,
+  ) {
+    super('good_label_waiting', message);
+  }
+}
+
 /* ---------- 학습 자료 기록과 다시 평가 ---------- */
 /** 서버가 비교·다시 평가를 작업으로 넘겼을 때의 단계: 대기열에서 기다림 / 평가 중 */
 export type EvaluationStage = 'waiting' | 'evaluating';
@@ -930,7 +941,8 @@ export interface Api {
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */
   deleteProject(id: string): Promise<DeleteProjectResult>;
   /** 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다. */
-  setNormalLabel(id: string, label: string | null): Promise<Project>;
+  /** unsettledMisses: 거절한 서버가 알린, 확정하지 않은 놓친 불량의 장수를 사람이 확인하고 보낸다 */
+  setNormalLabel(id: string, label: string | null, unsettledMisses?: number): Promise<Project>;
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 

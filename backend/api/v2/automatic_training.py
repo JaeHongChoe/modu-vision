@@ -4,10 +4,11 @@ from .verdict import project_normal_classes
 
 
 def candidates(request, project, budget):
-    from . import routes
+    from . import missed_evidence, routes
 
     task = project["task"]
-    state = store.read_state(project)
+    # The photos training takes: a recorded miss is a defect or is left out, never a good example.
+    state = missed_evidence.trainable(project, missed_evidence.overlay(project, store.read_state(project)))
     photos = state["photos"]
     assigned = routes._prepare_split(project, state, None)
     if task in ("detection", "segmentation"):

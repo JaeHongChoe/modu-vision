@@ -239,6 +239,8 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     normal = {policy["normalLabel"]} if policy.get("normalLabel") in classes else set()
     if not normal or policy.get("reviewThreshold") is None:
         return [dict(row, verdict=None, verdictAtThreshold=None, defective=None) for row in raw], False
+    from .missed_evidence import still_missed
+    kept = still_missed(project, model_id, {r["photoId"] for r in raw if r.get("photoId") and r["truth"] in normal})
     result_rows = []
     for row in raw:
         cutoff = policy["reviewThreshold"]
@@ -249,7 +251,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
         decision = verdict.routed(decision, policy.get("automaticPassSuspended"),
                                   reject_held=policy.get("automaticRejectHeld"))
         result_rows.append(dict(row, verdict=decision, verdictAtThreshold=before_guard,
-                                defective=row["truth"] not in normal if normal else None))
+                                defective=row["truth"] not in normal or row.get("photoId") in kept))
     return result_rows, bool(normal and raw)
 
 
@@ -387,11 +389,13 @@ def data_change(project, model_id, entry, result):
 def _classification_validation_line(project, model_id, entry, current, facts, validation):
     """Only pair counts from the same assessment. Older reports can lack the scored rows."""
     from . import classification_assessment
+    from .missed_evidence import keep_misses
     state = dict(current, jobs={model_id: entry}, photos={})
     assessment = classification_assessment.read(project, state, model_id, entry)
     raw = "미측정"
     if (assessment and assessment.policy["counts"] == validation
-            and assessment.facts("test") == facts and (measured := assessment.facts("val"))):
+            and keep_misses(project, state, model_id, entry, assessment.facts("test"), assessment) == facts
+            and (measured := assessment.facts("val"))):
         raw = f"{measured['misclassifiedDefects']:,}장"
     return (f"불량을 양품으로 오분류 {raw} · 검증에서 놓친 불량 {validation['missed']:,}장"
             f" (불량 {validation['defects']:,}장 중, 자동 합격 보류 전)")

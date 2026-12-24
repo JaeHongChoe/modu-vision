@@ -59,6 +59,7 @@ export type Action = {
   reasons?: Array<"missed_defect" | "extra_label" | "wrong_class" | "inaccurate_region" | "definition_mismatch" | "unclear_photo" | "other">;
   verdict?: string | null;
   visibleMs?: number | null;
+  reducedScale?: number | null;
 };
 
 export type ActivatedModel = {
@@ -2596,6 +2597,7 @@ export type LabelRequestDetail = {
   decidedBy?: string | null;
   decidedAt?: string | null;
   note?: string | null;
+  reducedScale?: number | null;
   mine: boolean;
   canWithdraw: boolean;
   originalRecord: { [key: string]: unknown };
@@ -2639,6 +2641,7 @@ export type LabelRequestView = {
   decidedBy?: string | null;
   decidedAt?: string | null;
   note?: string | null;
+  reducedScale?: number | null;
   mine: boolean;
   canWithdraw: boolean;
 };

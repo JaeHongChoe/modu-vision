@@ -395,6 +395,16 @@ def agree(state, kind, photo_id, photo, request_id, asked, confirmed):
         body=dict(requestedBy=asked, confirmedBy=confirmed, requestId=request_id)))
 
 
+def store_live(project, state, records):
+    """The answers of a model that only sorted are read under today's roles and not stored. Before a role changes, the
+    misses that a person confirms are stored under the present one, in the same commit (``settle``)."""
+    rows = [row for record in records for row in record.active if row.get("live")]
+    if rows:
+        state.setdefault("missedAgreements", []).extend(rows)
+        for row in rows:
+            _keep_original(project, row["truth"])
+
+
 def settle(db, state):
     agreements = state.pop("missedAgreements", None)
     if agreements:
@@ -809,27 +819,91 @@ def overlay(project, state, db=None):
     return dict(state, photos=photos, **({"labels": labels} if labels or "labels" in state else {}))
 
 
+def good_example(photo, says_good, record=None):
+    """The one rule for a photo that may show what good looks like: its label has the good role and no unsettled miss
+    stands on it. ``record`` is the open record of the picture (``Evidence.of``); a photo from ``overlay`` carries the
+    mark itself."""
+    return bool(says_good) and not record and not photo.get(FLAG)
+
+
 def trainable(project, state):
     """The photos a new model may learn from. A recorded miss whose class has the good role today would be learned as
     good: it is held out instead, like one that left the project (``left_out``). So is one whose marks nobody can read."""
     from . import verdict
-    sorting = project.get("task") == "classification"
+    good = (verdict.project_normal_classes(store.all_labels(state), state)
+            if project.get("task") == "classification" else ())
     photos = {pid: photo for pid, photo in state["photos"].items()
-              if not (flag(photo, "unknown") or sorting and photo.get(FLAG) and photo.get("label")
-                      and photo["label"] in verdict.project_normal_classes([photo["label"]], state))}
+              if not (flag(photo, "unknown") or photo.get("label") in good and not good_example(photo, True))}
     return dict(state, photos=photos) if len(photos) < len(state["photos"]) else state
 
 
-def mistake_kinds(project, entry, live, mistakes):
-    """Which stored mistakes were passed defects, by the good class of that time and not by today's."""
+def _photo_of(row):
+    return row.get("photoId") or (row.get("photo") or {}).get("id")
+
+
+def still_missed(project, model_id, photo_ids):
+    """Those of the photos that this model passed in the evaluation stored with it, and that nobody has settled since."""
+    from . import photo_pages
+    if not photo_ids:
+        return set()
+    with photo_pages.connection(project) as db:
+        rows = rows_of(db, "missed_defects", ("photo",), "WHERE model=? AND kind='missed' AND source='training'",
+                       (model_id,)) if _ready(db) else ()
+        found = {photo for photo, in rows} & set(photo_ids)
+        if not found:
+            return found  # The usual case. The whole record is read only for a photo that has a miss of this model.
+        state = dict(photo_pages.metadata(db)[0], photos={}, jobs=photo_pages.records(db, "jobs"))
+        return found & {row["photo"] for record in load(project, state, db).unsettled() for row in record.active
+                        if (row["model"], row["source"]) == (model_id, "training")}
+
+
+def keep_misses(project, state, model_id, entry, facts, assessment=None):
+    """The numbers of the evaluation stored with a model, with its unsettled misses in them.
+
+    Its rows are read by class name under today's roles. A photo that the model passed while its class was a defect would
+    count as good, and its miss would be gone, as soon as that class becomes the good one. Until the miss is settled the
+    photo counts among the defects and among the missed ones, and not among the overcalls. ``state`` has the roles that
+    ``facts`` were read under, and ``assessment`` is what they were read from, if it is one.
+    """
     from .verdict import project_normal_classes
+    if not facts or project.get("task") != "classification":
+        return facts
+    rows = {}
+    for result in (entry.get(key) for key in ("evaluation", "frozenResults", "resultSummary")):
+        if isinstance(result, dict) and result.get("split") == facts.get("split"):
+            for row in (row for key in ("predictionRows", "mistakes", "photos") for row in result.get(key) or ()):
+                if isinstance(row, dict) and row.get("truth") and row.get("prediction") and _photo_of(row):
+                    rows.setdefault(_photo_of(row), row)
+    good = project_normal_classes({row[key] for row in rows.values() for key in ("truth", "prediction")}, state)
+    unseen = {pid for pid, row in rows.items() if row["truth"] in good or row["prediction"] not in good}
+    missed = still_missed(project, model_id, unseen)
+    if not missed:
+        return facts
+    # A replay calls a photo an overcall only above its own cut-off for a defect.
+    cutoff = assessment.policy["effectiveDefectThreshold"] if assessment else 0
+    turned = [rows[pid] for pid in missed if rows[pid]["truth"] in good]
+    overcalls = sum(row["prediction"] not in good and (row.get("confidence") or 0) >= cutoff for row in turned)
+    facts = dict(facts, defects=facts["defects"] + len(turned), missed=facts["missed"] + len(missed))
+    if facts.get("overcalls") is not None:
+        facts["overcalls"] = None if facts["defects"] == facts["total"] else facts["overcalls"] - overcalls
+    if facts.get("misclassifiedDefects") is not None:
+        facts["misclassifiedDefects"] += len(missed)
+    return facts
+
+
+def mistake_kinds(project, model_id, entry, live, mistakes):
+    """Which stored mistakes are passed defects: by the same rule as the numbers beside them (``keep_misses``). The good
+    class of the training is asked only while the project has none."""
+    from .verdict import project_normal_classes
+    classes = {row[key] for row in mistakes for key in ("truth", "prediction") if row.get(key)}
     trained = frozen_state(project, entry.get("manifestDigest"))
-    roles = trained if trained is not None and store.normal_names(trained) is not None else live
-    names = project_normal_classes({row[key] for row in mistakes for key in ("truth", "prediction") if row.get(key)}, roles)
+    names = project_normal_classes(classes, live) or (project_normal_classes(classes, trained) if trained else None)
     if not names:
         return mistakes
+    missed = still_missed(project, model_id, {_photo_of(row) for row in mistakes})
     kinds = {(False, True): "missed", (True, False): "falseAlarm"}
-    return [dict(row, kind=kinds.get((row.get("truth") in names, row.get("prediction") in names), "other"))
+    return [dict(row, kind="missed" if _photo_of(row) in missed else
+                 kinds.get((row.get("truth") in names, row.get("prediction") in names), "other"))
             for row in mistakes]
 
 

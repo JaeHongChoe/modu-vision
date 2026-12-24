@@ -107,6 +107,9 @@ class LabelRequestView(BaseModel):
     decidedBy: str | None = None
     decidedAt: str | None = None
     note: str | None = None
+    # A defect became good on a photo that was never at full size while it was looked at: the scale of the confirming
+    # press in percent, 100 if the photo at its own resolution had not arrived. None: at full size, or not known.
+    reducedScale: int | None = None
     mine: bool
     canWithdraw: bool
 
@@ -256,6 +259,34 @@ def refuse_label(project, state, ids, label):
     if label and project["task"] in ("classification", "anomaly"):
         refuse_missed_to_good(project, state, {pid: state["photos"][pid] for pid in ids},
                               {pid: dict(state["photos"][pid], label=label) for pid in ids})
+
+
+def refuse_good_class(project, state, label, confirmed=None):
+    """A class does not become the good label while its photos wait for an answer, or one person makes good what two have
+    to confirm. An open request always has to be ended first. A defect a model missed stays in its record whatever the
+    role of its label, so the change goes once the person names how many there are (``confirmed``) and the number is still
+    right. Excluded photos count too, because they come back with their label and their request.
+
+    Returns the photos with an unsettled miss that the person confirmed."""
+    if project["task"] != "classification" or is_good(project, state, dict(label=label)):
+        return []
+    with photo_pages.connection(project) as db:
+        photos = {pid: json.loads(body) for pid, body in db.execute("SELECT id,body FROM excluded_photos")} if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='excluded_photos'").fetchone() else {}
+    photos.update(state["photos"])
+    chosen = {pid: photo for pid, photo in photos.items() if (photo.get("label") or "").casefold() == label.casefold()}
+    asked = sorted({record["photoId"] for record in standing(state, photos)} & chosen.keys())
+    evidence = missed_evidence.load(project, state)
+    missed = sorted(pid for pid, photo in chosen.items() if evidence.of(pid, photo))
+    if asked or missed and confirmed != len(missed):
+        kinds = [f"이름표 확인 요청이 열린 사진 {len(asked)}장"] * bool(asked) + [
+            f"모델이 찾지 못한 불량으로 남은 사진 {len(missed)}장"] * bool(missed)
+        rest = ("확인 요청을 먼저 결정한 뒤 양품 이름표로 지정하십시오." if asked else
+                "양품 이름표로 지정해도 이 사진들은 확정할 때까지 불량으로 셉니다. 사진 수를 확인한 뒤 지정하십시오.")
+        raise ApiV2Error(409, "good_label_waiting", f"‘{label}’ 이름표에 {', '.join(kinds)}이 있습니다. {rest}",
+                         details={"openRequests": len(asked), "unsettledMisses": len(missed)})
+    missed_evidence.store_live(project, state, [evidence.of(pid, chosen[pid]) for pid in missed])
+    return missed
 
 
 # ---------------------------------------------------------------- storage
@@ -439,7 +470,7 @@ def view(record, photo, user, manager, *, decided=False):
     return dict({key: record[key] for key in ("id", "photoId", "photoName", "revision", "original", "proposal", "reason",
                                               "missed", "requestedBy", "requestedAt")},
                 evaluatedLabel=record.get("evaluatedLabel"), state=state, photoAvailable=photo is not None,
-                **{key: record.get(key) for key in ("decidedBy", "decidedAt", "note")},
+                **{key: record.get(key) for key in ("decidedBy", "decidedAt", "note", "reducedScale")},
                 mine=record["requestedBy"] == user,
                 canWithdraw=record["state"] == "open" and (record["requestedBy"] == user or manager))
 
@@ -705,8 +736,10 @@ def _same_label(photo, original):
         bool(photo.get("reviewed")) == bool(original.get("reviewed")))
 
 
-def decide(request, project, state, item, action, note, user):
-    """Apply or refuse one open request. The caller holds the lock, the move journal and the reviewer's claim."""
+def decide(request, project, state, item, action, note, user, reduced_scale=None):
+    """Apply or refuse one open request. The caller holds the lock, the move journal and the reviewer's claim.
+
+    ``reduced_scale``: the page says that the photo was never at full size, and the scale of this press."""
     identifier = item.partition("/")[2]
     record = open_requests(state).get(identifier)
     photo = state["photos"].get(record["photoId"]) if record else None
@@ -743,10 +776,14 @@ def decide(request, project, state, item, action, note, user):
         if project["task"] == "classification" and label not in store.all_labels(state):
             raise ApiV2Error(409, "label_request_outdated", "제안한 이름표가 삭제되거나 이름이 바뀌었습니다. 다시 요청하십시오.")
         # One label per photo: the good label in place of a defect is the same act as deleting a defect mark.
-        if (len(note) < MIN_REASON and is_good(project, state, dict(label=label))
-                and not is_good(project, state, photo)):
+        # So is the agreement that a recorded miss is good, even if its label has the good role by now.
+        to_good = is_good(project, state, dict(label=label)) and (
+            bool(record.get("missed")) or not is_good(project, state, photo))
+        if to_good and len(note) < MIN_REASON:
             raise ApiV2Error(422, "correction_reason_required",
                              "불량 이름표가 양품으로 바뀝니다. 불량이 아니라고 본 사유를 두 글자 이상 적으십시오.")
+        if to_good and reduced_scale is not None:
+            record["reducedScale"] = reduced_scale
         store.move_photo(project, state, pid, label)
         routes._review_label(request, photo, True)
         routes._assign(project, state)
@@ -768,7 +805,8 @@ def decide(request, project, state, item, action, note, user):
         previous=previous["label"], previousClasses=previous["classes"], label=photo.get("label"),
         classes=summary(project, photo)["classes"], reason=record["reason"], at=time.time(),
         actor=record["requestedBy"], requestedBy=record["requestedBy"], confirmedBy=user, requestId=identifier,
-        revision=photo.get("revision", 0)))
+        revision=photo.get("revision", 0),
+        **({"reducedScale": record["reducedScale"]} if "reducedScale" in record else {})))
 
 
 def require_reason(deleted, note):

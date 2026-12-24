@@ -56,6 +56,11 @@ export const status = {
   withdrawnBy: (who: string) => `취소: ${who}`,
   reason: (text: string) => `사유: ${text}`,
   note: (text: string) => `의견: ${text}`,
+  /** 불량을 양품으로 바꾼 확정에서 사진을 100%로 본 적이 없을 때. 100은 배율은 찼으나 원본을 받지 못한 화면 */
+  reduced: (percent: number) =>
+    percent < 100
+      ? `축소 화면(${percent}%)에서 확정`
+      : '원본 해상도의 사진을 불러오지 못한 화면에서 확정',
   waiting: '다른 사람이 확정할 때까지 원래 이름표를 씁니다.',
   outdated: '요청한 뒤 이름표가 바뀌었거나 사진이 빠졌습니다. 필요하면 다시 요청하십시오.',
   withdraw: '요청 취소',

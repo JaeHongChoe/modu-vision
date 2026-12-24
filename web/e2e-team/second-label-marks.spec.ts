@@ -686,3 +686,128 @@ for (const size of SIZES) {
     }
   });
 }
+
+test('줄여 본 사진을 양품으로 확정하면 그 배율이 기록에 보인다', async ({ page, browser }) => {
+  const errors: string[] = [];
+  const { context, second, userId } = await twoPeople(page, browser, SIZES[0], errors);
+  const bar = second.locator('.claim-bar');
+  try {
+    const plateOf = await sortedPlate(page, userId);
+    await claim(second, plateOf.name, /^이름표 (변경 확인|확인 요청)/);
+    const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
+    await expect(confirm).toBeEnabled();
+    await bar.getByLabel('의견 (필수)').fill('전체 사진에서 불량이 보이지 않음');
+    await confirm.click();
+    const warning = (await bar.getByRole('alert').textContent())!;
+    const percent = Number(/사진을 (\d+)%로/.exec(warning)![1]);
+    expect(percent).toBeLessThan(50);
+    await second.waitForTimeout(LOOK);
+    // 안내가 나오며 사진 칸이 낮아져 배율이 달라졌을 수 있다. 확정하는 누르기의 배율을 남긴다
+    const now = Math.floor((await zoom(second)) * 100);
+    await confirm.click();
+    await expect(second.locator('#main h1')).toHaveText('오늘');
+    const [request] = (await send(page, plateOf.project + '/label-requests')).value.items;
+    expect(request).toMatchObject({ state: 'confirmed', reducedScale: now });
+    await page.setViewportSize(SIZES[0]);
+    await page.goto(`/p/${plateOf.id}/label-quality?view=requests`);
+    const row = page.getByRole('row', { name: /sorted\.png/ }).filter({ hasText: '변경 확정' });
+    await expect(row).toContainText(`축소 화면(${now}%)에서 확정`);
+    await row.scrollIntoViewIfNeeded();
+    await capture(page, 'to-good-5-record');
+    await page.setViewportSize(SIZES[1]);
+    await row.scrollIntoViewIfNeeded();
+    await capture(page, 'to-good-5-record');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('그리는 사이에 확인 요청이 열리면: 거절된 박스 변경을 되돌릴 수 있다', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  const { context, second, userId } = await twoPeople(page, browser, SIZES[0], errors);
+  try {
+    const plateOf = await plateProject(page, userId, 'detection', [BOX], 0);
+    const { revision } = await stored(page, plateOf);
+    await second.goto(`/p/${plateOf.id}/data`);
+    const line = second.locator('.save-line');
+    const undo = second.getByRole('button', { name: /^되돌리기/ });
+    await expect(second.locator('.stage .box')).toHaveCount(1);
+    await zoomToDefect(second, 4);
+    const asked = await send(page, plateOf.project + '/label-requests', 'POST', {
+      photos: [{ photoId: plateOf.photo, revision }],
+      proposal: { kind: 'no_defect' },
+      reason: '조명 반사로 보임',
+    });
+    expect(asked.status, JSON.stringify(asked.value)).toBeLessThan(300);
+    // 안내가 나오면 사진 칸이 옮겨 가므로 박스의 자리는 사진 안에서 잰다
+    const place = () => second.locator('.stage .box').first().getAttribute('style');
+    const drawn = await place();
+    // 두 번 옮겨 되돌릴 것이 두 단계가 되게 한다
+    await drag(second, [DEFECT.x + 6, DEFECT.y + 6], [DEFECT.x + 26, DEFECT.y + 26]);
+    await second.waitForTimeout(1_100);
+    await drag(second, [DEFECT.x + 26, DEFECT.y + 26], [DEFECT.x + 46, DEFECT.y + 6]);
+    await expect(line).toContainText(OPEN_REQUEST);
+    // 화면이 요청을 알게 되면(30초마다 읽는다) 표시가 잠긴다
+    await expect(second.getByRole('button', { name: '+ 박스 추가' })).toBeDisabled({
+      timeout: 45_000,
+    });
+    expect(await place()).not.toBe(drawn);
+    await capture(second, 'refused-box-1-locked');
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(line).toContainText(OPEN_REQUEST);
+    await second.keyboard.press('Control+z');
+    await expect(line).not.toContainText(OPEN_REQUEST);
+    expect(await place()).toBe(drawn);
+    await expect(undo).toBeDisabled();
+    await capture(second, 'refused-box-2-undone');
+    await second.waitForTimeout(1_000);
+    await expect(line).not.toContainText(OPEN_REQUEST);
+    expect((await stored(page, plateOf)).revision).toBe(revision);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('거절된 영역 저장은 다음 사진에서 말하지 않는다', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  const { context, second, userId } = await twoPeople(page, browser, SIZES[0], errors);
+  try {
+    second.setDefaultTimeout(20_000);
+    const plateOf = await plateProject(page, userId, 'segmentation', [BOX], 0);
+    await importPhotos(page, plateOf.id, [{ name: 'other.png', data: plate([APART[0]!]) }]);
+    const photo = (await send(page, plateOf.project + '/photos')).value.items.find(
+      (p: { id: string }) => p.id === plateOf.photo,
+    );
+    await second.goto(`/p/${plateOf.id}/data?photo=${plateOf.photo}`);
+    await expect(second.locator('.zs-viewport')).toBeVisible();
+    await expect(second.locator('.editor-file, #main')).toContainText(['plate.png']);
+    const asked = await send(page, plateOf.project + '/label-requests', 'POST', {
+      photos: [{ photoId: plateOf.photo, revision: photo.revision }],
+      proposal: { kind: 'no_defect' },
+      reason: '조명 반사로 보임',
+    });
+    expect(asked.status, JSON.stringify(asked.value)).toBeLessThan(300);
+    const line = second.locator('.save-line');
+    await drag(second, [1_000, 1_000], [2_000, 1_600]);
+    await second.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(line).toContainText(OPEN_REQUEST);
+    await second.getByRole('button', { name: /^되돌리기/ }).click();
+    await expect(line).toContainText(OPEN_REQUEST);
+    await second.getByRole('button', { name: /(이전|다음) 사진/, disabled: false }).click();
+    await expect(second.getByText('other.png', { exact: true }).first()).toBeVisible();
+    await expect(line).toBeVisible();
+    await expect(line).not.toContainText(OPEN_REQUEST);
+    await capture(second, 'refused-area-next');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

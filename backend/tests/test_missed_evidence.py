@@ -358,7 +358,7 @@ def test_stored_mistakes_keep_the_kind_they_had_when_measured(missed):
     rename(client, base, "OK", "양품").raise_for_status()
     state = store.read_state(project)
     rows = [dict(truth="NG", prediction="OK"), dict(truth="OK", prediction="NG"), dict(truth="NG", prediction="흠집")]
-    kinds = missed_evidence.mistake_kinds(project, state["jobs"]["model"], state, rows)
+    kinds = missed_evidence.mistake_kinds(project, "model", state["jobs"]["model"], state, rows)
     assert [row["kind"] for row in kinds] == ["missed", "falseAlarm", "other"]
 
 

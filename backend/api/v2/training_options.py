@@ -1473,7 +1473,9 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             assessment = classification_assessment.read(project, facts_state, model, entry,
                                                         recorded_roles=recorded_state)
         replayed = assessment and not assessment.unavailable(entry)
-        test = assessment.facts("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
+        kept = lambda split: missed_evidence.keep_misses(  # noqa: E731
+            project, recorded_state, model, entry, assessment.facts(split), assessment)
+        test = kept("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
         if test and test["total"]:
             metrics["test"] = {**(metrics["test"] or {}), "total": test["total"],
                                "missed": test["missed"],
@@ -1502,7 +1504,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 metric = metrics.get(split)
                 if not metric:
                     continue
-                measured = assessment.facts(split)
+                measured = kept(split)
                 problem = assessment.unavailable(entry) if split == "test" else None
                 if problem:
                     # Keep the stored figure. Never show it as unmeasured or replace it with a replay.
@@ -1656,11 +1658,12 @@ def recorded_test_evidence(project, folder, entry, state):
         if assessment:
             problem = assessment.unavailable(entry)
             if not problem:
-                return assessment.facts("test"), None
+                return missed_evidence.keep_misses(project, state, folder.name, entry, assessment.facts("test"), assessment), None
         saved = _saved_results(project, folder, entry)
         if saved is None:
             return None, problem
-        return designation.test_facts(project, state, saved), problem
+        facts = designation.test_facts(project, state, saved)
+        return missed_evidence.keep_misses(project, state, folder.name, entry, facts), problem
     except (ApiV2Error, OSError, ValueError, KeyError):
         return None, problem
 
@@ -1676,7 +1679,8 @@ def recorded_summary(request, project, folder, entry, state):
         return designation.validation_facts(request, project, state, folder.name)
     try:
         saved = _saved_results(project, folder, entry)
-        return designation.summarize(project, state, saved) if saved else None
+        facts = designation.summarize(project, state, saved) if saved else None
+        return missed_evidence.keep_misses(project, state, folder.name, entry, facts)
     except (ApiV2Error, OSError, ValueError, KeyError):
         return None
 

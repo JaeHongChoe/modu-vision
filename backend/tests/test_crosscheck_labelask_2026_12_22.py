@@ -90,7 +90,7 @@ def test_role_does_not_turn_a_pending_defect_good(missed, evaluate):
     freeze(project)
     request_change(client, base, photo)
     response = save_good_label(client, base, "NG")
-    if refused(response):
+    if refused(response, "good_label_waiting"):
         return
     report, state = evaluate(project)
     row = state["photos"][photo["id"]]

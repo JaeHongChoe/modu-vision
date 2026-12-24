@@ -42,13 +42,14 @@ def test_detection_selection_considers_the_watch_localization_check():
 
 @pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
 def test_plans_use_training_labels_and_require_distinct_validation_groups(monkeypatch, task):
-    from backend.api.v2 import automatic_training, routes, store
+    from backend.api.v2 import automatic_training, missed_evidence, routes, store
 
     splits = dict(donor="train", clear="train", bad="val", good="val")
     photos = {pid: dict(sha256=pid, label="defect" if pid in ("donor", "bad") else "good",
                         reviewed=True, boxes=[dict(cls="pit")] if pid in ("donor", "bad") else [],
                         defectPixels={"pit": 20} if pid in ("donor", "bad") else {}) for pid in splits}
     monkeypatch.setattr(store, "read_state", lambda project: {"photos": photos})
+    monkeypatch.setattr(missed_evidence, "overlay", lambda project, state: state)  # no catalogue to read misses from
     monkeypatch.setattr(routes, "_prepare_split", lambda *args: splits)
     monkeypatch.setattr(automatic_training.options, "available", lambda model: False)
     project = {"task": task}

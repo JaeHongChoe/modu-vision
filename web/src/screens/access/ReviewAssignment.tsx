@@ -36,6 +36,7 @@ import {
   recorded as DONE,
   reduced,
   removal,
+  wholePercent,
 } from '../../messages.secondlabel';
 import { formatDateTime } from '../../domain/format';
 import { questionsKey, usePhotoQuestions } from './useQuestions';
@@ -203,6 +204,10 @@ export function ReviewAssignment({
               ? { expectedClaim: expectedClaim(claim.data) }
               : {}),
             ...(blind && action === 'disagree' ? { reasons: picked } : {}),
+            // 100%로 본 적 없이 불량을 양품으로 확정하면 그 배율을 기록에 남긴다
+            ...(toGood && action === 'agree' && !stage.seen
+              ? { reducedScale: Math.min(100, wholePercent(stage.scale)) }
+              : {}),
           }),
     onError: () => {
       void cache.invalidateQueries({ queryKey: ['review-queue', projectId] });

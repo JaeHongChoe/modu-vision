@@ -1,3 +1,4 @@
+import { GoodLabelWaitingNote } from '../access/GoodLabelWaitingNote';
 import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
@@ -22,6 +23,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
+  GoodLabelWaiting,
   useAddLabel,
   useAnomalyGroup,
   useDeleteLabel,
@@ -221,6 +223,7 @@ export function ClassificationBoard({
   const toast = usePageToast();
   const qc = useQueryClient();
   const { setNormal, saveNormal } = normal;
+  const wantedNormal = setNormal.variables?.label;
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -1045,14 +1048,22 @@ export function ClassificationBoard({
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {setNormal.isError && (
-                <p className="small" role="alert">
-                  {setNormal.error instanceof ApiError
-                    ? setNormal.error.code === 'policy_changed'
-                      ? M.normalConflict
-                      : setNormal.error.message
-                    : M.normalFailed}
-                </p>
+              {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
+                <GoodLabelWaitingNote
+                  waiting={setNormal.error}
+                  label={wantedNormal}
+                  onConfirm={(misses) => saveNormal(wantedNormal, misses)}
+                />
+              ) : (
+                setNormal.isError && (
+                  <p className="small" role="alert">
+                    {setNormal.error instanceof ApiError
+                      ? setNormal.error.code === 'policy_changed'
+                        ? M.normalConflict
+                        : setNormal.error.message
+                      : M.normalFailed}
+                  </p>
+                )
               )}
             </div>
           )}

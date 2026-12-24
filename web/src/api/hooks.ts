@@ -314,7 +314,8 @@ export function useSetNormalLabel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (label: string | null) => api.setNormalLabel(projectId, label),
+    mutationFn: ({ label, misses }: { label: string | null; misses?: number }) =>
+      api.setNormalLabel(projectId, label, misses),
     // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택을 읽는다.
     onError: () => qc.invalidateQueries({ queryKey: keys.project(projectId) }),
     onSuccess: (p) => {

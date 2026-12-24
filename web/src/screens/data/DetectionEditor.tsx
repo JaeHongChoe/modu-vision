@@ -242,6 +242,19 @@ export function DetectionEditor({
     revision: (photo && annotations[photo.id]?.revision) ?? 0,
   });
   const locked = stageLocked || editingProposal;
+  // 그리는 사이에 이름표 확인 요청이 열려 저장이 거절되면, 고칠 수는 없어도 거절된 변경은 되돌릴 수 있다.
+  const undoLocked =
+    locked &&
+    !(
+      photo &&
+      status.kind === 'error' &&
+      status.code === 'label_request_open' &&
+      status.photoId === photo.id &&
+      edits.hasChanges(photo.id) &&
+      !unavailable &&
+      !separateDrafts &&
+      !editingProposal
+    );
   useEffect(() => {
     if (!editingProposal) return;
     // E로 제안 수정을 시작할 때 이전에 고른 사람 박스로 키 입력이 가지 않게 한다.
@@ -524,7 +537,7 @@ export function DetectionEditor({
       const key = e.key.toLowerCase();
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
         e.preventDefault();
-        if (!locked) undoStep(key === 'y' || e.shiftKey);
+        if (!undoLocked) undoStep(key === 'y' || e.shiftKey);
         return;
       }
       if (mod || e.altKey || e.repeat || (assisting && e.key === 'N')) return;
@@ -686,7 +699,7 @@ export function DetectionEditor({
             canRedo={edits.canRedo(photo.id)}
             undoSteps={edits.undoSteps(photo.id)}
             redoSteps={edits.redoSteps(photo.id)}
-            disabled={Boolean(locked)}
+            disabled={Boolean(undoLocked)}
           />
           {/* 좁은 화면: 종류 선택만 사진 위에 고정하고 나머지 편집 막대는 사진 아래로 내린다 */}
           <div className="det-toolbar">{chips}</div>

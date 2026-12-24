@@ -2,7 +2,7 @@ import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
 import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
 import { common } from '../../messages';
-import { AllowedFolderInUse, ApiError } from '../types';
+import { AllowedFolderInUse, ApiError, GoodLabelWaiting } from '../types';
 
 export type Fetch = typeof fetch;
 
@@ -58,6 +58,12 @@ function serverError(code: string, message: string, details?: Record<string, unk
         })),
     );
   }
+  if (
+    code === 'good_label_waiting' &&
+    typeof details?.openRequests === 'number' &&
+    typeof details.unsettledMisses === 'number'
+  )
+    return new GoodLabelWaiting(text, details.openRequests, details.unsettledMisses);
   return new ApiError(code, text, errorReferences(code, details));
 }
 

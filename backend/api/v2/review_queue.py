@@ -186,6 +186,9 @@ class Action(BaseModel):
     verdict: str | None = Field(default=None, min_length=1, max_length=256)
     # How long the photo was on the second person's screen before the decision (ms); absent: unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    # A label request that makes a defect good, confirmed without the photo at full size: the scale of the press in
+    # percent (100: the photo at its own resolution had not arrived). Absent: at full size.
+    reducedScale: int | None = Field(default=None, ge=0, le=100)
 
 
 class Flag(BaseModel):
@@ -983,7 +986,8 @@ def _act(project_id, request, body, *, take=False):
             elif body.action=="claim":
                 claims[body.item] = claim or {"owner": user, "at": at.isoformat()}
             elif owner == user and row["kind"] == "correction" and body.action in ("agree", "disagree"):
-                label_requests.decide(request, project, state, body.item, body.action, body.note, user)
+                label_requests.decide(request, project, state, body.item, body.action, body.note, user,
+                                      getattr(body, "reducedScale", None))
                 del claims[body.item]
             elif owner==user and ((row["kind"]=="second" and body.action in ("agree","disagree"))
                                     or (row["kind"]=="expert" and body.action=="resolve")):
@@ -1000,7 +1004,7 @@ def _act(project_id, request, body, *, take=False):
                     # The pass stands from the commit below on. Its notice is queued first and rendered under
                     # the project lock (decision_records._published), so a stop in between loses nothing.
                     decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}")
-                state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
+                state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim","reducedScale"}),"who":user,"at":now()}
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
                         and body.verdict is None):
                     # J2: an agreement given after seeing the first decision is that decision in the second person's

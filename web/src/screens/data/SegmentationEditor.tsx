@@ -429,8 +429,9 @@ export function SegmentationEditor({
       recovery.restored();
   };
 
+  // 거절된 저장은 그 사진에서만 말한다. 다시 불러오지 못한 저장은 어느 사진에서나 편집을 막으므로 어디서나 보인다.
   const saveLine =
-    save.isError && !busySaving ? (
+    save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
           {M.saveFailed} {save.error.message}

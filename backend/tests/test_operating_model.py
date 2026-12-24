@@ -6,8 +6,9 @@ import time
 
 import pytest
 
-from backend.api.v2 import designation, photo_pages, store
+from backend.api.v2 import designation, missed_evidence, photo_pages, store
 from backend.tests.test_api_v2 import create, imported, png, server, train, wait  # noqa: F401  (fixtures)
+from backend.tests.test_stored_misses_2026_12_24 import change_good
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -1429,7 +1430,10 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
                 cells[bad][bad], cells[bad][good] = 3 - historic, historic
                 confusion["cells"] = cells
 
-    api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
+    # What the training itself recorded as missed stays in the numbers of today until two people settle it (R145).
+    project = _project(app, pid)
+    current += len(missed_evidence.load(project, store.read_state(project)).unsettled())
+    change_good(api, base, "NG")
     assert api.get(path + "/results").json()["evaluationFacts"]["missed"] == current
     preview = api.get(path + "/designation-preview").json()
     assert preview["candidate"]["missed"] == current

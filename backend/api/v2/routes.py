@@ -91,6 +91,12 @@ class ProjectPatchBody(BaseModel):
     fieldSettings: Optional[field_settings.FieldSettingsChange] = None
 
 
+class ConfirmedProjectPatch(ProjectPatchBody):
+    """What a person can add and the assistant cannot: how many photos with a missed defect that is not settled have
+    the label that becomes the good one (``label_requests.refuse_good_class``)."""
+    unsettledMisses: Optional[int] = Field(default=None, ge=0)
+
+
 class LabelBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -494,7 +500,7 @@ async def patch_project(project_id: str, request: Request, response: Response):
     """``{"name"?, "variant"?}``. ``variant`` is free text the server keeps and returns unchanged (the frontend's
     좋음/나쁨 versus 종류); ``null`` clears it."""
     project = _project(request)
-    body = await _body(request, ProjectPatchBody)
+    body = await _body(request, ConfirmedProjectPatch)
     return await run_in_threadpool(_patch_project, request, project, body, response)
 
 
@@ -563,7 +569,9 @@ def _detection_threshold_previews(request, project, state, threshold):
 
 def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", response: Response) -> dict:
     from backend.api import routes_project as projects
+    from . import label_requests
     fields = body.model_fields_set
+    confirmed = getattr(body, "unsettledMisses", None)
     previous_target = None
     with store.project_lock(project):
         from .access import PATCH_MANAGED_FIELDS, audit, require_action, role
@@ -601,7 +609,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             if body.normalLabel is not None or (project["task"] == "classification" and body.reviewThreshold is not None):
                 current = store.read_state(project)
                 if body.normalLabel is not None:
-                    _existing_label(current, body.normalLabel)
+                    label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed)
                 if project["task"] == "classification" and body.reviewThreshold is not None:
                     _refuse_looser_than_training(project, current, body.reviewThreshold)
             with projects._project_context_mutation(project) as fresh:
@@ -631,7 +639,13 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                             state["normalLabelCleared"] = True
                     else:
                         # Later the role names an existing label (any case), so a typo is refused, not stored.
-                        store.set_normal_label(state, _existing_label(state, body.normalLabel), actor=_actor(request))
+                        chosen = _existing_label(state, body.normalLabel)
+                        missed = label_requests.refuse_good_class(project, state, chosen, confirmed)
+                        if missed:
+                            audit(state, request, "good_label_with_missed_defects", label=chosen,
+                                  previous=store.normal_label(state), unsettledMisses=len(missed),
+                                  **({"photoIds": missed} if len(missed) <= 100 else {}))
+                        store.set_normal_label(state, chosen, actor=_actor(request))
                         state.pop("normalLabelCleared", None)
                     state["explicit_roles"] = True
                 rule_changed = False
@@ -1656,6 +1670,9 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
                 raise ApiV2Error(409, "label_exists", "양품 이름표가 전에 쓰던 이름입니다. 다른 이름을 입력하십시오.")
         _refuse_while_busy(request, project, "이름표 이름을 바꿀")
         from . import label_requests
+        if project["task"] == "classification" and label_requests.is_good(project, state, dict(label=new)):
+            # A project without a recorded good label reads the role from the name.
+            label_requests.refuse_good_class(project, state, old)
         waiting = label_requests.standing(state)
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
@@ -2711,6 +2728,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
     entry = require_model_kind(project, model_id, kind="managed")
+    from . import missed_evidence
     from .display_names import display_zone, model_reference
     name = model_reference(project, model_id, entry=entry, zone=display_zone(request))
     if entry.get("deletedAt"):
@@ -2719,7 +2737,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         if "evaluationFacts" not in summary:
             from .designation import summarize
             state, _ = store.metadata(project)
-            summary = dict(summary, evaluationFacts=summarize(project, dict(state, photos={}), summary))
+            facts = summarize(project, dict(state, photos={}), summary)
+            summary = dict(summary, evaluationFacts=missed_evidence.keep_misses(project, state, model_id, entry, facts))
         return {**summary, "modelId":model_id, "deletedAt":entry["deletedAt"], "modelDisplayName":name,
                 "cleanupPending":bool(pending_model_cleanup(project, {model_id: entry})),
                 "manifestDigest":entry.get("manifestDigest"), "legacyModel":not bool(entry.get("manifestDigest"))}
@@ -2796,13 +2815,15 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     state, counts = store.metadata(project)
     facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
     if project["task"] == "classification" and result.get("mistakes"):
-        from .missed_evidence import mistake_kinds
-        result = dict(result, mistakes=mistake_kinds(project, entry, facts_state, result["mistakes"]))
+        result = dict(result, mistakes=missed_evidence.mistake_kinds(project, model_id, entry, facts_state, result["mistakes"]))
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
+    if evaluation and project["task"] == "classification":
+        evaluation = missed_evidence.keep_misses(project, facts_state, model_id, live["jobs"][model_id], evaluation,
+                                                 assessment if replayed else None)
     return dict(result, evaluationFacts=evaluation)
 
 

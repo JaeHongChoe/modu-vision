@@ -7,6 +7,15 @@ import { useEffect, useState, type RefObject } from 'react';
 export const READ_FIRST = 700;
 
 /**
+ * 모니터 픽셀로 센 배율. 브라우저를 줄인 화면의 100%는 곱하면 0.9999…가 될 수 있어(0.9 × 1/0.9) 1로 본다.
+ * 브라우저가 확대된 만큼은 더 쳐주지 않는다.
+ */
+export const shownScale = (zoom: number, pixelRatio: number) => {
+  const scale = zoom * Math.min(1, pixelRatio || 1);
+  return scale >= 1 - 1e-4 ? Math.max(1, scale) : scale;
+};
+
+/**
  * 사진 보기(ZoomStage)의 지금 배율과, 연 뒤로 원본 픽셀을 100% 이상으로 본 적이 있는지.
  * ZoomStage는 배율을 브라우저 픽셀로 센 `data-zoom`으로 알리고, 원본 해상도 사진을 다 받으면 그 그림에 `ready`를 붙인다.
  * 브라우저를 100%보다 줄이면 모니터의 픽셀은 그보다 적으므로 그만큼 낮춘 배율로 본다. 반대로 더 쳐주지는 않는다.
@@ -26,7 +35,7 @@ export function useSeenAtFullSize(
     const read = () => {
       const zoom = Number(el.querySelector<HTMLElement>('.zs-viewport')?.dataset.zoom ?? 0);
       if (!zoom) return;
-      const counted = zoom * Math.min(1, window.devicePixelRatio || 1);
+      const counted = shownScale(zoom, window.devicePixelRatio);
       setScale(counted);
       const photo = el.querySelector<HTMLImageElement>('.zs-photo');
       const drawn = needsDetail

@@ -907,6 +907,7 @@ def stored_pass_facts(project, state, model_id):
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
+    from .missed_evidence import keep_misses
     from .training_options import _saved_results
 
     try:
@@ -942,7 +943,7 @@ def stored_pass_facts(project, state, model_id):
                 if (not facts or not measured or measured["misclassifiedDefects"] != facts["missed"]
                         or measured["defects"] != facts["defects"] or measured["total"] != facts["total"]):
                     return None
-                return measured
+                return keep_misses(project, state, model_id, entry, measured, assessment)
         test = test_facts(project, state, saved)
         if project["task"] in ("anomaly", "segmentation"):
             # A known but unmeasured test defect cannot be cleared by a different cohort.
@@ -954,7 +955,8 @@ def stored_pass_facts(project, state, model_id):
         # Keep a missed defect visible. Otherwise use the larger recorded
         # comparison without counting photos from both splits together.
         comparable = [item for item in (facts, test) if item]
-        return max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None)
+        return keep_misses(project, state, model_id, entry,
+                           max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None))
     except (ApiV2Error, OSError, TypeError, ValueError, KeyError):
         return None
 
