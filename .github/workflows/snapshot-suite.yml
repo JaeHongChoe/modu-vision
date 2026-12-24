@@ -13,10 +13,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  team-browser:
-    name: browser specs against a real backend
+  http-browser:
+    name: browser specs against a real backend core ${{ matrix.shard }}/8
     runs-on: ubuntu-24.04
     timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -58,21 +62,21 @@ jobs:
           test -n "$sha" && test -n "$url"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
           echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Browser specs against a real backend
+      - name: Browser specs against a real backend core
         working-directory: web
         env:
           MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_GETITUNE_PRETRAINED: '0'
           MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" bash scripts/team-e2e.sh  --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.http.config.ts 'e2e-http/acceleration.spec.ts' 'e2e-http/admin-recovery.spec.ts' 'e2e-http/admin-setup.spec.ts' 'e2e-http/alert-mail.spec.ts' 'e2e-http/allowed-folders.spec.ts' 'e2e-http/apply.spec.ts' 'e2e-http/assist.spec.ts' 'e2e-http/backup-status.spec.ts' 'e2e-http/calibration.spec.ts' 'e2e-http/contracts.spec.ts' 'e2e-http/criterion-change.spec.ts' 'e2e-http/criterion-restriction.spec.ts' 'e2e-http/crosscheck-drift.spec.ts' 'e2e-http/data-readiness.spec.ts' 'e2e-http/designate-field-comparison.spec.ts' 'e2e-http/editor-history.spec.ts' 'e2e-http/enhancement.spec.ts' 'e2e-http/evaluation-charts.spec.ts' 'e2e-http/evaluation-figures.spec.ts' 'e2e-http/exchange.spec.ts' 'e2e-http/explanation.spec.ts' 'e2e-http/field.spec.ts' 'e2e-http/folders.spec.ts' 'e2e-http/input-upgrade.spec.ts' 'e2e-http/journey.spec.ts' 'e2e-http/label-drafts-capture.spec.ts' 'e2e-http/label-drafts.spec.ts' 'e2e-http/label-quality.spec.ts' 'e2e-http/label-timing.spec.ts' 'e2e-http/lifecycle.spec.ts' 'e2e-http/line-confirm-click.spec.ts' 'e2e-http/line-example.spec.ts' 'e2e-http/line-keys.spec.ts' 'e2e-http/line-review.spec.ts' 'e2e-http/line.spec.ts' 'e2e-http/missed-counts.spec.ts' 'e2e-http/model-description.spec.ts' 'e2e-http/model-selection.spec.ts' 'e2e-http/ocr.spec.ts' 'e2e-http/operation-reentry.spec.ts' 'e2e-http/operation-review-order.spec.ts' 'e2e-http/operation-samples.spec.ts' 'e2e-http/operation-unprocessed.spec.ts' 'e2e-http/operation.spec.ts' 'e2e-http/operations-retry.spec.ts' 'e2e-http/organize.spec.ts' 'e2e-http/oriented.spec.ts' 'e2e-http/patch.spec.ts' 'e2e-http/photo-import-checks.spec.ts' 'e2e-http/photo-work.spec.ts' 'e2e-http/prelabel.spec.ts' 'e2e-http/progress-time.spec.ts' 'e2e-http/queue-recovery.spec.ts' 'e2e-http/reading-draft.spec.ts' 'e2e-http/reading.spec.ts' 'e2e-http/region.spec.ts' 'e2e-http/reject-stop.spec.ts' 'e2e-http/report-cover.spec.ts' 'e2e-http/result-correction.spec.ts' 'e2e-http/review-pace.spec.ts' 'e2e-http/review-state.spec.ts' 'e2e-http/routing.spec.ts' 'e2e-http/setting-criteria.spec.ts' 'e2e-http/status-reads.spec.ts' 'e2e-http/storage-admin.spec.ts' 'e2e-http/storage-refusal.spec.ts' 'e2e-http/synthetic.spec.ts' 'e2e-http/today-aggregate.spec.ts' 'e2e-http/today-single.spec.ts' 'e2e-http/training-curves.spec.ts' 'e2e-http/training-failure.spec.ts' 'e2e-http/training-history.spec.ts' 'e2e-http/training-navigation.spec.ts' 'e2e-http/training-retry.spec.ts' 'e2e-http/training.spec.ts' 'e2e-http/trends.spec.ts' 'e2e-http/upgrade-check.spec.ts' 'e2e-http/viewer.spec.ts' 'e2e-http/watch-markers.spec.ts' 'e2e-http/work-layout.spec.ts' --shard=${{ matrix.shard }}/8 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-team-browser
-          path: web/junit-team-browser.xml
+          name: junit-http-browser-${{ matrix.shard }}
+          path: web/junit-http-browser-${{ matrix.shard }}.xml
           retention-days: 7
           if-no-files-found: ignore
 
