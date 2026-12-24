@@ -20,6 +20,7 @@ turning it on would reach, for the dialog that applies it.
 """
 from __future__ import annotations
 
+import os
 import json
 import sqlite3
 from contextlib import closing
@@ -39,7 +40,7 @@ def _runs(project, state):
         return []
     return [root for root in sorted(folder.iterdir())
             if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
-                    or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file())]
+                    or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
 
 
 def _read(root):

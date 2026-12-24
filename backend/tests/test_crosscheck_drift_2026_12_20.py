@@ -17,9 +17,10 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, passed, rows,
 from backend.tests.test_drift_hold_paths import NOTE, hold, stored_allowance
 from backend.tests.test_drift_watch import _alerts, _hook, _operating_project, _rows, _save
 from backend.tests.test_assistant_product_journeys import result, session, start_journey, wait  # noqa: F401
-from backend.tests.test_field_evidence import config, confirm, inspect, opened, seed_catches
+from backend.tests.test_field_evidence import config, confirm, inspect, opened, say, seed_catches
 from backend.tests.test_operating_model import _designate, _project, _train_pair
 from backend.tests.test_team_server import login, team  # noqa: F401
+from backend.tests.whole_records import drawn
 
 
 class Unsafe(Exception):
@@ -353,7 +354,7 @@ def test_same_detection_scores_look_shifted(tmp_path, monkeypatch):
         detector.predict = lambda im, minimum_score=0, s=score: [{"confidence": s}] if s >= minimum_score else []
         result = routes._predict_model(None, project, "d", image, "d.png", policy_state={"review_threshold": .8})
         photo = field.photo_score(result, project)
-        current.append(dict(modelVerdict=result["verdict"], fieldAssignment={"photoScore": photo}))
+        current.append(dict(modelVerdict=result["verdict"], fieldAssignment=drawn(key='["d"]', config=dict(modelId="d"), photoScore=photo)))
     m = watch.score_measure(ref, current, "detection")
     require(m["level"] in (None, 0), m)
 
@@ -629,7 +630,7 @@ def test_confirmation_during_hold_is_only_adverse_evidence(tmp_path, passed, ver
     with ledger.connection(tmp_path) as db:
         cfg = config()
         item = inspect(db, cfg, "prior", passed=passed, score=.1 if passed else .9)
-        item.update(humanVerdict=verdict, overrideHistory=[dict(at=item["time"], decision=verdict)])
+        say(item, verdict, watch.now_iso())
         ledger.save(db, item, field_state=dict(activeModelId="m", driftHold=dict(modelId="m")))
         ledger.save(db, item, field_state=dict(activeModelId="m"))
         totals = field.read(db, cfg["key"])

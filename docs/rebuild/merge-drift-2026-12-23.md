@@ -268,4 +268,52 @@
 
 ## 시험 결과 (셋째 병합)
 
-실행이 끝난 뒤 적는다.
+제품 코드와 시험은 `96dcdb50c`가 마지막이다. **전체 백엔드 시험은 돌리지 않았다.** 이 Mac에서는 아무 시험도 돌리지 않았다.
+
+| 레인과 실행 | 코드 | 범위 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---|---|---|---|---|---|
+| mvg pytest 51363790885 | `a6a34b1cc` | 수정한 코드를 읽는 파일 | 1,267 | 0 | 39 | 0 |
+| mvg pytest 51383603911 | `188147fea` | 줄기, 이 브랜치, 병합이 바꾼 시험 파일 65개 | 2,456 | 1 | 43 | 12 |
+| mvg pytest 51406126189 | `188147fea` | 바뀐 코드를 읽는 나머지 파일 94개 | 1,666 | 0 | 0 | 20 |
+| mvg pytest 51437319808 | `96dcdb50c` | 백업, 복원, 변화 감지 파일 33개 | 700 | 0 | 1 | 1 |
+| mvg web 51426198832 | `96dcdb50c` | 형 검사, 문법 검사, 단위 시험, 묶음 | 성공 | 0 | | |
+| mvg browser 51427022226 | `96dcdb50c` | `drift-watch`, `operation`, `review-state`, `line`, `field` | 41 | 0 | 0 | 0 |
+| mvg http 51427650499 | `96dcdb50c` | 둘째 병합의 8개와 `today-single` | 27 | 0 | 0 | 0 |
+| mvg team 51432907067 | `96dcdb50c` | `waiting-pass`, `second-check` | 4 | 0 | 0 | 0 |
+| mvg engine 51434073439 | `96dcdb50c` | 실제로 학습하는 파일 5개 | 136 | 0 | 0 | 2 |
+| mvr | `188147fea` | 공개 레인이 받지 않는 파일 2개 | 6 | 0 | 1 | 0 |
+
+- 실패 1건은 이 브랜치의 결함(백업과 감시 저장소의 저널)이었고 `96dcdb50c`에서 고쳤다. 그 시험은 51437319808에서 통과했다.
+- 51437319808은 결과 없이 끝난 51422007954(공개 레인의 기계가 15분 뒤 종료됨)를 프로세스 하나로 다시 돌린 것이다.
+- `oriented.spec.ts`와 다른 화면 시험은 돌리지 않았다.
+
+# 넷째 병합: 고친 줄기 `81e258836`
+
+## 충돌, 덩어리마다
+
+| 파일 | 고른 것 |
+|---|---|
+| `calibration._reject_counts` | 이 브랜치의 양품 본문 열에 줄기의 `UNSUPPORTED_GOOD`를 더했다 |
+| `decision_records.py` | 불러오는 이름만 겹쳤다. `history_entries`와 `opinions`를 모두 둔다 |
+| `field_reviews.sync` | 줄기의 `countable`과 `_rebuild`를 두고 `current_controls`에 `stream=ANY_INPUT`을 넘긴다. 손상된 배정은 이름 바꾸기 목록에 넣지 않는다 |
+| `field_evidence.py` | `assignments`는 줄기의 `countable`, `_assignments`는 이 브랜치의 발췌에 줄기의 `unsupportedGood`. 놓침의 덩어리(`_charged`, `unknown`, 이력을 읽을 수 있는지)는 이 브랜치의 것이다 |
+| `notice_follow._passes` | 한 차례 기다리는 파일이면 `WAITS`로 답한다. 그 기록과 비교하던 자리가 남는다 |
+| `opinions.py` | 양쪽 함수를 모두 둔다 |
+| `pass_stops._kept` | 값 셋을 돌려주고, 폴더는 `store.run_file`로 묻는다 |
+| `test_field_evidence.py` | 줄기의 `say`, `confirm`과 이 브랜치의 `WATCH_OFF` |
+
+이 브랜치의 덩어리에 옮긴 줄기의 규칙: 모델이 합격으로 보았는지를 배정에서 읽는 것은 `missed_defect`(`model_passed`)에, 맨 처음 버전에 없던 `automaticPass`를 읽는 것은 `passed_automatically`에, 근거 없는 양품을 세지 않는 것은 `summarize`의 이 브랜치 덩어리 바로 앞에 있다.
+
+## 충돌하지 않았지만 고친 것
+
+- `field_evidence.summarize`: 라인 기록에는 사진 기록의 `event`와 `pid`가 없다. `_history_read`가 라인 기록은 `history_entries.of_line`에, 사진 기록은 `legible`에 묻는다.
+- `field_evidence.assign`: 같은 사진의 손상된 배정은 추첨도 묶음도 물려주지 않고, 접수를 멈추지도 않는다.
+- `drift_watch.earlier_passes`: 열리지 않는 검사는 이름을 남기고 그 합격만 보낼 수 없는 것으로 센다. 다른 검사의 합격은 그대로 나열하고 보낸다.
+- 이 브랜치가 배정에 더한 `config.watchHeld`를 읽는 쪽(`field_evidence._TEXTS`)과 생성 시험의 목록(`SETTINGS`)에 손으로 넣었다.
+- `docs/manual/drift-watch.md`: 감시가 멈춘 1분에서 2분 사이에 생긴 다른 중지가 언제 적용되는지 한 문장을 더했다.
+
+## 시험의 준비만 바꾼 것
+
+줄기는 한 사람의 결정을 `history_entries` 한 곳에서 읽고, 온전하지 않은 기록은 세지 않는다. 손으로 쓴 기록을 `whole_records.drawn`과 온전한 항목으로 바꾸었다: `test_field_misses.py`, `test_unproven_photo.py`, `test_crosscheck_existing_drift_2026_12_22.py`, `test_crosscheck_drift_2026_12_20.py`, `test_crosscheck_drift_round3_2026_12_22.py`, `test_review_claude_drift_2026_12_22.py`.
+
+기대를 바꾼 것은 하나다. `test_the_excerpt_and_the_whole_record…`: 모델이 무엇이라 했는지 없는 배정은 이제 배정이 아니므로 발췌에 나오지 않는다. 시험은 그 수를 정확히 센다.

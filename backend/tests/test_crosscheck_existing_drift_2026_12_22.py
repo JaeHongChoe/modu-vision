@@ -22,7 +22,8 @@ def miss(db, cfg, day, number):
     assignment = field_evidence.assign(db, cfg, digest, number, "line", None, False, True, photo_score=.1)
     row = dict(source="api", modelId="m", decisionId=str(day), time=at, partId=number, photoHash=digest,
                modelVerdict="OK", verdict="불합격", reasons=["operator_decision"], humanVerdict="NG",
-               fieldAssignment=assignment, overrideHistory=[dict(at=at, decision="NG")])
+               fieldAssignment=assignment, overrideHistory=[
+                   dict(at=at, previous=None, decision="NG", actor="first", revision=1)])
     decision_records.save(db, row)
     return row
 

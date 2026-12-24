@@ -7,6 +7,7 @@ import pytest
 
 from backend.api.v2 import calibration, decision_records as ledger, drift, field_evidence as field, operation_trends, opinions
 from backend.tests.test_field_evidence import confirm, inspect, opened
+from backend.tests.whole_records import drawn
 
 AT = "2026-01-01T00:00:00+00:00"
 
@@ -42,11 +43,16 @@ def test_goods_that_prove_nothing_do_not_thin_the_alarm():
     assert "passToFailRate" in [a["metric"] for a in more["alerts"]]
 
 
+def said(human):
+    """One decision as a line record keeps it."""
+    return [dict(decision=human, previous=None, actor="a", revision=1, at=AT)]
+
+
 def store_row(db, n, human, *, model="NG", prediction="bad", score=.9, mark=False, **assignment):
-    given = dict(dict(rejected=True, sampled=True, receivedAt=1.), **assignment)
+    given = drawn(**{**dict(key='["m"]', config=dict(modelId="m"), rejected=True, sampled=True, receivedAt=1.), **assignment})
     body = dict(decisionId=f"d{n}", source="api", modelId="m", humanVerdict=human, modelVerdict=model, prediction=prediction,
                 score=score, photoHash=f"photo-{n}", time=AT, verdict="재검", fieldAssignment=given,
-                overrideHistory=[dict(event="decision", decision=human, actor="a", revision=1, at=AT)])
+                overrideHistory=said(human))
     db.execute("insert into mes.decisions(id,at,body) values(?,?,?)",
                (f"d{n}", AT, json.dumps(unproven(body) if mark else body)))
 
@@ -116,8 +122,8 @@ def test_the_evidence_of_a_gate_does_not_count_a_good_and_counts_a_reject(tmp_pa
 def test_the_comparison_of_held_passes_does_not_count_a_good_and_counts_a_reject(tmp_path, human, counted):
     item = unproven(dict(decisionId="d", modelId="m", name="a.png", time=AT, verdict="불합격" if human == "NG" else "재검",
                          humanVerdict=human, modelVerdict="OK", modelWouldPass=True, initialVerdict="재검",
-                         reasons=["pass_candidate_held"], fieldAssignment=dict(stream="held", wouldPass=True),
-                         overrideHistory=[dict(event="decision", decision=human, actor="a", revision=1, at=AT)] if human else []))
+                         reasons=["pass_candidate_held"], fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), stream="held", wouldPass=True),
+                         overrideHistory=said(human) if human else []))
     with ledger.connection(tmp_path) as db:
         operation_trends.record(db, item)
         totals = db.execute("select held,held_ok,held_ng,held_open from mes.trend_totals").fetchone()

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -177,7 +178,7 @@ class Stops:
             return None
         if self.unread:
             return UNREADABLE
-        if record.get("fieldAssignment") is not None and not field_evidence.assigned(record):
+        if record.get("fieldAssignment") is not None and not field_evidence.complete(record["fieldAssignment"]):
             return UNMATCHED
         return self._asked(lambda: self._first(self._given(record)))
 
@@ -259,7 +260,7 @@ class Stops:
         from . import inspection
 
         path = store.v2_dir(self.project) / "inspections" / run / "run.sqlite"
-        if path.is_symlink() or not path.is_file():
+        if os.path.islink(path) or not store.run_file(path.parent):
             return None, None, None
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -291,13 +292,15 @@ def _inspection(stops, run):
     """What is wrong with the file of an inspection, asked once for each: it is not there or cannot be opened
     (``UNAVAILABLE``), or the ledger does not follow it (``BEHIND``)."""
     def look():
-        from . import carried, inspection
+        from . import carried, inspection, unstarted
 
         if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
             return None
-        path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
-        if path.is_symlink() or not path.is_file() or stops.ledger.execute(
+        root = store.v2_dir(stops.project) / "inspections" / run
+        if os.path.islink(root / "run.sqlite") or not store.run_file(root) or stops.ledger.execute(
                 "select 1 from mes.unread_runs where run=?", (run,)).fetchone():
+            if exc := unstarted.does_not_open(root):
+                unstarted.inspection_unreadable(stops.project, run, exc)
             return record_recovery.UNAVAILABLE
         found = carried.follows(stops.project, run, stops.ledger, waits=() if "behind" in stops._known else (.02, .1))
         if found == record_recovery.BEHIND:
@@ -557,7 +560,7 @@ def settings_kept(project):
     has a model, so a catalogue without any is not its own. Settings that can be read and are no object are none."""
     directory = store.v2_dir(project)
     catalogue = directory / "catalog.sqlite"
-    if catalogue.is_file():
+    if os.path.lexists(catalogue):   # what is there and is no file cannot be read; it is not missing
         with closing(sqlite3.connect(catalogue.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             kept = db.execute("select case when json_valid(body) then json_type(body) end,body from meta").fetchone()
             # The reader of the product itself decides what SQLite refuses: the NaN that it writes and reads.

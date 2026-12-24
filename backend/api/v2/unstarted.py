@@ -1,17 +1,25 @@
 """One project the server cannot start or cannot read, beside all the others that go on.
 
-Three things are kept here, for this process only: a project whose start raised, a project whose settings cannot be read,
-and the inspections of a project whose file cannot be opened. The first two give no pass (``pass_stops.settings_read``), so
-the pass files leave the pass folder and the receivers of notices are told, as for settings that are lost. A request of
-such a project is refused with the sentence that says who has to do what; ``operations-status`` and the first page answer
-with it. The follow-up loop starts the project as soon as it can be read again: no restart is needed."""
+Kept here, for this process only: a project that is not started (its start raised, its comparison fails, or its decision
+ledger cannot be read), a project whose settings cannot be read, and the inspections of a project whose file cannot be read.
+The first two give no pass (``pass_stops.settings_read``), so the pass files leave the pass folder and the receivers of
+notices are told, as for settings that are lost. A request of such a project is refused with the sentence that says who has
+to do what; ``operations-status`` and the first page answer with it. The follow-up loop starts the project as soon as it can
+be read again: no restart is needed.
+
+Three kinds of failure of a file are told apart. ``passing``: it is well and somebody uses it now, which is waited for as
+long as it lasts. ``closed``: it is there and does not open; the loop waits one round (``ROUNDS``). Anything else is damage
+and counts at once."""
 from __future__ import annotations
 
 import json
 import logging
+import os
 import secrets
 import sqlite3
+import stat
 import threading
+import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +31,8 @@ from . import pass_stops, store
 from .errors import ApiV2Error
 
 SETTINGS, START, INSPECTIONS = "project_settings_unreadable", "project_not_started", "inspections_unreadable"
+SUMMARY = "project_summary_unavailable"   # the first page could not read it now: nothing is said of its records
+FILE = "record_file_unreadable"
 RESTORE = "합격은 모두 재검으로 표시하고 합격 폴더의 사본은 재검 폴더로 옮깁니다. "
 MESSAGES = {
     SETTINGS: "프로젝트 설정을 읽을 수 없습니다. " + RESTORE + "관리자가 백업에서 프로젝트 설정을 복원해야 합니다.",
@@ -30,9 +40,21 @@ MESSAGES = {
            + "관리자가 서버 로그에서 원인을 확인하고 백업에서 프로젝트를 복원해야 합니다.",
     INSPECTIONS: "파일을 읽을 수 없는 검사가 {count}건 있습니다. 이 검사는 다시 시작하지 않으며 이 검사의 합격은 재검으로 표시합니다. "
                  "관리자가 백업에서 검사 파일을 복원해야 합니다.",
+    SUMMARY: "이 프로젝트의 요약을 지금 읽을 수 없습니다. 잠시 후 자동으로 다시 시도합니다. 계속되면 관리자가 서버 로그에서 "
+             "원인을 확인하십시오.",
 }
+# In the place of ``MESSAGES[START]`` while the decision ledger cannot be read. The address of the receivers, and what they
+# were told, are tables of that very file: no correction can be sent before it is back, and a person has to know that.
+LEDGER = ("판정 기록 파일을 읽을 수 없어 이 프로젝트의 판정을 중지했습니다. " + RESTORE
+          + "사본은 검사에 남은 기록으로 찾으므로 합격 폴더를 직접 확인하십시오. 통보 주소도 같은 파일에 있어 이미 통보한 합격을 "
+          "재검으로 정정하는 통보를 보내지 못합니다. 파일을 복원할 때까지 통보받은 곳에는 이전 합격이 그대로 남으니 담당자가 "
+          "라인에 직접 알려야 합니다. 관리자가 백업에서 프로젝트를 복원해야 합니다.")
 UNREADABLE = (sqlite3.Error, ValueError, TypeError, AttributeError, KeyError)
-_PASSING = ("locked", "busy", "disk is full", "unable to open", "disk i/o", "readonly", "read-only")
+_PASSING = ("locked", "busy", "disk is full")   # moments of a file that is well: waited for without a limit
+_CLOSED = ("unable to open", "disk i/o", "readonly", "read-only")   # it is there and does not open (rights, a folder in its place)
+ROUNDS = 2                # in how many rounds of the loop in a row a file did not open before it counts as unreadable
+CORRECTION_SECONDS = 60   # how long a project whose ledger is back waits at most for the corrections of its told passes
+CHECK_SECONDS = 60        # not oftener than this is a whole ledger read for damage (``look_at_ledger``)
 _ROLE_KEYS = ("projectRoles", "projectOwner", "created_by", "accessMode", "teamDefaultRole")
 
 _guard = threading.Lock()
@@ -40,6 +62,12 @@ _starts = {}        # project store -> dict(project=, at=, error=): its start ra
 _since = {}         # project store -> when a request first found its settings unreadable
 _inspections = {}   # project store -> {inspection: when its file was found unreadable}
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
+_waiting = {}       # project store -> {inspection: [since when its file does not open, in how many rounds]}
+_nameless = {}      # project store -> in how many rounds its ``project.json`` could not be read (``project_of``)
+_ledgers = {}       # project store -> dict(rounds=, stamp=): its decision ledger cannot be read
+_suspects = {}      # project store -> when its whole ledger is read next, because something in the project met damage
+_checked = {}       # project store -> when that was allowed again after the last time
+_corrected = {}     # project store -> until when its start waits for the corrections of the passes that were told
 _failing = {}       # (project store, step of a loop) -> what it raised last (``logged``)
 _roles = {}         # project store -> the settings that say who has which role, as they were read last
 _marks = {}         # project store -> ``StoppedProject.noticeKey``
@@ -53,7 +81,8 @@ class StoppedProject(BaseModel):
     projectId: str | None
     name: str | None
     since: str | None
-    reason: Literal["project_settings_unreadable", "project_not_started", "inspections_unreadable"]
+    reason: Literal["project_settings_unreadable", "project_not_started", "inspections_unreadable",
+                    "project_summary_unavailable"]
     message: str
     inspections: list[str]
 
@@ -67,8 +96,18 @@ def _key(project):
 
 
 def passing(exc):
-    """A busy file or a disk that does not answer now: the next request can find it well. Anything else is damage."""
+    """A busy file or a full disk: the next request can find it well."""
     return isinstance(exc, sqlite3.OperationalError) and any(word in str(exc).lower() for word in _PASSING)
+
+
+def closed(exc):
+    """The file is there and does not open."""
+    return isinstance(exc, sqlite3.OperationalError) and any(word in str(exc).lower() for word in _CLOSED)
+
+
+def damage(exc):
+    """What SQLite says of a file it cannot read. (A constraint, a missing table and the like are faults of a statement.)"""
+    return type(exc) is sqlite3.DatabaseError or closed(exc)
 
 
 # ---------------------------------------------------------------- the settings, as every request needs them first
@@ -118,7 +157,8 @@ def notice(project, reason, actor):
         since = (_starts[key]["at"] if reason == START and key in _starts else runs[0][1] if runs else _since.get(key))
     return StoppedProject(noticeKey=mark, projectId=project.get("id") if known else None, name=_name(project) if known else None,
                           since=pass_stops.unread_since(project) or since, reason=reason,
-                          message=MESSAGES[reason].format(count=len(runs)), inspections=[run for run, _ in runs])
+                          message=LEDGER if reason == START and ledger_lost(project) else MESSAGES[reason].format(count=len(runs)),
+                          inspections=[run for run, _ in runs])
 
 
 def _name(project):
@@ -166,7 +206,7 @@ def forget(app):
     """A start of the service begins: nothing of an earlier one in this process counts."""
     root = Path(app.state.project_dir).resolve()
     with _guard:
-        for known in (_starts, _since, _inspections, _roles, _marks):
+        for known in (_starts, _since, _inspections, _waiting, _nameless, _ledgers, _suspects, _checked, _corrected, _roles, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
         for key in [key for key in _failing if Path(key[0]).resolve().is_relative_to(root)]:
@@ -187,10 +227,29 @@ def failed(directory, project, exc):
     if not before or before["error"] != said:
         logging.getLogger(__name__).error("The project %s (%s) could not be started: every other project goes on",
                                           _name(project), project["id"], exc_info=exc)
+    suspect(key, exc)
     pass_stops.not_started(key)
     pass_stops.begun(key)
     pass_stops.settings_round(project, start=True)
     live_copies.starting(project)
+
+
+def project_of(directory):
+    """For the follow-up loop: the project of this folder as its ``project.json`` says it. From the second round in a row in
+    which that cannot be read the project counts as not started, as at a start (``failed``)."""
+    key = str(directory / "v2")
+    try:
+        kept = json.loads((directory / "project.json").read_text(encoding="utf-8"))
+        project = dict(id=kept["id"], task=kept["task"], project_dir=str(directory))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        with _guard:
+            rounds = _nameless[key] = _nameless.get(key, 0) + 1
+        if rounds >= ROUNDS:
+            failed(directory, None, exc)
+        raise
+    with _guard:
+        _nameless.pop(key, None)
+    return project
 
 
 def started(project):
@@ -230,6 +289,7 @@ def say(directory, what, exc):
     key, said = (str(directory), what), f"{type(exc).__name__}: {exc}"
     with _guard:
         before, _failing[key] = _failing.get(key), said
+    suspect(key[0], exc)
     if before != said:
         logging.getLogger(__name__).error("%s (%s)", what, Path(directory).parent.name.rsplit("-", 1)[-1], exc_info=exc)
 
@@ -261,10 +321,12 @@ def start_again(app, directory):
 
     key = str(Path(directory) / "v2")
     with _guard:
-        if _starts[key].get("again"):
-            return False   # the comparison of this start still goes on in its own thread
+        if _starts[key].get("again") or key in _ledgers:
+            return False   # the comparison of this start still goes on in its own thread, or there is no ledger to compare
     try:
         settings(_load_project_unfenced(Path(directory)))
+        if not _told(Path(key)):
+            return False
     except Exception:   # nothing changed: the log has it from the start
         return False
     with _guard:
@@ -274,13 +336,117 @@ def start_again(app, directory):
     return held(directory) is None
 
 
-# ---------------------------------------------------------------- one inspection whose file cannot be opened
+# ---------------------------------------------------------------- the decision ledger
+
+def suspect(directory, exc):
+    """Something in this project met damage and cannot say in which file: the loop reads the whole ledger once for it."""
+    if isinstance(exc, sqlite3.Error) and damage(exc):
+        with _guard:
+            _suspects.setdefault(str(directory), _checked.get(str(directory), 0))
+
+
+def ledger_lost(project):
+    """The decision ledger of the project cannot be read, and the project is not started for it."""
+    with _guard:
+        return _ledgers.get(_key(project), {}).get("rounds", 0) >= ROUNDS
+
+
+def look_at_ledger(directory):
+    """In each round of the follow-up loop: can the decision ledger of this project (``directory``: its store) be opened,
+    and read as a whole where something met damage (``suspect``)? A project whose ledger cannot is not started, whatever it
+    was doing, and starts again as soon as it can. A ledger that is not there is another case: it is made again
+    (``decision_records.exchanged``)."""
+    from . import decision_records
+
+    key, file = str(directory), directory / decision_records.FILE
+    if not os.path.lexists(file):
+        with _guard:
+            _ledgers.pop(key, None)
+        return
+    with _guard:
+        kept, at = _ledgers.get(key), _suspects.get(key)
+    stamp = _stamp(file)
+    if kept and kept["stamp"] == stamp and kept["damaged"]:
+        return   # the very bytes that were found damaged
+    whole, began = kept is not None or at is not None and time.monotonic() >= at, time.monotonic()
+    try:
+        if not os.path.isfile(file):
+            raise sqlite3.OperationalError("unable to open database file")
+        if not (os.access(file, os.R_OK | os.W_OK) and os.access(directory, os.W_OK | os.X_OK)):
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+        with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("select count(*) from sqlite_master").fetchone()
+            if whole and (found := db.execute("pragma quick_check(1)").fetchone()[0]) != "ok":
+                raise sqlite3.DatabaseError(found)
+    except sqlite3.Error as exc:
+        if passing(exc):
+            return
+        damaged = not closed(exc)
+        with _guard:
+            _suspects.pop(key, None)
+            found = _ledgers[key] = dict(rounds=ROUNDS if damaged else (kept or {}).get("rounds", 0) + 1, stamp=stamp, damaged=damaged)
+        if found["rounds"] >= ROUNDS and not held(directory.parent):
+            try:
+                from backend.api.routes_project import _load_project_unfenced
+
+                project = _load_project_unfenced(directory.parent)
+            except Exception:   # it is named by its folder then
+                project = None
+            failed(directory.parent, project, exc)
+        return
+    with _guard:
+        if whole:
+            _suspects.pop(key, None)
+            _checked[key] = time.monotonic() + max(CHECK_SECONDS, 20 * (time.monotonic() - began))
+        if _ledgers.pop(key, {}).get("rounds", 0) >= ROUNDS:
+            _corrected[key] = time.monotonic() + CORRECTION_SECONDS
+
+
+def _stamp(file):
+    """The ledger and what belongs to it, as they lie there. (A change of the rights changes only the time of the entry.)"""
+    out = []
+    for one in (file, *(file.with_name(file.name + end) for end in ("-wal", "-journal"))):
+        try:
+            found = one.stat()
+            out.append((found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def _told(directory):
+    """The ledger is back, and with it the address of the receivers: the corrections that could not be sent leave before the
+    project gives a pass again. Not for longer than ``CORRECTION_SECONDS``, whatever the receiver answers."""
+    from . import notice_follow
+
+    with _guard:
+        until = _corrected.get(str(directory))
+    if until and time.monotonic() < until and not notice_follow.corrected(directory):
+        return False
+    with _guard:
+        _corrected.pop(str(directory), None)
+    return True
+
+
+# ---------------------------------------------------------------- one inspection whose file cannot be read
 
 def inspection_unreadable(project, run, exc):
+    """Somebody could not read the file of this inspection. One that is there and does not open (``closed``) is waited for
+    one round of the loop (``inspections_again``); a damaged one is unreadable at once."""
+    if closed(exc):
+        with _guard:
+            if run not in _inspections.get(_key(project), {}):
+                _waiting.setdefault(_key(project), {}).setdefault(run, [_now(), 0, exc])
+        return
+    _unreadable(project, run, exc, _now())
+
+
+def _unreadable(project, run, exc, since):
     with _guard:
+        _waiting.get(_key(project), {}).pop(run, None)
         runs = _inspections.setdefault(_key(project), {})
         new = run not in runs
-        runs.setdefault(run, _now())
+        runs.setdefault(run, since)
     if new:
         logging.getLogger(__name__).error("The file of inspection %s cannot be read: every other one goes on", run, exc_info=exc)
 
@@ -290,56 +456,133 @@ def unreadable_inspections(project):
         return dict(_inspections.get(_key(project), {}))
 
 
+def waited_for(project, run):
+    """The file of this inspection does not open, and the round it is waited for is not over: nothing is concluded yet."""
+    with _guard:
+        return run in _waiting.get(_key(project), {})
+
+
+def does_not_open(root):
+    """Why the file of this inspection does not open, asked without opening it, or None. One that is not there is lost,
+    which is another case (``record_recovery.UNAVAILABLE``)."""
+    try:
+        mode = (root / "run.sqlite").lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        return sqlite3.OperationalError(f"unable to open database file ({type(exc).__name__})")
+    if stat.S_ISLNK(mode) or stat.S_ISREG(mode) and os.access(root / "run.sqlite", os.R_OK):
+        return None
+    return sqlite3.OperationalError("unable to open database file")
+
+
+def file_error(exc):
+    """The answer of a request that met a file which is damaged or does not open (``errors.install_error_handlers``)."""
+    return ApiV2Error(503, FILE, "기록 파일을 읽을 수 없습니다. 관리자가 파일의 권한을 확인하거나 백업에서 복원해야 합니다.")
+
+
+def require_opening(root):
+    """An inspection whose file is there and does not open is not one that does not exist."""
+    if exc := does_not_open(root):
+        raise file_error(exc) from exc
+
+
 def inspections_again(app, project):
-    """In each round of the follow-up loop: an inspection whose file can be read again is compared with the ledger and
-    resumes like at a start, and its pass files go back when their passes stand."""
+    """In each round of the follow-up loop. An inspection whose file does not open is waited for once, and counts as
+    unreadable from the second round on: its pass files leave the pass folder. One whose file can be read again is compared
+    with the ledger and resumes like at a start, and its pass files go back when their passes stand."""
     from . import carried, inspection, live_copies
 
-    back = []
-    for run in unreadable_inspections(project):
-        root = inspection.home(project) / run
+    key, home, back = _key(project), inspection.home(project), []
+    met = {root.name: exc for root in (home.glob("[!.]*") if home.is_dir() and not home.is_symlink() else ())
+           if not root.is_symlink() and (exc := does_not_open(root))}
+    with _guard:
+        known, waiting = set(_inspections.get(key, {})), {run: kept[2] for run, kept in _waiting.get(key, {}).items()}
+    if new := {run: exc for run, exc in met.items() if run not in known and run not in waiting}:
         try:
-            if root.is_dir():
-                file = (root / "run.sqlite").stat()
-                if _looked.get(str(root)) == (now := (file.st_mtime_ns, file.st_size, file.st_ino)):
-                    continue
-                _looked[str(root)] = now
-                with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                    json.loads(db.execute("select spec from run").fetchone()[0])
-                    if db.execute("pragma quick_check(1)").fetchone()[0] != "ok":
-                        continue
-        except (OSError, *UNREADABLE):
-            continue
-        back.append(run)
+            deleted = inspection.deleted_run_ids(settings(project))
+        except (ApiV2Error, *UNREADABLE):
+            deleted = ()
+        for run, exc in new.items():
+            if run not in deleted:
+                inspection_unreadable(project, run, exc)
+    for run in known | set(waiting):
+        if run not in met and _reads_again(home / run, closed_before=run in waiting):
+            back.append(run)
+    late = {}
+    with _guard:
+        for run, kept in _waiting.get(key, {}).items():
+            if run not in back:
+                kept[1] += 1
+                if kept[1] >= ROUNDS:
+                    late[run] = kept
+    for run, (since, _, exc) in late.items():
+        _unreadable(project, run, exc, since)
+    if late:
+        live_copies.starting(project)
     if back:
         with _guard:
-            runs = _inspections.get(_key(project), {})
             for run in back:
-                runs.pop(run, None)
-                _looked.pop(str(inspection.home(project) / run), None)
+                for known in (_inspections, _waiting):
+                    known.get(key, {}).pop(run, None)
+                _looked.pop(str(home / run), None)
         for run in back:
             carried.ask_again(store.v2_dir(project), run)
         live_copies.starting(project)
         inspection.resume_inspections(app, inspection.project_request(app, project), project)
 
 
+def _reads_again(root, *, closed_before):
+    """Is the file of this inspection well now? The whole of it is read only when it changed since the last time, or had
+    not opened then."""
+    file = root / "run.sqlite"
+    try:
+        if root.is_dir():
+            found = file.stat()
+            now = (found.st_mtime_ns, found.st_ctime_ns, found.st_size, found.st_ino)
+            if (not (os.access(file, os.R_OK | os.W_OK) and os.access(root, os.W_OK | os.X_OK))
+                    or _looked.get(str(root)) == now and not closed_before):
+                return False
+            _looked[str(root)] = now
+            with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                json.loads(db.execute("select spec from run").fetchone()[0])
+                return db.execute("pragma quick_check(1)").fetchone()[0] == "ok"
+        return True   # it is gone altogether
+    except (OSError, *UNREADABLE) as exc:
+        if isinstance(exc, sqlite3.Error) and (closed(exc) or passing(exc)):
+            _looked.pop(str(root), None)   # nothing was read of it: the next round tries again
+        return False
+
+
 # ---------------------------------------------------------------- the first page
+
+def leave_out(request, project):
+    """A list goes on without this project, which cannot be answered for now: ``listed`` names it. That it is stopped, and
+    that somebody has to restore it, is said only of one that is (``why``). Anything else (a busy file, a full disk, a
+    fault of the program) says nothing of its records: whoever put a backup over them would lose what people decided."""
+    request.state.left_out = [*getattr(request.state, "left_out", ()), project]
+
+
+def _reason(project):
+    try:
+        return why(project) or SUMMARY
+    except Exception:   # its settings are busy: a start that raised is known without them
+        return START if held(project["project_dir"]) else SUMMARY
+
 
 def listed(request, seen):
     """The notices of the first page: every project that a list leaves out, and those of ``seen`` with an inspection that
     cannot be read. A project whose start raised is on every page of the answer, also on one that ends before its place in
     the list: its settings are read here, so that each page gives the same reason and knows the same readers."""
     actor = getattr(request.state, "team_actor", None)
-    out = {_key(project): (project, SETTINGS) for project in getattr(request.state, "left_out", ())}
+    out = {_key(project): (project, _reason(project)) for project in getattr(request.state, "left_out", ())}
     root = str(Path(request.app.state.project_dir).resolve())
     with _guard:
-        held = {key: entry["project"] for key, entry in _starts.items() if str(Path(key).resolve().parent.parent) == root}
-    for key, project in held.items():
+        stopped = {key: entry["project"] for key, entry in _starts.items() if str(Path(key).resolve().parent.parent) == root}
+    for key, project in stopped.items():
         if key not in out:
-            try:
-                out[key] = (project, why(project) or START)
-            except UNREADABLE:   # its file is busy
-                out[key] = (project, START)
+            reason = _reason(project)
+            out[key] = (project, START if reason == SUMMARY else reason)
     for project in seen:
         if unreadable_inspections(project):
             out.setdefault(_key(project), (project, INSPECTIONS))

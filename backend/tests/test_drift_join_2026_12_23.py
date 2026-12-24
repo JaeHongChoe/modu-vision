@@ -13,7 +13,7 @@ import pytest
 
 from backend import team_restore
 from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies
-from backend.api.v2 import notice_follow, store
+from backend.api.v2 import inspection, notice_follow, store, unstarted
 from backend.tests import drift_seed
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import run_id
@@ -28,6 +28,7 @@ from backend.tests.test_notice_follow_2026_12_23 import (  # noqa: F401  (line: 
     OWN, a_defect_was_missed, announced, drain, line, many, rejected_elsewhere, told,
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture of ``floor``)
+from backend.tests.test_unreadable_files_2026_12_24 import WAYS, a_folder
 
 TICK = watch.tick   # the shipped one: ``model_copy`` puts it out of work
 
@@ -212,6 +213,35 @@ def test_an_earlier_pass_that_cannot_be_read_is_counted_and_not_sent(server):  #
     assert api.get(f"/api/v2/projects/{project['id']}/drift/watch/passes").json()["total"] == 0   # no inspection of theirs is there
 
 
+@pytest.mark.parametrize("way", WAYS)
+def test_an_inspection_that_does_not_open_keeps_no_earlier_pass_from_the_list(floor, model_copy, way):  # noqa: F811
+    """It is named, its passes cannot be sent for now, and every other one is listed and sent."""
+    part, project, page = model_copy, floor.project, floor.base + "/drift/watch"
+    other = run_id(floor.inspected("other.png")[0])
+    watch.position(store.v2_dir(project))
+    with ledger.connection(store.v2_dir(project)) as db:
+        inputs = {row[0] for row in db.execute("select json_extract(body,'$.intake.input') from mes.decisions where "
+                                               "json_extract(body,'$.verdict')='합격'")}
+    with store.transaction(project) as state:
+        held = watch.place(state, "model", level=2, measures=["brightness"], inputs=[dict(
+            key=key, name=None, measures=["brightness"], startedAt=None, startedSeq=1, estimated=False) for key in inputs])
+    listed = {row["decisionId"]: able for row, able in watch.earlier_passes(project, store.metadata(project)[0])}
+    assert len(listed) > 1 and all(listed.values())
+    back = way(inspection.home(project) / other / "run.sqlite")
+    try:
+        found = {row["decisionId"]: able for row, able in watch.earlier_passes(project, store.metadata(project)[0])}
+        assert found == {name: not name.startswith(other) for name in listed} and not all(found.values())
+        assert unstarted.waited_for(project, other) or other in unstarted.unreadable_inspections(project)
+        counted = floor.api.get(page).raise_for_status().json()["hold"]["passes"]
+        assert counted == dict(photos=sum(found.values()), unavailable=len(found) - sum(found.values()))
+        assert floor.api.get(page + "/passes").raise_for_status().json()["total"] == counted["photos"]
+        sent = floor.api.post(page + "/recheck", json=dict(holdId=held["holdId"])).raise_for_status().json()
+        assert sent["hold"]["recheck"]["photos"] == counted["photos"]
+        assert floor.said(part) == REVIEW
+    finally:
+        back()
+
+
 # ---------------------------------------------------------------- a moment without an answer
 
 def _age(project, seconds):
@@ -268,6 +298,7 @@ def test_a_look_that_keeps_raising_is_no_moment_behind_a_link_either(floor, mode
             TICK(directory, force=True)
         state = store.metadata(project)[0]
         assert watch.unwatched(state, "model", "run") == watch.FAILED
+        assert not watch.momentary(state, watch.COLLECTING)     # an answer of the watch, however short its silence is
         a_round_of_the_loop(project)
         return watch.momentary(state, watch.FAILED)
 
@@ -399,6 +430,40 @@ def test_a_silent_watch_does_not_hide_a_persons_reject_from_the_receiver(reviewe
     assert told(case, before) == [REVIEW]
 
 
+def left(case):
+    """What the comparison has still to do: how many noted pictures, and the change it is at."""
+    with ledger.connection(case.receiver.directory) as db:
+        return (db.execute("select count(*) from mes.notice_look").fetchone()[0],
+                db.execute("select change from mes.notice_place").fetchone()[0])
+
+
+def noted(case):
+    with ledger.connection(case.receiver.directory) as db:
+        db.execute("insert or ignore into mes.notice_look select pixels from mes.notice_told where id=?", (case.record_id,))
+
+
+def test_what_waits_for_a_file_to_open_stays_to_be_compared(reviewers, line, monkeypatch):  # noqa: F811
+    """An inspection file that does not open is waited for one round (``unstarted.waited_for``): the noted picture and the
+    changed setting wait with it, and the receiver hears of it when the round is over."""
+    case = OWN(reviewers, line, monkeypatch)
+    before = announced(case)
+    no_slow_round(case)
+    back = a_folder(case.root / "run.sqlite")
+    try:
+        cannot = unstarted.does_not_open(case.root)
+        unstarted.inspection_unreadable(case.project, case.root.name, cannot)
+        noted(case)
+        case.settings(autoPassMinimumDefects=20)
+        for _ in range(3):
+            drain(case)
+        assert told(case, before) == [] and left(case)[0] == 1 and left(case)[1]
+        unstarted._unreadable(case.project, case.root.name, cannot, unstarted._now())
+        drain(case)
+        assert told(case, before) == [REVIEW] and left(case) == (0, None)
+    finally:
+        back()
+
+
 def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewers, line, monkeypatch):  # noqa: F811
     """A changed setting and a noted picture stay to be compared: nothing but the watch could be asked meanwhile."""
     case = OWN(reviewers, line, monkeypatch)
@@ -407,20 +472,13 @@ def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewe
     silent(case)
     a_defect_was_missed(case)
     case.settings(autoPassMinimumDefects=40)
-
-    def kept():
-        with ledger.connection(case.receiver.directory) as db:
-            return (db.execute("select count(*) from mes.notice_look").fetchone()[0],
-                    db.execute("select change from mes.notice_place").fetchone()[0])
-
-    with ledger.connection(case.receiver.directory) as db:
-        db.execute("insert or ignore into mes.notice_look select pixels from mes.notice_told where id=?", (case.record_id,))
+    noted(case)
     for _ in range(3):
         drain(case)
-    assert told(case, before) == [] and kept()[0] == 1 and kept()[1]
+    assert told(case, before) == [] and left(case)[0] == 1 and left(case)[1]
     silent(case, answers=True)
     drain(case)
-    assert told(case, before) == [REVIEW] and kept() == (0, None)
+    assert told(case, before) == [REVIEW] and left(case) == (0, None)
 
 
 def test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited(reviewers, line, monkeypatch):  # noqa: F811

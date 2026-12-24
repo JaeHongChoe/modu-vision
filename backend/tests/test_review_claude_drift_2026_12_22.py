@@ -16,7 +16,9 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import designation, drift_gate, drift_watch as watch, field_evidence as field, inspection, lifecycle, store
+from backend.api.v2 import (
+    designation, drift_gate, drift_watch as watch, field_evidence as field, history_entries, inspection, lifecycle, store,
+)
 from backend.tests import drift_seed
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_drift_2026_12_20 import (  # noqa: F401
@@ -526,7 +528,7 @@ def test_a_person_confirmed_line_pass_is_also_refused_on_a_resend_during_a_hold(
         body = json.loads(db.execute("select body from mes.decisions where id=?", (first["decisionId"],)).fetchone()[0])
         at = watch.now_iso()
         body.update(verdict="합격", humanVerdict="OK", reasons=["operator_decision"],
-                    overrideHistory=[dict(at=at, decision="OK", revision=1, reviewer="tester")])
+                    overrideHistory=[dict(at=at, previous=None, decision="OK", revision=1, actor="tester")])
         ledger.save(db, body, field_state=store.read_state(project))
     answer = send()
     assert answer.status_code == 409 or answer.json()["verdict"] == "재검", answer.text
@@ -1020,7 +1022,9 @@ def test_a_manager_sends_the_earlier_passes_to_a_person_in_one_action(watching, 
     # A person has already looked at one of them: that decision is theirs and stays.
     with ledger.connection(store.v2_dir(project)) as db:
         mine = next(json.loads(b) for b, in db.execute("select body from mes.decisions") if json.loads(b)["name"] == "b.png")
-        db.execute("update mes.decisions set body=json_set(body,'$.humanVerdict','OK') where id=?", (mine["decisionId"],))
+        mine.update(humanVerdict="OK", overrideHistory=[dict(
+            pid=mine["rowId"], event="decision", revision=1, previous=None, decision="OK", actor="first", at=watch.now_iso())])
+        db.execute("update mes.decisions set body=? where id=?", (json.dumps(mine), mine["decisionId"]))
     suspected(project, since, "run", "folder:cam")
     listed = api.get(path + "/passes").json()
     assert (listed["total"], {p["name"] for p in listed["photos"]}) == (2, {"a.png", "live.png"})
@@ -1041,6 +1045,9 @@ def test_a_manager_sends_the_earlier_passes_to_a_person_in_one_action(watching, 
     assert passed(api, before) == 1 and passed(api, run) == 0
     kept = {row["name"]: row for row in records(project)}
     assert (kept["live.png"]["verdict"], kept["live.png"]["reasons"]) == ("재검", ["drift_recheck"])
+    for name in ("a.png", "live.png"):      # what the action wrote is taken by the one reader of an entry
+        assert history_entries.whole(kept[name], words=True), kept[name]["overrideHistory"]
+        assert [(e["event"], e["act"]["kind"]) for e in kept[name]["overrideHistory"]] == [("undo", "return")]
     waiting = json.dumps(api.get(base + "/review").json()["items"], ensure_ascii=False)
     assert "a.png" in waiting and "live.png" in waiting and "b.png" not in waiting
 

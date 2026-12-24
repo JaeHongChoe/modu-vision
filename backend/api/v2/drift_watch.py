@@ -1298,12 +1298,22 @@ def _cause(result, threshold, reference, task):
 def earlier_passes(project, state):
     """The operating model's own passes since the change appears to have begun, on the inputs that caused the standing
     hold (newest first): ``(ledger record, whether it can still be sent to a person)``. The photo of a deleted
-    inspection cannot. A pass a person gave or that repeats a person's decision is not the model's own."""
-    from . import decision_records, inspection, store
+    inspection cannot, nor one whose inspection does not open: that one is named, and every other pass is listed. A pass a
+    person gave or that repeats a person's decision is not the model's own."""
+    from . import decision_records, inspection, store, unstarted
     hold, directory = state.get(HOLD) or {}, store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return []
-    gone, found, modes = inspection.deleted_run_ids(state), [], {}
+    gone, found, modes, open_runs = inspection.deleted_run_ids(state), [], {}, {}
+
+    def opens(run):
+        if run not in open_runs:
+            root = inspection.home(project) / run
+            if exc := unstarted.does_not_open(root):
+                unstarted.inspection_unreadable(project, run, exc)
+            open_runs[run] = exc is None and store.run_file(root)
+        return open_runs[run]
+
     with decision_records.connection(directory) as db:
         for cause in hold.get("inputs") or ():
             if not cause.get("startedSeq"):
@@ -1325,8 +1335,7 @@ def earlier_passes(project, state):
                     continue
                 run, _, pid = row["decisionId"].rpartition("-")
                 row.update(input=cause["key"], inputName=cause.get("name"))
-                found.append((row, row.get("source") == "api" or bool(
-                    pid.isdigit() and run not in gone and (inspection.home(project) / run / "run.sqlite").is_file())))
+                found.append((row, row.get("source") == "api" or bool(pid.isdigit() and run not in gone and opens(run))))
     return found
 
 
