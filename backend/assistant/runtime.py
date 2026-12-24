@@ -1561,6 +1561,7 @@ class Runtime:
                 if found is None:
                     reject(422, NORMAL_LABEL_MISSING)
                 target["normalLabel"] = found
+                await self.write_target(r, name, dict(args, body={"normalLabel": found}))
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
             return {"previousProject": previous}
         if name in {"import_staged_labels", "import_labels_folder"}:

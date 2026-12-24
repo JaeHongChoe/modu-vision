@@ -25,6 +25,8 @@ WRITES = (
     "reserve_import", "import_photos", "rename_label", "delete_label",
 )
 UNAVAILABLE = "바꿀 내용을 확인할 수 없습니다. 대상을 다시 읽은 뒤 요청하십시오."
+GOOD_LABEL_ON_PAGE = ("이 이름표에는 확인 요청이 열렸거나 모델이 찾지 못한 불량으로 남은 사진이 있어 도우미가 양품 이름표로 지정할 수 없습니다. "
+                      "‘사진과 이름표’ 화면에서 사진 수를 확인하고 직접 지정하십시오.")
 LABEL_IN_USE = "사용 중인 이름표는 삭제할 수 없습니다. 사진과 이름표에서 사용 중인 사진을 확인하십시오."
 LABEL_UNAVAILABLE = "이름표를 바꾸지 않았습니다. 등록된 이름과 새 이름이 겹치지 않는지 확인하십시오."
 ROLES = {"good": "양품", "defect": "불량"}
@@ -173,6 +175,18 @@ def _state(core, user, project_id):
     return project, state
 
 
+def check_good_label(core, user, project_id, label):
+    """A class whose photos wait becomes the good label on its page only: there a person reads how many there are."""
+    from backend.api.v2 import label_requests
+    from backend.api.v2.errors import ApiV2Error
+
+    project, state = _state(core, user, project_id)
+    try:
+        label_requests.refuse_good_class(project, state, label)
+    except ApiV2Error as exc:
+        raise HTTPException(exc.status, GOOD_LABEL_ON_PAGE) from None
+
+
 def _label_request(core, user, project_id, body):
     """Each photo with its label now and the proposed one, checked by the same rules as the route."""
     from backend.api.v2 import access, label_requests
@@ -316,6 +330,9 @@ def preview(core, user, name, args, upload=None):
                      "이름표와 박스는 바뀌지 않습니다."]
     elif name in {"rename_label", "delete_label"}:
         return _label_change(core, user, name, args)
+    elif name == "patch_project":
+        check_good_label(core, user, project_id, body["normalLabel"])
+        return {}
     elif name == "ask_label_confirmation":
         lines = _label_request(core, user, project_id, body)
     elif name == "create_label":

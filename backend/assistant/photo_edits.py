@@ -174,6 +174,7 @@ def import_counts(raw):
 # Writes that can change the class of a photo or of a detection box. Each one waits for a human approval card that
 # shows how many photos change and from which class to which (owner decision, security cross-check XS-4).
 CLASS_CHANGES = ("patch_photo", "bulk_move", "put_annotation")
+MISSED_ON_PAGE = " 사진은 ‘사진과 이름표’ 화면에서 직접 확인하십시오."
 LABEL_REQUEST_DECISION = "이름표 확인 요청은 다른 사람이 사진을 직접 보고 화면에서 확정합니다. 도우미는 맡기와 맡기 해제만 할 수 있습니다."
 
 
@@ -264,7 +265,8 @@ def class_change_preview(core, user, name, args):
                     label_requests.refuse_missed_to_good(
                         project, state, photos, {ids[0]: dict(photos[ids[0]], boxes=[], reviewed=True)})
     except ApiV2Error as exc:
-        raise HTTPException(exc.status, exc.message) from None
+        page = MISSED_ON_PAGE if exc.code == "label_confirmation_required" else ""
+        raise HTTPException(exc.status, exc.message + page) from None
     if len(photos) != len(ids):
         raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
     # The card must describe the photos as the assistant read them; a newer save by someone else wins.
