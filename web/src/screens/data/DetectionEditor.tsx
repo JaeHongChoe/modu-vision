@@ -209,6 +209,9 @@ export function DetectionEditor({
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
   const image = useStagePhoto(photo?.id, renditions.base, !assisting && !photo?.inputIssue);
+  useEffect(() => {
+    if (photo && image.ready) edits.tellLost(photo.id);
+  });
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
   const separateDrafts = !!photo && draftPhoto === photo.id && panels.side !== 'closed';
   const review = useProposalReview({
@@ -254,7 +257,7 @@ export function DetectionEditor({
   /** 사진을 아직 받는 중이다 (받지 못했으면 사진 자리에 그 이유와 다시 불러오는 단추가 있다) */
   const loading =
     Boolean(photo) && !photo?.inputIssue && !assisting && !image.ready && !image.failed;
-  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: !loading, say: toast });
+  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: image.ready, say: toast });
   const outdated = stalePhoto || (reloadFailed && status.photoId === photo?.id);
   const awaitingProposals =
     hasPrelabel && (!review.view || review.query.isError || review.query.isFetching);

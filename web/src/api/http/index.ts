@@ -662,6 +662,16 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return toProject(await freshProject(id));
     },
 
+    async projectFound(id) {
+      try {
+        await http.get<ServerProject>(`/projects/${id}`);
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'not_found') return false;
+        throw e;
+      }
+    },
+
     async renameProject(id, name) {
       requireProject(id);
       const p = await projectCall(() =>

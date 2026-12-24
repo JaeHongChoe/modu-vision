@@ -411,6 +411,7 @@ async function segAssist(page: Page) {
     await expect(accept).toBeDisabled();
     await toggle.click();
     t.clicks++;
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page.getByRole('button', { name: '사진 확인 완료' }).click();
     t.clicks++;
     await expect.poll(() => reviewed(id, ids[i]!), { intervals: [50] }).toBe(true);

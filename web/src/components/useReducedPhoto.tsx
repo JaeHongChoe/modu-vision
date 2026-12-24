@@ -200,7 +200,7 @@ export function useOneConfirmPerAct({
   say,
 }: {
   photoId: string | undefined;
-  /** 이 사진이 화면에 나왔다 */
+  /** 이 사진이 화면에 나왔다. 받지 못했거나 보조 도구가 대신 떠 있는 동안은 나온 것이 아니다. */
   ready: boolean;
   say: (message: string) => void;
 }) {

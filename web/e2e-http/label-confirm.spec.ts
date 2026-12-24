@@ -569,6 +569,35 @@ test('단축키 목록의 보이는 줄에 확인 완료(C)가 있다', async ({
   await expect(row).toContainText('C');
 });
 
+/**
+ * 그 사진이 나온 바로 그때(또는 after ms 뒤에) 키를 누른다. 시험 도구가 기다리는 동안 시간이 지나지 않도록 화면 안에서
+ * 보낸다.
+ */
+const pressOnOpen = (page: Page, position: string, key: string, after = 0) =>
+  page.evaluate(
+    ([text, k, ms]) =>
+      new Promise<void>((done) => {
+        const press = () => {
+          const shiftKey = k === 'N';
+          const init = { key: k, code: `Key${k.toUpperCase()}`, shiftKey, bubbles: true };
+          document.body.dispatchEvent(new KeyboardEvent('keydown', init));
+          document.body.dispatchEvent(new KeyboardEvent('keyup', init));
+          done();
+        };
+        const tick = () => {
+          const open = document.querySelector('.nav-pos')?.textContent === text;
+          const area = document.querySelector('.stage[aria-busy], .mask-stage[aria-busy]');
+          const failed = document.querySelector('.editor-photo-error');
+          if (!open || failed || area?.getAttribute('aria-busy') !== 'false')
+            return void requestAnimationFrame(tick);
+          if (ms) setTimeout(press, ms);
+          else press();
+        };
+        tick();
+      }),
+    [position, key, after] as const,
+  );
+
 for (const task of ['detection', 'segmentation'] as const) {
   const box = task === 'detection';
   const editor = box ? '검출' : '영역';
@@ -777,32 +806,12 @@ for (const task of ['detection', 'segmentation'] as const) {
     await at(page, 1, 5);
     await look(page);
     const checked = async () => (await photosOf(id)).filter((p) => p.reviewed).length;
-    /** 그 사진이 나온 바로 그때 키를 누른다. 시험 도구가 기다리는 동안 시간이 지나지 않도록 화면 안에서 보낸다. */
-    const pressOnOpen = (n: number, key: string) =>
-      page.evaluate(
-        ([text, k]) =>
-          new Promise<void>((done) => {
-            const tick = () => {
-              const open = document.querySelector('.nav-pos')?.textContent === text;
-              const area = document.querySelector('.stage[aria-busy], .mask-stage[aria-busy]');
-              if (!open || area?.getAttribute('aria-busy') !== 'false')
-                return void requestAnimationFrame(tick);
-              const shiftKey = k === 'N';
-              const init = { key: k, code: `Key${k!.toUpperCase()}`, shiftKey, bubbles: true };
-              document.body.dispatchEvent(new KeyboardEvent('keydown', init));
-              document.body.dispatchEvent(new KeyboardEvent('keyup', init));
-              done();
-            };
-            tick();
-          }),
-        [`${n} / 5`, key],
-      );
     for (const [n, first, second] of [
       [2, 'c', 'c'],
       [3, 'c', 'N'],
       [4, 'Shift+N', 'N'],
     ] as const) {
-      const early = pressOnOpen(n, second);
+      const early = pressOnOpen(page, `${n} / 5`, second);
       await page.keyboard.press(first);
       await early;
       await expect(toast(page)).toContainText(tooSoon);
@@ -814,6 +823,75 @@ for (const task of ['detection', 'segmentation'] as const) {
     await page.keyboard.press('Shift+N');
     await expect.poll(checked).toBe(4);
   });
+
+  for (const how of ['받지 못해 다시 불러온', '보조 도구를 켠 채 열고 끈'] as const)
+    test(`${editor}: ${how} 사진도 나온 뒤 0.4초부터 확인한다`, async ({ page }) => {
+      const id = await project(task, `${how} ${editor}`, smallPhotos(3));
+      await open(page, id);
+      await mark(page, id, 1);
+      const checked = async () => (await photosOf(id)).map((p) => p.reviewed);
+      const ids = (await photosOf(id)).map((p) => p.id);
+      const again = how === '받지 못해 다시 불러온';
+      let fail = false;
+      let late: Promise<void> | null = null;
+      let release = () => {};
+      await page.route('**/original*', async (route) => {
+        if (!ids.slice(0, 2).some((x) => route.request().url().includes(x)))
+          return route.continue();
+        if (fail) return route.abort('connectionreset');
+        if (late) await late;
+        // 브라우저가 앞에서 받은 사진을 다시 쓰지 않게 한다.
+        const response = await route.fetch().catch(() => null);
+        if (response)
+          await route
+            .fulfill({ response, headers: { ...response.headers(), 'cache-control': 'no-store' } })
+            .catch(() => undefined);
+      });
+      const tool = page.getByRole('button', { name: '보조 도구' });
+      const thumb = (n: number) => page.locator('.strip button.thumb').nth(n - 1);
+      // 1번: 표시가 있어 C로, 2번: 표시가 없어 Shift+N으로 확인한다.
+      for (const [n, key, press] of [
+        [1, 'c', 'c'],
+        [2, 'N', 'Shift+N'],
+      ] as const) {
+        fail = again;
+        late = again ? null : new Promise<void>((done) => (release = done));
+        // 확인 전인 첫 사진, 곧 n번 사진이 열리지만 나오지 않는다.
+        await page.reload();
+        await expect(position(page)).toHaveText(`${n} / 3`, { timeout: 20_000 });
+        if (!again) {
+          await thumb(3).click();
+          await at(page, 3, 3);
+          await tool.click();
+          await expect(tool).toHaveAttribute('aria-pressed', 'true');
+          // 보조 도구가 앞 사진을 읽는 동안에는 사진을 옮기지 않는다.
+          await expect(async () => {
+            await thumb(n).click();
+            await expect(position(page)).toHaveText(`${n} / 3`, { timeout: 500 });
+          }).toPass();
+        }
+        // 사진이 없는 동안의 시간은 세지 않는다.
+        await page.waitForTimeout(700);
+        const early = pressOnOpen(page, `${n} / 3`, key, 50);
+        if (again) {
+          await expect(page.getByRole('button', { name: '사진 다시 불러오기' })).toBeVisible();
+          fail = false;
+          await page.getByRole('button', { name: '사진 다시 불러오기' }).click();
+        } else {
+          await tool.click();
+          await page.waitForTimeout(300);
+          release();
+          late = null;
+        }
+        await early;
+        await expect(toast(page)).toContainText(tooSoon);
+        await page.waitForTimeout(700);
+        await expect(position(page)).toHaveText(`${n} / 3`);
+        expect((await checked())[n - 1]).toBe(false);
+        await page.keyboard.press(press);
+        await expect.poll(async () => (await checked())[n - 1]).toBe(true);
+      }
+    });
 }
 
 test('일부만 보이며 열린 사진도 창을 넓혀 100% 이상으로 전체가 보이면 바로 확인한다', async ({

@@ -110,6 +110,8 @@ export function useBoxEdits({
   const guesses = useRef(new Map<string, string>());
   /** 종류가 없어 저장하지 못했고 이 브라우저에 남긴 사진 */
   const kept = useRef(new Set<string>());
+  /** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다. 그 사진이 화면에 있을 때 말한다. */
+  const lost = useRef(new Set<string>());
 
   /** 서버에서 받은 이 사진의 박스와 확인 상태. 저장 응답은 다음 그리기 전에도 여기에 있다. */
   const stored = useCallback(
@@ -198,17 +200,20 @@ export function useBoxEdits({
     return true;
   }, []);
 
-  /** 다른 사람이 사진을 바꿨어도 종류가 없는 박스는 남긴다: 서버의 박스 위에 저장하지 못한 박스를 더한다. */
+  /**
+   * 다른 사람이 사진을 바꿨어도 종류가 없는 박스는 남긴다: 서버의 박스 위에 저장하지 못한 박스를 더한다. 더할 박스가
+   * 없으면 false다: 보낼 것이 없으므로 다른 충돌처럼 알리고, 다른 사람의 확인도 그대로 둔다.
+   */
   const carryOver = useCallback(
     (photoId: string, fresh: Annotation | undefined, classes: readonly string[]): boolean => {
       const edit = editsRef.current[photoId];
       if (!edit || !fresh || !goneKinds(edit.boxes, classes).length) return false;
-      const stored = bases.current.get(photoId)?.boxes.map((b) => b.id) ?? [];
+      const stored = bases.current.get(photoId)?.boxes ?? [];
+      const back = restoreKept({ boxes: edit.boxes, reviewed: false, revision: -1, stored }, fresh);
+      if (!back.added) return false;
+      if (back.lost) lost.current.add(photoId);
       bases.current.set(photoId, fresh);
-      setLocal(
-        photoId,
-        restoreKept({ boxes: edit.boxes, reviewed: false, revision: -1, stored }, fresh),
-      );
+      setLocal(photoId, { boxes: back.boxes, reviewed: back.reviewed });
       histories.current.delete(photoId);
       return true;
     },
@@ -285,7 +290,8 @@ export function useBoxEdits({
           boxes: now.boxes,
           reviewed: now.confirming ?? now.reviewed,
           revision: bases.current.get(photoId)?.revision ?? null,
-          stored: bases.current.get(photoId)?.boxes.map((b) => b.id) ?? [],
+          stored: bases.current.get(photoId)?.boxes ?? [],
+          lost: lost.current.has(photoId),
         };
         if (keepBoxes(projectId, photoId, value, owner)) kept.current.add(photoId);
         else kept.current.delete(photoId);
@@ -321,7 +327,8 @@ export function useBoxEdits({
         setStatus(photoId, { kind: 'saved', at: new Date(), revision: saved.revision });
         return true;
       } catch (e) {
-        const code = e instanceof ApiError ? e.code : null;
+        let code = e instanceof ApiError ? e.code : null;
+        let message = e instanceof Error ? e.message : String(e);
         // 서버가 종류를 거절했거나 사진이 바뀌었다: 종류를 다시 읽어, 이름만 바뀌었으면 박스를 두고 새 이름으로 다시 보낸다.
         if (code === 'invalid_box' || code === 'revision_conflict') {
           if (code === 'invalid_box') await rereadRef.current(photoId).catch(() => false);
@@ -338,6 +345,10 @@ export function useBoxEdits({
               // 이름만 바뀌었다: 남은 변경으로 보고 flush가 이어서 보낸다.
               if (now && (now !== edit || code === 'revision_conflict')) return true;
             } else if (carryOver(photoId, fresh, after.classes)) return true;
+            else if (goneKinds(editsRef.current[photoId]?.boxes ?? [], after.classes).length) {
+              code = 'revision_conflict';
+              message = M.conflict;
+            }
           }
         }
         // 충돌한 변경은 다시 보내지 않는다. 최신 박스까지 읽지 못했으면 다시 불러올 때까지 편집을 막는다.
@@ -348,7 +359,7 @@ export function useBoxEdits({
           kind: 'error',
           photoId,
           file: photo.file,
-          message: e instanceof Error ? e.message : String(e),
+          message,
           code,
         });
         return false;
@@ -406,11 +417,13 @@ export function useBoxEdits({
       waiting.current.delete(photoId);
       if (editsRef.current[photoId]) continue;
       const back = restoreKept(value, stored(photoId));
+      if (back.lost) lost.current.add(photoId);
       if (sameBoxes(back.boxes, stored(photoId).boxes)) {
-        dropKept(projectId, photoId, owner);
+        // 버린 것이 있으면 그 사진을 열어 말한 뒤에 지운다 (tellLost).
+        if (!back.lost) dropKept(projectId, photoId, owner);
         continue;
       }
-      setLocal(photoId, back);
+      setLocal(photoId, { boxes: back.boxes, reviewed: back.reviewed });
       schedule(photoId);
     }
   }, [dataset.photos, projectId, owner, setLocal, stored, schedule]);
@@ -542,6 +555,15 @@ export function useBoxEdits({
         confirming: undefined,
       });
       schedule(photoId);
+    },
+    /** 이 사진에서 저장된 박스를 고친 내용을 버렸으면 한 번 말한다. 사진이 화면에 있을 때 부른다. */
+    tellLost: (photoId: string) => {
+      if (!lost.current.delete(photoId)) return;
+      sayRef.current(L.storedDropped);
+      if (!editsRef.current[photoId]) dropKept(projectId, photoId, owner);
+      // 이미 다시 남긴 것에는 말했다고 적는다: 다음에 열 때 또 말하지 않는다.
+      const value = kept.current.has(photoId) && keptBoxes(projectId, owner).get(photoId);
+      if (value) keepBoxes(projectId, photoId, { ...value, lost: false }, owner);
     },
     /** 이름이 바뀐 것으로 보이는 종류의 새 이름 */
     likelyKind: (cls: string) => guesses.current.get(cls) ?? null,

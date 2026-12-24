@@ -912,6 +912,8 @@ export interface Api {
   createProject(input: CreateProjectInput): Promise<Project>;
   createSampleProject(): Promise<Project>;
   getProject(id: string): Promise<Project>;
+  /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
+  projectFound?(id: string): Promise<boolean>;
   markStep(id: string, step: Step): Promise<Project>;
   renameProject(id: string, name: string): Promise<Project>;
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */

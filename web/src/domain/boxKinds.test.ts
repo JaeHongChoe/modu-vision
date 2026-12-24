@@ -80,13 +80,15 @@ describe('남긴 박스', () => {
     boxes: [box('1', '이물'), box('3', '이물'), box('2', '긁힘')],
     reviewed: true,
     revision: 3,
-    stored: ['1', '3'],
+    stored: [box('1', '이물'), box('3', '이물')],
   };
   it('사진이 그대로면 남긴 그대로 놓는다', () => {
     const now = { boxes: [box('1', '이물', { x: 8 }), box('3', '이물')], revision: 3 };
     expect(restoreKept(kept, { ...now, reviewed: true })).toEqual({
       boxes: kept.boxes,
       reviewed: true,
+      added: true,
+      lost: false,
     });
     expect(restoreKept(kept, { ...now, reviewed: false }).reviewed).toBe(false);
   });
@@ -95,7 +97,28 @@ describe('남긴 박스', () => {
     expect(restoreKept(kept, { boxes: server, reviewed: true, revision: 4 })).toEqual({
       boxes: [...server, box('2', '긁힘')],
       reviewed: false,
+      added: true,
+      lost: false,
     });
+  });
+  it('저장된 박스를 고치거나 지운 것이 서버의 박스에 없으면 잃은 것이다', () => {
+    const stored = [box('1', '이물'), box('3', '이물')];
+    const after = (mine: Box[], now: Box[]) => {
+      const { added, lost } = restoreKept(
+        { boxes: mine, reviewed: true, revision: 3, stored },
+        { boxes: now, reviewed: true, revision: 4 },
+      );
+      return { added, lost };
+    };
+    const [one, three] = stored as [Box, Box];
+    const moved = box('1', '이물', { x: 8 });
+    // 종류를 바꿨고 다른 사람은 다른 박스를 지웠다.
+    expect(after([box('1', '긁힘'), three], [one])).toEqual({ added: false, lost: true });
+    // 지운 박스가 서버에 남아 있다. 새 박스는 더한다.
+    expect(after([one, box('2', '긁힘')], [moved, three])).toEqual({ added: true, lost: true });
+    // 둘이 같은 것을 했거나 사람은 고치지 않았다.
+    expect(after([moved, three], [moved])).toEqual({ added: false, lost: false });
+    expect(after([one], [one])).toEqual({ added: false, lost: false });
   });
 });
 

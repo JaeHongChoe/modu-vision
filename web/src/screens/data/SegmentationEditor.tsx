@@ -295,7 +295,7 @@ export function SegmentationEditor({
     photoId: photo?.id,
     ready: Boolean(photo) && shownId === photo?.id && !assisting,
   });
-  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: !loading, say: toast });
+  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: !waiting, say: toast });
   const left = useLeftUnconfirmed({
     projectId,
     current: photo?.id,
