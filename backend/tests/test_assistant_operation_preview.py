@@ -19,7 +19,8 @@ REGISTRY = "/api/v2/server/inspection-folders"
 
 
 @pytest.fixture
-def pair(session, tmp_path, monkeypatch):
+def pair(session, tmp_path_factory, monkeypatch):
+    tmp_path = tmp_path_factory.mktemp("share")
     _, client = session
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     src, dest = tmp_path / "incoming", tmp_path / "sorted"

@@ -1,0 +1,153 @@
+"""A return and the passes of the kept data that no second person confirmed (R179).
+
+What a return leaves in the pass folder it leaves there on the word of the kept data alone, whatever the earlier version
+did with the copy. The records are written as the versions of each time wrote them."""
+from contextlib import closing
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from backend import upgrade_return as undo
+from backend.api.v2 import live_copies as live
+from backend.tests.output_copies import pytestmark, site  # noqa: F401
+from backend.tests.test_return_copies_2026_12_24 import RUN, Return, name
+
+AT = "2026-12-01T00:00:0{}.000000+00:00"
+SHOWN = dict(visibleMs=700)   # from 2026-12-21 on
+SPANS = {   # what an entry of a person's decision has besides
+    "up to 2026-12-19": {}, "2026-12-21": SHOWN, "2026-12-22 settlement": SHOWN,
+    "2026-12-23": dict(SHOWN, act=dict(kind="decide", verdict="OK"))}
+SHOWS_AS_PASS = "up to 2026-12-19", "2026-12-21"
+STILL_SHOWN = "이전 버전은 {}도 합격으로 보므로, 파일을 재검 폴더로 옮겨도 그 사진 1장을 합격으로 표시{}."
+WAITS, TAKEN_OVER = "두 번째 사람이 확인하지 않은 합격", "이어받은 합격"
+
+
+def entry(revision, event="decision", decision="OK", actor="first", **more):
+    return dict(pid=1, revision=revision, event=event, previous=None, decision=decision, actor=actor, at=AT.format(revision), **more)
+
+
+def record(*history, **more):
+    return dict(decisionId=f"{RUN}-1", source="run", runId=RUN, rowId=1, name="image.jpg", verdict=live.PASS, humanVerdict="OK",
+                decisionSourceRun=None, carriedDecision=None, overrideHistory=list(history), secondCheck=None) | more
+
+
+def answer(action, revision=1, **more):
+    key = f"second/inspection/{RUN}-1/{revision}"
+    return {key: dict(id=key, item=key, kind="second", firstReviewer="first", decision="OK", source="inspection", run=RUN,
+                      photoId="1", action=action, who="second", at=AT.format(9)) | more}
+
+
+SETTLED = (entry(1, decision="NG"), entry(2, "disagreement", None, "second"), entry(3, "settlement", actor="manager", reason="checked"))
+REPEATED = dict(decisionSourceRun="b" * 32, carriedDecision=dict(sourceRun="b" * 32, decision="OK", reviewer="first"))
+
+
+def back(site, monkeypatch, body, answers=None, *, check=100, shows=True, before=(live.PASS, live.PASS), whole=None):  # noqa: F811
+    """The return with this one kept record. ``shows``: the previous version shows such a photo as a pass (None: unknown)."""
+    made = Return(site, monkeypatch, {1: before})
+    project = made.kept / "projects/sample/v2"
+    with closing(sqlite3.connect(project / "line-decisions.sqlite")) as db, db:
+        db.execute("update decisions set body=?", (json.dumps(body),))
+    with closing(sqlite3.connect(project / "catalog.sqlite")) as db, db:
+        db.execute("create table meta(id integer primary key, body text)")
+        db.execute("insert into meta values(1,?)", (whole or json.dumps(dict(secondCheckPercent=check, reviewResults=answers or {})),))
+    run = undo.subprocess.run
+
+    def asked(command, **options):
+        if command[:2] == ["git", "grep"]:
+            return SimpleNamespace(returncode={True: 1, False: 0, None: 128}[shows])
+        return run(command, **options)
+    monkeypatch.setattr(undo.subprocess, "run", asked)
+    return made, *made.back()
+
+
+def left(made, texts, why):
+    """It went to the re-check folder, and every text names it once, under this reason and with its count."""
+    path = f"{made.out}/{live.PASS}/{name(1)}"
+    assert made.places(1) == [live.REVIEW]
+    for text in texts:
+        lines = text.splitlines()
+        title = next(number for number, line in enumerate(lines) if undo.NO_PASS[why] in line)
+        assert f"{live.PASS} 폴더의 사본 1장을 " in lines[title] and lines[title + 1].startswith(f"- {path} → {live.REVIEW}")
+        assert text.count(path) == 1 and not any(undo.NO_PASS[other] in text for other in undo.NO_PASS if other != why)
+
+
+@pytest.mark.parametrize("before", [(live.PASS, live.PASS), (live.PASS, None)], ids=["put there by the earlier version", "made since"])
+@pytest.mark.parametrize("span", SPANS)
+def test_a_kept_pass_that_waits_for_its_second_person_keeps_no_copy(site, monkeypatch, span, before):  # noqa: F811
+    shows = span in SHOWS_AS_PASS
+    made, *texts = back(site, monkeypatch, record(entry(1, **SPANS[span])), shows=shows, before=before)
+    left(made, texts, "alone")
+    assert all((STILL_SHOWN.format(WAITS, "합니다") in text) == shows == ("이전 버전은" in text) for text in texts)
+
+
+@pytest.mark.parametrize("history, answers", [
+    ([entry(1), entry(2, "undo", None), entry(3)], answer("agree")),
+    ([entry(1), entry(2, decision="NG"), entry(3, "undo")], None),
+    ([entry(1, stands=True), entry(2, decision=None, actor="second"), entry(3, "undo", actor="second")], answer("disagree")),
+    ([entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo"), entry(4)], answer("agree")),
+], ids=["agreed before it was withdrawn", "given back by an undo", "the disagreement was withdrawn", "decided once more"])
+def test_an_answer_to_another_decision_is_none(site, monkeypatch, history, answers):  # noqa: F811
+    made, *texts = back(site, monkeypatch, record(*history), answers)
+    left(made, texts, "alone")
+
+
+@pytest.mark.parametrize("body, answers, check", [
+    (record(entry(1)), answer("agree"), 100),
+    (record(entry(1, **SHOWN)), answer("agree", verdict="OK"), 100),
+    (record(entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo")), answer("agree", verdict="OK"), 100),
+    (record(*SETTLED), None, 100),
+    (record(entry(1)), None, 0),
+    (record(humanVerdict=None), None, 100),
+], ids=["an agreement without a verdict of its own", "an agreement with its verdict", "given back and agreed", "settled by a manager",
+        "the check is off", "the model's pass"])
+def test_a_complete_pass_stays(site, monkeypatch, body, answers, check):  # noqa: F811
+    made, asked, told, _ = back(site, monkeypatch, body, answers, check=check)
+    assert made.places(1) == [live.PASS] and name(1) not in asked + told
+
+
+def test_a_pass_with_which_the_second_person_disagreed(site, monkeypatch):  # noqa: F811
+    """Up to 2026-12-17 the record itself did not say so."""
+    made, *texts = back(site, monkeypatch, record(entry(1)), answer("disagree"))
+    left(made, texts, "differs")
+    assert all(STILL_SHOWN.format(WAITS, "합니다") in text for text in texts)
+
+
+@pytest.mark.parametrize("check", [0, 100])
+@pytest.mark.parametrize("more", [REPEATED, dict(REPEATED, carriedDecision=None), dict(REPEATED, carriedDecision=None, humanVerdict=None)],
+                         ids=["2026-12-05 and later", "2026-12-02", "2026-12-02 without a verdict"])
+def test_a_repeated_decision(site, monkeypatch, more, check):  # noqa: F811
+    """Every version that kept such a pass showed it as one, also those that hold a pass that waits."""
+    made, *texts = back(site, monkeypatch, record(**more), check=check, shows=False)
+    left(made, texts, "repeats")
+    assert all(STILL_SHOWN.format(TAKEN_OVER, "합니다") in text for text in texts)
+
+
+@pytest.mark.parametrize("body, more", [
+    (record(), {}), (record("text"), {}), (record(entry(1, decision="NG")), {}), (record(entry(None)), {}),
+    (record(entry(1, "other")), {}), (record(entry(1), humanVerdict=["OK"]), {}), (record(humanVerdict="PASS"), dict(check=0)), (record(entry(1)), dict(whole='{"secondCheckPercent": 100, "reviewResults": ["text"]}')), (record(entry(1)), dict(whole="{")),
+], ids=["no history", "an entry that is no entry", "another verdict", "no revision", "an unknown entry", "a verdict that is a list", "a verdict nobody defined", "no answers", "no settings"])
+def test_what_cannot_be_read_confirms_nothing(site, monkeypatch, body, more):  # noqa: F811
+    made, *texts = back(site, monkeypatch, body, **more)
+    left(made, texts, "unclear")
+
+
+def test_a_version_that_cannot_be_asked_may_show_it(site, monkeypatch):  # noqa: F811
+    made, *texts = back(site, monkeypatch, record(entry(1)), shows=None)
+    left(made, texts, "alone")
+    assert all(STILL_SHOWN.format(WAITS, "할 수 있습니다") in text for text in texts)
+
+
+def test_a_copy_that_cannot_be_moved_is_named_with_the_reason(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(undo, "ASK_COPIES", "raise SystemExit(1)")
+    made, *texts = back(site, monkeypatch, record(entry(1)))
+    assert made.places(1) == [live.PASS]
+    for text in texts:
+        assert "사본 1장이 그대로 남습니다" in text and undo.NO_PASS["alone"] in text and "이전 버전은" not in text
+
+
+def test_this_version_has_the_mark_by_which_a_return_knows_the_versions():
+    """A version whose program has it shows a pass that waits as a re-check."""
+    from backend.api.v2 import review_claims
+    assert hasattr(review_claims, undo.HOLDS[0]) and undo.HOLDS[1] == "backend/api/v2/review_claims.py"

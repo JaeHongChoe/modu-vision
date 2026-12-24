@@ -1,6 +1,34 @@
 import { expect, it } from 'vitest';
 import { inputAlerts } from './inputAlerts';
 
+it('오늘 집계와 같은 서버 날짜로 마지막 사진과 연속 중복 경고를 표시한다', () => {
+  const row = {
+    id: 'device',
+    state: 'running' as const,
+    inputStopped: true,
+    modelMismatch: false,
+    lastPhotoAt: '2026-12-01T03:14:00Z',
+    modelId: null,
+    expectedIntervalSeconds: 30,
+  };
+  const duplicateFrames = {
+    consecutive: 0,
+    lastAlertAt: '2026-12-01T03:12:00Z',
+    skipped: 3,
+    recentNames: [],
+  };
+  const status = { activeModelId: null, watches: [{ ...row, duplicateFrames }], lineKeys: [row] };
+  const clock = { timeZone: 'UTC-06:00', legacy: false };
+  const alerts = inputAlerts(status, undefined, true, clock);
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]?.text).toContain('2026-11-30 21:12');
+  for (const alert of alerts) {
+    expect(alert.text).toContain('마지막 사진 · 2026-11-30 21:14');
+    expect(alert.text).toContain('서버 시간대 UTC-06:00');
+  }
+  expect(inputAlerts(status)[0]?.text).toContain('2026-12-01 03:14 (UTC)');
+});
+
 it('shows stopped input and model mismatch independently for each source', () => {
   const row = {
     id: 'one',
@@ -101,4 +129,37 @@ it('단일 설치의 장비 미도착은 폴더 감시 및 팀 서버의 안내�
   const team = inputAlerts(status, undefined, true);
   expect(team.every((item) => !item.soloMonitor)).toBe(true);
   expect(team[1]?.text).toContain('장비가 사진을 보내고 있는지 확인하십시오.');
+});
+
+it('확인을 기다리는 사본 정리와 쓰지 못한 사본을 출력 폴더와 장수로 알린다', () => {
+  const row = {
+    id: 'device',
+    state: 'stopped' as const,
+    inputStopped: false,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+    stopReason: '서버에 해당 폴더가 없습니다.',
+    copiesWaiting: {
+      name: '보관함',
+      output: '/srv/out',
+      cause: 'unavailable' as const,
+      since: '2026-12-01T03:12:00Z',
+      count: 7,
+    },
+  };
+  const alerts = inputAlerts({
+    activeModelId: null,
+    watches: [row],
+    lineKeys: [],
+    storageIssues: ['copies_confirm', 'copies_not_written', 'backups_unreadable'],
+    copyQuestions: [{ name: '보관함', output: '/srv/out', count: 1_250, total: 1_260 }],
+  }).map((alert) => alert.text);
+  expect(alerts).toHaveLength(3);
+  expect(alerts[0]).toContain(
+    '출력 폴더 ‘보관함’에 검사 사본을 쓰지 못했습니다. 출력 폴더를 열거나 쓸 수 없습니다. 기다리는 사본 7장.',
+  );
+  expect(alerts[1]).toContain('지울 사본 1,250장');
+  expect(alerts[2]).toContain('가장 최근 백업');
 });

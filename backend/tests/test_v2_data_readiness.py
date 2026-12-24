@@ -69,7 +69,8 @@ def test_missing_engine_refuses_create_with_capabilities_reason(server, monkeypa
     assert api.get("/api/v2/projects").json() == before
 
 
-def test_model_name_and_export_timestamp_use_shared_display_format():
-    stamp = local_timestamp("2026-12-02T01:02:33Z", ZoneInfo("Asia/Seoul"))
+def test_model_name_and_export_timestamp_use_shared_display_format(monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
+    stamp = local_timestamp("2026-12-02T01:02:33Z", ZoneInfo("UTC"))
     assert stamp == "2026-12-02 10:02"
     assert model_name("classification", {"recipe": "frozen_resnet18"}) == "빠른 분류"

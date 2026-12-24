@@ -534,7 +534,8 @@ def test_interrupted_backup_is_visible_and_previous_archive_restores(tmp_path, s
 
     root = tmp_path / "data"
     (root / "projects").mkdir(parents=True)
-    (root / "sample").write_bytes(b"original")
+    (root / "cache").mkdir(exist_ok=True)
+    (root / "cache" / "sample").write_bytes(b"original")
     previous = tmp_path / "first.tar.gz"
     command = [sys.executable, "-m", "backend.team_restore"]
     subprocess.run([*command, "backup", root, previous], check=True)
@@ -561,26 +562,54 @@ main()
     assert success["result"] == "succeeded"
     fresh = tmp_path / "fresh"
     subprocess.run([*command, "restore", fresh, previous], check=True)
-    assert (fresh / "sample").read_bytes() == b"original"
+    assert (fresh / "cache" / "sample").read_bytes() == b"original"
 
 
 def test_backups_endpoint_shows_records_and_next_run(setup_api, monkeypatch, tmp_path):
-    from backend import team_restore
-    from backend.api.v2 import lifecycle, server_setup
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from backend import backup_schedule, team_restore
 
     api, _, _, _ = setup_api
     root = tmp_path
     team_restore.record_backup(root, dict(result="succeeded", kind="scheduled", finishedAt="2026-12-12T03:00:20+00:00",
                                           durationSeconds=17.2, sizeBytes=157 * 1024**2, archive="x.tar.gz",
                                           projects=1, photos=350, models=2, decisions=350))
-    monkeypatch.setattr(lifecycle, "backup_status", lambda root: lifecycle.BackupStatus(schedule="active"))
-
-    class Done:
-        returncode, stdout = 0, "@1797130800\n"
-    monkeypatch.setattr(server_setup.subprocess, "run", lambda *a, **k: Done())
+    monkeypatch.setattr(api.app.state, "team_accounts", SimpleNamespace(display_names=dict), raising=False)
+    monkeypatch.setattr(backup_schedule, "read", lambda root: backup_schedule.Schedule(
+        "active", next_run=datetime(2026, 12, 13, 3, tzinfo=timezone.utc)))
     view = api.get("/api/v2/server/backups").json()
     assert view["schedule"] == "active" and view["nextRunAt"].startswith("2026-12-13T03:00:00")
     assert view["history"][0]["photos"] == 350 and view["history"][0]["kind"] == "scheduled"
+
+
+def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not_fit(monkeypatch, tmp_path):
+    """Nothing deletes a backup made by hand, so the administrator has to see what they take."""
+    from backend import disk_space
+    from backend.api.v2.server_setup import backup_overview
+
+    empty = backup_overview(tmp_path, True).files
+    assert (empty.count, empty.bytes, empty.keptCount, empty.keptBytes) == (0, 0, 0, 0)
+    assert empty.nextFits is None, "the size of a first backup is not known"
+    assert backup_overview(tmp_path, False).files is None
+    scheduled = tmp_path / "backups" / "scheduled"
+    scheduled.mkdir(parents=True, exist_ok=True)
+    (scheduled / "20261221T030000000000000Z.tar.gz").write_bytes(b"x" * 300)
+    (tmp_path / "backups" / "20261220T010203Z-0123456789ab-Abcdefgh.tar.gz").write_bytes(b"x" * 500)
+    (scheduled / "before-line2.tgz").write_bytes(b"x" * 70)
+    (tmp_path / "backups" / "history.json").write_text("[]")
+    (tmp_path / "backups" / "last-scheduled-failure").write_text("")
+    (scheduled / "elsewhere.tar.gz").symlink_to(tmp_path / "backups" / "history.json")
+    before = sorted(tmp_path.rglob("*"))
+    for free, fits in ((510, True), (509, False)):
+        monkeypatch.setattr(disk_space, "capacity", lambda path, free=free: (10000, free, 10))
+        found = backup_overview(tmp_path, True).files.model_dump()
+        assert found == dict(count=3, bytes=870, keptCount=1, keptBytes=70, nextFits=fits,
+                             upgradesToRemove=[], damaged=[], withoutRecord=[
+                                 dict(name="20261220T010203Z-0123456789ab-Abcdefgh.tar.gz", folder="backups", bytes=500),
+                                 dict(name="20261221T030000000000000Z.tar.gz", folder="backups/scheduled", bytes=300)])
+    assert sorted(tmp_path.rglob("*")) == before, "nothing is deleted"
 
 
 def test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup(tmp_path):
@@ -589,7 +618,8 @@ def test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup(tmp_path)
 
     root = tmp_path / "data"
     (root / "projects").mkdir(parents=True)
-    (root / "sample").write_bytes(b"before")
+    (root / "cache").mkdir(exist_ok=True)
+    (root / "cache" / "sample").write_bytes(b"before")
     previous = tmp_path / "previous.tar.gz"
     team_restore.backup(root, previous)
     status_path = root / "backups" / team_restore.BACKUP_STATUS
@@ -619,7 +649,7 @@ main()
     ]
     fresh = tmp_path / "fresh"
     team_restore.restore(fresh, previous)
-    assert (fresh / "sample").read_bytes() == b"before"
+    assert (fresh / "cache" / "sample").read_bytes() == b"before"
     restored = backup_overview(fresh, True)
     assert not restored.history and restored.lastSuccessAt is None
     assert restored.lastRestore and restored.lastRestore.verified and restored.lastRestore.projects == 0
@@ -879,7 +909,8 @@ def test_unverified_or_invalid_counts_cannot_appear_as_verified_metadata(tmp_pat
         assert view.restoreIncomplete and view.lastRestore is None
 
 
-@pytest.mark.parametrize("name", ["history.json", "last-restore.json", "last-success.json", "last-scheduled-failure", "upgrade.lock"])
+@pytest.mark.parametrize("name", ["history.json", "last-restore.json", "last-success.json", "last-scheduled-failure", "upgrade.lock",
+                                  "requested.json", "last-drill.json", "last-upgrade-check.json"])
 def test_backup_paths_must_be_distinct_from_backup_metadata(tmp_path, name):
     from backend import team_restore
 
