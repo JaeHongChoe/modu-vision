@@ -30,18 +30,28 @@ function Outline({ mark }: { mark: RegionMark }) {
 type Props = {
   verification: Verification;
   disabled: boolean;
+  viewport: React.RefObject<HTMLDivElement>;
+  onLoaded: (ready: boolean) => void;
   checked: boolean;
   onCheck: (value: boolean) => void;
 };
 
 /** 사진은 승인을 기다리는 동안에만 화면에서 직접 조회한다. */
-export function DecisionCheck({ verification, disabled, checked, onCheck }: Props) {
+export function DecisionCheck({
+  verification,
+  disabled,
+  checked,
+  onCheck,
+  viewport,
+  onLoaded,
+}: Props) {
   const { photo, url, confirm, mark } = verification;
   const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [open, setOpen] = useState(false);
   const [marked, setMarked] = useState(true);
   const [zoom, setZoom] = useState(false);
   const fail = () => {
+    onLoaded(false);
     setStatus('failed');
     onCheck(false);
     setOpen(false);
@@ -66,11 +76,14 @@ export function DecisionCheck({ verification, disabled, checked, onCheck }: Prop
           </>
         ) : (
           <>
-            <div className="tl-decision-picture">
+            <div ref={viewport} className="tl-decision-picture">
               <img
                 src={url}
                 alt={D.preview + ' · ' + title}
-                onLoad={() => setStatus('loaded')}
+                onLoad={() => {
+                  setStatus('loaded');
+                  onLoaded(true);
+                }}
                 onError={fail}
               />
               {mark && status === 'loaded' && (

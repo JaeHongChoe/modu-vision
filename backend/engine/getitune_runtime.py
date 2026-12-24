@@ -40,11 +40,15 @@ class Classifier:
         path = self.root / "classifier-cam.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("판정 근거를 제공하는 분류 모델이 아닙니다.")
-        from .inspection_session import session
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
-        return session(path, options)
+        import hashlib
+        data = path.read_bytes()
+        expected = getattr(self, "map_digests", {}).get(path.name)
+        if expected and hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("표시용 모델 파일이 바뀌었습니다.")
+        return ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
 
     @cached_property
     def enhancement(self):

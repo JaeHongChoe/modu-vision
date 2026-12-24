@@ -132,7 +132,7 @@ def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):
             part = int(Path(photo["name"]).stem) // 2
             grouped = api.patch(f'{base}/photos/{photo["id"]}', json={"groupKey": f"part-{part}"})
             assert grouped.status_code == 200, grouped.text
-        job = api.post(base + "/training", json={"candidateBudget": 2}).json()
+        job = api.post(base + "/training", json={"candidateBudget": 2, "confirmations": ["pretrained_required"]}).json()
         assert len(job["candidates"]) == 2, job
         assert job["candidates"][1]["options"]["synthesis"]["mode"] == "mixed"
         done = wait(api, pid, job["id"], timeout=1200, while_moving=True)
