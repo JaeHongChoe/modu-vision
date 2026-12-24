@@ -11,6 +11,12 @@ const DEEP =
 const FACTS: Record<string, Facts> = {
   '가져온 학습 사진': { photos: 240, training: true, path: DEEP + '학습' },
   '대량 입고': { photos: 5000, photosMore: true, tooMany: true, path: DEEP + '대량' },
+  '2공장 3층 외관 검사 라인 오후 교대 카메라 7 입고': {
+    photos: 5000,
+    photosMore: true,
+    tooMany: true,
+    path: DEEP + '긴 이름',
+  },
   '느린 드라이브': { photos: null, photosMore: true, path: DEEP + '느림' },
   '연결이 끊긴 드라이브': { photos: null, unreadable: true, path: DEEP + '끊김' },
   '응답 없는 드라이브': { photos: null, photosMore: true, unreadable: true, path: DEEP + '무응답' },

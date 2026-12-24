@@ -2,7 +2,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { InspectionFolders } from '../../api';
 import type { InspectionInputPhotos } from '../../api/folders';
-import { InputFolderFacts, inputOptions, refusal, type InputFolder } from './InputFolder';
+import {
+  InputFolderAnswer,
+  InputFolderPath,
+  inputOptions,
+  refusal,
+  type InputFolder,
+} from './InputFolder';
 
 const input = (name: string, training: boolean | null) => ({
   name,
@@ -49,6 +55,7 @@ describe('고른 폴더의 사진 수', () => {
     };
     const said = answer && { ...facts, ...answer };
     const folder: InputFolder = {
+      chosen: true,
       path,
       counting,
       answer: said,
@@ -57,7 +64,12 @@ describe('고른 폴더의 사진 수', () => {
       hold: false,
       recheck: () => undefined,
     };
-    return renderToStaticMarkup(<InputFolderFacts folder={folder} marker={marker} />)
+    return renderToStaticMarkup(
+      <>
+        <InputFolderPath folder={folder} />
+        <InputFolderAnswer folder={folder} marker={marker} />
+      </>,
+    )
       .replace(/<(?!\/?span)[^>]+>/g, ' ')
       .replace(/<[^>]+>/g, '');
   };
@@ -108,8 +120,9 @@ describe('고른 폴더의 사진 수', () => {
     for (const path of ['/a', '/data/공유/' + '긴 이름 '.repeat(30) + '끝', decomposed]) {
       expect(shown({ photos: 1 }, { path })).toContain(path);
       const html = renderToStaticMarkup(
-        <InputFolderFacts
+        <InputFolderPath
           folder={{
+            chosen: true,
             path,
             counting: true,
             answer: undefined,

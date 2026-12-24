@@ -114,8 +114,8 @@ Three expectations were changed on purpose. `web/e2e-http/apply.spec.ts`, `web/e
 
 ## 8. At the merge
 
-- One conflict is known: `web/e2e/copy-result.spec.ts` with `au-copy-1`. Both sides stay: the two lines that choose the input folder and the copy target, and the wording of `au-copy-1`. A trial merge (`git merge-tree`) of the head of the second half with every other waiting branch showed no conflict that the base did not already have.
-- Two specs of waiting branches need the same line after they press 서버 폴더: `web/e2e-http/first-day.spec.ts` line 124 (`ft-resultcounts-1`) and `web/e2e/review-claude-guard.spec.ts` line 9 (`rc-guard-1`).
+- One conflict is known: `web/e2e/copy-result.spec.ts` with `au-copy-1`. Both sides stay: the two lines that choose the input folder and the copy target, and the wording of `au-copy-1`. A trial merge (`git merge-tree`) of the head of the second half with every other waiting branch showed no conflict that the base did not already have. The third round adds two conflicts and several points: see section 21.
+- These specs of waiting branches need the same line after they press 서버 폴더: `web/e2e-http/first-day.spec.ts` line 124 (`ft-resultcounts-1`), `web/e2e/review-claude-guard.spec.ts` line 9 (`rc-guard-1`), `web/e2e/stage.spec.ts` lines 137 and 168 (`fx-stage-1`) and the second place in `web/e2e/explanation.spec.ts`, line 154 (`rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`).
 - Further specs that came in meanwhile are found by running the browser lanes on the merged head, not from this list.
 - The generated files (`web/src/api/generated.ts`, `src/renderer/services/generated/apiTypes.ts`) come from the two generators and are generated again after the merge. `docs/rebuild/assistant-coverage.md` is not changed here: it was already behind at the base (its generator adds thirteen rows of other work besides the one of this branch), so it is generated once at the end.
 - Hunks of the second half in files that waiting branches change too:
@@ -147,6 +147,7 @@ Three expectations were changed on purpose. `web/e2e-http/apply.spec.ts`, `web/e
 
 - `web/e2e-team/rehearsal.spec.ts` has to run once on the dedicated installation (section 7).
 - The manual is not changed, because every page concerned belongs to waiting branches. Needed: in `docs/manual/inspector.md`, step 2 of the part on copying: "이 검사의 입력 폴더에 등록한 복사 폴더가 있으면 그 폴더가 선택되어 있습니다. 없으면 선택하지 않은 상태이며, 폴더를 선택해야 `복사`를 누를 수 있습니다." In the parts on starting a folder inspection and a live inspection: "입력 폴더는 자동으로 선택되지 않습니다. 폴더를 선택해야 시작 단추를 누를 수 있습니다."
+- What the mark at a folder means, for `docs/manual/inspector.md` (the parts on starting an inspection) and `docs/manual/administrator.md` (the part on registered folders): "‘학습 사진을 가져온 폴더’ 표시는 이 프로젝트의 사진을 서버 폴더 가져오기로 그 폴더에서 가져왔다는 뜻입니다. 검사한 사진을 이름표 후보로 보내 학습에 사용해도 이 표시는 붙지 않습니다."
 - Pictures of the manual that show a selected folder on the start pages or in the copy part have to be taken again with the next round of captures. The start pages now also show the path and the number of photos.
 
 # Second half: what the page says about a folder before the start
@@ -172,7 +173,7 @@ The new module is `backend/api/v2/folder_facts.py`.
 | `photos`, `photosMore`, `countedAt`, `unreadable` of one folder | `GET /projects/{project}/inspection-folders/photos?folder=<name>`. The rules are those of the folder inspection: sub-folders included, links skipped, the same endings. It stops when a photo beyond 5,000 is found (exactly 5,000 is an exact number) or after 2 seconds. If nothing was reached in the 2 seconds, `photos` is null. A sub-folder that cannot be opened makes the folder `unreadable`, because a folder inspection would accept no photo then. |
 | `ownOutput` of an inspection | See section 12. |
 
-A network drive that is gone can keep a program waiting for minutes. Before this branch the list of folders did not touch the drives; now it does. So each folder is asked on a thread of its own, the answer is waited for at most 2 seconds for the whole list, the registry is not locked meanwhile, and a question that is still open is joined and not asked again. A folder that has not answered by then is `unreadable`. The cost: while a drive hangs, every page that reads this list waits up to 2 seconds for it.
+A network drive that is gone can keep a program waiting for minutes. Before this branch the list of folders did not touch the drives; now it does. So each folder is asked on a thread of its own, the answer is waited for at most 2 seconds for the whole list, and the registry is not locked during that wait. (Corrected in the third round: the allowed root folders of the installation, `roots()`, are still resolved inside the registry's write lock before the wait. A root on a drive that hangs holds up the list and the registry for as long as it hangs. `rc-admin-1` resolves them once at the start, which closes this at the merge.) How long a question is joined changed in the third round, see section 18. A folder that has not answered by then is `unreadable`. The cost: while a drive hangs, every page that reads this list waits up to 2 seconds for it.
 
 The assistant gets none of this: its filter passes only fields it knows, which a test checks for the path, and the new address is not one of its tools.
 
@@ -191,9 +192,11 @@ Ways by which photos of a project come from a registered folder:
 - **The import from a server folder** (`POST /label-imports/folder`), with labels and without. It is the only import that reads a registered folder; the plain import of photos takes uploads only. Covered. What decides is that the import added photos, not the policy it was sent with. A preview, and an import that only brings labels for photos the project already has, add none and are not recorded.
 - **A photo of an inspection sent to the label candidates** (`field_learning.send_candidate`). It was read from a line's input folder by an inspection and is copied from there into the training photos. Not covered, on purpose: it would mark the folder of the daily work as the folder of the training photos and put it last. If it is wanted, it needs one line there with the identity from the job ledger.
 
-One gap: if the process ends between the last step of an import and the record, or the record cannot be written, the import stays valid and the folder is not marked. The second case is written to the server's log.
+One gap: if the process ends between the last step of an import and the record, or the record cannot be written, the import stays valid and the folder is not marked: `training` is **false** for a project younger than the records, not null. The second case is written to the server's log. Nothing is preselected because of it; it is left for later.
 
 ## 12. The copy folder of an inspection
+
+**Replaced in the third round (section 17): the folder is found by the id of the registration, not by the identity of the folder. The following describes the head `ce88fad54`.**
 
 The identity of the folder an inspection really read is in the job ledger, for folder inspections and for live inspections. The run file of a folder inspection drops it after the intake. `ownOutput` is the registration with a copy folder whose saved identity is the same. No folder is opened for it and the registry is not locked.
 
@@ -215,7 +218,7 @@ New: `web/src/screens/inspection/InputFolder.tsx`, the texts in `web/src/message
 - The number of the folder before never stays: each folder has its own question and no answer is kept.
 - A folder with `training` true is "이름 (학습 사진을 가져온 폴더)" and last. It can be chosen.
 
-What I did not decide: with more than 5,000 photos a folder inspection is refused by the server after the start. The page shows "5,000장 이상" and, below it, the existing sentence about 5,000 photos at once, but the start button stays on.
+What I did not decide (decided in the third round, section 19): with more than 5,000 photos a folder inspection is refused by the server after the start. The page shows "5,000장 이상" and, below it, the existing sentence about 5,000 photos at once, but the start button stays on.
 
 ## 14. Tests and what ran
 
@@ -258,3 +261,121 @@ On the development server with a real server and a trained model: both start pag
 - Every folder showed its path and the texts above; the start button was off only for the closed folder and with no choice.
 - The live inspection started on the folder with 12 photos and judged those 12. A folder inspection of the same folder offered its own copy folder.
 - At 1366x768 the block under the choice is visible without scrolling on both pages. On the page of the folder inspection a long path takes a second line; then 검사 시작 is partly below the edge of the window, and for the closed folder it is below it.
+
+# Third round
+
+| Commit | Content |
+| --- | --- |
+| `475adec61` | looking up the copy folder never replaces the answer of the route (section 16) |
+| `9fc539262` | the copy folder is found by the id of the registration (section 17) |
+| `a37b776f1` | an import that fails after it stored photos marks the folder too (section 20) |
+| `927611133` | questions to a drive that hangs, and the proof of more than 5,000 photos (sections 18 and 19) |
+| `a4c776c90` | the pages: more than 5,000 photos, a folder that does not answer, the long path (sections 18 and 19) |
+| `0f8865afb` | the new block has class names of its own (section 19), and one locator of the new spec |
+| `19e3df824` | `web/e2e-http/watch-markers.spec.ts`: only the third start of one case (section 22) |
+| `014c7262d` | `backend/tests/test_operations_stage2.py`: one line in a stand-in (section 22) |
+| `2782b81d2` | `backend/tests/test_operating_model.py`: the same line in the other stand-in (section 22) |
+| `b8eeaec38` | formatting of the changed start in `watch-markers.spec.ts` |
+
+The server part of "more than 5,000 photos" is in the commit of the questions, because both change the same lines of the count.
+
+## 16. The answer of a status, a pause or a stop
+
+`with_own_output` in `folder_facts.py`. The route runs outside the guard, so its own errors pass unchanged. Whatever goes wrong in the lookup, the answer goes out with `ownOutput: null`. Every cause (kind of error and its text) is written to the server's log once; after 100 different causes the memory starts again. The lookup now waits 1 second for a locked registry instead of 5, because a stop must not wait for it.
+
+An inspection without a record in the job ledger could **not** be answered before this branch: `status()` asks `registered_job` first, which refuses with `inspection_history_unavailable` (409). So there is no such case to add; that refusal is unchanged.
+
+Tests: status, pause and stop, each with a registry that is not a database, one that is locked, a spec without the id, an error in the lookup and an error of the ledger inside the lookup (15 cases). Each compares the whole answer with the route's own answer plus `ownOutput: null`, and the stop ends as `aborted`. One case checks that 404 and 409 of the routes stay the same.
+
+## 17. The copy folder by the id of the registration (R1)
+
+- `inspect_folder` and `start_watch` hand over the id of the registration, and the job's spec keeps it as `folderId`. `ownOutput` is the registration with this id if it exists and still has a copy folder.
+- A registration cannot be pointed at another input or copy folder while it keeps its id. The only statement that changes a registration sets `name` and `outputName`; a new path needs a new registration.
+- The id is random for a registration made on the page. For one taken over from the old configuration file it is computed from its name and its two paths. That happens once for a registry, so it is not given to other folders either.
+- No answer from the identity or the name is left. An inspection from before this change, and a folder removed and registered again, give null.
+
+Tests: renamed: found; removed and its name given away: null; another registration that has the same number and the same name: null; without the id: null; registered again: null; no copy folder: null; status, pause, resume and stop of one live inspection carry the same value.
+
+The mark of the training photos is still decided by the identity of the folder, as decided for the second half. A new folder that gets the number of a removed one could therefore be marked wrongly. That changes a word and the order of the list, and selects nothing.
+
+## 18. A drive that hangs (R2)
+
+- A question is joined for **5 seconds** (`JOIN_SECONDS`; the page waits 2 for the list and 2.5 for a count). After that the next asker starts a new one.
+- At most **6** unanswered questions per folder, list and count together (`OPEN_QUESTIONS`). Beyond that no thread is started, and the answer is "did not answer", until one of the six returns. The limit has a price: if a drive is replaced in such a way that the six old threads never return, this folder stays closed until the server restarts. A thread that hangs in the system cannot be ended.
+- A thread that does not start leaves nothing behind.
+- A folder counts as not opened until it was opened; any error in the thread keeps it so, in the list and in the count. An unexpected error is written to the log once.
+- The page tells "did not answer" from "cannot be opened" without a new field: `unreadable` and `photosMore` together mean that the time ran out before the folder opened. The sentence is "이 폴더가 응답하지 않아 검사를 시작할 수 없습니다. 서버 관리자에게 폴더의 연결 상태 확인을 요청한 뒤 다시 확인하십시오." The start is off, and 폴더 다시 확인 works again at most 5 seconds after the last question.
+
+Tests, with an event that blocks the opening: a drive that works again while the old threads still hang; the limit of threads; a thread that does not start; an unknown error (a function that got a new argument).
+
+## 19. The pages
+
+**More than 5,000 photos.** The count has a new field `tooMany`. It is true only when a photo beyond 5,000 was seen, never when the time ran out, not even with exactly 5,000 counted by then. `photos` and `photosMore` alone could not tell the two apart. The folder inspection is then off and says "이 폴더에는 사진이 5,000장보다 많아 한 번에 검사할 수 없습니다. 사진을 5,000장 이하의 폴더로 나누어 등록한 뒤 다시 선택하십시오.", with 폴더 다시 확인 beside it. The live inspection has no limit on the number of photos (`watch.scan` takes them one after the other), so it stays on and says that these photos are inspected too.
+
+**The long path.** It is on one line, shortened in the middle; its last 24 characters always stay. The whole path is the title, and one click selects all of it for copying. 폴더 다시 확인 stands beside the sentence. For a folder that cannot be inspected the hint about 5,000 photos and 4 GiB is left out. A folder with the mark of the training photos no longer repeats its name under the list.
+
+**A class name used twice.** My block first used the class `folder-path`, which the dialog of 관리 > 서버 폴더 already has. My rule cut the paths of that dialog. Two cases of `folders.spec.ts` on the hosted machine found it. The block now uses `folder-facts-path` and `folder-facts-answer`, and both cases pass.
+
+**What I looked at**, development server with a real server, paths of 164 to 173 characters with spaces and Korean letters, 1366x768 and 1920x1080:
+
+| Folder inspection at 1366x768 | Lower edge of 검사 시작 (window: 768) |
+| --- | --- |
+| 12 photos | 756 |
+| 5,100 photos | 748, off |
+| cannot be opened | 748, off |
+| folder of the training photos | 756 |
+
+I looked again after the class names had changed: the same numbers, and the pictures are right at both sizes. The folder that does not answer was looked at with the built-in example data only: 748, off, with its own sentence.
+
+- In all of them the path is one line and ends inside the card. The first version ran out of the card on the right; I saw it in the pictures and corrected it, and a browser case now checks it.
+- In the live inspection the block is complete in the window, and the sentence for the closed folder is one line with 폴더 다시 확인 beside it. 실시간 검사 시작 is at the end of a long page and was never in the first window.
+- **Not in view:** with the assistant panel open the page is narrower and the button moves below the sentence beside it. At 1366x768 it is then below the edge or only its upper edge is visible, also for a folder with a short path. A folder name of more than 20 characters adds a line under the list, which moves the button down by about 28 pixels, so it is partly below the edge. Both come from parts outside my component. The class `sticky`, which the product already has for such a bar, would keep the button in view in every case; it is one word in `StartView.tsx`, and I did not add it without a decision.
+
+## 20. An import that fails after it stored photos
+
+`execute` now records in a `finally` and `record_import` reads the number of added photos from the stored job instead of from the answer. So an import that raises any error after its photos were stored marks the folder, without knowing the error. The error itself is not changed. On `fx-labelio-1` the job of such an import keeps the same number, so its `label_import_incomplete` is covered by this code; its own test has to be made at the merge. Tests: an error after the photos were stored: true; an error before: false.
+
+## 21. At the merge, third round
+
+- **`rc-admin-1` and `ds-releaselock-1`, REQUIRED, no conflict in git:** `open_directory` there needs the argument `own`. `folder_facts.py` (`_Question.answer`) has to pass `own=folders.own_folders(request)`, resolved by the caller before the thread starts, and `_entries` needs the check that `folder_sources` gets there for every sub-folder. Until then every folder shows as closed and nothing can be started from the page; it is never shown as open. `test_start_folders_2026_12_24.py` has to run on that merge.
+- `rc-admin-1` also resolves the allowed root folders once at the start; this closes the gap named in section 10.
+- **New conflicts in `backend/api/v2/inspection.py`** with `rc-admin-1` (the signatures of `start` and `stage_run`, and `start_watch`) and with `fx-deploy-1` (`start_watch`). `rc-drift-1` has the same conflicts with both. Keep `folder_id` beside `copy_identity`, and `folder_id=registry.folder_id(...)` in the new form of `start_watch`; on `rc-admin-1` that function holds no registry connection there, so the id has to be read where the name is looked up.
+- **`rc-drift-1`** keeps the same id under the same name. I used its lines, so `inspection.py` merges without a conflict. `inspection_folders.py` then has the function `folder_id` twice, word for word the same: delete the one before `record_import`. `rc-drift-1` fills a missing `folderId` in the run file by the present name of the folder; `ownOutput` must keep reading the job ledger, never the run file.
+- `fx-labelio-1`: `label_exchange.py` merges without a conflict, and the merged `execute` contains the new lines. This replaces the point in section 8 that `record_import` reads the answer of the import.
+- **Files of others that I changed with permission in this round**, each in a commit of its own, checked with `git merge-tree`:
+  - `web/e2e-http/watch-markers.spec.ts` (the third start of one case): no conflict with `au-copy-1`, `rc-perf-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`.
+  - `backend/tests/test_operations_stage2.py` (one line, the same as on `rc-drift-1` at the same place): no conflict with `rc-drift-1`, `fx-linehard-1`, `rc-perf-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `au-copy-1`, `fx-winline-1`, `lk-series-1`. The line is there once in every merged file.
+  - `backend/tests/test_operating_model.py`, line 392, `monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)`, the same as on `rc-drift-1` at the same place: no conflict with `rc-drift-1`, `rc-perf-1`, `rc-astra-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `ds-simple-1`. The line is there once in each of the seven merged files.
+  - Where a merge shows one of these two lines twice or as a conflict, the line is kept once: both sides add the same text.
+- Lines of the third round in files that waiting branches change: `inspection.py` 983-987, 1109-1110, 1143-1144, 1347, 1373; `inspection_folders.py` 485-510; `label_exchange.py` 1026-1029; `StartView.tsx` 262; `WatchStartView.tsx` 73, 205; `test_operations_stage2.py` 137; `test_operating_model.py` 392 (allowed under the ten-line rule for held files); `watch-markers.spec.ts`, the third start of its case.
+- The text for `api-v2.md` in section 8 changes: the count also answers `tooMany` ("5,000장을 넘는 사진을 실제로 세었을 때만 true이다. 시간이 다 되어 멈춘 수로는 true가 되지 않는다."), "`unreadable`과 `photosMore`가 함께 true이면 폴더가 시간 안에 응답하지 않은 것이다.", and `ownOutput` is "그 검사를 시작한 폴더 등록에 딸린 복사 폴더의 지금 이름이며, 등록이 없어졌거나 복사 폴더가 없거나 등록 번호를 남기기 전의 검사이면 null이다."
+
+## 22. What ran in the third round
+
+### Changed expectations
+
+- `web/e2e-http/watch-markers.spec.ts`, "서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 준비를 안내한다". Its third start has 5,001 photos, which the page now refuses. The case checks that refusal and starts the same inspection through the server's address. Everything it expects afterwards is unchanged.
+- `backend/tests/test_operations_stage2.py` and `backend/tests/test_operating_model.py`: one line each. Both replace the registry by a stand-in without a database, and the start now reads the id of the registration from it. No expectation changed. No other file in `backend/tests` replaces the registry in this way.
+
+### What ran
+
+| Where | What | Result |
+| --- | --- | --- |
+| development server, `a4c776c90` | the 115 backend test files that name a changed module, in three parts | 4,185 passed, 21 skipped, 39 expected failures, 3 failed (d) |
+| hosted run 51470181443, `b8eeaec38` | `mvg pytest`: `test_operating_model.py`, `test_operations_stage2.py` and the new file | 200 passed |
+| hosted run 51468720018, `014c7262d` | `mvg pytest`: `test_operations_stage2.py` and the new file | 108 passed |
+| hosted run 51469671884, `b8eeaec38` | `mvg web` (types, lint, unit tests, build) | passed |
+| hosted run 51468252233, `014c7262d` | `mvg web` | failed at the formatting of `watch-markers.spec.ts`, corrected in `b8eeaec38` |
+| hosted run 51448385232, `a4c776c90` | `mvg web` | passed |
+| hosted run 51460558522, `014c7262d` | `mvg browser`, all specs | 504 passed, 53 skipped, 1 failed (a) |
+| hosted run 51462459263, `014c7262d` | `mvg http`, 13 specs about folders, inspections and imports | 75 passed |
+| hosted run 51470845136, `b8eeaec38` | `mvg http`: `watch-markers.spec.ts` and `start-folders.spec.ts` | 6 passed |
+| hosted run 51459102370, `a4c776c90` | `mvg team`: roles, line-resume, allowed-folders | 14 passed |
+| development server, `2782b81d2` with the formatting | types and lint of the whole web part; `folder-choice.spec.ts` | clean; 8 passed |
+
+Earlier runs of this round on `a4c776c90`, whose causes are corrected: 51448970140 (`mvg browser`: 503 passed, 53 skipped, (a), and a locator of my new spec) and 51450218871 (`mvg http`: 71 passed, the two cases of the class name, the case with 5,001 photos, and (b)).
+
+- (a) and (b) are the cases of section 14. (b) passed in run 51462459263.
+- (d) `backend/tests/test_operations_stage2.py::test_a_b_a_holds_real_intake_paths[folder]` and `[watch]`, and `backend/tests/test_operating_model.py::test_watch_and_line_refuse_a_model_never_designated`: the stand-ins above, before their line was added. The hosted runs after it pass.
+
+The 115 files ran once, on `a4c776c90`. After that only class names, one locator and test files changed. The whole backend suite was not run. No process of mine is left running, and my working copy on the development server is removed.

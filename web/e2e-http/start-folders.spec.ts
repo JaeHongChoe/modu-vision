@@ -58,7 +58,8 @@ test('시작 전에 고른 폴더의 상태를 말하고, 읽은 폴더에 딸�
   try {
     await page.setViewportSize({ width: 1366, height: 768 });
     const input = page.getByLabel('서버에 등록된 입력 폴더');
-    const facts = page.locator('.folder-facts');
+    const answer = page.locator('.start-bar .folder-answer');
+    const path = page.locator('.folder-path-line');
     const start = page.getByRole('button', { name: /^(실시간 )?검사 시작$/ });
     for (const [mode, address] of [
       ['folder', ''],
@@ -89,10 +90,10 @@ test('시작 전에 고른 폴더의 상태를 말하고, 읽은 폴더에 딸�
         ['3라인 입고', '이 폴더를 열 수 없어 검사를 시작할 수 없습니다.', false],
       ] as const) {
         await input.selectOption(name);
-        await expect(facts).toContainText(says);
-        await expect(facts).toContainText(join(top, name + ' 사진'));
+        await expect(answer).toContainText(says);
+        await expect(path).toContainText(join(top, name + ' 사진'));
         await expect(start).toBeEnabled({ enabled: ready });
-        if (mode === 'folder') await expect(start).toBeInViewport({ ratio: 1 });
+        await expect(start).toBeInViewport({ ratio: 1 });
       }
     }
     await input.selectOption('1라인 입고 (오전 근무)');

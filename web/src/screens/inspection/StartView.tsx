@@ -37,7 +37,13 @@ import { line as L } from '../../messages.line';
 import { RunStatus } from './RunStatus';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
-import { InputFolderFacts, inputOptions, useInputFolder } from './InputFolder';
+import {
+  InputFolderAnswer,
+  InputFolderPath,
+  inputOptions,
+  revealed,
+  useInputFolder,
+} from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
@@ -147,6 +153,8 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
       </div>
 
+      {/* 시작을 막는 저장소 오류는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
+      {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
       {model.blocked ? (
         <ModelInputHold project={project} />
       ) : !hasModel ? (
@@ -259,7 +267,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                           </option>
                         ))}
                       </FolderSelect>
-                      {chosen && <InputFolderFacts folder={source} />}
+                      <InputFolderPath folder={source} />
                       <span className="hint">{M.folderNote}</span>
                       {!source.refused && <span className="hint">{M.folderOnce}</span>}
                     </div>
@@ -279,12 +287,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                     <span className="small muted">{M.uploadNote}</span>
                     {reading && <span role="status">{M.uploadReading}</span>}
                     {readFailed && (
-                      <span className="form-error" role="alert">
+                      <span ref={revealed} className="form-error" role="alert">
                         {M.uploadUnreadable}
                       </span>
                     )}
                     {selection && !files.length && (
-                      <span className="form-error" role="alert">
+                      <span ref={revealed} className="form-error" role="alert">
                         {M.uploadEmpty}
                       </span>
                     )}
@@ -305,7 +313,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                           <span className="small">{M.uploadSkipped(selection.skipped)}</span>
                         )}
                         {overLimit && (
-                          <span className="form-error" role="alert">
+                          <span ref={revealed} className="form-error" role="alert">
                             {M.uploadLimit}
                           </span>
                         )}
@@ -325,7 +333,6 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </fieldset>
           </Card>
 
-          {storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
           {active && (
             <WarningBox
               tone="info"
@@ -349,7 +356,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
           )}
 
           {start.isError && (
-            <div role="alert">
+            <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
                 title={M.startFailed}
@@ -374,14 +381,17 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </div>
           )}
 
-          <div className="footbar">
+          <div className="footbar sticky start-bar">
             <div>
+              <InputFolderAnswer folder={source} />
               {!project.activeModelId && !gatePending && !forbidden && (
                 <p className="small">
                   <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.before}
                 </p>
               )}
-              <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+              {(gatePending || forbidden || !source.refused) && (
+                <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+              )}
             </div>
             <Button
               variant="primary"

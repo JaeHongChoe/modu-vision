@@ -24,7 +24,13 @@ import { inspection as I } from '../../messages';
 import { line as L } from '../../messages.line';
 import { operation as O } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
-import { InputFolderFacts, inputOptions, useInputFolder } from './InputFolder';
+import {
+  InputFolderAnswer,
+  InputFolderPath,
+  inputOptions,
+  revealed,
+  useInputFolder,
+} from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
@@ -208,7 +214,7 @@ export function WatchStartView({ project }: { project: Project }) {
                       </option>
                     ))}
                   </FolderSelect>
-                  {chosen && <InputFolderFacts folder={source} marker={mode === 'marker'} />}
+                  <InputFolderPath folder={source} />
                   <span className="hint">{L.watch.folderNote}</span>
                 </div>
               )}
@@ -284,16 +290,6 @@ export function WatchStartView({ project }: { project: Project }) {
                   </div>
                 )}
               </div>
-              {!validNumbers && (
-                <p role="alert" className="form-error">
-                  {L.watch.invalidNumber}
-                </p>
-              )}
-              {!validPattern && (
-                <p role="alert" className="form-error">
-                  {L.watch.invalidPattern}
-                </p>
-              )}
             </Card>
 
             <Card pad className="stack">
@@ -349,7 +345,7 @@ export function WatchStartView({ project }: { project: Project }) {
             </Card>
           </fieldset>
           {start.isError && (
-            <div role="alert">
+            <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
                 title={L.watch.startFailed}
@@ -374,11 +370,26 @@ export function WatchStartView({ project }: { project: Project }) {
             </div>
           )}
 
-          <div className="footbar">
-            <GateStatus
-              state={model}
-              otherwise={sorting ? O.sorting.liveReview : L.watch.failClosed}
-            />
+          <div className="footbar sticky start-bar">
+            <div>
+              <InputFolderAnswer folder={source} marker={mode === 'marker'} />
+              {!validNumbers && (
+                <p role="alert" className="form-error small">
+                  {L.watch.invalidNumber}
+                </p>
+              )}
+              {!validPattern && (
+                <p role="alert" className="form-error small">
+                  {L.watch.invalidPattern}
+                </p>
+              )}
+              {(gatePending || forbidden || !source.refused) && (
+                <GateStatus
+                  state={model}
+                  otherwise={sorting ? O.sorting.liveReview : L.watch.failClosed}
+                />
+              )}
+            </div>
             <Button
               variant="primary"
               size="big"

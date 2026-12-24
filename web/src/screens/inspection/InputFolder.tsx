@@ -41,6 +41,7 @@ export function useInputFolder(
   const answer = counting ? undefined : asked.data;
   const refused = refusal(answer, live);
   return {
+    chosen: chosen !== '',
     path: listed?.path ?? null,
     counting,
     answer,
@@ -56,8 +57,12 @@ export type InputFolder = ReturnType<typeof useInputFolder>;
 /** 줄이지 않는 경로의 끝부분. 라인과 폴더를 구별하는 이름은 끝에 있다. */
 const TAIL = 24;
 
-/** 한 줄에 두고, 길면 가운데를 줄인다. 글자는 모두 있으므로 한 번 누르면 전체 경로를 선택해 복사할 수 있다. */
-function ServerPath({ path }: { path: string }) {
+/** 화면 아래에 붙는 시작 막대에 가리지 않게 보인다. 시작이 거절되거나 올릴 수 없는 사진을 고른 직후에만 나타나는 안내에 쓴다. */
+export const revealed = (node: HTMLElement | null) => node?.scrollIntoView({ block: 'nearest' });
+
+/** 고른 폴더의 서버 경로. 한 줄에 두고, 길면 가운데를 줄인다. 글자는 모두 있으므로 한 번 누르면 전체 경로를 선택해 복사할 수 있다. */
+export function InputFolderPath({ folder: { path } }: { folder: InputFolder }) {
+  if (!path) return null;
   const chars = Array.from(path);
   let cut = Math.max(0, chars.length - TAIL);
   // 풀어 쓴 한글(NFD)의 한 글자를 나누지 않는다
@@ -66,7 +71,7 @@ function ServerPath({ path }: { path: string }) {
   // 한글은 로마자보다 넓다. 끝부분이 들어갈 자리를 남긴다.
   const room = tail.reduce((sum, c) => sum + (c.codePointAt(0)! < 0x1100 ? 0.62 : 1.02), 0);
   return (
-    <p className="folder-facts-path">
+    <p className="folder-path-line small">
       {M.path}{' '}
       <bdi className="mono" title={path}>
         <span style={{ maxWidth: `calc(100% - ${room.toFixed(2)}em)` }}>
@@ -78,9 +83,9 @@ function ServerPath({ path }: { path: string }) {
   );
 }
 
-/** 고른 폴더의 경로와 지금 있는 사진 수, 또는 시작할 수 없는 까닭. */
-export function InputFolderFacts({
-  folder: { path, counting, answer, refused, live, recheck },
+/** 시작 막대의 첫 줄: 고른 폴더에 지금 있는 사진 수, 또는 시작할 수 없는 까닭. 단추와 함께 늘 보인다. */
+export function InputFolderAnswer({
+  folder: { chosen, counting, answer, refused, live, recheck },
   marker = false,
 }: {
   folder: InputFolder;
@@ -89,25 +94,23 @@ export function InputFolderFacts({
   const words = live ? M.live(marker) : M.once;
   const photos = answer?.photos;
   const known = typeof photos === 'number';
+  if (!chosen) return null;
   return (
-    <div className="folder-facts small">
-      {path && <ServerPath path={path} />}
-      <div className="folder-facts-answer">
-        <div role="status">
-          {counting ? (
-            <p>{M.counting}</p>
-          ) : refused ? (
-            <p className="form-error">{refused}</p>
-          ) : known ? (
-            <p>
-              <b>{words.photos(photos, answer?.photosMore ?? false)}</b>
-            </p>
-          ) : (
-            <p>{words.unknown}</p>
-          )}
-        </div>
-        {!counting && (refused || !known) && <LinkButton onClick={recheck}>{M.recheck}</LinkButton>}
+    <div className="folder-answer small">
+      <div role="status">
+        {counting ? (
+          <p>{M.counting}</p>
+        ) : refused ? (
+          <p className="form-error">{refused}</p>
+        ) : known ? (
+          <p>
+            <b>{words.photos(photos, answer?.photosMore ?? false)}</b>
+          </p>
+        ) : (
+          <p>{words.unknown}</p>
+        )}
       </div>
+      {!counting && (refused || !known) && <LinkButton onClick={recheck}>{M.recheck}</LinkButton>}
     </div>
   );
 }
