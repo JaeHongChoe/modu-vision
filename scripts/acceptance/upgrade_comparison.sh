@@ -188,7 +188,7 @@ passed_and_copied() {
     mkdir "$root/out"
     printf '{"output": {"sorted": "%s"}}' "$root/out" > "$root/folders.json"
     MODU_INSPECTION_FOLDERS="$root/folders.json" MODU_INSPECTION_ROOTS="$root/out" seed - "$MV_DATA" >> "$root/seed.log" 2>&1 <<'PY' || { tail -n 15 "$root/seed.log" >&2; exit 1; }
-import os, sys
+import json, os, sys
 from pathlib import Path
 data = Path(sys.argv[1])
 for variable, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
@@ -198,7 +198,8 @@ from fastapi.testclient import TestClient
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import live_copies
 from backend.main import create_app
-folder, = (data / "projects").glob("합성 양불-*")
+folder, = (path.parent for path in (data / "projects").glob("*/project.json")
+           if json.loads(path.read_text(encoding="utf-8"))["name"] == "합성 양불")
 app = create_app(project_dir=str(data / "projects"))
 app.state.device_preference = "cpu"
 with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
@@ -209,7 +210,7 @@ with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
     run, = [base + "/inspections/" + row["id"] for row in require(api.get(base + "/inspections"))["items"]
             if len(require(api.get(f"{base}/inspections/{row['id']}/photos"))["items"]) == 10]
     said = dict(decision="OK", revision=0, policyRevision=require(api.get(run))["policyRevision"], override=True)
-    rejected = next(row for row in require(api.get(run + "/photos"))["items"] if row["decision"] is None and row["verdict"] == "NG")
+    rejected = next(row for row in require(api.get(run + "/photos"))["items"] if row["decision"] is None and row["verdict"] != "OK")
     require(api.post(f"{run}/photos/{rejected['id']}/decision", json=said))
     require(api.post(run + "/copy", json={"folder": "sorted"}))
     live_copies.settle(_load_project_unfenced(folder), wait=None, join=True)
