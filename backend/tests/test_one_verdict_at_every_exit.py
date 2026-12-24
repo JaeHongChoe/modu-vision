@@ -2203,3 +2203,33 @@ def test_other_model_files_take_back_the_models_own_line_pass_at_every_exit(exit
     assert exit(case) == before
     other_model_files(case)
     assert exit(case) == after
+
+
+def of_an_earlier_version(case):
+    """The record as a version wrote it that kept neither the model files nor the designation."""
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("""update mes.decisions set body=json_remove(body,'$.modelFingerprint','$.designationRevision')
+                      where json_extract(body,'$.source')='api'""")
+        db.commit()
+
+
+@pytest.mark.parametrize("exit", (line_list, line_notice, line_resend))
+def test_the_models_own_line_pass_of_an_earlier_version_is_a_recheck_at_every_exit(exit, reviewers, line, monkeypatch):
+    """Nothing says which files gave it, and nothing fills that in later (``model_binding.pass_stop``)."""
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1])
+    of_an_earlier_version(case)
+    assert exit(case) == ((REVIEW, model_binding.UNCONFIRMED) if exit is line_list else REVIEW)
+
+
+def test_a_persons_line_pass_of_an_earlier_version_stands_until_the_line_asks_again(reviewers, line):
+    """The person's word does not rest on the files. Whether the model changed since the photo arrived cannot be told, so
+    the line that asks once more is refused, and from then on the record says so, until a person decides it anew."""
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project, send=line[1], confirm=line[0])
+    assert line_decision(case) == PASS
+    of_an_earlier_version(case)
+    assert line_list(case) == (PASS, None)
+    refused = case.send().raise_for_status().json()
+    assert (refused["verdict"], refused["reasons"]) == (REVIEW, [model_binding.UNCONFIRMED])
+    assert line_list(case) == (REVIEW, model_binding.UNCONFIRMED)

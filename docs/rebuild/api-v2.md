@@ -1181,7 +1181,7 @@ type HomeProject = {
 
 네 함수는 같은 해시를 쓴다. `fingerprint`는 모델 파일이 없거나 파일 또는 그 파일까지 가는 모델 폴더 안의 폴더가 바로 가기이거나 읽는 동안 파일이 바뀌면 `None`이다. `matches`는 어느 한쪽이라도 모르면 `False`이므로 교체 중인 모델은 같은 모델로 답하지 않는다. 두 함수는 기록을 남기지 않는다. 프로젝트 없이 폴더만 있으면 `backend/engine/model_files.py`의 `fingerprint(folder)`를 쓴다. 이 파일은 표준 라이브러리만으로 불러올 수 있다. 부르는 쪽은 이유를 모두 `model_binding.REASON`(`model_files_changed`)으로 적고 문장은 각자 상황에 맞춘다. 승인한 뒤 바뀐 요청은 412, 지정한 뒤 바뀐 모델은 409다. `fingerprint`로는 사진을 합격시키지 않는다. 판정은 `load`가 돌려준 바이트로만 한다.
 
-`pass_stop`은 `pass_stops.CONDITIONS`의 `model_files` 한 곳에서만 부르며, 저장된 합격이 나가거나 표시되는 모든 곳이 그 목록을 묻는다. 막힌 합격의 현재 판정은 `재검`이고 그때의 판정은 `recordedVerdict`에 있다. 라인의 첫 응답과 재전송은 라인 브랜치가 연결한다. 비교하는 값은 판정할 때 저장한 `modelId`, `modelFingerprint`, `designationRevision`이다(라인은 결정 기록, 검사 사진은 결과와 결정 기록의 `passBasis`). 나중 값으로 채우지 않는다. 사유는 다음과 같다. 사람이 내린 합격에는 묻지 않는다.
+`pass_stop`은 `pass_stops.CONDITIONS`의 `model_files` 한 곳에서만 부르며, 저장된 합격이 나가거나 표시되는 모든 곳이 그 목록을 묻는다. 막힌 합격의 현재 판정은 `재검`이고 그때의 판정은 `recordedVerdict`에 있다. 라인의 첫 응답과 재전송도 같은 목록을 묻는다. 비교하는 값은 판정할 때 저장한 `modelId`, `modelFingerprint`, `designationRevision`이다(라인은 결정 기록, 검사 사진은 결과와 결정 기록의 `passBasis`). 나중 값으로 채우지 않는다. 사유는 다음과 같다. 사람이 내린 합격에는 묻지 않는다. 다만 라인이 같은 요청을 다시 보내 그 합격을 받으려 할 때는 묻는다(`Condition.to_line`). 모델이 판정하지 못한 사진(시간 초과 등)에는 `modelFingerprint`가 없으므로, 이때는 `designationRevision`과 그 지정에 기록된 파일로 비교한다.
 
 | 사유 | 뜻 |
 |---|---|

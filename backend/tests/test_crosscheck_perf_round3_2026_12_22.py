@@ -20,7 +20,7 @@ from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_acceleration import fake_openvino, finish, url  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_perf_2026_12_20 import graph
-from backend.tests.test_crosscheck_perf_round2_2026_12_22 import defect, require
+from backend.tests.test_crosscheck_perf_round2_2026_12_22 import defect, judged, require
 from backend.tests.test_inspection_runs import terminal
 from backend.tests.test_inspection_throughput_equivalence import patch_graph
 from backend.tests.test_model_binding_2026_12_22 import operating, trained  # noqa: F401
@@ -94,7 +94,7 @@ def test_patch_appears_only_during_prediction(station, monkeypatch):
         policyState=dict(normal_label="OK", photos={}), createdAt="2026-12-22T00:00:00+00:00",
         policy=dict(automaticPassSuspended=False, modelCreatedAt="2026-12-21T00:00:00+00:00")))
     allow_pass(monkeypatch)
-    assert station.send("control")["modelVerdict"] == "NG"
+    assert judged(station, station.send("control")) == "NG"
     original = routes._predict
 
     def swap(*args, **kwargs):
@@ -109,8 +109,8 @@ def test_patch_appears_only_during_prediction(station, monkeypatch):
 
     monkeypatch.setattr(routes, "_predict", swap)
     reply = station.send("same")
-    assert reply["modelVerdict"] in ("NG", "REVIEW") and model_binding.unchanged(station.project, "m"), reply
-    require(reply["modelVerdict"] == "NG", str(reply))
+    assert judged(station, reply) in ("NG", "REVIEW") and model_binding.unchanged(station.project, "m"), reply
+    require(judged(station, reply) == "NG", str(reply))
 
 
 def test_two_first_users(operating, monkeypatch):
@@ -704,7 +704,7 @@ def test_line_change_latches_on_every_verdict(station, monkeypatch, result):
 
     monkeypatch.setattr(routes, "_predict", replace)
     answer = station.send("one")
-    assert answer["modelVerdict"] == result and answer["verdict"] != "합격", answer
+    assert judged(station, answer) == result and answer["verdict"] != "합격", answer
     write_model(root)
     require(model_binding.changed_at(store.metadata(station.project)[0]) is not None, str(answer["reasons"]))
 

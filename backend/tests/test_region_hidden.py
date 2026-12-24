@@ -26,7 +26,7 @@ from backend.api.v2 import (acceleration, calibration, decision_reasons, decisio
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.sample_project import PHOTOS
 from backend.tests.test_api_v2 import create, server, wait  # noqa: F401  (fixtures)
-from backend.tests.test_operating_model import _project, mark_designated
+from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
 COVER = dict(kind="rect", points=[[.72, .1], [.95, .9]], handling="mask", reason="고정 지그")
 KEEP = dict(kind="rect", points=[[.72, .1], [.95, .9]], handling="review")
@@ -81,7 +81,7 @@ def operating(server, monkeypatch):  # noqa: F811
     app, api = server
     pid = create(api, "가린 영역 경로", "detection")
     project = _project(app, pid)
-    (Path(project["models_dir"]) / MODEL).mkdir(parents=True)
+    stand_in_weights(project, MODEL)
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, MODEL)
