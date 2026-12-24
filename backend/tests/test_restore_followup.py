@@ -657,6 +657,7 @@ def test_the_restore_names_the_time_after_which_decisions_are_missing(two_projec
     assert datetime.fromisoformat(taken).astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)") in line
     assert datetime.now().astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:") in line
     assert "불합격을 포함해 이 서버에 없습니다" in line and "그 시스템의 기록으로 확인하십시오" in line
+    assert "입력 폴더 밖으로 옮기고" in line and "그 시스템의 불합격은 그대로 유효합니다" in line
     assert "기준 시각이 기록되어 있지 않습니다" in team_restore._newer_decisions(None)
 
 

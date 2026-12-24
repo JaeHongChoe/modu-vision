@@ -985,7 +985,7 @@ def _act(project_id, request, body, *, take=False):
                         and row.get("decision") == "OK" and not row.get("sorting")):
                     # The pass stands from the commit below on. Its notice is queued first and rendered under
                     # the project lock (decision_records._published), so a stop in between loses nothing.
-                    decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}")
+                    decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}", agreed=True)
                 state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
                         and body.verdict is None):

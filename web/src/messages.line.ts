@@ -805,7 +805,7 @@ export const line = {
       if (error === 'notice_unreadable')
         return '보내지 않음: 저장된 통보를 읽을 수 없습니다. 운영 현황에서 확인하십시오';
       if (error === 'restored_pass_held')
-        return '보내지 않음: 복원한 뒤 사람이 다시 판정하지 않은 합격입니다. 운영 현황에서 확인하십시오';
+        return '보내지 않음: 복원한 뒤 사람이 다시 판정하지 않은 사진입니다. 운영 현황에서 확인하십시오';
       if (error === 'timeout') return '실패: 응답 시간이 지났습니다';
       if (error === 'request_failed') return '실패: 수신 주소에 연결하지 못했습니다';
       if (error === 'http_error' || status !== null) return `실패: HTTP ${status ?? '?'} 응답`;

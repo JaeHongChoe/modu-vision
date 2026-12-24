@@ -192,7 +192,7 @@ def expected(project, state, identifiers):
             after = passes(state)
         finally:
             field_evidence.supposed.reset(token)
-        kept = {row[0] for row in rows if restored_passes.marked(db, row[0])}   # no pass of them is told
+        kept = {row[0] for row in rows if restored_passes.waits(db, row[0], row[2])}   # no pass of them is told
     found = dict(ended=set(), standing=set(), notices=0)
     for (identifier, told, _), was, then in zip(rows, before, after):
         if was is None or then is None or then == was:
@@ -452,7 +452,7 @@ def _queue(directory, looked, identifiers, page, place):
                     continue   # a pass only as it was asked above (``_line_agrees``)
                 if passes and restored_passes.hold(db, identifier):
                     continue
-                restored_passes.no_pass(db, identifier)
+                restored_passes.let_go(db, identifier)
                 if not passes and identifier in sure and before[identifier] in KNOWN and before[identifier] not in PASS:
                     continue   # it was held, and the receiver holds the re-check
                 known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier
@@ -525,10 +525,10 @@ def first_start(directory, change):
             differs = _differing(directory, db, rows)
             if differs is None:
                 return False
-            for identifier, *_ in rows:
+            for identifier, *_, body in rows:
                 # (A restored record that no person has decided since is told as no pass: ``follow`` holds it.)
                 if identifier not in differs or differs[identifier] and (
-                        identifier not in agreed or restored_passes.marked(db, identifier)):
+                        identifier not in agreed or restored_passes.waits(db, identifier, body)):
                     db.execute("delete from mes.notice_change_items where change=? and id=?", (change, identifier))
                     continue
                 verdict = "합격" if differs[identifier] else "재검"

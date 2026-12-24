@@ -1699,13 +1699,14 @@ def deliver(directory):
         return _deliver_one(directory)
 
 
-def announce(directory, identifier):
-    """Queue a decision whose shown verdict changed without a new record (its second person agreed)."""
+def announce(directory, identifier, *, agreed=False):
+    """Queue a decision whose shown verdict changed without a new record. ``agreed``: its second person agreed just now.
+    Every other caller says by that that no such agreement stands (``restored_passes.agreement``)."""
     from . import restored_passes
     if (directory / FILE).is_file():
         with connection(directory) as db:
             db.execute("begin immediate")
-            restored_passes.decided(db, identifier)
+            restored_passes.agreement(db, identifier, agreed)
             row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
             if row:
                 queue_notice(db, identifier, row[0])
@@ -1735,22 +1736,23 @@ def queue_notice(db, identifier, body, *, after=0, follow=False):
     turns out to hold its verdict already. Returns its number in the queue (``mes.outbox.id``), or None without a
     receiver.
 
-    A pass of a restored record that no person has decided since (``restored_passes``) gets no new revision. What the
-    record says is known when its notice leaves: ``_claim`` then holds the pass, or numbers the re-check anew. While
+    A pass (``restored_passes.releases``) of a restored record that no person has decided since gets no new revision. What
+    the record says is known when its notice leaves: ``_claim`` then holds the pass, or numbers the re-check anew. While
     another notice of the record waits, that one asks the same."""
     from . import notice_follow, restored_passes
-    waits = restored_passes.waits(db, identifier, body)
+    waits = (restored_passes.releases((record_recovery.readable(body) or {}).get("verdict"))
+             and restored_passes.waits(db, identifier, body))
+    if not waits:
+        restored_passes.let_go(db, identifier)
     if not db.execute("select 1 from mes.hook").fetchone():
         return None
     oid = revision = sent = None
-    if waits and (record_recovery.readable(body) or {}).get("verdict") in ("합격", "OK"):
+    if waits:
         db.execute("insert or ignore into mes.decision_revisions values(?,1)", (identifier,))
         revision, sent = _notice_revision(db, identifier), ""
         found = db.execute(f"select id from mes.outbox where revision=? and {NOTICE_DECISION}=? order by id limit 1",
                            (revision, identifier)).fetchone()
         oid = found and found[0]
-    elif waits:
-        restored_passes.no_pass(db, identifier)
     if oid is None:
         oid = db.execute("insert into mes.outbox(body,due,revision,follow,sent) values(?,?,?,?,?)",
                          (body, time.time() + after if after else 0, revision or _new_revision(db, identifier), int(follow),
@@ -1843,11 +1845,14 @@ def _waited_pass(sent, body, notice):
       and the measured fields (``score``, ``regions``, ``prediction`` and the like): the first start after a restore can
       write the record again from its inspection;
     - ``fieldAssignment``: what it says of the automatic pass follows the project's settings.
-    The model that is named is the one that judged (``derive``: from the inspection's own record), not the one in use."""
-    if sent != RESTORED or notice.get("verdict") not in ("합격", "OK"):
+    The model that is named is the one that judged (``derive``: from the inspection's own record), not the one in use.
+    A sorting result is the same one only with the same class."""
+    from .restored_passes import releases
+    if sent != RESTORED or not releases(verdict := notice.get("verdict")):
         return False
     before = record_recovery.readable(body) or {}
-    return before.get("verdict") in ("합격", "OK") and all(before.get(key) in (None, notice.get(key)) for key in SAME_PASS)
+    same = before.get("verdict") == verdict or {before.get("verdict"), verdict} <= {"합격", "OK"}
+    return same and all(before.get(key) in (None, notice.get(key)) for key in SAME_PASS)
 
 
 def _claim(db, oid, attempts, notice):
@@ -1867,7 +1872,7 @@ def _claim(db, oid, attempts, notice):
         return None
     content = hashlib.sha256(json.dumps(notice, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     kept = _waited_pass(sent, body, notice)
-    if notice.get("verdict") in ("합격", "OK") and not kept and restored_passes.hold(db, notice["decisionId"]):
+    if restored_passes.releases(notice.get("verdict")) and not kept and restored_passes.hold(db, notice["decisionId"]):
         _discard(db, oid, attempts, restored_passes.HELD)
         return None
     if sent is not None and sent != content and not kept:

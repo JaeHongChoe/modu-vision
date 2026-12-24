@@ -745,10 +745,10 @@ export const overview = {
     unknown: '종류 미확인',
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
-  /** 복원한 백업에 있던 판정 가운데 사람이 다시 판정할 때까지 합격 통보를 보류한 것 */
+  /** 복원 전의 사진 가운데 사람이 다시 판정할 때까지 합격이나 분류 결과의 통보를 보류한 것 */
   restoredPasses: {
-    title: '복원 뒤 합격 통보를 보류했습니다',
-    listLabel: '합격 통보를 보류한 판정',
+    title: '복원 뒤 통보를 보류했습니다',
+    listLabel: '통보를 보류한 사진',
     item: (name: string | null, id: string) =>
       name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`,
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,

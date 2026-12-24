@@ -126,7 +126,10 @@ def _record_waiting(db, count):
     db.commit()
 
 
-def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None):
+def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None, first_photo=1,
+         registered=None):
+    """``first_photo``: the lowest number a new photo gets (``restored_passes.first_photo``). ``registered``: called with the
+    number of each new photo and the ``os.stat`` of its file, in the transaction that stores the photo."""
     ensure_activity(db)
     _ensure_frames(db)
     now = time.time()
@@ -197,13 +200,15 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
                     _record_waiting(db, None)
                 return
             if not _frame(db, relative, digest, now, record_skip):
-                pid = db.execute("insert into photos(name,result) values(?,?)",
-                                 (relative, failure)).lastrowid
+                pid = db.execute("insert into photos(id,name,result) values(max(coalesce((select max(id) from photos),0)+1,?),?,?)",
+                                 (first_photo, relative, failure)).lastrowid
                 if data is not None:
                     (root / str(pid)).write_bytes(data)
                 # A retry replaces the due time. Unknown arrival falls back to the watch start.
                 received_at = row["due"] - options["quietSeconds"] if row["attempts"] == 0 else None
                 db.execute("insert into snapshots(pid,digest,receivedAt) values(?,?,?)", (pid, digest, received_at))
+                if registered is not None:
+                    registered(pid, info)
             if data is not None:
                 db.execute("update input_activity set last_photo=?", (now,))
             db.execute("update arrivals set done=1,previous_digest=? where name=?", (digest,relative))

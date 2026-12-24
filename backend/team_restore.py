@@ -709,11 +709,16 @@ def _tell_again(root):
     as a pass is not: the newer revision would overwrite a reject that it got since. A notice that waits as no pass gets
     a revision above everything the original server has sent, or the receiver would drop it as an older one. Every other
     waiting notice is marked, one that cannot be read too: what it says is known when it leaves, and as the pass it was it
-    keeps its number (``decision_records._waited_pass``). Not marked is one whose last attempt said that the part is no
+    keeps its number (``decision_records._waited_pass``). The class of a sorting inspection is treated as a pass
+    (``restored_passes.releases``). Not marked is one whose last attempt said that the part is no
     pass: that number has said something else. One that an earlier version queued without a number gets the lowest."""
     from backend.api.v2.decision_records import RESTORED
 
     passes = "('합격','OK')"
+
+    def no_pass(verdict):
+        return f"coalesce({verdict},'') not in {passes} and coalesce({verdict},'') not like '분류 · %'"
+
     for path in sorted(_decision_stores(root)):
         if path.is_symlink() or not path.is_file():
             continue
@@ -724,7 +729,7 @@ def _tell_again(root):
                 otherwise = []
                 if "notice_told" in tables and "sent" in columns:
                     otherwise = db.execute(f"""select o.id from outbox o join notice_told t on t.queued=o.id where t.sure=0
-                        and t.verdict not in {passes} and o.sent is not null and o.sent<>?""", (RESTORED,)).fetchall()
+                        and {no_pass("t.verdict")} and o.sent is not null and o.sent<>?""", (RESTORED,)).fetchall()
                 if "notice_told" in tables:
                     db.execute(f"update notice_told set sure=0 where verdict not in {passes}")
                     db.execute(f"""update notice_told set sure=1 where verdict in {passes}
@@ -752,8 +757,8 @@ def _tell_again(root):
                     join decision_revisions r on r.id=json_extract(n.body,'$.decisionId') and r.revision=n.revision
                     join decisions d on d.id=r.id
                     where json_extract(n.body,'$.type') is null
-                    and coalesce(json_extract(n.body,'$.verdict'),'') not in {passes}
-                    and coalesce(case when json_valid(d.body) then json_extract(d.body,'$.verdict') end,'') not in {passes}
+                    and {no_pass("json_extract(n.body,'$.verdict')")}
+                    and {no_pass("case when json_valid(d.body) then json_extract(d.body,'$.verdict') end")}
                     """).fetchall()
                 for oid, row, revision in waiting:
                     revision = max(revision + 1, lowest)
@@ -795,6 +800,8 @@ def _newer_decisions(snapshot_at):
         since = "이 백업에는 기준 시각이 기록되어 있지 않습니다. 백업 파일을 만든 시각을 기준으로 삼으십시오."
     return (f"확인 필요 · {since} 그 뒤에 내린 판정은 불합격을 포함해 이 서버에 없습니다. 판정 통보나 라인 응답을 받는 시스템에 "
             "그 뒤의 판정이 남아 있으면 그 판정이 더 새로운 것입니다. 그때부터 판정한 부품은 그 시스템의 기록으로 확인하십시오. "
+            "그 부품의 사진은 이 서버에서 검사를 시작하기 전에 입력 폴더 밖으로 옮기고, 다시 올리거나 라인에서 다시 보내지 마십시오. "
+            "이 서버에서 합격으로 나와도 그 시스템의 불합격은 그대로 유효합니다. "
             f"이 서버의 시각은 {_shown_time(_now())}입니다. 실제 시각과 다르면 서비스를 시작하지 말고, 시각을 맞춘 뒤 새 폴더에 다시 복원하십시오.")
 
 
@@ -1145,7 +1152,7 @@ def _scan_error(error):
 
 
 def backup(root, archive, kind="manual", *, started=None):
-    if (root / INCOMPLETE).exists() or (root / INCOMPLETE).is_symlink():
+    if any(os.path.lexists(root / mark) for mark in (INCOMPLETE, AWAITING)):
         raise ValueError("복원이 끝나지 않은 폴더입니다. 복원을 완료한 뒤 백업하십시오.")
     binding = root / BINDING
     if binding.is_symlink():

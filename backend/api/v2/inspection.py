@@ -49,7 +49,7 @@ from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
 from .verdict import project_normal_classes
-from . import display_names
+from . import display_names, restored_passes
 from . import inspection_region
 from .decision_reasons import reason_message
 
@@ -392,6 +392,12 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     loaded = True
                 from .lifecycle import check_space
                 check_space(root)
+                restored = restored_passes.restored_at(db)
+
+                def registered(pid, info):
+                    if info.st_ctime < restored:
+                        restored_passes.older(db, root.name, [pid])
+
                 with registry.registered(request, "input", recipe["folder"]) as (_, fd):
                     st = os.fstat(fd)
                     identity = recipe.get("watchFolderIdentity")
@@ -399,7 +405,8 @@ def pending_rows(request, project, root, recipe, db, load_model):
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
                     watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
                                may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe),
-                               record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args))
+                               record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
+                               first_photo=restored_passes.first_photo(db, root.name), registered=registered)
             elif not loaded:
                 load_model(recipe)
                 loaded = True
@@ -1291,8 +1298,17 @@ def _receive_folder(request, db, root, recipe, identity):
     """Publish one complete batch. No inference or visible photo rows before the final commit."""
     if db.execute("select 1 from photos limit 1").fetchone():
         raise RuntimeError("Folder intake already has committed photos")
-    published = 0
+    published, older = 0, []
     recipe.pop("stopReason", None)
+    decision_records.attach(db, root.parent.parent)
+    restored = restored_passes.restored_at(db)
+
+    def sources(fd):
+        for number, (name, stream) in enumerate(folder_sources(fd), 1):
+            if os.fstat(stream.fileno()).st_ctime < restored:
+                older.append(number)
+            yield name, stream
+
     try:
         with TemporaryDirectory(prefix=".receiving-", dir=root) as temporary:
             stage = Path(temporary)
@@ -1300,13 +1316,14 @@ def _receive_folder(request, db, root, recipe, identity):
                 st = os.fstat(fd)
                 if [st.st_dev, st.st_ino] != identity:
                     raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
-                count = _stage_photos(db, stage, folder_sources(fd))
+                count = _stage_photos(db, stage, sources(fd))
                 if not count:
                     raise ApiV2Error(422, "no_files", "검사할 사진이 없습니다.")
             for number in range(1, count + 1):
                 (stage / str(number)).replace(root / str(number))
                 published = number
         db.execute("UPDATE run SET spec=?", (json.dumps(recipe),))
+        restored_passes.older(db, root.name, older)
         db.commit()
     except Exception as exc:
         db.rollback()

@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from types import SimpleNamespace
 
@@ -18,26 +19,30 @@ from fastapi.testclient import TestClient
 import pytest
 
 from backend import team_restore
-from backend.api.v2 import decision_records, notice_follow, restored_passes
+from backend.api.v2 import decision_records, inspection, notice_follow, restored_passes
 from backend.team_server import make_app
 from backend.tests import test_crosscheck_verdict as stand
+from backend.tests.test_api_v2 import png
+from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stand_in, stored_evaluation_pass, terminal  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_notice_follow_2026_12_23 import announced, drain, told
-from backend.tests.test_one_verdict_at_every_exit import PASS, REJECT, REVIEW, Case
+from backend.tests.test_one_verdict_at_every_exit import (
+    PASS, REJECT, REVIEW, Case, answer_region, followed,
+)
 from backend.tests.test_record_recovery_2026_12_23 import spoil
 from backend.tests.test_restore_followup import (  # noqa: F401  (fixtures)
     ROOT, held_by_receiver, isolated, receiver, restored_elsewhere, said_by_a_person, store_of, tried_again, two_projects,
-    waiting_pass,
+    until, waiting_pass,
 )
 from backend.tests.test_review_verdict_fixes_2026_12_18 import other_photo
 from backend.tests.test_team_restore_photos import replace_member
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_person
 
-SENTENCE = ("복원한 백업에 있던 판정 1건이 지금은 합격으로 읽히지만 합격 통보를 보류했습니다. 백업 뒤에 원래 서버가 이 부품을 불합격으로 "
-            "통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
+SENTENCE = ("복원 전의 사진 1건이 지금은 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. 백업 뒤에 원래 서버가 이 부품을 "
+            "불합격이나 다른 종류로 통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
 
 
 @pytest.fixture
@@ -220,7 +225,75 @@ def test_taking_a_word_of_the_backup_back_is_no_decision(case):
     drain(case)
     assert since(case, before) == [REVIEW]
     with decision_records.connection(case.receiver.directory) as db:
-        assert restored_passes.marked(db, case.id)
+        body, = db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()
+        assert restored_passes.waits(db, case.id, body)
+
+
+def test_an_answer_to_a_region_does_not_release_a_pass_of_an_earlier_version(case):
+    """An earlier version kept a decision with the photo only. The answer to the region gives it its first row, with the
+    person and the time of then."""
+    case.by_person_with_region()
+    case.record_id = case.id
+    with inspection.connection(case.root) as db:
+        db.execute("delete from decisions")
+        db.execute("delete from decision_actions")
+        db.commit()
+    case.record(lambda row: row.update(overrideHistory=[]))
+    followed(case)
+    announced(case)
+    backed_up(case)
+    rejected_since(case)
+    before = restored(case)
+    assert since(case, before) == []
+    answer_region(case, case.other, "dismiss")
+    drain(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        body, = db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()
+        assert json.loads(body)["overrideHistory"][0]["act"]["unverified"], "it got its first row"
+        assert restored_passes.waits(db, case.id, body)
+    for value in (100, 0):   # it ends and stands again without a person
+        percent(case.api, case.base, value)
+        drain(case)
+    assert PASS not in since(case, before)
+    is_held(case)
+
+
+def test_an_agreement_ends_the_hold_only_while_it_stands(case):
+    """Two people passed the photo before the backup, or the second one agrees after the restore. ``announce`` without a
+    word is what taking the agreement back calls."""
+    passed_by_a_person(case)
+    announced(case)
+    backed_up(case)
+    rejected_since(case)
+    before = restored(case)
+    percent(case.api, case.base, 100)
+    drain(case)
+    second_person(case.other, case.base, case.run)
+    drain(case)
+    assert since(case, before) == [REVIEW, PASS] and held(case) is None
+    percent(case.api, case.base, 0)
+    decision_records.announce(case.receiver.directory, case.id)
+    drain(case)
+    assert since(case, before) == [REVIEW, PASS]
+    is_held(case)
+
+
+def test_what_a_person_said_on_a_line_record_ends_the_hold_only_while_it_stands(case):
+    passed_by_a_person(case)
+    backed_up(case)
+    restored(case)
+    said = [dict(actor="one", at="2026-06-03T01:01:02+00:00", act=dict(kind="decide", verdict="OK", pending=True))]
+    since_then = [dict(actor="two", at="2026-06-04T01:01:02+00:00", act=dict(kind="agree", target=1, verdict="OK")),
+                  dict(actor="two", at="2026-06-05T01:01:02+00:00", act=dict(kind="undo", target=2))]
+    decided = dict(actor="two", at="2026-06-06T01:01:02+00:00", act=dict(kind="decide", verdict="OK"))
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("insert into mes.restored_records(id,said) values('line',?)",
+                   (json.dumps([[entry["actor"], entry["at"]] for entry in said]),))
+
+        def waits(*more):
+            return restored_passes.waits(db, "line", json.dumps(dict(overrideHistory=[*said, *more])))
+
+        assert waits() and not waits(since_then[0]) and waits(*since_then) and not waits(*since_then, decided)
 
 
 def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
@@ -265,6 +338,176 @@ def test_a_record_that_is_written_again_from_its_inspection_after_the_restore_is
     assert all(held_by_receiver(case, **kind) == REJECT for kind in KINDS)
 
 
+class Live(Case):
+    """A live inspection that finds good parts. ``number``: the photo of it that the case is about."""
+    number = 1
+
+    @property
+    def id(self):
+        return f"{run_id(self.run)}-{self.number}"
+
+    def arrives(self, name, dot, number, judged=True):
+        (self.inbox / name).write_bytes(png(dot=dot))
+        self.number = self.record_id = None
+        until(lambda: any(row["name"] == name for row in self.photos()))
+        self.number = next(row["id"] for row in self.photos() if row["name"] == name)
+        assert self.number == number
+        self.record_id = self.id
+        if judged:
+            until(lambda: any(row["name"] == name and row["result"] for row in self.photos()))
+            drain(self)
+
+    def photos(self):
+        folder = self.receiver.directory / "inspections" / run_id(self.run)
+        with closing(sqlite3.connect(folder / "run.sqlite")) as db:
+            return [dict(id=pid, name=name, result=result) for pid, name, result in db.execute("select id,name,result from photos")]
+
+    def rejected_by_a_person(self):
+        """The original server goes on: a person rejects this part, and the receiver is told."""
+        photo, = [row for row in self.api.get(self.run + "/photos").raise_for_status().json()["items"] if row["id"] == self.number]
+        stand.decide(self.api, self.run, self.api.get(self.run).json(), self.number, "NG", photo["decisionRevision"],
+                     override=True).raise_for_status()
+        drain(self)
+        assert held_by_receiver(self) == REJECT
+
+    def ends(self):
+        self.api.post(self.run + "/cancel").raise_for_status()
+        until(lambda: not inspection._workers)
+
+
+@pytest.fixture
+def live(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    made = Live(reviewers, monkeypatch)
+    made.folder, made.inbox = tmp_path_factory.mktemp("elsewhere"), tmp_path_factory.mktemp("inbox")
+    config = made.folder / "folders.json"
+    config.write_text(json.dumps({"input": {"cam": str(made.inbox)}, "output": {}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(made.inbox))
+    monkeypatch.setattr(inspection, "load_watch_model", lambda request, project, recipe: object())
+    stand._STORED_EVALUATION_PASSES["on"] = True
+    made.busy, made.free = threading.Event(), threading.Event()
+
+    def judged(name):
+        if name == "waits.png" and not made.free.is_set():   # the model is at work when the backup is made
+            made.busy.set()
+            made.free.wait(60)
+        return model_pass(name)
+
+    stand_in(monkeypatch, judged)
+    started = made.api.post(made.base + "/models/model/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    assert started.status_code == 202, started.text
+    made.run = f"{made.base}/inspections/{started.json()['id']}"
+    yield made
+    made.free.set()
+    made.api.post(made.run + "/cancel")
+    until(lambda: not inspection._workers)
+
+
+def resumed(live):
+    """The restored server, on which a person starts the inspection again."""
+    before = restored(live)
+    answer = live.api.post(live.run + "/watch/resume")
+    assert answer.status_code == 200, answer.text
+    return before
+
+
+def test_a_photo_that_was_not_judged_yet_in_the_backup_is_held(live):
+    live.arrives("first.png", 1, 1)
+    assert told(live) == [PASS]
+    live.arrives("waits.png", 2, 2, judged=False)
+    assert live.busy.wait(20)
+    backed_up(live)
+    live.free.set()
+    until(lambda: all(row["result"] for row in live.photos()))
+    drain(live)
+    assert told(live) == [PASS]
+    live.rejected_by_a_person()
+    live.ends()
+    before = resumed(live)
+    until(lambda: all(row["result"] for row in live.photos()))
+    drain(live)
+    assert since(live, before) == []
+    is_held(live, "waits.png")
+    assert all(held_by_receiver(live, **kind) == REJECT for kind in KINDS)
+
+
+def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_server_never_used(live):
+    live.arrives("first.png", 1, 1)
+    backed_up(live)
+    live.arrives("second.png", 2, 2)
+    live.rejected_by_a_person()
+    live.ends()
+    second = live.id
+    (live.inbox / "second.png").unlink()   # the parts of the time in between are kept out (docs/deploy.md)
+    before = resumed(live)
+    live.arrives("other.png", 3, 10_000_002)
+    assert since(live, before) == [PASS] and held(live) is None
+    live.arrives("next.png", 4, 10_000_003)
+    assert since(live, before) == [PASS]
+    assert second not in [notice.get("decisionId") for notice in live.receiver.sent[before:]]
+    live.number = 2
+    assert all(held_by_receiver(live, **kind) == REJECT for kind in KINDS)
+    page = live.api.get(live.run + "/photos").raise_for_status().json()["items"]
+    assert [row["id"] for row in page] == [1, 10_000_002, 10_000_003]
+    assert live.api.get(live.run).json()["processed"] == 3
+
+
+def test_a_file_that_is_older_than_the_restore_waits_for_a_person_in_a_resumed_inspection(live):
+    live.arrives("first.png", 1, 1)
+    backed_up(live)
+    live.arrives("second.png", 2, 2)
+    live.rejected_by_a_person()   # and the file stays in the input folder
+    live.ends()
+    before = resumed(live)
+    until(lambda: any(row["name"] == "second.png" and row["result"] for row in live.photos()))
+    live.number, = [row["id"] for row in live.photos() if row["name"] == "second.png"]
+    live.record_id = live.id
+    drain(live)
+    assert live.number == 10_000_002 and since(live, before) == []
+    is_held(live, "second.png")
+    again = live.id
+    live.arrives("other.png", 3, 10_000_003)
+    assert since(live, before) == [PASS], "a file that came after the restore"
+    assert [item["decisionId"] for item in held(live)["items"]] == [again]
+    live.number = 10_000_002
+    live.rejected_by_a_person()
+    assert since(live, before) == [REJECT] and held(live) is None
+
+
+def test_a_file_that_is_older_than_the_restore_waits_for_a_person_in_an_inspection_of_the_folder(live):
+    live.arrives("first.png", 1, 1)
+    live.ends()
+    backed_up(live)
+    before = restored(live)
+    (live.inbox / "second.png").write_bytes(png(dot=2))
+    started = live.api.post(live.base + "/models/model/inspections/folder", json=dict(folder="cam"))
+    assert started.status_code == 202, started.text
+    live.run = f"{live.base}/inspections/{started.json()['id']}"
+    terminal(live.api, live.run)
+    drain(live)
+    assert [row["name"] for row in live.photos()] == ["first.png", "second.png"]
+    live.number = 1
+    assert since(live, before) == []
+    is_held(live, "first.png")
+    live.number = 2
+    assert since(live, before) == [PASS]
+
+
+def test_a_second_restore_goes_on_above_the_numbers_of_the_first(live, tmp_path):
+    live.arrives("first.png", 1, 1)
+    backed_up(live)
+    live.ends()
+    resumed(live)
+    live.ends()
+    team_restore.backup(live.folder / "restored", tmp_path / "again.tar.gz")
+    team_restore.restore(tmp_path / "again", tmp_path / "again.tar.gz")
+    directory = tmp_path / "again" / live.receiver.directory.relative_to(live.folder / "restored")
+    with decision_records.connection(directory) as db:
+        assert restored_passes.first_photo(db, run_id(live.run)) == 20_000_002
+        assert restored_passes.first_photo(db, "an inspection made after the restore") == 1
+
+
 def test_the_pass_that_waited_still_leaves_as_itself_and_is_not_on_the_list(case):
     passed_by_a_person(case)
     case.receiver.status = 503
@@ -276,6 +519,60 @@ def test_the_pass_that_waited_still_leaves_as_itself_and_is_not_on_the_list(case
     assert since(case, before) == [PASS] and held(case) is None
     assert (case.receiver.numbers[-1], case.receiver.sent[-1]["noticeRevision"]) == (number, notice["noticeRevision"])
     assert all(held_by_receiver(case, **kind) == REJECT for kind in KINDS)
+
+
+def sorted_photo(case):
+    """An inspection that sorts: no class of the project is the good one."""
+    case.api.patch(case.base, json=dict(normalLabel=None)).raise_for_status()
+    stand_in(case.monkeypatch, lambda name: dict(prediction="OK", confidence=.99, verdict=None))
+    case.run = stand.upload(case.api, case.base, ["part.png"])
+    assert terminal(case.api, case.run)["mode"] == "sorting"
+    case.record_id = case.id
+
+
+def sorted_by_a_person(case, name):
+    photo, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    stand.decide(case.api, case.run, case.api.get(case.run).json(), 1, name, photo["decisionRevision"], override=True,
+                 visibleMs=700).raise_for_status()
+
+
+FIRST_CLASS, OTHER_CLASS = "분류 · OK", "분류 · NG"
+
+
+@pytest.mark.parametrize("tried", (False, True), ids=("never sent", "sent without an answer"))
+def test_a_sorting_result_that_waited_leaves_as_itself_and_never_above_the_original(tried, case):
+    sorted_photo(case)
+    case.receiver.status = 503
+    if tried:
+        drain(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        (number, revision), = db.execute("select id,revision from mes.outbox").fetchall()
+    backed_up(case)
+    sorted_by_a_person(case, "NG")
+    tried_again(case)
+    assert all(held_by_receiver(case, **kind) == OTHER_CLASS for kind in KINDS)
+    before = restored(case)
+    assert since(case, before) == [FIRST_CLASS] and held(case) is None
+    assert (case.receiver.numbers[-1], case.receiver.sent[-1]["noticeRevision"]) == (number, revision)
+    assert held_by_receiver(case, numbers=False) == OTHER_CLASS, "a receiver that follows the revision keeps the later class"
+
+
+def test_a_sorting_result_that_waited_and_reads_as_another_class_waits_for_a_person(case):
+    sorted_photo(case)
+    case.receiver.status = 503
+    with decision_records.connection(case.receiver.directory) as db:   # the notice was queued with another class
+        db.execute("update mes.outbox set body=json_set(body,'$.verdict',?)", (OTHER_CLASS,))
+    backed_up(case)
+    before = restored(case)
+    assert since(case, before) == []
+    is_held(case)
+    _restart(case.project)
+    drain(case)
+    assert since(case, before) == []
+    sorted_by_a_person(case, "OK")
+    drain(case)
+    assert since(case, before) == [FIRST_CLASS] and held(case) is None
+    assert case.receiver.sent[-1]["noticeRevision"] > (time.time() + 86400) * 1000, "it is told as new"
 
 
 def test_the_list_names_twenty_and_counts_the_others_and_ends_with_the_notices(two_projects, tmp_path):  # noqa: F811
@@ -339,6 +636,15 @@ def test_a_reject_after_the_restore_stands_above_a_later_clock(case, monkeypatch
     clock(monkeypatch, decision_records, seconds=86400 * 5)
     with decision_records.connection(case.receiver.directory) as db:
         assert abs(decision_records._new_revision(db, "later") / 1000 - time.time() - 86400 * 5) < 60, "the clock rules again"
+
+
+@pytest.mark.parametrize("mark", (team_restore.INCOMPLETE, team_restore.AWAITING))
+def test_a_folder_whose_restore_is_not_finished_is_not_backed_up_and_says_so(mark, two_projects, tmp_path):  # noqa: F811
+    source, _, _, _ = two_projects
+    (source / mark).write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="복원이 끝나지 않은 폴더입니다"):
+        team_restore.backup(source, tmp_path / "backup.tar.gz")
+    assert not (tmp_path / "backup.tar.gz").exists()
 
 
 def test_a_clock_before_the_time_of_the_backup_stops_the_restore_before_it_begins(two_projects, tmp_path):  # noqa: F811
