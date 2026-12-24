@@ -119,7 +119,7 @@ def trial(project, root=None):
             db.row_factory = sqlite3.Row
         record_recovery.as_text(db, directory)
         db.execute("attach database ? as mes", (str(ledger),))
-        if not decision_records.complete(db) or root and not inspection_counts.shaped(db):
+        if not decision_records.writable(db) or root and not inspection_counts.shaped(db):
             raise read_form.refused()
         db.set_authorizer(_no_commit)
         db.execute("begin immediate")

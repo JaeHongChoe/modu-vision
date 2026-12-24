@@ -229,6 +229,24 @@ def complete(db):
     return _kept_names() <= {row[0] for row in db.execute("select name from mes.sqlite_master")}
 
 
+_COLUMNS = """select t.name,c.name from mes.sqlite_master t, pragma_table_info(t.name,'mes') c
+              where t.type='table' and t.name not like 'sqlite!_%' escape '!'"""
+
+
+@lru_cache(maxsize=1)
+def _kept_columns():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("attach database ':memory:' as mes")
+        _schema(db)
+        return frozenset(db.execute(_COLUMNS))
+
+
+def writable(db):
+    """Can the writes of this version be tried on the attached ledger as it is? Every table and column is there. An index
+    only makes a reading fast, and a damaged record can keep one from being made."""
+    return _kept_columns() <= {tuple(row) for row in db.execute(_COLUMNS)}
+
+
 @contextmanager
 def reading(directory):
     """For a call that only looks. A project without a ledger reads as one with an empty ledger, and none is made: it is

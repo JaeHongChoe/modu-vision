@@ -29,7 +29,7 @@ from backend.tests.test_team_server import login
 
 pytest_plugins = ["backend.tests.test_team_server"]
 PASS, REVIEW = ("OK", "합격"), ("REVIEW", "재검")
-ACTS = ["undo_inspection", "review_region", "delete_inspection", "confirm_line"]
+ACTS = ["undo_inspection", "review_region", "delete_inspection"]
 
 
 def scene(session, monkeypatch, act, runs=1):  # noqa: F811
@@ -127,13 +127,57 @@ def test_a_pass_given_after_the_card_is_asked_for_again(session, monkeypatch, ac
     assert it.page().is_success and it.now(other) == PASS
 
 
-@pytest.mark.parametrize("act", ACTS)
+@pytest.mark.parametrize("act", [*ACTS, "confirm_line"])
 def test_an_act_that_lets_nothing_pass_keeps_its_card(session, monkeypatch, act):  # noqa: F811
     it = scene(session, monkeypatch, act)
     rid, card = propose(session, it.pid, "앞서 말한 내용을 처리하십시오.", it.step)
     assert card["type"] == "approval" and card["tool"] == act, card
     approve(session, rid, card)
     assert it.now(it.others[0]) == (None, "재검")
+
+
+@pytest.mark.parametrize("by", ["card", "page"])
+def test_a_line_reject_that_is_taken_back_still_holds_the_picture(session, monkeypatch, by):  # noqa: F811
+    """The line record waits for a person after the undo, and what waits holds the same picture elsewhere
+    (``carried.line_word``). So this undo lets no other pass of the picture count, and keeps its card."""
+    it = scene(session, monkeypatch, "confirm_line")
+    other, = it.others
+    it.give(other)
+    assert it.now(other) == REVIEW
+    if by == "card":
+        rid, card = propose(session, it.pid, "앞서 말한 내용을 처리하십시오.", it.step)
+        approve(session, rid, card)
+    else:
+        it.page().raise_for_status()
+    row = next(row for row in session[1].get(it.base + "/decisions").json()["items"] if row["decisionId"] == "a" * 32)
+    assert (row["humanVerdict"], row["verdict"], it.now(other)) == (None, "재검", REVIEW)
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["before the card", "while it is stored"])
+def test_a_line_reject_that_kept_the_model_back_has_no_card(session, monkeypatch, late):  # noqa: F811
+    """What the question finds for a line record, a miss that was the model's only one for example, ends the same way."""
+    _, client = session
+    it = scene(session, monkeypatch, "confirm_line")
+    found = dict(photos=3, inspections=2, here=0, lines=4, total=7)
+    asked = []
+
+    def released(project, db, act, **about):
+        asked.append(about)
+        return found
+
+    if late:
+        rid, card = propose(session, it.pid, "앞서 말한 내용을 처리하십시오.", it.step)
+        monkeypatch.setattr(decision_preview, "_refuse_release", lambda *args: None)
+        monkeypatch.setattr(pass_releases, "released", released)
+        respond(client, rid, "approval", card, approve=True)
+        sentence = wait(client, rid, "failed")["events"][-1]["text"]
+    else:
+        monkeypatch.setattr(pass_releases, "released", released)
+        sentence = no_card(session, it.pid, "앞서 말한 내용을 처리하십시오.", it.step, **it.place)
+    assert "다른 검사 2건의 사진 3장, 라인 기록 4건이 합격이 됩니다" in sentence and "라인 재검 화면" in sentence
+    assert asked and all(about == dict(own=["a" * 32]) for about in asked)
+    row = next(row for row in client.get(it.base + "/decisions").json()["items"] if row["decisionId"] == "a" * 32)
+    assert (row["humanVerdict"], row["verdict"]) == ("NG", "불합격")
 
 
 def test_archiving_takes_no_reject_away(session, monkeypatch):  # noqa: F811
@@ -201,7 +245,9 @@ def test_the_same_inspection_and_every_kind_of_record_is_counted(session, monkey
     decide(client, first, summary, 1, "NG", 0).raise_for_status()
     other, seen = send(1)
     for path, state, number in ((first, summary, 2), (first, summary, 3), (other, seen, 1)):
-        decide(client, path, state, number, "OK", 0, visibleMs=900).raise_for_status()
+        answer = decide(client, path, state, number, "OK", photo(client, path, number)["decisionRevision"],
+                        override=True, visibleMs=900)
+        assert answer.is_success, answer.text
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=json_remove(body,'$.pixels') where id=?", (run_id(other) + "-1",))
     sentence = no_card(session, pid, "판정을 되돌리십시오.", ("undo_inspection", dict(

@@ -1778,6 +1778,8 @@ WAYS_OUT = {
     "decision_preview._from_line": (line_card,),
     # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.
     "pass_stops.line_passes_return": (line_list,),
+    # Nor does this: what would count as passed after an act (test_pass_releases_2026_12_25.py).
+    "pass_releases.released": (photo_list, line_list),
     "line_inference.infer": (line_answer, line_resend),
     # They answer the person who has just decided on a screen, not the line: the record as it now stands.
     "line_inference.confirm_line": (line_list,),

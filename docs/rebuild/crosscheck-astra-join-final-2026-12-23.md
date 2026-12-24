@@ -594,7 +594,7 @@
 | `undo_inspection` | 예. 같은 사진의 불합격, 확인한 미검, 두 번째 사람으로 한 동의가 없어집니다. | 물어보고 거절 | `test_pass_releases…`의 네 시험, 경우 2 |
 | `review_region` | 예. 불량으로 확인한 영역이 불량 의견입니다. | 물어보고 거절 | 위와 같음, 경우 3 |
 | `delete_inspection` | 예. 같은 사람이 나중에 합격으로 판정했으면 삭제한 검사의 불합격이 더는 멈추지 않습니다. 사진을 알 수 없는 불합격은 앞 회차의 문장이 먼저입니다. | 물어보고 거절 | 위와 같음, 경우 4 |
-| `confirm_line` | 예. 라인 기록의 불합격도 같은 사진의 합격을 멈춥니다. | 물어보고 거절 | 위와 같음 |
+| `confirm_line` | 같은 사진의 합격은 풀지 않습니다. 불합격을 되돌린 라인 기록은 사람을 기다리고, 기다리는 기록도 같은 사진을 계속 멈춥니다(`carried.line_word`). 모델이 놓친 것으로 센 불합격이면 현장 근거가 달라져 그 모델의 합격이 풀릴 수 있습니다. | 물어보고, 풀리는 것이 있을 때만 거절 | `test_a_line_reject_that_is_taken_back…`, `test_a_line_reject_that_kept_the_model_back…` |
 | `review_inspection`(불합격, 분류) | 불합격은 의견을 없애지 않지만 현장 근거를 바꿉니다. | 물어보고 거절 | `test_what_was_found_in_the_field…`가 근거를 봅니다. |
 | `archive_inspection` | 아니요. 보관한 검사의 판정은 계속 셉니다. 삭제만 다릅니다. | 전과 같음 | `test_archiving_takes_no_reject_away` |
 | `review_action` | 아니요. 맡기와 놓기, 전문가 답변뿐입니다. 두 번째 확인의 답은 카드가 없습니다. | 전과 같음 | `test_the_second_persons_word_is_refused…` |
