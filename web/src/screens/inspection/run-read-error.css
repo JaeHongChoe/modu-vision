@@ -1,10 +1,9 @@
 /* 읽어 둔 화면 위의 안내. 링크로 연 사진에서는 사진 위에 한 줄을 차지하고 아무것도 가리지 않는다.
-   다시 읽은 뒤에는 감춘 안내(.held)가 그 줄의 높이를 지킨다. */
+   그 줄의 높이는 어떤 문장이 놓여도 두 줄로 같다. 더 긴 문장은 줄 안에서 스크롤한다. */
 .run-read-notice {
   margin-bottom: var(--s-3);
 }
-.run-read-notice > [role='alert'],
-.run-read-notice .held {
+.run-read-notice > [role='alert'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -21,19 +20,28 @@
 .run-read-notice .btn {
   flex: none;
 }
-.run-read-notice .read-again {
-  display: grid;
-  align-items: center;
+.run-read-notice.own-line {
+  --lines: 2;
+  display: flex;
+  height: calc(var(--lines) * 1.4 * var(--fs-sm) + 2 * var(--s-1) + 2px);
 }
-.run-read-notice .read-again > * {
-  grid-area: 1 / 1;
+.run-read-notice.own-line > [role='alert'] {
+  flex: 1;
+  min-width: 0;
 }
-.run-read-notice .held {
-  visibility: hidden;
+.run-read-notice.own-line > [role='alert'] > span {
+  max-height: 100%;
+  overflow-y: auto;
 }
-.run-read-notice .read-again > p {
+.run-read-notice.own-line > p {
+  align-self: center;
   margin: 0;
   padding-inline: calc(var(--s-3) + 1px);
+}
+@media (max-width: 760px) {
+  .run-read-notice.own-line {
+    --lines: 4;
+  }
 }
 /* 운영 탭의 빈 오른쪽. 높이가 0이라 아래 내용을 밀지 않고, 탭과 내용 사이의 간격을 한 번 더 두지 않는다. */
 .run-read-notice.in-tabs {

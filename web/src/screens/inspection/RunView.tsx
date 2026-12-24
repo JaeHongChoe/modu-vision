@@ -10,7 +10,7 @@ import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
-import { useStartWait } from './useStartWait';
+import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedRegion } from './InspectionRegionNotice';
@@ -115,7 +115,13 @@ export function RunView({ project, runId }: { project: Project; runId: string })
   return (
     <>
       {error && <RunReadNotice error={error} onRetry={retry} />}
-      <Run key={runId} project={project} run={data} onBack={back} />
+      <Run
+        key={runId}
+        project={project}
+        run={data}
+        read={query.isFetchedAfterMount}
+        onBack={back}
+      />
     </>
   );
 }
@@ -123,10 +129,13 @@ export function RunView({ project, runId }: { project: Project; runId: string })
 function Run({
   project,
   run,
+  read,
   onBack,
 }: {
   project: Project;
   run: InspectionRun;
+  /** 이 화면을 연 뒤에 검사를 읽었다 (아니면 앞서 읽어 둔 내용이다) */
+  read: boolean;
   onBack: () => void;
 }) {
   const cancel = useCancelInspection(project.id);
@@ -176,7 +185,7 @@ function Run({
   const pendingStart = open > 0;
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
-  useReviewEntry(list.rows, startWait ? undefined : first, setReview);
+  useReviewEntry(list.rows, entryReady(read, startWait, list) ? first : undefined, setReview);
   const openRow = useReviewReturn(review, setReview);
   const [page, setPage] = useState(0);
   const [carriedView, setCarriedView] = useState<CarriedView>('with');

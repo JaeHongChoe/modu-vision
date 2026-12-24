@@ -7,7 +7,8 @@ Built: S366, S370 (page), S307, S18 (page half), S198/S72/S365, S228, S14. One c
 Stopped: S67. Not built, as the task says: S68.
 
 All new sentences are in the new file `web/src/messages.sfRun.ts`. No existing message file, no manual page and no
-generated file was changed. Only files named by the batch and new files were changed. The browser cases of all rows are in
+generated file was changed. Only files named by the batch and new files were changed, and two lines of
+`useRunRows.ts` (the examiner's patch, D2 below). The browser cases of all rows are in
 `web/e2e/run-page.spec.ts`. They use a build of the real pages whose requests can be refused or altered
 (`web/e2e/fault-app.ts`, `web/e2e/fault-api.ts`), because the usual browser suite has no network to interrupt.
 
@@ -195,7 +196,7 @@ Pages and tests: commits `6cd2bca1a` (R1), `c24d6ee8b` (F2) and `c4ac036c9` (F1)
 - Repair (`ProjectRoute.tsx:772-798`): for somebody who decides, the review is drawn while a photo is open and the list is
   not loading, and it starts at that photo, as on the base. Only the condition on a failed read stays away.
 - The read-only photo of a viewer could meet the same moment when another person decided the photo. The page now keeps the
-  row that was found last until the lists have it again.
+  row that was found last while the lists are being read again (the end of that wait came with D2 below).
 - Two new browser cases let the re-check list answer 1.5 seconds before the reject list. Inspector: the review stays on its
   photo, "재검 사진을 모두 확정했습니다" appears, and Z takes the last decision back. Viewer: the photo stays open and then
   shows "불합격". With the earlier condition put back, both fail.
@@ -214,8 +215,9 @@ Pages and tests: commits `6cd2bca1a` (R1), `c24d6ee8b` (F2) and `c4ac036c9` (F1)
 ### F2: the notice on a linked photo covers nothing
 
 - The notice has its own line above the review (`run-read-error.css`). The photo gives up that height, and everything in the
-  review moves down by 54 px while the notice is there. The two decision buttons stand side by side, so this movement cannot
-  put one under a pointer that aimed at the other. In the tab row the notice is as it was and moves nothing.
+  review moves down by 54 px when the notice appears. I wrote here that this cannot put one button under a pointer that
+  aimed at another. That holds for the two decision buttons, not for kinds; see D1 below.
+  In the tab row the notice is as it was and moves nothing.
 - New browser case at 1366x768 with the assistant panel open: no text lies under the notice, "근거 보기" can be pressed, and
   both decision buttons are whole in view. The older case of a linked photo in the same file compared the position of the
   button; for the linked photo it now asks that the notice ends above the review.
@@ -244,3 +246,73 @@ The remaining gap of S198 in `OperationScreen.tsx` and `WorkingPage` is row S382
 `AGENTS.md` is not tracked at this base. I read the copy in the main checkout, and `CONTRIBUTING.md`.
 
 The working copy on the development server was removed again after the last run. No process that I started is still running.
+
+## After the second examination (12acafda6)
+
+One commit for each point: D1 `5710dc8d1`, D2 `aeb8f6277`, D3 `26e593d55`, D4 `69759a78b`.
+
+### D1: nothing that records moves under a pointer that did not move
+
+- **When the connection comes back,** the line keeps its height until the review is left and says "최신 내용을 다시
+  불러왔습니다." The sentence does not speak of the connection, because the same line also follows other errors of reading.
+  The case of the linked photo compares the place of the button before and after that moment again.
+- **When the notice appears: found.** With the connection failing once and the server answering the press, a press at that
+  moment was recorded on the control that had moved under the pointer: aimed at kind 3, recorded kind 1, at both sizes, with
+  4 and with 12 kinds.
+- **Built** (`movedUnder.ts`): when the height of the line changes, presses below it are refused until the pointer has left
+  the control that came under it, or until 0.4 s after the changed page was drawn (`MIN_DWELL_MS`, no new number).
+- My reading of "until the pointer has moved": a shake of the hand inside the same control does not count, because it would
+  end the protection before most presses. A touch has no resting place, so it waits the 0.4 s. Keys are not refused, they
+  have no place. A refused press shows no sentence of its own; the notice has just appeared.
+- **The case** runs at both sizes with 4 and 12 kinds. It opens the example inspection as one that sorts by kinds, so the
+  buttons are the page's own and not copies; only the answer to the decision is written down by the test. The press at the
+  appearance (with a shake of 2 px) is dropped, a press after moving to the aimed kind is taken at once, and a press at the
+  moment the notice goes records the aimed kind. The presses are sent by script in the same frame, not by a real mouse.
+
+### D2: the kept row ends
+
+The examiner's patch is taken as it is; I read it and found it right. The row can be missing from every list only while a
+list is being read or is about to be. It adds two lines to `useRunRows.ts`, a file that is not in my batch and that
+rc-perf-1, rc-explain-1, fx-evalinput-1 and fx-evalsplit-1 also change. New case: the rejected photo stands on the next page
+of the rejects, and the viewer's photo closes.
+
+### D3: the case for the covered sentence
+
+It runs with the assistant panel closed and open. On `9a0588787` the closed one fails with "자동 합격 보류 중 …" and "근거 보기",
+the open one passes there. Both pass on the head.
+
+### D4 (S390): "확인 시작" waits for the list after the end
+
+- New hook `useStartWait.ts`, used by `RunView.tsx` and by `Rows` in `ProjectRoute.tsx`. After the end the button is off and
+  the page says "확인할 사진을 불러오는 중입니다. 잠시 후 확인을 시작할 수 있습니다." (an existing sentence). While a run is going
+  nothing changes.
+- The wait ends with the first list read after the end. Later readings, for example after a colleague's decision, do not
+  switch the button off again.
+- The review that opens by itself from the first page ("재검 N장 · 확인 시작") used the same first photo, so it waits too. That
+  was not asked for in words. It has no case of its own.
+- A failed reading ends the wait with the error the page already shows. The manager's button stays off then; the inspector's
+  button is not shown while there is an error, as before.
+- Cases for manager and inspector: the answer is held back, the button stays off and in its place, and the review then opens
+  on the first open photo of the full list. A second pair covers the failed reading.
+
+### Runs and looks
+
+| Where | What | Result |
+|---|---|---|
+| Hosted, run 51622539500, commit `69759a78b` | `mvg web` | passed |
+| Hosted, run 51623076482, commit `69759a78b` | `mvg browser` with run-page, review-steady, review-state, review-dwell, progress-time, narrow, apply, viewer, project-access, second-check, work-layout, today, lifecycle | 142 passed, 0 failed, 0 skipped |
+| Hosted, run 51623860248, commit `69759a78b` | `mvg team` with second-check, waiting-pass, review-claude-guard, line-review, photo-work, roles | 26 passed, 0 failed, 0 skipped |
+| Development server, commit `69759a78b` | `run-page.spec.ts` | 28 passed, 0 failed |
+| Development server, `web/src` of `12acafda6` | the cases of D1, D2, D3 and the held-back list of D4 | 8 failed as intended, 2 passed (D3, repaired there already) |
+| Development server, only the refusal of D1 taken out | the four cases with kinds | 4 failed as intended |
+| Development server, `web/src` of `9a0588787` | the two cases of D3 | closed failed as intended, open passed |
+
+Earlier runs on the development server failed through my own tests: two assertions compared the button before and after a
+press that opens another photo, and the case of D2 first looked for a wrong word. Both are corrected.
+
+Looked at on the development server at 1366x768 and 1920x1080, assistant panel closed: the linked photo and the linked photo
+with 12 kinds before, during and after the notice; both pages of D4 during the run, while waiting and after. Nothing had to
+be changed. Not looked at: the pages with the panel open, and the viewer's page of D2, whose look did not change.
+
+Not run: `stage.spec.ts` (it is not on this branch), `low-window.spec.ts` (the same), a trial merge, `mvg http`, and any
+backend test. The working copy on the development server was removed. No process that I started is still running.

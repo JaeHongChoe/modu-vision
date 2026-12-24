@@ -54,18 +54,18 @@ const Sentence = ({ error }: { error: unknown }) => (
 );
 
 /**
- * 링크로 연 사진 위의 안내. 탭이 없으므로 확인 위에 자기 줄을 차지한다. 다시 읽은 뒤에도 화면을 떠날 때까지 그 줄의
- * 높이를 지킨다: 확정을 다시 받는 순간에 단추가 움직이지 않는다. 처음 나타날 때는 아래가 모두 내려가므로
- * 포인터 밑으로 온 단추의 누름을 잠시 받지 않는다. 오류가 없을 때도 화면에 늘 둔다.
+ * 링크로 연 사진 위의 안내. 탭이 없으므로 확인 위에 자기 줄을 차지한다. 다시 읽은 뒤에도 화면을 떠날 때까지 줄을 남긴다.
+ * 줄의 높이는 문장의 길이와 관계없이 같다(run-read-error.css): 문장이 바뀌어도 아래의 단추가 움직이지 않는다.
+ * 처음 나타날 때는 아래가 모두 내려가므로 포인터 밑으로 온 단추의 누름을 잠시 받지 않는다. 오류가 없을 때도 화면에 늘 둔다.
  */
 export function LinkedReadNotice({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const line = useRef<HTMLDivElement>(null);
-  const [last, setLast] = useState<unknown>(null);
-  if (error && error !== last) setLast(error);
+  const [shown, setShown] = useState(false);
+  if (error && !shown) setShown(true);
   usePressAfterMove(line);
-  if (!error && !last) return null;
+  if (!error && !shown) return null;
   return (
-    <div className="run-read-notice" ref={line}>
+    <div className="run-read-notice own-line" ref={line}>
       {error ? (
         <div role="alert">
           <Sentence error={error} />
@@ -74,17 +74,9 @@ export function LinkedReadNotice({ error, onRetry }: { error: unknown; onRetry: 
           </Button>
         </div>
       ) : (
-        <div className="read-again">
-          <div className="held" aria-hidden="true">
-            <Sentence error={last} />
-            <Button size="sm" disabled>
-              {common.retry}
-            </Button>
-          </div>
-          <p className="small muted" role="status">
-            {readError.again}
-          </p>
-        </div>
+        <p className="small muted" role="status">
+          {readError.again}
+        </p>
       )}
     </div>
   );

@@ -50,7 +50,7 @@ import { useFitHeight } from '../data/useFitHeight';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { useReviewRows } from '../inspection/useRunRows';
 import { useReviewEntry, useReviewReturn } from '../inspection/useReviewEntry';
-import { useStartWait } from '../inspection/useStartWait';
+import { entryReady, useStartWait } from '../inspection/useStartWait';
 import { formatRunName, formatShortId } from '../../domain/format';
 import { modelOpinion } from '../../domain/reviewOpinion';
 import { watchHistory } from '../../messages.inspect';
@@ -512,7 +512,7 @@ export function InspectionDetail({ project, runId }: { project: Project; runId: 
   return (
     <>
       {q.error && <RunReadNotice error={q.error} onRetry={retry} />}
-      <Rows project={project} run={q.data} />
+      <Rows project={project} run={q.data} read={q.isFetchedAfterMount} />
     </>
   );
 }
@@ -760,7 +760,7 @@ function ClaimedReview({
   );
 }
 
-function Rows({ project, run }: { project: Project; run: InspectionRun }) {
+function Rows({ project, run, read }: { project: Project; run: InspectionRun; read: boolean }) {
   const person = usePersonName();
   const [active, setActive] = useState<number | null>(null);
   const { list, rank, ranked, period } = useReviewRows(project, run, 'all', {
@@ -768,7 +768,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
   });
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
-  useReviewEntry(list.rows, startWait ? undefined : first, setActive);
+  useReviewEntry(list.rows, entryReady(read, startWait, list) ? first : undefined, setActive);
   const openRow = useReviewReturn(active, setActive);
   const inspect = project.access?.actions.includes('inspect');
   // 재검과 불합격 목록은 따로 답한다. 판정이 바뀐 사진이 잠시 어느 쪽에도 없으면

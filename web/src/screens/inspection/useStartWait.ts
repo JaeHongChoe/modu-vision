@@ -15,3 +15,13 @@ export function useStartWait(
   if (next !== read) setRead(next);
   return !isOpenRun(run) && !next && !list.pendingError;
 }
+
+/**
+ * 첫 화면의 ‘확인 시작’으로 들어왔을 때 확인을 스스로 열어도 되는가. 앞서 읽어 둔 검사는 그사이 끝났을 수 있으므로
+ * 이 화면에서 검사를 읽은 뒤에 정한다. 목록을 읽지 못한 동안에는 단추와 같이 열지 않고, 다시 읽으면 연다.
+ */
+export const entryReady = (
+  read: boolean,
+  startWait: boolean,
+  list: { pendingError: Error | null },
+) => read && !startWait && !list.pendingError;

@@ -322,6 +322,66 @@ for (const open of [false, true])
       await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
   });
 
+/** 서버가 줄 수 있는 긴 문장. 도우미 칸을 연 1366×768에서 두 줄이 된다. */
+const LONG = {
+  code: 'disk_nearly_full',
+  message:
+    '서버의 저장 공간이 부족하여 검사 기록을 읽지 못했습니다. 관리자에게 저장 공간을 확보하도록 요청한 뒤 다시 시도하십시오.',
+};
+
+for (const viewport of [
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+])
+  test(`안내의 문장이 바뀌거나 도우미 칸을 여닫아도 그 줄의 높이가 같다: ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await setAssistant(page, true);
+    await startFolderRun(page);
+    await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
+      timeout: 20_000,
+    });
+    await openLinkedPhoto(page, '5');
+    await expect(heading(page)).toContainText('No. 5');
+    const line = page.locator('.run-read-notice');
+    const alert = line.getByRole('alert');
+    const sentence = alert.locator('span');
+    const again = line.getByRole('status');
+    const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
+    const place = async () => [(await line.boundingBox())!.height, await reject.boundingBox()];
+    /** 다음 읽기를 기다리지 않고 바로 읽는다 */
+    const retry = () => alert.getByRole('button', { name: '다시 시도' }).click();
+
+    await setRefused(page, { getInspection: UNREACHABLE });
+    await expect(sentence).toContainText(UNREACHABLE.message, { timeout: 20_000 });
+    const short = await place();
+    const oneLine = (await sentence.boundingBox())!.height;
+    await setRefused(page, { getInspection: LONG });
+    await retry();
+    await expect(sentence).toContainText(LONG.message);
+    expect(await place()).toEqual(short);
+    if (viewport.width === 1366)
+      expect((await sentence.boundingBox())!.height).toBeGreaterThan(1.5 * oneLine);
+    // 두 줄까지는 스크롤 없이 다 보인다.
+    expect(await sentence.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
+    await setRefused(page, {});
+    await retry();
+    await expect(again).toBeVisible();
+    expect(await place()).toEqual(short);
+
+    // 칸을 접거나 창을 좁혀도 줄의 높이는 같고, 그 너비에서도 문장에 따라 단추가 움직이지 않는다.
+    await page.getByRole('button', { name: '도우미 접기' }).first().click();
+    expect((await place())[0]).toBe(short[0]);
+    await page.setViewportSize({ width: 1000, height: viewport.height });
+    await page.waitForTimeout(300);
+    const narrow = await place();
+    expect(narrow[0]).toBe(short[0]);
+    await setRefused(page, { getInspection: LONG });
+    await expect(sentence).toContainText(LONG.message, { timeout: 20_000 });
+    expect(await place()).toEqual(narrow);
+  });
+
 /**
  * 재검 `left`장만 남긴 검사를 연다. 남은 재검이 없어지면 검사 상태가 바뀌어 목록을 다시 읽는다.
  * 그때 재검 목록이 먼저 답하고 불합격 목록은 늦게 답한다.
@@ -524,8 +584,8 @@ for (const viewport of [
 /**
  * 진행 중인 검사를 연다. 목록에는 불량 가능성이 가장 낮은 재검 두 장만 있다. 검사가 끝나면 볼 재검의 번호를 순서대로 돌려준다.
  */
-async function openEnding(page: Page, role: 'admin' | 'inspector') {
-  await openFaultApp(page, `/p/recent-screw/operate/inspect?fake=fast&role=${role}`);
+async function openEnding(page: Page, role: 'admin' | 'inspector', scene = '') {
+  await openFaultApp(page, `/p/recent-screw/operate/inspect?fake=fast${scene}&role=${role}`);
   await page.getByRole('link', { name: '검사', exact: true }).first().waitFor();
   return page.evaluate(async () => {
     const { api, change } = window.runFaults;
@@ -604,6 +664,81 @@ for (const role of ['admin', 'inspector'] as const) {
     await expect(start).toBeEnabled();
     await start.click();
     await expect(heading(page)).toContainText(new RegExp(`No\\. ${ids[0]}(?!\\d)`));
+  });
+}
+
+/**
+ * 확인을 바로 여는 단추가 있는 두 화면. 첫 화면에서는 담당자의 자동 합격 줄에 있다. 예시 서버는 첫 화면 요약을 주는
+ * 장면(학습 장치 없음)에서만 이 줄을 보인다. 맡을 사진을 나누어 주는 목록의 단추는 정한 사진 한 장을 연다.
+ */
+const ENTRIES = {
+  '첫 화면': ['admin', ',gpu-off'],
+  '검사자의 운영 현황': ['inspector', ''],
+} as const;
+
+/**
+ * 진행 중에 본 검사를 떠난다. 그사이 검사가 끝난다. ‘재검 N장 · 확인 시작’으로 돌아오면 앞서 읽어 둔 진행 중인 검사와
+ * 끝나기 전의 목록이 아직 남아 있다.
+ */
+async function leaveEnding(page: Page, from: keyof typeof ENTRIES) {
+  const [role, scene] = ENTRIES[from];
+  const ids = await openEnding(page, role, scene);
+  await expect(page.getByRole('button', { name: '확인 시작', exact: true })).toBeEnabled();
+  const path = await page.evaluate(() => location.pathname);
+  if (from !== '첫 화면') await page.getByRole('link', { name: '현황', exact: true }).click();
+  else await page.locator('header a[href="/"]').first().click();
+  const open = page.getByRole('button', { name: /재검 \d+장 확인 시작$/ });
+  await expect(open).toBeVisible();
+  return {
+    first: new RegExp(`No\\. ${ids[0]}(?!\\d)`),
+    enter: async () => {
+      await open.click();
+      await expect(page).toHaveURL(new RegExp(path + '$'));
+    },
+  };
+}
+
+for (const from of ['첫 화면', '검사자의 운영 현황'] as const) {
+  test(`바로 여는 확인은 끝난 뒤의 목록을 읽고 나서 첫 재검에서 열린다: ${from}`, async ({
+    page,
+  }) => {
+    const { first, enter } = await leaveEnding(page, from);
+    await page.evaluate(() => {
+      const { change } = window.runFaults;
+      const answered = new Promise((resolve) =>
+        addEventListener('list-answers', resolve, { once: true }),
+      );
+      delete change.getInspection;
+      change.listInspectionRows = async (rows: object) => {
+        await answered;
+        return rows;
+      };
+    });
+    await enter();
+    await expect(page.getByText(WAITING)).toBeVisible();
+    await page.waitForTimeout(1_500);
+    await expect(page.locator('.review')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '확인 시작', exact: true })).toBeDisabled();
+    await page.evaluate(() => dispatchEvent(new Event('list-answers')));
+    await expect(heading(page)).toContainText(first);
+  });
+
+  test(`바로 여는 확인은 목록을 읽지 못하면 열리지 않고, 다시 읽으면 첫 재검에서 열린다: ${from}`, async ({
+    page,
+  }) => {
+    const { first, enter } = await leaveEnding(page, from);
+    await page.evaluate((refused) => {
+      window.runFaults.change = {};
+      window.runFaults.refuse = { listInspectionRows: refused };
+    }, UNREACHABLE);
+    await enter();
+    const error = page.getByRole('alert').filter({ hasText: UNREACHABLE.message });
+    await expect(error).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(page.locator('.review')).toHaveCount(0);
+    await setRefused(page, {});
+    await error.getByRole('button', { name: '다시 시도' }).click();
+    await expect(heading(page)).toContainText(first);
   });
 }
 
