@@ -152,15 +152,19 @@ def shown(code, assignment=None):
     return dict(code=code, message=SINCE.get(code) or reason_message(code, assignment)) if code else None
 
 
+def with_models(project):
+    """The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and a
+    condition that could not find them would hold every pass of the model."""
+    return project if not project or project.get("models_dir") else dict(
+        project, models_dir=str(Path(project["project_dir"]) / "models"))
+
+
 class Stops:
     """The question asked of many passes at one moment: ``state`` is the project's catalogue state, ``ledger`` a
     connection that has the decision ledger attached (``mes``). What depends on the project alone is read once."""
 
     def __init__(self, project, state, ledger):
-        # The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and
-        # a condition that could not find them would hold every pass of the model.
-        self.project = project if not project or project.get("models_dir") else dict(
-            project, models_dir=str(Path(project["project_dir"]) / "models"))
+        self.project = with_models(project)
         self.state, self.ledger = state, ledger
         self._known = {}
 

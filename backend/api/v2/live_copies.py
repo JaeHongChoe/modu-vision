@@ -3318,7 +3318,7 @@ def _rests_on(project, state):
     try:
         with decision_records.connection(directory) as db:
             settings = notice_follow.settings_mark(directory, db)
-        return settings, active and model_binding.fingerprint(pass_stops.Stops(project, state, None).project, active)
+        return settings, active and model_binding.fingerprint(pass_stops.with_models(project), active)
     except (OSError, ValueError, TypeError, sqlite3.Error, ApiV2Error):
         return None
 
