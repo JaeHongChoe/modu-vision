@@ -13,7 +13,8 @@ async function register(page: Page, folders: { input: string[]; output: string[]
       /\{input:\[[^\]]*라인 입고[^\]]*\],output:\[[^\]]*\]\}/g,
       () => {
         changed++;
-        return JSON.stringify(folders);
+        // 시험이 등록을 해제할 수 있게 목록을 창에도 둔다
+        return `(globalThis.__folders=${JSON.stringify(folders)})`;
       },
     );
     await route.fulfill({ response, body });
@@ -318,6 +319,9 @@ const uncovered = (el: Locator) =>
 
 const LONG = '2공장 3층 외관 검사 라인 오후 교대 카메라 7 입고';
 
+/** 실시간 검사의 시작 막대에 있는, 지금 값으로 시작하면 하는 일 */
+const settings = (page: Page) => page.locator('.start-bar .watch-settings');
+
 for (const { width, height, panel } of [
   { width: 1366, height: 768, panel: true },
   { width: 1366, height: 650, panel: true },
@@ -331,8 +335,15 @@ for (const { width, height, panel } of [
     await page.setViewportSize({ width, height });
     const replaced = await register(page, {
       input: ['1라인 입고', '대량 입고', LONG, '연결이 끊긴 드라이브', '응답 없는 드라이브'],
-      output: [],
+      output: ['1라인 입고', LONG],
     });
+    const allInView = async (parts: Locator[], when: string) => {
+      await page.evaluate(() => scrollTo(0, 0));
+      for (const el of parts) {
+        await expect(el, when).toBeInViewport({ ratio: 1 });
+        expect(await uncovered(el), `${when}: 가림`).toBe(true);
+      }
+    };
     for (const live of [false, true]) {
       if (live) await page.goto('/p/recent-screw/operate/inspect/watch?fake=fast');
       else await openStart(page);
@@ -356,7 +367,6 @@ for (const { width, height, panel } of [
       ] as const) {
         await input(page).selectOption(name);
         await expect(answer(page)).toContainText(says);
-        await page.evaluate(() => scrollTo(0, 0));
         await expect(start).toBeEnabled({ enabled: !refused });
         // 긴 경로가 카드를 도우미 아래까지 넓히지 않는다
         const [line, field] = [await path(page).boundingBox(), await input(page).boundingBox()];
@@ -365,14 +375,72 @@ for (const { width, height, panel } of [
         const must = [start, input(page), answer(page).locator('p')];
         if (refused) must.push(recheck);
         else await expect(recheck).toHaveCount(0);
-        for (const el of must) {
-          await expect(el, `${live ? '실시간' : '폴더'} 검사, ${name}`).toBeInViewport({
-            ratio: 1,
-          });
-          expect(await uncovered(el), `${live ? '실시간' : '폴더'} 검사, ${name}: 가림`).toBe(true);
-        }
+        // 시작할 수 있는 실시간 검사만 무엇을 할지 말한다
+        if (live && !refused) must.push(settings(page));
+        else await expect(settings(page)).toHaveCount(0);
+        await allInView(must, `${live ? '실시간' : '폴더'} 검사, ${name}`);
       }
     }
+
+    // 2~4단계를 보지 않고 시작해도 되게, 지금 값으로 하는 일을 단추 옆에서 말한다
+    const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+    const copyTo = page.getByLabel('판정한 사진을 복사할 폴더');
+    const pick = (mode: string) =>
+      page.locator(`input[name="arrival"][value="${mode}"]`).check({ force: true });
+    await input(page).selectOption(LONG);
+    await expect(settings(page)).toHaveText(
+      '사진이 들어오는 방식: 기본, 5초 동안 바뀌지 않으면 판정 · 판정한 사진을 복사할 폴더: 복사하지 않음',
+    );
+    await pick('rename');
+    await page.getByLabel('안정화 대기 시간(초)').fill('7');
+    await copyTo.selectOption(LONG);
+    await expect(settings(page)).toHaveText(
+      `사진이 들어오는 방식: 이름 바꾸기, 임시 이름 패턴(*.tmp*)과 맞지 않는 파일이 7초 동안 바뀌지 않으면 판정 · 판정한 사진을 복사할 폴더: ${LONG} · 판정별 복사 폴더`,
+    );
+    await expect(answer(page)).toBeVisible();
+    await allInView([start, input(page), answer(page).locator('p'), settings(page)], '이름 바꾸기');
+    await pick('marker');
+    await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
+    await copyTo.selectOption('1라인 입고');
+    await expect(settings(page)).toHaveText(
+      '사진이 들어오는 방식: 완료 표시, 완료 표시 파일을 확인한 뒤 0.5초 동안 바뀌지 않으면 판정 · 판정한 사진을 복사할 폴더: 1라인 입고 · 판정별 복사 폴더',
+    );
+    await allInView([start, input(page), answer(page).locator('p'), settings(page)], '완료 표시');
+    // 틀린 값으로는 하는 일을 말하지 않고 까닭을 말한다
+    await page.getByLabel('안정화 대기 시간(초)').fill('0');
+    await expect(settings(page)).toHaveCount(0);
+    await expect(page.locator('.start-bar')).toContainText('범위 안의 숫자를 입력하십시오.');
+    await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
+    await copyTo.selectOption(LONG);
+
+    // 고른 복사 폴더의 등록이 해제되면 단추가 꺼진 까닭과 고칠 방법이 막대에 있다
+    await page.evaluate(() => {
+      const { output } = (globalThis as unknown as { __folders: { output: string[] } }).__folders;
+      output.splice(0);
+    });
+    await start.click();
+    await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
+    const gone = page.locator('.start-bar').getByRole('alert');
+    await expect(gone).toContainText(
+      `선택한 복사 폴더 ‘${LONG}’이 등록 목록에 없습니다. 복사할 곳을 다시 선택하십시오.`,
+    );
+    await expect(start).toBeDisabled();
+    await expect(settings(page)).toHaveCount(0);
+    const reset = gone.getByRole('button', { name: '복사하지 않음으로 변경' });
+    await allInView([start, input(page), gone.locator('span'), reset], '없어진 복사 폴더');
+    await reset.click();
+    await expect(settings(page)).toContainText('판정한 사진을 복사할 폴더: 복사하지 않음');
+    await expect(start).toBeEnabled();
+
+    // 진행 중인 검사는 폴더 검사의 시작 화면에서 카드 위에 보인다
+    await start.click();
+    await page.getByRole('heading', { level: 1, name: '실시간으로 검사하는 중입니다' }).waitFor();
+    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    const running = page.locator('.screen > .warn.info').filter({ hasText: LONG });
+    await allInView([running], '진행 중인 검사');
+    expect((await running.boundingBox())!.y).toBeLessThan(
+      (await page.locator('.inspect-start > .card').first().boundingBox())!.y,
+    );
   });
 
 test('경로는 관리자에게만 보인다', async ({ page }) => {

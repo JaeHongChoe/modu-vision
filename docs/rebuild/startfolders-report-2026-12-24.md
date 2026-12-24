@@ -329,7 +329,7 @@ I looked again after the class names had changed: the same numbers, and the pict
 
 - In all of them the path is one line and ends inside the card. The first version ran out of the card on the right; I saw it in the pictures and corrected it, and a browser case now checks it.
 - In the live inspection the block is complete in the window, and the sentence for the closed folder is one line with 폴더 다시 확인 beside it. 실시간 검사 시작 is at the end of a long page and was never in the first window.
-- **Not in view:** with the assistant panel open the page is narrower and the button moves below the sentence beside it. At 1366x768 it is then below the edge or only its upper edge is visible, also for a folder with a short path. A folder name of more than 20 characters adds a line under the list, which moves the button down by about 28 pixels, so it is partly below the edge. Both come from parts outside my component. The class `sticky`, which the product already has for such a bar, would keep the button in view in every case; it is one word in `StartView.tsx`, and I did not add it without a decision.
+- **Not in view at that head, solved in section 23:** with the assistant panel open the page is narrower and the button moves below the sentence beside it. At 1366x768 it is then below the edge or only its upper edge is visible, also for a folder with a short path. A folder name of more than 20 characters adds a line under the list, which moves the button down by about 28 pixels, so it is partly below the edge. Both come from parts outside my component. The class `sticky`, which the product already has for such a bar, would keep the button in view in every case; it is one word in `StartView.tsx`, and I did not add it without a decision.
 
 ## 20. An import that fails after it stored photos
 
@@ -379,3 +379,48 @@ Earlier runs of this round on `a4c776c90`, whose causes are corrected: 514489701
 - (d) `backend/tests/test_operations_stage2.py::test_a_b_a_holds_real_intake_paths[folder]` and `[watch]`, and `backend/tests/test_operating_model.py::test_watch_and_line_refuse_a_model_never_designated`: the stand-ins above, before their line was added. The hosted runs after it pass.
 
 The 115 files ran once, on `a4c776c90`. After that only class names, one locator and test files changed. The whole backend suite was not run. No process of mine is left running, and my working copy on the development server is removed.
+
+## 23. The start row stays in view
+
+Decided by the coordinator after the third round, by the rule of row S347. One commit: `655f7cbbe`.
+
+**The row.** Both start pages use the class the product already has, `footbar sticky` (`data.css` 569), at `StartView.tsx` 384 and `WatchStartView.tsx` 373. A second class, `start-bar` in `folders.css`, only keeps the button beside the text, so a long sentence no longer pushes it to a line of its own.
+
+**What moved, so that the row covers nothing a person has to read.** At a height of 650 the row lies where the sentence about the folder was. So that sentence is now in the row, beside the button, on both pages: the number of photos, more than 5,000 photos, cannot be opened, does not answer, and 폴더 다시 확인. The path stays under the choice, and the mark of the training photos stays in the list. When a folder is refused, the general sentence about errors is left out of the row; a message that the model may not be used is always shown.
+
+Other reasons for a start that is off would have been hidden too:
+
+- An error of the storage stood between the cards and the button; it is now above the cards.
+- A start that fails, and a choice of files that cannot be uploaded, scroll their message into view above the row.
+- In the live inspection, the messages about a number out of range and an empty name pattern are in the row.
+- The focus of the keyboard does not stop under the row (`scroll-padding-bottom`).
+
+**The live inspection** got the same row; the long form does not make it wrong. A person can now start without scrolling past steps 2 to 4. Their preset values are valid, and what the start does with the photos already there is said beside the button. One reason is still only in step 4: a copy folder that was removed while the page was open.
+
+**Test.** `web/e2e/folder-choice.spec.ts`, "시작 막대: …", four cases: 1366x768 and 1366x650 with the assistant panel, 1366x650 and 1280x720 without. Each goes through both pages and five folders, one of them with a name of 30 characters and more than 5,000 photos. The button, the choice, the sentence and 폴더 다시 확인 have to be wholly in the window, and nothing may lie on their corners or their middle. The path has to end inside its card. `start-folders.spec.ts` checks the button on the live page too now, with 5,100 real files. The older cases of both files look for the sentence at its new place; no wording changed.
+
+**What I looked at**, development server, 1366x768, 1366x650, 1280x720 and 1920x1080, with and without the panel, nothing chosen, a short name, and a name of 30 characters, on both pages (example data); the failed start, the refused upload and the wrong number on a real server at 1366x650.
+
+| Window | Lower edge of the button, folder inspection | live inspection |
+| --- | --- | --- |
+| 1366x768 | 703 to 760 | 760 |
+| 1366x650 | 633 to 642 | 642 |
+| 1280x720 | 703 to 712 | 712 |
+| 1920x1080 | the row stands under the cards, as before | 1072 |
+
+- The button is wholly in view in all of them, at the top of the page.
+- At 1280x720 the panel does not stand beside the page; the page is the same with and without it.
+- Three faults of my first version showed up here and are corrected: the long path pushed the card of the live page under the panel; the next sentence lay on the lower part of the click area of 폴더 다시 확인; and with the panel the row was four lines high at 1366x650.
+- **Covered at 1366x650 until the page is scrolled:** the hints under the choice, and the path if the name of the folder is longer than 20 characters (with the panel, half of the path with a short name). The name itself is always in view, in full.
+
+**What ran**
+
+| Where | What | Result |
+| --- | --- | --- |
+| development server, the state of `655f7cbbe` | types and lint of the whole web part; unit tests of the inspection screens, the styles and the API | clean; 515 passed |
+| development server, the same | `folder-choice.spec.ts` | 12 passed |
+| hosted run 51474044864, `655f7cbbe` | `mvg web` (types, lint, unit tests, build) | passed |
+| hosted run 51474542239, `655f7cbbe` | `mvg browser`, all specs | 508 passed, 53 skipped, 1 failed: (a) of section 14, the training page (row S347) |
+| hosted run 51475589602, `655f7cbbe` | `mvg http`: start-folders, watch-markers, apply, line, folders, operation, lifecycle, work-layout | 43 passed |
+
+Merges: no new conflict; `StartView.tsx` with `fx-smallrows-1` and `WatchStartView.tsx` with `au-copy-1` merge cleanly. The lines given for these two files in section 21 move: `StartView.tsx` 40-46, 156-157, 270, 290, 295, 316, 359, 384-394; `WatchStartView.tsx` 27-33, 217, 348, 373-392. No process of mine is left running, and my working copy on the development server is removed.

@@ -45,3 +45,14 @@ export const folderFacts = {
     unknown: '이 폴더의 사진 수를 확인하지 못했습니다. 이미 있는 사진도 시작하면 검사합니다.',
   }),
 } as const;
+
+/**
+ * 실시간 검사의 시작 막대: 들어오는 방식마다 서버가 어떤 파일을 판정하는가 (watch.py의 scan). 세 방식 모두 대기 시간을 지키고,
+ * 완료 표시 방식은 완료 표시를 찾은 뒤부터 잰다.
+ */
+export const arrivalRule = {
+  settled: (seconds: number) => `${seconds}초 동안 바뀌지 않으면 판정`,
+  rename: (seconds: number, pattern: string) =>
+    `임시 이름 패턴(${pattern})과 맞지 않는 파일이 ${seconds}초 동안 바뀌지 않으면 판정`,
+  marker: (seconds: number) => `완료 표시 파일을 확인한 뒤 ${seconds}초 동안 바뀌지 않으면 판정`,
+} as const;

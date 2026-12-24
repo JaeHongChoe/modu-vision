@@ -37,6 +37,7 @@ import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { gateForbids } from '../../domain/nextStep';
 import { outputFolderLabel } from './folderNames';
+import { watchSettings } from './watchSettings';
 
 const DEFAULT_PATTERN = '*.tmp*';
 const MODES: ArrivalMode[] = ['settled', 'rename', 'marker'];
@@ -81,6 +82,8 @@ export function WatchStartView({ project }: { project: Project }) {
     !runs.isError && runs.data?.find((r) => r.watch?.folder === chosen && isOpenRun(r));
   const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
   const validPattern = mode !== 'rename' || pattern.trim() !== '';
+  /** 고른 값과 폴더로 시작할 수 있다. 아니면 시작 막대에는 그 까닭만 둔다 */
+  const usable = validNumbers && validPattern && !missingOutput && !source.refused;
   const error = start.error instanceof ApiError ? start.error : null;
 
   const begin = () =>
@@ -296,16 +299,6 @@ export function WatchStartView({ project }: { project: Project }) {
               <h2>
                 <span className="step-no">4</span> {L.watch.stepSort}
               </h2>
-              {folders.isSuccess && missingOutput && (
-                <div className="row" role="alert">
-                  <span className="form-error">{I.outputRemoved(missingOutput)}</span>
-                  {!outputs.length && (
-                    <Button size="sm" onClick={() => setCopyTo('')}>
-                      {I.outputReset}
-                    </Button>
-                  )}
-                </div>
-              )}
               {folders.data && outputs.length === 0 ? (
                 <p className="muted">
                   {admin ? L.watch.sortNoOutputAdmin : L.watch.sortNoOutput}{' '}
@@ -383,7 +376,27 @@ export function WatchStartView({ project }: { project: Project }) {
                   {L.watch.invalidPattern}
                 </p>
               )}
-              {(gatePending || forbidden || !source.refused) && (
+              {folders.isSuccess && missingOutput && (
+                <div className="row small" role="alert">
+                  <span className="form-error">{I.outputRemoved(missingOutput)}</span>
+                  {!outputs.length && (
+                    <Button size="sm" onClick={() => setCopyTo('')}>
+                      {I.outputReset}
+                    </Button>
+                  )}
+                </div>
+              )}
+              {usable && (
+                <p className="watch-settings small">
+                  {watchSettings({
+                    mode,
+                    seconds: Number(quiet),
+                    pattern: pattern.trim(),
+                    copyTo: sorted && outputFolderLabel(folders.data, sorted),
+                  })}
+                </p>
+              )}
+              {(gatePending || forbidden || usable) && (
                 <GateStatus
                   state={model}
                   otherwise={sorting ? O.sorting.liveReview : L.watch.failClosed}

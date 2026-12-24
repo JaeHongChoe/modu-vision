@@ -34,6 +34,7 @@
 .start-bar > div:first-child {
   flex: 1 1 16rem;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .folder-answer {
   display: flex;

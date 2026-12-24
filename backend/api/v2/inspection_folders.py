@@ -496,11 +496,11 @@ def record_import(request, project, options, jid):
     if request is None:
         return      # an upload
     try:
-        if not store.job_entry(project, jid).get("added"):
-            return      # no photo was added, as by labels for photos the project had
-    except ApiV2Error:
-        return      # a preview, or an import that stored nothing
-    try:
+        try:
+            if not store.job_entry(project, jid).get("added"):
+                return      # no photo was added, as by labels for photos the project had
+        except ApiV2Error:
+            return      # a preview, or an import that stored nothing
         with registry(request) as db:
             db.execute("""insert or ignore into training_inputs select ?, l.identity, ? from label_inputs l
                        join folders f on f.id=l.folder_id where f.name=?""", (project["id"], time.time(), options.folder))

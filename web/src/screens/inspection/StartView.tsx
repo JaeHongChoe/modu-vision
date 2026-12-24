@@ -153,8 +153,29 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
       </div>
 
-      {/* 시작을 막는 저장소 오류는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
+      {/* 시작을 막는 저장소 오류와 진행 중인 검사는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
       {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
+      {!model.blocked && hasModel && active && (
+        <WarningBox
+          tone="info"
+          title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
+            .filter(Boolean)
+            .join(' · ')}
+          body={[
+            M.state[active.state],
+            active.watch
+              ? watchHistory.processed(active.processed)
+              : M.runProgress(active.processed, active.total),
+          ].join(' · ')}
+        >
+          <Button
+            size="sm"
+            onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
+          >
+            {M.runOpen}
+          </Button>
+        </WarningBox>
+      )}
       {model.blocked ? (
         <ModelInputHold project={project} />
       ) : !hasModel ? (
@@ -332,28 +353,6 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
               )}
             </fieldset>
           </Card>
-
-          {active && (
-            <WarningBox
-              tone="info"
-              title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
-                .filter(Boolean)
-                .join(' · ')}
-              body={[
-                M.state[active.state],
-                active.watch
-                  ? watchHistory.processed(active.processed)
-                  : M.runProgress(active.processed, active.total),
-              ].join(' · ')}
-            >
-              <Button
-                size="sm"
-                onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
-              >
-                {M.runOpen}
-              </Button>
-            </WarningBox>
-          )}
 
           {start.isError && (
             <div ref={revealed} role="alert">

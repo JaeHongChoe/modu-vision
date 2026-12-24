@@ -445,6 +445,39 @@ def test_an_import_that_fails_after_it_stored_photos_marks_the_folder(site, monk
     assert listed(api, project)["학습 사진"]["training"] is stored
 
 
+@pytest.mark.parametrize("error", [ApiV2Error(503, "storage_unavailable", "저장소 오류"), OSError("disk"),
+                                   sqlite3.OperationalError("database is locked")], ids=["api", "os", "database"])
+def test_an_import_stays_finished_when_its_job_cannot_be_read_for_the_record(site, monkeypatch, caplog, error):
+    _, api, admin, shares = site
+    register(admin, shares / "학습 사진 모음", "학습 사진")
+    files(shares / "학습 사진 모음", ("앞 1.png",), png())
+    project = create(api)
+    url, body = bring_in(api, project, "학습 사진")
+    record, reads = inspection_folders.record_import, []
+
+    def cannot_read(*_):
+        reads.append(1)
+        raise error
+
+    def record_import(*args):
+        # Only the reading for the record fails, not the reading by the import itself.
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "job_entry", cannot_read)
+            return record(*args)
+
+    monkeypatch.setattr(inspection_folders, "record_import", record_import)
+    reply = api.post(url, json=body)
+    assert reads and reply.status_code == 200, reply.text
+    job = reply.json()["job"]
+    assert job["import"]["added"] == 1
+    kept = api.get(f"/api/v2/projects/{project}/jobs/{job['id']}")
+    assert kept.status_code == 200 and kept.json()["state"] == job["state"] != "failed", kept.text
+    # A job that is not there is no error of the record; everything else is written to the log.
+    logged = [r for r in caplog.records if "could not be recorded" in r.getMessage()]
+    assert len(logged) == (0 if isinstance(error, ApiV2Error) else 1)
+    assert listed(api, project)["학습 사진"]["training"] is False
+
+
 def test_an_import_before_the_records_began_is_not_known(site):
     app, api, admin, shares = site
     register(admin, shares / "학습 사진 모음", "학습 사진")
