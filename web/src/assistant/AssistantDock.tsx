@@ -7,36 +7,19 @@ import { AssistantPanel } from './AssistantPanel';
 import { AssistantIcon } from '../components/icons';
 import { providerKnown } from './ProviderNotice';
 import { useAssistantApi } from './context';
+import { DOCK_KEY, dockStartsOpen } from './dockStart';
 import type { Where } from './sync';
 import { pendingRequest } from './timeline';
 import { isActive } from './types';
 import { useAssistantRun } from './useAssistantRun';
 
-const KEY = 'mv-assistant-open';
-/** 이 너비 이상이면 처음부터 열어 둔다. 그보다 좁으면 닫아 두고, 열면 화면 위에 겹쳐 뜬다. */
-const WIDE = 1360;
-/** 이 너비보다 좁으면 패널이 본문 위에 막과 함께 겹친다. 저장한 열림 상태를 따르지 않고 늘 닫힌 채 연다. */
-const OVERLAY = 1180;
-
-function initial(): boolean {
-  if (typeof window !== 'undefined' && window.innerWidth < OVERLAY) return false;
-  try {
-    const v = localStorage.getItem(KEY);
-    if (v === '1') return true;
-    if (v === '0') return false;
-  } catch {
-    /* 저장소를 못 쓰면 너비로 정한다 */
-  }
-  return typeof window !== 'undefined' && window.innerWidth >= WIDE;
-}
-
 /** 패널을 열었는지. 사용자가 정한 값은 기억한다. */
 export function useDockOpen() {
-  const [open, setOpenState] = useState(initial);
+  const [open, setOpenState] = useState(dockStartsOpen);
   const setOpen = useCallback((value: boolean) => {
     setOpenState(value);
     try {
-      localStorage.setItem(KEY, value ? '1' : '0');
+      localStorage.setItem(DOCK_KEY, value ? '1' : '0');
     } catch {
       /* 무시 */
     }
@@ -61,7 +44,7 @@ export function AssistantToggle({
   open: boolean;
   onToggle: () => void;
   attention: Attention;
-  /** 첫 화면에서는 글자 없이 아이콘만 둔다 (새 검사의 시작 단추와 겨루지 않게). */
+  /** 좁은 창(900px 이하)에서는 글자 없이 아이콘만 둔다. 패널이 스스로 열리지 않으므로 그보다 넓으면 늘 이름을 보인다. */
   compact?: boolean;
 }) {
   const label = open
@@ -82,7 +65,7 @@ export function AssistantToggle({
       onClick={onToggle}
     >
       <AssistantIcon />
-      {!compact && <span>{M.name}</span>}
+      <span>{M.name}</span>
       {!open && attention !== 'none' && <i className={`dot ${attention}`} aria-hidden="true" />}
     </button>
   );
