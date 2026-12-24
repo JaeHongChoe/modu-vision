@@ -9,9 +9,10 @@ the denominator, whatever its present label, the role of that label, an exclusio
 with the same content. The agreement of two people is itself a row here (``settled``), so a later rename cannot lose
 it. Marks two people corrected together (``truth``) replace the recorded region.
 
-``scan`` appends from every catalogue commit that writes a model's results, and reads all of them again when the good
-label changes: what is a miss under today's good label is in the record, whichever model found it. ``load`` reads the record. ``overlay``
-gives the photos as evaluations, training and exports must see them.
+``scan`` appends from every catalogue commit that writes a model's results. What is a miss under today's good label is in
+the record, whichever model found it: a change of the good label reads every stored result again, before it takes the
+project (``reads_first``), and appends what was found in its own commit. ``load`` reads the record. ``overlay`` gives the
+photos as evaluations, training and exports must see them.
 
 One result, or one row of the record, that cannot be interpreted holds its own name and stops nothing else: no save, no
 list, no evaluation and no start (``name_it``). It counts on the strict side: a miss whose marks cannot be read stays a
@@ -29,7 +30,8 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from functools import lru_cache
+from contextvars import ContextVar
+from functools import lru_cache, wraps
 from pathlib import Path
 
 from . import store
@@ -49,6 +51,7 @@ ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)  # as decisi
 CHUNK = 20  # Results read between two commits after a start.
 _named = set()
 _late = {}  # Projects whose results are read again after this start (``start_reading``), by the folder of their catalogue.
+_ahead = ContextVar("missed_evidence_ahead", default=None)  # What the act in progress has read (``reads_first``).
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS missed_truths(digest TEXT PRIMARY KEY, body TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS missed_defects(
@@ -121,6 +124,17 @@ def _good_names(meta):
     """The good label of today with its earlier names, as the mark of a reading keeps it; "" while there is none."""
     recorded = meta.get("normal_label")
     return _encoded(sorted({name.casefold() for name in (recorded, *meta.get("normal_aliases", []))})) if recorded else ""
+
+
+def _covers(project, stamp, outside):
+    """The results marked with ``stamp`` were read under conditions that show every miss of today's. A miss needs a
+    prediction with the good label, so a good label that is cleared, or that loses an earlier name, adds none."""
+    read = stamp.partition("|")[2]
+    try:
+        return read == outside or project["task"] == "classification" and (
+            not outside or set(json.loads(outside)) <= set(json.loads(read)))
+    except ODD:
+        return False
 
 
 def _outside(project, model_id, meta):
@@ -337,17 +351,33 @@ def reading(project):
 
 def scan(db, project, meta, jobs, raw=None, late=False):
     """Append what the results in ``jobs`` show. Called inside the commit that writes them or changes the good label.
-    A commit leaves what is read after the start to that reading (``late``)."""
+    A commit leaves what is read after the start to that reading (``late``), and takes what ``reads_first`` has read."""
     if "task" not in project:
         # A caller that names only the folder cannot be judged here. Forget that these results were read, so that the
         # next reading of the record, which knows the task, reads them.
         if _ready(db):
             db.executemany("DELETE FROM missed_scans WHERE job=?", [(model_id,) for model_id in jobs])
         return
+    ahead = _ahead.get().get(_good_names(meta), {}) if _ahead.get() and not late else {}
+    # Written at the end: reading many results takes long, and nobody else can write to the catalogue meanwhile.
+    read = list(_read(db, project, meta, jobs, raw, ahead, not late and reading(project)))
+    if read and not _ready(db):
+        _create(db)
+    for model_id, stamp, rows, odd in read:
+        for row in rows:
+            _append(db, row)
+        # ``live``: a part of these results cannot be interpreted. They are read again with every reading of the record,
+        # and the reader is told so.
+        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(odd)))
+
+
+def _read(db, project, meta, jobs, raw, ahead, leave=False, failed=None):
+    """``(model, mark, new rows, odd)`` of each result that is not read under these conditions yet. ``ahead`` has what
+    was read already, or None for a model whose reading failed. ``leave``: only new results are read. ``failed`` is told
+    a model whose reading raises, and the others go on."""
     meta = {**meta, "photos": {}}  # Only the settings are needed. Looking for a label among all photos takes long.
     ready = _ready(db)
     stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if ready else {}
-    read = []
     for model_id, job in jobs.items():
         try:
             outside = _outside(project, model_id, meta)
@@ -357,26 +387,109 @@ def scan(db, project, meta, jobs, raw=None, late=False):
             name_it(project, f"the results of model {model_id}")  # Not marked as read: every reading tries it again.
             continue
         body = (raw or {}).get(model_id) or json.dumps(job)
-        stamp = hashlib.blake2b(body.encode(), digest_size=16).hexdigest() + "|" + outside
-        stored = stamps.get(model_id, "")
-        if stored == stamp or not late and reading(project) and stored.partition("|")[0] == stamp.partition("|")[0]:
+        digest = hashlib.blake2b(body.encode(), digest_size=16).hexdigest()
+        stored, stamp = stamps.get(model_id, ""), f"{digest}|{outside}"
+        if stored.partition("|")[0] == digest and (leave or _covers(project, stored, outside)
+                                                   or ahead.get(model_id, stamp) is None):
             continue
-        known = list(rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=? AND kind='missed'",
-                             (model_id,))) if ready else ()
-        odd = []
-        rows = list(_rows(db, project, meta, model_id, job, known, odd))
+        if (ahead.get(model_id) or ("",))[0] == stamp:
+            _, rows, odd = ahead[model_id]
+        else:
+            known = list(rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=? AND kind='missed'",
+                                 (model_id,))) if ready else ()
+            odd = []
+            try:
+                rows = list(_rows(db, project, meta, model_id, job, known, odd))
+            except Exception:
+                if failed is None:
+                    raise
+                failed(model_id)
+                continue
         for row in rows:
             _keep_original(project, row["truth"])
-        read.append((model_id, stamp, rows, bool(odd)))
-    # Written at the end: reading many results takes long, and nobody else can write to the catalogue meanwhile.
-    if read and not ready:
-        _create(db)
-    for model_id, stamp, rows, odd in read:
-        for row in rows:
-            _append(db, row)
-        # ``live``: a part of these results cannot be interpreted. They are read again with every reading of the record,
-        # and the reader is told so.
-        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(odd)))
+        yield model_id, stamp, rows, bool(odd)
+
+
+class ReadFirst(Exception):
+    """The act needs every stored result read under the good label of ``meta``, and has the project locked."""
+
+    def __init__(self, meta):
+        super().__init__("the stored results have to be read first")
+        self.meta = meta
+
+
+def require_read(project, state):
+    """Called by an act of ``reads_first`` with the good label it finds and with the one it is about to save, before it
+    writes anything. Nothing happens if every stored result was read under that label."""
+    from . import photo_pages
+    ahead, good = _ahead.get(), _good_names(state)
+    if ahead is None or good in ahead or project["task"] != "classification" or reading(project):
+        return
+    with photo_pages.connection(project) as db:
+        stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if _ready(db) else {}
+    for model_id, job in state["jobs"].items():
+        try:
+            unread = _measured(project, job, good) and not (
+                model_id in stamps and _covers(project, stamps[model_id], good))
+        except ODD:
+            continue  # ``scan`` names it.
+        if unread:
+            raise ReadFirst({key: value for key, value in state.items() if key not in ("photos", "jobs")})
+
+
+def reads_first(act):
+    """For an act that may change the good label. Reading every stored result can take many seconds, and whoever holds
+    the project meanwhile stops the line and every save. So the act ends at ``require_read``, before it wrote anything;
+    the results are read while nobody waits; and the act starts again and finds them read. What changed since then is
+    read in its commit. A result whose reading failed stays marked as unread: the next reader of the record reads it."""
+    @wraps(act)
+    def run(request, project, *args):
+        ahead = {}
+        token = _ahead.set(ahead)
+        try:
+            while True:
+                try:
+                    return act(request, project, *args)
+                except ReadFirst as need:
+                    meta = need.meta
+                ahead[_good_names(meta)] = _read_ahead(project, meta)
+        finally:
+            _ahead.reset(token)
+    return run
+
+
+def _read_ahead(project, meta):
+    """``model -> (mark, rows, odd)`` under the good label of ``meta``, or None where the reading failed. What is unread
+    under the good label in force is appended at once: a later choice counts it, and no later label shows it."""
+    from . import photo_pages
+    log, name, found = logging.getLogger(__name__), Path(project["project_dir"]).name, {}
+
+    def failed(model_id):
+        found[model_id] = None
+        log.exception("Project %s: the results of model %s could not be read", name, model_id)
+
+    with photo_pages.connection(project) as db:
+        if _good_names(photo_pages.metadata(db)[0]) != _good_names(meta):
+            raw, jobs = _stored_jobs(db, project)
+            for model_id, *read in _read(db, project, meta, jobs, raw, {}, failed=failed):
+                found[model_id] = read
+            return found
+    try:
+        refresh(project)
+    except Exception:
+        log.exception("The record of missed defects of project %s was not brought up to date", name)
+    return found
+
+
+def _stored_jobs(db, project):
+    raw, jobs = {}, {}
+    for jid, body in rows_of(db, "jobs", ("id", "body")):
+        try:
+            raw[jid] = body.decode("utf-8")
+            jobs[jid] = json.loads(raw[jid])
+        except ODD:
+            name_it(project, f"the record of job {jid}")
+    return raw, jobs
 
 
 def refresh(project, *, start=False, stop=None):
@@ -392,16 +505,10 @@ def refresh(project, *, start=False, stop=None):
         if _ready(db):
             _create(db)  # Each table and each trigger that refuses changes is put back by itself if it is missing.
         meta, _ = photo_pages.metadata(db)
-        raw, jobs = {}, {}
-        for jid, body in rows_of(db, "jobs", ("id", "body")):
-            try:
-                raw[jid] = body.decode("utf-8")
-                jobs[jid] = json.loads(raw[jid])
-            except ODD:
-                name_it(project, f"the record of job {jid}")
+        raw, jobs = _stored_jobs(db, project)
         if start and project["task"] == "classification" and _ready(db):
             good = _good_names(meta)
-            if any(stamp.partition("|")[2] != good and jobs.get(jid) and _measured(project, jobs[jid], good)
+            if any(not _covers(project, stamp, good) and jobs.get(jid) and _measured(project, jobs[jid], good)
                    for jid, stamp in rows_of(db, "missed_scans", ("job", "stamp"))):
                 _late[str(store.v2_dir(project))] = project
                 return
@@ -411,6 +518,7 @@ def refresh(project, *, start=False, stop=None):
             return
         with photo_pages.connection(project) as db:
             scan(db, project, meta, {name: jobs[name] for name in names[first:first + CHUNK]}, raw, True)
+    return _good_names(meta)
 
 
 def refresh_at_start(project):
@@ -431,10 +539,18 @@ def start_reading(app):
         return None
     stop = app.state.inspection_shutdown
 
+    def ended(project, good):
+        """The good label may have been cleared or renamed meanwhile. Under the lock, so that no change falls between."""
+        with store.project_lock(project):
+            if stop.is_set() or _covers(project, "|" + good, _good_names(store.metadata(project)[0])):
+                _late.pop(str(store.v2_dir(project)), None)
+                return True
+
     def run():
         for key, project in list(_late.items()):
             try:
-                refresh(project, stop=stop)
+                while not ended(project, refresh(project, stop=stop)):
+                    pass
             except Exception:
                 logging.getLogger(__name__).exception("The record of missed defects of project %s was not brought up to date "
                                                       "after the start", Path(project["project_dir"]).name)
@@ -606,7 +722,7 @@ def load(project, state, db=None, *, stored=False):
             name_it(project, f"the results of model {model_id}")
             continue
         stamp, live = scans.get(model_id, (None, 0))
-        if stamp is None or stamp.partition("|")[2] != outside:
+        if stamp is None or not _covers(project, stamp, outside):
             unread[model_id] = job
         elif live:
             again[model_id] = job

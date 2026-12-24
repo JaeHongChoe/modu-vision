@@ -38,7 +38,7 @@ from backend.api.v2 import anomaly, detection, durations, import_files, moves, p
 from backend.api.v2.errors import ApiV2Error, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
-from . import duplicate_labels, field_settings
+from . import duplicate_labels, field_settings, missed_evidence
 from . import training_history, training_curves, model_timing
 from . import inspection_region
 from . import approval_revision
@@ -567,6 +567,7 @@ def _detection_threshold_previews(request, project, state, threshold):
                      "모델의 평가 자료와 서버 저장 공간, 쓰기 권한을 확인하십시오.")
 
 
+@missed_evidence.reads_first
 def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", response: Response) -> dict:
     from backend.api import routes_project as projects
     from . import label_requests
@@ -609,9 +610,13 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             if body.normalLabel is not None or (project["task"] == "classification" and body.reviewThreshold is not None):
                 current = store.read_state(project)
                 if body.normalLabel is not None:
+                    missed_evidence.require_read(project, current)
                     label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed)
                 if project["task"] == "classification" and body.reviewThreshold is not None:
                     _refuse_looser_than_training(project, current, body.reviewThreshold)
+                if body.normalLabel is not None:  # Not after the new name is written: the act may start again.
+                    store.set_normal_label(current, _existing_label(current, body.normalLabel))
+                    missed_evidence.require_read(project, current)
             with projects._project_context_mutation(project) as fresh:
                 if reviewed is not None and current_name != fresh["name"]:
                     raise ApiV2Error(412, "revision_changed", approval_revision.message([approval_revision.NAME[1]]))
@@ -633,6 +638,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     state["variant"] = body.variant
                 if "normalLabel" in fields:
                     from .designation import _actor
+                    missed_evidence.require_read(project, state)
                     if body.normalLabel is None:
                         store.set_normal_label(state, None, actor=_actor(request))
                         if not state.get("normalRevision"):
@@ -648,6 +654,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                         store.set_normal_label(state, chosen, actor=_actor(request))
                         state.pop("normalLabelCleared", None)
                     state["explicit_roles"] = True
+                    missed_evidence.require_read(project, state)
                 rule_changed = False
                 for field, default in (("missRateTarget", .05), ("targetReviewShare", .10)):
                     if field in fields:
@@ -1652,6 +1659,7 @@ async def rename_label(project_id: str, label: str, request: Request):
     return await run_in_threadpool(_rename_label, request, project, label, body.name)
 
 
+@missed_evidence.reads_first
 def _rename_label(request: Request, project: dict, label: str, name: str) -> dict:
     with store.project_lock(project):
         state = store.read_state(project)
@@ -1674,6 +1682,9 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
             # A project without a recorded good label reads the role from the name.
             label_requests.refuse_good_class(project, state, old)
         waiting = label_requests.standing(state)
+        if store.normal_label(state) == old:  # Its earlier names stay good, so the good label has one name more.
+            missed_evidence.require_read(project, dict(state, normal_label=new,
+                                                       normal_aliases=[old, *state.get("normal_aliases", [])]))
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":

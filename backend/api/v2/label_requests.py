@@ -198,8 +198,8 @@ def refuse_unread(project):
     """After an update the evaluations are read again. Until that ends every photo counts as one a model may have missed."""
     if missed_evidence.reading(project):
         raise ApiV2Error(409, "missed_defects_unread",
-                         "업데이트한 뒤 저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 불량을 "
-                         "양품으로 바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.")
+                         "저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 사진을 양품으로 "
+                         "바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.")
 
 
 def refuse_missed_to_good(project, state, before, after, db=None):

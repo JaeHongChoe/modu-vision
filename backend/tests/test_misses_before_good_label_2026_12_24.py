@@ -102,7 +102,9 @@ def test_the_first_start_after_an_update_reads_them_after_the_start(sorted_first
         # Until the reading ends, no single person makes a defect good, and a save does not wait for it.
         for reply in (relabel(client, s.base, s.defect, "OK"), make_good(client, s.base, "NG", unsettledMisses=1)):
             assert (reply.status_code, reply.json()["code"]) == (409, "missed_defects_unread"), reply.text
-        assert "잠시 뒤 다시 시도하십시오" in reply.json()["message"]
+        assert reply.json()["message"] == (
+            "저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 사진을 양품으로 바꿀 수 없습니다. "
+            "잠시 뒤 다시 시도하십시오.")
         relabel(client, s.base, s.good, None).raise_for_status()
         relabel(client, s.base, s.good, "NG").raise_for_status()
         # The numbers of a stored evaluation, which a start asks for as well, need only what is recorded.
