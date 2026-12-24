@@ -287,10 +287,11 @@ export function DetectionEditor({
   const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
   const stageLocked = unavailable || separateDrafts;
   const editingProposal = Boolean(review.editBox);
-  /** 지금 끈 것을 받지 않지만 기다리면 풀리는 이유. 나머지는 그리지 못하는 까닭이 화면에 있다. */
+  /** 그리지 못하는 다른 까닭이 있다. 여기서 따로 말하지 않는다. */
   const saidElsewhere = Boolean(
     photo?.inputIssue || outdated || managingClasses || hideBoxes || separateDrafts || !cls,
   );
+  /** 지금 끈 것을 받지 않지만 기다리면 풀리는 이유 */
   const early: EarlyCause | null = saidElsewhere
     ? null
     : loading
