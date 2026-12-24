@@ -154,10 +154,14 @@ for (const size of SIZES) {
         // 첫 표시로 돌아가 다시 누르면, 이미 본 표시를 지나 남은 표시를 연다
         await previous.click();
         await expect(steps).toContainText('지울 표시 1/3');
-        for (let i = 0; i < 12; i++) {
-          await confirm.click();
-          await second.waitForTimeout(100);
-        }
+        // 읽는 시간 안에서 이어 누른 것은 한 번으로 친다
+        await confirm.evaluate(async (button: HTMLButtonElement) => {
+          const start = performance.now();
+          while (performance.now() - start < 500) {
+            button.click();
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          }
+        });
         await expect(steps).toContainText('지울 표시 3/3');
         await untouched();
         await expect(next).toBeDisabled();
