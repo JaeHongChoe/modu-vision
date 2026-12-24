@@ -2,7 +2,7 @@ import { ReportButton } from '../result/ReportButton';
 import { permission } from '../../messages.access';
 import { modelNumber } from '../../domain/modelNames';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ApiError,
   useImportTranscripts,
@@ -10,6 +10,7 @@ import {
   useMarkStep,
   useReadPhoto,
   useReader,
+  useReaders,
   useReadingPhotos,
   useSiteApi,
   useTranscript,
@@ -24,13 +25,15 @@ import { Card } from '../../components/Card';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
 import { ResultHero } from '../../components/ResultHero';
-import { percent } from '../../domain/reading';
+import { percent, readerResultPath } from '../../domain/reading';
 import { heroes } from '../../messages.review';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { saveBlob } from '../../domain/download';
+import { csvBlob, readCsv, type CsvText } from '../../domain/csvText';
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
+import { transcriptFile } from '../../messages.smallrows';
 import { usePageTitle } from '../../usePageTitle';
 import { ruleSummary } from './RuleEditor';
 import { Readings, VerdictWord } from './Readings';
@@ -53,15 +56,30 @@ export function ReadingResult({ project }: { project: Project }) {
       if (!project.reached.includes('result')) markStep.mutate('result');
     }
   }, [project.reached, markStep]);
-  const modelId = project.activeModelId ?? project.latestModelId ?? null;
+  const [params] = useSearchParams();
+  const requested = params.get('reader');
+  const readers = useReaders(project.id);
+  const activeId = readers.data?.activeModelId;
+  const selected = requested ?? activeId ?? project.latestModelId ?? null;
+  const modelId =
+    selected && /^[\w-]+$/.test(selected) && readers.data?.items.some(({ id }) => id === selected)
+      ? selected
+      : null;
   const reader = useReader(project.id, modelId);
   const photos = useReadingPhotos(project.id);
 
-  if (!modelId)
+  if (readers.isError)
+    return <ErrorBlock message={M.train.readers.failed} onRetry={() => void readers.refetch()} />;
+  if (readers.isPending) return <LoadingBlock text={common.loading} />;
+  if (!modelId || (reader.data && reader.data.modelId !== modelId))
     return (
       <section className="screen">
         <PageHeading>{R.title}</PageHeading>
-        <WarningBox tone="warn" title={R.noReader} body={R.noReaderBody}>
+        <WarningBox
+          tone="warn"
+          title={R.noReader}
+          body={selected === null ? R.noReaderBody : R.unavailable}
+        >
           <Button size="sm" onClick={() => navigate(`/p/${project.id}/train`)}>
             {R.toTrain}
           </Button>
@@ -70,13 +88,16 @@ export function ReadingResult({ project }: { project: Project }) {
     );
   if (reader.isError)
     return <ErrorBlock message={common.projectLoadFailed} onRetry={() => void reader.refetch()} />;
+  if (photos.isError)
+    return <ErrorBlock message={common.projectLoadFailed} onRetry={() => void photos.refetch()} />;
   if (!reader.data || photos.isPending) return <LoadingBlock text={common.loading} />;
   const rec = reader.data;
+  const active = activeId === modelId;
 
   return (
-    <section className="screen reading-result">
+    <section className="screen reading-result" key={modelId}>
       <ReadingHero project={project} rec={rec} />
-      <ReaderSummary rec={rec} />
+      <ReaderSummary rec={rec} active={active} activeId={activeId} />
       <ReportButton
         key={modelId}
         projectId={project.id}
@@ -87,19 +108,40 @@ export function ReadingResult({ project }: { project: Project }) {
       <Transcripts projectId={project.id} modelId={modelId} rec={rec} photos={photos.data ?? []} />
       <Card pad className="stack">
         <h2 className="h3">{R.useTitle}</h2>
-        <p className="small">{R.useLead}</p>
-        <div className="row">
-          <Button variant="primary" onClick={() => navigate(`/p/${project.id}/operate/inspect`)}>
-            {R.toInspect}
-          </Button>
-          <Button onClick={() => navigate(`/p/${project.id}/operate/inspect/watch`)}>
-            {R.toWatch}
-          </Button>
-          <Button onClick={() => navigate(`/p/${project.id}/operate/model/package`)}>
-            {R.toPackage}
-          </Button>
-        </div>
-        <p className="small muted">{R.packageNote}</p>
+        {active ? (
+          <>
+            <p className="small">{R.useLead}</p>
+            <div className="row">
+              <Button
+                variant="primary"
+                onClick={() => navigate(`/p/${project.id}/operate/inspect`)}
+              >
+                {R.toInspect}
+              </Button>
+              <Button onClick={() => navigate(`/p/${project.id}/operate/inspect/watch`)}>
+                {R.toWatch}
+              </Button>
+              <Button onClick={() => navigate(`/p/${project.id}/operate/model/package`)}>
+                {R.toPackage}
+              </Button>
+            </div>
+            <p className="small muted">{R.packageNote}</p>
+          </>
+        ) : (
+          <>
+            <p className="small">{activeId ? R.selectReader : R.noActive}</p>
+            <div className="row">
+              <Button variant="primary" onClick={() => navigate(`/p/${project.id}/train`)}>
+                {R.toTrain}
+              </Button>
+              {activeId && (
+                <Button onClick={() => navigate(readerResultPath(project.id, activeId))}>
+                  {R.openActive}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
       </Card>
     </section>
   );
@@ -130,12 +172,20 @@ function ReadingHero({ project, rec }: { project: Project; rec: ReaderRecord }) 
   );
 }
 
-function ReaderSummary({ rec }: { rec: ReaderRecord }) {
+function ReaderSummary({
+  rec,
+  active,
+  activeId,
+}: {
+  rec: ReaderRecord;
+  active: boolean;
+  activeId?: string | null;
+}) {
   const off = rec.regions.some((r) => r.threshold === null);
   return (
     <Card pad className="stack" aria-labelledby="reader-title">
       <h2 id="reader-title" className="h3">
-        {R.readerTitle}
+        {active ? R.readerTitle : R.selectedTitle}
       </h2>
       <p>
         {R.readerLine(
@@ -144,6 +194,9 @@ function ReaderSummary({ rec }: { rec: ReaderRecord }) {
           engineName(rec.recognizer),
         )}
       </p>
+      {!active && (
+        <p role="status">{activeId ? R.selectedLead(modelNumber(activeId)) : R.noActive}</p>
+      )}
       <p className="small muted">
         {rec.enhanced ? R.enhancedOn : R.enhancedOff} · {rec.automatic ? R.autoLine : R.fixedLine} ·{' '}
         {R.sizeLine(rec.size[0], rec.size[1])}
@@ -235,25 +288,41 @@ function Transcripts({
   rec: ReaderRecord;
   photos: ReadingPhoto[];
 }) {
-  const [photoId, setPhotoId] = useState('');
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('photo');
+  const [chosen, setChosen] = useState<string | null>(null);
+  const photoId = requested ?? chosen ?? photos[0]?.id;
+  const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!photoId && photos[0]) setPhotoId(photos[0].id);
-  }, [photos, photoId]);
+    if (requested === null) return;
+    const frame = requestAnimationFrame(() => title.current?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [requested]);
+  const select = (id: string) => {
+    if (requested === null) setChosen(id);
+    else setParams({ reader: modelId, photo: id }, { replace: true });
+  };
   const photo = photos.find((p) => p.id === photoId) ?? null;
   return (
     <Card pad className="stack" aria-labelledby="tr-title">
-      <h2 id="tr-title" className="h3">
+      <h2 ref={title} id="tr-title" className="h3">
         {R.transcriptTitle}
       </h2>
       <p className="small">{R.transcriptLead}</p>
+      {!photo && photoId !== undefined && <FormError>{R.transcriptPhotoMissing}</FormError>}
       <div className="field">
         <label htmlFor="tr-photo">{R.transcriptPhoto}</label>
         <select
           id="tr-photo"
           className="select"
-          value={photoId}
-          onChange={(e) => setPhotoId(e.target.value)}
+          value={photo?.id ?? ''}
+          onChange={(e) => select(e.target.value)}
         >
+          {!photo && (
+            <option value="" disabled>
+              {R.transcriptPhotoPick}
+            </option>
+          )}
           {photos.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -398,6 +467,7 @@ function CsvImport({
   const imp = useImportTranscripts(projectId, modelId);
   const site = useSiteApi();
   const [building, setBuilding] = useState(false);
+  const [readAs, setReadAs] = useState<CsvText['encoding'] | 'unreadable' | null>(null);
   // 서식: 사진마다 영역 수만큼 줄을 만들고 수정 번호는 지금 서버의 값을 읽어 채운다.
   const template = async () => {
     setBuilding(true);
@@ -407,10 +477,7 @@ function CsvImport({
         const t = await site.getTranscript(projectId, modelId, p.id);
         for (let i = 1; i <= rec.regions.length; i++) lines.push(`${p.id},${i},,${t.revision}`);
       }
-      saveBlob(
-        new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }),
-        'transcripts.csv',
-      );
+      saveBlob(csvBlob(lines), 'transcripts.csv');
     } finally {
       setBuilding(false);
     }
@@ -419,7 +486,11 @@ function CsvImport({
   const pick = () =>
     void pickFiles({ directory: false }).then(async (files) => {
       const f = files[0];
-      if (f) imp.mutate(await f.text());
+      if (!f) return;
+      const csv = readCsv(await f.arrayBuffer());
+      setReadAs(csv?.encoding ?? 'unreadable');
+      if (csv) imp.mutate(csv.text);
+      else imp.reset();
     });
   return (
     <div className="stack">
@@ -436,6 +507,8 @@ function CsvImport({
       <p className="small muted">{R.importTemplateNote}</p>
       {!manage && <p className="small muted">{permission.manage}</p>}
       {imp.data && <p role="status">{R.importDone(imp.data.draftPhotos)}</p>}
+      {imp.data && readAs === 'cp949' && <p role="status">{transcriptFile.readAsCp949}</p>}
+      {readAs === 'unreadable' && <FormError>{transcriptFile.unreadable}</FormError>}
       {imp.isError && <FormError>{error?.message ?? R.readFailed}</FormError>}
     </div>
   );

@@ -31,7 +31,35 @@ MODES = ("modbus-server", "modbus-client", "opcua-server", "melsec-3e", "melsec-
          "ethernet-ip-io")
 
 
+def _ephemeral_floor():
+    """Lowest port the system hands out for port 0 and outgoing connections."""
+    try:
+        return int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 49152  # Windows and macOS default dynamic range
+
+
+_PORTS = random.Random()
+
+
 def free_port(kind=socket.SOCK_STREAM):
+    """A port for a listener that a test starts later (often in another process).
+
+    A port from bind(port 0) is released before its listener binds it, and the system can hand the
+    same number to the next bind(port 0) or outgoing connection on a busy shared machine (a fault
+    proxy once bound the gateway's own port and relayed to itself). Ports are therefore taken
+    below the ephemeral range, where neither can land, and checked to be unused now.
+    """
+    floor = _ephemeral_floor()
+    if floor > 21000:
+        for _ in range(200):
+            port = _PORTS.randrange(20000, min(floor, 32768))
+            with socket.socket(socket.AF_INET, kind) as sock:
+                try:
+                    sock.bind(("127.0.0.1", port))
+                except OSError:
+                    continue
+                return port
     with socket.socket(socket.AF_INET, kind) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
@@ -48,8 +76,21 @@ class InferenceStub:
 
     FRAME = re.compile(rb"modu-test part=(\d+) token=(\S+) want=(\w+)")
 
-    def __init__(self):
+    def __init__(self, *, tls_dir=None):
+        self.tls = None
+        self.ca = None
+        if tls_dir is not None:
+            import ssl
+            from test_doctor import _authority, _leaf
+            tls_dir.mkdir(parents=True, exist_ok=True)
+            authority = _authority(tls_dir, "line-ca")
+            self.ca = str(tls_dir / "line-ca.pem")
+            self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.tls.load_cert_chain(*_leaf(tls_dir, "server", authority))
         self.records = []
+        # The server's commissioning window: the open run, and every open, renewal and close in order.
+        self.window = None
+        self.windows = []
         self.mode = "ok"
         self.delay = 0.0
         # Verdict for a frame that is not a test frame (a real camera image): recheck unless set.
@@ -61,7 +102,9 @@ class InferenceStub:
 
     @property
     def url(self):
-        return f"http://127.0.0.1:{self.port}/api/v2/projects/p/models/operating/infer"
+        scheme = "https" if self.tls else "http"
+        host = self.server.server_address[0] if self.server else "localhost"
+        return f"{scheme}://{host}:{self.port}/api/v2/projects/p/models/operating/infer"
 
     def start(self):
         stub = self
@@ -76,6 +119,26 @@ class InferenceStub:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
                 received = time.monotonic()
+                if body == b"--modu-doctor--\r\n":
+                    self.send_response(422)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if urlsplit(self.path).path.endswith("/line-commissioning"):
+                    request = json.loads(body)
+                    with stub.lock:
+                        stub.windows.append((request["run"], request["seconds"]))
+                        if request["seconds"] > 0:
+                            stub.window = request["run"]
+                        elif stub.window == request["run"]:
+                            stub.window = None
+                    payload = json.dumps({"run": request["run"], "open": request["seconds"] > 0}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 if stub.mode == "unavailable":
                     self.send_response(503)
                     self.send_header("Content-Length", "0")
@@ -92,16 +155,26 @@ class InferenceStub:
                 match = stub.FRAME.search(data)
                 want = match.group(3).decode() if match else stub.default_want
                 verdict = {"pass": "합격", "reject": "불합격"}.get(want, "재검")
+                reasons = []
+                run = query.get("commissioningRun", [None])[0]
+                if run and stub.window != run:
+                    # As the server does: a commissioning request outside its window is never a pass.
+                    verdict, reasons = "재검", ["commissioning_closed"]
                 decision = hashlib.sha256(key.encode()).hexdigest()[:32]
-                record = {"key": key, "part": part, "decision": decision, "verdict": verdict,
+                record = {"key": key, "part": part, "decision": decision, "verdict": verdict, "commissioning": run,
                           "photo": hashlib.sha256(data).hexdigest(), "is_jpeg": data[:2] == b"\xff\xd8",
                           "frame_part": match.group(1).decode() if match else None,
                           "frame_token": match.group(2).decode() if match else None,
                           "received": received, "answered": time.monotonic()}
                 with stub.lock:
                     stub.records.append(record)
-                payload = json.dumps({"verdict": verdict, "reasons": [], "regions": [], "decisionId": decision,
-                                      "photoHash": hashlib.sha256(data).hexdigest()}).encode()
+                # As the server does: the answer names the part stored for the request key.
+                answer = {"verdict": verdict, "reasons": reasons, "regions": [], "decisionId": decision,
+                          "modelId": "test", "modelVersion": "v1", "policyVersion": "v2",
+                          "photoHash": hashlib.sha256(data).hexdigest(), "partId": part}
+                if run:
+                    answer["commissioningRun"] = run
+                payload = json.dumps(answer).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -109,6 +182,8 @@ class InferenceStub:
                 self.wfile.write(payload)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        if self.tls:
+            self.server.socket = self.tls.wrap_socket(self.server.socket, server_side=True)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -126,6 +201,12 @@ class InferenceStub:
 
 
 # --------------------------------------------------------------------------- network faults
+
+# Windows repeats a refused loopback connection for about two seconds before it reports the refusal. A relay
+# that waits so long keeps connections the PLC has given up, and delivers their old writes to the next gateway
+# process. A network refuses at once; a gateway that listens answers within milliseconds.
+CONNECT_LIMIT = .25 if os.name == "nt" else None
+
 
 class FaultProxy:
     """TCP relay with faults per direction. "up" is toward the listening side, "down" back.
@@ -150,6 +231,9 @@ class FaultProxy:
     async def start(self, port=0):
         self.server = await asyncio.start_server(self._accept, "127.0.0.1", port or self.port or 0)
         self.port = self.server.sockets[0].getsockname()[1]
+        if self.port == self.target_port:  # a relay to itself would multiply connections until EMFILE
+            await self.stop()
+            raise OSError(f"fault proxy got its own target port {self.port}")
         return self
 
     async def stop(self):
@@ -174,8 +258,9 @@ class FaultProxy:
 
     async def _accept(self, reader, writer):
         try:
-            target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
-        except OSError:
+            async with asyncio.timeout(CONNECT_LIMIT):
+                target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
+        except OSError:  # TimeoutError included
             writer.transport.abort()
             return
         self.links.update((writer, target_writer))
@@ -700,7 +785,7 @@ class SpoolCamera:
         final = self.spool / f"{token}.jpg"
         if final.exists() or (self.spool / "inspected" / f"{token}.jpg").exists():
             # A second frame for the same token: the collector marks the part ambiguous.
-            (self.spool / f"{token}.ambiguous").write_text("2")
+            (self.spool / f"{token}.ambiguous").write_text("2", encoding="utf-8")
             temporary.unlink()
             return
         os.replace(temporary, final)
@@ -709,7 +794,7 @@ class SpoolCamera:
         seen = None
         while not self.stop_event.is_set():
             try:
-                armed = json.loads((self.spool / "armed.json").read_text())
+                armed = json.loads((self.spool / "armed.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 armed = {}
             token = armed.get("token")
@@ -742,6 +827,19 @@ def toml_value(value):
     return json.dumps(str(value))
 
 
+# SIGTERM ends a Windows process at once. The service host asks for a stop with an event instead, and the
+# gateway finishes its work: do the same when standard input closes.
+WINDOWS_HOST = """
+import asyncio, os, pathlib, sys, threading
+import gateway
+stop = threading.Event()
+threading.Thread(target=lambda: (sys.stdin.buffer.read(), stop.set()), daemon=True).start()
+sys.stderr.reconfigure(encoding="utf-8")
+gateway.configure_logging()
+asyncio.run(gateway.run(gateway.load(pathlib.Path(sys.argv[1])), stop, os.environ.get(gateway.COMMISSIONING_ENV)))
+"""
+
+
 class GatewayProcess:
     """The real gateway entry point in its own process, so it can be killed with SIGKILL."""
 
@@ -749,14 +847,18 @@ class GatewayProcess:
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.config = self.workdir / "site.toml"
-        self.config.write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in settings.items() if v is not None))
+        self.config.write_text("".join(f"{k} = {toml_value(v)}\n" for k, v in settings.items() if v is not None), encoding="utf-8")
         self.log = self.workdir / "gateway.log"
         self.clock_file = clock_file
         self.process = None
         self.starts = 0
 
-    def start(self):
+    def start(self, commissioning=None):
+        """``commissioning`` starts the gateway in commissioning mode, as the service start does."""
         env = dict(os.environ)
+        env.pop("MODU_LINE_COMMISSIONING", None)
+        if commissioning:
+            env["MODU_LINE_COMMISSIONING"] = commissioning
         paths = [str(INTEGRATIONS / "python"), str(INTEGRATIONS / "gateway")]
         if self.clock_file:
             paths.insert(0, str(Path(__file__).resolve().parent / "clockjump"))
@@ -764,18 +866,24 @@ class GatewayProcess:
         env["PYTHONPATH"] = os.pathsep.join(paths + [p for p in sys.path if p and "site-packages" in p])
         env["MODU_LINE_KEY"] = "loopback-test-key"
         env["PYTHONUNBUFFERED"] = "1"
-        handle = self.log.open("a")
+        handle = self.log.open("a", encoding="utf-8")
         handle.write(f"--- start {self.starts}\n")
         handle.flush()
-        self.process = subprocess.Popen([sys.executable, str(GATEWAY), str(self.config)], env=env,
+        entry = [sys.executable, str(GATEWAY), str(self.config)]
+        if os.name == "nt":
+            entry = [sys.executable, "-c", WINDOWS_HOST, str(self.config)]
+        self.process = subprocess.Popen(entry, env=env, stdin=subprocess.PIPE if os.name == "nt" else None,
                                         stdout=handle, stderr=subprocess.STDOUT, cwd=str(self.workdir))
         handle.close()
         self.starts += 1
         return self
 
-    def kill(self, sig=signal.SIGKILL):
+    def kill(self, sig=None):
         if self.process and self.process.poll() is None:
-            self.process.send_signal(sig)
+            if sig is None:
+                self.process.kill()
+            else:
+                self.process.send_signal(sig)
             try:
                 self.process.wait(5)
             except subprocess.TimeoutExpired:
@@ -783,10 +891,16 @@ class GatewayProcess:
                 self.process.wait(5)
 
     def stop(self):
+        if os.name == "nt" and self.process and self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                pass  # kill() below ends it, as after an unanswered SIGTERM
         self.kill(signal.SIGTERM)
 
     def lines(self):
-        return self.log.read_text(errors="replace").splitlines() if self.log.exists() else []
+        return self.log.read_text(errors="replace", encoding="utf-8").splitlines() if self.log.exists() else []
 
 
 # --------------------------------------------------------------------------- ladder
@@ -816,15 +930,19 @@ class Ladder:
         self.latencies = []
 
     async def __aenter__(self):
+        self.stopping = False
         self.task = asyncio.create_task(self._heartbeat())
         return self
 
     async def __aexit__(self, *exc):
+        # A pending pymodbus write can translate cancellation to a normal
+        # communication error, which send() deliberately tolerates during a test.
+        self.stopping = True
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
 
     async def _heartbeat(self):
-        while True:
+        while not self.stopping:
             if not self.freeze:
                 self.beat = (self.beat + 1) % 65536
             await self.send()
@@ -954,13 +1072,13 @@ class Line:
         self.status_file = status_file
 
     async def __aenter__(self):
-        self.stub = InferenceStub().start()
+        self.stub = InferenceStub(tls_dir=self.workdir / "tls" if os.name == "nt" else None).start()
         self.end = await plc_end(self.mode, self.plc_security).start()
         host, port = self.end.gateway_endpoint()
         self.spool = self.workdir / "spool"
         self.camera = SpoolCamera(self.spool, self.plan).start()
         settings = {"mode": self.mode, "host": host, "port": port, "inference_url": self.stub.url,
-                    "spool": str(self.spool), "poll": self.poll, "watchdog": self.watchdog,
+                    "certificate": self.stub.ca, "spool": str(self.spool), "poll": self.poll, "watchdog": self.watchdog,
                     "deadline": self.deadline,
                     "status_file": str(self.workdir / "status.json") if self.status_file else None,
                     **getattr(self.end, "gateway_settings", dict)(), **self.extra_settings}

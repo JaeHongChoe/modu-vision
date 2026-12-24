@@ -1,4 +1,4 @@
-import { type InfiniteData, QueryClient } from '@tanstack/react-query';
+import { type InfiniteData, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import {
   patchInspectionRows,
@@ -36,6 +36,91 @@ describe('새로 읽은 종류별 수', () => {
 });
 
 describe('확정 한 건의 목록 갱신', () => {
+  it.each([true, false])(
+    '되돌린 뒤 다시 읽은 오늘 요약을 예약 갱신이 덮지 않는다 (응답 대기 %s)',
+    async (slow) => {
+      vi.useFakeTimers();
+      const qc = new QueryClient();
+      const queryKey = ['home'];
+      qc.setQueryData(queryKey, [3]);
+      let finish!: () => void;
+      const secondPage = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const read = vi.fn(async () => {
+        await secondPage;
+        return [1, 0];
+      });
+      read.mockRejectedValueOnce(new Error('연결 끊김'));
+      const home = new QueryObserver(qc, {
+        queryKey,
+        queryFn: read,
+        retry: false,
+        staleTime: Infinity,
+      });
+      const unsubscribe = home.subscribe(() => undefined);
+      try {
+        settleDecision(qc, 'p', 'a', row(1));
+        expect((await home.refetch()).isError).toBe(true);
+        const retry = home.refetch();
+        if (!slow) {
+          finish();
+          await retry;
+        }
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(read).toHaveBeenCalledTimes(2);
+        finish();
+        await retry;
+        expect(home.getCurrentResult()).toMatchObject({
+          data: [1, 0],
+          isSuccess: true,
+          isFetching: false,
+        });
+      } finally {
+        finish();
+        unsubscribe();
+        qc.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('확정 전에 시작한 오늘 요약은 두 번째 쪽을 기다리고 있어도 새로 읽는다', async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    let finish!: () => void;
+    let first!: AbortSignal;
+    const oldPage = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const home = new QueryObserver(qc, {
+      queryKey: ['home'],
+      queryFn: async ({ signal }) => {
+        if (!first) {
+          first = signal;
+          await oldPage;
+          return [2, 1];
+        }
+        return [1, 1];
+      },
+    });
+    const unsubscribe = home.subscribe(() => undefined);
+    try {
+      settleDecision(qc, 'p', 'a', row(1, { decision: 'NG' }));
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(first.aborted).toBe(true);
+      expect(home.getCurrentResult().data).toEqual([1, 1]);
+      finish();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(home.getCurrentResult().data).toEqual([1, 1]);
+    } finally {
+      finish();
+      unsubscribe();
+      qc.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('연속 확정 때는 검사별로 마지막 요약을 읽고 거절과 되돌리기는 바로 읽는다', () => {
     vi.useFakeTimers();
     try {
@@ -51,13 +136,14 @@ describe('확정 한 건의 목록 갱신', () => {
       qc.setQueryData(key, { reviewCount: 220 });
       const first = row(1, { decision: 'NG', decisionRevision: 1 });
       settleDecision(qc, 'p', 'b', first);
+      // 확정 보호 때문에 연속 확정은 0.4초 + 사진 그리기 간격으로 온다: 그래도 요약은 마지막 뒤 한 번만 읽는다
       for (let i = 1; i <= 105; i++) {
         settleDecision(qc, 'p', 'a', { ...first, id: i });
-        vi.advanceTimersByTime(120);
+        vi.advanceTimersByTime(600);
       }
       expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
       expect(summaries()).toEqual(['b']);
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(1000);
       expect(summaries()).toEqual(['b', 'a']);
       settleDecision(qc, 'p', 'a', first);
       settleDecision(qc, 'p', 'a', row(1));

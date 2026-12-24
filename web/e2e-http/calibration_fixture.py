@@ -50,17 +50,18 @@ def deleted_review(project, now, receipt):
                                  time=at, name=f"review-{i}.png", photoHash=digest, runId=run, rowId=1,
                                  reasons=[], fieldAssignment=assignment, humanVerdict="NG" if i else None,
                                  modelVerdict="NG" if i else "REVIEW", verdict="불합격" if i else "재검",
-                                 overrideHistory=[dict(at=at, actor="first", decision="NG")] if i else []))
+                                 overrideHistory=[dict(pid=1, revision=1, event="decision", previous=None, at=at, actor="first",
+                                                       decision="NG")] if i else []))
 
 
 def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, paused=False, conflict=False,
-         deleted=False):
+         deleted=False, caught=False):
     from backend.tests.test_operating_model import mark_designated
 
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
-        project_id = classification(api, project_dir)
+        project_id = classification(api, project_dir, caught=caught)
     finally:
         api.close()
     project = project_of(project_dir, project_id)
@@ -88,11 +89,13 @@ def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, p
                 at = (now - timedelta(minutes=len(rows))).isoformat()
                 ledger.save(db, dict(receipt, decisionId="duplicate", time=at, modelId=MODEL, project=project_id, reasons=[],
                                      photoHash=f"{0:064x}", humanVerdict="NG", modelVerdict="REVIEW",
-                                     overrideHistory=[dict(at=at, decision="NG")], prediction="OK", score=.99,
+                                     overrideHistory=[dict(pid=1, revision=1, event="decision", previous=None, at=at, decision="NG",
+                                                           actor="inspector")], prediction="OK", score=.99,
                                      verdict="불합격", name="repeat.png"))
             ledger.save(db, dict(receipt, decisionId=f"line-{i}", time=at, modelId=MODEL, project=project_id, reasons=[],
                                  photoHash=f"{i:064x}", humanVerdict=truth, modelVerdict="REVIEW",
-                                 overrideHistory=[dict(at=at, decision=truth, actor="inspector")],
+                                 overrideHistory=[dict(pid=i, revision=1, event="decision", previous=None, at=at, decision=truth,
+                                                      actor="inspector")],
                                  prediction=prediction, score=score, verdict="합격" if truth == "OK" else "불합격",
                                  name=f"line-{i:04}.png"))
     if deleted:
@@ -109,4 +112,5 @@ elif __name__ == "__main__":
     print(json.dumps(dict(project=seed(sys.argv[1], no_safe_cutoff="--hold" in sys.argv,
                                        only_good="--good" in sys.argv, perfect="--perfect" in sys.argv,
                                        deleted="--deleted-review" in sys.argv,
-                                       paused="--paused" in sys.argv, conflict="--conflict" in sys.argv), model=MODEL)))
+                                       paused="--paused" in sys.argv, conflict="--conflict" in sys.argv,
+                                       caught="--caught" in sys.argv), model=MODEL)))

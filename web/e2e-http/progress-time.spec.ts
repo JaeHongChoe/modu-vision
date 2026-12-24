@@ -2,7 +2,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { resultInspection } from '../e2e/result-actions';
 import { partImage, writeInspectionPhotos } from './images';
-import { api, backend, sleep, token, upload } from './site-helpers';
+import { api, backend, confirmScratchStart, sleep, token, upload } from './site-helpers';
 import type { SearchJob } from '../src/api/training';
 import type { InspectionRun } from '../src/api/inspection';
 
@@ -53,10 +53,27 @@ async function stagePositions(page: Page, timeout: number) {
 }
 
 /** 화면의 남은 시간 문장이 서버가 준 근거와 맞는지 */
-function agrees(text: string, basis: string | undefined) {
-  if (basis === 'estimating') return text.includes('남은 시간 계산 중');
-  if (basis === 'finishing') return text.includes('마무리하는 중');
-  if (basis === 'pace') return LEFT.test(text) && text.includes('지금까지의 진행 속도 기준');
+function agrees(text: string, job: SearchJob) {
+  const basis = job.timeEstimate?.basis;
+  const progress = job.candidates.find((c) => c.state === 'training')?.progress;
+  if (progress?.state === 'done') return text.includes('후보 검증 결과 확인 중 · 남은 시간 미정');
+  if (basis === 'estimating') {
+    if ((job.elapsedSeconds ?? 0) < 30) return text.includes('남은 시간 계산 중');
+    if (job.candidates.some((c) => c.state === 'queued'))
+      return text.includes('전체 남은 시간 미정 · 다음 후보의 소요 시간을 아직 알 수 없습니다.');
+    return text.includes(
+      progress?.stage === 'training'
+        ? '남은 시간 미정 · 회차별 진행 기록이 더 필요합니다.'
+        : '남은 시간 미정 · 첫 학습 기록을 기다립니다.',
+    );
+  }
+  if (basis === 'finishing') return text.includes('모델 검증·저장 중 · 남은 시간 미정');
+  if (basis === 'pace')
+    return (
+      LEFT.test(text) &&
+      text.includes('지금까지의 진행 속도 기준') &&
+      text.includes('최종 검증·저장 시간 제외')
+    );
   if (basis === 'history') return LEFT.test(text) && text.includes('같은 조건의 지난 학습 기준');
   return true;
 }
@@ -71,13 +88,14 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
 
   // 1. 자동 학습: 전체 경과·남은 시간, 지금 후보의 시간, 서버에서 이어진다는 안내
   await page.goto(`/p/${projectId}/train`);
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중', {
     timeout: 60_000,
   });
   const time = page.getByTestId('training-time');
   await expect(time).toContainText(/전체 경과 시간 \d\d:\d\d/);
-  await expect(time).toContainText(/남은 시간 계산 중|남음|마무리하는 중/);
+  await expect(time).toContainText(/남은 시간 계산 중|남음|남은 시간 미정/);
   await expect(
     page.getByText(
       '이 화면을 닫거나 서버가 다시 시작되어도 자동 학습은 서버에서 남은 후보를 이어서 학습합니다.',
@@ -98,6 +116,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
       expect(text).toContain('장치가 배정되면 남은 시간을 계산합니다.');
       expect(text).not.toMatch(LEFT);
       expect(text).not.toContain('마무리하는 중');
+      expect(text).not.toContain('모델 검증·저장 중');
       if (before.candidates.some((c) => c.state === 'training' && c.progress?.state === 'queued')) {
         expect(before.timeEstimate?.basis).toBe('estimating');
         expect(before.timeEstimate?.remainingSeconds).toBeNull();
@@ -107,10 +126,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
     }
     const after = await api<SearchJob>(`/projects/${projectId}/jobs/${searchId}`);
     if (before.timeEstimate?.basis === after.timeEstimate?.basis) {
-      expect(
-        agrees(text, after.timeEstimate?.basis),
-        `${text} ↔ ${after.timeEstimate?.basis}`,
-      ).toBe(true);
+      expect(agrees(text, after), `${text} ↔ ${after.timeEstimate?.basis}`).toBe(true);
       matched += 1;
       sawNumber ||= LEFT.test(text);
     }
@@ -119,12 +135,13 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
   expect(matched).toBeGreaterThan(0);
   // 후보 시험 화면도 같은 서버 값을 보인다
   await page.goto(`/p/${projectId}/train/advanced/search`);
+  await confirmScratchStart(page);
   const search = page.locator('#main').getByRole('region', { name: '후보 시험' });
   const searchTime = search.getByTestId('search-time');
   const state = (await api<SearchJob>(`/projects/${projectId}/jobs/${searchId}`)).state;
   if (['queued', 'running'].includes(state)) {
     await expect(searchTime).toContainText(/전체 경과 시간 \d\d:\d\d/);
-    await expect(searchTime).toContainText(/남은 시간 계산 중|남음|마무리하는 중/);
+    await expect(searchTime).toContainText(/남은 시간 계산 중|남음|남은 시간 미정/);
   }
   // 끝나면 결과로 간다. 끝난 자동 학습은 지난 시간만 남고 남은 시간은 말하지 않는다.
   // 기다리는 동안 단계 표시가 앞으로만 가는지 본다 (후보가 바뀌어도 첫 칸으로 돌아가지 않는다)
