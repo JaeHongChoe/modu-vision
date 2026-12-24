@@ -676,7 +676,8 @@ def unread(project, root):
     Only an inspection that is gone has nothing left: the look at its own folder answers "not found", and the folder
     that holds the project's inspections can be read and does not name it. Every other answer of that look (no
     permission, an input or output error, a name that cannot be resolved) says nothing about the inspection, and neither
-    does an error of the folder above it: a stop stays open and a live inspection goes on, as for a folder that is there."""
+    does an error of the folder above it: a stop stays open and a live inspection goes on, as for a folder that
+    is there."""
     if ledger().get(root.name).state != "stopping" and not json.loads(
             registered_job(project, root.name)["spec_json"]).get("watch"):
         return False
