@@ -1212,12 +1212,15 @@ def unanswered_regions(regions, reader):
 def part_check(history, photo=None):
     """Who checked the part itself instead of the photo, for the decision that stands after ``history``: the one
     the photo names (``reviewer``, ``reviewedAt``), or for a line record its last entry. An undo can leave an
-    earlier decision standing; its basis is then the one to show."""
+    earlier decision standing; its basis is then the one to show. The history of a line record is given as it is kept: of
+    a last entry that ``history_entries`` does not take, nobody can say what stands after it."""
     last = history[-1] if history else None
     if photo is not None:
         stands = dict(actor=photo.get("reviewer"), at=photo.get("reviewedAt")) if photo.get("decision") else None
+    elif history_entries.of_line(last, len(history or [])):
+        stands = last.get("restored")
     else:
-        stands = last.get("restored") if isinstance(last, dict) else None
+        return None
     if photo is not None or stands:
         last = next((e for e in reversed(history or []) if stands and isinstance(e, dict) and e.get("partChecked")
                      and (e.get("actor"), e.get("at")) == (stands.get("actor"), stands.get("at"))), None)
@@ -1320,17 +1323,18 @@ def decision_response(request, project, rows, limit, format):
     for row in rows:
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
         row["overrideHistory"] = shown_history(row.get("overrideHistory"))   # one damaged record takes no list from the others
-        basis = opinion_basis(row, review_state)   # of the entries as they are kept, like ``ended``
+        # Both of the entries as they are kept, like ``ended``.
+        basis = opinion_basis(row, review_state)
+        checked = part_check(row["overrideHistory"]) if row.get("source") == "api" else row.get("partCheck")
         show_verdict(row, review_state)
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
         for key in OWN_FACTS:
             row.pop(key, None)
-        if row.get("source") == "api":
-            row.pop("partCheck", None)
-            if checked := part_check(row.get("overrideHistory")):
-                row["partCheck"] = checked
+        row.pop("partCheck", None)
+        if checked:
+            row["partCheck"] = checked
         if basis:
             row["secondOpinionBasis"] = basis
         if reader:
