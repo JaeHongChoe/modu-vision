@@ -80,7 +80,9 @@ class Floor:
 
     def told(self):
         found = copies.issues(self.project)
-        return [(item["state"], item.get("place")) for item in found["items"]] if found else []
+        # (The watch's own files were taken away for the per-verdict copy, and that is told of them.)
+        return [(item["state"], item.get("place")) for item in found["items"]
+                if item["publication"] == self.publication] if found else []
 
 
 @pytest.fixture(params=["watch", "export"])

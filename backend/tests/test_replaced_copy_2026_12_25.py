@@ -208,7 +208,7 @@ def test_it_is_told_after_a_stop_between_the_move_and_its_record(sorted_pass, mo
         patch.setattr(copies, "_record", stop_here)
         patch.setitem(globals(), "again", lambda project: None)   # nothing comes after the stop
         say(api, run, project, "NG")
-        until(lambda: stopped)
+        until(lambda: stopped and not any(one["running"] for one in copies._passes.values()))   # its thread stopped too
     assert lies(path.parents[1], inode) == path.parents[1] / REJECT / path.name
     again(project, start=True)
     file = lies(path.parents[1], inode)
