@@ -82,8 +82,9 @@ export function nextStep(walk: Walk): Step | null {
   const path = trail(w);
   const to = path[path.indexOf(w.open) + 1];
   if (to !== undefined && to !== w.from) return { open: to, from: w.from };
-  // 떠나온 사진이 그사이 목록에서 빠졌으면 아직 판정하지 않은 첫 사진을 연다.
-  const back = w.list.includes(w.from) ? w.from : w.list.find((id) => !w.decided.includes(id));
+  // 떠나온 사진이 그사이 목록에서 빠졌으면 아직 판정하지 않은 첫 사진을 연다. 이 창에서 판정한 사진은 목록에 없어도 연다.
+  const reachable = w.list.includes(w.from) || w.decided.includes(w.from);
+  const back = reachable ? w.from : w.list.find((id) => !w.decided.includes(id));
   return back === undefined ? null : { open: back, from: null };
 }
 
@@ -101,7 +102,7 @@ export function verdictToTakeBack<T extends { rowId: number }>(
   last: T | null,
 ): T | null {
   if (!decided.includes(open)) return last;
-  return last?.rowId === open ? last : own;
+  return own ?? (last?.rowId === open ? last : null);
 }
 
 /**

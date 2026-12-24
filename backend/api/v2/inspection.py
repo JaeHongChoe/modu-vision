@@ -2047,6 +2047,8 @@ def attach_second_checks(db, request, jid, items):
         if outcome in ("agreed", "disagreed"):
             confirmed[pid]["secondOpinionBasis"] = review_claims.photo_basis(
                 state, jid, pid, confirmed[pid]["decisionRevision"])
+            if review_claims.agreed_by(db, state, jid, pid, confirmed[pid]["decisionRevision"], actor(request)):
+                confirmed[pid]["secondOpinionOwn"] = True   # said to nobody else, so it names nobody
     waiting = [pid for pid, row in confirmed.items() if row.get("secondCheck") in review_claims.UNCONFIRMED]
     for pid in review_claims.settled_waiting_for(db, state, jid, waiting, actor(request)):
         confirmed[pid]["settledPassAsks"] = True
@@ -2693,7 +2695,7 @@ def unmatched_pass(db, project, jid, spec, pid):
 
 
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
-                    closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None):
+                    closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None, records=None):
     root = context(request, jid)
     project = routes._project(request)
     user = actor(request)
@@ -2765,6 +2767,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             db, project, jid, pid, spec, trial, user, decision=decision, closure_reason=closure_reason,
             disagreement=disagreement, settlement=settlement, opinion=opinion, revision=current + 1,
             previous=previous, at=at, seq=seq)
+        review_claims.require_records(records, meta["kind"])
         history.keep_frozen()
         history.carried_row()
         history.keep_base()
@@ -2913,16 +2916,19 @@ def _claim_ends(request, jid, pid, stored):
 
 @router.delete("/inspections/{jid}/photos/{pid}/decision", responses={200: {"model": InspectionPhoto}}, openapi_extra=policy("write"))
 def undo_inspection(project_id: str, jid: str, pid: int, request: Request,
-                    revision: int = Query(ge=1), policyRevision: str = Query(min_length=64, max_length=64)):
+                    revision: int = Query(ge=1), policyRevision: str = Query(min_length=64, max_length=64),
+                    records: Literal["undo", "disagreement"] | None = None):
     """A person takes back their own latest action on the photo; on anybody else's decision this records a disagreement
     with it (``undo_target``). An agreement given as the second person is an action of its own
-    (``review_queue.undo_agreement``): only that is taken back, and the first decision waits again."""
+    (``review_queue.undo_agreement``): only that is taken back, and the first decision waits again.
+    ``records``: what the caller expects this to record (``undoRecords`` of the photo); 409 when it would be the other."""
     from . import review_queue
 
     carried.ensure(routes._project(request))
-    if review_queue.undo_agreement(request, project_id, jid, pid, revision, policyRevision):
+    if review_queue.undo_agreement(request, project_id, jid, pid, revision, policyRevision, records):
         return stored_photo(request, project_id, jid, pid)
-    return change_decision(request, project_id, jid, pid, None, revision, policyRevision)
+    return change_decision(request, project_id, jid, pid, None, revision, policyRevision,
+                           records=records or review_queue.expected_records(request, jid, pid, revision))
 
 
 class Settlement(BaseModel):

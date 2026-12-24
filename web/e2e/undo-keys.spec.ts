@@ -61,8 +61,8 @@ async function pass(page: Page) {
   return no;
 }
 
-/** 되돌린 직후 300 ms 동안 확정 키를 눌렀다 떼기를 되풀이한다 (브라우저 왕복 없이 화면 안에서 보낸다) */
-async function undoThenHammer(page: Page, undo: 'key' | 'button') {
+/** 되돌리거나([ ]는 이전·다음) 그 직후 300 ms 동안 확정 키를 눌렀다 떼기를 되풀이한다 (브라우저 왕복 없이 화면 안에서 보낸다) */
+async function undoThenHammer(page: Page, undo: 'key' | 'button' | '[' | ']') {
   return page.evaluate(async (how) => {
     const send = (type: 'keydown' | 'keyup', key: string) =>
       (document.activeElement ?? document.body).dispatchEvent(
@@ -73,9 +73,10 @@ async function undoThenHammer(page: Page, undo: 'key' | 'button') {
           cancelable: true,
         }),
       );
-    if (how === 'key') {
-      send('keydown', 'z');
-      send('keyup', 'z');
+    if (how !== 'button') {
+      const key = how === 'key' ? 'z' : how;
+      send('keydown', key);
+      send('keyup', key);
     } else
       [...document.querySelectorAll<HTMLButtonElement>('.review-last button')]
         .find((b) => b.textContent?.includes('되돌리기'))!
@@ -184,6 +185,91 @@ for (const size of SIZES)
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText(b);
     });
+
+    test('이전이나 다음을 누르자마자 누른 확정 키는 연 사진에도 떠난 사진에도 기록되지 않는다', async ({
+      page,
+    }) => {
+      await openReview(page);
+      const a = await pass(page);
+      const b = await pass(page);
+      const c = await number(page).innerText();
+      const left = await remaining(page);
+      await page.locator('.review[data-confirm-photo]').waitFor();
+      for (const [key, open] of [
+        ['[', b],
+        ['[', a],
+        [']', b],
+        [']', c],
+      ] as const) {
+        await undoThenHammer(page, key);
+        await expect(number(page)).toHaveText(open);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left}장`);
+      }
+      await expect(page.locator('.decide-status')).not.toContainText('확정함');
+      await expect(page.locator('.decide-armed')).toHaveCount(0);
+      await expect(await decidedInList(page)).toHaveCount(2);
+    });
+
+    for (const [how, act] of [
+      [
+        'Z를 150 ms 간격으로 두 번',
+        async (page: Page) => {
+          await page.keyboard.press('z');
+          await page.waitForTimeout(150);
+          await page.keyboard.press('z');
+        },
+      ],
+      [
+        '되돌리기 단추를 250 ms 간격으로 두 번 클릭',
+        async (page: Page) => {
+          // 단추 위의 글이 바뀌어 단추가 옮겨 가므로, 둘째 클릭은 단추가 있는 곳을 다시 짚는다
+          for (const clickCount of [1, 2]) {
+            await undoButton(page).hover({ force: true });
+            await page.mouse.down({ clickCount });
+            await page.mouse.up({ clickCount });
+            await page.waitForTimeout(250);
+          }
+        },
+      ],
+      [
+        '되돌리기 단추에서 Enter를 1초 동안',
+        async (page: Page) => {
+          for (let i = 0; i < 20; i++) {
+            await undoButton(page).focus(); // 꺼졌던 단추는 초점을 잃는다: 다시 켜져 초점이 와도 새 누름이 아니다
+            await page.keyboard.down('Enter'); // 떼지 않고 다시 부르면 반복 입력이다
+            await page.waitForTimeout(50);
+          }
+          await page.keyboard.up('Enter');
+        },
+      ],
+    ] as const)
+      test(`${how} 눌러도 한 장만 되돌리고 그 사진에 머문다`, async ({ page }) => {
+        await openReview(page);
+        const a = await pass(page);
+        const b = await pass(page);
+        const c = await pass(page);
+        const left = await remaining(page);
+        for (const open of [c, b]) {
+          await page.keyboard.press('[');
+          await expect(number(page)).toHaveText(open);
+        }
+        await page.locator('.review[data-confirm-photo]').waitFor();
+        await act(page);
+        await expect(page.getByText(`${b} · 확정을 되돌렸습니다.`, { exact: false })).toBeVisible();
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 1}장`);
+        await page.waitForTimeout(700);
+        await expect(number(page)).toHaveText(b);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 1}장`);
+        // 사진이 보인 뒤에 새로 누르면 그다음 판정을 되돌린다
+        await expect(line(page)).toContainText(`${c} · 합격으로 확정`);
+        await expect(undoButton(page)).toBeEnabled();
+        await page.keyboard.press('z');
+        await expect(number(page)).toHaveText(c);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 2}장`);
+        const rows = await decidedInList(page);
+        await expect(rows).toHaveCount(1);
+        await expect(rows).toContainText(a);
+      });
 
     test('목록 위치와 이전·다음 단추는 한 번 확정할 때 두 번 바뀌지 않는다', async ({ page }) => {
       await openReview(page);

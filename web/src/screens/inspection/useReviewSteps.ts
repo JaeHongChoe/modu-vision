@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, type InspectionRow } from '../../api';
 import { decisionWord, saidDecision } from '../../domain/inspection';
@@ -13,7 +13,17 @@ import {
 import { reviewFlow as RF } from '../../messages.review';
 import type { LastDecision } from './useDecisions';
 
-/** 한 번 더 누르라는 안내가 옆 칸의 아래로 밀려 있으면 나타날 때 한 번 보이는 곳까지 올린다. */
+/** 되돌리기 단추의 누름: 두 번 누르기의 둘째 클릭과 누르고 있는 Enter는 새 누름이 아니다. */
+export const onePress = (act: () => void) => ({
+  onClick: (e: MouseEvent) => {
+    if (e.detail <= 1) act();
+  },
+  onKeyDown: (e: KeyboardEvent) => {
+    if (e.repeat && e.key === 'Enter') e.preventDefault();
+  },
+});
+
+/** 한 번 더 누르라는 안내나 되돌리기 단추가 옆 칸의 아래로 밀려 있으면 나타날 때 한 번 보이는 곳까지 올린다. */
 export const intoView = (note: HTMLElement | null) => note?.scrollIntoView({ block: 'nearest' });
 
 /**
@@ -81,14 +91,18 @@ export function useReviewSteps({
     return extra ? [extra, ...list] : [...list];
   }, [loaded, claimed, saved, rank, prepended, extra]);
 
+  // 기록 번호가 같으면 다시 읽은 행이 새롭다: 다른 사람의 동의가 이어졌으면 되돌리기가 남기는 기록이 달라져 있다.
+  const listed = loaded.find((r) => r.id === open) ?? extra;
+  const now =
+    stored && listed && listed.decisionRevision >= stored.decisionRevision ? listed : stored;
   const own: LastDecision | null =
-    stored && stored.decision !== null && !stored.needsReview
+    stored && now && now.decision !== null && !now.needsReview
       ? {
           rowId: open,
-          label: stored.closureReason
+          label: now.closureReason
             ? RF.closure.label
-            : decisionWord(saidDecision(stored) ?? stored.decision, sorting),
-          row: stored,
+            : decisionWord(saidDecision(now) ?? now.decision, sorting),
+          row: now,
         }
       : null;
   return {

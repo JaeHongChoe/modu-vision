@@ -1771,6 +1771,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         revision: String(guard.revision),
         policyRevision: guard.policyRevision,
       });
+      if (guard.records) query.set('records', guard.records);
       return http.delete<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision?${query}`,
       );

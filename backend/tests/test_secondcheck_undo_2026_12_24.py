@@ -119,10 +119,125 @@ def test_a_pass_that_was_taken_back_before_it_was_sent_is_never_sent(reviewers, 
     assert set(receiver.verdicts(run)) == {REVIEW}
 
 
-def undo_photo(api, case, pid, revision=None):
+def test_only_the_person_who_agreed_is_told_that_the_agreement_is_theirs(team, waiting):  # noqa: F811
+    third = third_manager(team[0], waiting.api, waiting.base)
+    try:
+        readers = dict(first=waiting.api, second=waiting.other, third=third)
+        said = lambda: {name: photo(api, waiting.run, SECOND).get("secondOpinionOwn")   # noqa: E731
+                        for name, api in readers.items()}
+        nobody = dict(first=None, second=None, third=None)
+        assert said() == nobody
+        answer = waiting.in_the_review("OK")
+        assert answer.json()["secondOpinionOwn"] is True
+        assert said() == dict(nobody, second=True)
+        assert "member" not in third.get(waiting.run + "/photos").text   # nor a name to the others
+        waiting.set(0)
+        assert said() == nobody and photo(waiting.other, waiting.run, SECOND).get("secondCheck") is None
+    finally:
+        third.close()
+
+
+def settled_pass(team, waiting, before):  # noqa: F811
+    """The photo ``before(third)`` left in dispute is passed again by the first person and settled as a pass by a third.
+    What each of the three is told of their own agreement, once the outcome is ``agreed``."""
+    third = third_manager(team[0], waiting.api, waiting.base)
+    try:
+        before(third)
+        latest = lambda: photo(waiting.api, waiting.run, SECOND)["decisionRevision"]   # noqa: E731
+        decide(waiting.api, waiting.run, waiting.summary, SECOND, "OK", latest()).raise_for_status()
+        settle(third, waiting.run, waiting.summary, "OK", latest(), pid=SECOND).raise_for_status()
+        rows = {name: photo(api, waiting.run, SECOND)
+                for name, api in dict(first=waiting.api, second=waiting.other, third=third).items()}
+        assert {(row["decision"], row["secondCheck"]) for row in rows.values()} == {("OK", "agreed")}
+        return {name: row.get("secondOpinionOwn") for name, row in rows.items()}
+    finally:
+        third.close()
+
+
+NOBODY = dict(first=None, second=None, third=None)
+
+
+def test_nobody_who_rejected_the_photo_is_told_that_they_agreed(team, waiting):  # noqa: F811
+    """The second check ended in a reject; the settled pass rests on the goods of the two others."""
+    assert settled_pass(team, waiting, lambda third: waiting.in_the_review("NG").raise_for_status()) == NOBODY
+
+
+def test_an_agreement_its_author_went_back_on_is_not_told_as_theirs(team, waiting):  # noqa: F811
+    """The latest stored answer of the second check is an agreement, with a decision that stands no more: its author
+    rejected the photo in the ordinary review afterwards."""
+    def agree_then_reject(_):
+        waiting.in_the_review("OK").raise_for_status()
+        decide(waiting.other, waiting.run, waiting.summary, SECOND, "NG", 1, override=True).raise_for_status()
+        assert answers(waiting.project)[waiting.key(SECOND)]["action"] == "agree"
+
+    assert settled_pass(team, waiting, agree_then_reject) == NOBODY
+
+
+def test_an_agreement_a_settled_pass_rests_on_stays_its_authors(team, waiting):  # noqa: F811
+    """Somebody else disputed the pass after the agreement. Its author never said otherwise: their good still counts."""
+    def agree_then_dispute(third):
+        waiting.in_the_review("OK").raise_for_status()
+        decide(third, waiting.run, waiting.summary, SECOND, "NG", 1, override=True).raise_for_status()
+        undo_photo(third, waiting, SECOND).raise_for_status()
+        decide(third, waiting.run, waiting.summary, SECOND, "NG", 3, override=True).raise_for_status()
+
+    assert settled_pass(team, waiting, agree_then_dispute) == dict(NOBODY, second=True)
+
+
+def undo_photo(api, case, pid, revision=None, **said):
     row = photo(api, case.run, pid)
     return api.delete(f"{case.run}/photos/{pid}/decision", params=dict(
-        revision=revision or row["decisionRevision"], policyRevision=case.summary["policyRevision"]))
+        revision=revision or row["decisionRevision"], policyRevision=case.summary["policyRevision"], **said))
+
+
+@pytest.mark.parametrize("said", [{}, {"records": "undo"}], ids=["unsaid", "said"])
+def test_the_same_undo_sent_twice_takes_the_agreement_back_and_says_nothing_else(waiting, said):  # noqa: F811
+    """A second tab or a lost answer sends the request again. The number of the photo is the same as before the first one,
+    and the person sees the first decision: the second request is refused, it is no disagreement with it."""
+    waiting.api.put(waiting.base + "/review/settings",
+                    json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
+    before = waiting.left(SECOND)
+    waiting.in_the_review("OK").raise_for_status()
+    undo_photo(waiting.other, waiting, SECOND, **said).raise_for_status()
+    after = waiting.left(SECOND)
+    assert after["history"] == [("decision", "OK", "admin")]
+    for _ in range(2):
+        again = undo_photo(waiting.other, waiting, SECOND, **said)
+        assert (again.status_code, again.json()["code"]) == (409, "undo_records_changed"), again.text
+    assert waiting.left(SECOND) == after and {**after, "sent": None} == {**before, "sent": None}
+    assert list(answers(waiting.project)) == [waiting.key(SECOND) + "/undone/1"]
+
+    # They can still disagree with the first person: the page says so before the press, and the request says it too.
+    assert photo(waiting.other, waiting.run, SECOND)["undoRecords"] == "disagreement"
+    undo_photo(waiting.other, waiting, SECOND, records="disagreement").raise_for_status()
+    assert waiting.left(SECOND)["history"][-1][0::2] == ("disagreement", "member")
+
+
+def test_an_undo_records_what_its_sender_expects_or_nothing(waiting):  # noqa: F811
+    refused = (409, "undo_records_changed")
+    said = lambda api, word: (lambda answer: (answer.status_code, answer.json().get("code")))(   # noqa: E731
+        undo_photo(api, waiting, SECOND, records=word))
+    # In the hidden form a photo that waits is a photo nobody decided, whatever the request expects.
+    assert {word: said(waiting.other, word) for word in ("undo", "disagreement")} == dict.fromkeys(
+        ("undo", "disagreement"), (409, "no_decision"))
+    waiting.in_the_review("OK").raise_for_status()
+    agreed = waiting.left(SECOND)
+    assert said(waiting.other, "disagreement") == refused   # their own agreement
+    assert said(waiting.api, "disagreement") == refused   # their own pass
+    assert waiting.left(SECOND) == agreed and list(answers(waiting.project)) == [waiting.key(SECOND)]
+    assert undo_photo(waiting.other, waiting, SECOND, records="other").status_code == 422
+    assert said(waiting.other, "undo")[0] == 200
+    assert said(waiting.api, "undo")[0] == 200
+    assert waiting.left(SECOND)["history"][-1][0::2] == ("undo", "admin")
+
+
+def test_an_undo_without_a_word_of_what_it_expects_is_a_disagreement_with_somebody_elses_decision(waiting):  # noqa: F811
+    """As before, for whoever never took anything back: the documented meaning of an undo on another person's decision."""
+    waiting.set(0)
+    undo_photo(waiting.other, waiting, SECOND).raise_for_status()
+    assert waiting.left(SECOND)["history"][-1][0::2] == ("disagreement", "member")
+    again = undo_photo(waiting.other, waiting, SECOND, revision=1)   # its repeat carries the old number
+    assert (again.status_code, again.json()["code"]) == (409, "revision_conflict")
 
 
 def test_an_agreement_that_was_taken_back_is_no_agreement_anywhere(waiting):  # noqa: F811

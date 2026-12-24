@@ -14,6 +14,7 @@ import { secondCheck as M } from '../../messages.inspect';
 import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
+import { reviewSteps as ST } from '../../messages.steps';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
 import { ArmedNote } from '../inspection/ArmedNote';
 import {
@@ -236,6 +237,7 @@ export function SecondInspectionCheck({
       const left = await api.undoInspection(projectId, at.run, at.id, {
         revision: row.decisionRevision,
         policyRevision: run.policyRevision,
+        records: 'undo',
       });
       // 되돌리기는 끝났다. 다시 맡지 못해도 되돌린 사실을 알린다.
       let opened: QueueItem | null = null;
@@ -282,10 +284,11 @@ export function SecondInspectionCheck({
     },
   });
   const undoLast = useCallback(() => {
-    if (!last || undo.isPending || advance.isPending || save.isPending || release.isPending) return;
+    if (save.isPending) return void toast(ST.storing);
+    if (!last || undo.isPending || advance.isPending || release.isPending) return;
     closedUntil.current = Infinity;
     undo.mutate(last);
-  }, [last, undo, advance.isPending, save.isPending, release.isPending]);
+  }, [last, undo, advance.isPending, save.isPending, release.isPending, toast]);
   const act = useCallback(
     (choice: Choice, token: ConfirmToken) => {
       if (performance.now() < closedUntil.current) return;

@@ -101,7 +101,7 @@ import {
   passConfirmation,
   type PassButton,
 } from '../../domain/reviewOpinion';
-import { intoView, useReviewSteps } from './useReviewSteps';
+import { intoView, onePress, useReviewSteps } from './useReviewSteps';
 import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
 import { reviewSteps as ST } from '../../messages.steps';
 
@@ -205,9 +205,12 @@ export function ReviewMode({
   const [disputeArmed, setDisputeArmed] = useState<number | null>(null);
   /** 이견을 묻는 첫 누름이 그 사진을 연다: 사진이 바뀌어도 이 번호의 물음은 지우지 않는다. */
   const askedOn = useRef<number | null>(null);
-  /** 묻는 첫 누름이 막 연 사진: 0.4초 보인 뒤의 두 번째 누름만 이견으로 기록한다 */
-  const askedUnseen = useRef<number | null>(null);
-  const photoSeen = useRef(false);
+  /** 되돌린 뒤에는 열린 사진이 0.4초 보일 때까지 다음 되돌리기를 받지 않는다: 한 동작이 두 장을 되돌리지 않는다. */
+  const undoHeld = useRef(false);
+  /** 지금 열린 사진이 0.4초 보였는가 (다른 사진을 여는 순간부터 아니다) */
+  const photoSeen = useRef<() => boolean>(() => false);
+  /** 누른 확정 가운데 서버의 답을 아직 받지 못한 것이 있다 */
+  const storing = [...claimed].some((id) => !saved.has(id));
   /** 담당자는 이견이 있는 사진에서 남길 판정과 사유를 기록한다 (이견 정리). */
   const manager = !project.access || project.access.actions.includes('manage');
   const settling = useSettleInspection(project.id, run.id);
@@ -334,21 +337,22 @@ export function ReviewMode({
   /** 되돌리면 되돌린 사진을 연다: 다음에 누르는 키는 그 사진에 대한 것이다 (서버가 거절해도 알림이 말하는 사진이다). */
   const undoOrDispute = useCallback(
     (target: InspectionRow) => {
+      if (undoHeld.current && !photoSeen.current()) return true;
+      undoHeld.current = false;
       if (target.undoRecords === 'disagreement' && disputeArmed !== target.id) {
-        const moves = target.id !== rows[at]?.id;
-        askedUnseen.current = moves ? target.id : null;
-        if (moves) {
+        if (target.id !== rows[at]?.id) {
           askedOn.current = target.id;
           openPhoto(afterUndo(target.id));
         }
         setDisputeArmed(target.id);
         return true;
       }
-      if (askedUnseen.current === target.id && !photoSeen.current) return true;
-      askedUnseen.current = null;
+      if (target.undoRecords === 'disagreement' && !photoSeen.current()) return true;
       setDisputeArmed(null);
       if (!undo(target)) return false;
+      undoHeld.current = true;
       openPhoto(afterUndo(target.id));
+      closeGate.current();
       return true;
     },
     [undo, disputeArmed, rows, at, openPhoto],
@@ -502,7 +506,18 @@ export function ReviewMode({
     [confirmGate, gateShown, rowKey],
   );
   closeGate.current = () => confirmGate.gate.hide();
-  photoSeen.current = confirmGate.open;
+  photoSeen.current = () => confirmGate.open && confirmGate.gate.current !== null;
+  /** 받지 않는 동안에는 되돌리기 단추도 꺼 둔다 */
+  const undoWaits = !confirmGate.open && (undoHeld.current || disputeArmed === row?.id);
+  useEffect(() => {
+    if (confirmGate.open) undoHeld.current = false;
+  }, [confirmGate.open]);
+  // '이전'으로 연 사진의 되돌리기 단추가 옆 칸의 아래로 밀려 있으면 보이는 곳까지 올린다.
+  const takeBack = useRef<HTMLDivElement>(null);
+  const lookedBack = opened.from !== null && last?.rowId === opened.open;
+  useEffect(() => {
+    if (lookedBack) intoView(takeBack.current);
+  }, [lookedBack, opened.open]);
   useLayoutEffect(() => {
     // 근거로 삼은 판정이 바뀌면 이전의 합격 대기와 마감 사유를 재사용하지 않는다.
     setArmed(null);
@@ -652,6 +667,10 @@ export function ReviewMode({
       } else if (key === 'o' && hasOverlay) toggleOverlay();
       else if (key === 'z') {
         if (last && !lastLocked && undoOrDispute(last.row)) e.preventDefault();
+        else if (!last && storing) {
+          e.preventDefault();
+          notify(ST.storing);
+        }
       } else {
         const choice =
           !sorting && key === 'p'
@@ -674,6 +693,8 @@ export function ReviewMode({
     openPhoto,
     previous,
     following,
+    storing,
+    notify,
     onClose,
     undoOrDispute,
     decide,
@@ -1140,7 +1161,12 @@ export function ReviewMode({
                 ) : confirmed ? (
                   <>
                     <span className="decide-saved">
-                      {RF.decidedLine(word, person(row.reviewer), formatTimeOfDay(row.reviewedAt))}
+                      {RF.decidedLine(
+                        word,
+                        person(row.reviewer),
+                        formatTimeOfDay(row.reviewedAt),
+                        row.decision === 'REVIEW' ? (row.secondCheck ?? 'other') : null,
+                      )}
                       <span className="saved-mark">
                         <CheckIcon size={14} /> {RF.saved}
                       </span>
@@ -1153,7 +1179,7 @@ export function ReviewMode({
                       ) : (
                         !mine && RF.savedNote
                       )}
-                      {mine && ` ${ST.readOnly}`}
+                      {mine && ` ${row.decision === 'REVIEW' ? ST.readOnlyWaiting : ST.readOnly}`}
                     </span>
                     {opinion && overturned(opinion, saidDecision(row)) && (
                       <span>
@@ -1165,11 +1191,11 @@ export function ReviewMode({
                       <>
                         <Button
                           size="sm"
-                          disabled={busy || locked}
+                          disabled={busy || locked || undoWaits}
                           aria-describedby={
                             disputeArmed === row.id ? 'dispute-armed-note' : undefined
                           }
-                          onClick={() => undoOrDispute(row)}
+                          {...onePress(() => undoOrDispute(row))}
                         >
                           {row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}
                         </Button>
@@ -1243,6 +1269,7 @@ export function ReviewMode({
           )}
           {!check && (
             <div
+              ref={takeBack}
               className={last ? 'review-last small' : 'review-last small review-key-help'}
               role="status"
             >
@@ -1258,7 +1285,7 @@ export function ReviewMode({
                   <span className="row">
                     <Button
                       size="sm"
-                      disabled={busy || lastLocked}
+                      disabled={busy || lastLocked || undoWaits}
                       title={
                         lastLocked
                           ? more?.syncError
@@ -1269,7 +1296,7 @@ export function ReviewMode({
                       aria-describedby={
                         disputeArmed === last.rowId ? 'dispute-armed-last' : undefined
                       }
-                      onClick={() => undoOrDispute(last.row)}
+                      {...onePress(() => undoOrDispute(last.row))}
                     >
                       {last.row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}{' '}
                       <kbd aria-hidden="true">Z</kbd>

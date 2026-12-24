@@ -185,6 +185,15 @@ describe('이전·다음', () => {
     expect(nextStep(walk([2], 2, [1, 2], 4))).toBeNull();
   });
 
+  it('떠나온 사진이 이 창에서 판정한 사진이면 목록에서 빠졌어도 그 사진에서 끝난다', () => {
+    const w = walk([4, 5], 3, [1, 2, 3]);
+    const back = press(w, previousStep, 2);
+    expect(back.seen).toEqual([2, 1]);
+    const on = press(back.at, nextStep, 2);
+    expect(on.seen).toEqual([2, 3]);
+    expect(on.at.from).toBeNull();
+  });
+
   it('한 장뿐이면 어느 쪽도 열지 않는다', () => {
     expect(previousStep(walk([1], 1))).toBeNull();
     expect(nextStep(walk([1], 1))).toBeNull();
@@ -212,7 +221,10 @@ describe('되돌리기', () => {
     const last = { rowId: 2 };
     const own = { rowId: 1 };
     expect(verdictToTakeBack(4, [1, 2], null, last)).toBe(last);
-    expect(verdictToTakeBack(2, [1, 2], { rowId: 2 }, last)).toBe(last);
+    // 다시 읽은 행으로 만든 것이 저장할 때의 답보다 앞선다
+    const read = { rowId: 2 };
+    expect(verdictToTakeBack(2, [1, 2], read, last)).toBe(read);
+    expect(verdictToTakeBack(2, [1, 2], null, last)).toBe(last);
     expect(verdictToTakeBack(1, [1, 2], own, last)).toBe(own);
     // 아직 저장 중인 사진에서는 다른 사진의 판정을 대신 되돌리지 않는다
     expect(verdictToTakeBack(1, [1, 2], null, last)).toBeNull();

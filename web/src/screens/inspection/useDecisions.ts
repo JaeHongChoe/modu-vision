@@ -103,12 +103,13 @@ export function decisionError(e: unknown, row?: InspectionRow): string {
 }
 
 /**
- * 화면에 보일 행: 방금 저장한 응답이 목록의 행보다 새로우면 그것을 쓴다.
+ * 화면에 보일 행: 방금 저장한 응답이 목록의 행보다 새로우면 그것을 쓴다. 기록 번호가 같으면 목록의 행이다:
+ * 두 번째 사람의 동의는 기록 번호를 바꾸지 않으므로 저장할 때의 응답이 더 오래된 상태일 수 있다.
  * 되돌린 뒤에는 저장한 응답을 지우므로 목록의 행으로 돌아간다.
  */
 export function latestRow(row: InspectionRow, saved: ReadonlyMap<number, InspectionRow>) {
   const s = saved.get(row.id);
-  return s && s.decisionRevision >= row.decisionRevision ? { ...row, ...s } : row;
+  return s && s.decisionRevision > row.decisionRevision ? { ...row, ...s } : row;
 }
 
 /**
@@ -239,7 +240,11 @@ export function useDecisions(
       undoMutation.mutate(
         {
           rowId: row.id,
-          guard: { revision: row.decisionRevision, policyRevision: policy.current },
+          guard: {
+            revision: row.decisionRevision,
+            policyRevision: policy.current,
+            records: row.undoRecords ?? undefined,
+          },
         },
         {
           onSuccess: (restored) => {

@@ -37,7 +37,11 @@ function SettlementUndo({ photo, fresh }: { photo: SettledPhoto; fresh: boolean 
     undo.mutate(
       {
         rowId: row.id,
-        guard: { revision: row.decisionRevision, policyRevision: run.policyRevision },
+        guard: {
+          revision: row.decisionRevision,
+          policyRevision: run.policyRevision,
+          records: 'undo',
+        },
       },
       {
         onSuccess: (left) =>
