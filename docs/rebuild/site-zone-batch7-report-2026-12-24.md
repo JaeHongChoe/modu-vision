@@ -12,7 +12,7 @@ Not proven: the complete container image was not built (see "Container").
 |---|---|
 | `b502fcfab` | `deploy/site-zone`, the installer, the upgrade, the offline start, compose, Dockerfile, tests |
 | `51122bc63` | `docs/deploy.md`, `docs/manual/administrator.md` |
-| the commit of this file | this report |
+| the commits of this file | this report |
 
 ## What decides the zone
 
@@ -78,7 +78,19 @@ Failed to parse calendar specification '*-*-* 03:00:00 Asia/Seoull': Invalid arg
 
 ## Tests
 
-@@TESTS@@
+| Lane | What | Result |
+|---|---|---|
+| `mvg` run 51457382502 (code commit, plus the one-off image test) | the installer, sandbox, allowed folders, restore review, server care and systemd files, and the new file | 199 passed, 1 failed, 1 expected failure, 0 skipped |
+| `mvg` run 51459677428 (`51122bc63`) | 16 files: the new one, every file about the upgrade and the return, server care, systemd, installer, documents, display zone | 420 passed, 1 failed, 1 expected failure, 0 skipped |
+| `mvg` run 51464416707 (one process, with this report) | allowed folders and the new file | 61 passed, 1 failed, 1 expected failure, 0 skipped |
+| `mvr` | systemd, sandbox and the new file | 30 passed |
+| `mvr` | `test_crosscheck_allowed_folders_2026_12_20.py` | 36 passed, 1 expected failure |
+| `mvr` | `npx vitest run src/screens/help` (the manual inside the product) | 134 passed |
+
+The two failures appear on hosted machines only. Both tests pass on the development server with this branch, and both failed in hosted runs of other branches before:
+
+- `backend/tests/test_acceptance_service_sandbox.py::test_a_service_started_with_the_rendered_sandbox_writes_its_data_folder_and_nothing_else` (run 51457382502; 11 earlier runs). The unit can write outside the data folder there. fx-deploy-1 changes this restriction and this test.
+- `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair` (runs 51459677428 and 51464416707, passed in 51457382502; 26 earlier runs of other branches). `deploy/install`, which this branch does not change, ends with 1. The likely cause is a host name longer than the 64 characters a certificate's common name may have; the output of the script is not in the log, so this was not confirmed. fx-deploy-1 and ft-winclient-1 both shorten that name.
 
 New: `backend/tests/test_site_zone_installation_2026_12_24.py` (installer, upgrade, container; the terminal cases run at a real pseudo-terminal). Extended: `test_server_care_2026_12_22.py`, `test_server_care_systemd_2026_12_22.py`. `test_installer_first_day.py` and `test_acceptance_service_sandbox.py` now give a zone; `test_crosscheck_allowed_folders_2026_12_20.py` uses the fixture of the first and needed no change.
 

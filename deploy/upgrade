@@ -496,14 +496,16 @@ return_command "$checkout/deploy/upgrade" ""
 # The installer's own time of the daily backup means the clock of the site. A time somebody chose stays.
 timer=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modu-team-backup.timer
 if [[ -n $zone && -f /usr/share/zoneinfo/$zone && -f $timer ]] && grep -qxF 'OnCalendar=*-*-* 03:00:00' "$timer"; then
-    if sed -i "s|^OnCalendar=\*-\*-\* 03:00:00\$|& $zone|" "$timer" && systemctl --user daemon-reload; then
-        echo "매일 예약 백업을 현장 시간대($zone) 03시에 실행합니다. 백업하는 동안 서비스가 멈춥니다."
-    else
-        echo "예약 백업의 시각을 현장 시간대로 바꾸지 못했습니다. systemctl --user list-timers modu-team-backup.timer로 다음 실행 시각을 확인하십시오." >&2
+    if ! sed -i "s|^OnCalendar=\*-\*-\* 03:00:00\$|& $zone|" "$timer"; then
+        echo "예약 백업의 시각을 현장 시간대로 고쳐 쓰지 못했습니다: $timer" >&2
+    elif ! systemctl --user daemon-reload; then
+        echo "예약 백업의 시각을 현장 시간대로 고쳐 적었지만 systemd가 파일을 다시 읽지 못했습니다. 다음 명령을 실행하십시오: systemctl --user daemon-reload" >&2
     fi
 fi
 if ((zone_missing)); then
     clock=$(bash "$stage/site-zone" --machine) || clock=
     echo "현장 시간대가 정해지지 않아 서버 시계의 시간대${clock:+($clock)}로 표시하고 있습니다. 서비스 환경 파일에 MV_TIMEZONE을 적고 서비스를 다시 시작하십시오."
 fi
+# Only the service manager knows when the backup runs now. Asked at every upgrade of an installation with a service.
+if [[ -f $stage/site-zone ]]; then bash "$stage/site-zone" --backup "$zone" || true; fi
 if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi

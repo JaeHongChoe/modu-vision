@@ -72,7 +72,7 @@ zone=$(deploy/site-zone "$config/env")
 timer_zone=" $zone"
 if [[ ! -f /usr/share/zoneinfo/$zone ]]; then
     timer_zone=
-    echo "주의: 이 서버에 시간대 자료(tzdata)가 없거나 $zone 항목이 없어 예약 백업은 서버 시계 기준 03시에 실행합니다. tzdata 패키지를 설치하거나 Asia/Seoul 형식의 이름을 지정한 뒤 다시 실행하십시오." >&2
+    echo "주의: 이 서버에 시간대 자료(tzdata)가 없거나 $zone 항목이 없어 예약 백업의 타이머에 현장 시간대를 적지 못합니다. tzdata 패키지를 설치하거나 Asia/Seoul 형식의 이름을 지정한 뒤 다시 실행하십시오." >&2
 fi
 # WorkingDirectory and EnvironmentFile take a single path. Exec* and ReadWritePaths split words.
 word() {
@@ -179,6 +179,7 @@ if ((start)); then
     systemctl --user --no-pager status modu-team.service | head -5 || true
     boot=0
     deploy/teamctl check-boot || boot=3
+    deploy/site-zone --backup "$zone"
 else
     echo "시작하려면: systemctl --user daemon-reload && systemctl --user enable --now modu-team modu-team-backup.timer"
     echo "시작한 뒤 deploy/teamctl check-boot로 재부팅 후에도 자동으로 시작되는지 확인하십시오."

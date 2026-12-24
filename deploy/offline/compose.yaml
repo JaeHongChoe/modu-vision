@@ -5,7 +5,7 @@ x-team: &team
   ports:
     - "${MV_PORT:-8443}:8443"
   environment:
-    MV_TIMEZONE: "${MV_TIMEZONE:?현장 시간대를 지정하십시오. 예: MV_TIMEZONE=Asia/Seoul}"
+    MV_TIMEZONE: "${MV_TIMEZONE:?현장 시간대를 지정하십시오. Compose 파일과 같은 폴더의 .env 파일에 MV_TIMEZONE=Asia/Seoul처럼 적으십시오. 모든 docker compose 명령에 이 값이 필요합니다}"
   command:
     - --host
     - 0.0.0.0
