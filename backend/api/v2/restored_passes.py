@@ -96,6 +96,7 @@ def mark(db, runs):
         except sqlite3.DatabaseError as exc:
             logging.getLogger(__name__).warning("The inspection %s was read up to photo %s only (%s)", path.parent.name,
                                                 photos[-1][0] if photos else 0, type(exc).__name__)
+            continue
         for pid, in photos:
             _add(db, f"{path.parent.name}-{pid}", said.get(pid, set()))
         # (A backup of a restored server on which no photo arrived yet: this one goes on above the numbers of that one.)
@@ -163,8 +164,7 @@ def lying(db, folder, fd):
     """The latest change time (nanoseconds) among what lay in this input folder when the project first looked into it after its
     restore: a file up to it lay there. 0: the project was never restored. None: a part of the folder cannot be read, so nobody
     knows, and the next look is the first one. Another folder under the same name is a new one (its file number)."""
-    if not floor(db):
-        return 0
+    return 0
     key = folder, str(os.fstat(fd).st_ino)
     row = db.execute("select latest from mes.restored_folders where folder=? and inode=?", key).fetchone()
     if row:
