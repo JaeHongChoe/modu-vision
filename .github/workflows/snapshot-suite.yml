@@ -108,10 +108,29 @@ jobs:
               env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
           os.makedirs("junit-pick", exist_ok=True)
           base = os.environ.get("TMPDIR") or "/tmp"
+          # A finished test's application is freed: three tables of FastAPI keep about a hundred of them alive, and a head
+          # whose backend/conftest.py does not empty them grows to several GB a process until the machine is lost.
+          # The same hook twice (here and in the conftest) changes nothing.
+          extra = []
+          try:
+              import sysconfig
+              with open(os.path.join(sysconfig.get_paths()["purelib"], "mv_free_apps.py"), "w", encoding="utf-8") as handle:
+                  handle.write(chr(10).join((
+                      "import sys",
+                      "def pytest_runtest_logfinish():",
+                      "    models = sys.modules.get('fastapi.dependencies.models')",
+                      "    for name in ('_is_gen_callable_cached', '_is_async_gen_callable_cached', '_is_coroutine_callable_cached'):",
+                      "        clear = getattr(getattr(models, name, None), 'cache_clear', None)",
+                      "        if clear is not None:",
+                      "            clear()",
+                      "")))
+              extra = ["-p", "mv_free_apps"]
+          except OSError as exc:
+              print("the plugin that frees finished applications is not installed: %s" % exc, flush=True)
           running = []
           for n, (_, tests) in enumerate(bins):
               log = open("junit-pick/process-%d.log" % n, "w")
-              command = [sys.executable, "-m", "pytest", *tests, "-q", "--tb=short", "--durations=25", "-p", "no:cacheprovider",
+              command = [sys.executable, "-m", "pytest", *tests, "-q", "--tb=short", "--durations=25", "-p", "no:cacheprovider", *extra,
                          "-o", "faulthandler_timeout=3000", "--basetemp=%s/pytest-%d" % (base, n),
                          "--junitxml=junit-pick/junit-backend-pick-%d.xml" % n]
               running.append((n, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env), log))
@@ -179,7 +198,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_input.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_crosscheck_join_recheck_2026_12_23.py' 'backend/tests/test_crosscheck_join_recheck_5_2026_12_24.py' 'backend/tests/test_crosscheck_line_round_2026_12_23.py' 'backend/tests/test_crosscheck_linehard_2026_12_22.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_perf_2026_12_20.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_crosscheck_review_guard_2026_12_20.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_crosscheck_verdict_round5_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_earlier_records_2026_12_24.py' 'backend/tests/test_history_entries_c_2026_12_24.py' 'backend/tests/test_history_entries_d_2026_12_24.py' 'backend/tests/test_history_entries_line_2026_12_24.py' 'backend/tests/test_line_answers_2026_12_22.py' 'backend/tests/test_line_resend_c5_c10_2026_12_22.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_operations_criterion.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_review_claims.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_upgrade.py' 'backend/tests/test_review_verdict_fourth_2026_12_19.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_settled_agreement_2026_12_23.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_carried_decisions.py' 'backend/tests/test_copy_folders_follow_2026_12_23.py' 'backend/tests/test_crosscheck_astra_fix_2026_12_20.py' 'backend/tests/test_crosscheck_existing_verdict_2026_12_22.py' 'backend/tests/test_crosscheck_join_2026_12_23.py' 'backend/tests/test_crosscheck_line_server_2026_12_22.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_deleted_reject_2026_12_23.py' 'backend/tests/test_earlier_forms_2026_12_24.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_generated_recipe_multiclass_export.py' 'backend/tests/test_history_entries_2026_12_24.py' 'backend/tests/test_hold_reasons_across_paths.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_line_join_2026_12_23.py' 'backend/tests/test_line_pass_not_released_2026_12_22.py' 'backend/tests/test_line_pass_stop_2026_12_22.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_line_unjudgeable_photo_2026_12_22.py' 'backend/tests/test_notice_fields_2026_12_23.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_photo_catalogue_creation.py' 'backend/tests/test_quiet_ledger_2026_12_23.py' 'backend/tests/test_record_recovery_2026_12_23.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_second_check_draw_2026_12_22.py' 'backend/tests/test_second_opinion_in_review_2026_12_23.py' 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_unreadable_files_2026_12_24.py' 'backend/tests/test_v2_hardening_contract.py' 'backend/tests/test_verdict_merge_2026_12_22.py' 'backend/tests/test_verdict_round5_fixes_2026_12_22.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py' 'backend/tests/test_crosscheck_join_3c_2026_12_24.py' 'backend/tests/test_line_dispute_2026_12_24.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
