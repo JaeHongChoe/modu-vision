@@ -15,7 +15,7 @@ from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
-from backend.tests.test_field_evidence import config, confirm
+from backend.tests.test_field_evidence import config, confirm, say
 
 
 def row(truth, normal, score):
@@ -119,8 +119,9 @@ def test_calibrated_cutoffs_reach_the_policy_and_never_loosen_the_pass_cutoff():
 def _sampled_reject(db, cfg, ident):
     assignment = evidence.assign(db, dict(cfg, percent=100), ident, None, "run", None, False, False,
                                  photo_score=.9, rejected=True)
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=ident, time=ident, modelId="m", project="p", reasons=[], photoHash=ident,
-                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=ident)
+                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=number)
     ledger.save(db, item)
     return item
 
@@ -155,7 +156,7 @@ def test_new_review_setting_recounts_rejects_without_diluting_a_stop(tmp_path):
             _second_verdict(db, item, {}, "NG")
         for i in range(2):
             item = _sampled_reject(db, config(), f"line{i}")
-            item["source"] = "api"
+            item.update(source="api", initialVerdict="재검")   # what the line was told first, as every line record says
             confirm(db, item, "OK")
         assert cal.sampled_rejects(db, "m", 0) == (11, 2)
         assert cal.reject_hold(db, {}, "m") is None
@@ -228,9 +229,8 @@ def _seed_confirmed(project, model_id, goods_rejected=30, defects=30, goods=150)
     with ledger.connection(store.v2_dir(project)) as db:
         for i, (truth, prediction, score) in enumerate(rows):
             at = (now - timedelta(minutes=len(rows) - i)).isoformat()
-            ledger.save(db, dict(decisionId=f"seed-{i}", time=at, modelId=model_id, project=project["id"],
-                                 reasons=[], photoHash=f"{i:064x}", humanVerdict=truth, modelVerdict="REVIEW",
-                                 overrideHistory=[dict(at=at, decision=truth)], prediction=prediction, score=score))
+            ledger.save(db, say(dict(decisionId=f"seed-{i}", time=at, modelId=model_id, project=project["id"],
+                                     reasons=[], photoHash=f"{i:064x}", modelVerdict="REVIEW", prediction=prediction, score=score), truth, at))
     return len(rows)
 
 
@@ -628,9 +628,9 @@ def test_sampling_alone_is_not_a_reason_to_retrain(server, monkeypatch, tmp_path
     _seed_confirmed(project, "model", goods_rejected=0, goods=0, defects=20)
     with ledger.connection(store.v2_dir(project)) as db:
         for i in range(100):
-            ledger.save(db, dict(decisionId=f"good-{i}", time=str(i), modelId="model", project=pid,
-                                 reasons=[], photoHash=f"good-{i}", humanVerdict="OK", modelVerdict="REVIEW",
-                                 overrideHistory=[dict(decision="OK")], prediction="good", score=1.))
+            ledger.save(db, say(dict(decisionId=f"good-{i}", time=str(i), modelId="model", project=pid, reasons=[],
+                                     photoHash=f"good-{i}", modelVerdict="REVIEW", prediction="good", score=1.),
+                                "OK", "2026-01-01T00:00:00Z"))
     result = api.get(f"/api/v2/projects/{pid}/models/model/calibration").json()
     assert result["after"]["opened"]["personShare"] == 1
     assert result["after"]["opened"]["review"] == 0
@@ -698,17 +698,19 @@ def test_the_forecast_counts_no_reject_while_automatic_rejection_is_held(monkeyp
 
 
 def _confirm_duplicate(db, identifier, truth, arrived, checked, revision=1):
-    ledger.save(db, dict(decisionId=identifier, modelId="model", time=arrived, photoHash="duplicate",
-                         name=f"검사 {identifier}.png",
-                         humanVerdict=truth, modelVerdict="REVIEW", prediction="good", score=.999,
-                         overrideHistory=[dict(at=checked, decision=truth, revision=revision)]))
+    ledger.save(db, say(dict(decisionId=identifier, modelId="model", time=arrived, photoHash="duplicate", name=f"검사 {identifier}.png",
+                             modelVerdict="REVIEW", prediction="good", score=.999), truth, checked, revision))
 
 
 def _reviewed_photo(db, *, at="2026-01-01T00:03:00Z", source="run"):
+    said = dict(pid=1, event="decision", revision=1, previous=None, decision="NG", at=at, actor="first")
+    history = [said, dict(said, event="undo", revision=2, previous="NG", decision=None), dict(said, revision=3)]
+    if source == "api":   # an entry of a line record names no photo, and a decision has no ``event``
+        history = [{key: value for key, value in entry.items() if key != "pid" and value != "decision"} for entry in history]
     ledger.save(db, dict(decisionId="run-1", time="2026-01-01T00:02:00Z", modelId="model",
                          source=source, runId="run", rowId=1, photoHash="duplicate", name="현장.png",
                          humanVerdict="NG", verdict="불합격", modelVerdict="REVIEW", prediction="defect", score=.95,
-                         overrideHistory=[dict(pid=1, event="decision", revision=3, at=at, actor="first", decision="NG")]))
+                         overrideHistory=history))
 
 
 def _opinion(rev=3, **changes):
@@ -823,18 +825,20 @@ def test_ambiguous_duplicate_cannot_release_calibration(server, monkeypatch, tmp
     _seed_confirmed(project, "model")
     initial = api.get(url).json()
     first = "2026-01-01T00:01:00Z"
+    # The one without a time is the reject: a good that does not say when it was given is no confirmation at all.
+    dated, other = ("NG", "OK") if stamp else ("OK", "NG")
     with ledger.connection(store.v2_dir(project)) as db:
-        _confirm_duplicate(db, "a", "NG", first, "2026-01-01T00:04:00Z")
-        _confirm_duplicate(db, "b", "OK", "2026-01-01T00:02:00Z", stamp)
+        _confirm_duplicate(db, "a", dated, first, "2026-01-01T00:04:00Z")
+        _confirm_duplicate(db, "b", other, "2026-01-01T00:02:00Z", stamp)
     blocked = api.get(url).json()
     assert blocked["available"] and not blocked["ready"] and not blocked["canApply"]
     assert blocked["passReason"] == "conflicting_confirmations" and not blocked.get("proposed")
     assert blocked["conflictPhotos"] == 1
     first_conflict, = blocked["conflictDetails"]
     early, late = first_conflict
-    assert early == dict(name="검사 a.png", verdict="NG", confirmedAt="2026-01-01T00:04:00+00:00",
+    assert early == dict(name="검사 a.png", verdict=dated, confirmedAt="2026-01-01T00:04:00+00:00",
                          prediction="good", score=.999, runId=None, rowId=None)
-    assert late == dict(early, name="검사 b.png", verdict="OK", confirmedAt=early["confirmedAt"] if stamp else None)
+    assert late == dict(early, name="검사 b.png", verdict=other, confirmedAt=early["confirmedAt"] if stamp else None)
     assert api.post(url, json=_approval(initial, "확인 순서 불명")).status_code == 409
     assert not api.get(url).json()["history"]
     with ledger.connection(store.v2_dir(project)) as db:
@@ -849,7 +853,9 @@ def test_ambiguous_duplicate_cannot_release_calibration(server, monkeypatch, tmp
     dict(policy="damaged"), dict(policy=[]), dict(policy=dict(inspectionRegion="damaged")),
     dict(policy=dict(inspectionRegion=[])), dict(policy=dict(inspectionRegion=dict(revision=1))),
     # Written into the database: the store is not asked to keep an assignment nobody can interpret.
-    "'$.fieldAssignment',json_object('key','damaged')", "'$.fieldAssignment','damaged'"], ids=str)
+    "'$.fieldAssignment',json_object('key','damaged')", "'$.fieldAssignment','damaged'",
+    # Every version wrote the key and the settings into one (J3-12): an empty object is damaged, and not an older record.
+    "'$.fieldAssignment',json_object()"], ids=str)
 def test_a_reject_whose_region_cannot_be_read_stops_the_proposal_and_is_named(server, monkeypatch, tmp_path, damage):
     """Leaving it out would hide a defect above the present pass line from the fit."""
     from backend.api.v2 import routing_forecast, store
@@ -863,10 +869,9 @@ def test_a_reject_whose_region_cannot_be_read_stops_the_proposal_and_is_named(se
 
     def confirmed(identifier, when, **kept):
         with ledger.connection(store.v2_dir(project)) as db:
-            ledger.save(db, dict(decisionId=identifier, modelId="model", time=at, photoHash="escaped",
-                                 name=f"검사 {identifier}.png", humanVerdict="NG", modelVerdict="REVIEW",
-                                 prediction="good", score=.999,
-                                 overrideHistory=[dict(at=when, decision="NG", revision=1)], **kept))
+            ledger.save(db, say(dict(decisionId=identifier, modelId="model", time=at, photoHash="escaped",
+                                     name=f"검사 {identifier}.png", modelVerdict="REVIEW", prediction="good", score=.999,
+                                     **kept), "NG", when))
 
     if isinstance(damage, dict):
         confirmed("a", at, **damage)
@@ -893,12 +898,11 @@ def test_a_reject_whose_region_cannot_be_read_stops_the_proposal_and_is_named(se
     assert settled["proposed"]["passCutoff"] == .9991
 
 
-@pytest.mark.parametrize("kept", [{}, dict(fieldAssignment=None), dict(fieldAssignment={})], ids=str)
+@pytest.mark.parametrize("kept", [{}, dict(fieldAssignment=None)], ids=str)
 def test_a_record_without_a_field_unit_is_older_and_not_damaged(tmp_path, kept):
     with ledger.connection(tmp_path) as db:
-        ledger.save(db, dict(decisionId="a", modelId="model", time="2026-01-01T00:01:00Z", photoHash="a", name="a.png",
-                             humanVerdict="NG", modelVerdict="REVIEW", prediction="good", score=.9,
-                             overrideHistory=[dict(at="2026-01-01T00:01:00Z", decision="NG", revision=1)], **kept))
+        ledger.save(db, say(dict(decisionId="a", modelId="model", time="2026-01-01T00:01:00Z", photoHash="a", name="a.png",
+                                 modelVerdict="REVIEW", prediction="good", score=.9, **kept), "NG", "2026-01-01T00:01:00Z"))
         conflicts = set()
         rows, excluded = cal.confirmed_rows(db, "model", {"good"}, {}, conflicts=conflicts)
         assert [row["truth"] for row in rows] == ["NG"] and not excluded and not conflicts
@@ -916,6 +920,29 @@ def test_an_unreadable_region_waiting_for_a_second_person_blocks_without_showing
             assert conflicts == {"duplicate"} and samples == shown
 
 
+@pytest.mark.parametrize("damage", ["'$.fieldAssignment',json_object('key','damaged')", "'$.fieldAssignment',json_object()"])
+@pytest.mark.parametrize("percent", [0, 100])
+@pytest.mark.parametrize("source", ["run", "api"])
+def test_a_good_whose_field_unit_is_damaged_is_never_a_confirmation(tmp_path, source, percent, damage):
+    """``awaits_second`` says that nobody's word is missing: that names the photo, and lets the good in nowhere."""
+    at = "2026-01-01T00:03:00Z"
+    with ledger.connection(tmp_path) as db:
+        ledger.save(db, say(dict(decisionId="run-1", time=at, modelId="model", source=source, runId="run", rowId=1, name="a.png",
+                                 photoHash="a", verdict="합격", initialVerdict="재검", modelVerdict="REVIEW", prediction="good", score=.95),
+                            "OK", at))
+        check = _opinion(1, decision="OK", verdict="OK")
+        state = dict(secondCheckPercent=percent, reviewResults=check)
+        assert [row["truth"] for row in cal.confirmed_rows(db, "model", {"good"}, state)[0]] == ["OK"]
+        db.execute(f"update mes.decisions set body=json_set(body,{damage})")
+        conflicts, samples = set(), {}
+        assert cal.confirmed_rows(db, "model", {"good"}, state, conflicts=conflicts, samples=samples) == ([], 0)
+        assert conflicts == {"a"} and samples == {"a": ["run-1"]}
+        if source == "run" and percent:   # and the word that is missing as well keeps the photo unnamed
+            samples.clear()
+            assert cal.confirmed_rows(db, "model", {"good"}, dict(state, reviewResults={}), conflicts=conflicts, samples=samples)[0] == []
+            assert samples == {}
+
+
 def test_conflict_samples_are_bounded_and_point_only_to_available_runs(server, monkeypatch, tmp_path):
     from backend.api.v2 import store
 
@@ -930,10 +957,9 @@ def test_conflict_samples_are_bounded_and_point_only_to_available_runs(server, m
     with ledger.connection(directory) as db:
         for i in range(21):
             for j, score in enumerate([.6, .6, .7, .8]):
-                ledger.save(db, dict(decisionId=f"{i:02}-{j}", modelId="model", time=at, photoHash=str(i),
-                                     runId=run if not j else "..", rowId=j + 1, name=f"대상 {i}.png",
-                                     humanVerdict="OK", modelVerdict="REVIEW", prediction="good", score=score,
-                                     overrideHistory=[dict(at=at, decision="OK", revision=1)]))
+                ledger.save(db, say(dict(decisionId=f"{i:02}-{j}", modelId="model", time=at, photoHash=str(i),
+                                         runId=run if not j else "..", rowId=j + 1, name=f"대상 {i}.png",
+                                         modelVerdict="REVIEW", prediction="good", score=score), "OK", at))
     blocked = api.get(url).json()
     assert not blocked["ready"] and blocked["conflictPhotos"] == 21
     assert len(blocked["conflictDetails"]) == 20
@@ -962,7 +988,7 @@ def test_apply_binds_a_reconfirmation_but_tolerates_unreviewed_intake(server, mo
             item = json.loads(db.execute("select body from mes.decisions where id='seed-0'").fetchone()[0])
             if confirmed:
                 at = datetime.now(timezone.utc).isoformat()
-                item["overrideHistory"].extend([dict(at=at, decision=None), dict(at=at, decision="OK")])
+                say(item, "OK", at, revision=3)
             else:
                 item.update(decisionId="intake", photoHash="intake", overrideHistory=[], humanVerdict=None)
             ledger.save(db, item)

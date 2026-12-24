@@ -87,6 +87,10 @@ MESSAGES = {
     "REVIEW": "확인이 필요해 재검으로 보냈습니다.",
 }
 
+# ``record_unmatched`` in the list of what to confirm, where the cause is known to be the sample assignment (J3-12).
+SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구분을 해석할 수 없어 합격으로 두지 않습니다. "
+                     "다른 사람의 확인으로는 풀리지 않으므로 사진을 다시 판정해야 합니다.")
+
 
 def reason_message(code, assignment=None):
     # Use the draw recorded for this photo, even if today's settings differ.

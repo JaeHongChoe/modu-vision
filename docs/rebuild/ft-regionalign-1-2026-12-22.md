@@ -59,7 +59,7 @@
 
 ## 다른 작업과 합친 결과 (2026-12-23)
 
-판정 출구를 합친 브랜치(`fx-verdictout-1`, eb22b4286, 이어서 3b8020416과 마지막 머리 d07536ddf)를 이 브랜치에 합쳤습니다. 모든 출구가 `pass_stops.CONDITIONS` 한 목록에 묻고, 가린 영역은 그 목록의 `inspection_region` 항목 하나입니다. 되돌리기, 알림, 복사, 목록에 따로 넣은 것은 없습니다.
+판정 출구를 합친 브랜치(`fx-verdictout-1`, eb22b4286, 이어서 3b8020416, d07536ddf, 81e258836)를 이 브랜치에 합쳤습니다. 모든 출구가 `pass_stops.CONDITIONS` 한 목록에 묻고, 가린 영역은 그 목록의 `inspection_region` 항목 하나입니다. 되돌리기, 알림, 복사, 목록에 따로 넣은 것은 없습니다.
 
 ```python
 def _region(stops, given):

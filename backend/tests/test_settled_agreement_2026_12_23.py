@@ -232,14 +232,11 @@ def test_one_record_that_cannot_be_interpreted_stops_nothing_else(plant, origin,
         assert ledger(plant.manager, plant.base)[run_id(good) + "-1"]["verdict"] == PASS
     with caplog.at_level(logging.WARNING):
         others_go_on(100)
-        # A settlement whose entry does not say what is no good of the manager: the pass waits for a second person, as
-        # it says. One that does not say who is no pass at all, with the check on or off (J2-2).
-        # One without its revision can be read: its place in the history is its revision.
+        # An entry that no version wrote is none, whatever it lacks (what, who, when, its number): the record is no pass at
+        # all, with the check on or off (J2-2, J4-1, J4-11).
         seen = ledger(plant.manager, plant.base)[identifier]
-        readable = origin == "settled" and damage not in (odd_entry, odd_actor)
-        assert (seen["verdict"], seen["secondCheck"]) == (
-            (REVIEW, "unmatched") if not readable else (PASS, "agreed") if damage is without_revision else (REVIEW, "pending"))
-        assert readable or identifier in caplog.text
+        assert (seen["verdict"], seen["secondCheck"]) == (REVIEW, "unmatched")
+        assert identifier in caplog.text
     for value in (0, 100):
         percent(plant.manager, plant.base, value)
         others_go_on(value)
