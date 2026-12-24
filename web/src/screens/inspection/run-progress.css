@@ -1,0 +1,9 @@
+/* 검사가 끝나는 동안 ‘확인 시작’의 자리를 지킨다. */
+.run-lead-kept {
+  /* 진행 중과 끝난 뒤의 안내는 한 줄 또는 두 줄이다. */
+  min-height: 3.2em;
+}
+.run-progress-kept .run-head {
+  /* 끝나면 없어지는 ‘검사 중지’ 단추의 높이 */
+  min-height: 32px;
+}
