@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { dialogHelp } from './dialog-help';
 
 // 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
@@ -26,6 +26,11 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeDisabled();
   await page.getByLabel('안정화 대기 시간(초)').fill('2');
   await page.getByLabel('판정한 사진을 복사할 폴더').selectOption('검사 보관');
+  await expect(
+    page.getByText(
+      /확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다/,
+    ),
+  ).toBeVisible();
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
 
   await expect(
@@ -138,6 +143,30 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr')).toHaveCount(50);
   const scroller = table.locator('..');
   expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await expect(page.locator('.decision-position')).toContainText('최신 기록부터');
+  await expect(
+    table.locator('tbody tr').first().getByRole('button', {
+      name: 'CAM_00230.jpg · 결정 번호 d00229 · 상세 보기',
+    }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
+  await expect(page.locator('.decision-position')).toContainText('오래된 기록부터');
+  // 합격으로 답한 뒤 검사 영역이 바뀐 기록: 지금의 판정은 재검이고, 당시 판정과 이유를 한 번씩 적는다 (표와 상세)
+  const stopped = table.locator('tbody tr').filter({ hasText: 'CAM_00003.jpg' });
+  await expect(stopped.getByRole('cell', { name: '재검', exact: true })).toBeVisible();
+  await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
+  const why = '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.';
+  const once = async (place: Locator) => {
+    for (const said of ['당시 판정 합격', why])
+      expect((await place.innerText()).split(said)).toHaveLength(2);
+  };
+  await expect(stopped).toContainText(why);
+  await once(stopped);
+  await stopped.getByRole('button', { name: /상세 보기|수정 이력 보기/ }).click();
+  await expect(page.getByRole('dialog')).toContainText(why);
+  await expect(page.getByRole('dialog')).toContainText('현재 결과 · 재검');
+  await once(page.getByRole('dialog'));
+  await page.keyboard.press('Escape');
   const details = table.getByRole('button', {
     name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',
   });
@@ -237,8 +266,51 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
   await dialogHelp(page, '유지', '결정-통보');
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
+  // 같은 화면의 메일 알림 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  await expect(
+    page
+      .locator('[aria-labelledby="webhook-title"]')
+      .getByRole('definition')
+      .filter({ hasText: /^꺼짐$/ }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
+});
+
+test('복원한 프로젝트는 수신 주소를 다시 등록할 때까지 알리고, 통보를 끝낼 수 있다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=receiver-reentry');
+  const notice = page.locator('.warn').filter({ hasText: '판정 통보 수신 주소 재등록 필요' });
+  await expect(notice).toContainText(
+    '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
+  );
+  await expect(notice).toContainText('보관 중 4건');
+  await expect(notice.getByRole('link', { name: '통보 주소 등록' })).toHaveAttribute(
+    'href',
+    '/admin/line-keys?project=recent-screw#webhook-title',
+  );
+  await page.goto('/admin/line-keys?fake=fast&project=recent-screw&record=receiver-reentry');
+  const card = page.locator('[aria-labelledby="webhook-title"]');
+  await expect(card).toContainText('통보 4건을 보관하고 있으며');
+  await expect(
+    card.getByRole('definition').filter({ hasText: '수신 주소 재등록 필요' }),
+  ).toBeVisible();
+  // 주소를 저장하면 보관한 통보가 그 주소로 간다고 먼저 확인한다
+  await card.getByLabel('수신 주소').fill('https://mes.example/quality');
+  await card.getByRole('button', { name: '저장', exact: true }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('보관한 통보 4건을 접수한 순서대로 보냅니다');
+  await dialog.getByRole('button', { name: '유지', exact: true }).click();
+  // 더 이상 통보하지 않는다고 기록한다
+  await card.getByRole('button', { name: '통보 끝내기' }).click();
+  await expect(dialog).toContainText('더 이상 통보를 보내지 않습니다');
+  await dialog.getByRole('button', { name: '통보 끝내기', exact: true }).click();
+  await expect(card.getByRole('definition').filter({ hasText: /^꺼짐$/ })).toBeVisible();
+  await expect(card).not.toContainText('수신 주소 재등록 필요');
+  // 복원하지 않은 프로젝트는 아무 말도 하지 않는다
+  await page.goto('/p/recent-screw/operate?fake=fast');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText('판정 통보 수신 주소 재등록 필요')).toHaveCount(0);
 });
 
 test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 있는 카드의 절을 연다', async ({

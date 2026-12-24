@@ -1,0 +1,23 @@
+import type { RestoredPasses as Held } from '../../api/generated';
+import { overview as M } from '../../messages.operation';
+
+/**
+ * 복원 전의 사진 가운데 합격이나 분류 결과의 통보를 보류한 것. 보내거나 숨기는 단추는 없다. 사람이 그 사진을
+ * 다시 판정하거나 기록이 더는 그렇게 읽히지 않으면 목록에서 빠진다.
+ */
+export function RestoredPasses({ held }: { held: Held }) {
+  return (
+    <div className="warn" role="group" aria-label={M.restoredPasses.title}>
+      <b>{M.restoredPasses.title}</b>
+      <p>{held.message}</p>
+      <ul aria-label={M.restoredPasses.listLabel}>
+        {held.items.map((n) => (
+          <li key={n.decisionId}>{M.restoredPasses.item(n.name ?? null, n.decisionId)}</li>
+        ))}
+      </ul>
+      {held.count > held.items.length && (
+        <p className="small">{M.restoredPasses.more(held.count - held.items.length)}</p>
+      )}
+    </div>
+  );
+}

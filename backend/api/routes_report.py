@@ -36,7 +36,6 @@ logger = logging.getLogger("vision_ai_studio.routes_report")
 router = APIRouter(prefix="/api/report", tags=["report"])
 
 REPORTS_DIR = Path("./reports")
-REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class ReportExportRequest(BaseModel):

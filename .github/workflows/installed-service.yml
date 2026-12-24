@@ -1,0 +1,59 @@
+# Does the service that deploy/install and deploy/install-service set up start, stay up and answer on a clean machine?
+# deploy/modu-team.service is read by the service manager of an ordinary account, which refuses some settings: no test
+# of the file alone shows that. Then what a customer does first: sign in, train on a few synthetic photos, inspect
+# others and read the verdicts back. Not a deployment: the machine is thrown away.
+name: Installed service
+
+"on":
+  workflow_dispatch:
+  pull_request:
+    paths: ['deploy/**', 'scripts/acceptance/installed_service.sh', '.github/workflows/installed-service.yml']
+  push:
+    branches: [main, 'ci/gate-*', 'ci/w-fx-deploy-1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installed-service-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    name: service on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:   # restriction: what the table in docs/deploy.md, section 3, says for a machine as delivered
+          - {os: ubuntu-22.04, restriction: 'yes'}
+          - {os: ubuntu-24.04, restriction: 'no'}
+    env:
+      MV_THROWAWAY_MACHINE: '1'
+      MV_OUTSIDE: /srv/mv-outside
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: What an administrator prepares (docs/deploy.md)
+        run: |
+          pipx install uv==0.13.10
+          sudo loginctl enable-linger "$USER"
+          sudo install -d -o "$USER" "$MV_OUTSIDE"
+          for _ in $(seq 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+      - name: What each protection line of the unit does here
+        run: scripts/acceptance/service_settings.sh
+      - name: Install, register, ask   # Ubuntu 24.04 with its own value of kernel.apparmor_restrict_unprivileged_userns (1)
+        run: scripts/acceptance/installed_service.sh install
+        env:
+          MV_EXPECT_RESTRICTION: ${{ matrix.restriction }}
+      - name: The same where ordinary accounts may use user namespaces
+        if: always() && matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          scripts/acceptance/service_settings.sh
+          MV_EXPECT_RESTRICTION=yes scripts/acceptance/installed_service.sh register

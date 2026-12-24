@@ -3,16 +3,19 @@
 # real paths (the files in deploy/ assume ~/modu-vision and the default data folder).
 #
 #   deploy/install-service [--port 8443] [--host 0.0.0.0] [--origin https://vision.example.internal:8443]
-#                          [--cert FILE --key FILE] [--no-start]
+#                          [--cert FILE --key FILE | --self-signed] [--replace] [--no-start]
 #
 # Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
-# ~/.config/modu-team/env (mode 600). An existing env file is kept as it is.
+# ~/.config/modu-team/env (mode 600). Keep existing settings unless the operator explicitly supplies new roots.
+# Then asks a short-lived unit whether the write restriction holds here (docs/deploy.md, 3) and says what it found.
+# --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin name when they do not exist (trials only).
+# Stops before writing anything when the port is taken or this account's service runs another checkout (--replace).
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 root=$PWD
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
-port=8443 host= origin= cert= key= start=1
+port=8443 host= origin= cert= key= start=1 self_signed=0 replace=()
 while (($#)); do
     case $1 in
         --port) port=$2; shift;;
@@ -21,67 +24,169 @@ while (($#)); do
         --cert) cert=$2; shift;;
         --key) key=$2; shift;;
         --no-start) start=0;;
+        --self-signed) self_signed=1;;
+        --replace) replace=(--replace);;
         *) echo "알 수 없는 인수: $1" >&2; exit 2;;
     esac
     shift
 done
 [[ $port =~ ^[0-9]+$ ]] || { echo "--port는 숫자여야 합니다." >&2; exit 2; }
+if ((self_signed)) && [[ -n $cert$key ]]; then
+    echo "--self-signed는 --cert, --key와 함께 쓸 수 없습니다. 발급받은 인증서가 있으면 --self-signed를 빼십시오." >&2
+    exit 2
+fi
 origin=${origin:-https://localhost:$port}
 cert=${cert:-$data/tls/server.crt}
 key=${key:-$data/tls/server.key}
 for path in "$data" "$cert" "$key"; do
     [[ $path == /* ]] || { echo "절대 경로가 필요합니다: $path" >&2; exit 2; }
 done
-[[ -x .team-backend/bin/python ]] || { echo "먼저 deploy/install로 설치하십시오." >&2; exit 1; }
-for path in "$cert" "$key"; do
-    [[ -r $path ]] || { echo "인증서 파일을 읽을 수 없습니다: $path (2절 HTTPS 참고)" >&2; exit 1; }
+for path in "$root" "$data" "$cert" "$key"; do
+    case $(realpath -m -- "$path")/ in
+        /tmp/*|/var/tmp/*)
+            echo "임시 폴더(/tmp, /var/tmp)에 있는 경로는 쓸 수 없습니다. 서비스에서는 보이지 않고 서버를 재부팅하면 지워질 수 있습니다: $path" >&2
+            exit 2;;
+    esac
 done
-case $root$data$cert$key in *[[:space:]%\$\\]*)
-    echo "체크아웃·데이터·인증서 경로에 공백이나 %, \$, \\ 글자가 있으면 서비스 파일에 쓸 수 없습니다." >&2
-    exit 2;;
-esac
-
+[[ -x .team-backend/bin/python ]] || { echo "먼저 deploy/install로 설치하십시오." >&2; exit 1; }
+MV_DATA="$data" deploy/check-other-installation --service --port "$port" "${replace[@]}"
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 config=${XDG_CONFIG_HOME:-$HOME/.config}/modu-team
+roots_value=${MODU_INSPECTION_ROOTS:-}
+if [[ -f $config/env ]]; then
+    # Never combine the old data environment with another location's certificate and sandbox.
+    previous=$(sed -n 's/^MV_DATA=//p' "$config/env")
+    if [[ $previous != "$data" ]]; then
+        echo "기존 서비스 환경의 MV_DATA와 다릅니다. 데이터 폴더와 환경 파일의 경로를 먼저 확인하십시오. $config/env" >&2
+        exit 1
+    fi
+    if [[ ! -v MODU_INSPECTION_ROOTS ]]; then
+        roots_value=$(sed -n 's/^MODU_INSPECTION_ROOTS=//p' "$config/env")
+    fi
+fi
+for value in "$root" "$config" "$data" "$cert" "$key" "$roots_value" "$origin" "$host"; do
+    case $value in
+        *[[:cntrl:]%\$\\\"\']*|" "*|*" ")
+            echo "서비스 설정에서 제어 문자, 따옴표, %, 달러 기호, 역슬래시와 앞뒤 공백을 제거하십시오." >&2
+            exit 2;;
+    esac
+done
+# WorkingDirectory and EnvironmentFile take a single path. Exec* and ReadWritePaths split words.
+word() {
+    if [[ $1 == *" "* ]]; then printf '"%s"' "$1"; else printf '%s' "$1"; fi
+}
+writable=$(word "$data")
+IFS=: read -r -a roots <<< "$roots_value"
+for allowed in "${roots[@]}"; do
+    [[ -n $allowed ]] || continue
+    [[ $allowed == /* ]] || { echo "검사 폴더는 절대 경로로 지정하십시오." >&2; exit 2; }
+    case $(realpath -m -- "$allowed")/ in
+        /tmp/*|/var/tmp/*) echo "검사 폴더로 임시 폴더(/tmp, /var/tmp)를 쓸 수 없습니다. 서비스에서는 보이지 않습니다: $allowed" >&2; exit 2;;
+    esac
+    writable+=" $(word "-$allowed")"
+done
+# The administrator screens install pretrained weights here, also when the folder lies outside the data folder.
+if [[ -f $config/env ]]; then
+    cache=$(sed -n 's/^PRETRAINED_WEIGHTS_CACHE_DIR=//p' "$config/env" | tail -n 1)
+    if [[ $cache == /* && $cache != "$data"/* && $cache != *[[:cntrl:]%\$\\\"\']* ]]; then writable+=" $(word "-$cache")"; fi
+fi
+# A GPU service needs a list of GPUs. nvidia-smi prints its errors where the list belongs, and a list once written is
+# never written again: anything else than ids stops here, before anything is written.
+device=${MV_DEVICE:-cpu} visible=
+no_gpu() {
+    echo "$1 서비스는 등록하지 않았습니다." >&2
+    exit 1
+}
+if [[ -e $config/env ]]; then
+    device=$(sed -n 's/^MV_DEVICE=//p' "$config/env" | tail -n 1 | tr -d "\"'")
+    if [[ $device == cuda* ]] && grep -q '^CUDA_VISIBLE_DEVICES=' "$config/env"; then
+        visible=$(sed -n 's/^CUDA_VISIBLE_DEVICES=//p' "$config/env" | tail -n 1 | tr -d "\"' ")
+        [[ $visible =~ ^((GPU|MIG)-[0-9A-Za-z/-]+|[0-9]+)(,((GPU|MIG)-[0-9A-Za-z/-]+|[0-9]+))*$ ]] ||
+            no_gpu "서비스 환경 파일의 CUDA_VISIBLE_DEVICES가 GPU 목록이 아니므로 nvidia-smi --query-gpu=uuid --format=csv,noheader가 보이는 UUID를 쉼표로 이어 적거나 MV_DEVICE=cpu로 바꾼 뒤 다시 실행하십시오($config/env)."
+    fi
+elif [[ $device == cuda* ]]; then
+    if ! command -v nvidia-smi >/dev/null; then
+        found="명령이 없습니다"
+    elif found=$(timeout 60 nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null); then
+        visible=${found//$'\n'/,}
+    fi
+    id='GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+    if [[ ! $visible =~ ^$id(,$id)*$ ]]; then
+        found=$(grep -vxE -- "$id" <<< "$found" | head -n 1 || true)
+        found=${found//[[:cntrl:]]/}
+        no_gpu "쓸 수 있는 GPU를 찾지 못했으므로(nvidia-smi: ${found:-응답 없음}) 이 계정에서 nvidia-smi가 GPU를 보이도록 드라이버를 고치거나 MV_DEVICE=cpu를 지정한 뒤 다시 실행하십시오."
+    fi
+fi
+if ((self_signed)) && [[ ! -e $cert && ! -e $key ]]; then
+    name=${origin#*://}
+    name=${name%%/*}
+    if [[ $name == \[*\]* ]]; then
+        name=${name#\[}
+        name=${name%%\]*}
+    else
+        name=${name%%:*}
+    fi
+    MV_DATA="$data" deploy/self-signed-cert --name "$name" --cert "$cert" --key "$key"
+elif ((self_signed)); then
+    echo "인증서 파일이 이미 있어 자체 서명 인증서를 만들지 않고 그대로 씁니다: $cert"
+fi
+for path in "$cert" "$key"; do
+    [[ -r $path ]] || {
+        echo "인증서 파일을 읽을 수 없습니다: $path (docs/deploy.md 2절 HTTPS 참고)" >&2
+        echo "  발급받은 인증서는 --cert와 --key로 지정하고, 시험·시연이면 --self-signed로 자체 서명 인증서를 만들 수 있습니다." >&2
+        exit 1
+    }
+done
 mkdir -p -- "$units"
 install -d -m 700 -- "$config"
 if [[ ! -e $config/env ]]; then
-    device=${MV_DEVICE:-cpu}
-    visible=
-    if [[ $device == cuda ]]; then
-        visible=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | paste -sd, - || true)
+    # Times are stored in UTC; the server shows and exports them in this named zone (MV_TIMEZONE=Asia/Seoul).
+    # Empty means the server's own zone, which is often UTC on a rented or virtual server.
+    zone=${MV_TIMEZONE:-}
+    if [[ -n $zone ]] && ! .team-backend/bin/python -c 'import sys, zoneinfo; zoneinfo.ZoneInfo(sys.argv[1])' "$zone" 2>/dev/null; then
+        echo "알 수 없는 시간대 이름입니다: $zone (예: Asia/Seoul)" >&2
+        exit 2
     fi
     cat > "$config/env" <<EOF
 MV_DATA=$data
+MODU_INSPECTION_ROOTS=$roots_value
 MV_DEVICE=$device
+MV_TIMEZONE=$zone
 CUDA_VISIBLE_DEVICES=$visible
 PRETRAINED_WEIGHTS_CACHE_DIR=$data/state/getitune-weights
 MODU_INSPECTION_COPY_RETENTION_DAYS=0
 EOF
     chmod 600 "$config/env"
     echo "서비스 환경 파일을 만들었습니다: $config/env"
-    [[ $device != cuda ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
+    [[ $device != cuda* ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
+    if [[ -z $zone ]]; then
+        echo "  MV_TIMEZONE이 비어 있어 서버 시계의 시간대로 시각을 표시합니다. 현장 시간대가 다르면 MV_TIMEZONE=Asia/Seoul처럼 적으십시오."
+    fi
 else
-    echo "기존 서비스 환경 파일을 그대로 씁니다: $config/env"
+    if [[ -v MODU_INSPECTION_ROOTS ]]; then
+        sed '/^MODU_INSPECTION_ROOTS=/d' "$config/env" > "$config/env.tmp"
+        printf '\nMODU_INSPECTION_ROOTS=%s\n' "$roots_value" >> "$config/env.tmp"
+        chmod 600 "$config/env.tmp"
+        mv -f -- "$config/env.tmp" "$config/env"
+        echo "서비스 환경 파일의 검사 경로를 갱신했습니다."
+    fi
+    echo "기존 서비스 환경 파일을 사용합니다. $config/env"
 fi
 
-args="--port $port --origin $origin --cert $cert --key $key"
-# The unit makes the file system read-only (ProtectSystem=strict) except these paths: the data folder and the
-# allowed inspection roots (output folders are written). A root added later goes in with `systemctl --user edit`.
-writable=$data
-IFS=: read -r -a roots <<< "${MODU_INSPECTION_ROOTS:-}"
-for allowed in "${roots[@]}"; do
-    case $allowed in
-        /*[[:space:]%\$\\]*|"") echo "서비스 파일에 쓸 수 없는 검사 루트를 건너뜁니다: $allowed" >&2;;
-        /*) writable="$writable -$allowed";;
-    esac
-done
-[[ -z $host ]] || args="--host $host $args"
-render() {  # file in deploy/ -> unit with this checkout's paths
-    sed -e "s#%h/modu-vision#$root#g" \
-        -e "s#^EnvironmentFile=.*#EnvironmentFile=$config/env#" \
-        -e "s#^ReadWritePaths=.*#ReadWritePaths=$writable#" \
-        -e "s#^ExecStart=$root/deploy/run .*#ExecStart=$root/deploy/run $args#" "deploy/$1" > "$units/$1.tmp"
+args="--port $port --origin $(word "$origin") --cert $(word "$cert") --key $(word "$key")"
+[[ -z $host ]] || args="--host $(word "$host") $args"
+render() {
+    local line
+    while IFS= read -r line || [[ -n $line ]]; do
+        case $line in
+            WorkingDirectory=*) line="WorkingDirectory=$root";;
+            EnvironmentFile=*) line="EnvironmentFile=$config/env";;
+            ReadWritePaths=*) line="ReadWritePaths=$writable";;
+            ExecStart=%h/modu-vision/deploy/run\ *) line="ExecStart=$(word "$root/deploy/run") $args";;
+            ExecStart=*|ExecStopPost=*) line="${line%%=*}=$(word "$root/${line#*%h/modu-vision/}")";;
+        esac
+        printf '%s\n' "$line"
+    done < "deploy/$1" > "$units/$1.tmp"
     mv -f -- "$units/$1.tmp" "$units/$1"
     echo "등록: $units/$1"
 }
@@ -93,9 +198,60 @@ if grep -q '%h/modu-vision' "$units/modu-team.service" "$units/modu-team-backup.
     exit 1
 fi
 
+# Does this machine apply the write restriction? Only a real unit tells: where user namespaces are not available, the
+# service either starts without the restriction and nobody is told, or it does not start at all.
+confinement() {
+    local settings answer status=0
+    mapfile -t settings < <(grep -E '^(NoNewPrivileges|PrivateUsers|PrivateTmp|Protect[A-Za-z]+|ReadWritePaths|Restrict[A-Za-z]+|LockPersonality)=' \
+        "$units/modu-team.service")
+    answer=$(timeout 60 systemd-run --user --quiet --wait --pipe "${settings[@]/#/--property=}" /bin/sh -c '
+        try() { file=$(mktemp "$1/.team-sandbox-probe.XXXXXXXX.log" 2>/dev/null) && rm -f -- "$file" && echo "$2"; }
+        try "$1" data; try "$2" outside; echo asked' _ "$data" "$root" < /dev/null 2>/dev/null) || status=$?
+    case $status:${answer//$'\n'/ } in
+        0:"data asked") echo "쓰기 제한 확인: 서비스는 데이터 폴더와 지정한 검사 폴더에만 쓸 수 있습니다.";;
+        0:*outside*)
+            echo "경고: 이 서버의 systemd가 쓰기 제한을 적용하지 않습니다($(systemctl --version 2>/dev/null | head -n 1))." >&2
+            echo "  서비스가 데이터 폴더 밖에도 쓸 수 있습니다. docs/deploy.md 3절의 '쓰기 제한'을 확인하십시오." >&2;;
+        0:asked|2[0-4][0-9]:*)   # 200 to 245: systemd could not start it with these settings (218: capabilities)
+            # A server that does not start helps nobody. The restriction goes, in plain sight.
+            sed -E '/^(PrivateUsers|PrivateTmp|Protect[A-Za-z]+|ReadWritePaths)=/d' "$units/modu-team.service" > "$units/modu-team.service.tmp"
+            mv -f -- "$units/modu-team.service.tmp" "$units/modu-team.service"
+            echo "경고: 이 서버에서는 쓰기 제한을 켠 서비스가 시작되지 않아 제한 없이 등록했습니다." >&2
+            echo "  서비스가 이 계정으로 쓸 수 있는 모든 폴더에 쓸 수 있습니다. docs/deploy.md 3절의 '쓰기 제한'을 확인하고 원인을 해결한 뒤 이 명령을 다시 실행하십시오." >&2;;
+        *) echo "주의: 시험 서비스를 시작하지 못해 쓰기 제한이 적용되는지 확인하지 못했습니다. 서비스 계정으로 로그인한 터미널에서 이 명령을 다시 실행하십시오." >&2;;
+    esac
+}
+confinement
+
+restarts() { systemctl --user show modu-team.service -p NRestarts --value 2>/dev/null || true; }
+
+# "enable --now" succeeds for a service that ends at once and is started again every five seconds. Only an answer counts.
+await_answer() {
+    local address=${host:-127.0.0.1} until=$((SECONDS + 120)) state
+    case $address in 0.0.0.0) address=127.0.0.1;; ::) address=::1;; esac
+    echo "서버가 응답할 때까지 기다립니다(최대 2분)."
+    while ((SECONDS < until)); do
+        state=$(systemctl --user show modu-team.service -p ActiveState --value 2>/dev/null || true)
+        if [[ $state == active ]] && (exec 3<>"/dev/tcp/$address/$port") 2>/dev/null; then
+            echo "서버가 응답합니다."
+            return
+        fi
+        if [[ $state == failed || $(restarts) != "$1" ]]; then
+            echo "서비스가 시작하지 못했습니다." >&2
+            journalctl --user -u modu-team.service -n 5 --no-pager -o cat 2>/dev/null | sed 's/^/  | /' >&2 || true
+            echo "  원인 확인: journalctl --user -u modu-team -n 50 --no-pager" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    echo "주의: 서비스는 실행 중이지만 2분 안에 응답하지 않았습니다. 확인: journalctl --user -u modu-team -n 50 --no-pager" >&2
+}
+
 if ((start)); then
     systemctl --user daemon-reload
+    restarts=$(restarts)
     systemctl --user enable --now modu-team.service modu-team-backup.timer
+    await_answer "$restarts"
     systemctl --user --no-pager status modu-team.service | head -5 || true
     deploy/teamctl check-boot || true
 else

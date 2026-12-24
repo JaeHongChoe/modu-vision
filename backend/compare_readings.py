@@ -43,10 +43,16 @@ def saved_photos(project):
     db_path = v2 / "line-decisions.sqlite"
     if not db_path.is_file() or db_path.is_symlink():
         return
+    from backend.api.v2 import record_recovery
+
     with readonly(db_path) as db:
+        record_recovery.as_text(db, v2)
         has_images = db.execute("select 1 from sqlite_master where name='field_images'").fetchone()
-        for row, in db.execute("select body from decisions order by at,id"):
-            entry = json.loads(row)
+        for identifier, row in db.execute("select id,body from decisions order by at,id"):
+            entry = record_recovery.readable(row)
+            if entry is None:   # one damaged row: named, and the others are compared
+                yield identifier, "", None, None, None
+                continue
             if entry.get("runId"):
                 continue
             image = db.execute("select data from field_images where digest=?", (entry.get("photoHash"),)
@@ -65,6 +71,10 @@ def changes(recorded, current):
 def replay(project, model, predict, output):
     counts = Counter(compared=0, changed=0, unavailable=0)
     for identifier, name, recorded, recorded_model, image in saved_photos(project):
+        if recorded is None:
+            counts["unavailable"] += 1
+            output(dict(record=identifier, unavailable="record_unreadable"))
+            continue
         item = dict(record=identifier, photo=name, modelId=model,
                     recordedModelId=recorded.get("modelId") or recorded_model,
                     recordedDecision=recorded.get("decision"))

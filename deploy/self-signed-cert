@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Creates a self-signed TLS certificate when the installation has none yet, so the server can start on the first
+# day. For trials and internal demonstrations only; replace it with a certificate from the company's or a public
+# certificate authority before production use (docs/deploy.md section 2).
+#
+#   deploy/self-signed-cert [--name vision.example.internal] [--days 365] [--cert FILE --key FILE]
+#
+# Defaults: $MV_DATA/tls/server.crt and server.key, the name of this machine, 365 days. Existing files are never
+# replaced; the script stops and says so.
+set -euo pipefail
+umask 077
+data=${MV_DATA:-"$HOME/.local/share/modu-team"}
+name= days=365 cert= key=
+while (($#)); do
+    case $1 in
+        --name) name=$2; shift;;
+        --days) days=$2; shift;;
+        --cert) cert=$2; shift;;
+        --key) key=$2; shift;;
+        *) echo "알 수 없는 인수: $1" >&2; exit 2;;
+    esac
+    shift
+done
+cert=${cert:-$data/tls/server.crt}
+key=${key:-$data/tls/server.key}
+name=${name:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)}
+[[ $days =~ ^[1-9][0-9]{0,3}$ ]] || { echo "--days는 1~9999 사이의 숫자여야 합니다." >&2; exit 2; }
+unusable() {
+    echo "인증서에 쓸 수 없는 이름입니다: $name" >&2
+    echo "  $1" >&2
+    echo "  브라우저에서 접속할 주소를 --name으로 지정하십시오. 예: deploy/self-signed-cert --name vision.example.internal" >&2
+    exit 2
+}
+[[ $name =~ ^[A-Za-z0-9.:-]+$ ]] || unusable "이름에는 영문, 숫자, 점, 하이픈만 쓸 수 있습니다."
+if [[ $name != *:* ]]; then
+    ((${#name} <= 253)) || unusable "이름은 253자까지 쓸 수 있습니다(지금 ${#name}자)."
+    label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    [[ $name =~ ^$label(\.$label)*$ ]] || unusable "점으로 나눈 각 부분은 1~63자이고 하이픈으로 시작하거나 끝날 수 없습니다."
+fi
+# The common name holds 64 characters at most. Browsers read the full name from subjectAltName.
+common=$name
+((${#common} <= 64)) || common=${name%%.*}
+command -v openssl >/dev/null 2>&1 || { echo "OpenSSL이 없어 인증서를 만들 수 없습니다. 시스템 관리자에게 openssl 설치를 요청하십시오." >&2; exit 1; }
+for path in "$cert" "$key"; do
+    if [[ -e $path || -L $path ]]; then
+        echo "이미 인증서 파일이 있어 새로 만들지 않았습니다: $path" >&2
+        echo "  바꾸려면 기존 파일을 다른 곳에 보관한 뒤 다시 실행하거나, 발급받은 인증서로 덮어쓰십시오." >&2
+        exit 1
+    fi
+done
+if [[ $name =~ ^[0-9.]+$ || $name == *:* ]]; then
+    san="IP:$name,DNS:localhost,IP:127.0.0.1"
+else
+    san="DNS:$name,DNS:localhost,IP:127.0.0.1"
+fi
+for folder in "$data/tls" "$(dirname -- "$cert")" "$(dirname -- "$key")"; do
+    if [[ $folder == "$data"/* && -L $folder && $(realpath -m -- "$folder") != "$(realpath -m -- "$data")"/* ]]; then
+        echo "데이터 폴더 안의 바로 가기가 폴더 밖을 가리켜 인증서를 만들지 않았습니다: $folder" >&2
+        exit 1
+    fi
+done
+install -d -m 700 -- "$(dirname -- "$cert")" "$(dirname -- "$key")"
+if ! reason=$(openssl req -x509 -newkey rsa:3072 -nodes -days "$days" -subj "/CN=$common" \
+        -addext "subjectAltName=$san" -keyout "$key" -out "$cert" 2>&1); then
+    rm -f -- "$key" "$cert"  # neither existed before
+    printf '%s\n' "$reason" | tail -n 4 >&2
+    echo "인증서를 만들지 못했습니다. 위 오류를 확인하십시오." >&2
+    exit 1
+fi
+chmod -- 600 "$key"
+chmod -- 644 "$cert"
+fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
+cat <<EOF
+자체 서명 인증서를 만들었습니다.
+  인증서: $cert
+  개인 키: $key (서비스 계정만 읽을 수 있음)
+  이름: $name ($san), 유효 기간 ${days}일
+  SHA-256 지문: $fingerprint
+경고: 자체 서명 인증서는 어느 인증 기관도 보증하지 않습니다. 브라우저가 '안전하지 않음' 경고를 보이며,
+  팀 PC마다 공개 인증서(server.crt)를 신뢰하도록 직접 설치해야 경고가 사라집니다. 설치하기 전에 위 지문을
+  별도 경로(전화, 사내 메신저)로 대조하십시오. 시범과 내부 시연에만 쓰십시오.
+바꾸는 법: 사내 인증 기관이나 공인 인증 기관에서 접속 주소가 들어간 인증서를 받아 같은 경로의 두 파일을
+  덮어쓰고(개인 키는 권한 600) 서비스를 다시 시작하십시오: systemctl --user restart modu-team
+  (docs/deploy.md 2절 "HTTPS 및 브라우저 접속")
+EOF

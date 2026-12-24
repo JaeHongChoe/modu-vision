@@ -926,3 +926,15 @@ details[open] > summary .drift-closed {
   grid-column: 2;
   margin: 0;
 }
+
+.copy-history td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.copy-history td:first-child,
+.copy-history td:nth-child(3) {
+  white-space: nowrap;
+}
+.copy-history td:last-child {
+  white-space: pre-wrap;
+}
