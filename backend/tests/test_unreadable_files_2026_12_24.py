@@ -7,7 +7,7 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -268,20 +268,28 @@ def ledger_of(part):
     return store.v2_dir(part.project) / decision_records.FILE
 
 
+@contextmanager
+def nobody_writes(file):
+    """The service runs and writes its ledger all the time. Bytes that change in the middle of a commit of it leave a file
+    that is damaged for good, on a slow disk every few times, whatever the test puts back."""
+    with closing(sqlite3.connect(file, timeout=60, isolation_level=None)) as db:
+        db.execute("begin exclusive")
+        yield
+        db.execute("rollback")   # this connection wrote nothing
+
+
 def damaged_ledger(part):
     """Its pages are other bytes. The heading stays, so that it opens."""
     file = ledger_of(part)
-    with closing(sqlite3.connect(file)) as db:
-        db.execute("pragma wal_checkpoint(truncate)")
-    kept = file.read_bytes()
-    with file.open("r+b") as out:   # in place, as damage comes
-        out.seek(4096)
-        out.write(b"\xff" * (len(kept) - 4096))
+    with nobody_writes(file):
+        kept = file.read_bytes()
+        with file.open("r+b") as out:   # in place, as damage comes
+            out.seek(4096)
+            out.write(b"\xff" * (len(kept) - 4096))
 
     def back():
-        for more in file.parent.glob(file.name + "-*"):
-            more.unlink()
-        file.write_bytes(kept)
+        with nobody_writes(file):
+            file.write_bytes(kept)
     return back
 
 
