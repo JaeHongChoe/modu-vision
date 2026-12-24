@@ -14,7 +14,7 @@ import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { ArmedNote } from './ArmedNote';
 import type { ConfirmToken } from './confirmGate';
-import { confirmButtonHandlers, usePendingPass, type ConfirmGuard } from './useConfirmGate';
+import { acted, confirmButtonHandlers, usePendingPass, type ConfirmGuard } from './useConfirmGate';
 
 type Verdict = 'OK' | 'NG';
 
@@ -29,12 +29,21 @@ export interface SettledPhoto {
  * 방금 한 이견 정리를 정리한 본인이 되돌린다. 그 뒤에 다른 기록이 없을 때만 서버가 허용한다(canUndo). 정리한
  * 직후에는 Z도 이 정리를 되돌린다: 가장 나중에 한 일이 이 정리이므로 앞서 확정한 다른 사진을 되돌리지 않는다.
  */
-function SettlementUndo({ photo, fresh }: { photo: SettledPhoto; fresh: boolean }) {
+function SettlementUndo({
+  photo,
+  fresh,
+  takes,
+}: {
+  photo: SettledPhoto;
+  fresh: boolean;
+  takes: ConfirmGuard['takes'];
+}) {
   const { projectId, run, row } = photo;
   const toast = useToast();
   const undo = useUndoInspection(projectId, run.id);
   const send = () => {
     if (undo.isPending) return;
+    acted('settle-undo');
     undo.mutate(
       {
         rowId: row.id,
@@ -81,7 +90,11 @@ function SettlementUndo({ photo, fresh }: { photo: SettledPhoto; fresh: boolean 
       {/* 정리한 판정이 확정이면 '확정 되돌리기' 단추가 같은 일을 하므로 단추를 하나만 둔다. */}
       {row.undoRecords !== 'undo' && (
         <div>
-          <Button size="sm" disabled={undo.isPending} onClick={send}>
+          <Button
+            size="sm"
+            disabled={undo.isPending}
+            onClick={() => takes('settle-undo') && send()}
+          >
             {M.settle.undo} {fresh && <kbd aria-hidden="true">Z</kbd>}
           </Button>
         </div>
@@ -98,9 +111,12 @@ function SettlementUndo({ photo, fresh }: { photo: SettledPhoto; fresh: boolean 
 export function LastSettlement({
   state,
   photo,
+  takes,
 }: {
   state?: SettlementState | null;
   photo?: SettledPhoto;
+  /** 방금 기록한 자리에서 다른 단추를 누른 것이 아닌가 (확정 보호). 없으면 되돌리기를 두지 않는다. */
+  takes?: ConfirmGuard['takes'];
 }) {
   const person = usePersonName();
   const last = state?.last;
@@ -122,8 +138,8 @@ export function LastSettlement({
           {last.disputedSince ? M.settle.changedSince : M.settle.unchanged}
         </p>
       )}
-      {photo && last.canUndo && (
-        <SettlementUndo photo={photo} fresh={(last.at ?? null) !== opened.current} />
+      {photo && takes && last.canUndo && (
+        <SettlementUndo photo={photo} fresh={(last.at ?? null) !== opened.current} takes={takes} />
       )}
     </div>
   );
@@ -186,8 +202,8 @@ export function SettlePanel({
   const passReady = usePendingPass(armed ? 1 : null);
   const { guard, state, held } = asks;
   useEffect(() => {
-    if (!guard.open) setArmed(false);
-  }, [guard.open]);
+    if (!guard.open || guard.refused) setArmed(false);
+  }, [guard.open, guard.refused]);
   const title = useId();
   const hint = useId();
   const ready = choice !== null && reason.trim().length > 0 && !busy;
@@ -202,6 +218,7 @@ export function SettlePanel({
     if (!ready || !pass || !passReady) return;
     if (!armed) return setArmed(true);
     setArmed(false);
+    acted('settle:OK');
     onSettle('OK', reason.trim(), token.visibleMs);
   };
   if (held)
@@ -220,7 +237,9 @@ export function SettlePanel({
       onSubmit={(e) => {
         e.preventDefault();
         // 불합격은 한 번에 기록한다. 합격은 아래 단추의 확정 보호를 거친 누름만 받는다.
-        if (ready && !pass) onSettle(choice, reason.trim());
+        if (!ready || pass || !guard.takes('settle:NG')) return;
+        acted('settle:NG');
+        onSettle(choice, reason.trim());
       }}
     >
       <h3 id={title}>{M.settle.title}</h3>
@@ -270,7 +289,9 @@ export function SettlePanel({
           type="submit"
           disabled={!ready || (pass && (!guard.open || !passReady))}
           aria-describedby={armed ? hint + '-armed' : undefined}
-          {...(pass ? confirmButtonHandlers(guard, guard.photo, settlePass) : {})}
+          {...(pass
+            ? confirmButtonHandlers(guard, guard.photo, settlePass, { act: 'settle:OK' })
+            : {})}
         >
           {busy ? M.settle.saving : armed ? M.settle.submitAgain : M.settle.submit}
         </Button>

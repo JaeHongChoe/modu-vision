@@ -211,6 +211,8 @@ export interface FakeFieldHooks {
 
 export class FakeInspections {
   private readonly runs = new Map<string, FakeRun>();
+  /** ?review=kinds-4: 종류를 고르는 검사. 고를 종류 (없으면 합격·불합격) */
+  kinds: string[] | null = null;
   private seq = 0;
   /** 판정별 복사 횟수 (복사 폴더 이름의 복사 시각) */
   private copies = 0;
@@ -660,8 +662,8 @@ export class FakeInspections {
       id: run.id,
       modelId: run.modelId,
       ...(run.trial ? { trial: true } : {}),
-      mode: 'inspection',
-      classes: ['OK', 'NG'],
+      mode: this.kinds ? 'sorting' : 'inspection',
+      classes: this.kinds ?? ['OK', 'NG'],
       state:
         run.paused && run.state === 'running'
           ? 'paused'
@@ -848,7 +850,8 @@ export class FakeInspections {
         'already_decided',
         '확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.',
       );
-    if (decision !== 'OK' && decision !== 'NG')
+    const closes = isProcessingFailed(row) && decision === 'NG';
+    if (!closes && !(this.kinds ?? ['OK', 'NG']).includes(decision))
       throw new ApiError('invalid_decision', '판정 값을 확인하세요.');
     if (isProcessingFailed(row) && decision === 'OK')
       throw new ApiError('processing_failed', '처리하지 못한 사진은 합격으로 확정할 수 없습니다.');

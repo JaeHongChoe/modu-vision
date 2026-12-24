@@ -1,4 +1,5 @@
-import { confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { PlaceNote } from '../screens/inspection/PlaceNote';
+import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { shownFor } from '../api/inspection';
 import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
@@ -667,6 +668,10 @@ function WriteValues({
   );
 }
 
+/** 승인 카드의 단추가 하는 일. 판정을 기록하는 승인은 판정이 다르면 다른 일이다. */
+const approvalAct = (item: ApprovalItem, approve: boolean) =>
+  approve ? `approve:${String(item.target.verdict ?? item.target.decision ?? '')}` : 'decline';
+
 function Approval({
   item,
   props,
@@ -696,6 +701,7 @@ function Approval({
     !props.unavailable && !warning && (!verification || checked) && (!picture || guard.open);
   const decide = async (approve: boolean, visibleMs?: number) => {
     if (!pending || busy || checking || (approve && !canApprove)) return;
+    acted(approvalAct(item, approve));
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
@@ -793,7 +799,11 @@ function Approval({
             )}
           {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
           <div className="tl-acts">
-            <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
+            <Button
+              size="sm"
+              disabled={busy || checking}
+              onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
+            >
               {M.approval.reject}
             </Button>
             <Button
@@ -805,12 +815,20 @@ function Approval({
                     { ...guard, photo: picture },
                     picture,
                     (token) => void decide(true, shownFor(token.visibleMs)),
+                    { act: approvalAct(item, true) },
                   )
-                : { onClick: () => void decide(true) })}
+                : {
+                    onClick: () => guard.takes(approvalAct(item, true)) && void decide(true),
+                  })}
             >
               {M.approval.approve}
             </Button>
           </div>
+          {guard.refused && (
+            <p className="tl-note" role="status">
+              <PlaceNote by={guard.refused} approval />
+            </p>
+          )}
           {failed && (
             <p className="tl-note" role="alert">
               <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />

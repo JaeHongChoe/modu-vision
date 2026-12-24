@@ -16,7 +16,9 @@ import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
 import { ArmedNote } from '../inspection/ArmedNote';
+import { PlaceNote } from '../inspection/PlaceNote';
 import {
+  acted,
   confirmButtonHandlers,
   useConfirmGuard,
   usePendingPass,
@@ -136,9 +138,10 @@ export function SecondInspectionCheck({
   const photo = guard?.photo ?? null;
   const passAsks = guard?.passAsks ?? null;
   const open = guard?.open ?? false;
+  const refused = guard?.refused ?? null;
   useEffect(() => {
-    if (!open) setArmed(false);
-  }, [open, photo]);
+    if (!open || refused) setArmed(false);
+  }, [open, refused, photo]);
   const queue = useQuery({
     queryKey: key,
     queryFn: loadChecks,
@@ -285,6 +288,7 @@ export function SecondInspectionCheck({
   });
   const undoLast = useCallback(() => {
     if (!last || undo.isPending || advance.isPending || save.isPending || release.isPending) return;
+    acted('undo');
     undo.mutate(last);
   }, [last, undo, advance.isPending, save.isPending, release.isPending]);
   const act = useCallback(
@@ -297,6 +301,7 @@ export function SecondInspectionCheck({
       }
       setArmed(false);
       sending.current = true;
+      acted(choice);
       save.mutate(
         { choice, visibleMs: shownFor(token.visibleMs) },
         {
@@ -365,7 +370,7 @@ export function SecondInspectionCheck({
       <Button
         size="sm"
         disabled={undo.isPending || advance.isPending || save.isPending || release.isPending}
-        onClick={undoLast}
+        onClick={() => guard?.takes('undo') && undoLast()}
       >
         {M.undo} <kbd aria-hidden="true">Z</kbd>
       </Button>
@@ -378,6 +383,7 @@ export function SecondInspectionCheck({
         <strong>{M.heading}</strong>
         <p role="status">{M.done(checked)}</p>
         {line}
+        <PlaceNote by={refused} />
         <div>
           <Button variant="primary" onClick={() => navigate('/')}>
             {M.toToday}
@@ -392,6 +398,7 @@ export function SecondInspectionCheck({
         {advance.isError ? (
           <>
             {line}
+            <PlaceNote by={refused} />
             <p role="alert">{M.nextFailed}</p>
             <Button variant="primary" onClick={() => advance.mutate(save.variables.choice)}>
               {M.retryNext}
@@ -452,7 +459,10 @@ export function SecondInspectionCheck({
                 aria-describedby={
                   armed && recordsPass(item, choice) ? noteId + '-armed' : undefined
                 }
-                {...confirmButtonHandlers(guard, photo, (token) => act(choice, token), { reject })}
+                {...confirmButtonHandlers(guard, photo, (token) => act(choice, token), {
+                  reject,
+                  act: choice,
+                })}
               >
                 {label} <kbd aria-hidden="true">{key}</kbd>
               </Button>
@@ -470,13 +480,15 @@ export function SecondInspectionCheck({
           />
         )}
         <p className="small muted check-status" role="status">
-          {save.isPending
-            ? M.saving
-            : guard?.covered
-              ? LW.notInView
-              : guard?.early
-                ? M.tooEarly
-                : null}
+          {save.isPending ? (
+            M.saving
+          ) : refused ? (
+            <PlaceNote by={refused} />
+          ) : guard?.covered ? (
+            LW.notInView
+          ) : guard?.early ? (
+            M.tooEarly
+          ) : null}
         </p>
         {release.error && <FormError>{release.error.message}</FormError>}
         {save.error && <FormError>{save.error.message}</FormError>}

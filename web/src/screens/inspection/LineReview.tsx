@@ -27,7 +27,8 @@ import { LastSettlement, SettlePanel } from './SettlePanel';
 import { useLineQueue } from './useLineQueue';
 import { shownFor } from '../../api/inspection';
 import type { ConfirmToken } from './confirmGate';
-import { confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConfirmGate';
+import { PlaceNote } from './PlaceNote';
+import { acted, confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConfirmGate';
 
 type Verdict = LineConfirmation['verdict'];
 type Change = { item: QueueItem; body: LineConfirmation };
@@ -155,8 +156,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     ready && shown && typeof revision === 'number' ? `${decisionId}@${revision}` : null;
   const gate = useConfirmGate(shownKey, undefined, 'f');
   useEffect(() => {
-    if (!gate.open) setArmed(null);
-  }, [gate.open]);
+    if (!gate.open || gate.refused) setArmed(null);
+  }, [gate.open, gate.refused]);
   const guard = { ...gate, photo: shownKey };
   // 의견이 갈린 사진에는 되돌릴 확정이 남아 있지 않다.
   const canUndo =
@@ -169,7 +170,9 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const decide = (verdict: Verdict, token?: ConfirmToken | null) => {
     if (!item) return;
     if (verdict === null) {
-      if (canUndo && saved) save.mutate({ item, body: { verdict, revision: saved.body.revision } });
+      if (!canUndo || !saved) return;
+      acted('undo');
+      save.mutate({ item, body: { verdict, revision: saved.body.revision } });
       return;
     }
     if (!canDecide || (verdict === 'OK' && !passReady)) return;
@@ -185,6 +188,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       return;
     }
     setArmed(null);
+    acted(verdict);
     // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 합격은 서버가 사진을 보낸 기록으로 받는다.
     const visibleMs = shownFor(token?.visibleMs);
     save.mutate({
@@ -440,6 +444,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         aria-describedby={pass && confirm ? 'line-pass-note' : undefined}
                         {...confirmButtonHandlers(guard, shownKey, (token) => decide(v, token), {
                           reject: !pass,
+                          act: v,
                         })}
                       >
                         <span>{label}</span>
@@ -449,6 +454,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                   })}
                 </div>
                 <div className="decide-status small" role="status">
+                  <PlaceNote by={gate.refused} />
                   {save.isPending ? (
                     save.variables.body.verdict ? (
                       M.waiting
@@ -504,7 +510,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         {M.next}
                       </Button>
                     )}
-                    <Button disabled={!canUndo} aria-keyshortcuts="Z" onClick={() => decide(null)}>
+                    <Button
+                      disabled={!canUndo}
+                      aria-keyshortcuts="Z"
+                      onClick={() => gate.takes('undo') && decide(null)}
+                    >
                       {I.undo} <kbd>Z</kbd>
                     </Button>
                   </div>

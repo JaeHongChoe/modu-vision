@@ -88,9 +88,12 @@ import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.insp
 import { lowWindow as LW } from '../../messages.lowwindow';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
 import { photoKey, type ConfirmToken } from './confirmGate';
+import { PlaceNote } from './PlaceNote';
 import {
   ConfirmGuardContext,
+  acted,
   confirmButtonHandlers,
+  kindAct,
   useConfirmGate,
   usePendingPass,
 } from './useConfirmGate';
@@ -102,6 +105,26 @@ import {
   passConfirmation,
   type PassButton,
 } from '../../domain/reviewOpinion';
+
+/** 되돌리기 단추의 일: 본인의 확정을 되돌리거나, 다른 사람의 확정에 다른 의견을 기록한다. */
+const undoAct = (row: InspectionRow) => (row.undoRecords === 'disagreement' ? 'dispute' : 'undo');
+
+/**
+ * 종류가 많아 단추 묶음 안에서 스크롤하는 검사: 종류의 목록이 같은 동안 사진이 바뀌어도, 단추가 없는 사진을 지나도
+ * 스크롤한 자리를 지킨다. 같은 자리에는 늘 같은 종류가 있다.
+ */
+function useKindsPlace(list: string | null, photo: number | undefined) {
+  const group = useRef<HTMLDivElement>(null);
+  const place = useRef({ list, top: 0 });
+  useLayoutEffect(() => {
+    if (place.current.list !== list) place.current = { list, top: 0 };
+    if (list !== null && group.current) group.current.scrollTop = place.current.top;
+  }, [list, photo]);
+  const scrolled = (e: { currentTarget: HTMLElement }) => {
+    place.current.top = e.currentTarget.scrollTop;
+  };
+  return { group, scrolled };
+}
 
 /**
  * 한 장씩 확인. 번호는 서버가 매긴 사진 번호라 바뀌지 않고, 순서는 재검 → 불합격 → 확정한 재검 → 합격이다.
@@ -196,7 +219,9 @@ export function ReviewMode({
         return true;
       }
       setDisputeArmed(null);
-      return undo(target);
+      const sent = undo(target);
+      if (sent) acted(undoAct(target));
+      return sent;
     },
     [undo, disputeArmed],
   );
@@ -406,6 +431,7 @@ export function ReviewMode({
           ],
     [sorting, run.classes],
   );
+  const kinds = useKindsPlace(sorting ? choices.map((c) => c.decision).join('\n') : null, row?.id);
   const view = photoView.isPending ? undefined : (photoView.data ?? null);
   const blind = !!row && isAuditSample(row);
   const independent = row?.reason === 'legacy_model_inputs';
@@ -450,8 +476,13 @@ export function ReviewMode({
     rejectKey,
   );
   useEffect(() => {
-    if (!confirmGate.open) setArmed(null);
-  }, [confirmGate.open]);
+    if (!confirmGate.open || confirmGate.refused) setArmed(null);
+  }, [confirmGate.open, confirmGate.refused]);
+  const takes = confirmGate.takes;
+  /** 되돌리기 단추를 눌렀다 (Z는 undoOrDispute를 바로 부른다) */
+  const pressUndo = (target: InspectionRow) => {
+    if (takes(undoAct(target))) undoOrDispute(target);
+  };
   const guard = useMemo(
     () => ({ ...confirmGate, photo: gateShown ? rowKey : null }),
     [confirmGate, gateShown, rowKey],
@@ -528,6 +559,7 @@ export function ReviewMode({
       }
       if (choice.decision === 'OK' && !passReady) return;
       setArmed(null);
+      acted(sorting ? kindAct(choice.decision) : choice.decision);
       record(row, choice, token.visibleMs);
       // 단추로 확정하면 단추가 꺼져 초점이 body로 빠지므로, 키로 확정할 때와 같이 사진 보기에 둔다.
       focusStage(true);
@@ -1066,8 +1098,9 @@ export function ReviewMode({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!rowPending || !closureReason.trim() || busy || rowKey === null) return;
-                    const token = guard.point(rowKey, { reject: true });
+                    const token = guard.point(rowKey, { reject: true, act: 'closure' });
                     if (!token) return;
+                    acted('closure');
                     record(
                       row,
                       {
@@ -1106,7 +1139,11 @@ export function ReviewMode({
                 </p>
               )}
               {!processFailed && (
-                <div className="row decide-buttons">
+                <div
+                  className="row decide-buttons"
+                  ref={kinds.group}
+                  onScroll={sorting ? kinds.scrolled : undefined}
+                >
                   {choices.map((c, i) => {
                     const text = sorting
                       ? M.decideClass(c.label)
@@ -1145,6 +1182,7 @@ export function ReviewMode({
                         // 보인 지 0.4초가 지난 사진에만 적용한다 (마우스·터치·단추의 Enter·Space 모두).
                         {...confirmButtonHandlers(guard, rowKey, (token) => decide(c, token), {
                           reject,
+                          act: sorting ? kindAct(c.decision) : c.decision,
                         })}
                       >
                         <span>{sorting ? M.sortedKind(c.label) : text}</span>
@@ -1155,6 +1193,7 @@ export function ReviewMode({
                 </div>
               )}
               <div className="decide-status small" role="status">
+                <PlaceNote by={confirmGate.refused} />
                 {confirmGate.covered && rowPending && imageReady ? (
                   <span className="muted">{LW.notInView}</span>
                 ) : confirmGate.early && rowPending && armed !== row.id ? (
@@ -1204,7 +1243,7 @@ export function ReviewMode({
                           aria-describedby={
                             disputeArmed === row.id ? 'dispute-armed-note' : undefined
                           }
-                          onClick={() => undoOrDispute(row)}
+                          onClick={() => pressUndo(row)}
                         >
                           {row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}
                         </Button>
@@ -1231,6 +1270,7 @@ export function ReviewMode({
                 <LastSettlement
                   state={row.settlement}
                   photo={locked ? undefined : { projectId: project.id, run, row }}
+                  takes={takes}
                 />
               )}
               {manager && !sorting && row.settlement?.toSettle && (
@@ -1304,7 +1344,7 @@ export function ReviewMode({
                       aria-describedby={
                         disputeArmed === last.rowId ? 'dispute-armed-last' : undefined
                       }
-                      onClick={() => undoOrDispute(last.row)}
+                      onClick={() => pressUndo(last.row)}
                     >
                       {last.row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}{' '}
                       <kbd aria-hidden="true">Z</kbd>
@@ -1335,6 +1375,7 @@ export function ReviewMode({
               highlighted={highlightedRegion}
               onCompare={() => setArmed(null)}
               onHighlight={(index) => setHighlight({ rowId: row.id, index })}
+              takes={takes}
             />
           )}
         </Card>

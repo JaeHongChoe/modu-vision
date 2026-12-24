@@ -176,9 +176,27 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     await expect(review).not.toContainText('한 번 더');
     expect(await lines()).toHaveLength(2);
     await expect(fail).toBeEnabled();
-    await page.keyboard.press('f');
+    const at = (await fail.boundingBox())!;
+    const spot = [at.x + at.width / 2, at.y + at.height / 2] as const;
+    await page.mouse.click(...spot);
     await expect(review).toContainText('불합격으로 확정했습니다.');
     expect(await lines()).toHaveLength(1);
+    // 방금 확정한 자리에 되돌리기 단추가 놓여도 포인터를 옮기기 전의 누름은 받지 않는다
+    const undo = review.getByRole('button', { name: /^확정 되돌리기/ });
+    const style = await page.addStyleTag({
+      content: '.review button[aria-keyshortcuts="Z"] { position: fixed; z-index: 99 }',
+    });
+    await undo.evaluate((node, [x, y]) => {
+      node.style.left = `${x - 40}px`;
+      node.style.top = `${y - 16}px`;
+    }, spot);
+    await expect(undo).toBeEnabled();
+    await page.mouse.click(...spot);
+    await expect(review.locator('.decide-status')).toContainText(
+      '방금 기록한 단추와 다른 단추가 같은 자리에 있어 누름을 받지 않았습니다.',
+    );
+    expect(await lines()).toHaveLength(1);
+    await style.evaluate((node) => (node as Element).remove());
     await page.setViewportSize({ width: 1366, height: 768 });
     await review.getByRole('button', { name: '다음 사진 확인' }).click();
     await expect(review.getByRole('img', { name: '표면-2982.png' })).toBeVisible();

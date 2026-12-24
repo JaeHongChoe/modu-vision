@@ -9,7 +9,37 @@ import {
   useState,
 } from 'react';
 import type { PassButton } from '../../domain/reviewOpinion';
-import { ConfirmGate, MIN_DWELL_MS, type ConfirmToken, type Gate, type Press } from './confirmGate';
+import {
+  ConfirmGate,
+  LastAct,
+  MIN_DWELL_MS,
+  type ConfirmToken,
+  type Gate,
+  type Press,
+} from './confirmGate';
+
+/** 이 창의 마지막 기록. 화면과 사진이 바뀌어도 이어지므로 문(ConfirmGate)마다 두지 않고 창에 하나만 둔다. */
+const lastAct = new LastAct();
+if (typeof window !== 'undefined') {
+  const on = <K extends keyof WindowEventMap>(type: K, run: (e: WindowEventMap[K]) => void) =>
+    window.addEventListener(type, run, { capture: true, passive: true });
+  on('pointerdown', (e) => lastAct.down(e.pointerType, e.clientX, e.clientY));
+  on('pointermove', (e) => lastAct.move(e.pointerType, e.clientX, e.clientY));
+  on('keydown', () => lastAct.key());
+  on('click', (e) => lastAct.click(e.detail));
+}
+
+/**
+ * 누른 단추의 일(act)을 기록으로 보냈거나 되돌렸다. 보내는 순간에 부른다. 한 번 더 누르기를 기다리게 한 첫 누름에서는
+ * 부르지 않는다. act는 판정(OK·NG), 종류(kindAct), 단추의 이름(closure·undo·agree …)이고 문에 말한 것과 같아야 한다.
+ */
+export const acted = (act: string) => lastAct.acted(act);
+
+/** 종류를 고르는 단추의 일. 종류의 이름이 다른 단추의 이름과 같아도 섞이지 않는다. */
+export const kindAct = (kind: string) => 'kind:' + kind;
+
+/** 받지 않았다는 안내가 보이는 동안 (PlaceNote) */
+export const placeNoteShown = (on: boolean) => lastAct.shown(on);
 
 /** 가려졌는지 다시 살피는 간격. 다른 창이 사진을 덮는 일은 브라우저가 알려 주지 않는다. */
 const COVER_CHECK_MS = 150;
@@ -50,6 +80,11 @@ export function photoInView(element: Element): 'none' | 'part' | 'whole' {
   return inside && seen === GRID ** 2 ? 'whole' : 'part';
 }
 
+/** 단추의 누름은 그 단추의 일(acted와 같은 이름)을 늘 말한다. */
+export interface PointedPress extends Press {
+  act: string;
+}
+
 /**
  * 한 장씩 확인 화면의 확정 입력 보호를 화면 수명에 잇는다.
  * photo는 지금 다 그려진 사진의 식별이다(사진이 아직 열리지 않았으면 null).
@@ -68,6 +103,8 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   const [early, setEarly] = useState(false);
   /** 다 그려진 사진의 일부가 화면 밖에 있거나 다른 창에 가려져 합격을 받지 않는다 (안내 한 줄) */
   const [covered, setCovered] = useState(false);
+  /** 방금 기록한 자리에서 다른 단추를 눌러 받지 않았다: 누른 포인터의 종류 (안내 한 줄, PlaceNote) */
+  const [refused, setRefused] = useState<'mouse' | 'touch' | null>(null);
   /** 0.4초(정한 시간)를 채워 합격을 받을 수 있는 사진. 합격 단추는 이때부터 켜진다. */
   const [ready, setReady] = useState<string | null>(null);
   /** 같은 시간을 채워 불합격을 받을 수 있는 사진 (일부만 보여도 된다) */
@@ -83,6 +120,7 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
     g.hide();
     setEarly(false);
     setCovered(false);
+    setRefused(null);
     setReady(null);
     setRejectReady(null);
     if (photo === null) return;
@@ -168,30 +206,54 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
     else if (result.ok) setEarly(false);
     return result.ok ? result.token : null;
   }, []);
+  /**
+   * 지금의 누름을 이 단추의 일로 받는가. 기록하거나 되돌리는 단추는 모두 여기를 지난다: 확정 단추는 point가, 사진을 묶지
+   * 않는 단추(되돌리기 등)는 화면이 직접 묻는다. 받지 않으면 안내를 띄운다.
+   */
+  const takes = useCallback((act: string) => {
+    const by = lastAct.refuses(act);
+    setRefused(by);
+    if (by) setEarly(false);
+    return by === null;
+  }, []);
   /** 확정 키를 눌렀다: 받으면 입력을 묶은 표, 아니면 null */
   const press = useCallback(
     (e: Pick<KeyboardEvent, 'code' | 'key' | 'repeat'>, target: string, kind?: Press) => {
       recheck.current?.();
       const reject = kind?.reject ?? e.key.toLowerCase() === rejectKey;
-      return note(g.press(e.code || e.key, e.repeat, target, { reject }));
+      const token = note(g.press(e.code || e.key, e.repeat, target, { reject }));
+      if (token) setRefused(null);
+      return token;
     },
     [g, note, rejectKey],
   );
   /** 마우스·터치·보조 기술로 확정 단추를 눌렀다 */
   const point = useCallback(
-    (target: string, kind?: Press) => {
+    (target: string, kind: PointedPress) => {
       recheck.current?.();
-      return note(g.point(target, kind));
+      return takes(kind.act) ? note(g.point(target, kind)) : null;
     },
-    [g, note],
+    [g, note, takes],
   );
   /** 지금 사진이 합격을 받을 수 있게 되었다 (사진 칸 전체가 보인 지 정한 시간이 지났다) */
   const open = photo !== null && ready === photo;
   /** 지금 사진이 불합격을 받을 수 있게 되었다 */
   const rejectOpen = photo !== null && rejectReady === photo;
   return useMemo(
-    () => ({ gate: g, viewport, early, covered, open, rejectOpen, press, point, pointed }),
-    [g, early, covered, open, rejectOpen, press, point],
+    () => ({
+      gate: g,
+      viewport,
+      early,
+      covered,
+      refused,
+      open,
+      rejectOpen,
+      press,
+      point,
+      takes,
+      pointed,
+    }),
+    [g, early, covered, refused, open, rejectOpen, press, point, takes],
   );
 }
 
@@ -242,8 +304,8 @@ export function confirmButtonHandlers(
   guard: ConfirmGuard | null,
   photo: string | null,
   apply: (token: ConfirmToken) => void,
-  /** 불합격만 기록하는 단추면 { reject: true } */
-  kind?: Press,
+  /** 단추의 일(act)과, 불합격만 기록하는 단추면 reject: true */
+  kind: PointedPress,
 ) {
   // 보호 없이 확정하는 길은 두지 않는다: 문이 없거나 사진이 아직 그려지지 않았으면 아무것도 하지 않는다.
   if (!guard || photo === null) return { onClick: () => undefined } as const;

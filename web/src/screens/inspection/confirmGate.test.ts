@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ConfirmGate, MIN_DWELL_MS, dwellFor, photoKey } from './confirmGate';
+import {
+  ConfirmGate,
+  LastAct,
+  MIN_DWELL_MS,
+  QUESTION_READ_MS,
+  dwellFor,
+  photoKey,
+} from './confirmGate';
 
 function clock(start = 1000) {
   let t = start;
@@ -154,5 +161,131 @@ describe('ConfirmGate', () => {
       ok: false,
       reason: 'early',
     });
+  });
+});
+
+describe('LastAct: 방금 기록한 자리의 다른 단추', () => {
+  /** (100, 100)에서 act를 포인터로 눌러 기록한 창 */
+  const after = (act = 'OK', type = 'mouse') => {
+    const c = clock();
+    const last = new LastAct(c.now);
+    last.down(type, 100, 100);
+    last.click(1);
+    last.acted(act);
+    return { c, last };
+  };
+
+  it('refuses another act pressed at the place of the last one, however often and however late', () => {
+    for (const type of ['mouse', 'pen']) {
+      const { c, last } = after('closure', type);
+      last.shown(true);
+      for (let i = 0; i < 5; i++) {
+        c.tick(60_000);
+        last.down(type, 100, 100);
+        expect(last.refuses('OK')).toBe('mouse');
+      }
+    }
+  });
+
+  it('refuses nothing when only two of the three conditions hold', () => {
+    // 포인터로 기록한 것이 아니다: 키로 기록했다 (포인터는 앞서 같은 자리를 눌렀다)
+    const byKey = after();
+    byKey.last.key();
+    byKey.last.acted('OK');
+    byKey.last.down('mouse', 100, 100);
+    expect(byKey.last.refuses('NG')).toBeNull();
+    // 아직 기록한 것이 없다: 누르기만 했다
+    const none = new LastAct();
+    none.down('mouse', 100, 100);
+    none.down('mouse', 100, 100);
+    expect(none.refuses('NG')).toBeNull();
+    // 자리를 떠났다
+    const moved = after().last;
+    moved.down('mouse', 109, 100);
+    expect(moved.refuses('NG')).toBeNull();
+    // 같은 일이다
+    const same = after().last;
+    same.down('mouse', 100, 100);
+    expect(same.refuses('OK')).toBeNull();
+  });
+
+  it('ends with a move of more than 8 px, also when the pointer comes back', () => {
+    const { last } = after();
+    last.move('mouse', 108, 100);
+    last.down('mouse', 100, 100);
+    expect(last.refuses('NG')).toBe('mouse');
+    last.move('mouse', 109, 100);
+    last.move('mouse', 100, 100);
+    last.down('mouse', 100, 100);
+    expect(last.refuses('NG')).toBeNull();
+  });
+
+  it('counts a drag that left the place before the button was let go', () => {
+    const last = new LastAct();
+    last.down('mouse', 100, 100);
+    last.move('mouse', 120, 100);
+    last.click(1);
+    last.acted('OK');
+    last.down('mouse', 120, 100);
+    expect(last.refuses('NG')).toBeNull();
+  });
+
+  it('takes keys and presses of assistive technology', () => {
+    const { last } = after();
+    last.down('mouse', 100, 100);
+    last.key();
+    expect(last.refuses('NG')).toBeNull();
+    last.down('mouse', 100, 100);
+    last.click(0);
+    expect(last.refuses('NG')).toBeNull();
+  });
+
+  it('does not count the press that only arms a button', () => {
+    const { last } = after('NG');
+    last.move('mouse', 300, 300);
+    // 합격의 첫 누름은 기록이 아니므로 acted를 부르지 않는다: 두 번째 누름도, 그 자리의 불합격도 받는다
+    last.down('mouse', 300, 300);
+    expect(last.refuses('OK')).toBeNull();
+    last.down('mouse', 300, 300);
+    expect(last.refuses('OK')).toBeNull();
+    expect(last.refuses('NG')).toBeNull();
+  });
+
+  it('takes a touch at that place once the sentence has been in view for the reading time', () => {
+    const { c, last } = after('OK', 'touch');
+    c.tick(60_000);
+    last.down('touch', 110, 110);
+    expect(last.refuses('NG')).toBe('touch');
+    last.shown(true);
+    c.tick(QUESTION_READ_MS - 1);
+    last.down('touch', 100, 100);
+    expect(last.refuses('NG')).toBe('touch');
+    c.tick(1);
+    last.down('touch', 100, 100);
+    expect(last.refuses('NG')).toBeNull();
+    // 문장이 사라진 뒤의 두 번째 누름(한 번 더 눌러야 하는 합격)도 받는다. 또 다른 단추는 받지 않는다.
+    last.shown(false);
+    last.down('touch', 100, 100);
+    expect(last.refuses('NG')).toBeNull();
+    expect(last.refuses('undo')).toBe('touch');
+  });
+
+  it('starts the reading time again when the sentence went out of view', () => {
+    const { c, last } = after('OK', 'touch');
+    last.shown(true);
+    c.tick(900);
+    last.shown(false);
+    last.shown(true);
+    c.tick(900);
+    last.down('touch', 100, 100);
+    expect(last.refuses('NG')).toBe('touch');
+  });
+
+  it('takes a touch elsewhere at once: more than 24 px away', () => {
+    const { last } = after('OK', 'touch');
+    last.down('touch', 124, 100);
+    expect(last.refuses('NG')).toBe('touch');
+    last.down('touch', 125, 100);
+    expect(last.refuses('NG')).toBeNull();
   });
 });

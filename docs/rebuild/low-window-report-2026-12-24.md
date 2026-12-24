@@ -1,12 +1,12 @@
 # Report: the whole photo and the verdict buttons in view together (branch `fx-lowwindow-1`, 2026-12-24)
 
-Rows S169, S166, S205, S219, S236, S237 and the room for S170. Base: `fx-secondcheck-1` at `483f32f8d` with `fx-stage-1` at `7991e488d` merged into it (`6685ce68d`); "before" below means that merge. After my work both branches were merged again, each with a merge commit of its own and without a conflict: the stage at `fafbafe41`, then the second check at `4c1eb8729`. The head of the code is `0a6bb6b46`; this report follows it.
+Rows S169, S166, S205, S219, S236, S237 and the room for S170. Base: `fx-secondcheck-1` at `483f32f8d` with `fx-stage-1` at `7991e488d` merged into it (`6685ce68d`); "before" below means that merge. After my work both branches were merged again, each with a merge commit of its own and without a conflict: the stage at `fafbafe41`, then the second check at `4c1eb8729`. The first review sent `52e7a9cae` back for one point (section 1). The head of the code is `8a9405dee`; this report follows it.
 
 A person who passes a part must have had the whole photo in front of them, and the button they press must not move under their hand. Before this branch a pass was taken while half of the photo was off the screen, in a window of 911x412 the verdict buttons were not on the screen at all, and the buttons moved when the text above them had another number of lines.
 
 ## 1. What lay under the old place of each verdict button
 
-**No other verdict's button ever came under a resting pointer, before or after this branch.** "합격" and "불합격" stand beside each other and moved only up and down, so the fault of the first priority did not happen in any move I could produce. A second press on the same spot could miss the button or hit text; it could not give the opposite verdict.
+**Between two ordinary photos no other verdict's button ever came under a resting pointer.** "합격" and "불합격" stand beside each other and moved only up and down, so the fault of the first priority did not happen in any move I could produce. A second press on the same spot could miss the button or hit text; it could not give the opposite verdict.
 
 A script opened the page on the invented data, noted the centre of both buttons, made the next move and asked the browser what was then under those two points. It walked all 36 photos of an inspection with marked areas, a whole first review up to its closing box, and a whole second check, at 1366x668 and at 1920x980.
 
@@ -22,13 +22,27 @@ A script opened the page on the invented data, noted the centre of both buttons,
 | Next photo, second check, 1366x668 | 55 px and 144 px down | text or empty card | 0 px |
 | End of the second check, 1920x980 | the buttons leave | **the button "되돌리기"** / the line "방금 기록" | empty card / empty card |
 
-The last row is the only case where another button came under the pointer: a second click on the last "합격" could have taken that answer back. At the end of the check nothing lies there now.
+The last row is the only case in this table where another button came under the pointer: a second click on the last "합격" could have taken that answer back. At the end of the check nothing lies there now.
 
-Where the first review shows the form for a photo that could not be processed, "불합격으로 마감" stands near the old place of "불합격으로 확정". It is off until a reason is typed, and it also records a reject.
+**This branch itself brought the fault of S166 in, and the examiner found it (R1).** The table compares only the two verdict buttons with each other. I did not ask what other buttons do in the states without them, and I had measured only the heights less 100 px. At `52e7a9cae`:
+
+- **"불합격으로 마감"** (closing a photo that could not be processed) lay on the place where the next photo has "합격으로 확정", in every window higher than 800 px. The examiner pressed it: two more presses on the same spot recorded the next photo as passed, and a photo the model holds for good needs one. That is a wrong verdict by pressing the same place again, priority 1. My report said only that the button stands near the old place of "불합격으로 확정". By reading, the places did not coincide before this branch moved the verdict buttons to the lower edge.
+- **"확정 되돌리기" of a photo that is already closed** lay there too, at all 17 windows with the column beside the photo, low ones included. Such a photo has neither verdict buttons nor the closing form, so its undo came down to the lower edge. The new test found this one.
+- **In the stacked layout** (1000x900 and 820x1180) "불합격으로 마감" did not touch the place of the pass, but "확정 되돌리기" and "다른 의견으로 기록" of a closed photo overlapped it by 3.5 px.
+- **"이견 정리 기록"** never lay on that place. But for a closed photo with a disagreement both forms are open, and in some windows higher than 800 px the settlement form was squeezed until its button could be reached only by scrolling. That was against point 2.
+
+Now "불합격으로 마감" stands at the right, over "불합격으로 확정", at every height and also in the stacked layout. A closed photo keeps the place of the verdict buttons empty. The settlement form has its reason and button in one row in windows up to 1100 px high.
+
+**The test for the whole class** is `low-window.spec:450`, `:516` and `:569`. It takes the place of "합격으로 확정" on an ordinary photo and then collects **every** button of the side column and of the closing box, not a list of names, so that a later button is included. None may touch that place unless it gives a pass itself. States: closing form; after closing, with and without the line "방금 확정"; a closed photo opened again; a rejected photo opened again; the closing box; a photo confirmed by another person and its second press; the settlement with each choice and after it; marked areas; 4 and 12 kinds. Windows: the six at full height and less 100 px, 1440x900, 1600x900, 1366x801, and stacked 1000x900 and 820x1180.
+
+With the page of `52e7a9cae` the test fails:
+
+- `:450` for "불합격으로 마감" at the four windows of the examiner's table (1920x1080, 1920x980, 1536x864, 1366x801) and at 1440x900 and 1600x900, with the same boxes, and for the undo of a closed photo at all 17 windows beside the photo;
+- `:516` because the settlement button is out of sight in at least one window (the test stopped at the first). The two stacked windows showed only after that was repaired.
 
 ## 2. The points
 
-Lines are those of the head of the code. `low-window.spec` is `web/e2e/low-window.spec.ts`; each of its four tests runs at the six windows 1366x768, 1093x614, 911x512, 1920x1080, 1536x864 and 1280x720, each less 100 px of height for the bars of the browser. `guard.spec` is `web/e2e/review-claude-guard.spec.ts`.
+Lines are those of the head of the code. `low-window.spec` is `web/e2e/low-window.spec.ts`; each of its first four tests runs at the six windows 1366x768, 1093x614, 911x512, 1920x1080, 1536x864 and 1280x720, each less 100 px of height for the bars of the browser. `guard.spec` is `web/e2e/review-claude-guard.spec.ts`.
 
 ### Point 1. A pass needs the whole photo area, a reject does not
 
@@ -58,11 +72,13 @@ The box of the photo has no least height any more in this layout (`--fit-floor: 
 
 The closing box lies over the upper part of the side column, on room that the text gives up. The photo does not move.
 
-For photos with marked areas each area has one row, name on the left and its two buttons on the right, and the list comes before its explanation. The settlement form puts the reason and the button in one row when the window is lower than 800 px.
+For photos with marked areas each area has one row, name on the left and its two buttons on the right, and the list comes before its explanation. The settlement form puts the reason and the button in one row up to 1100 px of height, the closing form at every height.
 
 The most crowded column is that of a photo with marked areas and an earlier verdict. **My first version was wrong there:** at 1366x768 and 1280x720 at full height the line with the keys left 18 px and 8 px for the text, so the file name was cut and the automatic verdict and the reason were out of sight until a person scrolled. My earlier measurements were made at the heights less 100 px, where that line is hidden, and did not show it. Now the file name, the verdict and the reason are in view at all six windows, at full height and less 100 px; the one exception is 911x412, where the reason is reached by scrolling. While the page waits for a second press the file name and the verdict stay in view, at 911x412 only the file name.
 
-Tests: `low-window.spec:77` (closure form, verdict buttons, one line against four lines of reason, second press, "방금 확정", both together, closing box; positions compared to the hundredth of a pixel), `:251` (marked areas; file name, verdict and reason at both heights, also with the second press waiting; and the way to a photo without them), `:304` (settlement with its second press, and a notice does not cover the form).
+Still cut there: the line "처음 재검한 이유" of such a photo, at 1366x768 in the middle of its first line and at 1366x668 at its last line. It is reached by scrolling. What the test reads is the sentence about the earlier inspection above it.
+
+Tests: `low-window.spec:77` (closure form, verdict buttons, one line against four lines of reason, second press, "방금 확정", both together, closing box; positions compared to the hundredth of a pixel), `:251` (marked areas; file name, verdict and reason at both heights, also with the second press waiting; and the way to a photo without them), `:304` (settlement with its second press, at both heights together with the closing form, and a notice does not cover the form).
 
 ### Point 4. The second check
 
@@ -92,7 +108,7 @@ Verdict buttons are lower in the first review when the window is lower than 690 
 | Window height | Part | Where it is found |
 | --- | --- | --- |
 | every height | explanations beside the photo | in the same column, by scrolling |
-| below 800 px | explaining sentence of the settlement and the hint under its reason | in a higher window |
+| up to 1100 px | explaining sentence of the settlement and the hint under its reason | in a higher window |
 | below 1000 px, only for a photo with marked areas | the line with the keys in the place of "방금 확정" | the button "?" at the top, and "? 모든 단축키" in the column |
 | below 690 px | tabs "현황 · 검사 · 모델 · 기록" | on the list, one press on "목록으로" |
 | below 690 px, for every photo | the line with the keys in the place of "방금 확정" | the button "?" at the top, and "? 모든 단축키" in the column |
@@ -107,7 +123,7 @@ Warnings under the head, such as the hold of automatic passes, never give way.
 
 **No, at none of the six windows.** Buttons, sentences, "방금 확정", the refusal and the closing box all lie inside the side column. So nothing of mine carries `data-over-photo`, and the head does not carry it either. I put `data-keep-clear` on the two forms, so that a notice, which the stage already keeps off the photo, keeps off these forms too.
 
-The helper is not mine. At 1093 px and below it lies over the photo; a pass is refused then, with the sentence.
+The helper is not mine. Below 1180 px it brings a dimming layer over the whole page, so no point of the photo can be reached: **the pass and the reject are both refused** (measured by the examiner at 1093x514 and 911x412). That is right as it is and was so before; closing the helper ends it. From 1280 px on it stands beside the photo and both work.
 
 ## 5. Other pages that use the changed parts
 
@@ -115,7 +131,10 @@ The helper is not mine. At 1093 px and below it lies over the photo; a pass is r
 - **A photo opened from the evidence of automatic passes**: looked at, right.
 - **The read-only photo page** (`ProjectRoute.tsx`) has no verdict buttons. Its column scrolls as before, and the photo has the new height. Looked at on a temporary team server, right.
 - **Narrow windows** (below 1061 px and higher than 600 px): photo and column stay one above the other. The verdict buttons now come directly under the photo; at 420x800 they are 171 px higher than before, at 1024x668 258 px. The size of the photo's box is unchanged.
-- **Reviews by kinds**: looked at with 4 and 12 buttons. All 12 are in view at 1366x668. At 911x412 eight are in view and the group scrolls.
+- **Reviews by kinds**: looked at with 4 and 12 buttons. All 12 are in view at 1366x668. At 911x412 eight are in view and the group scrolls. What the new test found with 4 and 12 kinds: no other button touches the place of the pass. It measures the group in the shape of a review by kinds on an ordinary photo, because the invented data have no such review that can be run. Three things it does not forbid:
+  - With 12 kinds at 911x412 the group starts at its top on every photo, so after scrolling the same spot can be another kind (F1 of the examiner; by reading, and the column before did the same).
+  - With 12 kinds the rows are squeezed at some heights: at 1366x768 they touch, and at 1536x864 two neighbours overlap by 3 px where one name needs two lines.
+  - **In a review by kinds "불합격으로 마감" lies on one of the kinds**, because the kinds fill the whole width. A second press on the spot could then record that kind for the next photo. This is by reading and by the boxes, not pressed. See section 10.
 - **The box and area editors** use `useFitHeight` too. They do not set `--fit-floor`, so their height is calculated as before; their tests ran.
 
 ## 6. Existing tests that expect something else now
@@ -143,11 +162,31 @@ Files that only my branch changes: `confirmGate.ts`, `useFitHeight.ts`, their te
 
 **`RunTimeline.tsx`** (`rc-astra-1`): `:3` import, `:794` the sentence; no conflict. **`review-state.spec.ts`** (`rc-admin-1`, `ft-resultcounts-1`, `au-copy-1`, `fx-startfolders-1`) and **`work-layout.spec.ts`** (`fx-startfolders-1`): no conflict. **`line-review.spec.ts`** in `web/e2e-team` (`ft-resultcounts-1`, `au-copy-1`): two inserted blocks, no conflict. **`SecondInspectionCheck.test.ts`** (`rc-explain-1`): one conflict in the imports, which the base has without me.
 
+**From the examiner's trial merges with the heads of now:**
+
+- `fx-stagepages-1`: conflicts in `useConfirmGate.ts` (import), `ReviewMode.tsx` (the moved block) and `SecondInspectionCheck.tsx` (the whole block of answers). Its side has the old condition without `{ reject }`; taking it would hold rejects back. Keep my block and carry its `passNotice` text into it.
+- `rc-explain-1` and the two branches on it: beside what stands above, conflicts in the preload, in the map and `imageSrc`, in `decidedLine`, in `SecondInspectionCheck.test.ts` and in `SecondCheckNotice.tsx`.
+- `fx-undokeys-1`: no conflict, but its `photoSeen` and `undoWaits` (`ReviewMode.tsx:509` and `:511` there) read `confirmGate.open`, which means the **whole** photo with my branch. An undo that waits for the photo would then wait while a part is hidden, and the sentence would speak of a pass. **Rule, decided by the coordinator: an undo asks the strict question only when what it lets stand is a pass; otherwise it asks the question of a reject (a part in view). A refused undo gets a sentence of its own.** The builder or that branch's author builds it at the merge. Run `low-window.spec` after that merge, because the branch changes `SettlePanel`.
+- **A trap without a conflict:** a new child of `.review-side` outside `.review-info` does not shrink and pushes the buttons out of the column in a low window. New text belongs into `.review-info`.
+- A new button in the side column is checked by `low-window.spec:450`, `:516` and `:569` only in the states these tests open. A new state needs a line there.
+
 **The manual, `docs/manual/inspector.md` line 96, is wrong now** and waits for the merge, because many branches change that file. It says "사진 칸은 화면에 남은 높이를 채웁니다. 오른쪽 칸이 길면 그 안에서 아래로 내려 사유와 단추를 확인합니다. 키 목록은 `?`로 엽니다." Proposed: "사진 칸은 화면에 남은 높이를 채웁니다. 확정 단추는 오른쪽 칸의 아래 끝에 늘 보이고, 그 위의 설명이 길면 그 안에서 아래로 내려 읽습니다. 합격은 사진 칸 전체가 화면에 보일 때만 받습니다. 불합격은 사진의 일부만 보여도 받습니다. 키 목록은 `?`로 엽니다." In a window below 1061 px that is higher than 600 px the buttons are under the photo instead.
 
 ## 8. What ran
 
 No check ran on the Mac.
+
+**After the first review (R1)**
+
+| Where | What | Code | Result |
+| --- | --- | --- | --- |
+| Hosted, run 51497618620 | types, style check, unit tests, build | `8a9405dee` | passed |
+| Hosted, run 51498237869 | browser specs `low-window`, `review-claude-guard`, `review-state`, `work-layout`, `second-check`, `review-steady` | `8a9405dee` | 80 passed, 0 failed |
+| Development server | `low-window`, with `tsc` and `eslint` | `8a9405dee` | 27 passed, no error |
+| Development server | team server: `line-review` | `8a9405dee` | 1 passed |
+| Development server | `low-window`, `review-claude-guard`, `review-state`, `work-layout`, `second-check`, `review-steady` | shortly before: the settlement form still compact only up to 1000 px | 80 passed |
+| Development server | all unit tests; team server: `second-check-undo` | the same state | 2199 passed; 1 passed |
+| Development server | the new test against the page of `52e7a9cae` | test only | 2 of 3 fail, as section 1 says; the one on kinds passes |
 
 **After the two merges**
 
@@ -164,6 +203,8 @@ No check ran on the Mac.
 The one failure was `src/styles/hygiene.test.ts`: a class name of mine, `check-more`, had no style. It was there since my first commit, and I had only run the unit tests of `src/screens`, which do not contain this test. The name is removed; that is the whole difference between the two commits. The merges bring server files of the second check; I changed none and ran no server tests.
 
 **Before the merges**
+
+Run 51454747330 (all browser specs) was cancelled by a newer run: 268 passed, 4 failed, 2 errors up to then. The run below replaced it.
 
 **Hosted, all browser specs on the fake adapter, commit `5705ba642`, run 51459815443: 573 passed, 2 failed, 53 skipped.**
 
@@ -185,12 +226,15 @@ Of the 7 failures six were one mistake in my new test, which waited for the sent
 
 ## 9. What I looked at
 
+After the repair of R1, at full size: the closing form at 1920x1080, 1366x801, 1366x768 and stacked 1000x900; a closed photo at 1366x801 and 1000x900; the settlement together with the closing form at 1366x801. They are right. A closed photo shows an empty strip where the verdict buttons would be; that is intended.
+
 After the merges I made the pictures again at the six windows and viewed three at full size: second press at 1366x768, marked areas at 1920x1080, second check at 1366x768. They are right.
 
 Pictures on the development server, with the invented data, at the six windows: first review (ordinary photo, form for a photo that could not be processed, second press, "방금 확정", closing box, marked areas with a reason of four lines, settlement and its second press) and second check (first photo, recorded line). At 1366x768 and 1920x1080 I viewed pictures of the first review and the second check at full size. The line review I looked at on a temporary team server with photos made by the test.
 
 ## 10. Left open
 
+- **Closing a photo in a review by kinds**: the button lies on a kind (section 5). An own place needs room above the group, which twelve kinds do not leave in a low window. I did not change it; it needs a decision.
 - **Many marked areas.** Two areas are wholly in view at every window. By calculation three fit at 1366x768 when their states need two lines; beyond that the list of areas scrolls. The same holds for more than eight kinds at 911x412.
 - **Narrow windows that are not among the six** need scrolling in some cases before the whole photo is in view, for example a phone in upright position with a notice above the photo. The page says why the pass is refused.
 - **Settlement on the line review page in a low window**: the form is reached by scrolling the column; its verdict buttons stay in view. I did not look at this case.

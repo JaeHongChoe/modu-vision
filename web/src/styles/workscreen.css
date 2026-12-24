@@ -418,6 +418,16 @@ main:has(.inspection .review-grid) {
   .review .review-side:has(> .review-info) > .review-decide > .decide-status:has(.decide-armed) {
     flex-shrink: 0;
   }
+  /* 방금 기록한 자리의 누름을 받지 않았다는 안내는 되돌리기 줄보다 위에 끼운다: 안내가 나와도 단추가 움직이지 않는다. */
+  .review .review-side:has(> .review-info) > .review-decide > .decide-status:has(> .place-note) {
+    display: contents;
+  }
+  .review .review-side:has(> .review-info) .decide-status > .place-note {
+    order: 2;
+  }
+  .review .review-side:has(> .review-info) .decide-status > .place-note ~ * {
+    order: 4;
+  }
   .review .review-side > .carry-panel {
     order: 5;
     flex: 0 20 auto;
@@ -502,6 +512,9 @@ main:has(.inspection .review-grid) {
   .review .check-dock > .check-status {
     order: 3;
   }
+  .review .check-dock > .check-status:has(> .place-note) {
+    order: 0;
+  }
   .review .check-dock > .decide-armed {
     order: 4;
   }
@@ -576,6 +589,11 @@ main:has(.inspection .review-grid) {
   flex: none;
   flex-wrap: nowrap;
   gap: var(--s-2);
+}
+/* 받지 않은 누름의 안내 (방금 기록한 자리의 다른 단추) */
+.place-note {
+  flex: none;
+  color: var(--text-2);
 }
 .check-status:empty {
   display: none;
