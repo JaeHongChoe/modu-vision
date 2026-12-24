@@ -178,6 +178,7 @@ class TeamAccess:
             if path.startswith("/api/v2/server/inspection-folders") and request.method in {"POST", "PATCH", "DELETE"}:
                 from backend.api.v2.inspection_folders import refusal
                 denied = Request({**scope, "app": self.core})
+                denied.state.folder_anonymous = not hasattr(request.state, "folder_actor")
                 denied.state.folder_actor = getattr(request.state, "folder_actor", "anonymous")
                 await run_in_threadpool(refusal, denied, code or ended or f"http_{status}")
             if ended is not None:
@@ -218,10 +219,13 @@ class TeamAccess:
             assistant = path.startswith('/api/v2/assistant/')
             script = v2 and not assistant and secrets.compare_digest(request.headers.get('x-vision-token', '').encode(),
                                                     self.core.state.api_token.encode())
-            # The line key authorizes only the line request and its commissioning window.
-            line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/(?:models/[^/]+/infer|line-commissioning)", path)
+            # The line key authorizes only the line request, its commissioning window and the answer that did not arrive.
+            line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/(?:models/[^/]+/infer|line-commissioning"
+                                r"|line-answers/not-delivered)", path)
             if line and request.method == "POST":
+                request.state.line_received_monotonic = time.monotonic()  # what is left of the part's time counts from here
                 request.state.line_received_at = time.time()
+                request.state.line_connection = receive  # whether the device is still there when its answer is sent
                 if path.endswith("/infer"):
                     try:
                         send = line_timing.observe(request, send, self.core.state.project_dir, line.group(1))
@@ -301,8 +305,17 @@ class TeamAccess:
             if not length.isascii() or not length.isdecimal() or len(length) > 19:
                 return await reject(411)
             limit = 256 * 1024**2 if v2 else 8192
+
+            async def refuse(status, reason):
+                # A line request that can be found again leaves a record also when its body is not taken.
+                from backend.api.v2 import line_photo
+                if not line_photo.leaves_record(request):
+                    return await reject(status)
+                request.state.line_refused = reason
+                await target(*line_photo.without_photo(scope), headers)
+
             if int(length) > limit:
-                return await reject(413)
+                return await refuse(413, "too_large")
             # A client that announces more than it sends would otherwise hold a worker until
             # the peer closes. Read the declared body now, with one deadline, and hand the
             # handler the bytes already received. The deadline grows by a second per MiB, so a
@@ -318,15 +331,15 @@ class TeamAccess:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     spool.close()
-                    return await reject(408)
+                    return await refuse(408, "photo_incomplete")
                 try:
                     message = await asyncio.wait_for(receive(), remaining)
                 except TimeoutError:
                     spool.close()
-                    return await reject(408)
+                    return await refuse(408, "photo_incomplete")
                 if message['type'] == 'http.disconnect':
                     spool.close()
-                    return await reject(400)
+                    return await refuse(400, "photo_incomplete")
                 chunk = message.get('body') or b''
                 received += len(chunk)
                 if received > declared:
@@ -343,7 +356,7 @@ class TeamAccess:
                     break
             if received != declared:
                 spool.close()
-                return await reject(400)
+                return await refuse(400, "photo_incomplete")
             spool.seek(0)
 
             async def bounded():

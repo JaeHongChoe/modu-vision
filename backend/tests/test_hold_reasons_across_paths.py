@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import time
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 from fastapi import Request, UploadFile
@@ -17,7 +16,10 @@ from fastapi import Request, UploadFile
 from backend.api.v2 import (decision_records, designation, inspection, inspection_region, line_inference,
                             localization_gate, operation_trends, store)
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
-from backend.tests.test_operating_model import _project, mark_designated
+from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
+from backend.tests.whole_records import drawn
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
@@ -34,7 +36,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     app, api = server
     pid = create(api, task="detection")
     project = _project(app, pid)
-    (Path(project["models_dir"]) / MODEL).mkdir(parents=True)
+    stand_in_weights(project, MODEL)
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, MODEL)
@@ -118,12 +120,13 @@ def test_trends_count_a_held_pass_candidate_whichever_reason_the_record_carries(
     if reason == "field_confirmation":
         # The older reason did not say what the model thought; the stream assignment does.
         assert operation_trends.fact(item)["held"] == 0
-        item["fieldAssignment"] = dict(stream="held", wouldPass=True)
+        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m"), stream="held", wouldPass=True)
     fact = operation_trends.fact(item)
     assert (fact["routed"], fact["would_pass"], fact["held"]) == (1, 1, 1)
     # A reject sampled for a person is review work, not a held pass.
     sampled = dict(item, reasons=["reject_sample"], modelWouldPass=False,
-                   fieldAssignment=dict(stream="rejected", wouldPass=False, sampled=True))
+                   fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), stream="rejected", wouldPass=False,
+                                        sampled=True))
     assert (operation_trends.fact(sampled)["routed"], operation_trends.fact(sampled)["held"]) == (1, 0)
 
 

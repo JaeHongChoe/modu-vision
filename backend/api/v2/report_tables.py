@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -655,7 +655,7 @@ def blind_sample(value):
     # Older watches can carry assignment metadata on a closed automatic decision or a
     # sorted class. Only an actual audit review is blind, including after confirmation.
     return (value.get("reason") == "audit_sample"
-            or (value.get("fieldAssignment") or {}).get("stream") == "audit"
+            or field_evidence.audited(value)
             and (value.get("verdict") == "REVIEW" or not value.get("decision")))
 
 
@@ -703,6 +703,11 @@ def make_inspection(request, project, root, generated, job_id=None):
                           ["시험 사진","해당 없음"]])
         if region := (spec.get("policyState") or {}).get(inspection_region.KEY):
             info.rows.append(["검사 영역", report_cover.region_label(region)])
+        # Settings nobody can read say nothing of the region; the column of the stops says that they are not read.
+        region_note = (None if sorting or not pass_stops.settings_read(project)
+                       else report_cover.outlived_region(spec, current))
+        if region_note:
+            info.rows.append(["현재 검사 영역", region_note])
         if sorting:
             info.rows.extend([["분류 방식",report_sorting.SCOPE],["재검 기준",report_sorting.threshold(spec.get("policy"))]])
         else:
@@ -892,6 +897,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     if check_summary:
         tables.cover.facts.append(["두 사람 확인 이력", check_summary])
+    if region_note:
+        tables.cover.facts.append(["현재 검사 영역", region_note])
     tables.written_from = None if sorting else standing, settings
     return tables
 

@@ -19,6 +19,9 @@ from backend.tests.test_assistant_product_journeys import result, session, start
 from backend.tests.test_field_evidence import config, confirm, inspect, opened, seed_catches
 from backend.tests.test_operating_model import _designate, _project, _train_pair
 from backend.tests.test_team_server import login, team  # noqa: F401
+from backend.tests.whole_records import drawn
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 class Unsafe(Exception):
@@ -67,7 +70,9 @@ def fixed_draw(monkeypatch):
 
 def verified_classifier(project, monkeypatch):
     from backend.engine import getitune_runtime
+    from backend.tests.test_operating_model import stand_in_weights
     stored_allowance(monkeypatch)
+    stand_in_weights(project, "model", "classifier.onnx")
     model = SimpleNamespace(metadata={"classes": ["OK", "NG"]}, predict=lambda im: ("OK", .99))
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(getitune_runtime, "classifier", lambda *args: model)
@@ -343,7 +348,7 @@ def test_same_detection_scores_look_shifted(tmp_path, monkeypatch):
         detector.predict = lambda im, minimum_score=0, s=score: [{"confidence": s}] if s >= minimum_score else []
         result = routes._predict_model(None, project, "d", image, "d.png", policy_state={"review_threshold": .8})
         photo = field.photo_score(result, project)
-        current.append(dict(modelVerdict=result["verdict"], fieldAssignment={"photoScore": photo}))
+        current.append(dict(modelVerdict=result["verdict"], fieldAssignment=drawn(key='["d"]', config=dict(modelId="d"), photoScore=photo)))
     m = watch.score_measure(ref, current, "detection")
     require(m["level"] in (None, 0), m)
 

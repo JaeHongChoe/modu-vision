@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend import mail_transport
 from backend.assistant.catalogue import policy
-from . import alert_retries, mail_recipients, routes, store
+from . import alert_retries, mail_recipients, routes, store, unread_notices
 from .alert_retries import AlertKind as MailAlertType
 from .display_names import local_timestamp
 from .errors import ApiV2Error, not_found
@@ -107,9 +107,12 @@ def readmit(db, now):
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute(f"select o.id, json_extract(o.body,'$.type'), o.body, a.at, o.attempts {_EXPIRED}",
-                         ledger._times(now)).fetchall()
-    for oid, kind, body, first, attempts in expired:
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", ledger._times(now)).fetchall()
+    for oid, body, first, attempts in expired:
+        kind = (unread_notices.read(body) or {}).get("type")
+        if kind is None:
+            _put_aside(db, oid, attempts)
+            continue
         last = db.execute("select at from mes.mail_attempts where outbox_id=? order by id desc limit 1",
                           (oid,)).fetchone()
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
@@ -130,6 +133,7 @@ TITLES = {
     "backup_overdue": "백업 기한 초과",
     "low_disk_space": "저장 공간 부족",
     "designation_removed": "운영 모델 지정 해제",
+    "model_files_changed": "운영 모델 파일 변경",
     "drift_alert": "현장 판정 변화 감지",
     "drift_watch": "사진 변화 감지",
     "reject_suspended": "자동 불합격 중지",
@@ -145,6 +149,7 @@ ACTIONS = {
     "backup_overdue": "예약 백업이 동작하는지 서버 관리자에게 확인을 요청하십시오.",
     "low_disk_space": "관리 → 저장 공간에서 사용량을 확인하고 공간을 확보하십시오.",
     "designation_removed": "운영 → 모델에서 운영 모델을 다시 지정하기 전까지 자동 판정이 멈춥니다.",
+    "model_files_changed": "파일이 바뀐 이유를 확인하고 운영 → 현황에서 운영 모델을 다시 지정하십시오. 그때까지 들어오는 사진은 모두 재검으로 갑니다.",
     "drift_alert": "운영 → 변화 감지에서 해당 날짜의 근거 사진을 확인하십시오.",
     "drift_watch": "운영 → 현황의 변화 감지에서 무엇이 바뀌었는지 확인하고 카메라와 조명을 점검하십시오.",
     "reject_suspended": "운영 → 모델 → 첫날 기준 맞춤에서 확인한 사진으로 기준을 다시 맞추십시오. 그때까지 불합격 판정은 모두 재검으로 갑니다.",
@@ -152,6 +157,18 @@ ACTIONS = {
     "line_pass_withdrawn": "라인이 이미 합격으로 받은 부품입니다. 해당 부품을 찾아 확인하고, 재검 목록에서 이 사진을 다시 판정하십시오. 운영 → 현황에 목록이 있습니다.",
     "passes_changed": "운영 → 현황에서 전체 목록을 받아, 이미 합격으로 내보낸 부품이 재검으로 바뀌었는지 확인하십시오.",
 }
+# The same alert about a copy that is still in the pass folder of a released folder.
+RELEASED_COPY = ("등록 해제한 폴더의 합격 사본",
+                 "해당 폴더의 합격 폴더에서 사본을 직접 꺼내고 부품을 다시 판정하십시오. 운영 → 현황에서 프로젝트 담당자나 "
+                 "서버 관리자가 사본을 꺼냈다고 기록할 때까지 알림이 남습니다.")
+# The same alert about a copy that could not be looked for: another folder is connected in the place of its own.
+CHANGED_FOLDER = ("거둔 합격의 사본 확인 불가",
+                  "원래의 판정별 복사 폴더를 다시 연결하고 해당 부품을 찾아 다시 판정하십시오. 다시 연결하면 서버가 1분 안에 사본을 "
+                  "옮기거나, 합격 폴더에 없다고 다시 알립니다. 운영 → 현황에 사진 목록이 있습니다.")
+# An earlier version recorded too little: reconnecting a folder decides nothing, a person has to look.
+UNKNOWN_FOLDER = ("거둔 합격의 사본 확인 불가",
+                  "사본을 넣었던 폴더의 합격 폴더를 직접 확인해 사본이 있으면 꺼내고 부품을 다시 판정하십시오. 운영 → 현황에서 "
+                  "프로젝트 담당자나 서버 관리자가 확인한 내용을 기록할 때까지 알림이 남습니다.")
 DRIFT_METRICS = {
     "reviewRate": "재검률",
     "passToFailRate": "합격 → 불합격 변경률",
@@ -202,7 +219,13 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     """Plain-text Korean message. Times are shown in the server's local time with the UTC offset."""
     kind = body.get("type")
     name, project_id = _project_name(directory)
-    title = TITLES.get(kind, "운영 알림")
+    title, action = TITLES.get(kind, "운영 알림"), ACTIONS.get(kind)
+    if kind == "pass_copy_missing" and body.get("folderReleased"):
+        title, action = RELEASED_COPY
+    elif kind == "pass_copy_missing" and body.get("folderUnconfirmed"):
+        title, action = UNKNOWN_FOLDER
+    elif kind == "pass_copy_missing" and body.get("folderChanged"):
+        title, action = CHANGED_FOLDER
     lines = ["모두비전 운영 알림입니다." if kind != "test" else "모두비전 메일 알림 시험입니다.", ""]
     lines += [f"프로젝트: {name}", f"알림: {title}"]
     if body.get("time"):
@@ -226,6 +249,8 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     if kind == "pass_copy_missing":
         lines.append(f"사진: {_plain(body.get('name') or '', 200)}")
         lines.append(f"판정별 복사 폴더: {_plain(body.get('folder') or '', 120)}")
+        if body.get("folderReleased") or body.get("folderChanged"):
+            lines.append(f"사본 파일: {_plain(body.get('file') or '', 300)}")
     if kind == "line_pass_withdrawn" and body.get("count"):
         lines.append(f"기록 수: {int(body['count']):,}건")
     elif kind == "line_pass_withdrawn":
@@ -245,13 +270,15 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
             f"지금 {item.get('verdict')}"))) for item in items]
     if kind == "test":
         lines.append("내용: 이 프로젝트의 운영 알림이 이 주소로 전달되는지 확인하는 메일입니다.")
-    if kind in ACTIONS:
-        lines += ["", f"조치: {ACTIONS[kind]}"]
+    if action:
+        lines += ["", f"조치: {action}"]
     if origin and project_id:
         page = ("operate/drift" if kind == "drift_alert" else "operate/model/calibration" if kind == "reject_suspended"
                 else "operate")
         lines.append(f"화면: {origin}/p/{project_id}/{page}")
     lines += ["", "운영 알림은 문제가 생겼을 때만 보냅니다." if kind == "test"
+              else "옮기지 못하는 사본마다 한 번 알립니다." if body.get("folderReleased")
+              else "확인하지 못한 사본마다 한 번 알립니다." if body.get("folderChanged")
               else "사본이 없는 사진마다 한 번 알립니다." if kind == "pass_copy_missing"
               else "근거 판정이 바뀐 라인 합격마다 한 번 알립니다." if kind == "line_pass_withdrawn"
               else "한 번의 변경을 한 통으로 알립니다. 기록마다 따로 보내지 않습니다." if kind == "passes_changed"
@@ -287,6 +314,15 @@ def deliver(directory, origin=None):
         _deliver_one(directory, origin)
 
 
+def _put_aside(db, oid, attempts):
+    """As for the receiver (``decision_records._put_aside``)."""
+    reason, kind = unread_notices.set_aside(db, "mail", oid)
+    logging.warning("The queued mail %s cannot be read and was taken out of the queue", oid)
+    db.execute("""insert into mes.mail_attempts(outbox_id,type,at,attempt,result,error) values(?,?,?,?,'failed',?)""",
+               (oid, kind, datetime.now(timezone.utc).isoformat(), attempts + 1, reason))
+    db.execute("delete from mes.mail_accepted where outbox_id=?", (oid,))
+
+
 def _deliver_one(directory, origin):
     ledger = _ledger()
     with ledger.connection(directory) as db:
@@ -295,16 +331,19 @@ def _deliver_one(directory, origin):
             return
         db.execute("begin immediate")
         readmit(db, now)
-        row = db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
-                            from mes.mail_outbox o, mes.mail_route r
-                            where o.due<=? or o.due>? order by o.id limit 1""",
-                         (now, now + ledger.DUE_HORIZON)).fetchone()
-        if not row:
+        while row := db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
+                                   from mes.mail_outbox o, mes.mail_route r
+                                   where o.due<=? or o.due>? order by o.id limit 1""",
+                                (now, now + ledger.DUE_HORIZON)).fetchone():
+            oid, body, attempts, recipients, updated_at = row
+            if (notice := unread_notices.read(body)) is not None:
+                break
+            _put_aside(db, oid, attempts)
+        else:
             return
-        oid, body, attempts, recipients, updated_at = row
-        delivery = mail_recipients.Delivery.read(db, oid, json.loads(recipients), updated_at)
+        addresses = mail_recipients.addresses(recipients)
+        delivery = mail_recipients.Delivery.read(db, oid, addresses or [], updated_at)
         db.execute("update mes.mail_outbox set due=? where id=?", (time.time() + LEASE_SECONDS, oid))
-    notice = json.loads(body)
     kind = notice.get("type")
     recipients = delivery.targets
     reply = None
@@ -313,6 +352,8 @@ def _deliver_one(directory, origin):
         # A test belongs only to the addresses the operator saw when sending it.
         if kind == "test" and notice.get("mailRevision", updated_at) != updated_at:
             raise mail_transport.MailError("route_changed")
+        if addresses is None:   # the alert is kept and tried again: somebody has to save the addresses once more
+            raise mail_transport.MailError("recipients_unreadable")
         if not delivery.addresses:
             raise mail_transport.MailError("not_configured")
         if recipients:
@@ -360,6 +401,8 @@ def _deliver_one(directory, origin):
 
 def dispatch(app):
     """A sender thread of its own, so a slow relay never delays the MES webhook."""
+    from . import unstarted
+
     stop = app.state.inspection_shutdown
 
     def loop():
@@ -368,12 +411,11 @@ def dispatch(app):
             for file in Path(app.state.project_dir).glob("*/v2/" + _ledger().FILE):
                 if stop.is_set():
                     return
-                try:
+                # One damaged project never ends every project's mail.
+                with unstarted.logged(file.parent, "Alert mail ledger unavailable"):
                     if file.is_symlink() or file.parent.parent.is_symlink():
                         continue
                     deliver(file.parent, origin)
-                except Exception:  # one damaged project never ends every project's mail
-                    logging.exception("Alert mail ledger unavailable")
 
     thread = threading.Thread(target=loop, name="AlertMail", daemon=True)
     thread.start()
@@ -458,8 +500,10 @@ def alert_mail_state(project_id: str, request: Request, response: Response) -> A
         response.headers[_ledger().QUEUE_REVISION] = revision
         attempts = mail_recipients.history(db, route, ATTEMPT_HISTORY)
         failed = _failed(db)
-    return dict(server=MailServer(**mail_transport.summary()).model_dump(), enabled=bool(route),
-                recipients=json.loads(route[0]) if route else [], configuredBy=route[1] if route else None,
+    # Addresses that cannot be read reach nobody: the page offers to save them again.
+    recipients = mail_recipients.addresses(route[0]) or [] if route else []
+    return dict(server=MailServer(**mail_transport.summary()).model_dump(), enabled=bool(recipients),
+                recipients=recipients, configuredBy=route[1] if route else None,
                 updatedAt=route[2] if route else None, pendingCount=pending, failed=failed,
                 attempts=attempts)
 
@@ -478,7 +522,8 @@ def alert_mail_failures(project_id: str, request: Request) -> FailedMailList:
         db.execute("begin")
         failed = _failed(db)
         blocked = "relay" if relay_blocked(db) else None
-        if failed and not db.execute("select 1 from mes.mail_route").fetchone():
+        route = db.execute("select recipients from mes.mail_route").fetchone()
+        if failed and not (route and mail_recipients.addresses(route[0])):
             blocked = "recipients"
         return {"failed": failed, "retrying": alert_retries.pending(db, mail=True), "blocked": blocked}
 

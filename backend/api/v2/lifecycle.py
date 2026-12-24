@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.engine.job_state import ACTIVE
-from . import image_cache, inspection, routes, store, training_options
+from . import image_cache, inspection, routes, store, training_options, unstarted
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
@@ -234,10 +234,11 @@ def event(request, action, **details):
 def file_bytes(path, seen):
     try:
         st = path.lstat()
-    except FileNotFoundError:
-        return 0
-    if stat.S_ISDIR(st.st_mode):
-        return sum(file_bytes(child, seen) for child in path.iterdir())
+        children = list(path.iterdir()) if stat.S_ISDIR(st.st_mode) else None
+    except (FileNotFoundError, PermissionError):
+        return 0   # gone, or in a folder nobody may enter: what cannot be asked is not counted
+    if children is not None:
+        return sum(file_bytes(child, seen) for child in children)
     identity = st.st_dev, st.st_ino
     if not stat.S_ISREG(st.st_mode) or identity in seen:
         return 0
@@ -376,11 +377,22 @@ def member_allowances(request: Request) -> MemberAllowances:
 
 
 def references(project, state, model_id):
+    """The inspections that keep this model from being deleted. One whose file cannot be read now keeps every model: nobody
+    can say which ones it was judged with."""
     inspection.recover_staging(project)
     for root in inspection.home(project).glob("[!.]*"):
-        if root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.is_symlink() or root.name in state.get("archivedInspections", {}):
             continue
-        if root.name not in state.get("archivedInspections", {}) and inspection.uses_model(root, model_id):
+        try:
+            if closed := unstarted.does_not_open(root):
+                raise closed
+            used = store.run_file(root) and inspection.uses_model(root, model_id)
+        except unstarted.UNREADABLE as exc:
+            if unstarted.passing(exc):
+                raise
+            unstarted.inspection_unreadable(project, root.name, exc)
+            used = True
+        if used:
             yield root.name
 
 
@@ -581,7 +593,7 @@ def archive_inspection(project_id: str, jid: str, request: Request):
                openapi_extra=policy("destructive", role="admin"))
 def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None):
     project = routes._project(request)
-    from . import decision_records, field_evidence, inspection_counts
+    from . import carried, decision_records, field_evidence, inspection_counts
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     with store.project_lock(project):
@@ -606,6 +618,8 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
                         raise ApiV2Error(409, "inspection_evidence_pending",
                                          "현장 근거에 필요한 확인이 남아 있어 삭제하지 않았습니다. "
                                          "이 검사의 재검과 필요한 두 사람 확인을 먼저 마치십시오.")
+                    # Its rejects go on stopping a pass of the same picture. They count from the deletion on, below.
+                    carried.keep_words(db, jid, state, decision_records.record_recovery.now())
             row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:

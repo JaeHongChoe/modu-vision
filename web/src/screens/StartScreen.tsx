@@ -43,7 +43,9 @@ import { TaskIcon } from '../components/TaskIcon';
 import { Pill } from '../components/Tag';
 import { Fold } from '../components/Fold';
 import { failureReason } from '../domain/trainingFailure';
-import { canTrain, nextStep, orderTrainingAlerts } from '../domain/resumeStep';
+import { canTrain, nextStep, opensTrial, orderTrainingAlerts } from '../domain/resumeStep';
+import { startJoin } from '../messages.sfStart';
+import { seesNoProject } from '../domain/startJoin';
 import { common, start as M } from '../messages';
 import { operation as O } from '../messages.operation';
 import { home as H } from '../messages.home';
@@ -137,6 +139,7 @@ export function StartScreen() {
           </div>
         </div>
         {!hasProjects && projects.isSuccess && canCreate && <p className="lead">{H.leadFirst}</p>}
+        {seesNoProject(projects.data, account, teamSettings) && <p className="lead">{startJoin}</p>}
       </div>
       {canCreate && createAt === 'top' && <CreateBlock first={false} focusOnMount />}
       {firstPage && createAt !== 'top' && (
@@ -182,8 +185,8 @@ export function StartScreen() {
         </p>
       ))}
       {queue.trainingDevice && <DeviceProblemNote device={queue.trainingDevice} />}
-      {queue.stoppedProjects?.map((stopped, index) => (
-        <StoppedNotice key={stopped.projectId ?? `unnamed-${index}`} stopped={stopped} named />
+      {queue.stoppedProjects?.map((stopped) => (
+        <StoppedNotice key={stopped.noticeKey} stopped={stopped} named />
       ))}
       {queue.storageWarning && (
         <div className="form-error" role="alert">
@@ -589,6 +592,13 @@ function ReviewBlock({
   );
 }
 
+/** 이어하기 줄의 작은 사진. 받지 못하면 사진이 없는 프로젝트와 같은 빈 칸을 남긴다. */
+function RowPicture({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return <img src={url} alt="" className="fill-cover" onError={() => setFailed(true)} />;
+}
+
 /* ---------- 이어하기 ---------- */
 type Next = HomeState['next'];
 
@@ -743,17 +753,11 @@ function ResumeBlock({
                     onClick={() => navigate(nextStep(r, next).path)}
                   >
                     <span className="mini">
-                      {r.cover && <img src={r.cover.url} alt="" className="fill-cover" />}
+                      {r.cover && <RowPicture key={r.cover.url} url={r.cover.url} />}
                     </span>
                     <span className="meta">
                       <span className="nm">
                         {r.name}
-                        {next.get(r.id)?.trial && (
-                          <>
-                            {' '}
-                            <Pill tone="warn">{O.trial.tag}</Pill>
-                          </>
-                        )}
                         {r.sample && (
                           <>
                             {' '}
@@ -779,7 +783,12 @@ function ResumeBlock({
                         )}
                       </span>
                     </span>
-                    <span className="next">{action(r)}</span>
+                    <span className="next">
+                      {!summaryFailed && opensTrial(r, next) && (
+                        <Pill tone="warn">{O.trial.tag}</Pill>
+                      )}
+                      {action(r)}
+                    </span>
                   </button>
                   {caps.projectManagement &&
                     (!r.access || r.access.actions.includes('operate')) && (

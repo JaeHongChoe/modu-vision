@@ -372,3 +372,20 @@ def test_preview_counts_only_reviewable_photos_and_binds_empty_record_choice(ser
     reviewed = {p["name"] for p in photos if p["reviewed"]}
     assert reviewed == ({"1.png", "4.png"} if review_empty else {"1.png"})
     assert len(photos) == 6
+
+
+@pytest.mark.parametrize("format,root", [("voc", "annotation"), ("voc", "annotations"), ("yolo", "annotations")])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_a_label_xml_with_a_document_type_is_refused(server, format, root, encoding):
+    _, api = server
+    project = create(api, "문서 형식", "detection")
+    raw = f'<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE {root} [<!ENTITY a "x">]><{root}><version>&a;</version></{root}>'
+    files = [("part.png", png(dot=1)), ("part.xml", raw.encode(encoding))]
+    if format == "yolo":
+        files.append(("classes.txt", b"scratch\n"))
+    reply = upload(api, project, files, format=format, reviewed=False)
+    if (format, encoding) == ("yolo", "utf-16"):
+        # Not read as XML at all in this format: listed as a file without a photo's label.
+        assert reply.status_code == 200 and "part.xml" in reply.json()["preview"]["unmatchedFiles"], reply.text
+    else:
+        assert reply.status_code == 422 and reply.json()["code"] == "invalid_labels", reply.text

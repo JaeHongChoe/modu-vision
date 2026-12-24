@@ -21,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import line_timing as T
-from backend.api.v2 import line_inference, line_keys, line_response, store
+from backend.api.v2 import line_answers, line_flights, line_inference, line_keys, line_response, store
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.original_input import INPUT_GUIDANCE
 from backend.tests.test_api_v2 import png
@@ -46,14 +46,11 @@ FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "to
             "training_history_unavailable", "duplicate_content", "derived_image", "synthetic", "unsupported_format",
             "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
             "removed_before_inspection", "replaced_before_inspection",
+            "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused",  # the model never saw the photo
             "record_damaged",  # nobody can read what was decided: not known is not judged
             *INPUT_GUIDANCE}
 # Placed before the work that brings them is merged; there each of them has a message.
-ARRIVING = {"capture_unproven", "drift_calculation_failed", "drift_collecting", "drift_no_reference", "drift_recheck",
-            "inspection_region_hidden", "model_files_unconfirmed", "not_delivered", "same_photo_other_part",
-            "source_decision_waiting", "stop_unconfirmed", "derived_image", "synthetic", "unsupported_format", "no_photo",
-            "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
-            "removed_before_inspection", "replaced_before_inspection"}
+ARRIVING = {"drift_calculation_failed", "drift_collecting", "drift_no_reference", "drift_recheck"}
 V2 = Path(line_inference.__file__).parent
 
 
@@ -144,11 +141,11 @@ own_reason = "h" if three else None
 
 def test_what_rewrites_a_reason_and_what_finds_a_decision_are_placed():
     """Two more lists beside the judging reasons, each with its own question. A new reason ``record_line`` writes, or a
-    new refusal of ``reserve``, fails here until someone decides it."""
+    new refusal of ``take_request``, fails here until someone decides it."""
     # May this reason stand over a refusal or a failure? Then the replay tool cannot say what the answer was.
     only_over_a_judgment = {"pass_candidate_held", "redesignation_confirmation_required", "reject_suspended",
                             "inspection_region_hidden", "drift_hold", "changed_evidence", "low_confidence",
-                            "same_photo_other_part", "capture_unproven", "stop_unconfirmed",
+                            "same_photo_other_part", "capture_unproven", "stop_unconfirmed", "line_pass_not_released",
                             "timeout"}  # over a pass, when the time the device had left is over
     # ``record_line`` may hand the work to a function of the same name with an underscore.
     source = "".join(inspect.getsource(getattr(line_inference, name)) for name in ("record_line", "_record_line")
@@ -158,7 +155,7 @@ def test_what_rewrites_a_reason_and_what_finds_a_decision_are_placed():
     assert written <= T.REWRITTEN | only_over_a_judgment
     assert T.REWRITTEN <= T.JUDGED_REASONS | FAILURES
     # Did the request key already have a decision? A key used for another photo is a refusal of its own.
-    codes = {node.args[1].value for node in ast.walk(ast.parse(inspect.getsource(line_inference.reserve)))
+    codes = {node.args[1].value for node in ast.walk(ast.parse(inspect.getsource(line_answers.take_request)))
              if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "ApiV2Error"}
     assert "decision_pending" in codes and codes <= T.STORED_CODES | {"idempotency_conflict"}
 
@@ -562,6 +559,102 @@ def line(team, monkeypatch):  # noqa: F811
 
 def test_the_product_function_in_the_slot_is_the_observed_one():
     assert line_inference.evaluate.__wrapped__.__name__ == "evaluate"
+
+
+def test_every_place_that_settles_or_finds_a_decision_is_observed():
+    observed = [line_inference.record_line, line_inference._record_unread, line_answers.take_request, line_answers.found]
+    assert [step.__wrapped__.__name__ for step in observed] == ["record_line", "_record_unread", "take_request", "found"]
+
+
+def outcomes(line, *names):
+    """The kept notes in arrival order, and nothing of the period is missing."""
+    line.numbers()
+    kept = T.read(line.core.state.project_dir, line.pid, time.time() - 3600)
+    assert kept["incomplete"] == []
+    return [tuple(note[name] for name in ("outcome", *names)) for note in kept["rows"]]
+
+
+def test_the_shorter_of_the_two_times_a_request_carries_is_its_deadline(line):
+    line.send(timeout=5, params=dict(remainingMs=60_000))
+    line.send(timeout=2, params=dict(remainingMs=60_000))
+    line.send(timeout=None, params=dict(remainingMs=60_000))
+    # The photo is judged and its part's time ends before the record is written: judged, and late.
+    slow = line_inference.record_line
+
+    def record(*args, **more):
+        slow(*args, **more)
+        time.sleep(1)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(line_inference, "record_line", record)
+        late = line.send(params=dict(remainingMs=900))
+    assert late.json()["reasons"] == ["low_confidence"]
+    # Nothing was left when the photo came: it is not judged.
+    assert line.send(params=dict(remainingMs=0)).json()["reasons"] == ["timeout"]
+    assert outcomes(line, "deadline") == [("judged", 5), ("judged", 2), ("judged", 60), ("judged", .9), ("timeout", 0)]
+    totals = line.numbers()["totals"]
+    assert (totals["judged"], totals["late"], totals["timeout"], totals["timed"]) == (3, 1, 1, 4)
+
+
+def test_a_refused_photo_leaves_a_note_with_its_reason(line):
+    """With a request key it is answered 200 from a record, without one it is refused; neither is a judgment."""
+    client = TestClient(line.app, base_url=ORIGIN)
+    url, bearer = line.base + "/models/operating/infer", {"Authorization": "Bearer " + line.key}
+    form = {"Content-Type": "multipart/form-data; boundary=x"}
+    huge = {**bearer, **form, "Content-Length": str(300 * 1024**2)}
+    recorded = [client.post(url, headers={**bearer, "Idempotency-Key": "empty"}, files={"file": ("p.png", b"", "image/png")}),
+                client.post(url, headers={**huge, "Idempotency-Key": "huge"}, content=b"")]
+    assert [(answer.status_code, answer.json()["reasons"]) for answer in recorded] == [(200, ["no_photo"]), (200, ["too_large"])]
+    assert client.post(url, headers=huge, content=b"").status_code == 413
+    assert [note[0] for note in outcomes(line)] == ["failed"] * 3
+    assert outcomes(line, "reason")[:2] == [("failed", "no_photo"), ("failed", "too_large")]
+
+
+def test_an_evaluation_that_does_not_end_leaves_a_note_for_every_request(line, monkeypatch):
+    begun, release = threading.Event(), threading.Event()
+    line.act.during = lambda: (begun.set(), release.wait(30))
+    monkeypatch.setattr(line_flights, "STUCK_SECONDS", 0)
+    try:
+        assert line.send(timeout=.3, request_key="stuck").json()["reasons"] == ["timeout"]
+        assert begun.is_set() and line_flights.stuck()["projectId"] == line.pid
+        assert line.send().json()["reasons"] == ["inference_busy"]
+        assert line.send(timeout=.3, request_key="stuck").json()["reasons"] == ["timeout"]  # the stored answer
+        assert outcomes(line, "slotMs") == [("timeout", None), ("busy", None), ("resent", None)]
+    finally:
+        release.set()
+    for _ in range(100):
+        if line_flights.stuck() is None and outcomes(line, "slotMs")[0][1] is not None:
+            break
+        time.sleep(.05)
+    assert outcomes(line, "slotMs")[0][1] >= 300
+
+
+def test_a_reject_found_again_is_no_second_judgment(line, monkeypatch):
+    """The model rejected the photo and the record could not be written. The same request is answered from what was kept."""
+    evaluate = line_inference.evaluate
+    monkeypatch.setattr(line_inference, "evaluate", lambda *args: dict(
+        evaluate(*args), verdict="불합격", modelVerdict="NG", reasons=["NG"]))
+
+    def locked(*_, **__):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(line_inference, "record_line", T.settles(locked))
+        assert (refused := line.send(request_key="part")).status_code == 503, refused.text
+    assert refused.json()["code"] == "decision_pending"
+    monkeypatch.setattr(line_inference, "evaluate", lambda *_: pytest.fail("judged again"))
+    assert line.send(request_key="part").json()["verdict"] == "불합격"
+    assert outcomes(line, "reason") == [("failed", "decision_pending"), ("resent", None)]
+
+
+def test_an_answer_without_readable_settings_is_noted_and_no_judgment(line, monkeypatch):
+    def unreadable(project):
+        raise line_inference.SettingsUnreadable
+
+    with monkeypatch.context() as patch:
+        patch.setattr(line_inference, "_settings", unreadable)
+        assert line.send().json()["reasons"] == ["stop_unconfirmed"]
+    assert outcomes(line, "reason") == [("failed", "no_verdict")]
 
 
 def test_each_kind_of_answer_is_counted_once(line):

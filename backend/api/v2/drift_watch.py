@@ -211,6 +211,7 @@ def window(directory, model_id, start, size=WINDOW):
 
 def _window(directory, model_id, start, size=WINDOW):
     """Select scored inspections before limiting the sample. Count unscored arrivals separately."""
+    from . import field_evidence
     from . import decision_records
     if not (directory / decision_records.FILE).is_file():
         return [], 0
@@ -225,7 +226,7 @@ def _window(directory, model_id, start, size=WINDOW):
             (bound, model_id))
         for body, in cursor:
             row = json.loads(body)
-            received = row.get("receivedAt", (row.get("fieldAssignment") or {}).get("receivedAt"))
+            received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
             if boundary and (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary.timestamp():
                 continue
             decision_records.restore_sorting(row, directory, modes)
@@ -334,7 +335,7 @@ def _top(result):
 
 def tick(directory, *, force=False):
     """Evaluate the operating model's window when new photos arrived; record changes, place holds, alert."""
-    from . import photo_pages, store
+    from . import line_stops, photo_pages, store
     from .drift import model_state
     manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
     project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
@@ -367,7 +368,9 @@ def tick(directory, *, force=False):
         with _SEEN_LOCK:
             _SEEN[key] = (seen, time.monotonic())
         return result   # nothing to store and nothing to tell
-    with store.project_lock(project), photo_pages.connection(project) as db:
+    # A hold that has to wait for a line record stops that record already (line_stops).
+    with line_stops.writing(project, _reaches_hold(state, model, result)), store.project_lock(project), \
+            photo_pages.connection(project) as db:
         db.execute("begin immediate")
         fresh, _ = photo_pages.metadata(db)
         if (fresh.get("activeModelId") != state.get("activeModelId") or fresh.get(REFERENCE) != state.get(REFERENCE)
@@ -380,6 +383,13 @@ def tick(directory, *, force=False):
     with _SEEN_LOCK:
         _SEEN[key] = (seen, time.monotonic())
     return result
+
+
+def _reaches_hold(state, model, result):
+    """Whether ``_apply`` is about to place a hold for this result."""
+    threshold = hold_level(state)
+    return bool(model and result and result["photos"] >= MIN_WINDOW and threshold is not None
+                and result["level"] is not None and result["level"] >= threshold and not held(state, model))
 
 
 def _take_up(fresh, project, model, result, reference):

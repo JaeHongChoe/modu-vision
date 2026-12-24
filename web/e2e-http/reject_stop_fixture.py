@@ -12,6 +12,7 @@ installations kept it.
 import json
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -34,8 +35,11 @@ def seed(project_dir):
         project_id = classification(api, project_dir)
     finally:
         api.close()
-    mark_designated(project_dir, project_id, MODEL)
     project = project_of(project_dir, project_id)
+    # A training pass cut-off, as a trained model has it: without one the server offers no calibration at all.
+    meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), passGate=dict(normalClass="OK", cutoff=.98))))
+    mark_designated(project_dir, project_id, MODEL)
     config = field_evidence.configuration(MODEL, dict(
         independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
         reason="miss_bound_exceeded"), {"fieldAuditPercent": 100})
@@ -52,9 +56,10 @@ def seed(project_dir):
                         decisionId=f"reject-sample-{i}", time=at, modelId=MODEL, project=project_id,
                         reasons=["reject_sample"], photoHash=digest, overrideHistory=[], fieldAssignment=assignment,
                         runId="reject-samples", rowId=i + 1, name=f"reject-sample-{i}.png", modelVerdict="NG",
-                        verdict="재검")
+                        prediction="NG", score=.9, verdict="재검")
             ledger.save(db, item)
-            item["overrideHistory"].append(dict(at=at, decision="OK", actor="inspector"))
+            item["overrideHistory"].append(dict(pid=i + 1, revision=1, event="decision", previous=None, at=at, decision="OK",
+                                                actor="inspector"))
             item.update(humanVerdict="OK", verdict="합격")
             ledger.save(db, item)
         stop = calibration.safety_row(db, MODEL)

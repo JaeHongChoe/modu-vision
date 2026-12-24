@@ -33,9 +33,11 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from . import store
+from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
 PASS = ("합격", "OK")
+KNOWN = (*PASS, "재검", "불합격", "REVIEW", "NG", "")   # what a notice can have said of a part
 STEP = 200           # records compared before one delivery while something changed
 ROLL = 50            # ... and otherwise, once in ``ROLL_SECONDS``
 ROLL_SECONDS = 2
@@ -44,7 +46,7 @@ KEPT = 20            # changes whose lists are kept
 # What a new version itself changes in the records it finds. A version that ships a condition (a lock that is shut, or
 # opens) adds the name of that change here, and nothing else: ``first_start`` then compares every record once at the
 # first start of that version and tells each receiver and the managers one number with one list.
-CHANGES = ("carried-passes-end-2026-12",)
+CHANGES = ("carried-passes-end-2026-12", "model-files-2026-12")
 UPGRADE, SETTING = "upgrade", "setting"
 ALERT = "passes_changed"
 # What people do in the project all the time and no pass depends on: a change of it alone compares nothing again. A
@@ -59,6 +61,7 @@ def schema(db):
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
         if not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='notices'").fetchone():
             db.execute("alter table mes.notice_changes add column notices integer")
+        _line_records(db)
         return
     db.execute("savepoint notice_tables")   # the tables and what an earlier version had sent, or nothing
     try:
@@ -68,6 +71,16 @@ def schema(db):
         raise
     finally:
         db.execute("release notice_tables")
+
+
+def _line_records(db):
+    """What a person says on a line record can end a kept reject of the same picture (``carried.deleted_reject``) without a
+    change of ``line_words``. ``decision_records.save`` replaces the row, other writers update it."""
+    for event in ("insert", "update of body"):
+        db.execute(f"""create trigger if not exists mes.notice_line_record_{event.split()[0]} after {event} on decisions
+            when exists(select 1 from line_words where id=new.id) begin
+            insert or ignore into notice_look select pixels from notice_told
+                where pixels=(select pixels from line_words where id=new.id) limit 1; end""")
 
 
 def _create(db):
@@ -95,7 +108,11 @@ def _create(db):
              and p.pid=json_extract(body,'$.rowId')))
         from (select id,case when json_valid(body) then body end as body from mes.decisions)
         where json_extract(body,'$.verdict')='합격' and exists(select 1 from mes.hook)""")
+    # One comparison covers everything this version ships. The other names are for a ledger that an earlier version with
+    # these tables left: opened here too, they would count what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
+    db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
+                   ((change, UPGRADE, datetime.now(timezone.utc).isoformat()) for change in CHANGES[1:]))
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -104,6 +121,7 @@ def _create(db):
         for event in ("insert", "update") if row == "new" else ("delete", "update"):
             db.execute(f"""create trigger if not exists mes.notice_{table}_{event}_{row} after {event} on {table} begin
                 insert or ignore into notice_look select pixels from notice_told where pixels={pixels} limit 1; end""")
+    _line_records(db)
 
 
 def queued(db, identifier, oid):
@@ -148,7 +166,7 @@ def expected(project, state, identifiers):
     change. With them change the model's passes that rested on what those people said: of the same picture, and, when the
     field evidence becomes another one, every pass of the model (one person's catches are none while they wait, and too few
     of them close the automatic pass)."""
-    from . import decision_records, field_evidence, field_reviews, pass_stops
+    from . import decision_records, field_evidence, field_reviews, pass_stops, record_recovery
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
@@ -177,7 +195,13 @@ def expected(project, state, identifiers):
 
         def passes(settings):
             stops, modes = pass_stops.Stops(project, settings, db), {}
-            return [_passes(directory, json.loads(body), settings, stops, modes) for *_, body in rows]
+            return [one(record_recovery.readable(body), settings, stops, modes) for *_, body in rows]
+
+        def one(item, *given):
+            try:
+                return item is not None and _passes(directory, item, *given)
+            except decision_records.ODD:
+                return False   # no pass with either setting, as ``_differing`` says it
 
         before, token = passes(now), field_evidence.supposed.set(evidence)
         try:
@@ -196,11 +220,16 @@ def expected(project, state, identifiers):
 def follow(directory):
     """Compare the next records and queue what the receiver has to be told. One call is short; ``deliver`` makes it
     again and again."""
-    from . import carried, decision_records
+    from . import carried, decision_records, pass_stops
 
     project = dict(project_dir=str(directory.parent))
     lost = _lost(directory)
-    if not lost and not (directory / "catalog.sqlite").is_file() or carried.checking(project) or not carried.ready(project):
+    if not lost and pass_stops.starting(project):
+        return   # a pass that is one again is told when the start of the project is made
+    if carried.checking(project):
+        return
+    # Where the passes are lost nothing has to be compared to say so: the project may never have come to its comparison.
+    if not lost and (not (directory / "catalog.sqlite").is_file() or not carried.ready(project)):
         return
     for change in CHANGES:
         if not first_start(directory, change):
@@ -214,7 +243,7 @@ def follow(directory):
                 _keep(db, dict(place, change=None, after=""))   # nobody to tell
             return
         looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
-        rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t join mes.decisions d using(id)
+        rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
                              where t.pixels in (select value from json_each(?))""", (json.dumps(looked),)).fetchall() if looked else []
         seen = _seen.setdefault(str(directory), {})
         # A change is compared as fast as it goes, and how far it came is stored. The slow round starts anywhere.
@@ -322,9 +351,10 @@ def _keep(db, place):
 
 
 def _differing(directory, db, rows):
-    """``{id: does it pass now}`` of the rows whose told verdict is not the one of now. None: nothing can be said about
-    any pass now."""
-    from . import decision_records, pass_stops
+    """``{id: does it pass now}`` of the rows whose told verdict is not the one of now. A record that is gone from the
+    ledger, or that nobody can read there, passes no more, and the others are compared as ever. None: nothing can be said
+    about any pass now."""
+    from . import decision_records, pass_stops, record_recovery
 
     if not rows:
         return {}
@@ -339,27 +369,75 @@ def _differing(directory, db, rows):
     for identifier, verdict, sure, oid, body in rows:
         if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
             continue   # the newest notice is on its way and will say what stands then
+        item = record_recovery.readable(body)
         try:
-            passes = _passes(directory, json.loads(body), state, stops, modes) if body else None
-        except (ApiV2Error, sqlite3.Error, OSError, *decision_records.ODD):
+            passes = item is not None and _passes(directory, item, state, stops, modes)
+        except (ApiV2Error, sqlite3.Error, OSError):
             continue
-        if passes is not None and (passes != (verdict in PASS) or not sure):
+        except decision_records.ODD:
+            passes, item = False, None
+        _named(directory, identifier, body is not None and item is None)
+        # (What was told can be damaged itself: then nobody knows it, and it is told again.)
+        if passes is not None and (passes != (verdict in PASS) or not sure or verdict not in KNOWN):
             found[identifier] = passes
     return found
+
+
+def _named(directory, identifier, unreadable):
+    """Say once in the log which told pass cannot be read any more."""
+    names = _seen.setdefault(str(directory), {}).setdefault("unreadable", set())
+    if not unreadable:
+        names.discard(identifier)
+    elif identifier not in names:
+        names.add(identifier)
+        logging.getLogger(__name__).warning(
+            "The record %s, told as a pass, cannot be read; its receiver is told a re-check", identifier)
 
 
 def _passes(directory, item, state, stops, modes):
     """Would a notice of this record say pass now (``decision_records._published``)? None: it cannot be told, or the
     record says no verdict of the part. ``state`` None: the settings are lost, and none does."""
-    from . import decision_records, pass_stops
+    from . import decision_records, pass_stops, record_recovery, unstarted
 
     decision_records.restore_sorting(item, directory, modes)
     if item.get("sorting"):
         return None
     if state is None or decision_records.show_verdict(item, state).get("verdict") not in PASS:
         return False
+    if stops.odd(item):
+        raise ValueError("a field of the record is missing or of another kind")   # one of ``ODD``
     code = stops.reason(item)
+    if code == record_recovery.UNAVAILABLE and unstarted.waited_for(stops.project, item.get("runId")):
+        return None   # its file does not open for a moment: the next round says whether that is one
     return None if code == pass_stops.UNREADABLE else not code
+
+
+def gone(directory, identifier):
+    """What a receiver that holds a pass is told when the ledger has no record of it any more, or none that can be read:
+    a re-check."""
+    from . import record_recovery
+
+    return json.dumps(dict(decisionId=identifier, time=datetime.now(timezone.utc).isoformat(), project=_project_id(directory),
+                           verdict="재검", reasons=[record_recovery.DAMAGED],
+                           reasonDetails=reason_details([record_recovery.DAMAGED])), ensure_ascii=False)
+
+
+def _project_id(directory):
+    try:
+        return json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))["id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return directory.parent.name.rsplit("-", 1)[-1]   # its folder is named with it
+
+
+def corrected(directory):
+    """Was every receiver told, or at least tried once, that the passes it holds are none now? (``unstarted._told``: while
+    the project is not started none is, ``follow``.)"""
+    from . import decision_records
+
+    with decision_records.connection(directory) as db:
+        return not db.execute("select 1 from mes.hook").fetchone() or not (
+            db.execute("select 1 from mes.notice_told where verdict in (?,?) limit 1", PASS).fetchone()
+            or db.execute("select 1 from mes.outbox where follow=1 and attempts=0 limit 1").fetchone())
 
 
 def _line_agrees(directory, identifier, passes):
@@ -378,7 +456,7 @@ def _line_agrees(directory, identifier, passes):
 def _queue(directory, looked, identifiers, page, place):
     """Ask again where nothing can change, and queue, in one step with how far the comparison came. A project that is
     busy does not keep the notices of the others waiting: the same records are compared again."""
-    from . import decision_records
+    from . import decision_records, unread_notices
 
     lock = store.project_lock(dict(project_dir=str(directory.parent)))
     if not lock.acquire(timeout=LOCK_SECONDS):
@@ -388,7 +466,7 @@ def _queue(directory, looked, identifiers, page, place):
             db.execute("begin immediate")
             if place["change"] and place["mark"] != _mark(directory, db):
                 return   # changed once more: from the first on again
-            rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t join mes.decisions d using(id)
+            rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
                                  where t.id in (select value from json_each(?)) or t.pixels in (select value from json_each(?))""",
                               (json.dumps(sorted(identifiers)), json.dumps(looked))).fetchall()
             bodies, before = {row[0]: row[4] for row in rows}, {row[0]: row[1] for row in rows}
@@ -398,7 +476,9 @@ def _queue(directory, looked, identifiers, page, place):
             for identifier, passes in differs.items():
                 if passes and identifier not in identifiers:
                     continue   # a pass only as it was asked above (``_line_agrees``)
-                decision_records.queue_notice(db, identifier, bodies[identifier], follow=True)
+                known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier
+                decision_records.queue_notice(db, identifier, bodies[identifier] if known else gone(directory, identifier),
+                                              follow=True)
                 if place["change"] and identifier in page and passes != (before[identifier] in PASS):
                     db.execute("insert or replace into mes.notice_change_items values(?,?,?,?)",
                                (place["change"], identifier, before[identifier], "합격" if passes else "재검"))
@@ -510,7 +590,8 @@ def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준�
     counts = dict(db.execute("select verdict,count(*) from mes.notice_change_items where change=? group by verdict", (change,)))
     ended, standing = counts.get("재검", 0), counts.get("합격", 0)
     lines = db.execute("""select count(*) from mes.notice_change_items i join mes.decisions d using(id)
-                          where i.change=? and json_extract(d.body,'$.source')='api'""", (change,)).fetchone()[0]
+                          where i.change=? and case when json_valid(d.body) then json_extract(d.body,'$.source') end='api'""",
+                       (change,)).fetchone()[0]
     db.execute("update mes.notice_changes set done=1,ended=?,standing=?,lines=? where change=?", (ended, standing, lines, change))
     kind, at, notices = db.execute("select kind,at,notices from mes.notice_changes where change=?", (change,)).fetchone()
     for old, in db.execute("""select change from mes.notice_changes where done=1 and change not in (
@@ -522,7 +603,7 @@ def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준�
         if kind == SETTING:
             db.execute("delete from mes.notice_changes where change=?", (change,))
         return
-    project = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))["id"]
+    project = _project_id(directory)
     # A change of another setting is known only where a notice said something else before: that is what is counted then.
     was = "으로 통보한" if kind == SETTING and notices is None else "이던"
     said = [f"합격{was} 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
@@ -541,7 +622,8 @@ def _items(db, change, limit=20):
     return [dict(decisionId=identifier, name=name, verdict=verdict, **({"partId": part} if part else {}))
             for identifier, verdict, name, part in db.execute(
                 """select i.id,i.verdict,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId')
-                   from mes.notice_change_items i left join mes.decisions d using(id)
+                   from mes.notice_change_items i left join (select id,at,case when json_valid(body) then body end as body
+                                                             from mes.decisions) d using(id)
                    where i.change=? order by d.at desc,i.id limit ?""", (change, limit))]
 
 

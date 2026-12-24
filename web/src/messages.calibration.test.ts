@@ -70,6 +70,9 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(M.conflictReview(false, '142')).toBe('검사 보기 · 142번');
     expect(M.conflictBody(false)).toContain('담당자에게 확인을 요청');
     expect(M.conflictBody(true)).toContain('다시 판정');
+    for (const inspect of [true, false])
+      expect(M.conflictBody(inspect)).toContain('검사 영역 기록을 읽을 수 없어');
+    expect(M.conflictBody(true)).toContain('다시 검사해 확정');
     expect(M.conflictVerdict('NG', null)).toBe('불합격 확정 · 시각 확인 불가');
   });
 

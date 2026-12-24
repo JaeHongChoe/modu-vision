@@ -53,20 +53,21 @@ JUDGED_REASONS = frozenset({
     "OK", "NG", "REVIEW", "anomaly_no_reject", "anomaly_review_band", "answer_unconfirmed", "audit_sample",
     "automatic_pass_override_revoked", "automatic_pass_suspended", "box_limit", "calibration_defect_missed",
     "calibration_processing_failed", "capture_unproven", "carried_pass_ended", "changed_evidence",
-    "confirmed_pass_miss", "conflicting_decisions", "decision_undone", "drift_calculation_failed", "drift_collecting",
-    "drift_hold", "drift_no_reference", "drift_recheck", "field_confirmation", "first_answer_unknown",
-    "independent_defect_missed", "inherited_review", "inspection_region_changed", "inspection_region_hidden",
-    "inspection_unavailable", "insufficient_good_score_variation", "learned_enhancement_requires_review",
-    "legacy_history", "legacy_model_reviewed", "low_confidence", "miss_bound_exceeded", "model_files_unconfirmed",
-    "no_independent_defect_check", "normal_label_changed", "normal_label_required", "not_delivered",
-    "operator_decision", "outside_inspection_region", "overdue_audit", "pass_basis_unknown", "pass_candidate_held",
-    "pass_rule_changed", "pass_unconfirmed", "record_behind", "record_unmatched",
+    "confirmed_pass_miss", "conflicting_decisions", "decision_undone", "deleted_inspection_reject",
+    "drift_calculation_failed", "drift_collecting", "drift_hold", "drift_no_reference", "drift_recheck",
+    "field_confirmation", "first_answer_unknown", "independent_defect_missed", "inherited_review",
+    "inspection_region_changed", "inspection_region_hidden", "inspection_unavailable",
+    "insufficient_good_score_variation", "learned_enhancement_requires_review", "legacy_history",
+    "legacy_model_reviewed", "line_pass_not_released", "low_confidence", "miss_bound_exceeded",
+    "model_files_unconfirmed", "no_independent_defect_check", "normal_label_changed", "normal_label_required",
+    "not_delivered", "operator_decision", "outside_inspection_region", "overdue_audit", "pass_basis_unknown",
+    "pass_candidate_held", "pass_rule_changed", "pass_unconfirmed", "record_behind", "record_unmatched",
     "redesignation_confirmation_required", "region_defect", "reject_sample", "reject_suspended",
     "same_photo_other_part", "second_check_pending", "settlement_open", "sorted_by_model", "source_decision_changed",
     "source_decision_waiting", "stop_unconfirmed", "suspected_capture_fault", "trial_run", "unlinked_reject",
     "unmeasured_pass_miss", "unverifiable_inputs", "unverified_empty_detection", "unverified_source"})
 VERDICTS = ("OK", "NG", "REVIEW")  # of the model
-# Refusals of ``reserve`` that mean: the request key was used before and its decision cannot be given yet.
+# Refusals of ``take_request`` that mean: the request key was used before and its decision cannot be given yet.
 STORED_CODES = frozenset({"decision_pending"})
 
 
@@ -585,14 +586,18 @@ class Observation:
         self.path, self.project, self.at = path, project, at
         self.id = uuid.uuid4().hex
         self.key = None
-        # The deadline the request carried; None when it carried none (or no usable one, which infer() refuses).
-        self.deadline = None
-        try:
-            deadline = float(query.get("timeoutSeconds", ""))
-            if 0 < deadline <= 30:
-                self.deadline = deadline
-        except ValueError:
-            pass
+        # The deadline the request carried, the shorter one of how long it waits and what the part had left (as infer()
+        # counts it); None when it carried none (or no usable one, which infer() refuses).
+        carried = []
+        for name, unit, usable in (("timeoutSeconds", 1, lambda value: 0 < value <= 30),
+                                   ("remainingMs", 1000, lambda value: 0 <= value <= 86_400_000)):
+            try:
+                value = float(query.get(name, ""))
+                if usable(value):
+                    carried.append(value / unit)
+            except ValueError:
+                pass
+        self.deadline = min(carried, default=None)
         self.commissioning = "commissioningRun" in query
         self.status, self.body, self.size = None, [], 0
         self.slot = self.slot_end = None
@@ -720,15 +725,16 @@ def settles(record):
     return noted
 
 
-def finds_stored(reserve):
-    """Note that a request key already had a decision: ``reserve`` returned it, or refused because of it."""
-    @functools.wraps(reserve)
+def finds_stored(look):
+    """Note that a request key already had a decision: ``look`` returned it, or refused because of it. It returns the
+    decision or None, or an object that holds one of the two as ``answer``."""
+    @functools.wraps(look)
     def noted(*args, **kwargs):
         watch, stored = _watching.get(), False
         try:
-            answer = reserve(*args, **kwargs)
-            stored = answer is not None
-            return answer
+            found = look(*args, **kwargs)
+            stored = getattr(found, "answer", found) is not None
+            return found
         except Exception as error:
             stored = getattr(error, "code", None) in STORED_CODES
             raise

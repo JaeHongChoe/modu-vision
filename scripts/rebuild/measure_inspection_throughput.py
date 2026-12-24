@@ -32,6 +32,7 @@ import locale
 import math
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import statistics
@@ -48,6 +49,7 @@ sys.path[:0] = [str(ROOT), str(HERE)]
 
 TASKS = ("classification", "anomaly", "detection", "segmentation")
 SIZE = (1280, 960)
+ORIGIN = "https://bench.test"
 FINISHED = ("completed", "needs_review", "aborted", "failed", "interrupted", "stopped", "done")
 
 
@@ -226,7 +228,7 @@ class Server:
         designation.needs_pretrained_file = lambda project, model_id: False
         designation.undesignate_unapproved = lambda project: None
         from backend.team_server import make_app
-        self.app = make_app(data, data / "web", "https://bench.test", behind_proxy=True)
+        self.app = make_app(data, data / "web", ORIGIN, behind_proxy=True)
         self.port = free_port()
         config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", access_log=False,
                                 timeout_graceful_shutdown=5)
@@ -253,6 +255,19 @@ class Server:
     def client(self):
         session = self.requests.Session()
         session.headers["X-Vision-Token"] = self.token
+        return session
+
+    def administrator(self):
+        """A signed-in session of the first administrator of this scratch installation, for the settings that the
+        process key may not change (server folders). The password exists only in this process."""
+        from backend.team_server import COOKIE
+        accounts, password = self.app.state.accounts, secrets.token_hex(24)
+        accounts.bootstrap("throughput", password)
+        signed_in = accounts.login("throughput", password, transport="cookie")
+        session = self.requests.Session()
+        # The proxy in front of a team server ends HTTPS and says so; requests would not send a secure cookie here.
+        session.headers.update({"Cookie": f"{COOKIE}={signed_in['token']}", "X-CSRF-Token": signed_in["csrf_token"],
+                                "Origin": ORIGIN, "X-Forwarded-Proto": "https"})
         return session
 
     def call(self, session, method, path, **kwargs):
@@ -579,6 +594,45 @@ class Measure:
                     spacing=self.args.spacing, latestSendDelayMs=round(1000 * late, 1),
                     serverNotes=self.server_notes(task, start), **self.outcomes(rows, end - start))
 
+    # --- spacing: parts that arrive at a fixed interval, whether or not the previous one was answered
+    def spacing(self, task, concurrency):
+        """Two parts closer than the time the single line worker is held get 재검 (inference_busy) for the second.
+        Each interval uses a key of its own, so the limit of 120 requests a minute for one key does not mix in."""
+        row = self.rows[task]
+        url = f"{self.server.base}/projects/{row['project']}/models/operating/infer?timeoutSeconds=7"
+        api = self.server.client()
+        steps = []
+        for interval in (float(v) for v in self.args.spacings.split(",")):
+            key = self.server.call(api, "POST", f"/projects/{row['project']}/inference-keys",
+                                   json={"name": f"spacing {interval}"})["key"]
+            count = min(self.args.spacing, 110)
+
+            def send(n, at):
+                time.sleep(max(0, at - time.perf_counter()))
+                then = time.perf_counter()
+                response = self.server.requests.post(
+                    url, files={"file": (f"p{n}.jpg", self.images[n % len(self.images)], "image/jpeg")},
+                    headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"bench-{uuid.uuid4().hex}"}, timeout=60)
+                reason = (response.json().get("reasons") or ["200"])[0] if response.status_code == 200 else str(response.status_code)
+                return reason, time.perf_counter() - then
+
+            send(0, 0)  # warm-up, not counted
+            before = load()
+            start = time.perf_counter() + .5
+            with futures.ThreadPoolExecutor(count) as pool:
+                answers = list(pool.map(send, range(count), [start + i * interval for i in range(count)]))
+            end = time.perf_counter()
+            held = [r[2] for r in self.timers.window(start, end) if r[0] == "line_evaluate"]
+            reasons = {}
+            for reason, _ in answers:
+                reasons[reason] = reasons.get(reason, 0) + 1
+            busy = reasons.get("inference_busy", 0)
+            steps.append(dict(interval=interval, parts=count, busy=busy, reasons=reasons, loadBefore=before,
+                              judged=stats([t for reason, t in answers if reason != "inference_busy"]),
+                              evaluateSeconds=stats(held)))
+            time.sleep(1)
+        return dict(steps=steps)
+
     # --- growth: line requests before and after more inspection runs exist in the project
     def growth(self, task, concurrency):
         row = self.rows[task]
@@ -659,7 +713,7 @@ def run_measurement(args, rows):
                    missingTimers=server.missing, cpuCount=os.cpu_count(), runs=[], device=device_facts())
     m = Measure(server, rows, images, args)
     try:
-        api = server.client()
+        api = server.administrator()
         for task in rows:
             # Only these scenarios watch folders; the server lets only a signed-in administrator register them.
             for i in range(4 if {"folder", "watch", "watchrename"} & set(args.scenarios.split(",")) else 0):
@@ -688,6 +742,10 @@ def run_measurement(args, rows):
                             if concurrency != 1:
                                 continue
                             body = lambda: m.growth(task, 1)
+                        elif name == "spacing":
+                            if concurrency != 1:
+                                continue
+                            body = lambda: m.spacing(task, 1)
                         elif name == "gateway":
                             body = lambda: m.gateway(task, concurrency)
                         else:
@@ -750,7 +808,8 @@ def report(args):
     # one-minute load before each repetition.
     print("| 경로 | 과제 | 동시 | " + " | ".join(f"{l} 중앙값 s | {l} p95 s | {l} 분당 | {l} busy | {l} 부하" for l in labels) + " |")
     print("|---|---|---|" + "---|" * (5 * len(labels)))
-    keys = list(dict.fromkeys((r["scenario"], r["task"], r["concurrency"]) for r in rows if r["scenario"] != "growth"))
+    keys = list(dict.fromkeys((r["scenario"], r["task"], r["concurrency"]) for r in rows
+                              if r["scenario"] not in ("growth", "spacing")))
     for scenario, task, concurrency in keys:
         cells = []
         for label in labels:
@@ -805,6 +864,17 @@ def report(args):
             values = {g: statistics.median(p[g] for p in per) for g in names}
             print(f"| {scenario} | {task} | " + " | ".join(f"{values[g]:.0f}" for g in names) +
                   f" | {sum(values.values()):.0f} |")
+        print()
+    spacing = [r for r in rows if r["scenario"] == "spacing" and "steps" in r]
+    if spacing:
+        print("| 결과 | 과제 | 부품 간격 s | 바쁨 재검 | 판정된 요청 중앙값 s | p95 s | 평가 중앙값 s | p95 s | 부하 |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for r in spacing:
+            for step in r["steps"]:
+                times = [step["judged"]["median"], step["judged"]["p95"], step["evaluateSeconds"]["median"],
+                         step["evaluateSeconds"]["p95"]]
+                print(f"| {r['label']} | {r['task']} | {step['interval']:.2f} | {step['busy']}/{step['parts']} | "
+                      + " | ".join("–" if t is None else f"{t:.2f}" for t in times) + f" | {step['loadBefore'][0]:.0f} |")
         print()
     growth = [r for r in rows if r["scenario"] == "growth" and "steps" in r]
     if growth:
@@ -911,6 +981,8 @@ def main(argv=None):
     parser.add_argument("--watch-timeout", type=float, default=300)
     parser.add_argument("--quiet", type=float, default=5, help="watch quietSeconds (product default 5)")
     parser.add_argument("--line", type=int, default=12, help="requests per source, line API")
+    parser.add_argument("--spacing", type=int, default=24, help="parts per interval, spacing scenario")
+    parser.add_argument("--spacings", default="1,0.6,0.5,0.4,0.3,0.25,0.2,0.15,0.1", help="seconds between parts")
     parser.add_argument("--gateway", type=int, default=12, help="parts per line, gateway path")
     parser.add_argument("--growth", type=int, default=40, help="single-photo runs added per growth step")
     parser.add_argument("--gateway-python")

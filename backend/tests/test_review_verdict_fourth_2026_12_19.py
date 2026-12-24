@@ -8,6 +8,8 @@ the other verdict tests. RV4-1 to RV4-4 were also found by the parallel cross-ch
 """
 from __future__ import annotations
 
+import pytest
+
 import json
 import sqlite3
 from contextlib import closing
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
-from backend.tests.test_crosscheck_paths import line_pass
+from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
     allow_exception,
@@ -32,6 +34,8 @@ from backend.tests.test_crosscheck_verdict import (
 )
 from backend.tests.test_review_verdict_fixes_2026_12_18 import index_rows
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 def xfail(test):
     """Each test was a strict expected failure until its finding was fixed; it now guards the fix."""
@@ -154,6 +158,7 @@ def test_rv4_3_an_unstated_confirmation_of_a_line_pass_does_not_answer_pass_over
         confirmed = api.put(base + "/line-decisions/line-pass/confirmation", json=dict(revision=0, verdict="OK"))
     must(confirmed.status_code == 200, confirmed.text)
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
     resent = api.post(base + "/models/operating/infer", files={"file": ("part.png", data, "image/png")},
                       headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"})
     must(resent.status_code == 200, resent.text)

@@ -1,6 +1,7 @@
 """Resolve effective review ownership consistently at every access boundary."""
 
 import json
+import logging
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -89,10 +90,29 @@ def expires_at(claim):
     return datetime.fromisoformat(claim["at"]) + CLAIM_TTL if claim else None
 
 
+_unread = set()   # the claims that cannot be read and that the log named: once each, and not without end
+
+
+def _says_who_and_when(item, claim):
+    """Does the claim say who took it and when, so that its end can be computed (``expires_at``: not for a time at the end
+    of the calendar, J4-8)? One that does not holds nobody off: its item is assigned again."""
+    try:
+        if claim["owner"].strip() and expires_at(claim).tzinfo is not None:
+            return True
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        pass
+    if item not in _unread and len(_unread) < 100:
+        _unread.add(item)
+        logging.getLogger(__name__).warning("Who took the review item %s and when cannot be read: it is assigned again", item)
+    return False
+
+
 def active_claim(state, item, at=None):
     claim = state.get("reviewClaims", {}).get(item)
     if not isinstance(claim, dict):
         # Legacy claims had no acquisition time and could otherwise block edits forever.
+        return {}
+    if not _says_who_and_when(item, claim):
         return {}
     if (at or utc_now()) >= expires_at(claim):
         return {}

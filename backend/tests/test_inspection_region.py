@@ -344,7 +344,8 @@ def test_masked_training_reevaluation_and_designation_hold(tmp_path, monkeypatch
         assert manifest["state"][inspection_region.APPLIED]["revision"] == 1
         trained = sorted((model_manifests.directory(project, entry["manifestDigest"]) / "photos").rglob("*.png"))
         assert trained and all((rgb_of(p.read_bytes())[:, 40:] == FILL).all() for p in trained)
-        assert not inspection_region.held(project, model_id, store.metadata(project)[0])
+        # Trained with exactly this region, and still no pass: an area is hidden.
+        assert inspection_region.held(project, model_id, store.metadata(project)[0])
 
         designated = api.put(base + f"/models/{model_id}/active", json=dict(reason="영역 시험"))
         assert designated.status_code == 200, designated.text
@@ -390,15 +391,16 @@ def test_masked_training_reevaluation_and_designation_hold(tmp_path, monkeypatch
         assert missed_page.json()["total"] == missed
         assert [p["id"] for p in missed_page.json()["items"]] == [
             p["photoId"] for p in report.json()["metrics"]["photos"] if p["missed"]]
-        assert status["approvalBlockedBy"] == reassessed["regionHold"] == (
-            "inspection_region_missed" if missed else None)
-        assert inspection_region.held(project, model_id, store.metadata(project)[0]) == bool(missed)
+        # An area is hidden here: that holds every pass, whatever the reassessment found.
+        assert status["approvalBlockedBy"] == reassessed["regionHold"] == inspection_region.HIDDEN_REASON
+        assert inspection_region.held(project, model_id, store.metadata(project)[0])
         assert not reassessed.get("daily") and not reassessed.get("evaluation")
         restored = put(api, base, 2, include=[{"kind": "rect", "points": [[0, 0], [0.5, 1]]}], outside="mask",
                        outsideReason="지그")
         assert restored.status_code == 200
         original = api.get(prediction).json()
-        assert not original.get("regionMismatch") and original["daily"] and original["evaluation"]
+        assert not original.get("regionMismatch") and original["regionHold"] == inspection_region.HIDDEN_REASON
+        assert not original.get("daily") and not original.get("evaluation")
         receipt = inspection.freeze_policy(project, model_id)
         assert receipt["mode"] == "inspection" and receipt["policy"]["normalLabel"] == "OK"
         history = api.get(base + "/designations").json()["items"]
@@ -498,6 +500,9 @@ def test_package_masks_and_applies_the_same_region(daemon, tmp_path):
                                          check=True, capture_output=True, text=True, timeout=120).stdout)
     assert external["verdict"] == served["verdict"]
     assert external["inspectionRegion"] == served["inspectionRegion"]
+    # A would-be pass carries heldVerdict, and then both name the hidden area as the reason.
+    assert (external.get("reason") == "inspection_region_hidden") == ("heldVerdict" in external["inspectionRegion"])
+    assert (served["reason"] == "inspection_region_hidden") == ("heldVerdict" in served["inspectionRegion"])
     # A request for an unchecked runtime must fall back to exactly the same masked CPU decision.
     fallback = json.loads(subprocess.run([sys.executable, "predict.py", "--runtime", "openvino", "image.png"],
                                          cwd=root, env=env, check=True, capture_output=True, text=True,
@@ -567,7 +572,8 @@ def test_changed_rule_blocks_a_relaxation_until_the_new_area_is_assessed_and_a_m
     # The minimum never goes below 30: it is raised first, so that the changes below are relaxations.
     assert minimum(0, 100).json()["minimumDefects"] == 100
     assert minimum(0, 90).json()["minimumDefects"] == 90
-    changed = put(api, base, 0, include=[LEFT_HALF], outside="mask", outsideReason="가림 시험")
+    # Nothing is hidden: a hidden area gives no pass whatever its assessment says (test_region_hidden.py).
+    changed = put(api, base, 0, include=[LEFT_HALF], exclude=[dict(CORNER, handling="review", name="인쇄")])
     assert changed.status_code == 200
     assert changed.json()["activeModel"]["approvalBlockedBy"] == "inspection_region_changed"
     history = api.get(base + "/designations").json()["passCriterionHistory"]
@@ -601,7 +607,8 @@ def test_changed_rule_blocks_a_relaxation_until_the_new_area_is_assessed_and_a_m
     reassess(10, 0, None)
     assert minimum(0, 40).status_code == 409
     # A wording correction does not alter the rule or restore an earlier revision's editing authority.
-    assert put(api, base, 1, include=[LEFT_HALF], outside="mask", outsideReason="설명 수정").is_success
+    assert put(api, base, 1, include=[LEFT_HALF],
+               exclude=[dict(CORNER, handling="review", name="날짜 인쇄")]).is_success
     assert minimum(1, 40).status_code == 409
     assert put(api, base, 2).is_success
     assert not store.metadata(project)[0].get("autoPassException")

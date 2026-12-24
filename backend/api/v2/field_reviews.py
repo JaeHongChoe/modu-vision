@@ -38,7 +38,9 @@ def _version(state):
 def _check(item, state):
     from . import decision_records
 
-    if item.get("humanVerdict") not in ("OK", "NG"):
+    from .field_evidence import assigned, countable
+
+    if item.get("humanVerdict") not in ("OK", "NG") or not countable(assignment := assigned(item)):
         return
     outcome = decision_records.current_check(item, state)
     if outcome is None:
@@ -52,7 +54,7 @@ def _check(item, state):
     if outcome == "agreed" and agreed is None:
         # One record: it is no evidence until its second person can be read, and every other record is counted.
         logging.getLogger(__name__).warning("When the second person agreed to %s cannot be read", item.get("decisionId"))
-    return item["fieldAssignment"]["key"], agreed
+    return assignment["key"], agreed
 
 
 def _mark_held(db, item, state, agreed):
@@ -132,7 +134,11 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
     if not row:
         return False
     item = json.loads(row[0])
-    if item.get("fieldAssignment") and update(db, item, state):
+    if not field_evidence.countable(field_evidence.assigned(item)):
+        # No evidence. Where something is counted of it, it was some before and that goes (J3-12).
+        counted = db.execute("select 1 from mes.field_checks where check_id=?", (identifier,)).fetchone()
+        return bool(counted) and _rebuild(db, state)
+    if update(db, item, state):
         item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], state)
         field_evidence.refresh(db, item, item, reviewed_at=opinion["at"])
         return True

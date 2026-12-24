@@ -74,6 +74,7 @@ import {
   runTime,
   unfinished,
 } from '../components/TrainingNotices';
+import { SegmentationPretrainedNotice } from '../components/PretrainedPath';
 import type { Dataset } from '../api';
 import { TrainingCurvesSection, TrainingCurvesView } from './train/TrainingCurves';
 
@@ -274,15 +275,18 @@ function GenericTrainScreen() {
         }
       />
     ) : (
-      task === 'segmentation' &&
-      plan.data &&
-      plan.data.photoCount > 0 &&
-      plan.data.photoCount <= 1000 && (
-        <WarningBox
-          tone="warn"
-          title={W.smallStudy.title}
-          body={W.smallStudy[task](plan.data.photoCount)}
-        />
+      task === 'segmentation' && (
+        <>
+          {/* 파일이 없을 때는 아래의 경고가 까닭과 할 일을 함께 말한다 */}
+          {plan.data && !plan.data.initializationReason && <SegmentationPretrainedNotice />}
+          {plan.data && plan.data.photoCount > 0 && plan.data.photoCount <= 1000 && (
+            <WarningBox
+              tone="warn"
+              title={W.smallStudy.title}
+              body={W.smallStudy[task](plan.data.photoCount)}
+            />
+          )}
+        </>
       )
     );
   // 사전 학습 파일이 없으면 그 사실과 관리자가 할 일을 말한다 (품질 확인에서야 실패하지 않도록).

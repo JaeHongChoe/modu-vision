@@ -125,9 +125,10 @@ AREAS = {
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
                              "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
                              "A person who can still decide second does not receive those two fields.",
+        "list_pass_copies": "List pass copies that need a person, and copies that wait to be moved to the folder of their verdict; page with offset.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
-        "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
-        "acceleration_check": "Read one accelerated-runtime equivalence check report.",
+        "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
+        "acceleration_check": "Read one measurement of an accelerated runtime (speed and differing answers).",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
         "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
                               "current one; recordedVerdict is what was said at the time of a pass that is a "
@@ -245,7 +246,7 @@ AREAS = {
         "revoke_inference_key": "Revoke a line key after approval by a user with project management permission. Use the full public key ID, never the secret.",
         "webhook_state": "Read webhook configuration and delivery status without exposing destinations or secrets.",
         "alert_mail_state": "Read the project's e-mail alert recipients, relay summary and recent delivery attempts without secrets.",
-        "inspection_region": "Read the project's inspection region, exclusion areas, change history and whether the operating model was evaluated with it.",
+        "inspection_region": "Read the project's inspection region, exclusion areas, change history and whether the operating model was evaluated with it. While region.masked is true, no photo passes automatically: every pass candidate goes to a person.",
         "alert_mail_failures": "List e-mail alerts that failed all attempts for the project.",
         "list_registered_folders": "List administrator-visible folder registration IDs without exposing filesystem paths.",
     },
