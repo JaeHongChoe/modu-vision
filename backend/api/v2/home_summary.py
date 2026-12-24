@@ -10,7 +10,7 @@ from .designation import PassCriterion, needs_pretrained_file
 from .paging import Limit, Offset, visible_projects
 from .response_models import ProjectTask, TrainingDeviceState
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
@@ -70,6 +70,9 @@ class HomeProject(BaseModel):
     latestInputNotice: operations_status.InputStoppedNotice | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
+        None, description="for whoever manages the project: copies wait because the output folder they are for is not "
+                          "confirmed as the registered one")
 
 
 class StorageWarning(BaseModel):
@@ -259,7 +262,12 @@ def summarize(project, actor=None):
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
-    return dict(trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
+    hold = None
+    if access.role(state, actor) in ("admin", "manager"):
+        from . import live_copies
+        why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
+        hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+    return dict(copyFolderHold=hold, trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,

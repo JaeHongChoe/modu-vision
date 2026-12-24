@@ -237,3 +237,19 @@ it('기록에 없는 사본은 검사 링크 없이 위치를 말하고, 옮기�
   expect(rows[2]).toContain('파일의 내용이 판정한 사진과 다름');
   expect(rows[2]).not.toContain('확인 내용 기록');
 });
+
+it('합격이 끝난 사진의 사본이 아직 합격 폴더에 있으면 남은 수를 가장 먼저 한 줄로 말한다', () => {
+  const line = '합격이 아니게 된 사진의 사본 1,204개가 아직 합격 폴더에 있습니다.';
+  const item = { run: 'abcdef0123', photoId: 3, name: 'part.png', folder: 'out', at: '' };
+  const shown = show({
+    waiting: 1300,
+    inPassFolder: 1204,
+    items: [{ ...item, state: 'waiting', place: '합격', target: '재검' }],
+  });
+  expect(shown).toContain(line);
+  expect(shown).toContain('합격 폴더의 파일을 다음 공정에 쓰지 마십시오.');
+  expect(shown.indexOf(line)).toBeLessThan(shown.indexOf('아직 옮기지 못했습니다'));
+  // 옮기지 못한 사본이 모두 다른 폴더에 있으면 말하지 않는다
+  expect(show({ waiting: 1300, inPassFolder: 0 })).not.toContain('아직 합격 폴더에 있습니다');
+  expect(show({ waiting: 1300 })).not.toContain('아직 합격 폴더에 있습니다');
+});

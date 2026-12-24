@@ -697,7 +697,7 @@ def test_a_live_copy_that_is_late_goes_to_the_review_folder(operating, output, m
         recipe = dict(json.loads(db.execute("select spec from run").fetchone()[0]), watch=dict(copyTo=str(output)))
         fd = os.open(output, os.O_RDONLY)
         try:
-            inspection.copy_watch_results(root, db, fd, recipe=recipe, project=project)
+            inspection.copy_watch_results(root, db, fd, recipe=recipe, project=project, opened=None)
         finally:
             os.close(fd)
     file, = output.rglob("*.png")

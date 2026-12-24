@@ -35,6 +35,7 @@ export function createFakeSetup(opts: {
   noPretrained: boolean;
   diskFull: boolean;
   team: boolean;
+  copyFolderHeld?: boolean;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   const tomorrow3 = () => {
@@ -257,8 +258,13 @@ export function createFakeSetup(opts: {
           storageIssues: opts.diskFull ? ['low_disk_space'] : [],
           failedAlerts: 0,
           stoppedInputs: 0,
-          projectsWithIssues: 0,
+          projectsWithIssues: opts.copyFolderHeld ? 1 : 0,
           projectsChecked: 4,
+          ...(opts.copyFolderHeld && {
+            copyFolders: ['2라인 입고'],
+            copyNotices: 3,
+            affectedProjects: [{ id: 'recent-screw', name: '나사 상단 검사' }],
+          }),
         },
         pretrained: {
           enabled: true,

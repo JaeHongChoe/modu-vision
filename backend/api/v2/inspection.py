@@ -65,17 +65,19 @@ LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
 SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
 
-@router.get("/inspection-folders", openapi_extra=policy("read"))
+@router.get("/inspection-folders", response_model_exclude_unset=True, openapi_extra=policy("read"))
 def inspection_folders(project_id: str, request: Request, limit: Limit = 100, offset: Offset = 0) -> InspectionFolders:
     project = routes._project(request)
     with registry.registry(request) as db:
         rows = db.execute("select * from folders order by name limit ? offset ?", (limit,offset)).fetchall()
-    return dict(
+    holds = folder_facts.output_holds(request, rows)   # asked now, together with the input folders
+    answer = dict(
         input=[row["name"] for row in rows if row["input"] is not None],
         output=[row["name"] for row in rows if row["output"] is not None],
         outputNames={row["name"]: row["outputName"] for row in rows if row["output"] and row["outputName"]},
         inputs=folder_facts.inputs(request, project, rows),
     )
+    return dict(answer, outputHolds=held) if (held := holds()) else answer
 
 
 @router.get("/inspection-folders/photos", openapi_extra=policy("read"))
@@ -520,7 +522,7 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None):
     return label
 
 
-def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, registration=None, opened=None):
+def copy_watch_results(root, db, output_fd, *, opened, recipe=None, project=None, registration=None):
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
     on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
     ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile."""
@@ -3503,8 +3505,7 @@ def _publication_stopped(project, db, root, parent_fd, snapshot):
     live_copies.abandon(project, root.name, snapshot, parent_fd)
 
 
-def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, project=None, registration=None,
-                opened=None):
+def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, zone=None, project=None, registration=None):
     """``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
     settings are not in this inspection, so the inspection's own version does not tell of their change).
     ``registration``: the one ``parent_fd`` was opened for. ``opened``: that registered folder, whose mark is read once more

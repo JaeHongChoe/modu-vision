@@ -194,6 +194,34 @@ def test_it_is_told_after_a_drive_that_confirmed_the_move_only_later(sorted_pass
     assert [one["state"] for one in copies.issues(project)["items"]] == ["replaced"]
 
 
+def test_it_is_told_after_a_stop_between_the_move_and_its_record(sorted_pass, monkeypatch):  # noqa: F811
+    """The file has the name of the copy in 불합격 then. It is not the photo: when that passes again, nobody says that the
+    copy of the pass lies there."""
+    api, project, run, _, _, _, path = sorted_pass
+    inode, stopped = saved_again(path), []
+
+    def stop_here(*args, **kwargs):
+        stopped.append(True)
+        raise RuntimeError("stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(copies, "_record", stop_here)
+        patch.setitem(globals(), "again", lambda project: None)   # nothing comes after the stop
+        say(api, run, project, "NG")
+        until(lambda: stopped)
+    assert lies(path.parents[1], inode) == path.parents[1] / REJECT / path.name
+    again(project, start=True)
+    file = lies(path.parents[1], inode)
+    assert file.parent.name == REJECT and "합격에서_옮김" in file.name
+    for word in ("OK", "NG", "OK"):
+        item, = copies.issues(project)["items"]
+        assert (item["state"], item["place"], item["file"], item["other"]) == ("replaced", REJECT, f"{REJECT}/{file.name}", path.name)
+        say(api, run, project, word)
+        again(project, start=True)
+    assert [one["state"] for one in copies.issues(project)["items"]] == ["replaced"]
+    assert not list(path.parent.iterdir()) and file.read_bytes() == shade(12)
+
+
 def test_the_name_of_a_watch_copy_is_never_that_of_another_photo(line):  # noqa: F811
     """An outside tool takes the first copy away, and a later photo with the same file name passes: its copy has its own
     number in its name. The first reject reports its copy as gone and touches nothing else."""

@@ -80,7 +80,7 @@ class Floor:
 
     def told(self):
         found = copies.issues(self.project)
-        return [(item["state"], item["place"]) for item in found["items"]] if found else []
+        return [(item["state"], item.get("place")) for item in found["items"]] if found else []
 
 
 @pytest.fixture(params=["watch", "export"])
@@ -206,6 +206,7 @@ def test_a_name_that_another_file_has_there_keeps_both(floor, monkeypatch, same,
 
 def test_a_reject_folder_that_takes_nothing_holds_no_file_in_the_pass_folder(floor, monkeypatch):
     floor.reject(monkeypatch)
+    (floor.root / REJECT).mkdir(exist_ok=True)
     replace, closed = os.replace, [True]
 
     def renamed(source, target, **kwargs):
@@ -257,3 +258,41 @@ def test_a_file_taken_before_its_turn_is_reported_and_the_others_leave(floor, mo
     again(floor.project)
     assert floor.lies() == {PASS: [], REJECT: [path.name for path in floor.files if path != floor.files[2]], REVIEW: []}
     assert [state for state, _ in floor.told()] == ["missing"]
+
+
+def test_a_person_sees_how_many_are_left_in_the_pass_folder(floor, monkeypatch):
+    """The number falls with the files, not with what is recorded about them; a file that is out and only waits for its record
+    is no notice."""
+    seen, replace, together = [], os.replace, copies._record_left
+
+    def told():
+        found = copies.issues(floor.project)
+        seen.append(found and (found["inPassFolder"], found["waiting"], {item["place"] for item in found["items"]}))
+
+    def renamed(source, target, **kwargs):
+        if source == floor.files[0].name:
+            told()
+        return replace(source, target, **kwargs)
+
+    floor.ends()
+    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_record_left", lambda *args: told() or together(*args))
+    again(floor.project)
+    assert seen[0] == (PARTS, PARTS, {PASS}) and seen[1:] and set(seen[1:]) == {None}, seen
+    assert copies.issues(floor.project) is None
+
+
+def test_a_file_that_waits_in_the_review_folder_is_not_counted_as_in_the_pass_folder(floor, monkeypatch):
+    floor.reject(monkeypatch)
+    (floor.root / REJECT).mkdir(exist_ok=True)
+    replace = os.replace
+
+    def renamed(source, target, **kwargs):
+        if "dst_dir_fd" in kwargs and os.path.samestat(os.fstat(kwargs["dst_dir_fd"]), os.stat(floor.root / REJECT)):
+            raise PermissionError("no")
+        return replace(source, target, **kwargs)
+
+    monkeypatch.setattr(copies.os, "replace", renamed)
+    again(floor.project)
+    found = copies.issues(floor.project)
+    assert found["waiting"] == PARTS and found["inPassFolder"] == 0

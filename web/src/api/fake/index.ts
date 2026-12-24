@@ -397,7 +397,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
   /**
    * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
-   * pass-copy-replaced)
+   * pass-copy-replaced, pass-copy-leaving)
    */
   const openPassCopies = (): PassCopyIssue[] => {
     const copy = (
@@ -497,7 +497,19 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           },
         ]
       : [];
-    return [...few, ...many, ...found, ...replaced].filter(
+    // 합격이 한꺼번에 끝난 뒤: 앞의 것은 이미 합격 폴더 밖으로 옮겨 기록만 남았고 여기 있는 것은 아직 합격 폴더에 있다
+    const leaving = scene.has('pass-copy-leaving')
+      ? Array.from({ length: 24 }, (_, i) =>
+          copy(
+            'waiting',
+            'run-live-3',
+            200 + i,
+            `cam2-${String(200 + i).padStart(6, '0')}.png`,
+            '2026-12-01T05:14:00Z',
+          ),
+        )
+      : [];
+    return [...few, ...many, ...found, ...replaced, ...leaving].filter(
       (item) => !acknowledgedCopies.has(passCopyKey(item)),
     );
   };
@@ -517,6 +529,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       foreign: count('foreign'),
       replaced: count('replaced'),
       unlisted: count('unlisted'),
+      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      ...(scene.has('copy-folder-held') && {
+        notCompared: {
+          since: '2026-12-01T05:10:00Z',
+          folders: [{ folder: FOLDERS.output[0] ?? '', reason: 'unconfirmed' as const }],
+          inspections: 0,
+        },
+      }),
       moved: 2,
       acknowledged: acknowledgedCopies.size,
       items,
@@ -2361,6 +2381,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           : {}),
         ...(scene.has('pass-copy-many') ||
         scene.has('pass-copy-found') ||
+        scene.has('pass-copy-leaving') ||
+        scene.has('copy-folder-held') ||
         scene.has('pass-copy-replaced')
           ? { passCopyIssues: passCopies(0) }
           : {}),
@@ -2688,6 +2710,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         input: [...input],
         inputs: fakeInputs(input, output, access.role === 'admin'),
         output: [...output],
+        ...(scene.has('copy-folder-held') && {
+          outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),
+        }),
       };
     },
     async startInspection(projectId, source) {
@@ -2892,7 +2917,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       reviewRegion: (id, runId, rowId, index, decision, hash) =>
         inspections.reviewRegion(id, runId, rowId, index, decision, hash),
     },
-    createFakeGpu(opts.speedUp, opts.gpuUnavailable, opts.gpuHidden, opts.gpuOff),
+    createFakeGpu(
+      opts.speedUp,
+      opts.gpuUnavailable,
+      opts.gpuHidden,
+      opts.gpuOff,
+      scene.has('copy-folder-held'),
+    ),
     {
       speedUp: opts.speedUp,
       source: (id) => rec(id),
@@ -2905,6 +2936,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       noPretrained: Boolean(opts.noPretrained),
       diskFull: opts.diskFull,
       team: scene.has('team-backups'),
+      copyFolderHeld: scene.has('copy-folder-held'),
     }),
     createFakeRegion({
       speedUp: opts.speedUp,
@@ -2917,8 +2949,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     }),
     scene,
   );
-  if (fieldScene || opts.gpuOff) {
-    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
+  if (fieldScene || opts.gpuOff || scene.has('copy-folder-held')) {
+    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음·복사 폴더 확인 전 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
     site.getHome = async () => ({
       trainingDevice: opts.gpuOff ? FAKE_DEVICE_OFF : null,
       items: (await api.listProjects()).map((summary): HomeProject => {
@@ -2968,6 +3000,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           awaitingReviewCount: awaiting,
           trialReviewCount: runs.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
           automaticPassHeld: evidence ? evidenceState(evidence) === 'held' : null,
+          copyFolderHold:
+            scene.has('copy-folder-held') &&
+            summary.id === 'recent-screw' &&
+            access.actions.includes('manage')
+              ? 'unconfirmed'
+              : null,
           latestFieldNotice: fieldTracked(r.project) ? fieldStateOf(summary.id).notice : null,
         };
       }),
