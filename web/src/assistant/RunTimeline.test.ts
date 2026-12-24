@@ -2404,6 +2404,7 @@ function roleChange(tool: string, target: ServerEvent['target']) {
 it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 않는다', () => {
   const card = (missRateTarget: number) =>
     roleChange('patch_project', {
+      projectName: '검사',
       project_id: 'demo',
       missRateTarget,
       previousProject: { missRateTarget: 0.05 },

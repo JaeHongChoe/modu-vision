@@ -831,7 +831,9 @@ function ThresholdCard({
               {(banded || current !== auto) && (
                 <LinkButton disabled={locked} onClick={() => submit(null)}>
                   {M.resetAuto(
-                    project.defaultReviewThreshold == null ? null : fmt(project.defaultReviewThreshold),
+                    project.defaultReviewThreshold == null
+                      ? null
+                      : fmt(project.defaultReviewThreshold),
                   )}
                 </LinkButton>
               )}

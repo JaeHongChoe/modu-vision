@@ -284,7 +284,9 @@ test('도우미에서 누른 키는 뒤의 화면에서 판정을 기록하거�
       await page.goto('/');
       await page.goto(`/p/${id}/operate/inspect/line/${lines[0]}`);
       await page.getByRole('button', { name: '맡고 확인 시작', exact: true }).click();
-      await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeEnabled();
+      await expect(
+        page.getByRole('button', { name: '불합격으로 확정', exact: true }),
+      ).toBeEnabled();
       const photo = page.locator('.review p.name');
       const sent = await quiet(page, () => photo.innerText());
       await photo.click();

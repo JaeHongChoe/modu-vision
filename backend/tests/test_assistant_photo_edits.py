@@ -421,7 +421,7 @@ def test_assistant_missed_defect_is_corrected_on_its_page_only(session, two_phot
         ], project=project)
         view = wait(client, rid, "failed", "approval", "done")
         end = view["events"][-1]
-        assert view["state"] == "failed" and (end["status"], end["code"]) == (409, "assistant_missed_defect"), end
+        assert view["state"] == "failed" and (end["status"], end["reason"]) == (409, "assistant_missed_defect"), end
         assert "사유" in end["text"] and not any(event["type"] == "approval" for event in view["events"])
         assert current(client, project)[ids[-1]] == ("NG", 1)
         assert not store.read_state(directory)["photos"][ids[-1]].get("labelCorrections")
