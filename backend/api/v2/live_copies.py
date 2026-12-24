@@ -912,7 +912,7 @@ def _moved_by_receipt(db, run):
     found = []
     for table, label, inside, snapshot in (("snapshots", "copiedLabel", "copiedInside", "''"),
                                            ("export_copies", "label", "inside", "r.snapshot")):
-        if BY_RECEIPT in {row[1] for row in db.execute(f"pragma main.table_info({table})")}:
+        if {BY_RECEIPT, inside} <= {row[1] for row in db.execute(f"pragma main.table_info({table})")}:
             found += db.execute(f"""select r.{label},r.{inside},r.pid,{snapshot} from main.{table} r join mes.copy_files c
                                     on c.run=? and c.pid=r.pid and c.snapshot={snapshot}
                                     where c.label='{PASS}' and c.published=1 and r.{BY_RECEIPT} is not null

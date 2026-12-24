@@ -177,3 +177,19 @@ def test_only_an_entry_the_one_reader_takes_is_a_judgement():
     for damage in (dict(revision=7), dict(at="then"), dict(actor=" "), dict(event="other"), dict(pid=2)):
         assert undone(dict(good, **damage)), damage
     assert live_copies._undone(json.dumps(dict(rowId=1, verdict="재검", overrideHistory="kim")))
+
+
+@pytest.mark.parametrize("kind,table,column", [("watch", "snapshots", "copiedInside"), ("sorted", "export_copies", "inside")])
+def test_a_receipt_without_a_column_keeps_no_file_of_the_inspection_off_the_list(no_loop, floor, kind, table, column, caplog):  # noqa: F811
+    """A receipt of another layout names nothing that the server took out. Its files are listed all the same."""
+    part = floor.copied(kind)
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    with decision_records.connection(store.v2_dir(floor.project)) as db:
+        db.execute("delete from mes.copy_files")
+    with inspection.connection(inspection.home(floor.project) / part.id) as db:
+        db.execute(f"alter table {table} rename column {column} to another")
+    caplog.clear()
+    live_copies.list_receipts(floor.project, store.metadata(floor.project)[0])
+    assert on_the_list(floor) == [PASS]
+    assert "could not be listed" not in caplog.text
