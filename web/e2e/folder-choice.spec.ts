@@ -334,6 +334,8 @@ for (const { width, height, panel } of [
   }) => {
     expect(LONG).toHaveLength(30);
     await page.setViewportSize({ width, height });
+    // 도우미 창은 고른 적이 없으면 닫힌 채로 시작한다. '열림'은 창을 연 좁은 본문을 잰다.
+    if (panel) await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
     const replaced = await register(page, {
       input: ['1라인 입고', '대량 입고', LONG, '연결이 끊긴 드라이브', '응답 없는 드라이브'],
       output: ['1라인 입고', LONG],
