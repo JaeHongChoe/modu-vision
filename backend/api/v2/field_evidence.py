@@ -1060,7 +1060,8 @@ def summarize_reentry(rows, since):
 
 def register(db, key, verified):
     """Keep that this rule's evidence has opened automatic pass once. ``assign`` draws the stream of every later photo
-    from it, so only a transaction that records a decision may write it (``assign``, ``refresh``). A policy that is only
+    from it, so only a transaction that records a decision may write it (``assign``, ``refresh``; for the records that a
+    start wrote, its end: ``finish``, by ``_announce``). A policy that is only
     looked at (a screen, a commissioning request, an answer that timed out) or recounted never does."""
     row = db.execute("select verifiedOpened from mes.field_units where key=?", (key,)).fetchone()
     if row is None or (verified and not row[0]):

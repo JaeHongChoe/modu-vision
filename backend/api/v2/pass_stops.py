@@ -97,8 +97,12 @@ def basis(recipe, item):
     """What an inspected photo was judged by and when it arrived, as its record keeps it. None when the inspection
     does not say (an earlier version), which is never filled in from the present. The versions from 5c7b68e00 (2026-12-09)
     until the result itself kept the time wrote it into the photo's sample assignment alone, as ``receivedAt``, never later
-    than ``assignedAt`` beside it: it is the same moment (R124). Without an assignment nothing says it: the inspection's
-    ``createdAt`` was read after the photos had been received, and for a watch long before."""
+    than ``assignedAt`` beside it (R124). It is when the photo arrived, with two exceptions where the writer had no such time
+    and took the inspection's ``createdAt``. A photo that a watch read only at a second attempt has the start of the watch:
+    earlier than the photo, so every release since then stops the pass, one too many at most. An uploaded photo has the end
+    of its upload: later than the photo by the upload, and a stop is missed only where a hold ended in between; the published
+    version and those before it knew no hold, so none ended before their inspections were made. Without an assignment
+    nothing says the time, and ``createdAt`` is not taken for it."""
     frozen = recipe.get("policyState")
     received = item.get("receivedAt")
     if received is None:

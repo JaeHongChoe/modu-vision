@@ -1498,6 +1498,7 @@ All four marks of the corpus (F1 to F4) and the marks of J6-1, J6-4, J6-5, J6-6,
 | A plain decision as the last row of a history whose undo does not say what it took back (`plain`) | a row `decision` with 합격 or 불합격 behind an undo without a target; on a line record an entry without `event` that is not a second person's | the versions up to 2026-12-18 | the last word of its author: 불합격 stands, 합격 is a re-check that any reviewer decides again. It never helps to end somebody's defect opinion | a disagreement or an entry nobody can read in that place stays a dispute |
 | The line reject of the older recovery (`history_entries._recovered`) | exactly `actor` null, `at` a time, `revision` 1, `event` `decision`, `decision` NG, `previous` null, `reason` null, `act` `{kind: decide, verdict: NG}` | `record_recovery.line_record` from `17fa023ab` (2026-12-23) to 2026-12-24 | the reject of nobody | another place in the history, one key more or fewer, another value: an entry nobody can read |
 
+- **`receivedAt` is not always a measured arrival** (corrected in round 3d, S2 of section 25). Where a watch read a file only at a second attempt, and for an uploaded photo, the writer had no such time and stored the inspection's `createdAt`.
 - **`createdAt` is not used for R124.** For an uploaded folder the inspection is made after the photos were received, and for a watch long before, so nothing shows that it is never later than the arrival. Where the writer gave the assignment the `createdAt` of a folder inspection as `receivedAt`, that value is taken: today's writer stores the same.
 - **The set-up of one corpus test changed.** The four versions whose passes stand by the assignment are found from the records now, and a new test says that it is six versions that kept the time in the assignment alone, and each has such a pass. No assertion of the author was removed.
 - The refused form (a return without its reason, 92 entries of `2026-12-22-photo-acts`) stays refused.
@@ -1606,4 +1607,144 @@ The two parts together are the list of the round and the files whose tests repla
 
 **Not run:** the whole backend suite, the browser journeys and the web checks. No file of `web/` changed in this round. The start of `81e258836` was not measured above 3,418 records.
 
-**Clean-up.** Every process I started is stopped. The three copies of the tree on the development server and the measuring folder are deleted; the outputs of the runs are kept there under the project's temporary folder. Nothing ran on the Mac except git, small scripts and the two run tools. The copies on GitHub are the ones the hosted tool makes.
+**Clean-up.** Every process I started is stopped (this was not so when it was written: see section 25). The three copies of the tree on the development server and the measuring folder are deleted; the outputs of the runs are kept there under the project's temporary folder. Nothing ran on the Mac except git, small scripts and the two run tools. The copies on GitHub are the ones the hosted tool makes.
+
+## 25. Round 3d: the trunk's prepared head with the line branch, and one definition of the count
+
+`b532e7b50` merges `961fd1583` into `3dc735c86`; `8c2a463c5` corrects a comment. The repairs C1 to C3 came after it, each in its own commit (below).
+
+### The regions of the merge
+
+Three files had conflict marks, the ones you named. There was no fourth.
+
+| Place | How it was resolved |
+| --- | --- |
+| `field_evidence.py`, imports | both: `field_tally` and `verdicts` |
+| `field_evidence._model_passed` | kept as the line branch wrote it. `word()` asks it for `passMiss`, and `_announce` asks it for the notice of a miss (that is where the last condition of `refresh` is since round 3c) |
+| `field_evidence.summarize` | mine; the line branch's two rules went into `word()` |
+| `carried.py`, imports | both: `line_stops` and `opinions`. The two local imports of `opinions` (`deleted_reject`, `_said_on_the_line`) are gone |
+| `carried.deleted_reject` | the line branch's meaning: the person's later word counts in an inspection or on a line record |
+| `test_history_entries_2026_12_24.py` | the line branch's case of a withheld pass, read with `sample_keys` like the other two |
+| re-check 6 | one copy of `test_the_later_recovery_preserves_a_known_line_reject`, as in `8d335fffb`, without a mark |
+
+`passWithheld` came with the merge into `_FLAGS`, into the lists of the generated tests and into `stop_notice`. I added it to the list of keys that `test_a_record_that_loses_its_assignment_only_takes_away` damages. `carried.VERSION` stays 9. The three generators ran on the merged tree and changed nothing.
+
+**Joined without a mark, and checked by reading:**
+
+- **`register`.** The line branch took it out of `persist_policy`: only a decision may keep that a rule has opened, a recount may not. In my structure `_announce` registers. It runs for a decision (`refresh`), and at the end of a start for the records that the start wrote (`finish`), where the line branch registered through `refresh` as well. `recount_withdrawals`, `_policies` and the full counts of a start register nothing.
+- **`decision_records.save(evidence=False)`.** The parts are not told of such a save. I read every caller, and every place that changes a stored record without `save`, for a change of something the count reads. `line_answers.finish` puts `automaticPass` in the place of `passWithheld`, which is the same fact for the count. `mark_unproven` and `withdraw` write `capture` directly only on a record that is no pass; a person's good stands on such a record only where the capture was unproven already. I found no such change that makes the parts more favourable than the records.
+- **One such save can leave the parts too strict.** An answer that repeats a person's pass is confirmed with `evidence=False`, and the count goes on treating the record as one that waits until the next start. No pass is repeated in this version, so nothing reaches it. It is for whoever releases that path.
+
+### The good of a record whose capture is not proven
+
+`word()` has a fact of its own for it, `good`: a person's good that is favourable evidence. `summarize` and `field_tally._facts` read that, and neither compares `truth` with `OK` any more. `truth` stays what the person said, so the record is reviewed and does not wait, and a reject on it is a defect and a miss as before.
+
+I did not set `truth` to nothing for such a record. It would then wait for a person who has already answered, and hold back every catch behind it. I did not leave the rule in `summarize` either: the parts would have counted a good that the definition does not.
+
+### The readers of the word `disputed`
+
+`line_word` gives it. The line branch added a case there: a good on an unproven capture is no word at all. A record with such a good has no objection left (`fold` makes it a dispute otherwise, without `humanVerdict`), so that case never hides a dispute.
+
+| Reader | What it asks | A record in dispute | No word yet |
+| --- | --- | --- | --- |
+| `carried.standing` | any word; `reject` first, every other one is a conflict | conflict: the same picture is a re-check | not in the list; its picture is asked of the inspections alone |
+| `carried.supported` | is there any word | a repeat does not stand | the same |
+| `carried.keep_line_word`, `_follow_word` | is the word new or another one, and is there any | repeats of the picture are looked at and taken back | nothing is looked at |
+| `carried._queue_passes`, and its query at a start | `reject` only at the merged head. Since C3 (below) `reject` or `disputed`, with the order number | a pass that a person gave before is sent back; one given after it is held at the exits by `standing` | not asked |
+| `carried.deleted_reject`, `_said_on_the_line` | not the word: each person's own opinion, from the history (`opinions.reading`) | the author's own later word counts | the same, the history is read |
+| `record_recovery.line_record` | `reject` or `disputed` | the reject of nobody is written back | the column `disputed` of the trends is asked |
+| `record_recovery.answered`, `set_aside` | is there any word | known | unknown: listed with the rejects nobody can link, unless the trends say it is harmless |
+| `notice_follow` (triggers) | any change of the row | looked at again | looked at with the first word |
+| `review_queue._LINE_WAITS` | not the word: the stored verdict, and `humanVerdict` is not a good | waits: a dispute has no `humanVerdict` | the same |
+| `line_inference._pass_refused`, `contradicted` | `standing`, without the record itself | a dispute on another record of the picture refuses the pass | the same as `standing` |
+| `pass_stops` (`_rejected`, for a line too) | `standing`, without the record itself | re-check | the same as `standing` |
+| `decision_records.for_line` | nothing of the word; the shape of what goes out | not told | the same |
+| `line_answers.py` | nothing of the word | - | - |
+| the trends' column `disputed` | read by `record_recovery` alone | 1 | 0 until the first start of this version writes every record (`VERSION` 9) |
+| `test_one_verdict_at_every_exit.py` | the word of a record first answered with a reject | its table has no case with a good that another person took back; the enumeration has it | none |
+
+No comparison with `review` alone is left in the program.
+
+### New tests
+
+In `test_field_tally_2026_12_24.py`, with line records made by the functions of the route (`line_answers.not_passed`, `line_inference.line_action`, `verdicts.line`). After every act what is stored is compared with `summarize`, and with numbers written in the test, because both now read the same definition:
+
+- a withheld pass that a person rejects, drawn at random or not, beside the same record without such a pass, and the undo;
+- a good on a photo nothing proves, in three streams, beside the same record with a proven capture, and the undo;
+- both in one unit, in both orders, with an undo of each; no act counts the rule again;
+- the random walk (12 cases of 160 steps) has such line records too, with two people.
+
+### Marks
+
+`count-marks.py`: the merged head against `961fd1583`, six marks fewer and none new, all in re-check 6: J6-1, J6-4, J6-5, J6-6, J6-7 and J6-8. The seven marks of `test_crosscheck_linehard_2026_12_22.py` stay. No assertion of the line branch's tests changed.
+
+### C1 to C3: the cross-check of round 3c
+
+The reviewer's two files came in unchanged with `0bbea063e` (from `9e6ee0e73`). Each strict mark went with its repair.
+
+**C1, `9574ffae7`. A different opinion on a photo of a trial inspection was not found.**
+
+- *What was wrong.* The queue's row of a trial inspection has one key more, and the stored answer keeps the row. The exact forms of R115 did not know it.
+- *The form, by name.* I ran the writers on the development server: `7da053371`, `89a3b7baf`, `b8037bad0`, `888996cf5` (the published one) and `ff57dbc35`, each with an operating and a trial inspection and with both answers.
+
+| Form | Keys and values | Written by | Read as | Not taken |
+| --- | --- | --- | --- | --- |
+| A second person's answer on a photo of a trial inspection, 20 keys (`review_claims.EARLIER_TRIAL_ANSWER`) | the 19 of the form with `reasons`, and `trial` with the value true | from `89a3b7baf` (2026-12-14, 02:51) to before `5ec5896c2` (2026-12-20), the published version included. `7da053371`, the commit before the first, writes 19 keys for a trial inspection too | `disagree`: a different opinion, as in the forms of R116. `agree`: nothing, as before | another value or type of `trial`; `trial` without `reasons`, which no version wrote; an answer with `trial` about an inspection that is no trial one; one key more or fewer |
+
+- *Compared, not assumed.* Whether the inspection is a trial one is asked of the ledger's record (`trial`) or of the inspection (`spec.trial`). `22fa2149d` (2026-12-08) introduced both in one commit, so they never differ.
+- *One condition.* `review_claims.earlier_difference` is asked by `earlier_differences`, `opinions.different`, `_not_entered` and `enter_differences`. `earlier_differences` sees the answers alone and lists what may be one; whoever opens the record or the inspection compares it.
+- *An agreement in this form proves nothing, as before.* With the check on, that trial photo's pass is 재검 as `unmatched` and waits for a person. With the check off nobody is asked for, and the first person's pass stands. The published version wrote an agreement about a trial photo on the same path as an ordinary one: one statement in `review_action` stores the row and the answer for both actions. So this asymmetry is only on our side; the pass that takes rules out reads it again.
+- *A sorting inspection.* From `b8037bad0` on the row could also have `sorting`. That form is not taken: such a decision names a class and is never a pass. I read this in the code and did not run it.
+
+**C2, `342302750`. A different opinion on a decision that the history keeps as a frozen row was not found.**
+
+- *What was wrong.* After good, undo, good, the inspection's reader turns the last row into the frozen one, and `_answers` took only decisions and repeats. The ledger's reader still called the row a decision. So the inspection was read again at every start and nothing was entered.
+- *The rule.* `opinions._decided` says what decision a second person could answer with a row. For a frozen row it is what its author said with it (`plain`). Both readers ask this one function. That they also give the same answer is compared over the whole corpus: `test_the_record_and_the_inspection_say_the_same_of_an_answer_beside_them` puts a different opinion beside every decision of every photo in the fifteen files.
+- *What stays.* The frozen pass is still no pass, and an agreement with it does not make it one. The first person's new verdict does not end the different opinion, and no second start enters it twice. In a trial inspection it is the same.
+- *One consequence I took from your first sentence.* An agreement with a frozen **reject** counts as the second person's defect opinion, as it does for any other reject. Before, it was not seen.
+- *Found and not built.* The versions before `b8037bad0` (2026-12-14), the first published snapshot of 2026-12-04 included, also offered an **undo row** that had brought a decision back to a second person. A different opinion about such a row is still not found. The photo itself is 재검 after the update, but nobody is asked to settle, and one new good ends it. The published version of 2026-12-17 never offers such a row. This is a form of its own and needs your ruling.
+
+**C3, `be96a56a3`. A dispute on a line record did not send an earlier pass of the same picture back.**
+
+- *The rule.* `reject` and `disputed` are the words of a line record that say a defect opinion (`carried.AGAINST_PASSES`). The act and the comparison of a start both ask for them with the order number. `review` still holds a pass at the exits and sends nothing back.
+- *The order number.* A withdrawal by another person and a word that turns from `review` into `disputed` get a number of their own when the person acts. So the pass between the two goes back too. **A reject that somebody calls good keeps its number**: it is the same word against the pass, and a pass given knowing of it stays that person's answer.
+- *The first start.* An index before 9 called every wait `review`. Its number is that of the objection when the record stood as decided until then, and it is kept. Where the record had already waited for a second person, nobody knows when the objection came. It counts as new, and the pass is asked for again: one re-check too many at most.
+- *Found on the way and repaired in the same commit: a pass that was sent back could stay a pass.* The act writes the ledger's record at once and queues the photo; the inspection file follows in the background. If the word that did it had ended by then (settled as 합격, taken back), the file was left alone. The ledger said 재검, the inspection said 합격, every answer was refused with 409, and a start wrote the pass back into the ledger. A reject in another inspection had the same gap before this round. Now a queued pass goes back whatever became of the word, and a start keeps such an entry of the queue.
+- *The ledger row between the act and the inspection file.* An act on the line leaves the inspection file to the next reader or to the retry loop. Until then the lists show the row that the act itself wrote, and it did not say that the photo had been a pass (`당시 판정`). It says so now, as the inspection writes it.
+- *`carried.VERSION` stays 9.* The first comparison of 9 writes `disputed` for every line record and compares the passes in the same transaction. 9 is in no released tree. An index that a development version already made with 9 is compared only when something else asks for it.
+
+**The table of section 20 has three rows more:**
+
+| Entry of `CONDITIONS` | Counts, tabs, filters | List of what to confirm |
+| --- | --- | --- |
+| `rejected_elsewhere`, a dispute on a line record of the picture came after the pass | follow, as after a reject | in the list |
+| `rejected_elsewhere`, the person passed the photo again knowing the dispute | do not follow: 합격 | in none; strict mark, point (d) |
+| `rejected_elsewhere`, a line record of the picture only waits (`review`) | do not follow: 합격 | in none; strict mark, point (d) |
+
+All three are states of the exits table, so every exit is asked too. The table is 재검 at every exit in all three.
+
+**The smaller points.**
+
+- *S1.* The two assertions of `test_who_stands_behind_the_new_good_after_a_start` are back in the form that holds now. The same person's repeated good is no longer refused with 409. Since round 3c it is an entry like their first one (200), and the wait goes on. The second person's entry names the entry nobody can read (1), not the first person's good (2).
+- *S2.* The sentence that every `receivedAt` since `5c7b68e00` is a measured arrival was wrong; it is corrected in section 24 and in `pass_stops.basis`. *Earlier than the arrival:* a watch that read a file only at a second attempt stored the start of the watch, so every release since then stops the pass, which can only be one stop too many. *Later than the arrival:* an uploaded photo got the time when its inspection was made, and a stop is missed only where a hold ended between the start of the upload and that moment. The published version and those before it knew no hold, so none ended before their inspections were made.
+- *S2, one way exists, and I built nothing.* The unpublished versions from `13a9e40c9` (2026-12-19, 16:49) to before `35a772bff` (2026-12-20, 11:51) had holds and still stored the later time. If a hold ended there during an upload, the pass of that upload does not meet the stop. No published version is concerned.
+
+New tests of C3: `test_line_dispute_2026_12_24.py` (16 cases: the act and the start; the dispute taken back; settled as 합격; the `review` case; a pass given knowing of the dispute; the first start of an earlier index).
+
+**Every changed expectation of C1 to C3:**
+
+| Test | Before | Now |
+| --- | --- | --- |
+| `test_differences_kept_beside_the_inspection` `[True-False]`, `[False-True]` | strict marks | pass: 재검, and a manager is asked |
+| `test_a_line_objection_and_an_earlier_photo` | strict mark | passes. Its line about the photo asked for `decision: REVIEW`, the hold shown over a standing pass. The pass is taken back now, so the photo has no decision, and the line reads `decision or verdict`. You had this by mail |
+| `with_agreements` in `test_earlier_records_2026_12_24.py` | without the trial state | the call has the new argument `trial`; no expectation changed |
+| `act_on` (a helper in `test_history_entries_line_2026_12_24.py`) | always states that the part was checked | sends it again without the statement where the line branch refuses one because there is a photo |
+| `test_who_stands_behind_the_new_good_after_a_start` | - | two assertions back (S1) |
+
+### The gate of R117 once more
+
+The numbers follow with the last run.
+
+### Runs
+
+The table follows with the last run.

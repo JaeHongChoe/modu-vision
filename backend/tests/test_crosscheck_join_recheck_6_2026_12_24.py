@@ -382,7 +382,13 @@ def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
     # Changed as ruled on 2026-12-24 (round 3c): on a line record a person's good does not end the wait for an entry nobody can
     # read; a manager's settlement does, as for the reject of nobody.
     assert word() == "재검" and fresh["event"] == "disagreement"
-    lines.act_on(plant.second, url, 2, "OK")
+    # The same person's good once more was refused (409) while it could have stood for the second person's. Now it is an entry like
+    # their first one, and the wait goes on. The second person's entry names what it is about: not the first person's good (2),
+    # but the entry nobody can read (1).
+    assert answer(plant.first, url, 2, "OK") == 200 and word() == "재검"
+    lines.act_on(plant.second, url, 3, "OK")
+    last = stored(plant.project, lines.LINE)["overrideHistory"][-1]
+    assert last["actor"] != fresh["actor"] and last["act"]["target"] == fresh["act"]["target"] == 1
     assert word() == "재검" and lines.asked_for(plant)
     lines.tell(plant, url, setting, (("manager", "settle"),))
     assert word() == "합격" and not lines.asked_for(plant)

@@ -55,8 +55,13 @@ TAKEN = {
 
 
 def act_on(person, url, index, verdict):
-    stated = dict(partChecked=True, note="checked") if verdict == "OK" else {}
-    person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated)).raise_for_status()
+    def answered(**stated):
+        return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))
+
+    answer = answered(**(dict(partChecked=True, note="checked") if verdict == "OK" else {}))
+    if answer.status_code == 422 and answer.json()["code"] == "part_check_not_available":
+        answer = answered()   # there is a photo to decide on, and then no statement about the part is taken
+    answer.raise_for_status()
 
 
 SETTLE = ("settlement", "settle")

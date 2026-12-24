@@ -717,9 +717,24 @@ def line_pixels(db, item, pixels):
         db.execute("insert or ignore into mes.line_words(id,pixels) values(?,?)", (item["decisionId"], pixels))
 
 
-def keep_line_word(db, item, out):
+def _order_kept(before, word, standing, acted):
+    """Does a line record's word ``disputed`` keep the order number of the word ``before`` it (``(word, seq)``)? The number says
+    when the word against passing came, for the passes of the same picture (``_queue_passes``). A reject that somebody calls
+    good is the same word against passing. And where nobody acted just now, a version that called every wait ``review``
+    is read again: its number is that of the objection, unless the record had waited before that for another reason (a
+    pass that waited for its second person); then nobody knows when it came, and it counts as new."""
+    if word != "disputed" or type(before[1]) is not int:
+        return False
+    if before[0] != "review" or acted:
+        return before[0] == "reject"
+    events, said = standing["events"], {event["rev"] for event in standing["objections"].values()}
+    place = max((index for index, event in enumerate(events) if event["rev"] in said), default=None)
+    return place is not None and (verdicts.rejects(events[place]) or verdicts.fold(events[:place])["kind"] == "decided")
+
+
+def keep_line_word(db, item, out, acted):
     """Inside the line record's transaction: its word on its pixels (``line_word``) for ``standing``. A
-    record stored before this version knew its picture only when its photo was kept."""
+    record stored before this version knew its picture only when its photo was kept. ``acted``: a person did just now."""
     word = line_word(item, out)
     known = db.execute("select 1 from mes.line_words where id=?", (item["decisionId"],)).fetchone()
     if not known and word is not None and item.get("photoHash"):
@@ -732,13 +747,13 @@ def keep_line_word(db, item, out):
             except (OSError, SyntaxError, ValueError):
                 pass
     record_recovery.answered(db, item, out)
-    before = db.execute("select pixels,word from mes.line_words where id=?", (item["decisionId"],)).fetchone()
+    before = db.execute("select pixels,word,seq from mes.line_words where id=?", (item["decisionId"],)).fetchone()
     if (word is None and record_recovery.DAMAGED in (item.get("initialReasons") or []) and not out["standing"]["human"]):
         return None   # the record was damaged: what the index knows of it stays until a person answers
     if before is None or before[1] == word:
         return None
-    db.execute("update mes.line_words set word=?,seq=? where id=?",
-               (word, None if word is None else _next(db), item["decisionId"]))
+    seq = None if word is None else before[2] if _order_kept(before[1:], word, out["standing"], acted) else _next(db)
+    db.execute("update mes.line_words set word=?,seq=? where id=?", (word, seq, item["decisionId"]))
     return before[0] if word is not None else None
 
 
@@ -942,16 +957,20 @@ def _queue_unsupported(db, project, run, pid, pixels, actor, deleted):
 DIRECT_PASS = ("select run,pid,pixels,seq from mes.photo_decisions where decision='OK' and trial=0 and sorting=0 "
                "and not exists(select 1 from mes.photo_disputes x where x.run=photo_decisions.run and x.pid=photo_decisions.pid)")
 
+AGAINST_PASSES = "word in ('reject','disputed')"   # the words of a line record that say a defect opinion (``line_word``)
+
 
 def _queue_passes(db, project, passes, actor, deleted):
     """A defect opinion that came after a person's own pass of the same picture sends that photo back to a person
     (``conflicting_decisions``), who then decides knowing of it. A pass given after the defect opinion stays that
-    person's answer and is not asked for again; it is not handed out while the opinion counts (``pass_stops``)."""
+    person's answer and is not asked for again; it is not handed out while the opinion counts (``pass_stops``). A line
+    record says such an opinion with ``reject`` and with ``disputed`` (``line_word``). With ``review`` it says none: it holds
+    the pass at every exit while it waits, and sends nothing back."""
     queued = False
     for run, pid, pixels, seq in passes:
         if run in deleted:
             continue
-        later = db.execute("select 1 from mes.line_words where pixels=? and word='reject' and coalesce(seq,0)>=?",
+        later = db.execute(f"select 1 from mes.line_words where pixels=? and {AGAINST_PASSES} and coalesce(seq,0)>=?",
                            (pixels, seq)).fetchone() is not None
         later = later or any(row["weighs"] and row["seq"] >= seq and row["run"] not in deleted
                              and (row["run"], row["pid"]) != (run, pid) for row in map(_row, db.execute(
@@ -972,6 +991,8 @@ def _queue(db, project, copy, reason, actor, found, deleted):
     row = db.execute("select body from mes.decisions where id=?", (f"{copy[0]}-{copy[1]}",)).fetchone()
     item = (record_recovery.readable(row[0]) if row else None) or {}   # (a damaged one is written again from its inspection)
     if (item.get("carriedDecision") or reason == CONFLICT and item.get("humanVerdict") == "OK") and item.get("verdict") != "재검":
+        if item.get("verdict") == "합격":
+            item["saidPass"] = True   # as the inspection writes it (``verdicts.photo``): the lists show what had been said
         item.update(verdict="재검", reasons=["changed_evidence", reason], humanVerdict=None, decisionSourceRun=None,
                     carriedDecision=None)
         _save(db, project, item)
@@ -1167,7 +1188,7 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
                        (state, marker.get("reason"), marker.get("at"), identifier))
         else:
             db.execute("update mes.line_copies set state=? where id=?", (state, identifier))
-    _follow_word(db, project, item, out)
+    _follow_word(db, project, item, out, decided)
     _save(db, project, item)
     if alert and was_pass and item.get("verdict") != "합격" and marker:
         at = marker.get("at") or datetime.now(timezone.utc).isoformat()
@@ -1178,10 +1199,10 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
         _announce(db, body)
 
 
-def _follow_word(db, project, item, out):
+def _follow_word(db, project, item, out, acted):
     """The record's word on its picture, and what that takes back elsewhere: repeats of a pass on the same picture
     and the passes people gave to it."""
-    pixels = keep_line_word(db, item, out)
+    pixels = keep_line_word(db, item, out, acted)
     if pixels and _queue_unsupported(db, project, None, None, pixels, None, lambda: _deleted(project)):
         _queued(project)
 
@@ -1198,7 +1219,8 @@ def settle_line(db, project, item, *, deleted=(), contradicted=False, alert=True
         store_line(db, project, item, out, source=source, alert=alert and returned is not None, was_pass=was_pass,
                    decided=False)
     else:
-        _follow_word(db, project, item, out)   # the record says the same; what the index and the trends say of it may not
+        # The record says the same; what the index and the trends say of it may not.
+        _follow_word(db, project, item, out, acted=False)
         if out["standing"]["objections"]:
             from .operation_trends import record as tell_trends
 
@@ -1711,15 +1733,16 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
                 # The repeat stands on the photo, or a person's confirmation of it: the server takes it back,
                 # as an action of its history.
                 source = details if now["sourceRun"] else (now.get("confirms") or {})
-                # Or it is a person's own pass, and somebody has rejected the same picture since.
+                # Or it is a person's own pass, and somebody has rejected the same picture since. It was sent back when they did
+                # (the ledger has said re-check since then, and nobody could decide it meanwhile): it goes back also when
+                # that word has ended before this file could be written.
                 direct = (reason == CONFLICT and not source.get("sourceRun") and now["decision"] == "OK"
                           and not now["needsReview"] and not now["sorting"])
                 if direct:
                     word = standing(db, details.get("pixels"), None, trial=bool(spec.get("trial")), sorting=False,
                                     deleted=inspection.deleted_run_ids(state), exclude=(run, pid))
-                    direct = verdicts.against_pass(word)
                     previous = (dict(origin(word["row"]), decision=word["row"]["decision"])
-                                if direct and word["row"].get("run") is not None else None)
+                                if verdicts.against_pass(word) and word["row"].get("run") is not None else None)
                 if direct or source.get("sourceRun"):
                     if not direct:
                         previous = dict(sourceRun=source["sourceRun"], decision=photo["decision"])
@@ -2378,7 +2401,7 @@ def enter_differences(db, run, state, pids):
 
         history = photo_history.History(db, pid, photo_history.row_of(db, pid), inspection_evidence.read(db, pid),
                                         photo_recipe(db, spec, pid))
-        for _, said in opinions.different(history.events, run, pid, state):
+        for _, said in opinions.different(history.events, run, pid, state, spec.get("trial")):
             history.keep_frozen()
             previous = db.execute("select decision from main.photos where id=?", (pid,)).fetchone()[0]
             history.append(history.rows[-1][0] + 1, "decision", previous, None, said["actor"], said["at"],
@@ -2622,8 +2645,8 @@ def _recheck(project, deleted, gone, unchanged=(), unreadable=(), words=()):
                     before[1] if before else 0, before[2] if before else None))
         # A repeat that was already queued by a person's decision keeps that origin; one found only now
         # was stored on a basis that no longer stands (an earlier version, a restore) and is counted.
-        queued = {(run, pid): (actor, was) for run, pid, actor, was in
-                  db.execute("select run,pid,actor,found from mes.carry_pending")}
+        waiting = db.execute("select run,pid,actor,found,reason from mes.carry_pending").fetchall()
+        queued = {(run, pid): (actor, was) for run, pid, actor, was, _ in waiting}
         db.execute("delete from mes.carry_pending")
         for copy in db.execute("select * from mes.photo_copies").fetchall():
             reason = SOURCE_CHANGED if copy[2] in unreadable else supported(db, copy, deleted, state=state)
@@ -2631,8 +2654,14 @@ def _recheck(project, deleted, gone, unchanged=(), unreadable=(), words=()):
                 actor, was = queued.get((copy[0], copy[1]), ("server", 1))
                 _queue(db, project, copy, reason, actor, was, deleted)
                 stale = True
+        for run, pid, actor, was, reason in waiting:
+            # A person's own pass that was sent back goes back, whatever became of the word that did it (``return_to_review``).
+            if reason == CONFLICT and run not in deleted and db.execute(
+                    f"{DIRECT_PASS} and run=? and pid=?", (run, pid)).fetchone():
+                _queue(db, project, (run, pid), reason, actor, was, deleted)
+                stale = True
         stale = _queue_passes(db, project, db.execute(f"""{DIRECT_PASS} and pixels in (
-            select pixels from mes.line_words where word='reject' union
+            select pixels from mes.line_words where {AGAINST_PASSES} union
             select o.pixels from mes.photo_decisions o where o.pixels is not null and (o.decision='NG' or exists(
                 select 1 from mes.photo_disputes x where x.run=o.run and x.pid=o.pid)))""").fetchall(),
                               "server", deleted) or stale

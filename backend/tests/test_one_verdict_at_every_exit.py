@@ -58,7 +58,7 @@ class Case:
         self.monkeypatch = monkeypatch
         self.receiver = Receiver(monkeypatch, self.project)
         self.state = self.happened = None
-        self.original_passes = 0
+        self.original_passes = self.line_waits = 0
 
     def automatic(self, answer=model_pass):
         stand._STORED_EVALUATION_PASSES["on"] = True
@@ -139,6 +139,24 @@ def rejected_elsewhere(case):
 def passed_again(case):
     """The person was asked again after the reject, looked at the photo and gives the pass knowing of it."""
     rejected_elsewhere(case)
+    revision = case.api.get(case.run + "/photos").raise_for_status().json()["items"][0]["decisionRevision"]
+    stand.decide(case.api, case.run, case.api.get(case.run).json(), 1, "OK", revision, override=True,
+                 visibleMs=600).raise_for_status()
+
+
+def on_the_line(*story):
+    """People act on a line record of the same picture, after the pass."""
+    def happen(case):
+        from backend.tests.test_line_dispute_2026_12_24 import Line
+
+        Line(SimpleNamespace(manager=case.api, first=case.api, second=case.other, base=case.base, project=case.project,
+                             monkeypatch=case.monkeypatch)).tell(*story)
+        case.line_waits = 1
+    return happen
+
+
+def passed_again_after_the_line(case):
+    on_the_line(("first", "OK"), ("second", None))(case)
     revision = case.api.get(case.run + "/photos").raise_for_status().json()["items"][0]["decisionRevision"]
     stand.decide(case.api, case.run, case.api.get(case.run).json(), 1, "OK", revision, override=True,
                  visibleMs=600).raise_for_status()
@@ -300,6 +318,12 @@ STATES = {
     "a person's pass, then the same picture rejected in another inspection": (
         Case.by_person, rejected_elsewhere, (REVIEW, REVIEW, None)),
     "a person's pass given after that reject": (Case.by_person, passed_again, (REVIEW, REVIEW, "conflicting_decisions")),
+    # A line record of the same picture (C3): a dispute there sends the photo back like a reject, a wait without one does not.
+    "a person's pass, then the same picture disputed on the line": (
+        Case.by_person, on_the_line(("first", "OK"), ("second", None)), (REVIEW, REVIEW, None)),
+    "a person's pass given after that dispute": (Case.by_person, passed_again_after_the_line, (REVIEW, REVIEW, "conflicting_decisions")),
+    "a person's pass, then a line record of the same picture waits": (
+        Case.by_person, on_the_line(("first", "OK"), ("first", None)), (REVIEW, REVIEW, "conflicting_decisions")),
     "a person's pass, no identity of the picture, then rejected": (
         Case.by_person, rejected_without_identity, (REVIEW, REVIEW, "conflicting_decisions")),
     "waits for its second person": (Case.by_person, waiting, (REVIEW, REVIEW, None)),
@@ -438,6 +462,7 @@ ITS_OWN_REASON = {
     "the model's pass, a region confirmed as a defect": verdicts.REGION_DEFECT,
     "the model's pass, the confirmed region answered as good by another": verdicts.REGION_DEFECT,
     "a person's pass, then the same picture rejected in another inspection": verdicts.CONFLICT,
+    "a person's pass, then the same picture disputed on the line": verdicts.CONFLICT,
 }
 
 
@@ -616,7 +641,7 @@ def day_count(case):
     day = trends(case.api, case.base)
     others = int(case.happened in (rejected_elsewhere, passed_again, rejected_without_identity))
     assert day["failed"] == others, day
-    return _count(day["passed"] - case.original_passes, day["pending"])
+    return _count(day["passed"] - case.original_passes, day["pending"] - case.line_waits)
 
 
 def pass_filter(case):

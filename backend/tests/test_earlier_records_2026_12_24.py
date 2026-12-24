@@ -194,7 +194,8 @@ def asked(record, check=None):
     state = dict(state_of(record), **({} if check is None else dict(secondCheckPercent=check)))
     with closing(inspected(record)) as db:
         history = photo_history.History(db, 1, photo_history.row_of(db, 1), inspection_evidence.read(db, 1) or {}, record["inspection"]["run"])
-        said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), record["ledger"]["decisionId"].rpartition("-")[0], 1, state)))
+        said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), record["ledger"]["decisionId"].rpartition("-")[0], 1, state,
+                                                                             record["inspection"]["run"].get("trial"))))
     return opinions.settlement_state(said) or dict(canSettle=False, toSettle=False)
 
 
@@ -229,6 +230,36 @@ def test_a_return_without_its_reason_stays_refused_and_one_decision_ends_it(tmp_
             db.commit()
             row = decision_records.derive(db, tmp_path / "inspections" / record["ledger"]["runId"], "project", spec, 1)
         assert len(row["overrideHistory"]) == place and history_entries.whole(row, words=True)
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_the_record_and_the_inspection_say_the_same_of_an_answer_beside_them(name):
+    """C2. For every decision of every photo a second person's different opinion, in the form of the published version: whoever
+    asks the ledger's record (``opinions.not_entered``) and whoever asks the inspection (``carried.enter_differences``) hear
+    the same. (An undo that brought a decision back and a settlement are no decision that is asked about: neither finds one.)"""
+    asked_about, differ = 0, []
+    for record in corpus(name):
+        row = record["ledger"]
+        if is_line(record) or not isinstance(row.get("overrideHistory"), list) or not row["overrideHistory"]:
+            continue
+        run, spec = row["decisionId"].rpartition("-")[0], record["inspection"]["run"]
+        with closing(inspected(record)) as db:
+            history = photo_history.History(db, 1, photo_history.row_of(db, 1), inspection_evidence.read(db, 1) or {}, spec)
+        for entry in row["overrideHistory"]:
+            if not entry.get("decision") or not entry.get("actor"):
+                continue
+            item = f"second/inspection/{run}-1/{entry['revision']}"
+            answer = dict.fromkeys(review_claims.EARLIER_ANSWERS[1]) | dict(
+                id=item, item=item, kind="second", source="inspection", run=run, photoId="1", decision=entry["decision"],
+                firstReviewer=entry["actor"], who="somebody else", claimedBy="somebody else", at="2026-12-31T00:00:00+00:00", action="disagree")
+            state = dict(reviewResults={item: answer})
+            said = [opinions.different(events, run, 1, state, spec.get("trial"))
+                    for events in (opinions._photo_events(row), history.events)]
+            asked_about += 1
+            if said[0] != said[1] or bool(said[0]) != (entry["event"] == "decision"):
+                differ.append((entry["revision"], len(row["overrideHistory"]), entry["event"], entry.get("act"), *said))
+    assert asked_about or name == FILES[0]
+    assert not differ, (len(differ), asked_about, differ[:3])
 
 
 def test_every_checkpoint_is_here():

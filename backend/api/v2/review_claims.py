@@ -125,6 +125,13 @@ def active_claim(state, item, at=None):
 _ANSWER = frozenset(("id", "kind", "firstReviewer", "decision", "source", "run", "runDisplayName", "photoId", "photoName",
                      "defectScore", "claimedBy", "claimedAt", "claimExpiresAt", "item", "action", "note", "who", "at"))
 EARLIER_ANSWERS = (_ANSWER, _ANSWER | {"reasons"})
+# The same about a photo of a trial inspection, from 89a3b7baf (2026-12-14) until 5ec5896c2, the published version included:
+# the row of the queue said ``trial: True`` as well, and the answer keeps the row. Every version that wrote it wrote ``reasons``.
+EARLIER_TRIAL_ANSWER = _ANSWER | {"reasons", "trial"}
+
+
+def _pressed(check):
+    return check["action"] in ("agree", "disagree") and check["claimedBy"] == check["who"]
 
 
 def earlier_answer(check):
@@ -132,15 +139,24 @@ def earlier_answer(check):
     ``EARLIER_ANSWERS``, an answer of the person who held the item (nobody else could answer it). They saw the first
     decision and pressed that they agree with it, or that they do not; the first person was refused. One of any
     other form, with an empty verdict too, is none of these."""
-    return (isinstance(check, dict) and check.keys() in EARLIER_ANSWERS and check["action"] in ("agree", "disagree")
-            and check["claimedBy"] == check["who"])
+    return isinstance(check, dict) and check.keys() in EARLIER_ANSWERS and _pressed(check)
+
+
+def earlier_difference(check, trial):
+    """Is this a different opinion that such a version stored? Also in the form it had for a photo of a trial inspection, where
+    ``trial`` says that the inspection it is about is one. (An agreement in that form proves nothing: ``consents``.)"""
+    if not isinstance(check, dict) or check.get("action") != "disagree":
+        return False
+    return earlier_answer(check) or (bool(trial) and check.keys() == EARLIER_TRIAL_ANSWER and check["trial"] is True
+                                     and _pressed(check))
 
 
 def earlier_differences(state):
-    """``{inspection: its photos}`` with an ``earlier_answer`` that differs from the decision it is about."""
+    """``{inspection: its photos}`` with an ``earlier_difference`` as far as the answer says it. Whoever opens the inspection
+    or its record compares whether it is a trial one (``opinions.different``)."""
     results, found = (state or {}).get("reviewResults"), {}
     for key, check in results.items() if isinstance(results, dict) else ():
-        if key.startswith("second/inspection/") and earlier_answer(check) and check["action"] == "disagree":
+        if key.startswith("second/inspection/") and earlier_difference(check, trial=True):
             run, _, pid = key.removeprefix("second/inspection/").rpartition("/")[0].rpartition("-")
             if run and pid.isascii() and pid.isdecimal():
                 found.setdefault(run, set()).add(int(pid))
@@ -432,7 +448,7 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
             history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
                                             tables=tables)
             outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(
-                history.actions(), run_id, pid, state)))
+                history.actions(), run_id, pid, state, spec.get("trial"))))
         except ODD:   # one photo: its pass is held, as its record says (``decision_records.current_check``)
             outcome, people = uninterpreted(dict(runId=run_id, rowId=pid)), set()
         yield pid, outcome, exclude_actor is not None and exclude_actor in people
