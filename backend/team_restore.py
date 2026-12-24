@@ -717,7 +717,7 @@ def _tell_again(root):
     passes = "('합격','OK')"
 
     def no_pass(verdict):
-        return f"coalesce({verdict},'') not in {passes}"
+        return f"coalesce({verdict},'') not in {passes} and coalesce({verdict},'') not like '분류 · %'"
 
     for path in sorted(_decision_stores(root)):
         if path.is_symlink() or not path.is_file():
@@ -1152,7 +1152,7 @@ def _scan_error(error):
 
 
 def backup(root, archive, kind="manual", *, started=None):
-    if any(os.path.lexists(root / mark) for mark in (INCOMPLETE,)):
+    if any(os.path.lexists(root / mark) for mark in (INCOMPLETE, AWAITING)):
         raise ValueError("복원이 끝나지 않은 폴더입니다. 복원을 완료한 뒤 백업하십시오.")
     binding = root / BINDING
     if binding.is_symlink():
