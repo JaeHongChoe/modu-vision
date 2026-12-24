@@ -235,6 +235,8 @@ export function useRunRows(
       rest.data !== undefined,
       machine && (run.needsReviewCount ?? 0) > 0,
     ),
+    /** 목록을 다시 읽는 중이다: 판정이 바뀐 사진이 잠시 어느 목록에도 없을 수 있다 */
+    refreshing: fetching || changed,
     loading: queries.some((q) => q.isLoading) || (!rows.length && (changed || fetching)),
     error: queries.find((q) => q.isError)?.error ?? null,
     hasMore: queries.some((q) => q.hasNextPage),

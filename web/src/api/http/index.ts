@@ -16,6 +16,7 @@ import type {
 } from '../generated';
 import { fieldService } from '../field';
 import { trendsService } from '../trends';
+import { lineResponseService } from '../lineResponse';
 import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
@@ -1682,13 +1683,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async getInspectionFolders(projectId): Promise<InspectionFolders> {
       const outputNames: Record<string, string> = Object.create(null);
-      const folders: InspectionFolders = { input: [], output: [], outputNames };
+      const inputs: NonNullable<InspectionFolders['inputs']> = [];
+      const folders: InspectionFolders = { input: [], inputs, output: [], outputNames };
       const count = (page: InspectionFolders) => new Set([...page.input, ...page.output]).size;
       for await (const page of http.pages<InspectionFolders>(
         `/projects/${projectId}/inspection-folders`,
         count,
       )) {
         folders.input.push(...page.input);
+        inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
         Object.assign(outputNames, page.outputNames);
       }
@@ -1857,6 +1860,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     organize: createHttpOrganize(http),
     field: fieldService(http, pollMs),
     trends: trendsService(http),
+    lineResponse: lineResponseService(http),
     acceleration: accelerationService(http),
     calibration: createHttpCalibration(http),
     site: createHttpSite(http, async (id, expected) => (await latestModel(id, expected)).modelId),

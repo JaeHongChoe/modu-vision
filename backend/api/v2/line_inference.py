@@ -18,6 +18,7 @@ from fastapi.responses import Response
 from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from backend import line_timing
 from backend.assistant.catalogue import policy
 from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, store, verdicts
 from . import carried as repeats
@@ -246,15 +247,15 @@ def evaluate(request, project, model_id, data, name):
             # candidate; the region reason is given only when the region alone holds the pass.
             region_only = facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
             verdict, reason = "REVIEW", "inspection_region_changed" if region_only else "pass_candidate_held"
-    from .field_evidence import photo_score, score_valid, would_pass
-    valid = score_valid(result, spec)
+    from .field_evidence import model_answer, photo_score, score_valid
+    valid, passed = score_valid(result, spec), model_answer(result, spec)
     # What the model itself said, whatever people said of the same picture, and the files that judged it, also where only a
     # reject or a re-check came of it (model_binding.pass_stop).
     said = dict(modelFingerprint=spec.get("modelFingerprint"),
-                modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
+                modelWouldPass=passed,
                 **({"prediction": result["prediction"]} if isinstance(result.get("prediction"), str) else {}),
                 fieldPhotoScore=photo_score(result, spec) if valid else None, fieldScoreValid=valid,
-                wouldPass=would_pass(result, spec) if valid else None, modelVerdict=result.get("verdict"),
+                wouldPass=passed if valid else None, modelVerdict=result.get("verdict"),
                 score=result.get("confidence", result.get("score")), **{k: result[k] for k in ("alignment", "upright") if k in result},
                 modelVersion=facts["modelCreatedAt"], policy=facts, policyVersion=inspection.carry.digest(facts),
                 regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
@@ -265,6 +266,7 @@ def evaluate(request, project, model_id, data, name):
         # and only a reject stands: it is the answer of the files that were compared.
         identity = None
         same = model_binding.unchanged(project, model_id)  # noted in the project record whatever this photo's verdict is
+        said["filesUnproven"] = not same
         if verdict == "OK":
             verdict, reason = "REVIEW", "changed_evidence" if same else model_binding.REASON
     region_decisions = []
@@ -304,6 +306,7 @@ def evaluate(request, project, model_id, data, name):
                 verdict=inspection.LABEL[verdict], reasons=[reason or verdict])
 
 
+@line_timing.holds_slot
 def _evaluate(request, project, model_id, data, name, keep):
     """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
     model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
@@ -640,12 +643,13 @@ def _settings(project):
         raise SettingsUnreadable from exc
 
 
+@line_timing.settles
 def _record_unread(project, item, key, data):
     """A line answer while the project's settings cannot be read: never a pass and never an error. The record is written
     without them; a re-check of the model keeps its reason and a reject stays a reject."""
     if item["verdict"] == "합격":
         _not_passed(item, STOP_UNCONFIRMED)
-    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
+    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid", "filesUnproven"):
         item.pop(name, None)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
@@ -662,6 +666,7 @@ def _region_revision(state):
     return (state.get(inspection_region.KEY) or {}).get("revision", 0)
 
 
+@line_timing.settles
 def record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
                 admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
                 wait_limit, deadline, answering):
@@ -674,11 +679,12 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
     started = time.monotonic()
     # Publish the decision before a competing designation, or recheck under its new authority.
     check = item.pop("carriedCheck", None)
-    pixels = item.pop("linePixels", None)
+    pixels, unproven = item.pop("linePixels", None), item.pop("filesUnproven", False)
     with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
         state = _settings(project)
         read_late = wait_limit is not None and time.monotonic() - started > wait_limit
+        passed = False   # by the model alone, before any hold of this record
         original = still_carried(db, state, item, check) if item.get("carriedDecision") else None
         held_now = False
         if item.get("carriedDecision") and not original:
@@ -717,7 +723,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                 field_evidence.fingerprint(data), not known or item["photoHash"] in hashes or group in groups,
                 item.pop("wouldPass"), photo_score=item.pop("fieldPhotoScore", item.get("score")),
                 approximate=part_id is None, received_at=received_at, rejected=item.get("modelVerdict") == "NG",
-                audit=commissioning is None)
+                audit=commissioning is None, unproven=unproven or model_binding.stopped(project, item["modelId"], state))
+            passed = assignment["automaticPass"]
             item["fieldAssignment"] = assignment
             item["policy"] = dict(item["policy"], fieldConfig=config, automaticPassSuspended=assignment["suspended"],
                                   fieldReason=assignment["reason"], reentryEvidence=assignment.get("reentryEvidence"),
@@ -845,6 +852,9 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             db.rollback()
             line_commissioning.record(db, item, commissioning)
             return
+        if passed and item["verdict"] == "재검" and not item["fieldAssignment"]["automaticPass"]:
+            # One of the holds above took the pass back: a defect found in the part is a miss of it (``withheld``).
+            item["fieldAssignment"]["passWithheld"] = True
         stored, later = item, {}
         carries = bool(original and item.get("carriedDecision") and item["verdict"] == "합격")
         if item["verdict"] == "합격" and answering:

@@ -392,7 +392,7 @@ def test_every_value_in_every_entry_reads_the_same_everywhere(plant, story, inde
 
 FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", "stream", "excluded", "wouldPass", "suspended",
          "percent")   # what the first version wrote (2026-12-03) and every one since
-SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
+SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "filesUnproven", "newBundle", "passAuthority",
          "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
 # The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
@@ -417,7 +417,7 @@ SAMPLE = {
     "receivedAt": {ABSENT: LATER, **NUMBERS},
     "auditDeadline": {ABSENT: LATER, "null": "a photo that is no audit sample", **NUMBERS},
     "photoScore": {ABSENT: LATER, "null": "a photo without a score, or one whose input was taken back", **NUMBERS},
-    **{name: EITHER for name in ("approximate", "automaticPass", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
+    **{name: EITHER for name in ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
                                  *SETTINGS)},
     **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority")},
     "reentryEvidence": {ABSENT: LATER, "null": "no model came back", "{}": "it is shown, and asked for only at the draw"},
@@ -426,10 +426,10 @@ SAMPLE = {
 
 
 def is_evidence(assignment):
-    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model, and
-    not of a dense model without its score."""
+    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model,
+    not of a dense model without its score, and not of files that nothing proves to be the ones that judged."""
     settings = assignment["config"]
-    return not (assignment["excluded"] or settings.get("driftHeld") or settings.get("dense") and assignment.get("photoScore") is None)
+    return not (assignment["excluded"] or settings.get("driftHeld") or assignment.get("filesUnproven") or settings.get("dense") and assignment.get("photoScore") is None)
 
 
 def every_sample(plant, setting):

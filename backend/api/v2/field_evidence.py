@@ -456,8 +456,9 @@ _STREAMS = ("audit", "held", "unsampled", REJECTED_STREAM)
 
 
 # What the count reads of some only, since a later version began to write it, and what the versions write there: whether the
-# unit is only as good as the photo, what the model said and was let do, how a reject was drawn, and an input taken back.
-_FLAGS = ("approximate", "automaticPass", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
+# unit is only as good as the photo, what the model said and was let do, whether its files are the ones that judged, how a
+# reject was drawn, and an input taken back.
+_FLAGS = ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
           "config.dense", "config.driftHeld", "config.goodOnly")
 
 
@@ -588,13 +589,27 @@ def photo_score(result, spec):
     return result.get("score") if result.get("score") is not None else result.get("confidence")
 
 
-def would_pass(result, spec):
-    if spec["task"] in ("detection", "segmentation"):
+ANSWER = "modelWouldPass"   # of a result, and of the record made of it: did the model call the photo good?
+
+
+def keep_answer(result):
+    """Before a hold that rests on the photo and not on the score takes a good of the model back: note the good. Nothing
+    can tell it from an answer of the model afterwards."""
+    if result.get("verdict") == "OK" or result.get("heldModelGood"):
+        result[ANSWER] = True
+
+
+def model_answer(result, spec):
+    """Did the model call this photo good? Asked once, directly after ``routes._predict``, and kept as ``ANSWER``. Every hold
+    after that changes the verdict of the record; the count, the record and the trend read what is kept here."""
+    if result.get("processingError"):
+        return False
+    if spec.get("task") in ("detection", "segmentation") and spec.get("policy") and score_valid(result, spec):
         from .verdict import detection_verdict
-        regions = result.get("boxes" if spec["task"] == "detection" else "regions", [])
+        regions = result["boxes" if spec["task"] == "detection" else "regions"]
         return detection_verdict(regions, spec["policy"]["reviewThreshold"]) == "OK"
     from .inspection import held_model_good
-    return result.get("verdict") == "OK" or held_model_good(result, spec)
+    return result.get(ANSWER) is True or result.get("verdict") == "OK" or bool(held_model_good(result, spec))
 
 
 def score_valid(result, spec):
@@ -660,11 +675,12 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
 
 
 def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, photo_score=None, approximate=None,
-           received_at=None, rejected=False, audit=True):
+           received_at=None, rejected=False, audit=True, unproven=False):
     """Assign one scored photo to a review stream. ``rejected`` means the model rejected the photo by the same rule
     the model report uses; while automatic pass is held such a photo stands as a reject (stream ``rejected``) and
     only a random share of ``percent`` goes to a person (``sampled``). ``audit=False`` (a commissioning request)
-    draws no audit sample and samples no reject: the answer is the one an unsampled photo gets."""
+    draws no audit sample and samples no reject: the answer is the one an unsampled photo gets. ``unproven``: nothing proves
+    which files of the model judged the photo (``filesUnproven``)."""
     key = config["key"]
     approximate = not group if approximate is None else approximate
     previous = None
@@ -721,7 +737,7 @@ def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, ph
                 linkedBundles=sorted((matches.keys() | full) - {bundle}), assignedAt=assigned_at, receivedAt=received_at, auditDeadline=deadline if stream == "audit" else None, approximate=approximate, photoScore=photo_score, seed=seed, draw=draw, stream=stream, excluded=excluded, wouldPass=would_pass,
                 suspended=gate["reviewAllNormal"], reason=gate["reason"], reentryEvidence=gate.get("reentryEvidence"), passAuthority=authority(gate), automaticPass=bool(would_pass and stream == "unsampled" and not gate["reviewAllNormal"]),
                 percent=percent, newBundle=previous is None, rejected=bool(rejected and not would_pass),
-                **({"sampled": sampled} if sampled is not None else {}))
+                **({"sampled": sampled} if sampled is not None else {}), **({"filesUnproven": True} if unproven else {}))
 
 
 def reject_sampled(key, digest, percent):
@@ -921,6 +937,14 @@ def _model_passed(assignment):
     return assignment.get("automaticPass", True) or bool(assignment.get("passWithheld"))   # (the very first version did not say it)
 
 
+def withheld(assignment, given):
+    """The answer that went out, on the assignment: ``given``: it was the model's own pass. A pass the model gave
+    (``assign``) and a later hold took back is noted, so that a defect a person finds in the part is a miss of that pass."""
+    if assignment["automaticPass"] and not given:
+        assignment["passWithheld"] = True
+    assignment["automaticPass"] = given
+
+
 def word(row):
     """What the count reads of one record: ``seen``: it is an observation, and links the photos of its unit; ``counts``: its
     decision is its own (``_counts_as_evidence``). ``truth``: what a person said, where it is evidence; ``waits``: a person
@@ -947,7 +971,10 @@ def word(row):
     return dict(
         seen=a["stream"] != REJECTED_STREAM or confirmed(row), counts=_counts_as_evidence(row), stream=a["stream"],
         # A person passed it, and nothing proves that the photo shows the part they passed: reviewed, no favorable evidence.
-        truth=truth, good=truth == "OK" and not verdicts.capture_unproven(row), miss=miss, second=second, drift=drift, waits=truth is None or second,
+        truth=truth, good=truth == "OK" and not verdicts.capture_unproven(row), miss=miss, second=second,
+        # The files of the model changed around this photo, and nothing proves that the ones it is named after judged it: no
+        # evidence for them, and a miss all the same.
+        drift=drift or bool(a.get("filesUnproven")), waits=truth is None or second,
         excluded=bool(a["excluded"] or a["config"].get("dense") and (
             a.get("photoScore") is None or type(a.get("wouldPass")) is not bool)),
         approximate=bool(a.get("approximate", not a["group"])),

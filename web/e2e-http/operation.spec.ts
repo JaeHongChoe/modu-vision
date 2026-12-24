@@ -314,6 +314,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.getByRole('heading', { name: /비운영 검사 모델/ })).toHaveCount(0);
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByText('운영 모델을 먼저 지정하십시오')).toHaveCount(0);
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await expect(startWatch).toBeEnabled();
   await expect(page.getByText(/분류한 사진은 ‘분류 · 이름표’ 폴더에/)).toBeVisible();
 

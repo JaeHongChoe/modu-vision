@@ -55,6 +55,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     assert api.get(base + "/inspection-folders").json() == {
         "input": ["camera"],
+        "inputs": [dict(name="camera", path=str(tmp_path / "input"), unreadable=False, training=False, output=False)],
         "output": ["out"],
         "outputNames": {},
     }

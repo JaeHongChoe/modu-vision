@@ -1879,10 +1879,12 @@ def _duration_basis(request, project, state, speed):
 
 
 @router.get("/projects/{project_id}/training/estimate", responses=output.json_response(output.TrainingEstimateResponse), openapi_extra=policy("read"))
-def training_estimate(project_id: str, request: Request, speed: Literal["fast","precise"]="fast"):
+def training_estimate(project_id: str, request: Request, speed: Literal["fast","precise"]="fast", measuredTimes: bool = False):
     project = _project(request)
     if project["task"] == "image_enhancement":
         return dict(estimatedSeconds=None, basis=None)
+    if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
+        return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
     basis = _duration_basis(request, project, state, speed)
     from backend.engine.training_recipes import initialization
@@ -2294,7 +2296,9 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
             "cancel": {"requested": requested, "exitConfirmed": bool(cancel.get("exit_confirmed")),
                        "reservationReleased": bool(cancel.get("reservation_released"))}}
     if state == "queued":
+        from . import waiting_trainings
         view["waitReason"] = status.get("wait_reason")
+        view.update(waiting_trainings.ahead(request, job_id))
     if state == "done":
         view["modelId"] = job_id
     if error:
@@ -3019,6 +3023,8 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if result.get("verdict") == "OK" and drift_watch.overlaps(
             (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
         result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
+    from .field_evidence import ANSWER
+    result.pop(ANSWER, None)   # for the records of an inspection and of a line
     return dict(result, processingMs=round((time.monotonic() - started) * 1000, 2))
 
 
@@ -3061,6 +3067,8 @@ def _predict_photo(request, project, model_id, data, name, *, policy_state, runt
     if spec and not audit:
         result["enhancement"] = spec
         if spec["method"] in LEARNED:
+            from .field_evidence import keep_answer
+            keep_answer(result)
             result.update(verdict="REVIEW", reason="learned_enhancement_requires_review")
     return result
 
@@ -3352,6 +3360,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
         )
         fault = anomaly.capture_fault(score, facts, data)
         if fault:
+            from .field_evidence import keep_answer
+            keep_answer(output)
             # Not a defect measurement, and never a pass: a person looks at the capture.
             output.update(verdict="REVIEW", reason=anomaly.CAPTURE_FAULT, heldModelGood=False, captureFault=fault)
     except Exception:

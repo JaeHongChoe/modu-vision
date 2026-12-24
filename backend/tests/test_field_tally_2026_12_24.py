@@ -261,7 +261,8 @@ def test_what_opened_or_missed_in_a_start_is_told_once(tmp_path):
 # ------------------------------------------- an assignment that cannot be read makes no rule more favorable (J6-4, J6-5)
 
 KEYS = ("key", "config", "bundle", "group", "stream", "excluded", "wouldPass", "linkedBundles", "assignedAt", "receivedAt",
-        "auditDeadline", "approximate", "automaticPass", "photoScore", "reason", "passAuthority", "passWithheld", "reentryEvidence", "withdrawn")
+        "auditDeadline", "approximate", "automaticPass", "photoScore", "reason", "passAuthority", "passWithheld", "reentryEvidence", "withdrawn",
+        "filesUnproven")
 FAVORABLE = ("caught", "confirmedGood", "auditCaught", "auditEligibleCaught", "auditGood", "unsampledGood")
 
 

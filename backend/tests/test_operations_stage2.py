@@ -120,7 +120,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
         def registered(*args, **kwargs):
             fd = os.open(inbox, os.O_RDONLY)
             try:
-                yield inbox, fd
+                yield inspection.registry.OpenedFolder((inbox, fd))
             finally:
                 os.close(fd)
 
