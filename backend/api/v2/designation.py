@@ -337,9 +337,14 @@ def migrate_all(app) -> None:
         try:
             project = _load_project_unfenced(directory)
             changed = migrate(project)
-            if model_binding.upgrade(project):
-                from . import session_reuse
-                session_reuse.schedule(project, store.metadata(project)[0]["activeModelId"])
+            try:
+                if model_binding.upgrade(project):
+                    from . import session_reuse
+                    session_reuse.schedule(project, store.metadata(project)[0]["activeModelId"])
+            except Exception:
+                # The first photo records the identity instead (``model_binding.load``). Until then no pass that the model
+                # gave stands, and the steps below are still made.
+                logging.getLogger(__name__).exception("The model files of %s could not be recorded at the start", directory.name)
             initialize_pass_policy(project)
             reconcile_pass_policy(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))
@@ -1321,7 +1326,8 @@ def undesignate_unapproved(project):
 
 def describe_field_policy(facts, criterion):
     facts = dict(facts, passCriterion=criterion)
-    if (criterion.get("regionHold") and (facts.get("autoOkOverride") or facts.get("reason") not in
+    if (criterion.get("regionHold") and (
+            criterion["regionHold"] == inspection_region.HIDDEN_REASON or facts.get("autoOkOverride") or facts.get("reason") not in
             ("scratch_initialization", "insufficient_localization", "overdue_audit", "unverifiable_inputs",
              "confirmed_pass_miss", "unmeasured_pass_miss"))):
         return dict(facts, reason=criterion["regionHold"], reviewAllNormal=True, closedAgainReason=None,

@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import time
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 from fastapi import Request, UploadFile
@@ -19,6 +18,8 @@ from backend.api.v2 import (decision_records, designation, inspection, inspectio
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 from backend.tests.whole_records import drawn
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
@@ -35,7 +36,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     app, api = server
     pid = create(api, task="detection")
     project = _project(app, pid)
-    (Path(project["models_dir"]) / MODEL).mkdir(parents=True)
+    stand_in_weights(project, MODEL)
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
     stand_in_weights(project, MODEL)  # a pass names the files that judged it

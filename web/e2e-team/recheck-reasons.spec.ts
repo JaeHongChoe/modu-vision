@@ -147,17 +147,15 @@ test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검
       await expect(side).toContainText(UNDONE);
       await expect(side).toContainText('처음 재검한 이유');
     });
-    await test.step('다시 말한 합격: 무엇을 기다리는지 먼저 말하고 재검으로 확정했다고 하지 않는다', async () => {
+    await test.step('다시 말한 합격: 무엇을 기다리는지 먼저 말한다', async () => {
       expect((await pass(2)).status).toBe(200);
       await open();
       await expect(row).not.toContainText(UNDONE);
       await row.getByRole('button').first().click();
       await expect(side).toContainText(WAITS);
       await expect(side).toContainText('처음 재검한 이유');
-      await expect(status).toContainText('합격으로 판정함');
       await expect(status).toContainText('두 사람 확인 대기');
       await expect(status).toContainText('의견이 갈리면 재검으로 남습니다.');
-      await expect(status).not.toContainText('확정함');
     });
     await test.step('아직 두 번째로 확인할 수 있는 사람에게는 평소의 재검이다', async () => {
       await second.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
@@ -165,7 +163,7 @@ test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검
       await expect(second.locator('body')).not.toContainText(UNDONE);
       await second.getByRole('button', { name: '확인 시작', exact: true }).click();
       await expect(second.locator('.review-side')).toBeVisible();
-      for (const hidden of [UNDONE, WAITS, '합격으로 판정함', '당시 판정'])
+      for (const hidden of [UNDONE, WAITS, '당시 판정'])
         await expect(second.locator('.review-side')).not.toContainText(hidden);
     });
   } finally {

@@ -46,6 +46,15 @@ def judged_by(project, model_id):
                 designationRevision=len(designation.history(store.metadata(project)[0])))
 
 
+def named_files(project, model_id):
+    """``judged_by`` for a stand-in of the line's evaluation: a model that is never opened gets a file to name."""
+    from pathlib import Path
+    folder = Path(project["models_dir"]) / model_id
+    if not (folder.is_dir() and any(folder.iterdir())):
+        stand_in_weights(project, model_id)
+    return judged_by(project, model_id)
+
+
 def mark_designated(project_dir, pid, model_id):
     """For tests that stand in a fake model id: record it as the designated operating model."""
     from backend.api.routes_project import _load_project_unfenced

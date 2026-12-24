@@ -25,7 +25,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store
+from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store, verdicts
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
@@ -132,6 +132,8 @@ def _schema(db):
     field_evidence.schema(db)
     from . import line_commissioning
     line_commissioning.schema(db)
+    from . import line_answers
+    line_answers.schema(db)
     from . import operation_trends
     operation_trends.schema(db)
     db.execute("create table if not exists mes.drift_dirty(day text,model text,primary key(day,model))")
@@ -213,9 +215,9 @@ check_before_save: ContextVar[Callable[[sqlite3.Connection, dict], None] | None]
 )
 
 
-def save(db, item, *, field_state=None, notice_after=0):
-    """``notice_after``: seconds the notice of this change waits before it is sent. Returns the number of that
-    notice in the queue (``queue_notice``)."""
+def save(db, item, *, field_state=None, evidence=True, notice_after=0):
+    """``evidence`` False: nothing the evidence counts changed since the record was last saved. ``notice_after``: seconds
+    the notice of this change waits before it is sent. Returns the number of that notice in the queue (``queue_notice``)."""
     check = check_before_save.get()
     if check is not None:
         check(db, item)
@@ -247,7 +249,9 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("delete from mes.unlinked_words where id=? and run is null", (item["decisionId"],))
     db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"],item["time"],body))
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
-    if sampled:
+    if not evidence:
+        pass   # nothing is counted, and nothing taken out of the count
+    elif sampled:
         field_evidence.refresh(db, item, previous)
     elif kept := db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],)).fetchone():
         db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
@@ -547,7 +551,7 @@ class SourceDecisionChanged(BaseModel):
 
     The answer the line received stays as sent. The record stops being a pass and waits for a person."""
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended", "record_damaged"]
+                    "carried_pass_ended", "not_delivered", "record_damaged"]
     at: str
     # None on a record that passed on the model's own judgement and was contradicted by a person's reject.
     carriedDecision: CarriedDecision | None = None
@@ -567,6 +571,58 @@ def shown_history(history):
     if history is not None and not isinstance(history, list):
         return [dict(event="unreadable")]
     return [entry if isinstance(entry, dict) else dict(event="unreadable") for entry in history or []]
+
+
+_AS_OPINION = {"decision": "opinion", "verdict": "opinion", "previous": "previousOpinion"}
+
+
+def _opinions(value):
+    """An entry of the history, or a part of one, with every pass a person gave named as their opinion."""
+    if not isinstance(value, dict):
+        return value
+    out = {key: _opinions(inner) for key, inner in value.items() if not (key in _AS_OPINION and inner == "OK")}
+    for key, name in _AS_OPINION.items():
+        if value.get(key) == "OK":
+            out[name] = "OK"
+    return out
+
+
+# What a device or the receiver of the notices is told of a line record: what was judged, the verdict, its reasons and the
+# decision id. A list of what goes out, so that a field added to the records later stays here until it is put in.
+_LINE_TOLD = frozenset((
+    "decisionId", "time", "project", "source", "commissioningRun", "lineKey", "name", "partId", "approximatePart", "photoHash",
+    "capture", "modelId", "modelVersion", "modelDisplayName", "policyVersion", "policy", "fieldAssignment", "verdict", "reasons",
+    "reasonDetails", "regions", "alignment", "upright", "decisionSourceRun", "changedAfterFirstReply"))
+# Inside those, wherever it stands: who, when, how long, and what they wrote.
+_ABOUT_PEOPLE = frozenset(("actor", "reviewer", "firstReviewer", "reviewedAt", "by", "note", "visibleMs", "changedAt",
+                           "exceptionReason"))
+
+
+def for_line(record):
+    """THE SHAPE of a line record outside the server: the answer to a line, first or repeated, and the notice of it. Nothing
+    about the people who decided: not who, when, how many or what they said before (ruling of 2026-12-23). The names of the
+    fields that said so stay in the answer, empty (``LineAnswer``)."""
+    def bare(value):
+        if isinstance(value, list):
+            return [bare(inner) for inner in value]
+        if isinstance(value, dict):
+            return {key: None if key in _ABOUT_PEOPLE else bare(inner) for key, inner in value.items()}
+        return value
+
+    told = {key: bare(value) for key, value in record.items() if key in _LINE_TOLD}
+    if not isinstance(told.get("fieldAssignment"), dict | None):
+        told["fieldAssignment"] = None   # damaged in the ledger: the record keeps it, and its pass is held (``pass_stops``)
+    return told
+
+
+def as_sent(record):
+    """The answer to a person's decision on a line record. Their pass on a photo that is not proven to show its part
+    (``verdicts.capture_unproven``) is told as every list tells it (``show_verdict``). A copy; a reject leaves as it is."""
+    if not verdicts.capture_unproven(record):
+        return record
+    out = dict(record)
+    _good_is_an_opinion(out)
+    return out
 
 
 class DecisionRecord(BaseModel):
@@ -607,6 +663,8 @@ class DecisionRecord(BaseModel):
     decisionSourceRun: str | None = None
     carriedDecision: CarriedDecision | None = None
     sourceDecisionChanged: SourceDecisionChanged | None = None
+    # 합격으로 남아 있지만 지금 내보내면 재검이 되는 까닭. 없으면 그대로 내보낸다.
+    handoutStop: DecisionReason | None = None
     publication: str | None = None
     discovery: str | None = None
     # 비운영 검사(운영 모델이 아닌 모델의 일회 검사)의 판정. 현장 근거가 되지 않는다.
@@ -1113,18 +1171,10 @@ def _good_is_an_opinion(row):
     verdict of the part (``opinion`` in place of ``decision``). Only this copy says so: the ledger keeps the act."""
     if row.get("humanVerdict") == "OK":
         row["humanVerdict"] = None
-    history = []
-    for entry in row.get("overrideHistory") or []:
-        if isinstance(entry, dict):
-            entry = dict(entry)
-            if entry.get("decision") == "OK":
-                entry["opinion"] = entry.pop("decision")
-            act = entry.get("act")
-            if isinstance(act, dict) and act.get("verdict") == "OK":
-                entry["act"] = {("opinion" if key == "verdict" else key): value for key, value in act.items()}
-        history.append(entry)
-    if history:
-        row["overrideHistory"] = history
+    if isinstance(row.get("overrideHistory"), list):
+        row["overrideHistory"] = [_opinions(entry) for entry in row["overrideHistory"]]
+    if row.get("lineSecondCheck"):
+        row["lineSecondCheck"] = _opinions(row["lineSecondCheck"])
 
 
 def _stands_now(row, state):
@@ -1240,6 +1290,34 @@ def _stops(project, rows, modes):
     return found
 
 
+def _sample_shown(row, assignment):
+    """A sample assignment that says nothing, or that was taken back, is shown as none. ``assignment``: as the record holds
+    it (``assigned``), read before anything of it is hidden from the reader (``hide_pending_prediction``)."""
+    if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
+        row["fieldAssignment"] = None
+
+
+def _held_now(row, stop):
+    """A shown record with its current verdict: re-check and the reason of ``stop``, when there is one."""
+    from . import pass_stops
+
+    if stop:
+        pass_stops.put(row, stop)
+        row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
+    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+    return row
+
+
+def stands_now(project, state, db, record):
+    """A line record as it now stands, for the person who has just decided it: the verdict every list shows. A copy."""
+    from . import pass_stops
+
+    stop = pass_stops.shown(pass_stops.Stops(project, state, db).reason(record), record.get("fieldAssignment"))
+    row = dict(record)
+    _sample_shown(row, field_evidence.assigned(row))
+    return _held_now(row, stop)
+
+
 def decision_response(request, project, rows, limit, format):
     """Use the same page and display policy for browsing, searching and downloading."""
     from . import pass_stops
@@ -1281,18 +1359,14 @@ def decision_response(request, project, rows, limit, format):
                 row["reasons"] = list(before)
             row.update(humanVerdict=None, overrideHistory=[
                 {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
-            for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", pass_stops.RECORDED):
+            for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", "changedAfterFirstReply",
+                        "legacyState", pass_stops.RECORDED):
                 row.pop(key, None)
         assignment = field_evidence.assigned(row)
         if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
-        if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
-            row["fieldAssignment"] = None
-        stop = stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None
-        if stop:
-            pass_stops.put(row, stop)
-            row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
-        row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+        _sample_shown(row, assignment)
+        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None)
         model_id = row["modelId"]
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
@@ -2057,7 +2131,8 @@ def _deliver_one(directory):
                 else:
                     _discard(db, oid, attempts, "record_missing")
             return True
-        published = notice_body.decision(published)   # nothing about a person leaves the server
+        # Nothing about a person leaves the server. The notice of a line record says what the line is told (``for_line``).
+        published = notice_body.decision(for_line(published) if published.get("source") == "api" else published)
         # The record can have changed since it was read.
         with connection(directory) as db:
             db.execute("begin immediate")
@@ -2070,7 +2145,8 @@ def _deliver_one(directory):
         if notice.get("type") == "frozen_camera":
             notice.update(message=FROZEN_CAMERA, inputType="watch", consecutive=3)
         elif notice.get("type") == "input_stopped":
-            if notice.get("message") not in ("검사 입력이 중지되었습니다.", "예상한 시간 안에 새 사진이 들어오지 않았습니다."):
+            from .operations_status import STUCK_MESSAGE
+            if notice.get("message") not in (STUCK_MESSAGE, "검사 입력이 중지되었습니다.", "예상한 시간 안에 새 사진이 들어오지 않았습니다."):
                 notice["message"] = "검사 입력 상태를 확인하십시오."
         elif notice.get("type") in OPERATIONAL_ALERTS:
             from .operations_status import STORAGE_MESSAGES
@@ -2140,7 +2216,7 @@ def _deliver_one(directory):
 def dispatch(app):
     stop = app.state.inspection_shutdown
     def loop():
-        from . import operations_status, unstarted
+        from . import line_answers, operations_status, unstarted
 
         next_input_check = 0.
         while not stop.wait(.25):
@@ -2156,6 +2232,7 @@ def dispatch(app):
                     with unstarted.logged(folder, "Inspection input status unavailable"):
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
+                        line_answers.recover(project)
                         operations_status.queue_alerts(project)
             for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
                 if stop.is_set():

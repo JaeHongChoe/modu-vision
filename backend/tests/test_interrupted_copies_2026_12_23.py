@@ -21,7 +21,9 @@ def started(project):
 
 
 def passes_in(copies):
-    return [path.name for path in copies.folder.rglob("*") if path.is_file() and path.parent.name == "합격"]
+    """Of the visible folders: what a stop left staged is in a hidden one."""
+    return [path.name for path in copies.folder.rglob("*") if path.is_file() and path.parent.name == "합격"
+            and not any(part.startswith(".") for part in path.relative_to(copies.folder).parts)]
 
 
 def stop_at_the_rename(api, run, monkeypatch, *, before):
@@ -36,6 +38,7 @@ def stop_at_the_rename(api, run, monkeypatch, *, before):
     with monkeypatch.context() as patch:
         patch.setattr(inspection.os, "rename", stopped)
         patch.setattr(inspection, "_publication_stopped", lambda *args: None)
+        patch.setattr(inspection.shutil, "rmtree", lambda *args, **kwargs: None)   # a stop leaves the staged folder as well
         try:
             api.post(run + "/copy", json={"folder": "sorted"})
         except OSError:

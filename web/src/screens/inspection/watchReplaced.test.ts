@@ -20,6 +20,20 @@ describe('검사하기 전에 바뀐 사진', () => {
     expect(inspection.reasons[reason]).toContain('검사하지 못했습니다');
   });
 
+  it('보관한 사진을 검사에 쓰지 못한 기록도 판정하지 않고 닫기만 한다', () => {
+    const code = 'kept_photo_unused';
+    const row = {
+      id: 1,
+      verdict: 'REVIEW',
+      reason: code,
+      decision: null,
+    } as unknown as InspectionRow;
+    expect(isWithoutPhoto(row)).toBe(true);
+    expect(isProcessingFailed(row)).toBe(true);
+    expect(canOverride(row)).toBe(false);
+    expect(inspection.reasons[code]).toContain('보관한 파일은 삭제하지 않았습니다');
+  });
+
   it('장수와 두 시각, 카메라가 부품마다 다른 이름을 써야 한다는 안내를 보인다', () => {
     expect(line.live.replaced(1200)).toContain('1,200장');
     expect(line.live.replacedNote).toContain('부품마다 다른 이름');

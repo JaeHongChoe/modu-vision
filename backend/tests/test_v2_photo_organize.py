@@ -319,7 +319,7 @@ def test_today_reads_pending_work_without_initializing_unused_stores(server):
         db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
         db.execute("insert into mes.field_images values(?,?)", (sha256(kept).hexdigest(), kept))
         decision_records.save(db, dict(decisionId="pending", source="api", name="part.png", verdict="재검",
-                                       fieldImageAvailable=True, photoHash=sha256(kept).hexdigest(),
+                                       modelVerdict="REVIEW", fieldImageAvailable=True, photoHash=sha256(kept).hexdigest(),
                                        time="2026-01-01T00:00:00Z", reasons=[]))
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1, "line": 1}

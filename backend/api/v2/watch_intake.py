@@ -37,13 +37,15 @@ def signature(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def digest_now(directory_fd, basename, expected, byte_limit):
-    """The digest of the bytes a file has at this moment. None when they cannot be read as one unchanged file."""
+def digest_now(directory_fd, basename, expected, byte_limit, *, first=None):
+    """The digest of the bytes a file has at this moment, or of its ``first`` ones. None when they cannot be read as one
+    unchanged file."""
     try:
         with os.fdopen(os.open(basename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd), "rb") as stream:
             if signature(os.fstat(stream.fileno())) != expected or expected[2] > byte_limit:
                 return None
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            digest = (hashlib.file_digest(stream, "sha256") if first is None else
+                      hashlib.sha256(stream.read(first))).hexdigest()
             return digest if signature(os.fstat(stream.fileno())) == expected else None
     except OSError:
         return None

@@ -879,6 +879,7 @@ def test_role_change_between_prediction_and_publication_holds_folder_and_line(se
     monkeypatch.setattr(decision_records, "save", lambda *a: None)
     for status in ("합격", "불합격"):
         item = dict(modelId="model", verdict=status, reasons=[], policy=None, decisionSourceRun="prior")
-        line_inference.record_line(project, item, normal_revision=admitted)
+        line_inference.record_line(project, item, normal_revision=admitted,
+                                   region_revision=None, wait_limit=None, deadline=None, answering=False)
         assert item["verdict"] == "재검" and item["reasons"] == ["normal_label_changed"]
         assert not item.get("decisionSourceRun") and not item.get("fieldAssignment")

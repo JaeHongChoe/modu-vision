@@ -1,6 +1,7 @@
 """Only loopback listeners. The broker sees actual MQTT packets over a verified TLS connection."""
 import asyncio
 from contextlib import asynccontextmanager, nullcontext, suppress
+from datetime import datetime, timezone
 import json
 import os
 import socket
@@ -64,7 +65,7 @@ def broker(tmp_path, monkeypatch):
     listener = dict(type="tcp", bind=f'{config["host"]}:{config["port"]}', ssl=True,
                     certfile=str(cert), keyfile=str(key))
     monkeypatch.setenv("MODU_LINE_MQTT_PASSWORD", PASSWORD)
-    state = SimpleNamespace(config=config, messages=[], received=[], hold=None, lose=False)
+    state = SimpleNamespace(config=config, messages=[], received=[], arrived=[], hold=None, lose=False)
     publish = ProtocolHandler.handle_publish
     send = ProtocolHandler._send_packet
 
@@ -77,6 +78,7 @@ def broker(tmp_path, monkeypatch):
             rows = db.execute("SELECT sequence FROM pending ORDER BY sequence").fetchall()
         db.close()
         state.received.append((packet.topic_name, packet.qos, packet.retain_flag, rows))
+        state.arrived.append(datetime.now(timezone.utc).strftime("%H:%M:%S.%f")[:-3])
         state.messages.append(json.loads(packet.data))
         await publish(self, packet)
 
@@ -217,7 +219,8 @@ def test_doctor_verifies_broker_certificate_hostname_and_authentication(broker):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("windows", [True, False])
+@pytest.mark.parametrize("windows", [True, pytest.param(False, marks=pytest.mark.skipif(
+    os.name == "nt", reason="POSIX file modes: chmod(0o600) changes nothing on Windows"))])
 def test_mqtt_transport_and_secret_rules(tmp_path, monkeypatch, windows):
     from test_windows import fake_acl
     monkeypatch.setattr(line_platform, "WINDOWS", windows)

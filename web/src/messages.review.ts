@@ -27,6 +27,10 @@ export const lineReview = {
     '합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 남습니다.',
   savedDisagreed:
     '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 판정한 사람이 판정을 바꾸거나 담당자가 이견을 정리할 때까지 합격으로 처리하지 않습니다.',
+  /** 사진이 해당 부품의 것임을 증명할 수 없는 기록: 양품 의견은 남지만 합격이 되지 않는다. */
+  savedOpinion: '의견을 저장했습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  savedCheck:
+    '부품을 직접 확인한 기록을 남겼습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
   more: (n: number) => `확인 대기 ${num(n)}장`,
   /** 사진을 보관하지 않은 라인 기록: 부품을 직접 확인하고 판정한다. */
   noPhoto: {
@@ -83,9 +87,6 @@ export const reviewFlow = {
   keyHint: { pass: 'P', fail: 'F' },
   decidedLine: (decision: string, who: string | null, time: string | null) =>
     `확정함: ${decision}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
-  /** 지금은 재검인 합격: 재검으로 확정한 사람은 없다. 그 사람이 한 말을 적는다. */
-  saidLine: (decision: string, who: string | null, time: string | null) =>
-    `${decision}으로 판정함${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
   waitingPass: '한 사람이 합격으로 판정했습니다. 다른 사람이 확인할 때까지 재검입니다.',
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',

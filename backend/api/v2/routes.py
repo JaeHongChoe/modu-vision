@@ -314,7 +314,7 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         criterion = designation.operating_criterion(project, state, active)
         roles["validationPolicy"] = designation.describe_field_policy(policy, criterion)
     if roles.get("validationPolicy") and state.get(inspection_region.KEY):
-        roles["validationPolicy"]["regionRevision"] = state[inspection_region.KEY]["revision"]
+        roles["validationPolicy"]["regionRevision"] = inspection_region.revision(state)
     if facts := roles.get("validationPolicy"):
         roles["validationPolicy"] = dict(facts, releaseRevision=_release_revision(state, facts))
     return roles
@@ -3056,6 +3056,7 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
                 result.setdefault(key, value)
         except (OSError, ValueError, SyntaxError):
             logging.getLogger(__name__).exception("Prediction preview unavailable")
+    await run_in_threadpool(inspection_region.recheck, project, result)
     if result.get("verdict") == "OK" and drift_watch.overlaps(
             (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
         result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
@@ -3089,7 +3090,11 @@ def _predict_photo(request, project, model_id, data, name, *, policy_state, runt
         sidecar = model_files.stored(Path(project["models_dir"]) / model_id / "model_meta.json")
         if sidecar is None or json.loads(sidecar).get("enhancement") != spec:
             raise ApiV2Error(409, "enhancement_mismatch", "학습에 기록된 화질 개선 레시피를 확인하십시오.")
-    model_input, region = inspection_region.prepare(project, data, policy_state)
+    try:
+        model_input, region = inspection_region.prepare(project, data, policy_state)
+    except inspection_region.READ_ERRORS:
+        logging.getLogger(__name__).exception("Inspection region unavailable")
+        return inspection_region.unreadable(model_id, name)
     result = inspection_region.finish(_predict_model(request, project, model_id, model_input, name, policy_state=policy_state, runtime=runtime), region)
     if (project["task"] == "classification" and not result.get("processingError")
             and (policy_state or store.metadata(project)[0]).get("normalLabelRequired")):
@@ -3724,7 +3729,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
 
 
 def _check_evaluation_region(state, expected):
-    if expected is not None and inspection_region.current(state)["revision"] != expected:
+    if expected is not None and inspection_region.revision(state) != expected:
         raise ApiV2Error(409, "region_changed",
                          "검사 영역이 바뀌어 평가 결과를 저장하지 않았습니다. 최신 판을 확인한 뒤 다시 평가하십시오.")
 

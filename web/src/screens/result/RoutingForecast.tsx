@@ -82,11 +82,13 @@ export function ReviewFigure({
         <>
           <strong className="decision-num">{M.deferred}</strong>
           <span className="decision-sub">
-            {f.regionMismatch
-              ? M.regionMismatch[f.regionMismatch]
-              : f.regionEvaluation
-                ? M.previousLabels
-                : regionHold[f.regionHold!]}
+            {f.regionHold === 'inspection_region_hidden'
+              ? regionHold[f.regionHold]
+              : f.regionMismatch
+                ? M.regionMismatch[f.regionMismatch]
+                : f.regionEvaluation
+                  ? M.previousLabels
+                  : regionHold[f.regionHold!]}
           </span>
         </>
       ) : gap ? (
@@ -211,7 +213,7 @@ export function ForecastView({
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
-        (f.regionMismatch
+        (f.regionMismatch && f.regionHold !== 'inspection_region_hidden'
           ? M.regionMismatch[f.regionMismatch]
           : f.regionHold && regionHold[f.regionHold])}
       {projectId && variant !== 'dialog' && (

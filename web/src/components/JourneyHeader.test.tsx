@@ -1,0 +1,52 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import { JourneyHeader, type JourneyStep } from './JourneyHeader';
+
+/** 막대의 칸을 [이름, 상태]로 읽는다. */
+function bar(current: JourneyStep, reached: JourneyStep[], noTrain: boolean) {
+  const html = renderToStaticMarkup(
+    <JourneyHeader
+      current={current}
+      reached={new Set(reached)}
+      trainingRunning={false}
+      hasProject
+      noTrain={noTrain}
+      onNavigate={() => undefined}
+    />,
+  );
+  return [...html.matchAll(/<li class="([^"]*)"><button[^>]*aria-label="([^"]*)"/g)].map(
+    ([, state, label]) => [label, state],
+  );
+}
+
+it('검사자의 막대에는 학습 칸이 없고, 남은 칸은 끝낸 그대로다', () => {
+  expect(bar('operate', ['start', 'data', 'result', 'operate'], true)).toEqual([
+    ['오늘', 'done'],
+    ['사진과 이름표', 'done'],
+    ['결과 확인', 'done'],
+    ['운영', 'cur area'],
+  ]);
+});
+
+it('아직 결과가 없는 프로젝트에서 검사자의 결과 확인은 빈칸으로 남는다', () => {
+  expect(bar('data', ['start', 'data'], true)).toEqual([
+    ['오늘', 'done'],
+    ['사진과 이름표', 'cur'],
+    ['결과 확인', ''],
+    ['운영', 'area'],
+  ]);
+});
+
+it('검사자가 주소로 학습 화면을 열면 지금 있는 칸을 그린다', () => {
+  expect(bar('train', ['start', 'data'], true)[2]).toEqual(['학습', 'cur']);
+});
+
+it('학습하는 사람의 막대는 다섯 칸 그대로다', () => {
+  expect(bar('operate', ['start', 'data', 'train', 'result', 'operate'], false)).toEqual([
+    ['오늘', 'done'],
+    ['사진과 이름표', 'done'],
+    ['학습', 'done'],
+    ['결과 확인', 'done'],
+    ['운영', 'cur area'],
+  ]);
+});

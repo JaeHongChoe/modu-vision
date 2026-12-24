@@ -76,7 +76,7 @@ def request_operation(name, target, body):
 
 
 def _directories(request, name, target):
-    """Hold the registry only while reading the two approved directories. Never emit paths."""
+    """Read the two approved directories, then their registrations. Never emit paths."""
     from backend.api.v2 import inspection_folders as folders
     from backend.api.v2.folder_labels import FolderLabels
     from backend.api.v2.errors import ApiV2Error
@@ -85,13 +85,21 @@ def _directories(request, name, target):
     outputs = target.get("copyTo") if inputs else target["folder"]
     info, paths = {}, {}
     try:
-        with folders.registry(request) as db, ExitStack() as stack:
+        with ExitStack() as stack:
+            opened = []
+            wanted = [(kind, folder) for kind, folder in (("input", inputs), ("output", outputs)) if folder]
+            for at, (kind, folder) in enumerate(wanted):
+                # Held from before the folder is opened: a release waits for this look, or was there first.
+                paths[kind], fd = stack.enter_context(folders.registered(
+                    request, kind, folder, reserve=wanted[at + 1:],
+                    use=dict(project=None, watch=False, checking=True, limit=folders.LOOK_LIMIT)))
+                opened.append((kind, folder, fd))
+            # A registration that changed since then no longer matches the opened directory at the approval.
+            db = stack.enter_context(folders.registry(request))
             labels = FolderLabels(db)
-            for kind, folder in (("input", inputs), ("output", outputs)):
-                if not folder:
-                    continue
-                paths[kind], fd = stack.enter_context(folders.registered(request, kind, folder, db=db))
+            for kind, folder, fd in opened:
                 row = db.execute("select * from folders where name=?", (folder,)).fetchone()
+                _require(row is not None, FOLDER)
                 issues = labels.issues(row)
                 _require("name" not in issues and (kind == "input" or "outputName" not in issues), AMBIGUOUS_FOLDER)
                 info[kind + "Revision"] = folders.directory_revision(row, kind, fd)

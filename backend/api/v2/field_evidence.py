@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store
+from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store, verdicts
 from .field_reviews import sync as sync_reviews
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
 from .sequential_gate import needed, upper95
@@ -299,6 +299,7 @@ def stop_notice(db, model, target, reason):
                 and json_extract(body,'$.humanVerdict')='NG'
                 and (json_extract(body,'$.fieldAssignment.stream')='audit'
                      or json_extract(body,'$.fieldAssignment.automaticPass')=1
+                     or json_extract(body,'$.fieldAssignment.passWithheld')=1
                      or json_extract(body,'$.fieldAssignment.config.driftHeld')=1
                      or json_extract(body,'$.fieldReviewPolicy.driftHeld')=1
                      or json_extract(body,'$.driftReviewHeld')=1)"""
@@ -450,7 +451,7 @@ _STREAMS = ("audit", "held", "unsampled", REJECTED_STREAM)
 
 # What the count reads of some only, since a later version began to write it, and what the versions write there: whether the
 # unit is only as good as the photo, what the model said and was let do, how a reject was drawn, and an input taken back.
-_FLAGS = ("approximate", "automaticPass", "newBundle", "rejected", "sampled", "withdrawn",
+_FLAGS = ("approximate", "automaticPass", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
           "config.dense", "config.driftHeld", "config.goodOnly")
 
 
@@ -524,7 +525,7 @@ def _assignments(db, key):
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'driftReviewHeld',coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0),
         'photoHash',json_extract(body,'$.photoHash'),
-        'humanVerdict',json_extract(body,'$.humanVerdict'),
+        'humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.CAPTURE_FIELDS},
         'unsupportedGood',{UNSUPPORTED_GOOD},
         'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),
         'carriedDecision',json_extract(body,'$.carriedDecision'),
@@ -871,6 +872,11 @@ def _counts_as_evidence(row):
                             and row["fieldAssignment"]["wouldPass"])
 
 
+def _model_passed(assignment):
+    """The model passed this input by itself, whether or not the line was given that pass (``line_answers.not_passed``)."""
+    return assignment.get("automaticPass", True) or bool(assignment.get("passWithheld"))   # (the very first version did not say it)
+
+
 def summarize(rows, *, complete_good=False):
     # A carried decision repeats an earlier person's decision on identical
     # evidence. That evidence unit was counted (or excluded) with the original.
@@ -914,9 +920,10 @@ def summarize(rows, *, complete_good=False):
             if miss:
                 bundle["driftMiss"] = True
         bundle["passMiss"] |= miss and (bool(drift) or (a["stream"] != "held" and (
-            a["stream"] == "audit" or a.get("automaticPass", True))))   # (the very first version did not say it)
+            a["stream"] == "audit" or _model_passed(a))))
         b = bundle["streams"].setdefault(a["stream"], dict(good=False, defect=False, missed=False, pending=False))
-        b["good"] |= truth == "OK"
+        # A person passed it, and nothing proves that the photo shows the part they passed: reviewed, no favorable evidence.
+        b["good"] |= truth == "OK" and not verdicts.capture_unproven(row)
         b["defect"] |= truth == "NG"
         b["missed"] |= miss
         b["pending"] |= truth is None or second
@@ -994,6 +1001,9 @@ def summarize_reentry(rows, since):
 
 
 def register(db, key, verified):
+    """Keep that this rule's evidence has opened automatic pass once. ``assign`` draws the stream of every later photo
+    from it, so only a transaction that records a decision may write it (``assign``, ``refresh``). A policy that is only
+    looked at (a screen, a commissioning request, an answer that timed out) or recounted never does."""
     row = db.execute("select verifiedOpened from mes.field_units where key=?", (key,)).fetchone()
     if row is None or (verified and not row[0]):
         db.execute("insert into mes.field_units values(?,?) on conflict(key) do update set "
@@ -1005,7 +1015,6 @@ def persist_policy(db, config, totals):
     gate = permission(config, totals, at=at)
     db.execute("insert or replace into mes.field_policy values(?,?,?,?)",
                (config["key"], json.dumps(config), at, json.dumps(gate)))
-    register(db, config["key"], gate["verified"])
     return gate
 
 
@@ -1111,6 +1120,8 @@ def refresh(db, item, previous, *, reviewed_at=None):
     new_miss = (item.get("humanVerdict") == "NG" and previous.get("humanVerdict") != "NG" and a["wouldPass"]
                 and not item.get("decisionSourceRun"))
     now = persist_policy(db, config, totals) if config.get("version") == 2 else permission(config, totals)
+    if config.get("version") == 2:
+        register(db, a["key"], now["verified"])
     prior = permission(config, before)
     # Recompute the cached policy of related rules when their cross-rule hold changes.
     # Decisions always consult the live stop view, including as deadlines expire.
@@ -1122,7 +1133,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
         policies = db.execute("""select key,config from mes.field_policy
             where key!=? and json_extract(key,'$[0]')=?""", (a["key"], model)).fetchall()
         for key, raw in policies:
-            persist_policy(db, json.loads(raw), read(db, key))
+            register(db, key, persist_policy(db, json.loads(raw), read(db, key))["verified"])
     opened = not now["reviewAllNormal"] and prior["reviewAllNormal"]
     if opened and not item.get("fieldOpenedAt"):
         at = totals["lastChange"] or item["time"]
@@ -1130,7 +1141,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
                    (at, item["decisionId"]))
     closed = now["reviewAllNormal"] and not prior["reviewAllNormal"]
     kinds = ["field_gate_opened"] if opened else []
-    if closed or (new_miss and (a["stream"] == "audit" or (a["config"].get("goodOnly") and a.get("automaticPass", True))
+    if closed or (new_miss and (a["stream"] == "audit" or (a["config"].get("goodOnly") and _model_passed(a))
                                 or a["config"].get("driftHeld") or item.get("driftReviewHeld"))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:
@@ -1180,12 +1191,13 @@ def apply(project, model_id, state, facts):
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
         field.pop("_otherStops", None)
-        if not previewing.get():   # the next ordinary read registers it
-            register(db, config["key"], gate["verified"])
-        registered, opened = db.execute("select count(*),coalesce(sum(verifiedOpened),0) from mes.field_units").fetchone()
+        # What the unit counts would be with this rule in use: shown, never stored (``register``).
+        # The keys are only compared, as bytes: one that is not UTF-8 stops no other rule.
+        units, own = dict(db.execute("select cast(key as blob),verifiedOpened from mes.field_units")), config["key"].encode()
+        units[own] = max(units.get(own, 0), int(gate["verified"]))
         notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                             (config["key"],)).fetchone()
-    gate.update(registeredUnits=registered, verifiedOpenedUnits=opened)
+    gate.update(registeredUnits=len(units), verifiedOpenedUnits=sum(units.values()))
     if gate["reviewAllNormal"] and notice and gate["reason"] not in (*MODEL_STOPS, "unverifiable_inputs"):
         kind = json.loads(notice[0])["type"]
         if kind != "field_gate_opened":

@@ -80,8 +80,19 @@ export interface GpuApi {
     outputName?: string | null,
     revision?: string | null,
   ): Promise<RegisteredFolder>;
+  /** 관리자 전용. 판정별 복사 폴더의 경로에 연결된 것이 등록한 폴더라고 확인한다. 서버가 폴더에 확인 파일을 넣는다. */
+  confirmServerFolder(id: string, revision?: string | null): Promise<RegisteredFolder>;
   /** 관리자 전용. 등록만 해제하고 실제 폴더와 파일은 그대로 둔다. */
   removeServerFolder(id: string, revision?: string | null): Promise<void>;
+  /**
+   * 관리자 전용. 합격 폴더에 사본이 남은 등록을, 비밀번호와 처리 내용을 적어 해제한다.
+   * 그 사이 목록이 바뀌었으면 새 목록이 든 WithdrawnCopiesRemain으로 거절된다.
+   */
+  releaseServerFolder(
+    id: string,
+    body: { password: string; statement: string; copies: string },
+    revision?: string | null,
+  ): Promise<void>;
   /**
    * 첫 화면 요약 (프로젝트마다 단계·다음 할 일·남은 재검)과, 설정된 GPU를 쓸 수 없을 때의 학습 장치 상태.
    * 서버가 주지 않으면 없다.

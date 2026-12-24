@@ -1284,6 +1284,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           </strong>
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
+          {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

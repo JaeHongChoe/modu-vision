@@ -12,6 +12,11 @@ inspections keep one session for many photos only for a model for which two thin
 
 Without both, and after any difference, every photo gets a fresh session. A line request always does, and so does every
 photo of an anomaly model.
+
+A run that is open asks before every photo whether the proof was withdrawn (``withdrawn``): a difference that a later
+check found counts from the next photo on. That an evaluation photo changed or went away it notices only when it opens
+the model again: with a new inspection, a restart, another designation or changed model files. Nothing is wrong with the
+model then; the comparison only has to be made again before another run may rely on it.
 """
 from contextlib import contextmanager
 import hashlib
@@ -84,6 +89,13 @@ def _holds(project, found):
 
 def proven(project, model_id, digest):
     return _holds(project, _find(project, model_id, digest))
+
+
+def withdrawn(project, model_id, digest):
+    """Does the present record speak against keeping a session? Asked before every photo, so no evaluation photo is
+    read."""
+    found = _find(project, model_id, digest)
+    return bool(found and (found["differing"] or found["refused"]))
 
 
 def state(project, model_id):

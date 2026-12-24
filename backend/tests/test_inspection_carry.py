@@ -632,6 +632,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     assert row["verdict"] == "REVIEW" and row["needsReview"] and row["decision"] is None
 
 
+@pytest.mark.usefixtures("line_passes")
 def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_too(server, monkeypatch):
     """The same combination for a line answer: a pass that repeats a person's decision but claims a release is held
     for a person, and then repeats nothing."""
@@ -653,7 +654,8 @@ def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_
             "fieldAssignment": dict(passAuthority="manager_release", automaticPass=True),
             "policy": {"passCriterion": {"facts": {"defects": 30, "missed": 0}}}}
     monkeypatch.setattr(line_inference, "still_carried", lambda *args: {"run": "run1"})
-    line_inference.record_line(project, item)
+    line_inference.record_line(project, item,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     assert item["verdict"] == "재검" and item["reasons"] == ["pass_candidate_held"]
     assert item["carriedDecision"] is None and item["decisionSourceRun"] is None
     assert not item["fieldAssignment"]["automaticPass"]

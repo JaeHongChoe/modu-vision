@@ -16,13 +16,16 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from backend.api.v2 import acceleration, image_cache, inspection, inspection_region, line_keys, routes, store, watch
+from backend.api.v2 import acceleration, image_cache, inspection, inspection_region, line_flights, line_keys, routes, store, watch
 from backend.api.v2 import inspection_evidence as evidence, line_inference as line
 from backend.engine import inspection_session as sessions
 from backend.tests.test_acceleration import apply_record, fake_openvino, run, tiny_graph  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_perf_2026_12_20 import graph, intake, judge, model  # noqa: F401
+from backend.tests.test_operating_model import named_files
 from backend.tests.test_review_claude_perf_2026_12_22 import REJECT, station  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 class Difference(AssertionError):
@@ -36,6 +39,12 @@ def defect(reason):
 def require(condition, message):
     if not condition:
         raise Difference(message)
+
+
+def judged(station, answer):
+    """What the model itself said. The answer to a line does not say it (``for_line``); its record does."""
+    record, = [row for row in station.ledger() if row["decisionId"] == answer["decisionId"]]
+    return record["modelVerdict"]
 
 
 def test_external_tensor_in_an_active_run(station, server, monkeypatch):
@@ -167,7 +176,7 @@ def test_line_graph_directory_aba(station, monkeypatch):
     monkeypatch.setattr(routes, "_predict", swap)
     answer = station.send("changed")
     # Nothing is opened while judging any more, so the temporary folder cannot answer: the hashed model does.
-    require(answer["modelVerdict"] == "NG", str(answer["modelVerdict"]))
+    require(judged(station, answer) == "NG", str(judged(station, answer)))
     assert any(row["decisionId"] == answer["decisionId"] and row["verdict"] == answer["verdict"]
                for row in station.ledger())
     require(answer["verdict"] != "합격", "temporary model passed a reference reject")
@@ -178,8 +187,8 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: release.wait(30) and dict(REJECT))
     try:
         assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
-        line._held["since"] -= line.STUCK_SECONDS + 1
-        assert line._stuck()
+        line_flights._evaluation["started"] -= line_flights.STUCK_SECONDS + 1
+        assert line_flights.stuck()
         assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
         require(station.stopped(), "last photo refreshed by retry, still shown as running")
     finally:
@@ -187,7 +196,6 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
         line._executor.submit(lambda: None).result(10)
 
 
-@defect("C5: activity write prevents replay of a completed answer (resend block of line_inference.py: fixed on fx-linehard-1)")
 def test_status_write_does_not_prevent_replay(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: dict(REJECT))
     first = station.send("a", key="retry")
@@ -292,9 +300,9 @@ def allow_initial_pass(monkeypatch):
     # Supply only the prediction and evidence. Keep the publication and replay logic intact.
     monkeypatch.setattr(line.designation, "stored_pass_facts", lambda *_: dict(
         split="val", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
-    monkeypatch.setattr(line, "evaluate", lambda *_: dict(
+    monkeypatch.setattr(line, "evaluate", lambda request, project, model_id, *_: dict(
         verdict="합격", reasons=["OK"], modelVerdict="OK", score=.99,
-        policy=dict(inspectionRegion=inspection_region.record(None))))
+        policy=dict(inspectionRegion=inspection_region.record(None)), **named_files(project, model_id)))
 
 
 def change_region(station):

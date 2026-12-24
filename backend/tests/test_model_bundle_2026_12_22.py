@@ -304,10 +304,23 @@ def test_an_approval_without_the_complete_list_has_to_be_given_again(operating, 
 
 # ---------------------------------------------------------------- a link on the way to a tensor
 
+def external(location):
+    """A graph that adds one tensor from another file to its input."""
+    from onnx import TensorProto, helper, numpy_helper
+    tensor = numpy_helper.from_array(np.full(4, 7, np.float32), "w")
+    tensor.ClearField("raw_data")
+    tensor.data_location = TensorProto.EXTERNAL
+    for key, value in (("location", location), ("offset", "0"), ("length", "16")):
+        tensor.external_data.add(key=key, value=value)
+    made = helper.make_graph([helper.make_node("Add", ["x", "w"], ["y"])], "g",
+                             [helper.make_tensor_value_info("x", TensorProto.FLOAT, [4])],
+                             [helper.make_tensor_value_info("y", TensorProto.FLOAT, [4])], [tensor])
+    return helper.make_model(made, opset_imports=[helper.make_opsetid("", 17)], ir_version=8).SerializeToString()
+
+
 @pytest.mark.parametrize("name", ["inner/w.bin", "inner/deep/w.bin", "real/deep/w.bin"])
 def test_a_model_with_a_tensor_behind_a_linked_folder_is_refused_as_a_whole(tmp_path, name):
     from backend.api.v2 import inspection_evidence
-    from backend.tests.test_review_security_third_rc_perf_1_2026_12_22 import graph as external
     root = tmp_path / "model"
     root.mkdir()
     write_model(root)

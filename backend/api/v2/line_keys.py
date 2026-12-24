@@ -87,7 +87,18 @@ def connect(projects_dir):
                    id text primary key, last_photo real not null, model text not null)""")
         db.execute("""create table if not exists key_settings(
                    id text primary key, name text not null, monitor_since real)""")
-        db.execute("create table if not exists key_errors(id text primary key, at real, message text)")
+        # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
+        # this key has had. A resume clears what its person saw, by the number and not by either time.
+        db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
+                   found real, number integer not null default 0)""")
+        added = dict(found="real", number="integer not null default 0")
+        if added.keys() - {column[1] for column in db.execute("pragma table_info(key_errors)")}:
+            db.execute("begin immediate")
+            present = {column[1] for column in db.execute("pragma table_info(key_errors)")}
+            for column, kind in added.items():  # each by itself: a restored file can have one without the other
+                if column not in present:
+                    db.execute(f"alter table key_errors add column {column} {kind}")
+            db.commit()
         db.execute("""create table if not exists key_model_switches(
                    id text, at real, previous_model text, model text, primary key(id, at))""")
         yield db
@@ -116,10 +127,16 @@ def audit(db, kid, project, event, actor):
         db.execute("update key_stats set last_used=?,total=total+1 where id=?", (now, kid))
 
 
+def _text(raw, errors="surrogateescape"):
+    """A text of this store, read as bytes (``cast(… as blob)``): SQLite's own error for one that is not UTF-8 would end
+    the reading of every other key. A damaged byte stays as a character that no name can have (``readable_name``)."""
+    return None if raw is None else raw.decode(errors=errors)
+
+
 def readable_name(name):
     # A paste must not merge equipment names or change the apparent order of the adjacent key number.
     return readable_review(name) and not any(
-        unicodedata.category(ch) in {"Cc", "Zl", "Zp"}
+        unicodedata.category(ch) in {"Cc", "Cs", "Zl", "Zp"}
         or ch in "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" for ch in name
     )
 
@@ -143,6 +160,7 @@ def issue(folder, project, actor, name, monitor=False):
 
 def _settings(project, kid, revoked, name, monitor_since):
     # The credential and normal equipment traffic never enter this version.
+    name = _text(name)
     data = json.dumps([project, kid, bool(revoked), name, monitor_since], separators=(",", ":"))
     # Keep the original name in the revision even when a legacy key must be identified by number.
     return dict(name=name if readable_name(name) else None, monitor=monitor_since is not None, revoked=bool(revoked),
@@ -151,7 +169,7 @@ def _settings(project, kid, revoked, name, monitor_since):
 
 def _review(db, project, kid):
     row = db.execute("""
-        select k.revoked,c.name,c.monitor_since from keys k
+        select k.revoked,cast(c.name as blob),c.monitor_since from keys k
         left join key_settings c on k.id=c.id where k.project=? and k.id=?
     """, (project, kid)).fetchone()
     return _settings(project, kid, *row) if row else None
@@ -194,13 +212,23 @@ def configure(folder, project, kid, actor, name, monitor, *, expected=None):
         return True
 
 
-def resume(folder, project, kid, actor):
+def error_number(folder, kid):
+    """The number of this key's last error (0 for none): what a person who resumes the line now can have seen."""
+    with connect(folder) as db:
+        row = db.execute("select number from key_errors where id=?", (kid,)).fetchone()
+    return row[0] if row else 0
+
+
+def resume(folder, project, kid, actor, *, seen):
+    """Clear the errors up to number ``seen``. An error found since then stays, and the line is not resumed."""
     with connect(folder) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
             return False
         now = time.time()
-        db.execute("update key_errors set at=?,message=null where id=?", (now, kid))
+        if db.execute("select 1 from key_errors where id=? and message is not null and number>?", (kid, seen)).fetchone():
+            raise ApiV2Error(409, "inference_busy", "재개를 확인하는 동안 새 오류가 발생했습니다. 오류를 확인한 뒤 다시 재개하십시오.")
+        db.execute("update key_errors set at=?,message=null,found=null where id=?", (now, kid))
         db.execute("update key_settings set monitor_since=? where id=? and monitor_since is not null", (now, kid))
         audit(db, kid, project, "resumed", actor)
         return True
@@ -222,13 +250,13 @@ def list_keys(folder, project, limit=100, offset=0):
 
     with connect(folder) as db:
         rows = db.execute("""
-            select k.id,k.revoked,s.creator,s.created,s.last_used,s.total,c.name,c.monitor_since
+            select k.id,k.revoked,cast(s.creator as blob),s.created,s.last_used,s.total,cast(c.name as blob),c.monitor_since
             from keys k join key_stats s on k.id=s.id
             left join key_settings c on k.id=c.id
             where k.project=? order by s.created desc,k.id limit ? offset ?
         """, (project,limit,offset))
         return [
-            dict(id=kid, createdBy=actor, createdAt=timestamp(created), scope="line_inference",
+            dict(id=kid, createdBy=_text(actor, "replace"), createdAt=timestamp(created), scope="line_inference",
                  lastUsedAt=timestamp(last_used), useCount=count,
                  **_settings(project, kid, revoked, name, monitor_since))
             for kid, revoked, actor, created, last_used, count, name, monitor_since in rows
@@ -268,8 +296,19 @@ def key_name(folder, kid):
     """The equipment name a key has now: None for a key of an earlier version that has none, or one whose
     stored name cannot be shown."""
     with connect(folder) as db:
-        row = db.execute("select name from key_settings where id=?", (kid,)).fetchone()
-    return row[0] if row and readable_name(row[0]) else None
+        row = db.execute("select cast(name as blob) from key_settings where id=?", (kid,)).fetchone()
+    name = _text(row[0]) if row else None
+    return name if readable_name(name) else None
+
+
+def only_key(folder, project, kid):
+    """No other line key was ever issued for this project; a revoked key counts as one."""
+    with connect(folder) as db:
+        return not db.execute("select 1 from keys where project=? and id<>? limit 1", (project, kid)).fetchone()
+
+
+# Line keys whose latest photo could not be noted, and when it arrived. In memory: the store itself is what failed.
+unrecorded: dict[str, float] = {}
 
 
 def record_photo(folder, kid, model, received_at):
@@ -284,20 +323,45 @@ def record_photo(folder, kid, model, received_at):
 
 
 def set_error(folder, kid, at, message):
+    """``at``: when the request arrived. An error always stands from the moment it is found, also when its request
+    arrived before a resume or before a photo that went well. A photo that went well (``message`` None) clears an
+    error only if it arrived after the error was found."""
     with connect(folder) as db:
-        db.execute("""insert into key_errors values(?,?,?) on conflict(id) do update
-                      set at=excluded.at,message=excluded.message where excluded.at>=key_errors.at""",
-                   (kid, at, message))
+        if message is None:
+            db.execute("""insert into key_errors(id,at) values(?,?) on conflict(id) do update
+                          set at=excluded.at,message=null,found=null
+                          where excluded.at>=case when key_errors.message is null then key_errors.at
+                                                  else coalesce(key_errors.found,key_errors.at) end""", (kid, at))
+        else:
+            db.execute("""insert into key_errors values(?,?,?,?,1) on conflict(id) do update
+                          set at=excluded.at,message=excluded.message,found=excluded.found,number=key_errors.number+1""",
+                       (kid, at, message, time.time()))
 
+
+DAMAGED_ERROR = "저장된 오류 내용을 읽을 수 없습니다."
+
+
+def _shown(raw, instead):
+    """The stored text, or ``instead`` when it is damaged: nothing of a damaged text reaches a screen or a notice."""
+    try:
+        return _text(raw, "strict")
+    except UnicodeDecodeError:
+        return instead
 
 
 def input_sources(folder, project):
+    """Every line of the project. One whose name or error cannot be read is listed and says so: its alerts, and those of
+    the others, leave as before."""
     if not (folder.parent / "line-keys.sqlite").is_file():
         return []
     with connect(folder) as db:
-        return db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,i.model,c.name,e.message
+        rows = db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,cast(i.model as blob),
+                                    cast(c.name as blob),cast(e.message as blob)
                              from keys k join key_stats s on k.id=s.id
                              left join key_input i on k.id=i.id
                              left join key_errors e on k.id=e.id
                              left join key_settings c on k.id=c.id
                              where k.project=? order by s.created,k.id""", (project,)).fetchall()
+    return [(kid, revoked, armed, last, _text(model, "replace"),
+             _shown(name, f"이름을 읽을 수 없는 라인 {kid[:8]}"), _shown(error, DAMAGED_ERROR))
+            for kid, revoked, armed, last, model, name, error in rows]

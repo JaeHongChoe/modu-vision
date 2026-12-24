@@ -52,10 +52,12 @@ def open_gate(project_dir, project_id, model):
             scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
             save_scores(Path(project["models_dir"]) / model, scores)
         state[drift_watch.SETTINGS] = dict(drift_watch.settings(state), holdAt="off")
+    # The scores are one of the files that do not change once a model is designated (model_binding). This model stands
+    # for one that was designated with them, so the project records its files as they are now.
     files = model_binding.identity(project, model)
     with store.transaction(project) as state:
-        if state.get("activeModelId") == model:
-            model_binding.record(state, model, files, "designation")
+        assert model_binding.recorded(state, model), "the model is not designated"
+        model_binding.record(state, model, files, "designation")
     state = store.read_state(project)
     assert designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] \
         == "stored_evaluation", "the saved evaluation does not meet the minimum"

@@ -764,6 +764,28 @@ def test_the_package_uses_an_accelerated_runtime_only_after_its_own_check_passes
     assert module.predict(photo, runtime="openvino")["runtimeFallback"] == "check_outdated"
 
 
+def test_an_accelerated_verdict_of_a_package_is_marked_whatever_the_model(package):
+    """Review of 2026-12-23: the package of the operating model gave accelerated verdicts without the mark."""
+    from backend.api.v2.display_names import TRIAL_NOTICE
+    module, folder, photos = package
+    path = folder / "metadata.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    del meta["trial"], meta["trialNotice"]  # as the package of the operating model
+    meta["policy"]["suspendOK"] = False
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    photo = next(photos.iterdir())
+    reference = module.predict(photo)
+    fallback = module.predict(photo, runtime="openvino")
+    assert "trial" not in reference and fallback == dict(reference, runtime="cpu", runtimeFallback="not_checked")
+    report = module.check("openvino", photos)
+    assert report["state"] == "passed" and report["notice"] == "비교 측정 기록 · 현장 판정 아님"
+    assert json.loads((folder / module.CHECK).read_text(encoding="utf-8"))["notice"] == report["notice"]
+    for photo in photos.iterdir():
+        accelerated = module.predict(photo, runtime="openvino")
+        assert accelerated["runtime"] == "openvino" and accelerated["verdict"] != "OK"
+        assert accelerated["trial"] is True and accelerated["trialNotice"] == TRIAL_NOTICE
+
+
 def test_exported_classifier_replays_reject_stop(server, model, package, monkeypatch):
     import io
     import zipfile
@@ -815,6 +837,51 @@ def test_the_package_checks_and_runs_the_same_masked_photos(package, monkeypatch
     standard = module.predict(photo)
     assert standard["inspectionRegion"]["revision"] == 2
     assert module.predict(photo, runtime="openvino") == dict(standard, runtime="openvino")
+
+
+@pytest.mark.parametrize("suspended", [True, False])
+def test_the_package_answers_a_hidden_area_like_the_product(package, monkeypatch, suspended):
+    """No pass while something is hidden from the model, whatever metadata.json says about automatic passes."""
+    from PIL import Image
+
+    module, folder, photos = package
+    meta = folder / "metadata.json"
+    payload = json.loads(meta.read_text(encoding="utf-8"))
+    payload["policy"]["suspendOK"] = suspended
+    corner = {"kind": "rect", "points": [[0, 0], [0.1, 0.1]]}
+
+    def answers(handling):
+        payload["inspectionRegion"] = {"revision": 3, "outside": "review", "include": [],
+                                       "exclude": [dict(corner, handling=handling)]}
+        meta.write_text(json.dumps(payload), encoding="utf-8")
+        return [module.predict(photo) for photo in (good, bad)]
+
+    good, bad = photos / "good.png", photos / "bad.png"
+    Image.new("RGB", (64, 64), (0, 255, 0)).save(good)
+    Image.new("RGB", (64, 64), (255, 0, 0)).save(bad)
+    passed, failed = answers("review")
+    assert passed["prediction"] in payload["policy"]["normal"] and passed.get("reason") != "inspection_region_hidden"
+    assert failed["verdict"] == "NG"
+    held, failed = answers("mask")
+    assert (held["verdict"], held["reason"]) == ("REVIEW", "inspection_region_hidden")
+    assert held["inspectionRegion"]["heldVerdict"] == ("REVIEW" if suspended else "OK")
+    assert failed["verdict"] == "NG" and "reason" not in failed and "heldVerdict" not in failed["inspectionRegion"]
+    assert module.check("openvino", photos)["state"] == "passed"
+    assert module.predict(good, runtime="openvino") == dict(held, runtime="openvino")
+    # Not a pass candidate: it keeps its own answer.
+    monkeypatch.setattr(module, "_predict", lambda *_: dict(prediction="good", confidence=.1, verdict="REVIEW"))
+    assert "reason" not in module.predict(good)
+    # A patch model never passes by itself and marks what would.
+    monkeypatch.setattr(module, "_predict", lambda *_: dict(candidates=[], score=.1, verdict="REVIEW", verdictAtThreshold="OK",
+                                                            reason="automatic_pass_suspended"))
+    held = module.predict(good)
+    assert (held["reason"], held["inspectionRegion"]["heldVerdict"]) == ("inspection_region_hidden", "REVIEW")
+    # The runtime check compares what the two runtimes would have said, as the server does.
+    if not suspended:
+        monkeypatch.setattr(module, "_predict", lambda photo, crop, meta, root: dict(
+            prediction="good", confidence=.9, verdict="OK" if module._providers != ["CPUExecutionProvider"] else "REVIEW"))
+        monkeypatch.setitem(module.RUNTIMES, "openvino", ("OpenVINOExecutionProvider", {}))
+        assert module.check("openvino", photos)["reasons"] == ["lenient_verdict"]
 
 
 @pytest.mark.parametrize("marker,reason", [("modu.enhanced", "derived_image"), ("modu.synthetic", "synthetic")])

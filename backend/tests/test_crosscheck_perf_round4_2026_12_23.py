@@ -24,6 +24,8 @@ from backend.tests.test_watch_replaced_photos import (
     digest, digests, inbox, picture, rewrite, same_size, unsecured,  # noqa: F401
 )
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 
 @pytest.fixture
 def classifier(station, monkeypatch):
@@ -232,7 +234,6 @@ def test_stopped_without_copy_then_handled(unsecured, quiet_watch):
     assert csv.status_code == 200 and "part.png" in csv.text and "재검" in csv.text
 
 
-@defect("D4: a stop between scoring and publication still permits a line pass")
 def test_line_stop_before_commit(classifier, station, monkeypatch):
     project, mid, root = classifier
     write_model(root, (0, 9))
@@ -366,7 +367,6 @@ def test_legacy_map_trust_begins_at_first_read(classifier, tmp_path):
     assert exc.value.code == "score_map_changed"
 
 
-@defect("C5: a failed activity update prevents delivery of a recorded reject")
 def test_replay_after_activity_write_failure(station, monkeypatch):
     from backend.api.v2 import line_keys
     from backend.tests.test_review_claude_perf_2026_12_22 import REJECT

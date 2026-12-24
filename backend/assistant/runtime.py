@@ -140,6 +140,7 @@ TITLES = dict(
     audit_enhancement="검증·시험 사진의 보정 전후 판정 비교",
     home_summary="시작 화면 요약",
     operations_status="운영 입력과 모델 상태 확인",
+    list_pass_copies="확인할 합격 사본 목록 조회",
     photo_counts="사진과 이름표 수 확인",
     get_gpu_settings="GPU 허용 범위와 동시 작업 수 확인",
     server_queue="서버 작업 대기열",
@@ -588,6 +589,9 @@ class Runtime:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
                 out[k]={(self.alias(r,key) if obj["mode"]=="sorting" else key):count for key,count in v.items()}
+            elif k == "region" and isinstance(v, dict) and type(v.get("masked")) is bool:
+                # Whether something is hidden decides if anything can pass. Drawings and their free text stay here.
+                out[k] = {name: v[name] for name in ("revision", "masked", "whole") if type(v.get(name)) in (int, bool)}
             elif k == "regionDecisions" and isinstance(v, list):
                 # Providers can refer to a region only by a run-local alias, without an image fingerprint.
                 aliases = r.setdefault("region_aliases", {})

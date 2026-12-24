@@ -49,6 +49,7 @@ import { useShortcuts } from '../../components/ShortcutSheet';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
+import { PhotoWindowLink } from '../../components/PhotoWindowLink';
 import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
@@ -683,7 +684,7 @@ export function ReviewMode({
       </Card>
     );
 
-  const { tone, text: word, waiting } = rowVerdict(row, sorting);
+  const { tone, text: word } = rowVerdict(row, sorting);
   const regionMode = blind
     ? 'blind'
     : !view || inspectionOutlines(row).offset === null
@@ -1129,11 +1130,7 @@ export function ReviewMode({
                 ) : confirmed ? (
                   <>
                     <span className="decide-saved">
-                      {(waiting && row.recordedVerdict ? RF.saidLine : RF.decidedLine)(
-                        waiting && row.recordedVerdict ? decisionWord(row.recordedVerdict) : word,
-                        person(row.reviewer),
-                        formatTimeOfDay(row.reviewedAt),
-                      )}
+                      {RF.decidedLine(word, person(row.reviewer), formatTimeOfDay(row.reviewedAt))}
                       <span className="saved-mark">
                         <CheckIcon size={14} /> {RF.saved}
                       </span>
@@ -1327,14 +1324,9 @@ export function ReviewMode({
               {view && Math.max(view.width, view.height) > 2560 && (
                 <p className="small">{M.inspectPixels(view.width, view.height)}</p>
               )}
-              <a
-                className="small"
-                href={urls.image(row.id, false, 2560)}
-                target="_blank"
-                rel="noreferrer"
-              >
+              <PhotoWindowLink href={urls.image(row.id, false, 2560)} name={row.name}>
                 {M.openPreview}
-              </a>
+              </PhotoWindowLink>
             </>
           )}
           {opinion?.exactLine && (

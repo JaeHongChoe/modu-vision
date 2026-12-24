@@ -18,7 +18,7 @@ import type { EffectiveAccess, OperationsStatus, ValidationFacts } from './gener
 import type { PassEvidence } from './passEvidence';
 import type { RoutingForecast } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
-import type { PassCopyAcknowledgement, ReviewedCriterionChange } from './generated';
+import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
 import type { MemberAllowances, FieldSettings, FieldSettingsChange } from './generated';
 import type {
   LastTraining,
@@ -790,10 +790,38 @@ export class AllowedFolderInUse extends ApiError {
       project: string;
       watch: boolean;
       importing?: boolean;
+      copying?: boolean;
       folders: string[];
     }[],
   ) {
     super('allowed_folder_in_use', message);
+  }
+}
+
+/** 합격 폴더에 남아 있을 수 있는, 합격을 거둔 사진의 사본 한 장 */
+export type WithdrawnCopy = {
+  project: string;
+  projectId: string;
+  run: string;
+  photoId: number;
+  file: string;
+  name: string | null;
+  folder: string;
+  at: string;
+};
+
+/**
+ * 합격을 거둔 사진의 사본이 합격 폴더에 남아 있을 수 있어 등록 해제를 거절했다.
+ * copies는 이 목록을 가리키는 값이다. 처리 내용을 적어 해제할 때 그대로 돌려보낸다.
+ */
+export class WithdrawnCopiesRemain extends ApiError {
+  constructor(
+    code: string,
+    message: string,
+    readonly items: WithdrawnCopy[],
+    readonly copies: string,
+  ) {
+    super(code, message);
   }
 }
 
@@ -1036,6 +1064,8 @@ export interface Api {
   retryOperationalAlert(projectId: string, deliveryId: number): Promise<void>;
   /** 합격 폴더에 없던 사본을 담당자가 확인했다는 기록을 남긴다. 기록하면 운영 현황의 알림에서 빠진다. */
   acknowledgePassCopies(projectId: string, input: PassCopyAcknowledgement): Promise<void>;
+  /** 운영 현황의 사본 목록에서 offset부터 다음 쪽 */
+  listPassCopies(projectId: string, offset: number): Promise<PassCopyIssues | null>;
   /** 업데이트가 끄거나 되돌린 자동 합격 설정의 알림을 담당자가 읽었다고 기록한다. 기록하면 운영 현황에서 빠진다. */
   acknowledgeUpgradeNotices(projectId: string): Promise<void>;
   /** 운영 모델 지정 이력 (최근 것부터) */
