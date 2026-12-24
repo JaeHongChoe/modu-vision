@@ -22,7 +22,7 @@ Kinds of action (``kind``):
 - ``region``: a person's answer to one region of an inspected photo (``evidenceHash``): a defect (``verdict`` NG) or
   no defect (none). It is no row of the photo's history: ``photo_history`` puts it at its place among the actions.
 - ``legacy``: an entry written by an earlier version whose meaning cannot be recovered. What that version
-  stored after it (``state``) stands, never as a pass.
+  stored after it (``state``) stands, never as a pass. ``plain``: the entry itself was a plain decision (``opinions``).
 
 The rules (a defective part is never passed; more review is acceptable):
 
@@ -30,7 +30,8 @@ The rules (a defective part is never passed; more review is acceptable):
    have no standing statement on the item: what they had said before the undone action is history as well and counts
    nowhere, neither a good nor a reject, until they state it again. What other people said is untouched. Two things
    are no such statement and stay: a repeated reject its author still holds on the original (rule 11), and what an
-   earlier version left standing in a history this version cannot read.
+   earlier version left standing in a history this version cannot read. (Versions of 2026-12-21 let a person's own
+   earlier reject stand again after their undo; such an item is a re-check now, until somebody states a verdict.)
 2. A reject keeps the item out of pass until its own author undoes or changes it, or until a manager settles
    it (``settle``: an explicit action with a written reason, kept in the history). A pass by anyone else,
    with or without override, is a disagreement with that reject: the item waits for a person, with both
@@ -57,16 +58,19 @@ The rules (a defective part is never passed; more review is acceptable):
 7. An agreement counts only when both people can be identified (each account name is present and not empty
    after trimming), they differ after trimming, it comes from a different person than the decision it
    confirms (``two_people``) and the second person's own verdict is that decision; otherwise the decision still
-   waits for its second person.
+   waits for its second person. (Versions before 2026-12-20 stored an agreement by the decision it named, without a
+   verdict beside it: ``review_claims.earlier_answer``.)
 8. (Merged into rule 6.)
 9. A line record whose first answer was a reject is a reject for ever (``line``). The part went to the reject side
    and its number may already belong to another part, which the server cannot know. What people do on such a record
    changes opinions and evidence only, and nothing on it waits for anybody; the part is inspected again with a new
    request. A record of which nobody can say what the line was first told (``firstAnswerUnknown``) is never a pass.
-10. An entry without an actor matches nothing: no undo and no later decision takes it back or replaces it.
+10. An entry without an actor matches nothing: no undo and no later decision takes it back or replaces it. An entry of a
+    line record that nobody can read is one, whomever it names (``line_events``).
 11. A repeated reject is the word of the person who gave it: on a photo that repeats it, someone else's pass is a
     disagreement with it as on the original photo. Its author can take it back here, and it ends when they no longer
-    hold it on the original (``repeat_ended``).
+    hold it on the original (``repeat_ended``). The photo is a re-check then, never the model's answer again. (Versions
+    until 2026-12-17 went on showing the reject.)
 12. Nothing is a pass while a defect opinion counts (``opinions.defect_opinion_stands``): the last question of ``fold``.
 13. A region a person confirms as a defect is their defect opinion on the photo (``opinions``): the photo is no pass,
     also not the automatic one. Taking such a region back is an undo (rule 6): no pass stands again by it, not a
@@ -135,7 +139,7 @@ def objects(event):
                 and not event.get("sorting"))
     if kind == LEGACY:
         state = event.get("state") or {}
-        return ((state.get("decision") == "NG" and not state.get("sorting"))
+        return bool(event.get("unread")) or ((state.get("decision") == "NG" and not state.get("sorting"))
                 or state.get("humanVerdict") == "NG" or state.get("verdict") == "불합격")
     return False
 
@@ -270,7 +274,8 @@ def fold(events):
                 current = dict(current, kind="returned", decision=None, agreed=None, by=event, over=over)
         elif kind == LEGACY:
             state = event.get("state") or {}
-            objections = {_key(state.get("reviewer") or event.get("actor"), event): event} if objects(event) else {}
+            objections = {_key(None if event.get("unread") else state.get("reviewer") or event.get("actor"), event):
+                          event} if objects(event) else {}
             current = dict(current, kind="legacy", decision=None, agreed=None, by=event)
         if settled is not None and (event is settled or current["kind"] == "disputed"):
             against = _defects_that_count(said[:said.index(event) + 1])
@@ -521,11 +526,21 @@ def _legacy_photo(out, state, base):
 
 # ------------------------------------------------------------------ line records
 
+def line_history(item):
+    """The entries of a line record. A history that is no list is one entry that nobody can read (J6-6)."""
+    history = item.get("overrideHistory")
+    return history if isinstance(history, list) else [] if history is None else [history]
+
+
 def line_events(item):
     """The line record's history as actions. Entries of earlier versions are read as what they were when
     that is certain; an undo or disagreement entry that cannot be read so ends in a ``legacy`` action that
-    keeps what was stored (``legacyState``)."""
-    history = item.get("overrideHistory") or []
+    keeps what was stored (``legacyState``). An entry that nobody can read (``unread``) could have been a reject: it is
+    a word of nobody against passing, which no person's good ends and a manager settles, as the reject of nobody that a
+    start writes for a record it could not read. (A line record has no inspection to be written again from.)"""
+    from . import history_entries
+
+    history = line_history(item)
     events = []
     barrier = item.get("legacyState")
     for index, entry in enumerate(history):
@@ -533,14 +548,18 @@ def line_events(item):
         rev = entry.get("revision") if readable and type(entry.get("revision")) is int else index + 1
         event = dict(rev=rev, actor=entry.get("actor") if readable else None,
                      at=entry.get("at") if readable else None, seq=None)
+        unread = not history_entries.of_line(entry, index + 1)   # no version wrote this
         if barrier and index + 1 == barrier.get("revision"):
-            events.append(dict(event, kind=LEGACY, state=barrier.get("state") or {},
-                               previous=entry.get("previous") if readable else None))
+            said = not unread and entry.get("event") is None and entry.get("secondCheck") != "disagreed"
+            events.append(dict(event, kind=LEGACY, state=barrier.get("state") or {}, unread=unread,
+                               previous=entry.get("previous") if readable else None, plain=entry.get("decision") if said else None))
             continue
-        if not readable:
-            # An entry that cannot be read at all: what it did is unknown, so the record waits for a person
-            # (it is never read as if nothing had happened).
-            events.append(dict(event, kind=LEGACY, state=None))
+        if unread:
+            # Where it is a reject it stays one, and like any word nobody can read it is nobody's: also the person it names
+            # does not take it back alone.
+            event.update(rev=index + 1, actor=None)
+            rejected = readable and entry.get("decision") == "NG" and entry.get("event") in (None, "decision", "settlement")
+            events.append(dict(event, kind=DECIDE, verdict="NG") if rejected else dict(event, kind=LEGACY, state=None, unread=True))
             continue
         kind = entry.get("event")
         act = entry.get("act")
@@ -604,11 +623,13 @@ def line(item, *, source_stands=True, contradicted=False):
     entry: a pass on a rejected record may be stored as a decision or as a disagreement with the reject."""
     out = _line_stands(item, source_stands=source_stands, contradicted=contradicted)
     base = line_base(item)
+    if out["verdict"] == LABEL["OK"] and out["humanVerdict"] and not _signed(out["standing"]):
+        out.update(verdict=LABEL["REVIEW"], reasons=[LEGACY_HELD], humanVerdict=None, lineSecondCheck=None)
     if out["verdict"] == LABEL["OK"]:
         reason = (FIRST_ANSWER_UNKNOWN if first_answer_unknown(item) else
                   CAPTURE_UNPROVEN if capture_unproven(item) else None)
         if reason:
-            out.update(verdict=LABEL["REVIEW"], reasons=[reason])
+            out.update(verdict=LABEL["REVIEW"], reasons=[reason], carriedDecision=None, decisionSourceRun=None)
             if reason == FIRST_ANSWER_UNKNOWN:
                 out["humanVerdict"] = None   # no verdict of a person confirms a record nobody can place
     if base["verdict"] == LABEL["NG"]:
@@ -619,7 +640,19 @@ def line(item, *, source_stands=True, contradicted=False):
     return out
 
 
+def _signed(standing):
+    """Does a person's pass that stands on a line record say who gave it and when, and who agreed and when? A settled one
+    rests on the other goods as well: two people outweigh a reject (rule 12)."""
+    from .history_entries import says, timed
+
+    behind = [event for event in (standing["decision"], standing["agreed"]) if event is not None]
+    if behind and behind[0]["kind"] == SETTLE:
+        behind += [event for event in standing["events"] if says_good(event) and event["rev"] not in standing["undone"]]
+    return all(says(event.get("actor")) and timed(event.get("at")) for event in behind)
+
+
 CAPTURE_FIELD = "capture"   # what ``capture_unproven`` reads, for a query that loads single fields of a record
+CAPTURE_FIELDS = f"'source',json_extract(body,'$.source'),'{CAPTURE_FIELD}',json_extract(body,'$.{CAPTURE_FIELD}')"
 
 
 def capture_unproven(item):
@@ -668,6 +701,8 @@ def word_after_reject(item, standing):
     for event in standing["objections"].values():
         if event["kind"] != LEGACY:
             words.add("review" if event["kind"] == DISAGREE else "reject")
+        elif event.get("unread"):
+            words.add("review")
         elif "NG" in ((event.get("state") or {}).get("humanVerdict"), (event.get("state") or {}).get("decision")):
             words.add("reject")   # an earlier version kept a person's reject; its first answer is nobody's word
     if words:
@@ -779,6 +814,11 @@ def _line_stands(item, *, source_stands, contradicted):
             out.update(verdict="재검", reasons=[standing["returned"].get("reason") or SOURCE_CHANGED],
                        carriedDecision=None, decisionSourceRun=None, copyState="withdrawn")
     return out
+
+
+def passed_unproven(item):
+    """A person passed such a record: their opinion is kept, and it is no pass and no good part in any count."""
+    return item.get("humanVerdict") == "OK" and capture_unproven(item)
 
 
 def _last_pending(events, before):

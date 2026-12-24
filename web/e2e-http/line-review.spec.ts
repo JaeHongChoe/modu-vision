@@ -8,7 +8,13 @@ import { api, call } from './site-helpers';
 // 첫 누름은 서버에 아무것도 기록하지 않는다. 불합격은 한 번에 기록된다. 라인 사진은 line_review_fixture가 기록한다.
 
 // 비동기로 실행한다: 동기 실행이 이벤트 루프를 막는 동안 서버가 닫은 유휴 연결을 다음 요청이 다시 쓰지 않게 한다.
-const seedLine = async (project: string, count: number, withoutPhoto = 0, damaged = 0) =>
+const seedLine = async (
+  project: string,
+  count: number,
+  withoutPhoto = 0,
+  damaged = 0,
+  unproven = 0,
+) =>
   JSON.parse(
     (
       await promisify(execFile)(
@@ -21,6 +27,7 @@ const seedLine = async (project: string, count: number, withoutPhoto = 0, damage
           String(count),
           String(withoutPhoto),
           String(damaged),
+          String(unproven),
         ],
         { cwd: resolve('..'), encoding: 'utf8' },
       )
@@ -265,7 +272,7 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
 
   // 판정 기록에서도 누가 무엇을 확인했는지 보인다.
   await page.goto(`/p/${id}/operate/records`);
-  await expect(page.getByText('사진 없이 부품을 직접 확인함').first()).toBeVisible();
+  await expect(page.getByText('부품을 직접 확인함').first()).toBeVisible();
   await expect(page.getByText('보관함의 부품을 꺼내 외관을 확인함').first()).toBeVisible();
 
   // 직접 요청해도 표시 없는 합격은 받지 않는다. 불합격은 한 번에 기록된다.
@@ -362,4 +369,54 @@ test('보관한 사진을 읽을 수 없는 라인 기록은 목록에 그렇게
   expect((sent[0] as { visibleMs: number }).visibleMs).toBeGreaterThanOrEqual(400);
   expect(await verdict()).toBe('불합격');
   expect((await queue()).items.map((item) => item.id)).toEqual(['line/' + photo]);
+});
+
+test('사진이 그 부품의 것임을 증명할 수 없는 라인 기록의 양품 의견은 저장되어도 합격이 되지 않습니다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '촬영 미증명 라인 재검',
+    task: 'classification',
+  });
+  const [photo, part] = await seedLine(id, 0, 0, 0, 2);
+  const decision = async (decisionId: string) =>
+    (
+      await api<{
+        items: { decisionId: string; verdict: string; overrideHistory: { opinion?: string }[] }[];
+      }>(`/projects/${id}/decisions`)
+    ).items.find((row) => row.decisionId === decisionId)!;
+  const review = page.locator('.review');
+  const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
+  const status = review.locator('.decide-status');
+
+  await page.goto(`/p/${id}/operate/inspect/line/${photo}`);
+  await expect(review.getByRole('img', { name: 'line-unproven-0.png' })).toBeVisible();
+  await expect(pass).toBeEnabled();
+  await pass.click();
+  await expect(pass).toHaveClass(/armed/);
+  await pass.click();
+  await expect(status).toHaveText(
+    '의견을 저장했습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  );
+  expect(await decision(photo)).toMatchObject({
+    verdict: '재검',
+    overrideHistory: [{ opinion: 'OK' }],
+  });
+
+  await page.goto(`/p/${id}/operate/inspect/line/${part}`);
+  await review.getByRole('checkbox', { name: '부품을 직접 확인했습니다' }).check();
+  await review.getByRole('textbox', { name: '확인한 내용' }).fill('외관을 확인함');
+  await pass.click();
+  await expect(pass).toHaveClass(/armed/);
+  await pass.click();
+  await expect(status).toHaveText(
+    '부품을 직접 확인한 기록을 남겼습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  );
+  expect((await decision(part)).verdict).toBe('재검');
+
+  // 판정 기록의 수정 이력도 확정이라고 적지 않는다.
+  await page.goto(`/p/${id}/operate/records`);
+  await page.getByRole('button', { name: /line-unproven-0\.png.*수정 이력 보기/ }).click();
+  await expect(page.getByText('양품 의견 (판정에 반영하지 않음)')).toBeVisible();
+  await expect(page.getByText('합격 확정')).toHaveCount(0);
 });

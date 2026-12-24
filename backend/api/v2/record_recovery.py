@@ -29,7 +29,7 @@ import sqlite3
 
 from PIL import Image
 
-from . import inspection_evidence, photo_history, verdicts
+from . import history_entries, inspection_evidence, photo_history, verdicts
 from .decision_reasons import reason_details
 from .original_input import INPUT_GUIDANCE
 
@@ -39,7 +39,7 @@ UNMATCHED = "record_unmatched"           # the row can be read, and its history 
 UNAVAILABLE = "inspection_unavailable"   # the inspection file, or the photo in it, is not there or cannot be read
 UNLINKED = "unlinked_reject"             # a reject somewhere cannot be linked to its picture
 SAID = ("event", "decision", "actor", "at")   # what makes two rows of a history the same action
-FACT = ("at", "model", "trial", "final", "human", "part", "name")
+FACT = ("at", "model", "trial", "final", "human", "part", "name", "disputed")
 # A row that is no record. For a connection that ``as_text`` was called for: a text can be JSON to SQLite and no UTF-8.
 UNREADABLE = "(coalesce(case when json_valid(body) then json_type(body)='object' end,0)=0 or not is_text(cast(body as blob)))"
 NO_TEXT = "\ufffd"   # in front of what is no UTF-8, so that nobody takes it for a record
@@ -74,6 +74,7 @@ def as_text(db, directory):
 
     db.text_factory = read
     db.create_function("is_text", 1, lambda raw: raw is None or not read(raw).startswith(NO_TEXT), deterministic=True)
+    history_entries.register(db)
 
 
 def no_text(directory):
@@ -172,10 +173,11 @@ def _line_word(db, identifier):
 
 def line_record(db, identifier, stub, fact):
     """What takes the place of a line record that cannot be read: the answer kept for its request, with the reject that
-    the index or the trends still know of (nobody can say whose: a manager settles it). The line's own answer of pass
+    the index or the trends still know of (nobody can say whose: a manager settles it), also where the record waited because
+    others said good (J6-1). The line's own answer of pass
     stands only when the trends, written with each record, say that nothing had changed it. Else a re-check."""
     original, (_, word) = line_original(db, identifier), _line_word(db, identifier)
-    rejected = word == "reject" or word is None and bool(fact) and fact["human"] == "NG"
+    rejected = word in ("reject", "disputed") or word is None and bool(fact) and (fact["human"] == "NG" or bool(fact["disputed"]))
     if original is not None:
         original.setdefault("overrideHistory", [])
         untouched = bool(fact) and word is None and fact["human"] is None and (
@@ -193,8 +195,9 @@ def line_record(db, identifier, stub, fact):
     if rejected:
         at = now()
         item.update(humanVerdict="NG", verdict=verdicts.LABEL["NG"], reasons=[DAMAGED], reasonDetails=reason_details([DAMAGED]),
-                    overrideHistory=[dict(actor=None, at=at, revision=1, event="decision", decision="NG", previous=None,
-                                          reason=None, act=dict(kind=verdicts.DECIDE, verdict="NG"))])
+                    # As a line decision is written: it has no ``event`` (``history_entries.LINE_KINDS``).
+                    overrideHistory=[dict(actor=None, at=at, revision=1, decision="NG", previous=None,
+                                          act=dict(kind=verdicts.DECIDE, verdict="NG"))])
     return item
 
 
@@ -344,8 +347,12 @@ def _rows(history):
     return [dict(zip(("revision", "event", "previous", "decision", "actor", "at"), row)) for row in history.rows]
 
 
-def _said(entry):
-    return tuple(entry.get(key) for key in SAID)
+def _same(mine, theirs):
+    """Is this entry of the ledger the photo's own row? An author or a time that is damaged there (no version writes a blank
+    or another kind) says nothing else: otherwise the person who decides the photo again would be told that its inspection
+    is the older one."""
+    return all(mine.get(key) == theirs.get(key) or key in ("actor", "at") and not (
+        isinstance(theirs.get(key), str) and theirs[key].strip()) for key in SAID)
 
 
 def newer(rows, entries):
@@ -353,11 +360,11 @@ def newer(rows, entries):
     ``parted``: the two differ from some action on, so neither is simply the older one."""
     common = 0
     for mine, theirs in zip(rows, entries):
-        if isinstance(theirs, dict) and (mine["revision"] != theirs.get("revision") or _said(mine) != _said(theirs)):
+        if isinstance(theirs, dict) and (mine["revision"] != theirs.get("revision") or not _same(mine, theirs)):
             break
         common += 1
-    known = {_said(row) for row in rows[common:]}
-    rest = [entry for entry in entries[common:] if not isinstance(entry, dict) or _said(entry) not in known]
+    rest = [entry for entry in entries[common:] if not isinstance(entry, dict)
+            or not any(_same(row, entry) for row in rows[common:])]
     return rest, bool(rest) and common < len(rows)
 
 
@@ -370,6 +377,21 @@ def is_behind(db, run, pid):
     rows = [dict(zip(("revision", *SAID), row)) for row in db.execute(
         "select revision,event,decision,actor,at from main.decisions where pid=? order by revision", (pid,))]
     return bool(newer(rows, entries)[0])
+
+
+def _believed(entry, photo):
+    """What of an entry of the ledger may be written into an inspection: the entry itself when a version wrote it
+    (``history_entries.accepted``), its place and its photo aside, which it gets anew. Of another one a reject stays, and
+    the rest is an entry nobody could read. An author or a time that is none is null."""
+    entry = dict(entry, pid=photo) if isinstance(entry, dict) else {}
+    for key, good in (("actor", history_entries.says), ("at", history_entries.timed), ("previous", history_entries.says)):
+        entry[key] = entry[key] if good(entry.get(key)) else None
+    place = entry.get("revision") if type(entry.get("revision")) is int and 0 < entry["revision"] < 2**31 else 2**31
+    if history_entries.accepted(dict(entry, revision=place), place, graded=False):
+        return entry
+    if entry.get("event") == "decision" and entry.get("decision") == "NG":
+        return dict(event="decision", decision="NG", previous=None, actor=entry["actor"], at=entry["at"])
+    return None
 
 
 def _meaning(entry, moved, model):
@@ -419,19 +441,20 @@ def _add_actions(history, entries, seq):
     before = history.standing()["objections"] if parted else {}
     moved = {}
     for index, entry in enumerate(rest):
+        number, entry = entry.get("revision") if isinstance(entry, dict) else None, _believed(entry, history.pid)
         meta = _meaning(entry, moved, photo_history.model_verdict(history.row))
         if index == len(rest) - 1:
             meta["seq"] = seq
         entry = entry if isinstance(entry, dict) else {}
-        number = _append(history, entry.get("event") or "undo", entry.get("decision"), entry.get("actor"),
-                         entry.get("at"), meta, entry.get("previous"))
-        if type(entry.get("revision")) is int:
-            moved[entry["revision"]] = number
+        place = _append(history, entry.get("event") or "undo", entry.get("decision"), entry.get("actor"),
+                        entry.get("at"), meta, entry.get("previous"))
+        if type(number) is int:
+            moved[number] = place
         if entry.get("closureReason"):
             history.db.execute("""create table if not exists decision_notes(
                 pid integer, revision integer, reason text not null, primary key(pid, revision))""")
             history.db.execute("insert or replace into decision_notes values(?,?,?)",
-                               (history.pid, number, entry["closureReason"]))
+                               (history.pid, place, entry["closureReason"]))
     # Two histories that part have no common order: a reject of either stands, as among decisions without an order.
     after = history.standing()["objections"]
     for who, word in before.items():

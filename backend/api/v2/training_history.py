@@ -254,6 +254,19 @@ def _history_state(project):
         return {"jobs": photo_pages.records(db, "jobs", "WHERE json_extract(body,'$.kind') IN ('training','search')")}
 
 
+def _scoped(request: Request, project: dict) -> Request:
+    """The request with the scope that ProjectContextMiddleware gives to a request of this project.
+
+    A collection path (the project list) names no project and has no scope. Without one the engine refuses to describe a
+    waiting training, and answers for a training that ended without this process as if there were no record of it."""
+    state = request.state
+    if getattr(state, "project_context", None) is not None and getattr(state, "scoped_project", project)["id"] == project["id"]:
+        return request
+    context = request.app.state.context_registry.context(project, getattr(state, "account_user", None))
+    return Request(dict(request.scope, path_params={"project_id": project["id"]},
+                        state=dict(request.scope.get("state") or {}, scoped_project=project, project_context=context)))
+
+
 def refresh_latest(request: Request, project: dict) -> dict | None:
     """Bring the newest run's recorded state up to date when it still looks active.
 
@@ -267,7 +280,7 @@ def refresh_latest(request: Request, project: dict) -> dict | None:
             if not needs_refresh(project, state):
                 return state
             first = top_level(project, state)[0]
-            routes._job_view(request, project, first[0], store.job_entry(project, first[0]))
+            routes._job_view(_scoped(request, project), project, first[0], store.job_entry(project, first[0]))
     except Exception:  # a project page must still load when the engine cannot be asked
         LOG.warning("Could not refresh the latest training of %s", project.get("id"), exc_info=True)
 

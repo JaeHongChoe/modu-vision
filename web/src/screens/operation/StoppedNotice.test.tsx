@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { unnamedStop } from '../../messages.smallrows';
 import { StoppedNotice } from './StoppedNotice';
 
 const stopped = {
@@ -31,4 +32,16 @@ it('역할을 확인할 수 없는 사람에게는 이름 없이 보이고, 읽�
   );
   expect(runs).toContain('읽을 수 없는 검사가 있습니다');
   expect(runs).toContain('검사 번호 a, b, c 외 1건');
+});
+
+it('이름을 받지 못한 사람에게는 누구에게 물을지 말하고, 이름을 읽는 관리자에게는 말하지 않는다', () => {
+  const unnamed = renderToStaticMarkup(
+    <StoppedNotice stopped={{ ...stopped, projectId: null, name: null }} named />,
+  );
+  expect(unnamed).toContain(unnamedStop);
+  expect(unnamedStop).toContain('관리자');
+  expect(unnamed).not.toContain('브래킷');
+  const named = renderToStaticMarkup(<StoppedNotice stopped={stopped} named />);
+  expect(named).toContain('브래킷 검사: ');
+  expect(named).not.toContain(unnamedStop);
 });

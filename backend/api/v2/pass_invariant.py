@@ -15,8 +15,7 @@ module is the second, independent check on the finished result.
 RELEASES = ("manager_release", "unverified_pass")
 RELEASE_RULES = ("manager_exception", "legacy_allowance")
 HELD = "pass_candidate_held"
-FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error",
-            "answer_unconfirmed")
+FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error")
 
 
 def decide(task, *, verdict, reason, authority, rule=None):
@@ -46,14 +45,16 @@ def enforce_line(item, task):
     """Korean-verdict item of line inference."""
     if item.get("verdict") != "합격":
         return item
-    authority = (item.get("fieldAssignment") or {}).get("passAuthority")
+    assignment = item.get("fieldAssignment")
+    assignment = assignment if isinstance(assignment, dict) else {}   # (a stored one can be damaged)
+    authority = assignment.get("passAuthority")
     rule = ((item.get("policy") or {}).get("passCriterion") or {}).get("rule")
     reasons = item.get("reasons") or [None]
     verdict, reason, _ = decide(task, verdict="OK", reason=reasons[0], authority=authority, rule=rule)
     if verdict != "OK":
         item.update(verdict="재검", reasons=[reason])
-        if "fieldAssignment" in item:
-            item["fieldAssignment"]["automaticPass"] = False
+        if assignment:
+            assignment["automaticPass"] = False
     elif reason != reasons[0]:
         item["reasons"] = [reason] if reason else []
     return item

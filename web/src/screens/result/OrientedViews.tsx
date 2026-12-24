@@ -5,17 +5,13 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Pill } from '../../components/Tag';
 import { saveBlob } from '../../domain/download';
+import { foundText } from '../../domain/resultDecision';
 import { degrees } from '../../domain/rotated';
 import { scorePercentText } from '../../domain/thresholdText';
 import { server } from '../../messages';
 import { rotated as M } from '../../messages.rotated';
 
-function pct(v: number | null) {
-  if (v === null) return M.metricsNone;
-  if (v > 0 && v < 0.001) return M.belowPointOne;
-  if (v > 0.999 && v < 1) return M.overNinetyNine;
-  return `${Math.round(v * 1000) / 10}%`;
-}
+const found = (v: number | null) => (v === null ? M.metricsNone : foundText(v, 1));
 
 /** 회전 박스 모델의 결과 지표: 위치 적중, 회전 IoU, 각도 오차. 서버가 잰 값 그대로이고 보정한 확률이 아니다. */
 export function OrientedMetricsCard({
@@ -53,8 +49,8 @@ export function OrientedMetricsCard({
             {metrics.budgets.map((b) => (
               <tr key={b.budget}>
                 <th scope="row">{M.metricsBudgetValue(b.budget)}</th>
-                <td>{pct(b.pointingRecall)}</td>
-                <td>{pct(b.iou50Recall)}</td>
+                <td>{found(b.pointingRecall)}</td>
+                <td>{found(b.iou50Recall)}</td>
                 <td>{b.meanRotatedIoU === null ? M.metricsNone : b.meanRotatedIoU.toFixed(2)}</td>
                 <td>
                   {degrees(b.angleMedian)}

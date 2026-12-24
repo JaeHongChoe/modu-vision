@@ -31,6 +31,8 @@ for (const width of [1366, 1920]) {
       // 저장된 판정 기준 60%: 놓친 불량 1장이 빨간 칸과 비용 문장, 사진 목록으로 보인다
       await expect(tile(page, 'missed')).toContainText('1장');
       await expect(tile(page, 'missed')).toHaveClass(/is-missed/);
+      // 칸과 아래 문장이 같은 비율을 쓴다: 7장 중 1장은 14.2%로 내려 쓰지 않는다
+      await expect(tile(page, 'missed')).toContainText('검증 불량 7장 중 14.3%');
       const cost = card(page).getByRole('alert');
       await expect(cost).toContainText('불량 1장이 합격 처리됩니다');
       await expect(cost).toContainText(

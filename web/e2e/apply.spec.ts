@@ -266,7 +266,7 @@ test.describe('폴더 검사', () => {
     // 판정 기준을 고르는 막대는 이 화면에 없다
     await expect(page.getByRole('slider')).toHaveCount(0);
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
-    await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('2라인 입고');
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
@@ -381,6 +381,7 @@ test.describe('폴더 검사', () => {
   }) => {
     await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
@@ -416,6 +417,7 @@ test.describe('폴더 검사', () => {
   test('중지: 확인한 뒤 멈추고, 처리하지 못한 사진을 알린다', async ({ page }) => {
     await page.goto('/p/recent-screw/operate/inspect');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     await page.getByRole('button', { name: '검사 중지' }).click();
@@ -444,6 +446,7 @@ test.describe('폴더 검사', () => {
     await page.setViewportSize({ width: 820, height: 1100 });
     await page.goto('/p/recent-screw/operate/inspect?fake=fast');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toContainText('검사를 마쳤', {
       timeout: 15_000,

@@ -24,8 +24,9 @@ from backend.tests.test_field_evidence import config, confirm
 
 def assign(db, cfg, ident, *, passed=False, rejected=False, group=None):
     assignment = evidence.assign(db, cfg, ident, group, "run", None, False, passed, photo_score=.9, rejected=rejected)
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=ident, overrideHistory=[],
-                fieldAssignment=assignment, runId="run", rowId=ident)
+                fieldAssignment=assignment, runId="run", rowId=number)
     ledger.save(db, item)
     return item
 
@@ -338,6 +339,8 @@ def _fake_predict(monkeypatch, outputs):
         with Image.open(io.BytesIO(data)) as image:
             return dict(outputs[_shade(image.convert("RGB"))], modelId=model_id, name=name)
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
 
 
 def _fake_policy(monkeypatch, threshold):
@@ -876,6 +879,7 @@ def test_role_change_between_prediction_and_publication_holds_folder_and_line(se
     monkeypatch.setattr(decision_records, "save", lambda *a: None)
     for status in ("합격", "불합격"):
         item = dict(modelId="model", verdict=status, reasons=[], policy=None, decisionSourceRun="prior")
-        line_inference.record_line(project, item, normal_revision=admitted)
+        line_inference.record_line(project, item, normal_revision=admitted,
+                                   region_revision=None, wait_limit=None, deadline=None, answering=False)
         assert item["verdict"] == "재검" and item["reasons"] == ["normal_label_changed"]
         assert not item.get("decisionSourceRun") and not item.get("fieldAssignment")

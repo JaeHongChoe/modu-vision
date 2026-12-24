@@ -37,7 +37,8 @@ def record(project_dir, project_id, model):
                         photoHash=digest, runId=run, rowId=1, name=f"reentry-{i}.png", fieldAssignment=assignment,
                         modelVerdict="REVIEW", verdict="재검", overrideHistory=[])
             ledger.save(db, item)
-            item["overrideHistory"].append(dict(at=at, decision=truth, actor="inspector"))
+            item["overrideHistory"].append(dict(pid=1, revision=1, event="decision", previous=None, at=at, decision=truth,
+                                                actor="inspector"))
             item.update(humanVerdict=truth, verdict="합격" if truth == "OK" else "불합격")
             ledger.save(db, item)
             ids.append(item["decisionId"])

@@ -16,37 +16,50 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
-def runtime_identity(root):
+def runtime_stamp(root):
+    """A cheap sign, taken for every photo, that what ``runtime_identity`` names was replaced. None (a file went away
+    meanwhile) counts as changed."""
+    from backend.engine import model_files
+    try:
+        return tuple((str(path.relative_to(root)), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
+                      stat.st_ctime_ns) for path in model_files.paths(root) for stat in [path.lstat()])
+    except OSError:
+        return None
+
+
+def runtime_identity(root, held=None):
+    """``held`` (``model_files.ModelFiles``): the model as it was read for judging, instead of the files as they are."""
     files = {}
     from backend import engine
     modules = ["inspection_session", "patch_inspection", "dense_patch", "patch_runtime", "getitune_runtime",
                "getitune_detection", "patchcore_runtime", "segmentation_runtime", "segmentation_geometry", "patchcore_tiles", "getitune_portable"]
-    sidecar = root / "model_meta.json"
-    if sidecar.is_file() and not sidecar.is_symlink() and json.loads(sidecar.read_text(encoding="utf-8")).get("enhancement"):
+    from backend.engine import model_files
+    with model_files.using(held):
+        settings = model_files.stored(root / "model_meta.json")
+    if settings is not None and json.loads(settings).get("enhancement"):
         modules.extend(["enhancement_assets", "enhancement_runtime", "enhancement_portable"])
-    if (root/"orientation.onnx").is_file():
+    if ("orientation.onnx" in held) if held is not None else (root/"orientation.onnx").is_file():
         modules.append("oriented_portable")
     sources = [Path(engine.__file__).parent / (name + ".py") for name in modules]
     sources.extend(Path(__file__).with_name(name + ".py") for name in ["routes", "segmentation", "verdict", "anomaly"])
-    models = sorted(p for p in root.glob("**/*") if p.suffix in {".onnx", ".bin", ".xml", ".pt", ".pth", ".ckpt"}
-                    or p.name in {"model_meta.json", "patchcore-input.json", "acceleration.json"})
-    if not any(path.suffix != ".json" for path in models) or any(path.is_symlink() for path in models):
+    models = model_files.paths(root)
+    if held is None and not any(path.suffix != ".json" for path in models) or any(model_files.linked(root, path) for path in models):
         return None
+    if held is not None:
+        if all(name.endswith(".json") for name in held.digests):
+            return None  # a reader without weights of its own: the ones it uses are not named here
+        files.update(held.digests)
+        models = []
     for path in models + sources:
         with path.open("rb") as stream:
             files[str(path.relative_to(root)) if path in models else path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
-    if "acceleration.json" in files:
-        # The same applied file may have been suspended by a later refusal or an interrupted recheck.
-        from backend.engine import inspection_session
-        applied = inspection_session.read_record(root)
-        files["accelerationState"] = inspection_session.record_problem(root, applied) or "active"
     versions = {}
     for name in ("onnxruntime", "onnxruntime-gpu", "numpy", "pillow", "torch", "openvino"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             pass
-    return digest([files, versions, os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")]) if models else None
+    return digest([files, versions, os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")])
 
 
 def pixel_identity(data):
@@ -165,15 +178,20 @@ def _name(run, pid):
 def history(root, created, *, trial=False, deleted=()):
     """What earlier inspections hold against a new photo, by its picture and by its name. A photo whose evidence cannot be
     read holds its name, and its picture where that is known; it never stops the inspection that asks. Neither does an
-    inspection whose file is damaged (``_by_ledger``)."""
-    from . import unstarted
+    inspection whose file is damaged or does not open (``_by_ledger``)."""
+    from . import store, unstarted
 
     records = {}
     for previous in root.parent.iterdir():
-        if (previous == root or previous.name in deleted or previous.is_symlink() or previous.name.startswith(".")
-                or not (previous / "run.sqlite").is_file()):
+        if previous == root or previous.name in deleted or previous.is_symlink() or previous.name.startswith("."):
             continue
+        there = store.run_file(previous)
+        closed = None if there else unstarted.does_not_open(previous)
+        if not there and closed is None:
+            continue   # never made, or gone
         try:
+            if closed is not None:
+                raise closed
             found = _earlier(previous, created, trial)
         except unstarted.UNREADABLE as exc:
             if unstarted.passing(exc):
@@ -188,18 +206,21 @@ def history(root, created, *, trial=False, deleted=()):
 
 
 def _by_ledger(directory, run, trial):
-    """The same of an inspection whose file is damaged, from the project's decision records: every photo of it that its
-    record does not pass holds its picture and its name. Nothing is known of its regions, so none is copied, and no pass
-    is (``carried.source_facts``). What people decided on its photos is read from the ledger in any case."""
-    from . import decision_records
+    """The same of an inspection whose file is damaged or does not open, from the project's decision records: every photo of
+    it that is no pass now holds its picture and its name. The word that a record keeps does not say that: a pass can be
+    held (``decision_records.pass_held``: nobody signed it, its second person is missing), and holds them like every
+    re-check (J4-3). Nothing is known of its regions, so none is copied, and no pass is (``carried.source_facts``). What
+    people decided on its photos is read from the ledger in any case."""
+    from . import decision_records, store
     from .record_recovery import readable
 
-    out = []
+    out, state = [], store.metadata(dict(project_dir=str(directory.parent)))[0]
     with decision_records.reading(directory) as db:
         for (body,) in db.execute("select body from mes.decisions where id>=? and id<?", (run + "-", run + ".")):
             record = readable(body)
             verdict = (record or {}).get("verdict")
-            if record is None or verdict == "합격" or str(verdict).startswith("분류 · "):
+            if (record is None or str(verdict).startswith("분류 · ")
+                    or verdict == "합격" and decision_records.pass_held(record, state) is None):
                 continue
             pixels, name, pid = record.get("pixels"), record.get("name"), record.get("rowId")
             facts = dict(fingerprint=None, pixels=pixels if isinstance(pixels, str) else None, regions=[], sourceRun=None,

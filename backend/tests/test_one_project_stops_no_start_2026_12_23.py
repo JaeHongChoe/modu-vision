@@ -30,7 +30,8 @@ from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 MEMORY = ((carried, ("_built", "_dirty", "_stale", "_behind", "_checking", "_failed", "_without_settings")),
-          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting")),
+          (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting", "_unseen", "_corrected", "_unread_runs", "_open_since",
+                         "_closed", "_withheld")),
           (pass_stops, ("_unread", "_said", "_not_started", "_beginning")), (decision_records, ("_sure",)))
 
 
@@ -49,7 +50,7 @@ class Plant:
         out = self.place / "out"
         known = set(out.iterdir())
         self.client.post(run + "/copy", json={"folder": "sorted"}).raise_for_status()
-        copy, = {path for path in out.iterdir() if not path.name.startswith(".")} - known
+        copy, = {path for path in out.iterdir() if path.is_dir() and not path.name.startswith(".")} - known
         watch = self.client.post(base + "/models/model/inspections/watch",
                                  json={"folder": f"cam{number}", "quietSeconds": .1}).raise_for_status()
         part = self.parts[name] = SimpleNamespace(
@@ -66,9 +67,14 @@ class Plant:
         until(lambda: self.client.get(part.watch).json()["processed"] > before, 30)
 
     def folder(self, part):
-        found = [path.parent.name for path in part.copy.rglob("*.png") if not path.name.startswith(".")]
-        assert len(found) == 1, found
-        return found[0]
+        """Where the copy lies. The folders are listed one after the other, so a copy that is renamed from one into the other
+        meanwhile can be in neither list, or in both: it is asked again then."""
+        for _ in range(20):
+            found = [path.parent.name for path in part.copy.rglob("*.png") if not path.name.startswith(".")]
+            if len(found) == 1:
+                return found[0]
+            time.sleep(.05)
+        raise AssertionError(found)
 
     def restarted(self, between):
         """The service stops, ``between`` happens to the files, and it starts with nothing in memory."""
@@ -357,12 +363,13 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
         plant.restarted(lambda: None)
         begin = len(rounds)
         until(lambda: len(rounds) >= begin + 3, 60)
-        until(lambda: plant.folder(odd) == REVIEW and receiver.verdicts(odd.run)[-1] == "재검", 30)
+        # ``moved`` notes a file after it has moved, so the folder alone does not say that the note is written.
+        until(lambda: moves and plant.folder(odd) == REVIEW and receiver.verdicts(odd.run)[-1] == "재검", 30)
         plant.refused(odd, unstarted.START)
     plant.works(plant.other)
     assert set(moves) == {REVIEW} and receiver.verdicts(odd.run)[before:] == ["재검"], (moves, rounds)
     broken.clear()
-    until(lambda: plant.folder(odd) == PASS and receiver.verdicts(odd.run)[-1] == "합격", 30)
+    until(lambda: len(moves) > 1 and plant.folder(odd) == PASS and receiver.verdicts(odd.run)[-1] == "합격", 30)
     assert moves == [REVIEW, PASS] and receiver.verdicts(odd.run)[before:] == ["재검", "합격"]
     plant.works(odd)
 

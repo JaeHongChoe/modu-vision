@@ -11,17 +11,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, designation, notice_follow, pass_stops, store
+from backend.api.v2 import decision_records, designation, drift_watch, notice_follow, pass_stops, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import held_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import (
-    LATER, PASS, REJECT, REVIEW, Case, another_model, compared_again, hold, inspection_region, not_evaluated, passed_again, percent,
-    region_confirmed, rejected_elsewhere, second_person, undone, unlinked_reject, waiting, without_basis,
+    LATER, PASS, REJECT, REVIEW, Case, another_model, compared_again, hold, inspection_region, not_evaluated,
+    other_model_files, passed_again, percent, region_confirmed, rejected_elsewhere, second_person, undone,
+    unlinked_reject, waiting, without_basis,
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
+from backend.tests.whole_records import drawn
 
 
 @contextmanager
@@ -60,8 +62,17 @@ def announced(case):
     return len(told(case))
 
 
+def without_the_line_record(project):
+    """The fixture of the line leaves a pass of the model in the project. It changes with the settings as well
+    (``test_the_setting_reaches_the_models_pass_of_a_line``); a test about photos counts them alone."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        for table in ("decisions", "line_words", "trend_facts"):
+            db.execute(f"delete from mes.{table} where id='line-pass'")
+
+
 def photo(make):
     def made(reviewers, line, monkeypatch):  # noqa: F811
+        without_the_line_record(reviewers[3])
         case = make(Case(reviewers, monkeypatch))
         case.record_id = case.id
         return case
@@ -72,7 +83,7 @@ def line_pass(reviewers, line, monkeypatch):  # noqa: F811
     api, other, base, project = reviewers
     enable_scoring(monkeypatch, project)
     case = SimpleNamespace(api=api, other=other, base=base, project=project, monkeypatch=monkeypatch,
-                           receiver=Receiver(monkeypatch, project), record_id="line-pass")
+                           receiver=Receiver(monkeypatch, project), record_id="line-pass", send=line[1])
     decision_records.announce(case.receiver.directory, "line-pass")
     return case
 
@@ -97,6 +108,9 @@ def many(case, count):
         at, body = db.execute("select at,body from mes.decisions where id=?", (case.record_id,)).fetchone()
         for index, identifier in enumerate(ids[1:], 2):
             row = dict(json.loads(body), decisionId=identifier, rowId=index, name=f"part-{index}.png", pixels=f"picture-{index}")
+            for entry in row["overrideHistory"]:
+                if "pid" in entry:   # the entries are those of its own photo
+                    entry["pid"] = index
             db.execute("insert or replace into mes.decisions(id,at,body) values(?,?,?)", (identifier, at, json.dumps(row, ensure_ascii=False)))
             db.execute("insert into mes.notice_told(id,verdict,sure,pixels) values(?,'합격',1,?)", (identifier, row["pixels"]))
     return ids
@@ -130,6 +144,19 @@ def a_defect_was_missed(case):
     not_evaluated(case)
 
 
+def the_line_was_refused(case):
+    """The model was held, the line asked for its pass again and heard a re-check; then the hold ended."""
+    hold(case.project)
+    assert case.send().raise_for_status().json()["verdict"] == REVIEW
+    with store.transaction(case.project) as state:
+        state.pop(drift_watch.HOLD)
+
+
+def another_rule(case):
+    with store.transaction(case.project) as state:
+        state["passRuleRevision"] = state.get("passRuleRevision", 0) + 1
+
+
 def settings(**changes):
     return lambda case: case.settings(**changes)
 
@@ -149,6 +176,11 @@ TABLE = {
     "unlinked_reject": [
         ("a reject nobody can link to its photo", OWN, unlinked_reject, False),
         ("a reject nobody can link to its photo, a line answer", line_pass, unlinked_reject, False)],
+    # What the device says of its photo is the subject of ``test_line_capture_2026_12_22``.
+    "capture": [("the photo is not proven to show the part", line_pass, objects("capture"), False)],
+    "refused": [("the line was refused it, and the stop ended", line_pass, the_line_was_refused, True)],
+    "line_basis": [("another pass criterion, a line answer", line_pass, another_rule, True)],
+    "being_written": [("a stop on its way to the store", line_pass, objects("being_written"), False)],
     "basis": [("the record lost what it was judged by", OWN, without_basis, False)],
     "settings": [
         ("another operating model", OWN, another_model, True),
@@ -156,6 +188,8 @@ TABLE = {
         ("another good label", OWN, settings(normalRevision=99), True),
         ("no good label", OWN, settings(normalLabelRequired=True), True)],
     "inspection_region": [("another region", OWN, settings(**REGION), True)],
+    # The files are asked once for a photo's record: nothing at a record shows that a file was written.
+    "model_files": [("other files of the same model", OWN, other_model_files, False)],
     "change_watch": [("held by the watch", OWN, lambda case: hold(case.project), True)],
     "line": [("the line no longer passes it", line_pass, objects("line"), False)],
     "stored_evaluation": [("the evaluation no longer allows it", OWN, a_defect_was_missed, False)],
@@ -274,6 +308,7 @@ def test_the_last_notice_says_what_the_list_says(happen, after, reviewers, line,
 
 @pytest.mark.parametrize("on", (True, False))
 def test_the_warning_before_the_setting_is_changed_names_the_notices(on, reviewers, line, monkeypatch):  # noqa: F811
+    without_the_line_record(reviewers[3])
     case = Case(reviewers, monkeypatch)
     stand_in(monkeypatch, held_pass)
     case.run = upload(case.api, case.base, [f"part-{index}.png" for index in range(4)])
@@ -311,7 +346,7 @@ def caught_by_one_person(case):
         assert not field_evidence.permission(rule, field_evidence.read(db, rule["key"]))["reviewAllNormal"]
         db.execute("delete from mes.outbox")
         db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',json(?)) where id=?",
-                   (json.dumps(dict(config=rule, wouldPass=True, automaticPass=True)), case.record_id))
+                   (json.dumps(drawn(key=rule["key"], config=rule, wouldPass=True, automaticPass=True)), case.record_id))
 
 
 def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_catches(reviewers, line, monkeypatch):  # noqa: F811
@@ -341,6 +376,31 @@ def test_the_warning_counts_the_passes_of_the_model_that_rested_on_one_persons_c
     percent(case.api, case.base, 0)
     drain(case)
     assert told(case, before) == [REVIEW, PASS]
+
+
+def test_the_setting_reaches_the_models_pass_of_a_line(reviewers, line, monkeypatch):  # noqa: F811
+    """The catches of the line's model were confirmed by one person each. While they wait for their second person a new
+    request would not pass, so what the line was answered is a re-check at every exit; the dialog says so before."""
+    case = line_pass(reviewers, line, monkeypatch)
+    before = announced(case)
+
+    def ask(value):
+        said = case.api.get(case.base + "/review/settings/raise", params=dict(percent=value)).raise_for_status().json()
+        return tuple(said[key] for key in ("waiting", "fallen", "ended", "standing", "notices"))
+
+    def listed():
+        row, = [row for row in case.api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
+                if row.get("decisionId") == case.record_id]
+        return row["verdict"], row["reasons"]
+
+    assert ask(100) == (0, 1, 1, 0, 1)
+    percent(case.api, case.base, 100)
+    drain(case)
+    assert told(case, before) == [REVIEW] and listed() == (REVIEW, ["pass_candidate_held"])
+    assert ask(0) == (0, 0, 0, 1, 1)
+    percent(case.api, case.base, 0)
+    drain(case)
+    assert told(case, before) == [REVIEW, PASS] and listed()[0] == PASS
 
 
 def test_the_setting_is_followed_only_when_the_evidence_is_counted_with_it(reviewers, line, monkeypatch):  # noqa: F811

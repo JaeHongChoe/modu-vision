@@ -12,7 +12,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import designation, field_evidence, inspection, store
+from backend.api.v2 import designation, field_evidence, inspection, model_binding, store
 from backend.api.v2 import verdict as rule
 
 from .evaluation_charts_fixture import project_of
@@ -39,6 +39,12 @@ def open_gate(project_dir, project_id, model):
             scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
             (Path(project["models_dir"]) / model / "validation_scores.json").write_text(
                 json.dumps(scores), encoding="utf-8")
+    # The scores are one of the files that do not change once a model is designated (model_binding). This model stands
+    # for one that was designated with them, so the project records its files as they are now.
+    files = model_binding.identity(project, model)
+    with store.transaction(project) as state:
+        assert model_binding.recorded(state, model), "the model is not designated"
+        model_binding.record(state, model, files, "designation")
     state = store.read_state(project)
     assert designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] \
         == "stored_evaluation", "the saved evaluation does not meet the minimum"
@@ -56,7 +62,8 @@ def open_gate(project_dir, project_id, model):
                         photoHash=digest, runId=run, rowId=1, name=f"evidence-{i}.png", fieldAssignment=assignment,
                         modelVerdict="REVIEW", verdict="재검", overrideHistory=[])
             ledger.save(db, item)
-            item["overrideHistory"].append(dict(at=at, decision="NG", actor="inspector"))
+            item["overrideHistory"].append(dict(pid=1, revision=1, event="decision", previous=None, at=at, decision="NG",
+                                                actor="inspector"))
             item.update(humanVerdict="NG", verdict="불합격")
             ledger.save(db, item)
     with ledger.connection(store.v2_dir(project)) as db:

@@ -90,19 +90,20 @@ def expires_at(claim):
     return datetime.fromisoformat(claim["at"]) + CLAIM_TTL if claim else None
 
 
-_no_time = set()   # the claims whose time cannot be read and that the log named: once each, and not without end
+_unread = set()   # the claims that cannot be read and that the log named: once each, and not without end
 
 
-def _timed(item, claim):
-    """Does the claim say when it was taken? One that does not holds nobody off: its item is assigned again."""
+def _says_who_and_when(item, claim):
+    """Does the claim say who took it and when, so that its end can be computed (``expires_at``: not for a time at the end
+    of the calendar, J4-8)? One that does not holds nobody off: its item is assigned again."""
     try:
-        if datetime.fromisoformat(claim["at"]).tzinfo is not None:
+        if claim["owner"].strip() and expires_at(claim).tzinfo is not None:
             return True
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         pass
-    if item not in _no_time and len(_no_time) < 100:
-        _no_time.add(item)
-        logging.getLogger(__name__).warning("When the review item %s was taken cannot be read: it is assigned again", item)
+    if item not in _unread and len(_unread) < 100:
+        _unread.add(item)
+        logging.getLogger(__name__).warning("Who took the review item %s and when cannot be read: it is assigned again", item)
     return False
 
 
@@ -111,11 +112,55 @@ def active_claim(state, item, at=None):
     if not isinstance(claim, dict):
         # Legacy claims had no acquisition time and could otherwise block edits forever.
         return {}
-    if claim and not _timed(item, claim):
+    if not _says_who_and_when(item, claim):
         return {}
     if (at or utc_now()) >= expires_at(claim):
         return {}
     return claim
+
+
+# What a second person's answer about an inspected photo holds, exactly, as two spans of earlier versions stored it
+# (``review_queue.review_action``): from 8a602e10e (2026-12-03) on, and with ``reasons`` from 84af5fc5b (2026-12-12) until
+# 5ec5896c2 (2026-12-20), which added the second person's own ``verdict``. The published version wrote the second one.
+_ANSWER = frozenset(("id", "kind", "firstReviewer", "decision", "source", "run", "runDisplayName", "photoId", "photoName",
+                     "defectScore", "claimedBy", "claimedAt", "claimExpiresAt", "item", "action", "note", "who", "at"))
+EARLIER_ANSWERS = (_ANSWER, _ANSWER | {"reasons"})
+# The same about a photo of a trial inspection, from 89a3b7baf (2026-12-14) until 5ec5896c2, the published version included:
+# the row of the queue said ``trial: True`` as well, and the answer keeps the row. Every version that wrote it wrote ``reasons``.
+EARLIER_TRIAL_ANSWER = _ANSWER | {"reasons", "trial"}
+
+
+def _pressed(check):
+    return check["action"] in ("agree", "disagree") and check["claimedBy"] == check["who"]
+
+
+def earlier_answer(check):
+    """Was this answer stored by a version that knew no ``verdict`` of the second person? Taken by name: exactly the keys of
+    ``EARLIER_ANSWERS``, an answer of the person who held the item (nobody else could answer it). They saw the first
+    decision and pressed that they agree with it, or that they do not; the first person was refused. One of any
+    other form, with an empty verdict too, is none of these."""
+    return isinstance(check, dict) and check.keys() in EARLIER_ANSWERS and _pressed(check)
+
+
+def earlier_difference(check, trial):
+    """Is this a different opinion that such a version stored? Also in the form it had for a photo of a trial inspection, where
+    ``trial`` says that the inspection it is about is one. (An agreement in that form proves nothing: ``consents``.)"""
+    if not isinstance(check, dict) or check.get("action") != "disagree":
+        return False
+    return earlier_answer(check) or (bool(trial) and check.keys() == EARLIER_TRIAL_ANSWER and check["trial"] is True
+                                     and _pressed(check))
+
+
+def earlier_differences(state):
+    """``{inspection: its photos}`` with an ``earlier_difference`` as far as the answer says it. Whoever opens the inspection
+    or its record compares whether it is a trial one (``opinions.different``)."""
+    results, found = (state or {}).get("reviewResults"), {}
+    for key, check in results.items() if isinstance(results, dict) else ():
+        if key.startswith("second/inspection/") and earlier_difference(check, trial=True):
+            run, _, pid = key.removeprefix("second/inspection/").rpartition("/")[0].rpartition("-")
+            if run and pid.isascii() and pid.isdecimal():
+                found.setdefault(run, set()).add(int(pid))
+    return found
 
 
 def consents(check, first):
@@ -123,13 +168,15 @@ def consents(check, first):
     strictly: two account names, each present and not empty after trimming, that differ after trimming, and an
     agreement that carries the second person's own verdict, equal to the first decision. An agreement without a
     verdict of its own proves nothing (J2): it cannot be compared, and the decision waits as ``unmatched``. An
-    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``)."""
+    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``). The
+    versions that stored none are known by their exact form (R115, ``earlier_answer``): the decision they name is the one
+    agreed with."""
     from .verdicts import two_people
 
     if not isinstance(check, dict) or not two_people(first, check.get("who")):
         return False
-    return check.get("action") == "disagree" or (check.get("verdict") is not None
-                                                 and check.get("verdict") == check.get("decision"))
+    return (check.get("action") == "disagree" or earlier_answer(check)
+            or check.get("verdict") is not None and check.get("verdict") == check.get("decision"))
 
 
 def second_check_matches(check, key, jid, row):
@@ -401,7 +448,7 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
             history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
                                             tables=tables)
             outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(
-                history.actions(), run_id, pid, state)))
+                history.actions(), run_id, pid, state, spec.get("trial"))))
         except ODD:   # one photo: its pass is held, as its record says (``decision_records.current_check``)
             outcome, people = uninterpreted(dict(runId=run_id, rowId=pid)), set()
         yield pid, outcome, exclude_actor is not None and exclude_actor in people

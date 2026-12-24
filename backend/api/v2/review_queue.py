@@ -4,6 +4,7 @@ from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import json
 import logging
+import os
 import sqlite3
 from itertools import groupby, islice
 from typing import Literal
@@ -16,9 +17,9 @@ from pydantic import BaseModel, Field
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
-from . import live_copies, second_check_raise
-from .decision_reasons import reason_message
+from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
+from . import live_copies, second_check_raise, unstarted
+from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
@@ -209,8 +210,9 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
     CASE WHEN json_type(body,'$.sourceDecisionChanged')='object' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='OK' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
-    CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
-         THEN json_extract(body,'$.initialReasons[0]') ELSE json_extract(body,'$.reasons[0]') END AS reason,
+    CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending' THEN json_extract(body,'$.initialReasons[0]')
+         WHEN json_extract(body,'$.verdict')='합격' THEN '{verdicts.LEGACY_HELD}'
+         ELSE json_extract(body,'$.reasons[0]') END AS reason,
     CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
          WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN coalesce(json_extract(body,'$.overrideHistory[#-1].act.verdict'),
@@ -220,6 +222,12 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          THEN json_extract(body,'$.overrideHistory[#-1].opinion') END AS opinion,
     CASE WHEN json_extract(body,'$.source')='api' AND (json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}'
               OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
+# The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
+# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``). Not a re-check that a person has
+# passed: it stays one because nothing proves its photo (``verdicts.line``), and there is nothing left to decide.
+_LINE_WAITS = f"""source='api' AND basis IS NOT NULL AND (
+    json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
+    OR json_extract(body,'$.verdict')='합격' AND {decision_records.history_entries.UNSUPPORTED_GOOD})"""
 UNREADABLE = "unreadable"  # ``basis`` of a record whose kept photo cannot be read: decided like ``part``
 
 
@@ -249,8 +257,7 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                    json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
                    {_LINE_COLUMNS}
             FROM mes.decisions
-            WHERE source='api' AND basis IS NOT NULL
-              AND json_extract(body,'$.verdict')='재검'""")
+            WHERE {_LINE_WAITS}""")
         _unreadable_photos(db)
         db.execute("DETACH DATABASE mes")
         return
@@ -282,7 +289,7 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
                                    WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
                     THEN body END AS whole
         FROM mes.decisions
-        WHERE (source='api' AND basis IS NOT NULL AND json_extract(body,'$.verdict')='재검')
+        WHERE ({_LINE_WAITS})
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
                OR whole IS NOT NULL))""", (second_checks, second_checks))
@@ -338,9 +345,31 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         item = row("second",key,firstReviewer=first,decision=value,source=kind,**fields)
         if not review_claims.answered(state.get("reviewResults", {}).get(item["id"]), kind):
             yield item
-    run_names = {}
-    sorting_runs = set()
-    trial_runs = set()
+    run_names, specs = {}, {}
+
+    def spec_of(run):
+        """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
+        False where the file is there and cannot be read now. Such an inspection is named (``inspection_unreadable``) and
+        its photos are left out, since none can be opened; the list goes on with every other one."""
+        if run not in specs:
+            root = inspection.home(project) / run
+            specs[run] = None
+            try:
+                if not root.is_symlink() and (closed := unstarted.does_not_open(root)):
+                    raise closed
+                if store.run_file(root) and not (root.is_symlink() or os.path.islink(root / "run.sqlite")):
+                    with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True)) as run_db:
+                        specs[run] = json.loads(run_db.execute("select spec from run").fetchone()[0])
+            except unstarted.UNREADABLE as exc:
+                if unstarted.passing(exc):
+                    raise
+                leave_out(run, exc)
+        return specs[run]
+
+    def leave_out(run, exc):
+        unstarted.inspection_unreadable(project, run, exc)
+        specs[run] = False
+
     def inspections():
         # Today reads every visible project. Do not create or upgrade a decision ledger
         # on a queue read. Only absence is empty. An unreadable ledger must fail the read.
@@ -390,19 +419,20 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             legacy = db.execute("""SELECT id FROM review_items
                                    WHERE source IN ('run','watch') AND pid IS NULL ORDER BY id""")
             for run_id, members in groupby((record[0] for record in legacy), key=lambda did: _run_photo(did)[0]):
-                if run_id in unavailable:
+                if run_id in unavailable or not (spec := spec_of(run_id)):
                     continue
-                root = inspection.home(project) / run_id
-                path = root / "run.sqlite"
-                if not path.is_file() or root.is_symlink() or path.is_symlink():
-                    continue
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as old:
-                    spec = json.loads(old.execute("SELECT spec FROM run").fetchone()[0])
-                    for did in members:
-                        pid = int(did.rsplit("-", 1)[1])
-                        saved = old.execute("SELECT result FROM photos WHERE id=?", (pid,)).fetchone()
-                        score = inspection.defect_score(json.loads(saved[0]), spec) if saved and saved[0] else None
-                        db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
+                path = inspection.home(project) / run_id / "run.sqlite"
+                try:
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as old:
+                        for did in members:
+                            pid = int(did.rsplit("-", 1)[1])
+                            saved = old.execute("SELECT result FROM photos WHERE id=?", (pid,)).fetchone()
+                            score = inspection.defect_score(json.loads(saved[0]), spec) if saved and saved[0] else None
+                            db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
+                except sqlite3.DatabaseError as exc:
+                    if unstarted.passing(exc):
+                        raise
+                    leave_out(run_id, exc)
             records = db.execute("""SELECT d.id, summary, latest,
                        CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
                        d.whole
@@ -414,32 +444,26 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 run, pid = _run_photo(did)
                 if run in unavailable:
                     continue
-                root = inspection.home(project) / run
-                if not (root / pid).is_file() or not (d["verdict"] == "재검" or d["overrideHistory"] or whole):
+                if not (d["verdict"] == "재검" or d["overrideHistory"] or whole) or (spec := spec_of(run)) is False:
                     continue
+                if not store.file_there(inspection.home(project) / run / pid):
+                    continue
+                spec = spec or {}
                 if run not in run_names:
-                    path = root / "run.sqlite"
-                    run_names[run] = None
-                    if path.is_file() and not (root.is_symlink() or path.is_symlink()):
-                        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as run_db:
-                            spec = json.loads(run_db.execute("select spec from run").fetchone()[0])
-                        run_names[run] = spec.get("displayName") or display_names.run_name(spec)
-                        if spec.get("mode") == "sorting":
-                            sorting_runs.add(run)
-                        if spec.get("trial"):
-                            trial_runs.add(run)
+                    run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
                 fields = dict(run=run, runDisplayName=run_names[run], photoId=pid, photoName=d.get("name"),
                               defectScore=score)
-                if d.get("trial") or run in trial_runs:
+                if d.get("trial") or spec.get("trial"):
                     fields["trial"] = True
-                if run in sorting_runs and not d.get("sorting"):
+                if spec.get("mode") == "sorting" and not d.get("sorting"):
                     decision_records.sorting_result(d)
-                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid))
+                record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid), **{decision_records.history_entries.LAST_ONLY: True})
                 if decision_records.unmatched(record, state):
                     # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
                     # decide the photo (its first person too), and the reason says why.
                     code = decision_records.record_recovery.UNMATCHED
-                    yield row("inspection", did, **fields, reason=code, reasonText=reason_message(code))
+                    text = SAMPLE_UNREADABLE if decision_records.sample_unreadable(record) else reason_message(code)
+                    yield row("inspection", did, **fields, reason=code, reasonText=text)
                     continue
                 if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
@@ -874,6 +898,7 @@ def second_item(project, state, request, item):
 
 
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
+@line_stops.announces(lambda given: given["body"].action in ("disagree", "decide"))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
     return _act(project_id, request, body)
 
@@ -884,6 +909,7 @@ def waiting_for(db, state, jid, pid, user):
         db, state, jid, [pid], exclude_actor=user))
 
 
+@line_stops.announces(lambda given: given["body"].decision != "OK")   # it waits for the project lock itself
 def second_in_review(request, project_id, jid, pid, body):
     """The second person's decision, given in the ordinary one-by-one review of an inspection instead of from the list
     of second checks: a photo that waits for them is an ordinary re-check there. Recorded as their opinion exactly as

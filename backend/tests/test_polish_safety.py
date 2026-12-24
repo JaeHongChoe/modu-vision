@@ -6,7 +6,7 @@ import os
 
 from backend.api.v2 import decision_records, field_evidence, inspection, inspection_counts, inspection_region
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.test_field_evidence import confirm, inspect
+from backend.tests.test_field_evidence import confirm, inspect, say
 from backend.tests.test_inspection_region import LEFT_HALF, png
 from backend.tests.test_api_v2 import server
 
@@ -69,10 +69,9 @@ def test_calibration_must_use_most_recent_confirmation_not_intake(tmp_path):
     from backend.api.v2 import calibration
     with decision_records.connection(tmp_path) as db:
         for i, when, truth in ((2, 3, "OK"), (1, 4, "NG")):
-            decision_records.save(db, dict(
+            decision_records.save(db, say(dict(
                 decisionId=str(i), modelId="m", time=f"2026-01-01T00:0{i}:00Z", photoHash="same",
-                humanVerdict=truth, modelVerdict="REVIEW", prediction="good", score=.999,
-                overrideHistory=[dict(at=f"2026-01-01T00:0{when}:00Z", decision=truth)]))
+                modelVerdict="REVIEW", prediction="good", score=.999), truth, f"2026-01-01T00:0{when}:00Z"))
         if hasattr(calibration, "_same_region"):
             rows, _ = calibration.confirmed_rows(db, "m", {"good"}, {})
         else:  # Baseline contract

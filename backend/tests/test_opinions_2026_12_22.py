@@ -23,8 +23,10 @@ def entries(*acts, photo=False):
     out = []
     for index, (actor, kind, verdict, *more) in enumerate(acts):
         act = dict(kind=kind, **({"verdict": verdict} if verdict else {}), **(more[0] if more else {}))
-        row = dict(actor=actor, at=at(index), revision=index + 1, event=names[kind], act=act,
+        row = dict(actor=actor, at=at(index), revision=index + 1, act=act, previous=None,
                    decision=verdict if kind in ("decide", "agree", "settle") else None)
+        if photo or names[kind] != "decision":
+            row["event"] = names[kind]   # a decision on a line record has none
         if "opinion" in act:
             row["opinion"] = act["opinion"]
         out.append(dict(row, pid=1) if photo else row)
