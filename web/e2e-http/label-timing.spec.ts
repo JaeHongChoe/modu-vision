@@ -118,6 +118,7 @@ async function drawMissing(
 
 async function confirmDetection(page: Page, t: Tally, id: string, photoId: string) {
   if (await reviewed(id, photoId)) return;
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   t.keys++;
   await expect.poll(() => reviewed(id, photoId), { intervals: [50] }).toBe(true);
@@ -358,6 +359,7 @@ async function segQuality(
 }
 
 async function saveMask(page: Page, t: Tally, id: string, photoId: string) {
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   t.keys++;
   await expect.poll(() => reviewed(id, photoId), { intervals: [50] }).toBe(true);
