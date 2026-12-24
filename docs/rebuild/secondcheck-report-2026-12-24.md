@@ -1,6 +1,6 @@
 # Report: the last press before a part leaves (branch `fx-secondcheck-1`, 2026-12-24)
 
-Sections 1 to 7 describe the first round. The second round is section 8.
+Sections 1 to 7 describe the first round. The second round is section 8, the third section 9.
 
 Rows S178, S181, S189 and the page half of S122. Base: `rc-guard-1` at `a403cf565`.
 
@@ -152,3 +152,34 @@ The two failures of run 51461068801:
 
 - `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`: the hosted machine only, as in section 5.
 - `backend/tests/test_first_opinion_unseen_2026_12_22.py::test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck`: most likely a chance match in the test. It stores a visible time of 617 ms and then asks that the three digits "617" stand nowhere in nine answers. Those answers also carry random ids and hashes, up to about 250 characters each. A leak of the stored value would show every time. In six repeats on the development server I searched all nine answers: neither "617" nor `visibleMs` was in any of them. The hosted log cuts the answer off before the match, so I could not see the match itself. The test is not of this branch and I left it as it is; it can fail again by chance until it asks for the field instead of the digits.
+
+## 9. Third round
+
+The examiner sent `a06a087c2` back with three points.
+
+**R1. Only an agreement is told as one's own.** `secondOpinionOwn` asked who gave the latest stored second answer, not what the answer was. It is now true only when the outcome `agreed` of the decision that stands rests on an agreement the asking person gave as the second person (`agreed_by` in `review_claims.py`). In the ordinary case that is the agreement with the photo's latest decision. In every other case the photo's whole history is read, with the same reading that decides whether a settled pass is agreed.
+
+*The state the examiner named.* First person passes, second rejects in the second check, first passes again, a manager settles as a pass. Nobody gets the field now. The new test on the old code shows that the person told "이 판정에 동의했습니다" could also be the first one: their pass over the reject is stored as a second answer too.
+
+*The second state: can the answer found be an agreement with an earlier decision that no longer stands?* Yes, in two ways, and they differ:
+
+- The author of the agreement **rejected the photo afterwards** in the ordinary review. Their stored answer still says `agree`, but they hold another opinion now and the settled pass does not rest on them. The field is false. Asking only whether the answer's `action` is `agree` would have missed this one.
+- **Somebody else** disputed the pass after the agreement, and the pass was then given again and settled. The person who agreed never said otherwise, and their good is still among those the settled pass counts. The field stays true. This holds also where the goods of the two others would have been enough without theirs.
+
+A region answer changes nothing here, as before. Tests, each asking all three people on a team server: `test_nobody_who_rejected_the_photo_is_told_that_they_agreed`, `test_an_agreement_its_author_went_back_on_is_not_told_as_theirs`, `test_an_agreement_a_settled_pass_rests_on_stays_its_authors`. All three fail on the code of `a06a087c2`.
+
+**R2. The kept answer goes with the decision beside it.** While the second check is read again, the last answer stays only if the photo's decision is the same as well; otherwise the photo's own row speaks (`whileRead` in `SecondCheckNotice.tsx`). One case in `SecondCheckNotice.test.tsx` covers both directions, after an agreement and after it was taken back.
+
+**R3. The look**, on a throwaway team server with generated pictures, at 1366x768 and 1920x1080: the waiting pass as the first person; the agreement as the first person and as the person who agreed; the photo of R1 as the person who rejected it. That person now reads "확정함: 합격 · the manager's name · time" and "두 사람 확인 동의 · … · 다른 사람이 이 판정에 동의했습니다.", with the button "다른 의견으로 기록" below. The first person and the manager read the same sentence on that photo. The lines wrap inside the side panel at both sizes, and no line of the decision is cut off.
+
+**Hunks in shared files:** one changed line in `backend/api/v2/inspection.py` (`attach_second_checks`), and a comment in `inspection_contract.py`. `ReviewMode.tsx` is unchanged.
+
+R4 (the assistant's card after an agreement was taken back) goes with row R49, not here.
+
+**What I ran.** The whole backend suite was **not** run, and no check ran on the Mac. All on `248cbddb5`, the last commit with code, on the hosted lane:
+
+| What | Run | Result |
+| --- | --- | --- |
+| `test_secondcheck_undo_2026_12_24.py` (with the three new cases), `test_crosscheck_resultcounts_2026_12_22.py` | 51483191613 | 50 passed, 2 expected failures, 12 skipped (the skipped ones need modules that are not in this branch) |
+| Page checks: typecheck, lint, unit tests, build | 51483895509 | passed |
+| Team walk `second-check-undo.spec.ts` | 51484827289 | 1 passed |

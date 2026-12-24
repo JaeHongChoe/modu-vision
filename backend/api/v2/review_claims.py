@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -172,7 +173,8 @@ def photo_basis(state, jid, pid, revision):
 def agreed_by(db, state, jid, pid, revision, user):
     """Whether the outcome ``agreed`` of the decision that stands rests on an agreement ``user`` gave as the second person.
     The latest stored answer alone does not say so: it can be a reject that a settlement went past, or an agreement whose
-    author rejected the photo afterwards in the ordinary review. ``db``: the run; ``revision``: the photo's latest."""
+    author rejected the photo afterwards in the ordinary review. ``db``: the run; ``revision``: the photo's latest. A file
+    that cannot be read that way says False: one photo's sentence never fails the list it stands in."""
     results = state.get("reviewResults")
     agreed = [number for number in range(revision, 0, -1)
               if isinstance(results, dict)
@@ -185,15 +187,19 @@ def agreed_by(db, state, jid, pid, revision, user):
     from .inspection_evidence import read as details_of
 
     try:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec)
+        tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+        if not {"status_items", "decisions", "photos"} <= tables:   # as ``_check_outcomes`` and ``_settled_outcomes`` ask
+            return False
+        spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
+                                        tables=tables)
         events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state))
         mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
         if mine is None or mine.act != verdicts.AGREE:
             return False   # they said something else since, or took it back
         # A settled pass rests on people's goods (``_settled_outcomes``), any other decision on the answer to itself.
         return user in opinions.settled(events)[1] or mine.revision == (history.standing()["decision"] or {}).get("rev")
-    except ODD:
+    except (*ODD, sqlite3.Error):
         return False
 
 

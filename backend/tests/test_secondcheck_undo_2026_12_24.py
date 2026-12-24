@@ -6,6 +6,7 @@ settlement asks for. ``floor`` has a copied pass folder and ``waiting`` a receiv
 from __future__ import annotations
 
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -182,6 +183,31 @@ def test_an_agreement_a_settled_pass_rests_on_stays_its_authors(team, waiting): 
         decide(third, waiting.run, waiting.summary, SECOND, "NG", 3, override=True).raise_for_status()
 
     assert settled_pass(team, waiting, agree_then_dispute) == dict(NOBODY, second=True)
+
+    # A copy of this inspection's file without a table, or with one of another form: an answer, never an error.
+    state, jid = store.metadata(waiting.project)[0], run_id(waiting.run)
+
+    def told(*changes):
+        copy = sqlite3.connect(":memory:")
+        copy.row_factory = sqlite3.Row
+        with inspection.connection(inspection.home(waiting.project) / jid) as db:
+            db.backup(copy)
+        for change in changes:
+            copy.execute(change)
+        try:
+            return (review_claims.agreed_by(copy, state, jid, SECOND, 6, "member"),
+                    [outcome for _, outcome in review_claims._check_outcomes(copy, state, jid, [SECOND])])
+        finally:
+            copy.close()
+
+    assert told() == told("drop table run") == (True, ["agreed"])
+    assert told("drop table status_items") == (False, [])   # and nothing asks: there is no outcome
+    assert told("drop table decisions") == (False, ["unmatched"])
+    assert review_claims.agreed_by(sqlite3.connect(":memory:"), state, jid, SECOND, 6, "member") is False
+    broken = sqlite3.connect(":memory:")
+    for name in ("status_items", "decisions", "photos"):
+        broken.execute(f"create table {name}(other)")
+    assert review_claims.agreed_by(broken, state, jid, SECOND, 6, "member") is False
 
 
 def undo_photo(api, case, pid, revision=None, **said):
