@@ -82,6 +82,14 @@ def require_expected(claim, user, expected: ClaimGuard):
         raise ApiV2Error(409, "review_claim_changed", "검토 배정이 바뀌었습니다. 맡은 사람과 시각을 다시 확인하십시오.")
 
 
+def require_for_undo(claim, user, expected: ClaimGuard):
+    """An undo needs no claim: the revision it names proves that nobody acted since, and the claim taken for the decision
+    ended with it. A request that still names that claim of ``user``'s own (a page from before) is taken like one without.
+    Who holds the item now is asked as for every other action."""
+    if expected is not None and expected != "mine" and expected.claimedBy != user:
+        require_expected(claim, user, expected)
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -540,9 +548,13 @@ def end_claim(project, state, run_id, photo_id, user):
     """The claim of ``user`` on a photo of an inspection ends when the decision it was taken for is stored: from then on
     it would only keep everybody else from the photo. ``state``: as this request read it; nothing is written when it holds
     no such claim."""
+    end_claims(project, state, [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")], user)
+
+
+def end_claims(project, state, items, user):
+    """``end_claim`` for any items of the review list."""
     from . import store
 
-    items = [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")]
     if not any(active_claim(state, item).get("owner") == user for item in items):
         return
     with store.transaction(project) as now:

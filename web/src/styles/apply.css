@@ -225,13 +225,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.line-pending .line-separator {
-  display: none;
-}
-.line-pending .line-number {
-  display: block;
-}
 .line-number {
+  display: block;
   white-space: nowrap;
 }
 .line-pending th:last-child {

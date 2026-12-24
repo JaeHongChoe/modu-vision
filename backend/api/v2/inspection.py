@@ -2456,8 +2456,19 @@ class Review(BaseModel):
     partChecked: SkipJsonSchema[bool] = False
     note: SkipJsonSchema[Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]] = ""
     # How long the photo had been fully drawn on the reviewer's screen when the decision was made (ms).
-    # Recorded with the action for the review pace. It decides nothing. Absent means unmeasured.
+    # Recorded with the action; a pass reported under MIN_VISIBLE_MS is refused. Absent means unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+
+
+# A confirmation counts only after the photo has been visible this long (the screens' own guard).
+MIN_VISIBLE_MS = 400
+TOO_FAST = "사진이 화면에 나온 지 0.4초가 지나기 전의 합격은 받지 않습니다. 사진을 확인한 뒤 다시 확정하십시오."
+
+
+def refuse_hasty_pass(visible_ms, passing):
+    """A pass reported as seen for less than the minimum is refused; a reject is the safe side and is kept."""
+    if passing and visible_ms is not None and visible_ms < MIN_VISIBLE_MS:
+        raise ApiV2Error(422, "pass_too_fast", TOO_FAST)
 
 
 _review_guard = threading.Lock()
@@ -2722,7 +2733,10 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             if (failed(row) or legacy_error) and (decision == "OK" or (spec["mode"] == "sorting" and not closure_reason)):
                 raise ApiV2Error(422, "processing_failed", "처리하지 못한 사진은 합격으로 확정할 수 없습니다.")
             # A sorting class lets the part go on like a pass (verdicts.passes); a closure is a reject.
-            if not disagreement and (decision == "OK" or (spec["mode"] == "sorting" and not closure_reason)):
+            # It asks both: what the screen measured, and the server's own record that the photo was sent (``shown``).
+            passing = not disagreement and (decision == "OK" or (spec["mode"] == "sorting" and not closure_reason))
+            refuse_hasty_pass(visible_ms, passing)
+            if passing:
                 shown.require(project, user, shown.inspected(jid, pid))
         elif unseen:
             raise ApiV2Error(409, "no_decision", NOTHING_TO_UNDO)   # as on a photo nobody decided

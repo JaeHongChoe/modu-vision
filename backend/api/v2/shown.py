@@ -3,7 +3,7 @@
 A pass by a person has one of two bases (``require``), and which one counts depends on what is judged:
 
 ``photo``  The whole photo was sent to that account by this server start and at least ``MIN_SHOWN`` seconds went by
-           before the pass. It rests on this record and on nothing the client sends. It is the only basis for an
+           before the pass. This record is the server's own; nothing the client sends stands for it. It is the only basis for an
            inspected photo (first decision, second one and settlement) and for the second decision on a line record.
            It counts for the first decision on a line record too.
 ``part``   The person states that the part itself was checked and writes down what was checked. It counts for the
@@ -14,7 +14,14 @@ A pass by a person has one of two bases (``require``), and which one counts depe
            (``refuse_part``): the review page of inspected photos has no field for it. So nobody can pass an
            inspected photo that can no longer be shown.
 
-A reject needs neither: it lets no defect out. ``visibleMs`` is information for the review pace and never decides.
+A reject needs neither: it lets no defect out.
+
+A pass is asked for a second thing besides its basis: when the request says how long the photo (or the form of a record
+without one) was on screen, ``visibleMs``, and that is under 0.4 s, it is refused (``inspection.refuse_hasty_pass``, 422
+``pass_too_fast``). The two prove different things. The record above proves that the photo reached the account; a photo that
+was fetched ahead satisfies it without having been drawn. The reported time is the only thing that says how long it was
+drawn. So the page's word can make a pass harder and never easier: a long time stands for no missing photo, and a request
+without the value is unmeasured and refused for nothing.
 
 What counts as sent (``Sent``): the server handed the last byte of a full answer to the connection and the connection
 was still open then. A 304, a thumbnail, a tile or a transfer that ended early never counts. What the server cannot
@@ -52,7 +59,9 @@ START = uuid4().hex
 # A display copy with a long side below this is a list thumbnail: nobody judges a part on it.
 MIN_SIDE = 1024
 NOT_SHOWN = ("이 계정으로 사진을 연 기록이 없거나 연 지 0.4초가 지나지 않아 합격을 기록하지 않았습니다. 사진을 열어 확인한 뒤 "
-             "다시 확정하십시오. 두 번째 확인에서는 사진이 없는 기록을 합격으로 확정할 수 없습니다.")
+             "다시 확정하십시오.")
+# The second person on a record without a photo. The page says the same above the form, to everybody.
+NO_SECOND = "사진이 없는 기록은 두 번째 확인에서 합격으로 확정할 수 없습니다. 불합격으로 확정하거나 재검으로 두십시오."
 NO_PART = ("검사 사진의 판정에는 부품을 직접 확인했다는 표시나 내용을 함께 보낼 수 없어 기록하지 않았습니다. 사진을 열어 확인한 뒤 "
            "표시와 내용 없이 다시 확정하십시오.")
 PART_OFF = "이 프로젝트는 사진을 보지 않고 부품을 직접 확인한 합격을 받지 않습니다. 사진을 열어 확인하거나 불합격으로 판정하십시오."
@@ -175,7 +184,7 @@ def require_part(state, *, second):
     """A person's pass on a line record without a photo, with the statement that the part itself was checked. ``second``: a
     pass of somebody else waits for this one. Two statements about a part nobody can show are no two looks at it."""
     if second:
-        raise ApiV2Error(422, "photo_not_shown", NOT_SHOWN)
+        raise ApiV2Error(422, "photo_not_shown", NO_SECOND)
     if not part_check_allowed(state):
         raise ApiV2Error(422, "part_check_off", PART_OFF)
 

@@ -3965,6 +3965,7 @@ export type ReviewItem = {
   partId?: string | null;
   photoAvailable?: boolean | null;
   photoUnreadable?: boolean | null;
+  secondCheckOn?: boolean | null;
   automaticResult?: "합격" | "불합격" | "재검" | null;
   reasonText?: string | null;
   lineSender?: LineSender | null;

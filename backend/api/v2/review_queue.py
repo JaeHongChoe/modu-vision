@@ -84,6 +84,9 @@ class ReviewItem(ClaimView):
     # The same for a record whose kept photo cannot be read any more, which ``photoUnreadable`` says.
     photoAvailable: bool | None = None
     photoUnreadable: bool | None = None
+    # On such a record: the project's two-person check is on. The setting, the same for everybody and for every record; it
+    # says nothing about this one.
+    secondCheckOn: bool | None = None
     automaticResult: Literal["합격", "불합격", "재검"] | None = None
     reasonText: str | None = None
     # Which line sent such a record. Absent on records from before the sender was stored.
@@ -416,6 +419,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields.update(photoAvailable=False, automaticResult=automatic, reason=reason,
                                   reasonText=reason_message(reason) if reason else None,
                                   **({"photoUnreadable": True} if basis == UNREADABLE else {}),
+                                  **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
                 yield row("line", did, **fields)
             if only_line:
@@ -855,8 +859,9 @@ def second_opinion(project, state, user, row, body, blind):
     """The second person's action as it is recorded: ``agree`` or ``disagree`` with the first decision.
 
     In a blind check of an inspected photo the person sends their own ``verdict`` (``decide``) and the server
-    compares it with the first decision; ``agree`` and ``disagree`` would tell that they saw it. A pass needs the
-    server's record that this person was sent the photo, whichever way it is sent; a reject is the safe side."""
+    compares it with the first decision; ``agree`` and ``disagree`` would tell that they saw it. A pass, whichever way it
+    is sent, needs the server's record that this person was sent the photo and is refused when it is reported as seen for
+    less than the minimum; a reject is the safe side."""
     first = row.get("decision")
     inspection_check = row.get("source") == "inspection"
     passing = lambda verdict: verdict is not None and (verdict != "NG" or bool(row.get("sorting")))  # noqa: E731
@@ -872,6 +877,8 @@ def second_opinion(project, state, user, row, body, blind):
             raise ApiV2Error(409, "blind_second_check", "첫 확인자의 이름과 의견을 표시하지 않는 설정입니다. 화면을 다시 열어 판정을 고르십시오.")
         # Agreeing with a pass lets it stand; a disagreement always leaves the photo for review.
         chose_pass = body.action == "agree" and passing(first)
+    if inspection_check:
+        inspection.refuse_hasty_pass(body.visibleMs, chose_pass)
     if inspection_check and chose_pass:
         shown.require(project, user, shown.inspected(row["run"], int(row["photoId"])))
     return body
