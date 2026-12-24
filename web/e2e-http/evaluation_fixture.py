@@ -156,9 +156,11 @@ def upgrade_normal_roles(project_dir):
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     for key, labels in [("legacy", ("OK", "NG", "양품")), ("zero", ("OK", "NG"))]:
         pid = ids[key]
-        imported(api, pid, labels=labels, per_label=3)
         folder, = Path(project_dir).glob(f"*-{pid}")
         project = _load_project_unfenced(folder)
+        with store.transaction(project) as state:
+            state["labels"] = list(labels)  # The labels of its photos are older than the evaluation that names them.
+        imported(api, pid, labels=labels, per_label=3)
         with store.transaction(project) as state:
             for field in ("explicit_roles", "normalRevision", "normalLabelCleared", designation.HISTORY):
                 state.pop(field, None)
