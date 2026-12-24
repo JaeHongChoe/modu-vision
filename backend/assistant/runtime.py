@@ -13,8 +13,8 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
-from backend.api.v2 import (approval_revision, line_keys, model_version, photo_approval, photo_tags, prelabel,
-                            project_removal, read_form)
+from backend.api.v2 import (approval_revision, line_keys, model_version, pass_releases, photo_approval, photo_tags,
+                            prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.errors import ApiV2Error, storage_full
@@ -1043,6 +1043,7 @@ class Runtime:
                   operation_preview.guard_folders(name, operation),
                   operation_preview.guard_retirement(name, operation, revision),
                   transcript_preview.guard_save(name, r),
+                  pass_releases.refusing() if op["approval"] else nullcontext(),
                   decision_preview.guard_save(name, reviewed_decision, kw, revision, r.get("check_rules"))):
                 if op["approval"]:
                     payload = {**path_args, **args}
@@ -1087,6 +1088,9 @@ class Runtime:
         finally:
             staged_replay.reset(replay)
         if not response.is_success:
+            if response.status_code == 409 and response.json().get("code") == pass_releases.CODE:
+                # Somebody passed the other photo after the card was shown: nothing was stored.
+                raise own_page.releases(name, path_args, response.json()["details"])
             if name in photo_approval.TOOLS and response.status_code in (409, 422):
                 code = response.json().get("code")
                 if code in {"selection_changed", "assignment_changed", "invalid_person"}:

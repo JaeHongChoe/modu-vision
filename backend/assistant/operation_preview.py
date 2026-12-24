@@ -158,8 +158,14 @@ def _run(project, user, name, target, state):
     else:
         _require(status["state"] in ("completed", "aborted", "failed", "needs_review") and not running)
         _require(bool(archive) == (name == "delete_inspection"))
-        if name == "delete_inspection" and _holds_passes(project, jid):
-            raise own_page.unlinked_deletion()
+        if name == "delete_inspection":
+            from backend.api.v2 import lifecycle
+
+            if _holds_passes(project, jid):
+                raise own_page.unlinked_deletion()
+            found = lifecycle.deletion_releases(project, jid, state)
+            if found and found["total"]:
+                raise own_page.releases(name, target, found)
     _require(_readable(status["displayName"]) and _readable(status["modelId"]))
     _require(_readable(status["folder"]) or (not watch and status["folder"] is None))
     # The stored display name uses server time. Also send the original timestamp to match the inspection screen.

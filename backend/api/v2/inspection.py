@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, read_form, review_claims, shown, verdicts
+from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_releases, pass_stops, photo_history, read_form, review_claims, shown, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, model_kind, model_version, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
@@ -232,6 +232,10 @@ def store_busy():
 
 @contextmanager
 def review_write(project, root):
+    if pass_releases.only_asked():   # nothing is stored, and nothing follows it
+        with pass_releases.trial(project, root) as db:
+            yield db
+        return
     try:
         with store_busy(), store.project_lock(project):
             ensure_run_available(project, root.name)
@@ -2828,13 +2832,16 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                               "second_check_disagreement" if disagreement else "decision_changed", user, judged=True)
         return shown_photo(db, project, request, root, project_id, pid)
 
+    def write(db):
+        return pass_releases.checked(project, db, lambda: apply(db), own=[f"{jid}-{pid}"])
+
     # Undo and overrides (including a second-person disagreement) take their own turn.
-    if decision is None or override:
+    if decision is None or override or pass_releases.only_asked():
         inspection_counts.ensure(root)
         with review_write(project, root) as db:
-            return apply(db)
+            return write(db)
     try:
-        return _commit_review(project, root, user, apply)
+        return _commit_review(project, root, user, write)
     finally:
         # Every decision of the batch is durable once the lock is released. Each caller does its own
         # follow-up (a no-op for all but the one that queued something).
@@ -2855,7 +2862,8 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
     project, user = routes._project(request), actor(request)
     inspection_counts.ensure(root)
     carried.ensure(project)
-    with review_write(project, root) as db:
+
+    def apply(db):
         item = photo(db, pid)
         details = carry.read(db, pid)
         if (not details or details.get("inputIssue") or details.get("modelInputIssue")
@@ -2896,6 +2904,9 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         attach_earlier(db, request, jid, [result])
         current_verdicts(db, project, jid, [result], ledger=db)
         return result
+
+    with review_write(project, root) as db:
+        return pass_releases.checked(project, db, lambda: apply(db), own=[f"{jid}-{pid}"])
 
 
 @router.post(

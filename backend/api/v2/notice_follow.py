@@ -183,7 +183,7 @@ def expected(project, state, identifiers):
 
         def one(item, *given):
             try:
-                return item is not None and _passes(directory, item, *given)
+                return item is not None and passes(directory, item, *given)
             except decision_records.ODD:
                 return False   # no pass with either setting, as ``_differing`` says it
 
@@ -378,7 +378,7 @@ def _named(directory, identifier, unreadable):
             "The record %s, told as a pass, cannot be read; its receiver is told a re-check", identifier)
 
 
-def _passes(directory, item, state, stops, modes):
+def passes(directory, item, state, stops, modes):
     """Would a notice of this record say pass now (``decision_records._published``)? None: it cannot be told, or the
     record says no verdict of the part. ``state`` None: the settings are lost, and none does."""
     from . import decision_records, pass_stops, record_recovery, unstarted

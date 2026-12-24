@@ -197,7 +197,7 @@ def attach_preview(db, directory, *, private=False):
             db.commit()
         return
     db.execute("attach database ? as mes", (read_form.uri(path),))
-    if not private and _kept_names() <= {row[0] for row in db.execute("select name from mes.sqlite_master")}:
+    if not private and complete(db):
         return
     db.execute("detach database mes")
     with read_form.unsealed(db):
@@ -222,6 +222,11 @@ def _kept_names():
         _schema(db)
         return frozenset(row[0] for row in db.execute(
             "select name from mes.sqlite_master where name not like 'sqlite!_%' escape '!'"))
+
+
+def complete(db):
+    """Does the attached ledger have everything that this version keeps in one?"""
+    return _kept_names() <= {row[0] for row in db.execute("select name from mes.sqlite_master")}
 
 
 @contextmanager

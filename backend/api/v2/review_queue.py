@@ -19,7 +19,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, second_check_raise, unstarted
+from . import live_copies, pass_releases, second_check_raise, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -1031,6 +1031,8 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
             review_claims.require_records(records, verdicts.UNDO)
             if check := decision_records.check_before_save.get():
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))   # as in ``second_in_review``
+        if pass_releases.asked():
+            _agreement_releases(project, root, pid, item, user)
         with field_reviews.transaction(project) as state:
             answer = review_claims.take_answer_back(state, item, user, now())
             state["inspectionReviewRevision"] = uuid4().hex   # the evidence that rests on the agreement is counted again
@@ -1045,6 +1047,17 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
         request.state.inspection_check_state = store.metadata(project)[0]
     live_copies.settle(project, join=True)
     return True
+
+
+def _agreement_releases(project, root, pid, item, user):
+    """What would count as passed without this agreement. It holds nothing by itself; the evidence about the model rests
+    on it (``field_reviews``)."""
+    state = store.metadata(project)[0]
+    after = dict(state, reviewResults=dict(state["reviewResults"]), inspectionReviewRevision=uuid4().hex)
+    review_claims.take_answer_back(after, item, user, now())
+    with pass_releases.trial(project, root) as db:
+        pass_releases.answer(pass_releases.released(
+            project, db, lambda: field_reviews.sync(db, after), own=[f"{root.name}-{pid}"], after=after))
 
 
 def expected_records(request, jid, pid, revision):

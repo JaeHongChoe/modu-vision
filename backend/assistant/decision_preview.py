@@ -515,7 +515,7 @@ def decision_preview(core, user, name, target):
             owner = (user or {}).get("username", "process-token")
             if claimed_by_other(state, name, target, owner):
                 raise HTTPException(409, CLAIMED)
-            ident = _identifier(name, target)
+            ident, second = _identifier(name, target), False
             if name == "confirm_line":
                 with decision_records.connection(directory) as db:
                     raw = _snapshot(db, ident)
@@ -548,6 +548,9 @@ def decision_preview(core, user, name, target):
                         view["blind"] = True
                         view.pop(pass_stops.RECORDED, None)
                     _check_image(db, target, raw, view, root)
+                    second = unseen
+            if not view.get("blind"):   # that one is not offered at all
+                _refuse_release(core, project, user, state, name, target, view, second)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None
     except ApiV2Error as exc:
@@ -555,6 +558,42 @@ def decision_preview(core, user, name, target):
             raise HTTPException(422, UNAVAILABLE) from None
         raise HTTPException(exc.status, exc.message) from None
     return {"review": view, "recordDigest": _digest(raw)}
+
+
+def _refuse_release(core, project, user, state, name, target, view, second):
+    """No card for an act after which any other photo or line record counts as passed and does not now. The route itself
+    is asked (``pass_releases.asking``) and stores nothing; it asks again when it stores the approved act. ``second``: it
+    would record the decision as this person's second opinion (``review_queue.second_in_review``)."""
+    from backend.api.v2 import access, inspection, line_inference, pass_releases, read_form
+    from backend.api.v2.errors import ApiV2Error
+
+    request = Request({"type": "http", "app": core, "path_params": dict(project_id=target["project_id"]), "headers": [],
+                       "state": dict({"team_actor": user} if user else {}, scoped_project=project,
+                                     plain_reader=access.plain_reader(state, user),
+                                     inspection_archives=state.get("archivedInspections", {}))})
+    place = target["project_id"], target.get("jid"), target.get("pid")
+    try:
+        with pass_releases.asking() as question:
+            if name == "confirm_line":
+                line_inference.confirm_line(target["project_id"], target["decision_id"], line_inference.LineConfirmation(
+                    revision=target["revision"], verdict=target["verdict"]), request)
+            elif name == "review_region":
+                inspection.review_region(*place, target["index"], request, inspection.RegionDecision(
+                    decision=target["decision"], evidenceHash=target["evidenceHash"]))
+            elif name == "undo_inspection":
+                inspection.undo_inspection(*place, request, target["revision"], target["policyRevision"], view["recordedAs"])
+            elif second:
+                inspection.change_decision(request, *place, None, view["revision"], None, override=True, disagreement=True,
+                                           opinion=target["decision"])
+            else:
+                inspection.change_decision(request, *place, target["decision"], view["revision"], view["policyRevision"],
+                                           target["override"], closure_reason=target["closureReason"])
+    except ApiV2Error as exc:
+        if exc.status >= 500 or exc.code == read_form.refused().code:
+            raise
+        return   # The route refuses the act as it is asked for. It asks this again before it would store it.
+    if question.found and question.found["total"]:
+        raise own_page.releases(name, target, question.found)
 
 
 def rules_now(core, user, name, target):

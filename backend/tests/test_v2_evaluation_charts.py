@@ -471,6 +471,11 @@ def test_detection_preview_is_stricter_downwards(seeded):
     assert [r["photoId"] for r in preview["photos"]] == PIDS[:4]
     assert preview["photos"][3]["score"] is None and preview["photos"][0]["defective"] is True
     assert body["photos"][PIDS[1]]["name"] == "plate-1.png"
+    # With a stored threshold of its own the project says the same default. Its evaluation at that threshold was kept.
+    folder = Path(project_of(project_id)["models_dir"]) / MODEL
+    kept = json.loads((folder / "detection_evaluation.json").read_text(encoding="utf-8"))
+    (folder / "detection_evaluation_override.json").write_text(
+        json.dumps(dict(kept, confidenceThreshold=.7, inclusiveCutoff=True)), encoding="utf-8")
     with store.transaction(project_of(project_id)) as state:
         state["review_threshold"] = .7
     project = api.get(f"/api/v2/projects/{project_id}").json()

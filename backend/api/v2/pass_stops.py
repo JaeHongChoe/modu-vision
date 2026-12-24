@@ -187,6 +187,14 @@ class Stops:
         """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
         return self._asked(lambda: _rejected(self, self._given(record))) in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
+    def inspection(self, run):
+        """What is wrong with the file of an inspection, or None. It holds every pass that was given there."""
+        return _inspection(self, run)
+
+    def evidence_closed(self, model, config):
+        """Does what was found in the field keep the passes back that this model gave under this rule (``config``)?"""
+        return self._asked(lambda: _field(self, Pass(PHOTO, OWN, model, config=config))) is not None
+
     def _given(self, record, *, kept=True):
         """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
         re-check before (``decision_records.show_verdict``) and does not get here."""

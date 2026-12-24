@@ -1,9 +1,10 @@
 """What a person does on its own page only (R148).
 
-The assistant makes no card for an act after which an inspected part counts as passed and did not before, for the
-designation of an operating model, for a release of the automatic-pass exception, and for any value of a project setting
-under which a pass is easier than under the one in force (``settings_preview.EASIER``). The run ends with a sentence that names what was meant, and the panel
-links to the page. The sentence and the place go to the person only: neither is handed to the provider.
+The assistant makes no card for an act after which an inspected part counts as passed and did not before, the acted-on
+one or another (``releases``), for the designation of an operating model, for a release of the automatic-pass
+exception, and for any value of a project setting under which a pass is easier than under the one in force
+(``settings_preview.EASIER``). The run ends with a sentence that names what was meant, and the panel links to the page.
+The sentence and the place go to the person only: neither is handed to the provider.
 """
 from fastapi import HTTPException
 
@@ -35,6 +36,31 @@ def line_pass(decision, name, photo):
     seen = "사진을" if photo else "부품을"
     return OwnPage(f"라인 기록 ‘{name}’의 합격은 도우미에서 기록하지 않습니다. "
                    f"라인 재검 화면에서 {seen} 확인한 뒤 직접 확정하십시오.", screen="line", decision=decision)
+
+
+# What the person asked for, where it is done instead, and the word for doing it.
+RELEASING = {
+    "undo_inspection": ("이 판정을 되돌리면", "되돌리지"),
+    "review_inspection": ("이 판정을 기록하면", "기록하지"),
+    "review_region": ("이 영역의 확인 결과를 저장하면", "저장하지"),
+    "confirm_line": ("이 라인 기록의 판정을 바꾸면", "바꾸지"),
+    "delete_inspection": ("이 검사를 삭제하면", "삭제하지"),
+}
+
+
+def releases(name, target, found):
+    """``found``: what would count as passed by the act (``pass_releases.released``)."""
+    from backend.api.v2.pass_releases import told
+
+    act, refused = RELEASING[name]
+    if name == "confirm_line":
+        where, place = "라인 재검 화면", dict(screen="line", decision=target["decision_id"])
+    elif name == "delete_inspection":
+        where, place = "검사 화면", dict(screen=RUNS)
+    else:
+        where, place = "검토 화면", dict(screen="photo", run=target["jid"], photo=int(target["pid"]))
+    return OwnPage(f"{act} 지금 합격이 아닌 {told(found)}이 합격이 됩니다. 도우미에서는 {refused} 않습니다. "
+                   f"{where}에서 내용을 확인한 뒤 직접 처리하십시오.", **place)
 
 
 def designation(name):

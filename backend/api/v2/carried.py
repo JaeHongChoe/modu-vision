@@ -43,7 +43,7 @@ import sqlite3
 import threading
 import time
 
-from . import approval_revision, decision_records, history_entries, inspection_evidence, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, history_entries, inspection_evidence, live_copies, pass_invariant, pass_releases, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
 
@@ -807,6 +807,8 @@ def _identified(db, root, pid, details, rows):
 def _queued(project):
     """Called before the commit. From here until this thread has returned them itself (``flush``), no
     reader of the project's inspections skips the check for queued repeats."""
+    if pass_releases.only_asked():
+        return   # taken back at once: nothing is queued
     key = _key(project)
     keys = _mine.__dict__.setdefault("keys", set())
     with _guard:

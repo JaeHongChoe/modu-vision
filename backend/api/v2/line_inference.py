@@ -17,7 +17,7 @@ from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, pass_releases, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -1036,13 +1036,8 @@ def after_undo(item, user):
 def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
     repeats.ensure(project)  # before the ledger is reserved below
-    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
-        state = store.metadata(project)[0]
-        claim = review_claims.active_claim(state, f"line/{decision_id}")
-        review_claims.require_expected(claim, inspection.actor(request), body.expectedClaim)
-        if claim.get("owner") not in (None, inspection.actor(request)):
-            raise ApiV2Error(409, "claimed", "다른 사람이 검토 중입니다.")
-        db.execute("begin immediate")
+
+    def apply(db, state):
         row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
         item = json.loads(row[0]) if row else {}
         # A withdrawn pass can be decided even when its photo was not kept: the part itself was checked.
@@ -1104,6 +1099,18 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
         return dict(item, revision=len(history))
+
+    # A question alone writes nowhere (``pass_releases.trial``).
+    with store.project_lock(project), (pass_releases.trial(project) if pass_releases.only_asked()
+                                       else decision_records.connection(store.v2_dir(project))) as db:
+        state = store.metadata(project)[0]
+        claim = review_claims.active_claim(state, f"line/{decision_id}")
+        review_claims.require_expected(claim, inspection.actor(request), body.expectedClaim)
+        if claim.get("owner") not in (None, inspection.actor(request)):
+            raise ApiV2Error(409, "claimed", "다른 사람이 검토 중입니다.")
+        if not db.in_transaction:
+            db.execute("begin immediate")
+        return pass_releases.checked(project, db, lambda: apply(db, state), own=[decision_id])
 
 
 class LineSettlement(BaseModel):
