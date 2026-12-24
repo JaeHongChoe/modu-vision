@@ -395,7 +395,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const acknowledgedCopies = new Set<string>();
   const passCopyKey = (item: PassCopyRef) =>
     `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
-  /** 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found) */
+  /**
+   * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
+   * pass-copy-replaced)
+   */
   const openPassCopies = (): PassCopyIssue[] => {
     const copy = (
       state: PassCopyIssue['state'],
@@ -481,16 +484,22 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             target: '합격',
             finding: 3,
           },
+        ]
+      : [];
+    const replaced: PassCopyIssue[] = scene.has('pass-copy-replaced')
+      ? [
           {
             ...copy('replaced', 'run-live-3', 44, 'cam2-000044.png', '2026-12-01T05:13:00Z'),
             file: '불합격/run-live-3-44-합격에서_옮김-cam2-000044.png',
             place: '불합격',
             other: 'run-live-3-44-cam2-000044.png',
-            finding: 4,
+            finding: 1,
           },
         ]
       : [];
-    return [...few, ...many, ...found].filter((item) => !acknowledgedCopies.has(passCopyKey(item)));
+    return [...few, ...many, ...found, ...replaced].filter(
+      (item) => !acknowledgedCopies.has(passCopyKey(item)),
+    );
   };
   const passCopies = (offset: number): PassCopyIssues => {
     const open = openPassCopies();
@@ -2350,7 +2359,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               },
             }
           : {}),
-        ...(scene.has('pass-copy-many') || scene.has('pass-copy-found')
+        ...(scene.has('pass-copy-many') ||
+        scene.has('pass-copy-found') ||
+        scene.has('pass-copy-replaced')
           ? { passCopyIssues: passCopies(0) }
           : {}),
         ...(scene.has('pass-copy-missing')

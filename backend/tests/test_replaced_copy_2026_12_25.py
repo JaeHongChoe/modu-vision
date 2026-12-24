@@ -5,7 +5,6 @@ says where it came from, is never deleted and never goes back, and a person is t
 the judged photo lies there."""
 import os
 import sqlite3
-import time
 from contextlib import closing
 
 import pytest
@@ -143,7 +142,9 @@ def test_the_copy_in_another_folder_goes_on_and_the_other_file_is_told(sorted_pa
     """The copy lies in 재검, and another file came under its name into the pass folder. No file replaces one."""
     api, project, run, _, _, _, path = sorted_pass
     photo = path.read_bytes()
-    say(api, run, project, "REVIEW")
+    (model_binding.folder(project, "model") / "weights.bin").write_bytes(b"other files")
+    copies.compare(project, again=True)
+    again(project)
     assert (path.parents[1] / REVIEW / path.name).read_bytes() == photo
     path.write_bytes(shade(12))
     (path.parents[1] / REJECT).mkdir(exist_ok=True)
@@ -193,42 +194,110 @@ def test_it_is_told_after_a_drive_that_confirmed_the_move_only_later(sorted_pass
     assert [one["state"] for one in copies.issues(project)["items"]] == ["replaced"]
 
 
-@pytest.mark.parametrize("kind", ["watch", "export"])
-def test_the_name_of_a_copy_is_never_that_of_another_record(line, kind):  # noqa: F811
+def test_the_name_of_a_watch_copy_is_never_that_of_another_photo(line):  # noqa: F811
     """An outside tool takes the first copy away, and a later photo with the same file name passes: its copy has its own
-    number in its name, or lies in a folder of its own. The first reject reports its copy as gone and touches nothing else."""
+    number in its name. The first reject reports its copy as gone and touches nothing else."""
     api, project, run, share, *_ = line
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: len(list((share / "out" / PASS).glob("*.png"))) == 1)
     first, = (share / "out" / PASS).glob("*.png")
-    if kind == "export":
-        stop(api, run)
-        export(api, run).raise_for_status()
-        first, = exported(share)
     first.unlink()
-    if kind == "export":
-        first.parent.rmdir()
-        for left in first.parents[1].iterdir():
-            left.rmdir()
-        first.parents[1].rmdir()
-        time.sleep(1.1)   # a per-verdict copy is named with the second it was made in
-        export(api, run).raise_for_status()
-        later, = exported(share)
-        assert later.parents[1] != first.parents[1]
-    else:
-        (share / "in" / "part.png").unlink()
-        (share / "in" / "part.png").write_bytes(shade(210))
-        until(lambda: api.get(run).json()["processed"] == 2)
-        until(lambda: len(list((share / "out" / PASS).glob("*.png"))) == 1)
-        stop(api, run)
-        later, = (share / "out" / PASS).glob("*.png")
-    assert (later.parents[1], later.name) != (first.parents[1], first.name)
+    (share / "in" / "part.png").unlink()
+    (share / "in" / "part.png").write_bytes(shade(210))
+    until(lambda: api.get(run).json()["processed"] == 2)
+    until(lambda: len(list((share / "out" / PASS).glob("*.png"))) == 1)
+    stop(api, run)
+    later, = (share / "out" / PASS).glob("*.png")
+    assert later.name != first.name
     inode = later.stat().st_ino
-    if kind == "watch":
-        say(api, run, project, "NG", pid=min(row["id"] for row in api.get(run + "/photos").json()["items"]))
-        assert later.exists() and later.stat().st_ino == inode
-    else:   # the same photo: each of its copies follows it, and only the one that is there moves
-        say(api, run, project, "NG")
-        assert lies(share / "out", inode).parent.name == REJECT
+    say(api, run, project, "NG", pid=min(row["id"] for row in api.get(run + "/photos").json()["items"]))
+    assert later.exists() and later.stat().st_ino == inode
     item, = copies.issues(project)["items"]
-    assert (item["state"], item["file"].endswith(first.name)) == ("missing", True)
+    assert (item["state"], item["file"]) == ("missing", first.name)
+
+
+@pytest.fixture
+def one_name(line, monkeypatch, request):  # noqa: F811
+    """Two inspections, each with a passed photo of one name. The per-verdict copy of the first was taken away whole, and that
+    of the second got its name, because both were made in one second (the clock stands still here)."""
+    from datetime import datetime, timezone
+
+    class Still(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed.astimezone(tz) if tz else fixed.replace(tzinfo=None)
+
+    api, project, watch, share, *_ = line
+    stop(api, watch)
+    fixed, base, runs = datetime.now(timezone.utc), watch.split("/inspections")[0], []
+    monkeypatch.setattr(inspection, "datetime", Still)
+    for number, data in enumerate((shade(200), shade(200 if request.param == "the same picture" else 210))):
+        sent = api.post(base + "/models/model/inspections/upload", files=[("files", ("part.png", data, "image/png"))])
+        sent.raise_for_status()
+        runs.append(base + "/inspections/" + sent.json()["id"])
+        until(lambda: api.get(runs[-1]).json()["state"] == "completed")
+        export(api, runs[-1]).raise_for_status()
+        path, = exported(share)
+        if not number:
+            first = path
+            path.parents[1].rename(share / "collected")
+    assert path == first
+    return api, project, runs, path, data
+
+
+@pytest.mark.parametrize("one_name", ["another picture"], indirect=True)
+@pytest.mark.parametrize("same_folder", [False, True])
+def test_the_copy_of_another_record_is_not_taken_for_this_one(one_name, same_folder):
+    """``same_folder``: the file system gave the new folders the numbers of the old ones."""
+    api, project, (first, second), path, data = one_name
+    if same_folder:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("update mes.copy_files set inside=(select inside from mes.copy_files where run=?)", (second.split("/")[-1],))
+    inode = path.stat().st_ino
+    say(api, first, project, "NG")
+    assert path.stat().st_ino == inode and path.read_bytes() == data
+    item, = copies.issues(project)["items"]
+    assert (item["state"], item["run"]) == ("missing", first.split("/")[-1])
+    again(project, start=True)
+    assert path.stat().st_ino == inode and len(copies.issues(project)["items"]) == 1
+    say(api, second, project, "NG")   # it follows its own record
+    assert not path.exists() and (path.parents[1] / REJECT / path.name).stat().st_ino == inode
+    assert len(copies.issues(project)["items"]) == 1
+
+
+@pytest.mark.parametrize("one_name", ["the same picture"], indirect=True)
+def test_the_copy_of_another_record_of_the_same_picture_is_that_records(one_name):
+    _, project, (first, _), path, data = one_name
+    inode = path.stat().st_ino
+    with decision_records.connection(store.v2_dir(project)) as db:
+        copy, = copies._listed(db, "run=?", (first.split("/")[-1],))
+    row = dict(copy, target=REVIEW, tells=True, seen={}, passes=False, given_up=None, detail=None)
+    assert copies._move(project, row, True)[:2] == (copies.MISSING, "copy_folder_gone")
+    assert path.stat().st_ino == inode and path.read_bytes() == data
+
+
+@pytest.mark.parametrize("held", ["the photo", "another file"])
+def test_in_another_pass_folder_only_the_bytes_prove(sorted_pass, held):  # noqa: F811
+    """The pass folder was put aside and another one made in its place. The photo itself leaves that one with the verdict, another
+    file stays. Either way the copy stays due at its own folder, and nobody can record that as dealt with."""
+    api, project, run, share, _, _, path = sorted_pass
+    aside, photo = share / "aside", path.read_bytes()
+    path.parent.rename(aside)
+    path.parent.mkdir()
+    path.write_bytes(photo if held == "the photo" else shade(12))
+    rejected = path.parents[1] / REJECT / path.name
+    rejected.parent.mkdir(exist_ok=True)
+    rejected.write_bytes(shade(13))
+    say(api, run, project, "NG")
+    assert path.exists() == (held == "another file") and rejected.read_bytes() == shade(13)
+    assert (aside / path.name).read_bytes() == photo
+    with decision_records.connection(store.v2_dir(project)) as db:
+        found, = db.execute("select kind,went,reason from mes.copy_findings").fetchall()
+    assert tuple(found) == (("found", REJECT, "other_folder") if held == "the photo" else ("foreign", PASS, "other_folder"))
+    shown = copies.issues(project)
+    waiting, = [item for item in shown["items"] if item["state"] == "waiting"]
+    assert waiting["folderChanged"] and shown["folderChanged"] == 1
+    refused = acknowledge(api, run, dict(waiting, finding=None))
+    assert (refused.status_code, refused.json()["code"]) == (409, "pass_copy_changed")
+    again(project, start=True)
+    assert copies.issues(project)["folderChanged"] == 1

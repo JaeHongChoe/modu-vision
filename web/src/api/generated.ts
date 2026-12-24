@@ -3112,7 +3112,7 @@ export type PassCopyIssue = {
   publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "unlisted";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "replaced" | "unlisted";
   at: string;
   file?: string | null;
   path?: string | null;
@@ -3133,6 +3133,7 @@ export type PassCopyIssues = {
   found?: number;
   elsewhere?: number;
   foreign?: number;
+  replaced?: number;
   unlisted?: number;
   folderChanged?: number;
   moved?: number;

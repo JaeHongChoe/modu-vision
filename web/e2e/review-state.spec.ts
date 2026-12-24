@@ -625,6 +625,24 @@ test('서버가 폴더를 확인하다가 찾은 사본은 어디로 옮겼는�
   await expect(rest).toContainText('다시 합격으로 확정하십시오');
 });
 
+test('사본의 이름으로 합격 폴더에 있던 다른 파일은 판정한 사진이 아니라고 말하고, 담당자가 기록할 때까지 남는다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-replaced&role=manager');
+  const notice = page.getByRole('group', {
+    name: '합격 폴더에 판정한 사진과 내용이 다른 파일이 있었습니다',
+  });
+  const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText('판정한 사진과 내용이 다른 파일');
+  await expect(items).toContainText('불합격/run-live-3-44-합격에서_옮김-cam2-000044.png');
+  await expect(items).toContainText('합격 폴더에서의 이름: run-live-3-44-cam2-000044.png');
+  await items.getByRole('button', { name: '확인 내용 기록' }).click();
+  await notice.getByLabel('확인한 내용').fill('부품을 찾아 재검으로 보냈습니다.');
+  await notice.getByRole('button', { name: '기록', exact: true }).click();
+  await expect(items).toHaveCount(0);
+});
+
 test('서버 프로그램에 GPU가 보이지 않으면 물리 장치가 학습에 쓰이는 것처럼 보이지 않는다', async ({
   page,
 }) => {

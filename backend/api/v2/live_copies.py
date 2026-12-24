@@ -59,9 +59,11 @@ WHAT CANNOT BE TOLD is not done, not gone and not nothing to do; it stays on rec
 - Nothing new is put into an output folder that is not the registered one: its mark says so (``inspection_folders.MARK``).
 - A file with the name of a copy and OTHER BYTES than the photo that was judged leaves the pass folder with the verdict all the
   same: whoever reads that folder reads names. It gets a name that says where it came from, never goes back by itself and is
-  never deleted, a person is told where it lies (``REPLACED``), and the copy counts as not found. (It is the copy of no other
-  record: each name begins with the number of its photo, and of its inspection or in a folder of its own.) Where the bytes of
-  the photo are not on record, or the folder may not be the one of the copy, nothing is concluded.
+  never deleted, a person is told where it lies (``REPLACED``), and the copy counts as not found. Where the bytes of the photo
+  are not on record, or the folder may not be the one of the copy, nothing is concluded.
+- THE COPY OF ANOTHER RECORD is never taken for this one (``_of_another``). A watch copy has the numbers of its inspection and
+  photo in its name. The folder of a per-verdict copy is named with its second only: when somebody takes it away whole, a later
+  copy can get the same name in that second. The file there follows its own record, and the copy that was taken away is missing.
 - Whatever could not be read, looked into or compared stays due, is asked again in each round, and is shown until it is
   done (``open_questions``).
 - The registration of an output folder can be released. The server may not open the folder then: a pass that was taken
@@ -166,7 +168,7 @@ LISTED = 2
 LISTED_AT_ONCE = 500   # how many files are put into the list in one step, which holds the locks
 ROUNDS = 5             # how often a file is moved on at once when its verdict changes while it is moved
 _retry_at = {}
-_compare_at = {}  # project store -> when its conditional passes are compared again
+_compare_at = {}  # project store -> when its conditional passes are compared again, and what they rested on the last time
 _starting = set()  # project stores whose whole list is compared once, after a start
 _unseen = {}       # project store -> what the look into the folders still has to ask since the start (``look``)
 _corrected = set()  # project stores whose list a later look corrected, until the whole list was compared once
@@ -310,6 +312,7 @@ def export_schema(db):
     db.execute("create index if not exists mes.copy_files_pixels on copy_files(pixels) where pixels is not null")
     db.execute("create index if not exists mes.copy_files_depends on copy_files(run, pid) where depends=1")
     db.execute("create index if not exists mes.copy_files_open on copy_files(run, pid) where published=0")
+    db.execute("create index if not exists mes.copy_files_named on copy_files(snapshot, name) where snapshot!=''")
     db.execute("""create table if not exists mes.copy_findings(
         id integer primary key, run text not null, pid integer not null, publication text not null, kind text not null,
         name text not null, photo text, folder text not null, went text, other text, reason text, foundAt text not null,
@@ -479,14 +482,14 @@ def may_appear(output, opened, rests=None):
     rename asks it right before that, in the same thread: ``show``, ``StagedCopy._appear`` and, for a move into the pass
     folder, ``_into``. It raises, and nothing becomes visible.
 
-    ``output``: the handle the rename goes through. ``opened``: the registered folder as it was opened (None: the caller has
-    none, and nothing is asked of it): its mark still says the same (``inspection_folders.still_marked``). ``rests``: what the
-    passes among the files rest on and no lock keeps as it was (``pass_stops.Stops.rests``; None: no pass is among them),
-    asked once for all of them. What is changed by hand between this answer and the rename is not seen; the comparison that
-    follows takes the file out again."""
+    ``output``: the handle the rename goes through. ``opened``: the registered folder as it was opened: its mark still says
+    the same (``inspection_folders.still_marked``). A folder that is not a registered one has none to ask. ``rests``: what
+    the passes among the files rest on and no lock keeps as it was (``pass_stops.Stops.rests``; None: no pass is among
+    them), asked once for all of them. What is changed by hand between this answer and the rename is not seen; the
+    comparison that follows takes the file out again."""
     from . import inspection_folders
 
-    if opened is not None:
+    if getattr(opened, "registration", None) is not None:
         inspection_folders.still_marked(opened, output)
     if rests is not None and rests():
         raise PassesChanged()
@@ -1898,6 +1901,11 @@ def _move(project, row, known_pass):
                 original = _original(row, opened, output, _inside(output, row))
                 # What a later attempt can decide waits for it. What was never recorded nobody but a person can say.
                 unsure = PLACE_CHANGED if original is False or row.get("inside") else PLACE_UNKNOWN
+                if row.get("snapshot") and row.get("tells") and places and _same_folder(row.get("output"), output) != "other" and (
+                        getattr(opened, "mark", None) not in _NOT_OURS):
+                    places = [place for place in places if not _of_another(project, row, output, fd, place, name, original)]
+                    if not places:   # two folders of one name: this copy's was taken away whole before the other was made
+                        return MISSING, "copy_folder_gone", None
                 if places == [target] and row.get("label") != target and _strange(project, row, fd, target, name):
                     if original and row.get("detail") == NOT_FLUSHED + target and _replaced(project, row, fd, target, name, {PASS: name}):
                         return MISSING, REPLACED, None
@@ -2079,6 +2087,29 @@ def _replaced(project, row, fd, folder, name, names):
     if mine:
         row["seen"]["name"] = mine
     return True
+
+
+def _of_another(project, row, output, fd, place, name, original):
+    """Is the file of a per-verdict copy that lies in ``place`` the copy of another record, by its name and its bytes? Two
+    records of the same picture have the same bytes: then it is this one's in the folder this one was put in, and the other's
+    in a folder that only the other was put in."""
+    from . import inspection
+
+    with decision_records.connection(store.v2_dir(project)) as db:
+        others = db.execute("""select run,pid,inside from mes.copy_files where snapshot=? and name=? and snapshot!='' and published=1
+                               and run!=? and (registration=? or folder=?)""",
+                            (row["snapshot"], name, row["run"], row.get("registration"), row["folder"])).fetchall()
+    if not others:
+        return False
+    mine = _holds(fd, place, name, _digests(_root(project, row), row["pid"]))
+    if mine and original is not False:
+        return False
+    here = _inside(output, row, place)
+    for run, pid, inside in others:
+        digests = _digests(inspection.home(project) / run, pid)
+        if digests and _holds(fd, place, name, digests) and (not mine or _same_folder(inside, here) in ("same", "inode")):
+            return True
+    return False
 
 
 def _holds(parent, folder, name, digests):
@@ -3221,7 +3252,10 @@ def _compare_due(project):
     cannot read them takes every pass out of the pass folder first.
 
     A list that a later look corrected (``look``) is compared as a whole as well, and is due until that was answered: its
-    rows say that their record is no pass, and nothing else would come back to them."""
+    rows say that their record is no pass, and nothing else would come back to them.
+
+    When something that many passes rest on together is not what it was at the last comparison (``_rests_on``), the files of
+    the passes are compared at once, whatever that costs: a pass that ended stays readable in the pass folder until then."""
     from . import pass_stops, unstarted
 
     key, state = str(store.v2_dir(project)), _settings(project)
@@ -3261,12 +3295,32 @@ def _compare_due(project):
         return done or 0
     with _guard:
         _corrected.discard(key)
-    began = time.monotonic()
-    if began < _compare_at.get(key, 0):
+    began, rested = time.monotonic(), _rests_on(project, state)
+    again, last = _compare_at.get(key, (0, None))
+    if began < again and rested in (None, last):
         return 0
     queued = _compare(project, state, "c.depends=1")
-    _compare_at[key] = time.monotonic() + 20 * (time.monotonic() - began)
+    if queued is None and not pass_stops.settings_read(project):
+        rested = None   # nothing was compared with it
+    _compare_at[key] = time.monotonic() + 20 * (time.monotonic() - began), rested
     return queued or 0
+
+
+def _rests_on(project, state):
+    """What the passes of the project rest on together, as one value to compare with an earlier one: its settings (the
+    designation, the region and the holds are among them), the models that a miss stopped, and the files of the operating
+    model as they are now. None: it cannot be said, and the passes are compared in their turn."""
+    from . import model_binding, notice_follow, pass_stops
+
+    if state is None:
+        return None
+    directory, active = store.v2_dir(project), state.get("activeModelId")
+    try:
+        with decision_records.connection(directory) as db:
+            settings = notice_follow.settings_mark(directory, db)
+        return settings, active and model_binding.fingerprint(pass_stops.Stops(project, state, None).project, active)
+    except (OSError, ValueError, TypeError, sqlite3.Error, ApiV2Error):
+        return None
 
 
 def _carry_out(project, retry):
