@@ -50,6 +50,7 @@ const decision: ServerEvent[] = [
         needsReview: false,
         inherited: false,
         reviewAfterUndo: false,
+        outcome: { verdict: 'NG', secondCheck: null },
       },
     },
   },

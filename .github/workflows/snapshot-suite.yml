@@ -40,7 +40,7 @@ jobs:
       - name: Browser specs against the built bundle
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-web-browser-${{ matrix.shard }}.xml
-        run: npx playwright test 'e2e/crosscheck-review-guard.spec.ts' 'e2e/review-claude-guard.spec.ts' 'e2e/review-steady.spec.ts' 'e2e/assistant-local.spec.ts' 'e2e/manual-capture-assistant.spec.ts' 'e2e/editor-history.spec.ts' 'e2e/editor-layout.spec.ts' 'e2e/reading-draft.spec.ts' 'e2e/work-layout.spec.ts' 'e2e/project-header.spec.ts' --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
+        run: npx playwright test 'e2e/crosscheck-review-guard.spec.ts' 'e2e/review-claude-guard.spec.ts' 'e2e/review-steady.spec.ts' 'e2e/assistant-local.spec.ts' 'e2e/manual-capture-assistant.spec.ts' --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

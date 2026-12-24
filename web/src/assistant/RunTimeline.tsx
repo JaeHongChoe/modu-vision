@@ -695,6 +695,9 @@ function Approval({
   // 사진이 없는 카드는 승인 단추가 놓인 줄이 화면에 나온 때부터 같은 시간을 잰다.
   const shown = picture ?? (pending && !warning ? item.requestId : null);
   const guard = useConfirmGate(picture && !loaded ? null : shown);
+  // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
+  const [tooEarly, setTooEarly] = useState(false);
+  if (!picture && guard.early && !tooEarly) setTooEarly(true);
   const canApprove =
     !props.unavailable && !warning && (!verification || checked) && (!picture || guard.open);
   const decide = async (approve: boolean, visibleMs?: number) => {
@@ -795,11 +798,6 @@ function Approval({
               <p className="tl-note">{M.approval.lead}</p>
             )}
           {picture && guard.covered && <p className="tl-note">{RF.notInView}</p>}
-          {!picture && guard.early && (
-            <p className="tl-note" role="status">
-              {L.approvalTooEarly}
-            </p>
-          )}
           <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
             <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
               {M.approval.reject}
@@ -818,6 +816,11 @@ function Approval({
               {M.approval.approve}
             </Button>
           </div>
+          {tooEarly && (
+            <p className="tl-note" role="status">
+              {L.approvalTooEarly}
+            </p>
+          )}
           {failed && (
             <p className="tl-note" role="alert">
               <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
