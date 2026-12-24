@@ -78,6 +78,7 @@ export async function startFolderRun(
       window.runFaults.change.getInspection = new Function('run', `return (${code})(run)`) as never;
     }, change.toString());
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.waitForURL(/operate\/inspect\/[^/?]+/);
 }

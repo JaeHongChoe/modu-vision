@@ -53,6 +53,8 @@ for (const size of SIZES) {
     test('박스 편집기: 사진과 이전·다음 단추, 다음 단계 막대가 스크롤 없이 한 화면에 들어온다', async ({
       page,
     }) => {
+      // 도우미 창은 고른 적이 없으면 닫힌 채로 시작한다. 이 검사는 창을 연 좁은 본문을 잰다.
+      await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
       await page.goto('/p/recent-bracket/data?fake=fast');
       const v = viewport(page);
       await expect(v).toBeVisible();
@@ -66,7 +68,7 @@ for (const size of SIZES) {
       await expect(page.locator('.footbar').getByRole('button')).toBeInViewport({ ratio: 1 });
       const vb = (await v.boundingBox())!;
       await capture(page, `boxes-${size.width}`);
-      // 가짜 어댑터는 오른쪽 도우미 창(약 390px)을 연 채로 시작한다. 본문은 남은 폭을 다 쓰고,
+      // 오른쪽 도우미 창(약 390px)을 연 채로 시작했다. 본문은 남은 폭을 다 쓰고,
       // 사진 칸은 본문 폭의 절반 넘게, 높이는 1920에서 예전 상한(620px)보다 크다.
       const main = await mainFills(page);
       expect(vb.width).toBeGreaterThan(main * (size.width === 1920 ? 0.55 : 0.4));
@@ -83,6 +85,7 @@ for (const size of SIZES) {
     test('한 장씩 확인: 사진, 확정 단추, 이전·다음 단추가 한 화면에 들어온다', async ({ page }) => {
       await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
       await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
@@ -306,6 +309,7 @@ test.describe('한 장씩 확인의 사진 칸은 일하는 동안 크기가 변
     });
     await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     await page.getByRole('radio', { name: /^전체/ }).check({ force: true });

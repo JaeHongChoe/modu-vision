@@ -822,10 +822,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
       </div>
       <div className="row">
-        <RunStatus run={run} />
-        <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
-        <strong>{inspection.needsAttention(run.reviewCount)}</strong>
-        {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
+        {/* 상태와 장수의 글이 달라져도 단추가 움직이지 않도록 맨 앞에 둔다. */}
         {inspect && first && !list.error && !list.loading && (
           <Button variant="primary" disabled={startWait} onClick={() => setActive(first.id)}>
             {inspection.reviewStart}
@@ -834,6 +831,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {inspect && first && !list.error && !list.loading && startWait && (
           <p className="small muted">{inspection.reviewLoading}</p>
         )}
+        <RunStatus run={run} />
+        <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
+        <strong>{inspection.needsAttention(run.reviewCount)}</strong>
+        {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
       </div>
       {run.trial && <p className="small">{operation.trial.note}</p>}
       <SecondCheckNotice projectId={project.id} run={run} />

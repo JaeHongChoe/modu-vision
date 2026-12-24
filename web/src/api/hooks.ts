@@ -955,7 +955,7 @@ export function shareInspectionRows(old: unknown, fresh: unknown) {
 export function useInspectionRows(
   projectId: string,
   runId: string | undefined,
-  verdict: InspectionVerdict | undefined,
+  verdict: InspectionVerdict | 'HANDLED' | undefined,
   /** defect: 서버가 불량 가능성 순서로 쪽을 나눈다 (쪽 경계와 무관하게 순서가 맞다) */
   order: 'id' | 'defect' = 'id',
   current = false,
@@ -1113,6 +1113,16 @@ export function useDecideInspection(projectId: string, runId: string) {
   return useMutation({
     mutationFn: (v: { rowId: number; decision: string; guard: DecisionGuard }) =>
       api.decideInspection(projectId, runId, v.rowId, v.decision, v.guard),
+    onSettled: (row) => settleDecision(qc, projectId, runId, row),
+  });
+}
+
+export function useCloseInspectionRecord(projectId: string, runId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { rowId: number; note: string }) =>
+      api.closeInspectionRecord(projectId, runId, v.rowId, v.note),
     onSettled: (row) => settleDecision(qc, projectId, runId, row),
   });
 }

@@ -141,6 +141,7 @@ export function useRunRows(
     : JSON.stringify([
         run.decisionVersion,
         run.reviewCount,
+        run.handledCount,
         run.counts,
         run.needsReviewCount,
         // 동의만 기록하거나 표본 비율을 바꾸면 첫 판정 기록 번호와 합격 수는 그대로입니다.
@@ -183,13 +184,26 @@ export function useRunRows(
     order,
     !machine,
   );
+  // 닫은 기록의 수를 모르는 상태 응답이면 없다고 보지 않고 전체 목록을 함께 읽는다.
+  const unknownHandled =
+    run.mode === 'inspection' && !machine && run.handledCount === undefined && run.processed > 0;
   // 종류 분류: 판정이 비어 있는 사진(예측한 종류가 답)은 판정으로 거를 수 없어 전체에서 받는다.
   const rest = useInspectionRows(
     projectId,
-    id(run.mode === 'sorting' && filter === 'all'),
+    id(filter === 'all' && (run.mode === 'sorting' || unknownHandled)),
     undefined,
+    'id',
+    unknownHandled,
   );
-  const queries = [review, fail, pass, rest];
+  // 사진 없이 남아 처리 완료로 닫은 기록은 판정이 없어 위의 어느 목록에도 없다.
+  const closed = useInspectionRows(
+    projectId,
+    id(run.mode === 'inspection' && !machine && filter === 'all' && (run.handledCount ?? 0) > 0),
+    'HANDLED',
+    'id',
+    true,
+  );
+  const queries = [review, fail, pass, rest, closed];
   // 새 요약이 매초 와도 진행 중인 목록 요청을 취소하지 않는다. 응답 뒤 최신 요약에 맞춰 한 번 더 읽는다.
   const fetching = queries.some((q) => q.isFetching);
   const busy = fetching || extra.isFetching;

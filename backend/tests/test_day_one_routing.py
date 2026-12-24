@@ -339,6 +339,8 @@ def _fake_predict(monkeypatch, outputs):
         with Image.open(io.BytesIO(data)) as image:
             return dict(outputs[_shade(image.convert("RGB"))], modelId=model_id, name=name)
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
 
 
 def _fake_policy(monkeypatch, threshold):

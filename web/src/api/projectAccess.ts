@@ -108,6 +108,8 @@ export type PassCopyRecord = {
   actor: string;
   note: string;
   items: PassCopyRef[];
+  /** 등록을 해제한 폴더에서 사람이 꺼낸 사본 */
+  removedCopies?: { run: string; photoId: number; file: string; folder: string }[];
 };
 
 /** 두 사람 확인을 켜거나 끄면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
@@ -203,7 +205,7 @@ async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRe
     if (!Array.isArray(history)) throw invalid();
     for (const row of history) {
       if (row?.event !== 'pass_copy_acknowledged') continue;
-      const { event, at, actor, note, items } = row;
+      const { event, at, actor, note, items, removedCopies } = row;
       if (
         typeof at !== 'string' ||
         !Number.isFinite(Date.parse(at)) ||
@@ -218,7 +220,7 @@ async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRe
         )
       )
         throw invalid();
-      records.push({ event, at, actor, note, items });
+      records.push({ event, at, actor, note, items, ...(removedCopies && { removedCopies }) });
     }
     if (history.length < limit) break;
   }

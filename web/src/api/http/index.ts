@@ -1,6 +1,11 @@
 import { classificationReadinessByCount } from '../../domain/checks';
 import { photoWork as W } from '../../messages.photowork';
-import type { EvaluationCharts, OperationsStatus, RoutingForecast } from '../generated';
+import type {
+  EvaluationCharts,
+  OperationsStatus,
+  PassCopyIssues,
+  RoutingForecast,
+} from '../generated';
 import { createHttpCalibration } from '../calibration';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import type {
@@ -1323,6 +1328,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async acknowledgePassCopies(projectId, input) {
       await http.post(`/projects/${projectId}/operations-status/pass-copies/acknowledge`, input);
     },
+    listPassCopies: (projectId, offset) =>
+      http.get<PassCopyIssues | null>(
+        `/projects/${projectId}/operations-status/pass-copies?offset=${offset}`,
+      ),
     async acknowledgeUpgradeNotices(projectId) {
       await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`);
     },
@@ -1673,13 +1682,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async getInspectionFolders(projectId): Promise<InspectionFolders> {
       const outputNames: Record<string, string> = Object.create(null);
-      const folders: InspectionFolders = { input: [], output: [], outputNames };
+      const inputs: NonNullable<InspectionFolders['inputs']> = [];
+      const folders: InspectionFolders = { input: [], inputs, output: [], outputNames };
       const count = (page: InspectionFolders) => new Set([...page.input, ...page.output]).size;
       for await (const page of http.pages<InspectionFolders>(
         `/projects/${projectId}/inspection-folders`,
         count,
       )) {
         folders.input.push(...page.input);
+        inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
         Object.assign(outputNames, page.outputNames);
       }
@@ -1752,6 +1763,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           override: guard.override,
           visibleMs: shownFor(guard.visibleMs),
         },
+      );
+    },
+    closeInspectionRecord(projectId, runId, rowId, note): Promise<InspectionRow> {
+      return decisions.post<InspectionRow>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/handled`,
+        { note },
       );
     },
     settleInspection(projectId, runId, rowId, decision, reason, guard): Promise<InspectionRow> {

@@ -364,3 +364,92 @@ One commit for each point: E1 `62efedb04`, E2 `b65974ba0`.
 Not run again: `mvg team` and the other browser specs of the section before.
 
 The working copy on the development server was removed. No process that I started is still running.
+
+## After the third examination (113672046)
+
+One commit for the product and its cases: `ffb6feb37`.
+
+### R1: a pointer on its way
+
+- The refusal ended as soon as the pointer was over another control. A pointer that was on its way to kind 3 when the notice
+  appeared therefore recorded kind 1, which had come to that place.
+- `movedUnder.ts` no longer looks at where the pointer was. Every pointer press on what moved is refused until 0.4 s
+  (`MIN_DWELL_MS`) after the changed page was drawn. Keys and assistive technology are taken as before.
+- "What moved" is asked with both conditions: inside the parent of the line and after the line in the document, and not the
+  line itself. The assistant panel, the header, and anything placed before the line stay usable at once.
+- A refused press shows nothing. It lasts 0.4 s, and a sentence would move the page again.
+- 58 px instead of 54 px (E2) is covered by the same refusal.
+
+### Cases, each at 1366x768 and 1920x1080
+
+**Presses with 12 kinds** (real pointer; the finger and the first two frames are made in the page). An attempt that comes later
+than 0.38 s is not counted and is made again.
+
+| Press | `c951e1f4d` | New head |
+|---|---|---|
+| on its way to kind 3, 0.13 s | kind 1 recorded | nothing |
+| on its way, 0.25 s | kind 1 recorded | nothing |
+| leaves the control and comes back, 0.13 s | kind 1 recorded | nothing |
+| on its way, pressed in time and held until 0.7 s | kind 1 recorded | nothing |
+| on its way, two presses at once | the first was taken; the second met the next photo | nothing |
+| resting; first two frames; finger at 0.08 s | nothing | nothing |
+| pressed before the notice and released after it | not reached | nothing |
+| on its way, 0.5 s; finger at 0.55 s | not reached | the kind under the pointer |
+| key 3; Enter on a button with the focus | not reached | recorded at once |
+
+"Not reached": on the old code the test stops at the two presses. The shaking pointer is in the older cases
+with 4 and 12 kinds. Those also press a second control at once and again after 0.5 s; that second part passes on the old code
+too, so it proves nothing about R1. The table above does. A click without a pointer (assistive technology) has no case of its
+own; the code for it did not change.
+
+**Every control of the page.** At the first frame with the notice, and again about 0.15 s later, each visible button, link, input
+and label is pressed once by the test. Moved must mean refused, in its place must mean taken. No exception was found.
+
+| Page | Moved, all refused | In place, all taken |
+|---|---|---|
+| pass and reject | 16 | 27 |
+| 12 kinds | 25 | 27 |
+| settlement of a disagreement | 23 | 27 |
+| viewer | 6 | 21 |
+| second check (agree, other opinion) | 12 | 27 |
+
+- Moved: previous, next, back to the list, the controls of the photo, the decision buttons, "근거 보기", the fields and the button
+  of the settlement, the opinion and "맡기 해제" of the second check, the switches of the overlay, the link to the large photo.
+- In place: header, project tabs, the assistant panel (open), and a button that the test puts before the line. The page itself
+  has no control there today.
+- The settlement is put into the answer by the test, because the example data have none.
+- On `c951e1f4d` all ten fail, only because the panel is refused. With "inside the parent" alone, the two that I ran (pass and
+  reject) fail, only because the button before the line is refused.
+- Left out of the table: controls that show only after another press or on other photos (the form that closes a photo that could
+  not be processed, undo after a decision, the open brightness menu, closed folds, the blind form of the second check). They
+  stand inside the same section after the line, so the rule reaches them; no case shows it.
+
+**The panel with the real pointer.** "도우미 접기", pressed as soon as the notice is there, folds the panel.
+
+### If the inspection itself cannot be read
+
+- The person sees the notice "… 화면에는 마지막으로 읽은 내용을 표시합니다." and below it the review, opened on the first open photo
+  of the list as last read. That may not be the first photo of the new list.
+- A press there can record a verdict if the server answers the decision. It is recorded for the photo that is shown, never for
+  another one: the press belongs to the photo that has been drawn for 0.4 s, and it carries the revision of that photo.
+  Only the order of the photos can differ, so I built nothing.
+- One case through each of the two buttons: the inspection is refused, the list is held back, a reject is recorded for the photo
+  shown; the new list arrives, the review stays on its photo, and the next reject is again recorded for the photo shown.
+
+### Runs
+
+| Where | What | Result |
+|---|---|---|
+| Hosted, run 51637454917, commit `ffb6feb37` | `mvg web` | passed |
+| Hosted, run 51637936972, commit `ffb6feb37` | `mvg browser` with run-page, second-check, project-access, crosscheck-explain, label-quality, today, calibration, evidence, field, field-evidence, review-state | 123 passed, 0 failed, 0 skipped |
+| Hosted, run 51638663957, commit `ffb6feb37` | `mvg team` with second-check, photo-work | 12 passed, 0 failed, 0 skipped |
+| Development server, commit `ffb6feb37` | `run-page.spec.ts` | 50 passed, 0 failed |
+| Development server, `web/src` of `c951e1f4d` | the 20 cases of the notice and of the old list | 12 failed as intended (2 presses, 10 tables), 8 passed (4 older cases with kinds, 2 panel with the real pointer, 2 old list) |
+| Development server, "inside the parent" alone | the table of pass and reject | 2 failed as intended |
+
+A first run on the development server had 1 failure of 24, in my test: it opened photo 5 before the inspection had processed it.
+
+Not run: `stage.spec.ts` and `low-window.spec.ts` (neither is on this branch), a trial merge, `mvg http`, any backend test. No
+look at the pages: nothing visible changed.
+
+The working copy on the development server was removed. No process that I started is still running.

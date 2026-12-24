@@ -70,7 +70,9 @@ def fixed_draw(monkeypatch):
 
 def verified_classifier(project, monkeypatch):
     from backend.engine import getitune_runtime
+    from backend.tests.test_operating_model import stand_in_weights
     stored_allowance(monkeypatch)
+    stand_in_weights(project, "model", "classifier.onnx")
     model = SimpleNamespace(metadata={"classes": ["OK", "NG"]}, predict=lambda im: ("OK", .99))
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(getitune_runtime, "classifier", lambda *args: model)

@@ -75,7 +75,13 @@ import {
   isAuditSample,
   type CarriedView,
 } from '../../domain/inspection';
-import { formatDateTime, formatRunName, formatShortId, formatUnix } from '../../domain/format';
+import {
+  formatDateTime,
+  formatRunName,
+  formatShortId,
+  formatStampSeconds,
+  formatUnix,
+} from '../../domain/format';
 import { readingLine } from '../../domain/reading';
 import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
@@ -150,6 +156,7 @@ function Run({
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
   const frames = run.duplicateFrames;
+  const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
   const previousDefault = useRef(preferred);
@@ -297,7 +304,6 @@ function Run({
             {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
           </p>
         )}
-        <SecondCheckNotice projectId={project.id} run={run} />
         {run.watch && !active && (
           <p className="small" role="note">
             {SR.watchStopped(markerWait(run))}
@@ -311,6 +317,31 @@ function Run({
         )}
       </div>
 
+      {replaced && replaced.count > 0 && (
+        <section className="stack-sm replaced-photos" aria-label={L.live.replacedLabel}>
+          <WarningBox
+            tone="warn"
+            title={L.live.replaced(replaced.count)}
+            body={L.live.replacedNote}
+          />
+          <div className="small">
+            <b>{L.live.replacedNames(replaced.recent.length)}</b>
+            <ul className="keylist">
+              {replaced.recent.map((photo, i) => (
+                <li key={i} dir="auto">
+                  {L.live.replacedLine(
+                    photo.name,
+                    formatStampSeconds(photo.receivedAt),
+                    formatStampSeconds(photo.replacedAt),
+                    photo.removed,
+                    photo.cause ? (L.live.replacedCause[photo.cause] ?? null) : null,
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {run.watch && frames && frames.skipped > 0 && (
         <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
           <WarningBox
@@ -419,20 +450,7 @@ function Run({
       {!failedIntake && !receiving && (
         <>
           <Summary run={run} unprocessed={unprocessed} />
-          {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
-          {run.mode !== 'sorting' &&
-            switches === 0 &&
-            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
-              <HeldNote
-                project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
-                count={run.heldGoodReviewCount ?? null}
-              />
-            )}
-          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
-            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
-          )}
-          <RunRejectNotice run={run} />
+          {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (
             <StartBlock
               sorting={run.mode === 'sorting'}
@@ -463,6 +481,21 @@ function Run({
               onRetry={() => void list.retryPending()}
             />
           )}
+          <SecondCheckNotice projectId={project.id} run={run} />
+          {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
+          {run.mode !== 'sorting' &&
+            switches === 0 &&
+            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
+              <HeldNote
+                project={project}
+                held={run.automaticPassHeld ?? isHeld(project)}
+                count={run.heldGoodReviewCount ?? null}
+              />
+            )}
+          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
+            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
+          )}
+          <RunRejectNotice run={run} />
           <Results
             run={run}
             machine={machine}
@@ -1049,6 +1082,15 @@ function Row({
             <p>{row.closureReason}</p>
           </details>
         )}
+        {row.handled && (
+          <details className="note-line">
+            <summary>{RF.handled.reason}</summary>
+            <p>{row.handled.note}</p>
+            <p className="muted">
+              {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
+            </p>
+          </details>
+        )}
         {pendingRow && claim && (
           <>
             {' '}
@@ -1230,6 +1272,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           </strong>
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
+          {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

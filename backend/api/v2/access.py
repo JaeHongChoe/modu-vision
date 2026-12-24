@@ -115,8 +115,8 @@ def enforce(request: Request):
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
         if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
-                          "review_inspection", "review_region", "settle_inspection", "undo_inspection",
-                          "cancel_inspection", "watch_control") and "jid" in params:
+                          "review_inspection", "close_handled", "review_region", "settle_inspection",
+                          "undo_inspection", "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
                 request.state.inspection_claims = review_claims.inspection_claims(
@@ -483,10 +483,11 @@ ROUTES = {
     "propagate_smart_prompt": "label",
     "result_heatmap": "read", "uploaded_preview": "read", "label_queue": "read", "evaluation_charts": "read", "routing_forecast": "read",
     "calibration_preview": "read", "reject_safety": "read", "apply_calibration": "operate", "rollback_calibration": "operate",
-    "home_summary": "read", "operations_status": "read", "get_gpu_settings": "read", "get_region_draft": "read",
+    "home_summary": "read", "operations_status": "read", "list_pass_copies": "read", "get_gpu_settings": "read", "get_region_draft": "read",
     "put_region_draft": "label", "delete_region_draft": "label",
     "list_registered_folders": "admin", "add_registered_folder": "admin",
     "rename_registered_folder": "admin", "remove_registered_folder": "admin",
+    "release_registered_folder": "admin", "confirm_output_folder": "admin",
     "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
     "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",
@@ -527,6 +528,7 @@ ROUTES = {
     "field_settings": "manage",
     "get_field_settings": "read",
     "review_inspection": "inspect",
+    "close_handled": "inspect",
     "review_region": "inspect",
     "undo_inspection": "inspect",
     "settle_inspection": "manage",
@@ -635,6 +637,7 @@ ROUTES = {
     "inspection_archive_status": "read",
     "inspection_csv": "read",
     "inspection_folders": "read",
+    "inspection_folder_photos": "read",
     "inspection_image": "read",
     "inspection_results": "read",
     "inspection_rows": "read",
