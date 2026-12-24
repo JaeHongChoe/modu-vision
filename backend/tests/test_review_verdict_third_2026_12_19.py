@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
-from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line, shade
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -58,11 +58,10 @@ def confirmer(api, base, monkeypatch, decision):
     """Confirm a line record as a named person (the route names the actor through ``inspection.actor``)."""
     url = f"{base}/line-decisions/{decision}/confirmation"
 
-    def confirm(person, revision, verdict, stated=False):
+    def confirm(person, revision, verdict):
         with monkeypatch.context() as acting:
             acting.setattr(inspection, "actor", lambda request: person)
-            extra = dict(partChecked=True, note="부품을 직접 확인했습니다.") if stated else {}
-            return api.put(url, json=dict(revision=revision, verdict=verdict, **extra))
+            return api.put(url, json=dict(revision=revision, verdict=verdict))
 
     return confirm
 
@@ -109,9 +108,9 @@ def test_rv3_2_undoing_an_agreed_line_pass_does_not_bring_back_the_carried_pass_
     confirm = confirmer(api, base, monkeypatch, "line-carried")
     # A rejects the part the line was told to pass.
     must(confirm("alice", 0, "NG").json().get("verdict") == "불합격")
-    # B's pass (checked the part) over A's reject is a disagreement with it (verdicts rule 2): the record
+    # B's pass (the photo was kept) over A's reject is a disagreement with it (verdicts rule 2): the record
     # waits for a person. C, a manager, settles it as a pass.
-    disputed = confirm("bob", 1, "OK", stated=True).json()
+    disputed = confirm("bob", 1, "OK").json()
     must(disputed.get("reasons") == ["conflicting_decisions"], disputed)
     with monkeypatch.context() as acting:
         acting.setattr(inspection, "actor", lambda request: "carol")
@@ -136,13 +135,22 @@ def test_rv3_3_one_persons_confirmation_of_a_carried_line_pass_does_not_keep_it_
     first = upload(api, base, ["part.png"])
     summary = terminal(api, first)
     must(decide(api, first, summary, 1, "OK", 0).status_code == 200)
-    item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
+    with monkeypatch.context() as earlier:
+        # C1 (round 6; adjusted by the worker): no pass is carried now. The line pass is recorded as an earlier
+        # release recorded it, and the upgraded service ends it at its start (carried_pass_ended).
+        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
     must(item["verdict"] == "합격" and index_rows(project, "line_copies")[0][5] == "carried", item)
+    carried._built.clear()
+    carried.ensure(project)
+    ended = ledger(api, base)["line-carried"]
+    assert ended["verdict"] == "재검" and ended["reasons"] == ["carried_pass_ended"], ended
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
-    # One person confirms the record. No photo was shown, no part check was stated, and with every photo
-    # selected for the two-person confirmation nobody else is asked.
-    confirmed = confirmer(api, base, monkeypatch, "line-carried")("alice", 0, "OK")
-    must(confirmed.status_code == 200 and confirmed.json()["verdict"] == "합격", confirmed.text)
+    # One person confirms the record. No photo was shown and no part check was stated. With the check on, one
+    # person's confirmation waits for a second person.
+    confirmed = confirmer(api, base, monkeypatch, "line-carried")("alice", len(ended["overrideHistory"]), "OK")
+    must(confirmed.status_code == 200 and confirmed.json()["verdict"] == "재검"
+         and confirmed.json()["reasons"] == ["second_check_pending"], confirmed.text)
     # The original decision is reversed: the same pixels are a defect.
     must(decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200)
     record = ledger(api, base)["line-carried"]
@@ -157,7 +165,8 @@ def test_rv3_4_after_a_restart_a_repeat_still_queued_for_return_is_not_shown_as_
     app, api = server
     _, base, project = goodbad(app, api, "RV3-4 재시작 뒤 되돌리기 대기")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)
+    # C1 (round 6; adjusted by the worker): the repeats are made as an earlier release made them.
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     # The reversal is committed and its repeats are queued; the service stops before the worker returns them
     # (RV2-7: "what is left is handled at the next start").
     monkeypatch.setattr(carried, "_later", lambda *args, **kwargs: None)

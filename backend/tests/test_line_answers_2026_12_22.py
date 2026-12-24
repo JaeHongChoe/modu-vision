@@ -35,9 +35,9 @@ def sender(own_pass, reviewers):  # noqa: F811
     key = line_key(api, base, "라인")
     auth = {"Authorization": "Bearer " + key["key"]}
 
-    def infer(request, *, data=None, model="operating", **params):
+    def infer(request, *, data=None, model="operating", file="part.png", **params):
         return api.post(base + f"/models/{model}/infer", params=params, headers={**auth, "Idempotency-Key": request},
-                        files={"file": ("part.png", data or png(dot=0), "image/png")})
+                        files={"file": (file, data or png(dot=0), "image/png")})
 
     def undelivered(request, decision, reason="plc_not_accepted", headers=auth):
         return api.post(base + "/line-answers/not-delivered", headers=headers,
@@ -285,8 +285,47 @@ def test_a_line_is_told_what_was_decided_and_nothing_about_who_did(sender, revie
     kept = recorded(project, answer)["overrideHistory"]
     again = infer("part").raise_for_status().json()
     must(len(kept) == 3 and kept[-1]["decision"] == "OK", kept)
-    check(again["verdict"] == "합격", again["reasons"])
+    # A settlement as good while the defect opinion still counts waits (``verdicts`` rule 2); it is told without saying whose.
+    check((again["verdict"], again["reasons"]) == ("재검", ["settlement_open"]), again["reasons"])
     text = json.dumps(again, ensure_ascii=False)
-    told = [word for word in ("overrideHistory", '"previous"', "settlement", "actor", "visibleMs", "두 사람이 함께", STATED["note"], *(f'"{entry["actor"]}"' for entry in kept))
+    told = [word for word in ("overrideHistory", '"previous"', '"settlement"', "actor", "visibleMs", "두 사람이 함께", STATED["note"], *(f'"{entry["actor"]}"' for entry in kept))
             if word in text]
     check(not told, told)
+
+
+@pytest.mark.parametrize("words", [["NG"], ["NG", "OK"]])
+def test_the_notice_of_a_line_record_says_nothing_about_who_decided(sender, reviewers, monkeypatch, words):
+    """What the receiver of the notices is sent after people decided: the current verdict, its reason and the decision id."""
+    api, base, project, infer, _ = sender
+    home, sent = store.v2_dir(project), []
+    answer = infer("part").raise_for_status().json()
+    monkeypatch.setattr(decision_records.webhook_transport, "post",  # the network boundary: nothing is sent
+                        lambda url, data, headers: sent.append(data.decode()) or 200)
+    with decision_records.connection(home) as db:
+        db.execute("insert or replace into mes.hook values(1, 'local', 'fixture')")
+    for revision, (client, word) in enumerate(zip((reviewers[1], api), words)):
+        vote(client, base, answer, word, revision).raise_for_status()
+        for _ in range(4):  # the notice of the decision, and the alert that a pass was taken back
+            decision_records.deliver(home)
+    row = recorded(project, answer)
+    notices = [body for body in map(json.loads, sent) if "verdict" in body]
+    must(len(notices) >= len(words) == len(row["overrideHistory"]), sent)
+    told = notices[-1]
+    check((told["decisionId"], told["verdict"], told["reasons"]) == (row["decisionId"], row["verdict"], row["reasons"]), told)
+    for body in sent:
+        found = [word for word in ("overrideHistory", "humanVerdict", "lineSecondCheck", "visibleMs", '"previous"', '"opinion"',
+                                   STATED["note"], *(f'"{entry["actor"]}"' for entry in row["overrideHistory"]))
+                 if word in body]
+        check(not found, found)
+
+
+def test_a_new_field_of_the_records_stays_on_the_server_until_it_is_listed():
+    """The answer to a line and the notice carry a list of fields, not what is left after some were taken out."""
+    row = dict(decisionId="d", source="api", verdict="불합격", reasons=["operator_decision"], somethingNew="member",
+               carriedDecision=dict(decision="NG", reviewer="member", reviewedAt="2026-12-23"), regionDecisions=[dict(by="member")],
+               changedAfterFirstReply=dict(firstVerdict="재검", firstReasons=[], changedAt="2026-12-23"))
+    assert decision_records.for_line(row) == dict(
+        decisionId="d", source="api", verdict="불합격", reasons=["operator_decision"],
+        changedAfterFirstReply=dict(firstVerdict="재검", firstReasons=[], changedAt=None))
+    empty = {"carriedDecision", "sourceDecisionChanged", "regionDecisions"}
+    assert set(line_inference.LineAnswer.model_fields) - empty <= decision_records._LINE_TOLD

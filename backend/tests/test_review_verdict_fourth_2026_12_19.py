@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
-from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -172,7 +172,9 @@ def test_rv4_4_a_repeat_a_person_confirmed_is_taken_back_when_its_original_is_re
     app, api = server
     _, base, project = goodbad(app, api, "RV4-4 확정한 사본의 원래 판정 변경")
     stand_in(monkeypatch, held_pass)
-    first, summary, copies = three_runs(api, base)   # a person's pass in ``first``; two later inspections repeat it
+    # C1 (round 6; adjusted by the worker): no pass is repeated now, so the repeats are made as an earlier release
+    # made them: a person's pass in ``first``; two later inspections repeat it.
+    first, summary, copies = earlier_runs(api, base, monkeypatch)
     copy, untouched = copies
     shown = photo(api, copy)
     must(shown["decisionSourceRun"] == run_id(first), shown)
@@ -258,6 +260,9 @@ def test_rv4_7_a_pass_an_undo_brings_back_keeps_its_second_person_check(team, mo
     undone = api.delete(f"{run}/photos/1/decision", params=dict(revision=2, policyRevision=summary["policyRevision"]))
     must(undone.status_code == 200, undone.text)
     shown = photo(api, run)
-    must((shown["decision"], shown["needsReview"]) == ("OK", False), shown)   # the first pass stands again
-    # The pass that stands was never checked by a second person, and 100 % of decisions are to be checked.
-    assert second_checks(), "the pass that stands again is no longer offered to a second person"
+    # C2 (round 6; adjusted by the worker): an undo never brings a pass back (before C2 the first pass stood again
+    # and had to keep its second person's check). The photo waits for a person, who states a pass again.
+    assert (shown["decision"], shown["needsReview"]) == (None, True), shown
+    assert passed(api, run) == 0
+    items = clients["member"].get(base + "/review", params=dict(limit=500)).json()["items"]
+    assert any(item.get("run") == run_id(run) and str(item.get("photoId")) == "1" for item in items), items

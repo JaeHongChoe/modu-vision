@@ -5,10 +5,11 @@ import type {
   InspectionModelSwitch,
   PassCriterion,
   RegionReview,
+  SettlementState,
 } from './generated';
 import type { Reading } from './reading';
 
-export type { RegionReview };
+export type { RegionReview, SettlementState };
 
 /** 폴더 검사 화면 계약. 서버 계약은 docs/rebuild/api-v2.md "확인하고 쓰기 · 검사 레시피". */
 
@@ -76,8 +77,10 @@ export interface InspectionRun {
   counts: Record<string, number>;
   /** 종류 분류의 counts.NG 중 처리 불가 사유를 남기고 불합격으로 마감한 사진 */
   closedFailureCount?: number | null;
-  /** 사람이 아직 확정하지 않은 재검 수 */
+  /** 사람을 기다리는 재검 수: 아직 판정하지 않은 사진과 두 번째 사람이 확인하지 않은 합격 */
   reviewCount: number;
+  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 첫 판정을 가려야 하는 사람에게는 오지 않는다. */
+  unconfirmedPassCount?: number | null;
   /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */
   decisionVersion?: number;
   /** 검사 상세에서 같은 판정에 두 번째 확인이 추가되면 달라지는 이력 번호 */
@@ -251,17 +254,28 @@ export interface InspectionRow extends AnomalyThresholds {
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
    * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
-   * 없을 때 온다. 그 밖의 재검토에는 없다.
+   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
     | 'conflicting_decisions'
     | 'source_decision_waiting'
+    | 'carried_pass_ended'
     | 'decision_undone'
     | 'legacy_history'
+    | 'record_behind'
+    | 'settlement_open'
+    | 'region_defect'
+    | 'deleted_inspection_reject'
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
+  /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
+  settledPassAsks?: boolean;
+  /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
+  handoutStop?: { code: string; message: string } | null;
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
+  recordedVerdict?: string | null;
   /**
    * 요청한 사람이 이 확정을 되돌리면 남는 기록. undo는 자기 확정을 되돌린 기록이고, disagreement는 다른
    * 사람의 확정에 대한 다른 의견이다 (되돌리지 않으며 사진은 재검 대기가 된다). 확정이 없거나 이전 서버면 비어 있다.
@@ -273,6 +287,8 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
+  /** 담당자와 관리자에게만: 정리할 이견이 있는지와 마지막 이견 정리. 이견도 정리도 없으면 없다. */
+  settlement?: SettlementState | null;
   /** 서버가 줄인 사진 (긴 변 256 px) */
   thumbnailUrl?: string;
   /** 크게 볼 사진 (긴 변 2048 px, 원본 그대로) */

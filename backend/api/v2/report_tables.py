@@ -1,6 +1,8 @@
 """Translate stored evaluation and inspection evidence into printable tables."""
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
@@ -11,8 +13,9 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, inspection, inspection_region, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
 from .access import person_formatter
+from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
                             task_title, zone_label)
 from .inspection_evidence import read as read_evidence
@@ -33,8 +36,10 @@ def label(value):
 
 
 class Tables(list):
-    """The report's tables, in order, with the first page (``cover``) that summarizes them."""
+    """The report's tables, in order, with the first page (``cover``) that summarizes them. ``written_from``: what an
+    inspection report was written from besides the inspection itself (``issuing``)."""
     cover = None
+    written_from = None
 
 
 def document_number(job_id):
@@ -650,7 +655,7 @@ def blind_sample(value):
     # Older watches can carry assignment metadata on a closed automatic decision or a
     # sorted class. Only an actual audit review is blind, including after confirmation.
     return (value.get("reason") == "audit_sample"
-            or (value.get("fieldAssignment") or {}).get("stream") == "audit"
+            or field_evidence.audited(value)
             and (value.get("verdict") == "REVIEW" or not value.get("decision")))
 
 
@@ -684,6 +689,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             db.execute("begin")
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
             current = store.metadata(project)[0]
+        settings = _settings(deepcopy(current))
         model_id = spec["modelId"]
         entry = inspection._model_entry(project,model_id)
         sorting = spec.get("mode") == "sorting"
@@ -760,7 +766,12 @@ def make_inspection(request, project, root, generated, job_id=None):
             reviewers.update(row[4] for row in checks.rows)
             moments.extend(row[6] for row in checks.rows)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
-        unconfirmed = review_claims.unconfirmed_passes(db, current, jid) if not sorting else set()
+        unconfirmed, stopped, heading = set(), {}, pass_stops.HEADING
+        if not sorting:
+            # A new report says the verdicts of now. Why a pass is none any more is named beside it.
+            with decision_records.connection(store.v2_dir(project)) as ledger:
+                unconfirmed, stopped, heading = _standing(project, db, spec, jid, current, ledger)
+        standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         for raw in db.execute("select * from photos order by id"):
             pid = raw["id"]
             stored = raw["decision"]
@@ -769,17 +780,22 @@ def make_inspection(request, project, root, generated, job_id=None):
             value = inspection.checked_result(value, details)
             blocked = details.get("needsReview")
             waiting = pid in unconfirmed and not blocked
+            stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
                      "두 사람 확인 대기" if waiting else
                      "모델 사용 중지 · 원본 재검 필요" if blocked and details.get("modelInputIssue") else
                      "사진 형식 확인 필요" if blocked and details.get("inputIssue") else
-                     "재검토 필요" if blocked else None)
+                     "재검토 필요" if blocked else
+                     "합격 보류 · 재검 필요" if stop else None)
             if details.get("inputIssue") or details.get("modelInputIssue"):
                 # Leave old confirmations in the history, never beside a current hold as a correction.
                 details = dict(details, sourceRun=None, regions=[])
             automatic = value["verdict"] or value.get("prediction")
             override = value["decision"]
-            final = "REVIEW" if blocked or waiting else (override or automatic)
+            now = dict(automatic=automatic, override=override)
+            if not sorting:
+                pass_stops.put(now, blocked or waiting or stop, ("override", "automatic"), ended=blocked and details.get("saidPass"))
+            final = "REVIEW" if blocked else (now["override"] or now["automatic"])
             actor = person(value["reviewer"])
             if actor:
                 reviewers.add(actor)
@@ -805,7 +821,11 @@ def make_inspection(request, project, root, generated, job_id=None):
                 outcomes.append(sorted_photo)
                 moments.append(timestamp(value["reviewedAt"]))
                 continue
-            row = [pid,value["name"],model_value,label(automatic),label(final),label(override),
+            if said := now.get(pass_stops.RECORDED):
+                recorded[pid] = label(said)
+            if blocked and details.get("returnedFor") and not (details.get("inputIssue") or details.get("modelInputIssue")):
+                stopped[pid] = dict(message=reason_message(details["returnedFor"]))   # what sent it back to a person
+            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
                    state or ("확정 대기" if final == "REVIEW" else "처리 완료")]
             criterion = value.get("passCriterion") or {}
@@ -827,6 +847,14 @@ def make_inspection(request, project, root, generated, job_id=None):
             decisions.columns += ("두 사람 확인",)
             for row in decisions.rows:
                 row.append(by_photo.get(row[0]))
+        if recorded:
+            decisions.columns += (pass_stops.RECORDED_HEADING,)
+            for row in decisions.rows:
+                row.append(recorded.get(row[0]))
+        if stopped:
+            decisions.columns += (heading,)
+            for row in decisions.rows:
+                row.append((stopped.get(row[0]) or {}).get("message"))
         if periods.ends:
             decisions.columns += ("구간", "모델 번호")
             for row in decisions.rows:
@@ -858,9 +886,72 @@ def make_inspection(request, project, root, generated, job_id=None):
         project=project, spec=spec, entry=entry, photos=outcomes, reviewers=sorted(reviewers),
         started=timestamp(spec.get("createdAt")), ended=max(filter(None, moments), default=None),
         generated=local_timestamp(generated, zone), document=document_number(job_id), person=person, zone=zone,
-        current=current, title="현장 검사 보고서", switches=len(periods.ends))
+        current=current, title="현장 검사 보고서", switches=len(periods.ends),
+        stopped=len(stopped))
     if progress:
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     if check_summary:
         tables.cover.facts.append(["두 사람 확인 이력", check_summary])
+    tables.written_from = None if sorting else standing, settings
     return tables
+
+
+def _settings(state):
+    """The project's settings without who is working on what at the moment, which no report says."""
+    return {key: value for key, value in state.items() if key not in ("stateRevision", "reviewClaims", "labelClaimsReconciled")}
+
+
+def _standing(project, db, spec, jid, state, ledger):
+    """What the project and its ledger say about this inspection's passes: the photos that wait for a second person, why
+    each other pass is none now, and the heading of that column."""
+    unconfirmed = review_claims.unconfirmed_passes(db, state, jid)
+    facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
+             if table_exists(db, "evidence") else inspection.NO_FACTS)
+    stops = pass_stops.Stops(project, state, ledger)
+    # A pass whose record cannot be matched waits for no second person: it is named with that reason.
+    asked = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(unconfirmed))
+             if outcome == "pending"}
+    stopped = inspection.handout_stops(
+        db, stops, spec, jid, db.execute(f"select p.*, {facts} where p.result is not null"), asked)
+    return unconfirmed - set(stopped), stopped, stops.heading
+
+
+@contextmanager
+def issuing(project, root):
+    """Around the writing of one inspection report. Gives ``issue(tables, publish)``: is everything still as the report
+    was written? Then ``publish()`` runs before anything can change (True). Otherwise nothing is published (False) and
+    the report has to be written again. A report that was issued stays as it is (``reports.issued``).
+
+    Compared: the inspection (any commit), the project's settings, and the ledger. The ledger gets a record with every
+    line answer, so a commit there is no difference by itself: what it says about this inspection's passes is."""
+    inspection.inspection_counts.ensure(root)
+    with inspection.connection(root) as db, decision_records.connection(store.v2_dir(project)) as ledger:
+        def versions():
+            return (db.execute("pragma data_version").fetchone()[0],
+                    ledger.execute("pragma mes.data_version").fetchone()[0])
+
+        read = versions()
+
+        def issue(tables, publish):
+            standing, settings = tables.written_from
+            with store.project_lock(project):
+                db.execute("begin immediate")
+                try:
+                    ledger.execute("begin immediate")
+                    try:
+                        now, state = versions(), store.metadata(project)[0]
+                        if now[0] != read[0] or _settings(state) != settings:
+                            return False
+                        if now[1] != read[1] and standing is not None:
+                            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                            unconfirmed, stopped, heading = _standing(project, db, spec, root.name, state, ledger)
+                            if (set(unconfirmed), stopped, heading) != standing:
+                                return False
+                        publish()
+                        return True
+                    finally:
+                        ledger.rollback()
+                finally:
+                    db.rollback()
+
+        yield issue

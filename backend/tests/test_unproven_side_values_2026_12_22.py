@@ -16,6 +16,7 @@ from backend.api.v2 import calibration, carried, decision_records, field_evidenc
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import stand_in
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
+from backend.tests.test_drift_hold_paths import hold
 from backend.tests.test_line_answers_2026_12_22 import receiver, sender  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import check, must, own_pass, recorded  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -141,14 +142,14 @@ def test_nothing_that_leaves_the_product_reads_as_a_pass(sender, reviewers, monk
                         lambda _url, data, _headers: told.append(json.loads(data)) or 200)
     for _ in range(8):
         decision_records.deliver(store.v2_dir(project))
-    told = [body for body in told if body.get("decisionId") == answer["decisionId"] and body.get("overrideHistory")]
-    must(told, "nothing was sent to the receiver")
+    told = [body for body in told if body.get("decisionId") == answer["decisionId"]]
+    must(told and told[-1]["reasons"] == ["capture_unproven"], "the person's word was not sent to the receiver")
     sent.update({f"notice {index}": body for index, body in enumerate(told)})
     for name, body in sent.items():
         found = [place for place in reads_as_a_pass(body) if not place.startswith(".policy")]
         check(not found, (name, found))
         check(body.get("humanVerdict") is None, (name, body.get("humanVerdict")))
-        if name == "a resend":  # a line is told no history at all
+        if name == "a resend" or name.startswith("notice"):  # a line and the receiver of its notices are told no history at all
             check("overrideHistory" not in body, name)
             continue
         history = body.get("overrideHistory") or body.get("history")
@@ -229,10 +230,13 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     before = numbers(api, base, project, record)
     ORDERS[order](api, base, record, reviewers)
     after = numbers(api, base, project, record)
-    check(recorded(project, answer)["verdict"] == "재검", recorded(project, answer)["verdict"])
+    # A part the line was told to reject stays rejected; a good word on it is an opinion.
+    check(recorded(project, answer)["verdict"] == ("재검" if model == "OK" else "불합격"), recorded(project, answer)["verdict"])
     check(after == before, {key: (before[key], after[key]) for key in before if before[key] != after[key]})
     # The control: the same word on a proven record is counted, so the comparison above can see something.
-    plain = infer("plain").raise_for_status().json()
+    # (Another photo for a reject: a person's reject of the same picture would hold this answer as a re-check.)
+    other = dict(data=png(dot=5), file="plain-part.png") if model == "NG" else {}
+    plain = infer("plain", **other).raise_for_status().json()
     if model == "OK":
         undelivered("plain", plain["decisionId"]).raise_for_status()  # a model's pass that waits for a person
     drawn(project, plain, model)
@@ -240,5 +244,19 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     word(api, base, recorded(project, plain), "OK")
     counted = numbers(api, base, project, record)
     seen = {key for key in held if counted[key] > held[key]}
+    if model == "NG":   # the line was told to reject it: the word is an opinion, and counts nowhere either
+        must(plain["verdict"] == "불합격", plain["reasons"])
+        check(not seen, (seen, held, counted))
+        # The control for these counts is a reject of the model that was drawn for a person before the line was answered
+        # (they are drawn while automatic pass is held): the line heard a re-check, and the good word on a proven photo
+        # that nobody judged before makes it a pass.
+        hold(project)
+        monkeypatch.setattr(field_evidence, "reject_sampled", lambda *_: True)
+        shown = infer("drawn", data=png(dot=9), file="another-part.png").raise_for_status().json()
+        must((shown["verdict"], recorded(project, shown)["modelVerdict"]) == ("재검", "NG"), shown["reasons"])
+        held = numbers(api, base, project, record)
+        word(api, base, recorded(project, shown), "OK")
+        counted = numbers(api, base, project, record)
+        seen = {key for key in held if counted[key] > held[key]}
     check(seen >= ({"trendPassed", "confirmedPass", "good", "calibrationGood"} if model == "OK"
                    else {"trendPassed", "failToPass", "overturned"}), (seen, held, counted))

@@ -11,7 +11,7 @@ from starlette.requests import Request
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, report_tables, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401
-from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs, trends
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered, ledger, photo, run_id, three_runs, trends
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, passed, stand_in, stored_evaluation_pass, terminal, upload,  # noqa: F401
@@ -49,6 +49,8 @@ def waiting(reviewers):
     return api, base, project, run, summary
 
 
+# C3 removes this scenario (no draw; the check is off or on, read from the present setting). Kept (adjusted by the
+# worker, listed in the report): turned off, one person's pass is final; turned on again, it waits at once.
 def test_draw_in_between_survives_lowering(reviewers):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
@@ -57,9 +59,12 @@ def test_draw_in_between_survives_lowering(reviewers):
     assert passed(api, run) == 0 and photo(api, run)["secondCheck"] == "pending"
     percent(api, base, 0)
     _restart(project)
+    assert passed(api, run) == 1
+    percent(api, base, 100)
     check(passed(api, run) == 0, (passed(api, run), photo(api, run).get("secondCheck")))
 
 
+# C1: the later inspections never take the pass over (three_runs now asserts that); the outputs are checked as before.
 @pytest.mark.parametrize("output", ["summary", "ledger", "csv", "report", "daily", "trend"])
 def test_copy_of_newly_drawn_pass(reviewers, team, output):
     api, _, base, project = reviewers
@@ -89,8 +94,6 @@ def test_copy_of_newly_drawn_pass(reviewers, team, output):
     check(value not in ("합격", "OK") and (not isinstance(value, int) or value == 0), (output, value))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-3 합격 검색에 대기가 들어가고 재검 검색에서는 빠집니다")
 def test_search_by_current_verdict(waiting):
     api, base, _, run, _ = waiting
     did = run_id(run) + "-1"
@@ -101,8 +104,6 @@ def test_search_by_current_verdict(waiting):
     check(results == {"합격": [], "재검": ["재검"]}, results)
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-4 대기 합격을 고정 평가의 정답으로 저장합니다")
 def test_holdout_does_not_use_waiting_pass_as_truth(waiting):
     api, base, project, run, _ = waiting
     did = run_id(run) + "-1"
@@ -112,8 +113,7 @@ def test_holdout_does_not_use_waiting_pass_as_truth(waiting):
     check("OK" not in truth, (response.status_code, truth))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-5 도우미가 되돌린 뒤 대기할 합격을 확정으로 예고합니다")
+# R5-5: by C2 an undo leaves a re-check, and the assistant's preview derives through the same rule, so it says so.
 def test_assistant_undo_into_waiting_pass(server, monkeypatch):
     from backend.assistant.decision_preview import decision_preview
 
@@ -126,7 +126,8 @@ def test_assistant_undo_into_waiting_pass(server, monkeypatch):
     target = dict(project_id=pid, jid=run_id(run), pid=1, revision=2, policyRevision=summary["policyRevision"])
     view = decision_preview(app, None, "undo_inspection", target)["review"]
     undo(api, run, summary, 2).raise_for_status()
-    assert not passed(api, run) and photo(api, run)["secondCheck"] == "pending"
+    # C2 (adjusted by the worker): the undo leaves a re-check, not a waiting pass.
+    assert not passed(api, run) and photo(api, run)["decision"] is None
     check(view["reviewAfterUndo"] or view["initial"] != "OK", view)
 
 
@@ -194,8 +195,6 @@ def test_upgrade_needs_two_identifiable_people(reviewers, line, first, second):
     check(response.status_code != 200 or response.json()["verdict"] != "합격", (first, second, "합격"))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-9 두 사람 확인 대기 중에 합격 웹훅을 발행합니다")
 def test_webhook_payload_of_waiting_pass(reviewers, monkeypatch):
     """Stop at the transport boundary. No network destination is configured or contacted."""
     api, _, base, project = reviewers
@@ -240,9 +239,10 @@ def test_old_named_part_replay(reviewers, monkeypatch):
         patch.setattr(line_inference, "record_line", earlier)
         # That writer also answered what it had recorded, without reading the record again (R5-7, R5-18).
         patch.setattr(line_inference, "current_answer", lambda project, first, **_: first)
-        patch.setattr(line_inference, "_pass_refused", lambda *_, **__: None)
+        # And it carried a person's pass, which this release does not (C1; adjusted by the worker).
+        as_an_earlier_release_answered(patch)
         prior = send().raise_for_status().json()
-    assert prior["partId"] == "sample" and prior["carriedDecision"]["sourceRun"] == run_id(run)
+    assert prior["partId"] == "sample" and prior["decisionSourceRun"] == run_id(run)
     assert prior["verdict"] == "합격"
     _restart(project, upgrade=True)
     replay = send()
@@ -260,11 +260,14 @@ def test_disabled_reviewer_reject_manager_settlement_and_undo(reviewers, team):
     decide(api, run, summary, 1, "OK", 1, override=True).raise_for_status()
     assert not passed(api, run)
     settle(api, run, summary, "OK", 2).raise_for_status()
-    assert passed(api, run) == 1
+    # Both good opinions are the manager's: the reject still counts, although its author cannot answer any more.
+    assert not passed(api, run) and photo(api, run)["returnedFor"] == "settlement_open"
     undo(api, run, summary, 3).raise_for_status()
     _restart(project)
-    assert not passed(api, run) and photo(api, run)["disputedDecision"] == "NG"
-    assert settle(api, run, summary, "OK", 2).status_code == 409
+    # Ruling of 2026-12-23: the manager who takes the settlement back has no statement left, the earlier good included.
+    # The other person's reject stands alone (before: the dispute stood again), and there is nothing to settle.
+    assert not passed(api, run) and photo(api, run)["decision"] == "NG"
+    assert settle(api, run, summary, "OK", 4).json()["code"] == "nothing_to_settle"
 
 
 def test_draw_before_copy_publication(watching, monkeypatch):
@@ -300,8 +303,6 @@ def test_old_pass_without_journal_is_not_a_confirmed_pass(reviewers):
     check(not passed(api, run), (row["verdict"], passed(api, run)))
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-13 검사 표가 확인 대기 중인 사람의 합격을 합격 배지로 표시합니다")
 def test_badge_of_waiting_pass(waiting):
     import subprocess
     from pathlib import Path
@@ -398,8 +399,6 @@ def test_undo_against_second_check(reviewers):
         assert agreed.is_success and photo(api, run)["secondCheck"] == "agreed"
 
 
-# Left on this branch: the output side is the output worker's (fx-verdictout-1), by the coordinator's split.
-@finding("R5-16 두 사람 확인을 마치지 않은 후보가 COCO 정답에 합격으로 들어갑니다")
 def test_pending_pass_is_not_an_exported_annotation(waiting):
     import io
     import zipfile

@@ -1,11 +1,10 @@
 """The two-person check and the decisions that stand: a pass that waits for its second person is not repeated in a
-later inspection of the same picture, is not copied into the pass folder, and a decision drawn for the check stays
-drawn when the percentage is lowered.
+later inspection of the same picture and is not copied into the pass folder.
 
-The line record keeps its draw (review guard B4, ``line_inference.line_action``). An inspection photo is drawn with
-the percentage in force when the person decided it, never less than the current one (``review_claims.draw_percent``,
-read from the project's record of percentage changes): lowering the percentage only affects decisions made
-afterwards. A decision older than an incomplete record of changes is read as drawn.
+Round 6, C3: the check is off (0) or on for every pass (100). Whether a pass may leave is asked when it leaves, from
+the present setting and the record (``review_claims.checking``); there is no draw and no history of rates. Turning
+the check off is a recorded manager's act after which one person's pass is final; turning it on stops every pass of
+one person at once. The tests here that read the draw before round 6 now assert that (adjusted, listed in the report).
 """
 from __future__ import annotations
 
@@ -34,7 +33,9 @@ def test_an_inspection_pass_waiting_for_its_second_person_keeps_waiting_when_the
     assert decide(api, run, summary, 1, "OK", 0, visibleMs=500).status_code == 200
     assert passed(api, run) == 0 and photo(api, run)["secondCheck"] == "pending"
     assert api.put(base + "/review/settings", json={"secondCheckPercent": 0}).is_success
-    assert passed(api, run) == 0, photo(api, run)
+    assert passed(api, run) == 1, photo(api, run)   # off: one person's pass is final (C3)
+    assert api.put(base + "/review/settings", json={"secondCheckPercent": 100}).is_success
+    assert passed(api, run) == 0 and photo(api, run)["secondCheck"] == "pending"
 
 
 def test_a_pass_waiting_for_its_second_person_is_not_repeated_in_a_later_inspection(team, monkeypatch):  # noqa: F811
@@ -78,8 +79,9 @@ def _agree(api, base):
 
 
 def test_a_drawn_pass_is_still_offered_to_a_second_person_after_the_percentage_is_lowered(server, monkeypatch):  # noqa: F811
-    """At 0% the drawn pass keeps its second item; the second person's agreement makes it a pass. A decision made
-    after the percentage was lowered is not drawn: one person's pass is final, as decided for 0%."""
+    """C3: turned off, one person's pass is final and no second item is offered; turned on again, the pass waits and
+    its second item is offered at once, and the second person's agreement makes it a pass. A decision made while the
+    check is off is final."""
     app, api = server
     _, base, _ = goodbad(app, api, "낮춘 비율 뒤의 두 번째 확인")
     stand_in(monkeypatch, held_pass)
@@ -90,9 +92,12 @@ def test_a_drawn_pass_is_still_offered_to_a_second_person_after_the_percentage_i
         person.setattr(inspection, "actor", lambda request: "첫 확인")
         assert decide(api, run, summary, 1, "OK", 0, visibleMs=500).status_code == 200
     assert api.put(base + "/review/settings", json={"secondCheckPercent": 0}).is_success
+    assert passed(api, run) == 1 and not _second_items(api, base)
+    assert api.put(base + "/review/settings", json={"secondCheckPercent": 100}).is_success
     assert passed(api, run) == 0 and photo(api, run)["secondCheck"] == "pending"
     _agree(api, base)
     assert passed(api, run) == 1 and photo(api, run)["secondCheck"] == "agreed"
+    assert api.put(base + "/review/settings", json={"secondCheckPercent": 0}).is_success
     later = upload(api, base, ["other.png"])
     later_summary = terminal(api, later)
     with monkeypatch.context() as person:
@@ -109,34 +114,48 @@ def _state(current, *changes, size=None):
 
 
 def test_the_draw_uses_the_percentage_in_force_when_the_decision_was_made():
+    """C3 (adjusted): the present setting alone answers; the history of changes, complete or trimmed, does not."""
+    t = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
+    lowered = _state(0, (t, 100))
+    raised = _state(100, (t, 0))
+    trimmed = _state(0, (t, 0), size=access.HISTORY_LIMIT)
+    assert [review_claims.checking(state) for state in (lowered, raised, trimmed, _state(0))] == [False, True, False, False]
+    assert [review_claims.percent(_state(value)) for value in (0, 10, 50, 99, 100)] == [0, 100, 100, 100, 100]
+    assert review_claims.second_key("inspection", "run-1", 3, 100) == "inspection/run-1/3"
+    assert review_claims.second_key("inspection", "run-1", 3, 0) is None
+
+
+def test_histories_of_equal_length_and_end_times_are_each_read_for_themselves():
+    """C3 (adjusted): two histories with the same length and end times, or one changed in the middle, give what
+    their settings say: there is nothing read from a history and nothing kept between reads."""
     t = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
     hour = timedelta(hours=1)
-    lowered = _state(0, (t, 100))                     # 100% until t, 0% since
-    assert review_claims.draw_percent(lowered, (t - hour).isoformat()) == 100
-    assert review_claims.draw_percent(lowered, (t + hour).isoformat()) == 0
-    assert review_claims.checking(lowered) and not review_claims.checking(_state(0))
-    raised = _state(100, (t, 0))                      # raising draws earlier decisions too
-    assert review_claims.draw_percent(raised, (t - hour).isoformat()) == 100
-    steps = _state(10, (t, 50), (t + 2 * hour, 30))   # 50% until t, 30% until t+2h, 10% since
-    assert [review_claims.draw_percent(steps, (t + k * hour).isoformat()) for k in (-1, 1, 3)] == [50, 30, 10]
-    assert review_claims.draw_percent(steps, "not a time") == 100
-    # A record that an earlier version trimmed says nothing about decisions older than its first entry.
-    trimmed = _state(0, (t, 0), size=access.HISTORY_LIMIT)
-    first = trimmed["accessHistory"][0]["at"]
-    assert review_claims.draw_percent(trimmed, (datetime.fromisoformat(first) - hour).isoformat()) == 100
-    assert review_claims.draw_percent(trimmed, (t + hour).isoformat()) == 0
-    assert review_claims.checking(trimmed)
+
+    def state(previous, current):
+        return dict(secondCheckPercent=current, accessHistory=[
+            dict(event="assign", at=(t - 3 * hour).isoformat()),
+            dict(event="second_check_percent", at=t.isoformat(), previous=previous),
+            dict(event="assign", at=(t + 3 * hour).isoformat())])
+
+    for previous in (100, 0):
+        for current in (0, 100):
+            assert review_claims.checking(state(previous, current)) is bool(current)
+    asked = state(100, 0)
+    asked["accessHistory"][1] = dict(asked["accessHistory"][1], previous=0)
+    assert not review_claims.checking(asked)
 
 
 def test_the_access_record_keeps_every_change_of_the_percentage_when_it_is_trimmed():
+    """C3 (adjusted): the access record is trimmed to its limit like any record; nothing reads the old percentages,
+    so the trim cannot change whether a pass waits."""
     t = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
-    state = _state(0, (t, 100))
+    state = _state(100, (t, 0))
     state["accessHistory"] += [dict(event="assign", at=(t + timedelta(seconds=1)).isoformat())] * access.HISTORY_LIMIT
     request = SimpleNamespace(state=SimpleNamespace(team_actor={"username": "관리 담당"}))
     access.audit(state, request, "assign")
     history = state["accessHistory"]
-    assert history[0]["event"] == "second_check_percent" and len(history) == access.HISTORY_LIMIT + 1
-    assert review_claims.draw_percent(state, (t - timedelta(hours=1)).isoformat()) == 100
+    assert len(history) == access.HISTORY_LIMIT and all(entry["event"] == "assign" for entry in history)
+    assert review_claims.checking(state) and not review_claims.checking(dict(state, secondCheckPercent=0))
 
 
 def test_a_pass_waiting_for_its_second_person_is_copied_to_the_review_folder(watching, monkeypatch):  # noqa: F811

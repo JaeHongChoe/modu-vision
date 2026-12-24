@@ -204,6 +204,65 @@ def test_line_input_stop_queues_once_then_rearms(server, monkeypatch):
     assert not operations_status.status(project, now=300.)["lineKeys"][0]["inputStopped"]
 
 
+@pytest.mark.parametrize("damaged", ["name", "error"])
+def test_one_damaged_text_of_a_line_key_hides_no_line_and_stops_no_alert(server, monkeypatch, damaged):
+    """One byte that is not UTF-8 in the name or the error text of a line: the page answers, the alerts of that line and of
+    the project's other line leave, and a person can repair it as usual."""
+    import json
+    from pathlib import Path
+    import time
+    from backend.api.v2 import decision_records, line_keys, operations_status, store
+    from backend.tests.test_api_v2 import create
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    pid = create(api)
+    project = _project(app, pid)
+    folder, base = Path(project["project_dir"]).parent, f"/api/v2/projects/{pid}"
+    monkeypatch.setenv("MODU_INPUT_EXPECTED_INTERVAL_SECONDS", "60")
+    broken, sound = (line_keys.issue(folder, pid, "test", name, True)["id"] for name in ("입고 라인", "출고 라인"))
+    line_keys.set_error(folder, broken, 1., "모델 오류")
+    table, column = dict(name=("key_settings", "name"), error=("key_errors", "message"))[damaged]
+    with line_keys.connect(folder) as db:
+        text, = db.execute(f"select cast({column} as blob) from {table} where id=?", (broken,)).fetchone()
+        db.execute(f"update {table} set {column}=cast(? as text) where id=?", (text[:4] + b"\xff" + text[5:], broken))
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert into mes.hook values(1,'unused','test')")
+
+    operations_status.queue_alerts(project, now=time.time() + 120)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        told = [json.loads(row[0]) for row in db.execute("select body from mes.outbox order by id")]
+    assert sorted(notice["inputId"] for notice in told if notice["type"] == "input_stopped") == sorted([broken, sound])
+
+    def page():
+        response = api.get(base + "/operations-status")
+        assert response.status_code == 200 and "\ufffd" not in response.text, response.text
+        return {row["id"]: row for row in response.json()["lineKeys"]}
+
+    def listed():
+        rows = api.get(base + "/inference-keys").raise_for_status().json()["items"]
+        return {row["id"]: row for row in rows}
+
+    rows, keys = page(), listed()
+    assert rows[sound]["displayName"] == keys[sound]["name"] == line_keys.key_name(folder, sound) == "출고 라인"
+    assert rows[sound]["stopReason"] is None and rows[broken]["canResume"]
+    unreadable = damaged == "name"
+    assert rows[broken]["displayName"] == (f"이름을 읽을 수 없는 라인 {broken[:8]}" if unreadable else "입고 라인")
+    assert rows[broken]["stopReason"].startswith("모델 오류" if unreadable else line_keys.DAMAGED_ERROR)
+    # The administrator's list and what a photo of this line is recorded with: a key without a readable name.
+    name = None if unreadable else "입고 라인"
+    assert keys[broken]["name"] == line_keys.review(folder, pid, broken)["name"] == name
+    assert line_keys.key_name(folder, broken) == name
+    # The usual repair of each.
+    if unreadable:
+        api.put(base + f"/inference-keys/{broken}", json=dict(name="입고 라인", monitor=True),
+                headers={line_keys.KEY_REVISION: keys[broken]["revision"]}).raise_for_status()
+        assert listed()[broken]["name"] == page()[broken]["displayName"] == "입고 라인"
+    else:
+        assert line_keys.resume(folder, pid, broken, "test", seen=line_keys.error_number(folder, broken))
+        assert page()[broken]["stopReason"] is None
+
+
 def test_receiver_change_does_not_duplicate_a_queued_stop_or_lose_an_active_condition(server, monkeypatch):
     from backend.api.v2 import decision_records as records, operations_status, store
     from backend.tests.test_api_v2 import create
@@ -788,12 +847,13 @@ def test_automatic_alert_readmission_respects_interval_and_first_failure(tmp_pat
 
 
 def test_line_publication_checks_the_current_stored_evaluation_minimum(server, monkeypatch):
-    from backend.api.v2 import decision_records, line_inference, store
+    from backend.api.v2 import carried, decision_records, line_inference, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
     app, api = server
     project = _project(app, create(api))
+    carried.ensure(project)  # the route compares the project before it stores a line record; this case calls past it
     with store.transaction(project) as state:
         # A missing model record independently holds a pass. This case varies only the evidence.
         store.add_job(state, "current", "training", last_state="done")
@@ -941,12 +1001,12 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
 
 @pytest.mark.parametrize("kind", [
-    "reject_suspended", "drift_alert", "frozen_camera", "pass_copy_missing", "line_pass_withdrawn",
+    "reject_suspended", "drift_alert", "frozen_camera", "pass_copy_missing", "line_pass_withdrawn", "passes_changed",
 ])
 def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server, monkeypatch, kind):
     import json
 
-    from backend.api.v2 import decision_records, store
+    from backend.api.v2 import decision_records, notice_body, store
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -954,7 +1014,9 @@ def test_quality_webhook_alerts_keep_their_body_and_delivery_id_on_retry(server,
     pid = create(api)
     directory = store.v2_dir(_project(app, pid))
     base = f"/api/v2/projects/{pid}/operations-status"
-    body = json.dumps(dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오."))
+    # The fields this kind of notice is made with (``notice_body.ALERTS``).
+    fields = dict(type=kind, project=pid, modelId="active", message="판정 기준을 확인하십시오.")
+    body = json.dumps({key: value for key, value in fields.items() if key in notice_body.ALERTS[kind]})
     if kind == "frozen_camera":
         body = json.dumps(dict(type=kind, project=pid, modelId="active", message=decision_records.FROZEN_CAMERA,
                                inputType="watch", consecutive=3), ensure_ascii=False)
@@ -1029,7 +1091,8 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
     with records.connection(directory) as db:
         payloads = [
             ({"decisionId": "synthetic", "overrideHistory": []}, "decision"),
-            ({"decisionId": "synthetic", "overrideHistory": [{}]}, "decision"),
+            # Another decision: of two notices about one decision only the newer one is sent.
+            ({"decisionId": "synthetic-2", "overrideHistory": [{}]}, "decision"),
             ({"type": "not-a-known-kind"}, None),
             ({}, None),
             *[({"type": kind}, kind) for kind in sorted(records.RETRYABLE_ALERTS)],
@@ -1040,7 +1103,8 @@ def test_webhook_attempts_distinguish_alerts_from_decisions_and_tests_after_upgr
     for _ in expected:
         records.deliver(directory)
     assert [key for key, _ in received] == list(expected)
-    assert received[1][1] == payloads[0][0] and received[2][1] == payloads[1][0]
+    for (_, sent), (stored, _) in zip(received[1:3], payloads):
+        assert type(sent.pop("noticeRevision")) is int and sent == stored
     attempts = api.get(path).json()["attempts"]
     assert len(attempts) == len(expected) + 1
     assert attempts[-1] == row

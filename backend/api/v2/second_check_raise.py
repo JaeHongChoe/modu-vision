@@ -1,28 +1,34 @@
-"""What raising the two-person percentage does to decisions already made, and how many it reaches.
+"""What the setting of the two-person check does to passes already given, and how many it reaches.
 
-A higher percentage also draws earlier decisions, for good (``review_claims.draw_percent``): a person's pass it
-draws is no pass until a different person confirms it, and lowering the percentage later does not bring it back.
-Raising it therefore reaches back, in the moment it is saved (``follow``):
+With the check on, a person's pass is no pass until a different person agrees (``review_claims.checking``),
+whenever it was given: from the moment it is turned on, such a pass is no longer shown, counted or handed
+out as a pass; from the moment it is turned off, it stands. Nothing repeats a pass (no pass is carried), so what
+follows at once (``follow``) is only:
 
-- a repeat of such a pass in another inspection, and a line answer that repeated it, stop standing and wait for
-  a person (``carried.supported``), as when the original changes;
-- a watch's copy of such a pass, or of its repeat, leaves the pass folder for the review folder through the
-  withdrawn-pass route (``live_copies.take_back``). A copy that something downstream already took from the pass
-  folder is reported in the operation status and notified, like every withdrawn pass.
+- the copies of such a pass, a watch's and those of per-verdict copies, go to the folder of the verdict that is
+  current now (``live_copies.take_back``): out of the pass folder when the check is turned on, into it when it is
+  turned off. A file that something downstream already took from the pass folder is reported in the operation status
+  and notified, like every withdrawn pass.
 
-``preview`` counts what a raise would reach, for the dialog that applies it. A line record is drawn when a
-person decides it (``line_inference.line_action``); a raise does not reach line records decided before it.
+The intent is stored with the change that causes it (``FOLLOW``, written in the settings save): an inspection that
+cannot be read at that moment keeps the intent on record, and it is carried out again by the retry of the
+withdrawn-pass queue (``live_copies.retry_waiting``, ``live_copies.settle`` with ``retry``) and at the next start,
+until every inspection was reached. It does not say which way: the setting that is read when it is carried out does.
+
+An answer already sent to the line is not taken back and no correction is sent for it. ``preview`` counts what
+turning it on would reach, for the dialog that applies it.
 """
 from __future__ import annotations
 
+import os
 import json
-import logging
 import sqlite3
 from contextlib import closing
 
-from . import carried, decision_records, live_copies, review_claims, store
+from . import decision_records, live_copies, notice_follow, review_claims, store
 
-REASON = "second_check_pending"
+REASON, OFF = "second_check_pending", "second_check_off"
+FOLLOW = "secondCheckFollow"
 
 
 def _runs(project, state):
@@ -34,7 +40,7 @@ def _runs(project, state):
         return []
     return [root for root in sorted(folder.iterdir())
             if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
-                    or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file())]
+                    or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
 
 
 def _read(root):
@@ -51,108 +57,124 @@ def _spec(db):
         return {}
 
 
-def _copied_passes(db, pids):
-    """Of ``pids``, the photos a watch copied to the pass folder (an earlier version kept no folder name)."""
-    if not pids or not db.execute("select 1 from sqlite_master where name='snapshots'").fetchone():
-        return set()
-    from . import inspection
-
-    labelled = "copiedLabel" in {column[1] for column in db.execute("pragma table_info(snapshots)")}
-    marks = ",".join("?" * len(pids))
-    query = (f"select pid from snapshots where copied=1 and pid in ({marks})"
-             + (" and (copiedLabel is null or copiedLabel=?)" if labelled else ""))
-    return {row[0] for row in db.execute(query, (*pids, *([inspection.LABEL["OK"]] if labelled else [])))}
+def single_passes(project, state, other):
+    """The people's passes whose waiting for a second person differs between the two states of the project's settings, and
+    those of them that wait with ``other``: two sets of record identifiers. Read from the ledger, which keeps the records
+    of deleted inspections too: their files and what was told of them follow the setting like all others."""
+    changed, waiting, modes, directory = set(), set(), {}, store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return changed, waiting
+    with decision_records.connection(directory) as db:
+        for identifier, body in db.execute("""select id,body from (select id,case when json_valid(body) then body end as body
+                                              from mes.decisions) where json_extract(body,'$.humanVerdict')='OK'
+                                              and json_extract(body,'$.source') in ('run','watch')"""):
+            row = json.loads(body)
+            decision_records.restore_sorting(row, directory, modes)
+            if row.get("sorting"):
+                continue
+            now, then = (decision_records.current_check(row, one) in review_claims.UNCONFIRMED for one in (state, other))
+            if now != then:
+                changed.add(identifier)
+                if then:
+                    waiting.add(identifier)
+    return changed, waiting
 
 
 def preview(project, percent):
-    """What raising the percentage to ``percent`` would reach now: ``waiting`` (people's passes that would start
-    waiting for a second person), ``passFolder`` (watch copies of those in a pass folder, which leave it),
-    ``copies`` (repeats of those in other inspections, which wait for a person too) and ``lineAnswers`` (line
-    answers that repeated those, which are withdrawn)."""
+    """What switching the check (``percent`` 100: on, 0: off) would reach now. On: ``ended`` passes become a re-check,
+    those of people that start waiting for a second person (``waiting``) and those of the model that lose their ground
+    (``fallen``). Off: ``standing`` records are a pass again. ``passFolder``: their files (a watch's copy, each per-verdict
+    copy's file) that leave the pass folder, or go into it when the check is switched off; None while a folder cannot be
+    asked. ``notices``: how many of them the receiver is told of. ``copies`` and ``lineAnswers`` are always 0: no pass is carried."""
     state = store.metadata(project)[0]
     raised = dict(state, secondCheckPercent=percent)
-    found = dict(waiting=0, passFolder=0, copies=0, lineAnswers=0)
-    if percent <= state.get("secondCheckPercent", 0):
+    found = dict(waiting=0, fallen=0, ended=0, standing=0, passFolder=0, copies=0, lineAnswers=0, notices=0)
+    if review_claims.percent(raised) == review_claims.percent(state):
         return found
-    newly = []
-    for root in _runs(project, state):
-        try:
-            with _read(root) as db:
-                spec = _spec(db)
-                if not spec or spec.get("mode") == "sorting":
-                    continue
-                now = review_claims.unconfirmed_passes(db, state, root.name)
-                drawn = review_claims.unconfirmed_passes(db, raised, root.name) - now
-                if drawn:
-                    found["waiting"] += len(drawn)
-                    if (spec.get("watch") or {}).get("copyTo"):
-                        found["passFolder"] += len(_copied_passes(db, sorted(drawn)))
-                    newly += [(root.name, pid) for pid in drawn]
-        except sqlite3.Error:
-            logging.getLogger(__name__).exception("An inspection could not be read for the raise preview")
-    directory = store.v2_dir(project)
-    if newly and (directory / decision_records.FILE).is_file():
-        with decision_records.connection(directory) as db:
-            for run, pid in newly:
-                found["copies"] += db.execute("select count(*) from mes.photo_copies where source_run=? and source_pid=?",
-                                              (run, pid)).fetchone()[0]
-                found["lineAnswers"] += db.execute(
-                    "select count(*) from mes.line_copies where state in (?,?) and source_run=? and source_pid=?",
-                    (carried.CARRIED, carried.DECIDED, run, pid)).fetchone()[0]
+    changed, drawn = single_passes(project, state, raised)
+    moved = notice_follow.expected(project, raised, changed)
+    found.update(waiting=len(drawn), fallen=len(moved["ended"] - changed), ended=len(moved["ended"]),
+                 standing=len(moved["standing"]), notices=moved["notices"])
+    found["passFolder"] = live_copies.to_move(
+        project, moved["ended"] | drawn if review_claims.checking(raised) else moved["standing"],
+        into_pass_folder=not review_claims.checking(raised))
     return found
 
 
 def follow(project, actor=None):
-    """Right after the percentage was raised: what repeated a pass the higher percentage draws stops standing,
-    and a watch's copy of such a pass leaves the pass folder. Returns ``(copies, lineAnswers, passFolder)``,
-    what was queued here (the repeats' own copies leave with the repeats, ``carried.return_to_review``)."""
-    from . import inspection
+    """After the setting changed: the copies of every pass that one person gave go to the folder of what it is now.
+    Returns for how many photos something was queued. The stored intent (``FOLLOW``) is cleared only when every
+    inspection was reached."""
+    # The change itself was compared with what its author approved and is stored: this is what follows from it, and would
+    # find the settings changed.
+    token = store.check_before_update.set(None)
+    try:
+        return _follow(project, actor)
+    finally:
+        store.check_before_update.reset(token)
+
+
+def _follow(project, actor):
+    from . import inspection, unstarted
 
     state = store.metadata(project)[0]
-    if not review_claims.checking(state):
-        return 0, 0, 0
-    deleted = inspection.deleted_run_ids(state)
-    directory = store.v2_dir(project)
-    copies = answers = moved = 0
-    if (directory / decision_records.FILE).is_file():
-        with store.project_lock(project), decision_records.connection(directory) as db:
-            db.execute("begin immediate")
-            for copy in db.execute("select * from mes.photo_copies").fetchall():
-                record = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?",
-                                    (f"{copy[0]}-{copy[1]}",)).fetchone()
-                reason = carried.supported(db, copy, deleted, state=state)
-                if reason:
-                    carried._queue(db, project, copy, reason, actor or "server", 0, deleted)
-                    copies += bool(record and record[0] != "재검")
-            for answer in db.execute("select id,source_run,source_pid,pixels,decision from mes.line_copies "
-                                     "where state in (?,?)", (carried.CARRIED, carried.DECIDED)).fetchall():
-                reason = carried.supported(db, (None, None, *answer[1:], 0, 0), deleted, line=answer[0], state=state)
-                if reason:
-                    answers += bool(carried.withdraw_line(db, project, answer[0], reason))
-            if copies:
-                carried._queued(project)   # before the commit: no reader skips the queued repeats from here
-    for root in _runs(project, state):
-        try:
-            with _read(root) as db:
-                spec = _spec(db)
-                if spec.get("mode") == "sorting" or not (spec.get("watch") or {}).get("copyTo"):
+    intent = state.get(FOLLOW)
+    every = dict(state, secondCheckPercent=review_claims.ON)   # whose verdict the setting decides
+    reason = REASON if review_claims.checking(state) else OFF
+    actor = actor or (intent or {}).get("actor") or "server"
+    moved = unread = 0
+    if (store.v2_dir(project) / decision_records.FILE).is_file():
+        for root in _runs(project, state):
+            what = f"The copies of the inspection {root.name} could not be queued after the second check was changed"
+            try:
+                with _read(root) as db:
+                    spec = _spec(db)
+                    if not spec:
+                        raise sqlite3.DatabaseError("the inspection's recipe could not be read")
+                    if spec.get("mode") == "sorting":
+                        continue
+                    single = review_claims.unconfirmed_passes(db, every, root.name)
+                if not single:
                     continue
-                waiting = review_claims.unconfirmed_passes(db, state, root.name)
-                candidates = sorted(_copied_passes(db, sorted(waiting)))
-            if not candidates:
-                continue
-            with store.project_lock(project), inspection.connection(root) as db:
-                decision_records.begin_run_write(db, root)
-                live_copies.schema(db)
-                for pid in candidates:
-                    moved += bool(live_copies.take_back(project, db, root, pid, REASON, actor or "server",
-                                                        state=state))
-        except sqlite3.Error:
-            # The intent is not on record for this inspection (it stayed locked): logged, and the copy leaves the
-            # pass folder with the next decision on the photo (``live_copies.take_back`` asks whether it waits).
-            logging.getLogger(__name__).exception("A pass copy could not be queued after the percentage was raised")
-    if copies:
-        carried.flush(project, wait=False)
+                with inspection.connection(root) as db:
+                    decision_records.attach(db, store.v2_dir(project))
+                    candidates = sorted(single & live_copies.copied_photos(db, root.name))
+                if not candidates:
+                    continue
+                with store.project_lock(project), inspection.connection(root) as db:
+                    decision_records.begin_run_write(db, root)
+                    for pid in candidates:
+                        moved += bool(live_copies.take_back(project, db, root, pid, reason, actor, state=state))
+                unstarted.works(store.v2_dir(project), what)
+            except (sqlite3.Error, OSError, *decision_records.ODD) as exc:
+                # The intent stays on record for this inspection: the retry and the next start carry it out.
+                unread += 1
+                unstarted.say(store.v2_dir(project), what, exc)
+        moved += live_copies.compare(project)   # the copies of deleted inspections follow their records too
+    if not unread:
+        _done(project, intent)
     if moved:
         live_copies.settle(project)
-    return copies, answers, moved
+    return moved
+
+
+def _done(project, intent):
+    if not intent:
+        return
+    with store.transaction(project) as state:
+        if state.get(FOLLOW) == intent:
+            del state[FOLLOW]
+
+
+def resume(project):
+    """Carry out a stored intent that could not be finished (an inspection was unreadable, or the server stopped).
+
+    A project without a catalogue has stored no intent; reading its state here would create the catalogue (and take
+    the project lock) from a background retry, so it is not read."""
+    if not (store.v2_dir(project) / "catalog.sqlite").is_file():
+        return
+    from . import unstarted
+
+    with unstarted.logged(store.v2_dir(project), "The stored follow-up of the second check is left for the retry"):
+        if store.metadata(project)[0].get(FOLLOW):
+            follow(project)

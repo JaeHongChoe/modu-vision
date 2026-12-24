@@ -131,6 +131,7 @@ export const mail = {
     reject_suspended: '자동 불합격 중지',
     pass_copy_missing: '거둔 합격의 사본 없음',
     line_pass_withdrawn: '라인 합격의 근거 판정 변경',
+    passes_changed: '여러 기록의 합격 변경',
     test: '시험 메일',
   } as Record<string, string>,
   coverage: (value: MailAttempt['coverage']) => coverageLines(value).join(' · '),
@@ -157,6 +158,10 @@ export const mail = {
       recipients_refused: '중계 서버가 이번에 보낸 주소를 모두 거절했습니다',
       rejected: '중계 서버가 메일을 거절했습니다',
       not_configured: '메일 중계 서버가 설정되지 않았습니다',
+      recipients_unreadable:
+        '저장된 받을 주소를 읽을 수 없습니다. 메일 알림에서 주소를 다시 저장하십시오',
+      notice_unreadable:
+        '저장된 메일을 읽을 수 없어 대기열에서 뺐습니다. 운영 현황에서 확인하십시오',
       route_changed: '받을 주소가 바뀌어 시험 메일을 보내지 않았습니다. 현재 주소를 확인하십시오',
     };
     return `실패: ${reason[error ?? ''] ?? '보내지 못했습니다'}${code}`;

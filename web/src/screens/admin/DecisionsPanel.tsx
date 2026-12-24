@@ -19,6 +19,7 @@ import { Card } from '../../components/Card';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { saveBlob } from '../../domain/download';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { secondCheckText } from '../../domain/inspection';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
@@ -59,6 +60,8 @@ function searchFrom(params: URLSearchParams): DecisionSearchQuery | null {
   if (verdict === '합격' || verdict === '불합격' || verdict === '재검' || verdict === '건너뜀')
     q.verdict = verdict;
   if (params.get('held') === '1') q.held = true;
+  const change = params.get('change');
+  if (change) q.change = change;
   return Object.keys(q).length ? q : null;
 }
 
@@ -427,9 +430,9 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
     return L.decisions.settlement(
       sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
     );
-  // 사람의 의견이 판정을 바꾸지 않는 기록: 확정이라고 적지 않는다.
+  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
   if (typeof event.decision !== 'string' && event.event !== 'undo' && event.opinion === 'OK')
-    return event.event === 'settlement' ? L.decisions.settlementOpinion : L.decisions.opinion;
+    return event.event === 'settlement' ? L.decisions.settlementOpinion : L.decisions.goodOpinion;
   // 라인 판정의 되돌림에는 별도 event 없이 이전 판정과 명시적인 null이 남는다.
   if (
     event.event === 'undo' ||
@@ -476,6 +479,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
         {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
       </p>
+      <RecordedVerdict row={d} />
       {d.partCheck && (
         <p className="small">
           {M.partCheck(
@@ -550,6 +554,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           ? d.reasonDetails.map((r) => r.message || reasonText(r.code))
           : d.reasons.map(reasonText)
         ).join(' ')}
+        <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
             <b>{secondCheckText(d.secondCheck)}</b>
@@ -630,6 +635,7 @@ function SearchCard({
   if (search?.defectType !== undefined)
     chips.push(search.defectType ? S.active.type(search.defectType) : S.active.untyped);
   if (search?.held) chips.push(S.active.held);
+  if (search?.change) chips.push(S.active.change);
   if (search?.verdict && search.defectType === undefined)
     chips.push(S.active.verdict(search.verdict));
   return (

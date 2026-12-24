@@ -35,6 +35,7 @@ def _as_earlier_version_left_it(project, run, pid):
         details = json.loads(db.execute("select details from evidence where pid=?", (pid,)).fetchone()[0] or "{}")
         for key in ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "legacyHeld"):
             details.pop(key, None)
+        details["needsReview"] = False   # every version wrote this one: evidence without it cannot be read (R7-1)
         db.execute("update evidence set details=? where pid=?", (json.dumps(details), pid))
         assert [row[:2] for row in db.execute(
             "select revision,event from decisions where pid=? order by revision", (pid,))] == [(1, "decision"), (2, "undo")]

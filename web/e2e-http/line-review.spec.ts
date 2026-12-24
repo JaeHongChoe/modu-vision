@@ -417,6 +417,6 @@ test('사진이 그 부품의 것임을 증명할 수 없는 라인 기록의 �
   // 판정 기록의 수정 이력도 확정이라고 적지 않는다.
   await page.goto(`/p/${id}/operate/records`);
   await page.getByRole('button', { name: /line-unproven-0\.png.*수정 이력 보기/ }).click();
-  await expect(page.getByText('사람 의견 · 양품')).toBeVisible();
+  await expect(page.getByText('양품 의견 (판정에 반영하지 않음)')).toBeVisible();
   await expect(page.getByText('합격 확정')).toHaveCount(0);
 });

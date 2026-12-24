@@ -6,6 +6,15 @@ import { num } from './domain/num';
 import { particle } from './domain/josa';
 import type { KeyRow } from './messages.editor';
 
+/**
+ * 재검은 언제나 현재 판정이 재검인 사진 전체의 수다. 그 가운데 첫 판정만 가리킬 때는 전체에서 떼어 낸 수임을 밝힌다
+ * (나머지는 두 번째 사람의 확인만 남은 합격).
+ */
+export const recheckPart = (first: number, total: number) =>
+  first === total
+    ? `재검 ${num(total)}장`
+    : `재검 ${num(total)}장 가운데 첫 판정이 필요한 ${num(first)}장`;
+
 export const watchHistory = {
   title: '운영 모델 및 검사 기준 변경 기록',
   period: (n: number) => `구간 ${num(n)}`,
@@ -69,9 +78,24 @@ export const carryNotice = {
     disagreement: '두 사람 확인에서 의견이 갈린 사진입니다.',
     source_decision_changed: '원래 검사에서 판정이 바뀌었거나 취소되었습니다.',
     conflicting_decisions: '같은 사진에 사람이 내린 판정이 서로 다릅니다.',
-    source_decision_waiting: '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
+    source_decision_waiting:
+      '앞선 검사의 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다.',
     changed_evidence: '판정 근거가 바뀐 사진입니다.',
+    carried_pass_ended:
+      '다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 다시 판정해야 합니다.',
     undone: '확정이 취소되어 판정 근거를 다시 확인해야 합니다.',
+    /** 담당자가 양품으로 정리했지만 불량 의견이 남은 사진·라인 기록 (서버의 settlement_open 문장과 같다) */
+    settlement_open:
+      '이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 불량 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 양품으로 확인하면 합격이 됩니다.',
+    /** 사람이 이 사진의 영역을 불량으로 확인했다 (서버의 region_defect 문장과 같다) */
+    region_defect:
+      '사람이 이 사진의 영역을 불량으로 확인했습니다. 확인한 사람이 그 영역을 해제한 뒤 다시 합격으로 판정하거나, 다른 사람이 양품으로 판정한 뒤 담당자가 이견을 양품으로 정리할 때까지 합격이 아닙니다.',
+    /** 같은 사진을 불합격으로 판정한 검사가 삭제되었다 (서버의 deleted_inspection_reject 문장과 같다) */
+    deleted_inspection_reject:
+      '삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다. 그 불합격을 판정한 사람이 이 사진을 다시 합격으로 판정해야 합격이 됩니다.',
+    /** 검사 파일과 결정 기록이 서로 다르다 (서버의 record_behind 문장과 같다) */
+    record_behind:
+      '검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 달라 합격으로 두지 않습니다. 판정 이력을 확인한 뒤 사람이 다시 판정해야 합니다.',
     legacy_model_inputs: '학습 또는 평가 사진을 온전히 읽지 못해 모델 판정을 사용할 수 없습니다.',
   },
   unknownReason: '다시 확인해야 하는 구체적인 사유를 확인할 수 없습니다.',
@@ -101,6 +125,10 @@ export const carryNotice = {
   rowUndone: '확정을 되돌린 사진이므로 자동 판정으로 돌아가지 않고 다시 판정합니다.',
   bodyUndone:
     '사람이 내린 확정을 되돌린 사진입니다. 사람이 한 번 판단한 사진은 모델의 자동 판정으로 돌아가지 않습니다. 이 사진을 다시 판정하기 전에는 검사가 끝난 것으로 보지 않고 결과를 복사할 수 없습니다. 모델의 판정과 점수는 그대로 남아 있습니다.',
+  rowSettlementOpen:
+    '이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 다시 판정합니다.',
+  rowRegionDefect: '사람이 이 사진의 영역을 불량으로 확인했습니다. 다시 판정합니다.',
+  rowRecordBehind: '검사 파일과 결정 기록이 서로 달라 다시 판정합니다.',
   /** 이전 버전이 남긴 판정 기록을 읽을 수 없어 다시 판정하는 사진 */
   rowLegacy: '이전 버전의 판정 기록을 확인할 수 없어 다시 판정합니다.',
   bodyLegacy:
@@ -150,13 +178,13 @@ export const stoppedRun = {
   allProcessed:
     '검사를 중지했습니다. 접수한 사진의 처리를 마쳤습니다. 결과는 아래에서 볼 수 있습니다.',
   /** 실시간 검사를 멈출 때 폴더에 들어왔지만 아직 판정하지 않은 파일이 있었다 (판정이 없으므로 통과한 것이 아니다) */
-  queued: (n: number, review: number) =>
+  queued: (n: number, review: number, total = review) =>
     `검사를 중지했습니다. 폴더에 들어왔지만 판정하지 않은 파일 ${num(n)}개는 판정 결과가 없으므로 다시 검사하십시오.` +
     (review > 0
-      ? ` 접수한 사진 중 재검 ${num(review)}장은 아직 확인되지 않았습니다. 아래 '확인 시작'을 눌러 한 장씩 판정을 기록하십시오.`
+      ? ` 접수한 사진 중 ${recheckPart(review, total)}은 아직 확인되지 않았습니다. 아래 '확인 시작'을 눌러 한 장씩 판정을 기록하십시오.`
       : ''),
-  attentionAllProcessed: (n: number) =>
-    `검사를 중지했습니다. 접수한 사진 중 재검 ${num(n)}장을 확인해야 합니다. 아래 '확인 시작'을 눌러 한 장씩 확인하십시오.`,
+  attentionAllProcessed: (n: number, total = n) =>
+    `검사를 중지했습니다. 접수한 사진 중 ${recheckPart(n, total)}을 확인해야 합니다. 아래 '확인 시작'을 눌러 한 장씩 확인하십시오.`,
 } as const;
 
 /** 한 장씩 확인: 키보드만으로 확인하는 데 필요한 안내 */

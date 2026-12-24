@@ -243,12 +243,12 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: '이전 검사 열기' }).first()).toBeVisible();
-  // 영역별 확인·해제는 사진 판정을 바꾸지 않는다
-  await expect(page.getByText('영역 1 · 확인함')).toBeVisible();
+  // 불량으로 확인한 영역과 해제한 영역을 사진의 판정과 따로 보인다
+  await expect(page.getByText('영역 1 · 불량으로 확인함')).toBeVisible();
   await expect(page.getByText(`검사 ${first.slice(0, 6)}에서 이어받음`).first()).toBeVisible();
   await expect(page.getByText('영역 2 · 아직 정하지 않음', { exact: true })).toBeVisible();
   const focus = page.locator('.review-image .zs-outlines [data-highlighted] .line rect');
-  const second = page.getByRole('button', { name: '영역 2 확인' });
+  const second = page.getByRole('button', { name: '영역 2 불량 확인' });
   await second.hover();
   await expect(focus).toHaveAttribute('x', '127');
   // 아래 영역을 확인할 때도 판정 두 가지가 온전히 보여야 한다.
@@ -270,7 +270,7 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await page.keyboard.press('Enter');
   await expect(focus).toHaveAttribute('x', '114');
   await expect(page.getByText(/No\. 9 · 영역 1의 위치를 확인한 뒤/)).toBeVisible();
-  await expect(page.getByText('영역 1 · 확인함')).toBeVisible();
+  await expect(page.getByText('영역 1 · 불량으로 확인함')).toBeVisible();
   await page.keyboard.press('o');
   await expect(focus).toHaveCount(0);
   await expect(second).toBeDisabled();
@@ -280,9 +280,9 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await second.click();
   await expect(focus).toHaveAttribute('x', '127');
   await expect(
-    page.getByText('영역 2 · 확인함 · 이 검사에서 직접 정함', { exact: true }),
+    page.getByText('영역 2 · 불량으로 확인함 · 이 검사에서 직접 정함', { exact: true }),
   ).toBeVisible();
-  await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 확인을 기록했습니다.');
+  await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 불량 확인을 기록했습니다.');
   await page.getByRole('button', { name: '영역 2 해제' }).click();
   await expect(page.getByText('영역 2 · 해제함')).toBeVisible();
   await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 해제를 기록했습니다.');
@@ -394,6 +394,26 @@ test('운영 현황은 업데이트하면서 재검으로 되돌린 이어받은
   await expect(page.getByText('이어받은 판정 일부를 재검으로 되돌렸습니다')).toHaveCount(0);
 });
 
+test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 방법을 알린다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=unlinked-reject');
+  const notice = page.getByRole('group', {
+    name: '어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격을 내보내지 않습니다',
+  });
+  const rows = notice.getByRole('list', { name: '확인할 불합격 기록' }).getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).getByRole('link', { name: '검사 열기' })).toHaveAttribute(
+    'href',
+    '/p/recent-screw/operate/inspect/7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b',
+  );
+  await expect(rows.nth(1).getByRole('link')).toHaveCount(0);
+  await expect(rows.nth(1)).toContainText('이 검사의 백업 복원을 요청하십시오.');
+  await expect(rows.nth(2).getByRole('link', { name: '다시 판정' })).toHaveAttribute(
+    'href',
+    '/p/recent-screw/operate/inspect/line/line-0f3a',
+  );
+  await expect(notice).toContainText('그 밖에 19건이 더 있습니다.');
+});
+
 test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하지 못한 되돌림을 알린다', async ({
   page,
 }) => {
@@ -468,12 +488,13 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(notice).toContainText(
     '합격 판정을 거둔 사진 1장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.',
   );
-  await expect(notice).toContainText('사본을 합격 폴더에서 아직 옮기지 못했습니다.');
-  await expect(notice).toContainText('그 밖에 2장의 사본은 합격 폴더에서 재검 폴더로 옮겼습니다.');
+  await expect(notice).toContainText('사본을 현재 판정의 폴더로 아직 옮기지 못했습니다.');
+  await expect(notice).toContainText('그 밖에 2장의 사본은 현재 판정의 폴더로 옮겼습니다.');
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toContainText('합격 폴더에 없음 · cam2-000482.png · 출하 검사 결과');
   await expect(items.nth(1)).toContainText('옮기지 못함 · cam2-000517.png');
+  await expect(items.nth(1)).toContainText('지금 합격 폴더, 옮길 곳 불합격 폴더');
   await expect(notice).not.toContainText('2라인 입고');
   await expect(notice).toContainText('서버 시간대');
   await expect(items.nth(0)).toContainText('검사 번호 run-li · No. 14');
@@ -509,7 +530,7 @@ test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어�
   await expect(seen).toContainText(
     '해당 부품을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
   );
-  // 담당자: 합격 폴더에 없던 사본에만 기록 단추가 있다. 아직 옮기지 못한 사본은 합격 폴더에 그대로 있다
+  // 담당자: 합격 폴더에 없던 사본에만 기록 단추가 있다. 아직 옮기지 못한 사본은 다른 폴더에 그대로 있다
   await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-missing&role=manager');
   const notice = page.getByRole('group', { name: title });
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
@@ -529,14 +550,18 @@ test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어�
     .getByLabel('확인한 내용')
     .fill('출하 전 창고에서 해당 부품을 회수해 재검으로 보냈습니다.');
   await form.getByRole('button', { name: '기록', exact: true }).click();
-  // 기록한 사본은 목록에서 빠지고, 옮기지 못한 사본은 남는다
-  await expect(items).toHaveCount(1);
-  await expect(items.nth(0)).toContainText('옮기지 못함 · cam2-000517.png');
-  await expect(notice).toContainText(
+  // 기록한 사본은 목록에서 빠지고, 옮기지 못한 사본은 남는다. 없어진 사본이 없으므로 제목도 바뀐다
+  const waiting = page.getByRole('group', {
+    name: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
+  });
+  await expect(waiting.getByRole('listitem')).toHaveCount(1);
+  await expect(waiting.getByRole('listitem')).toContainText('옮기지 못함 · cam2-000517.png');
+  await expect(waiting).toContainText(
     '합격 폴더에 없던 사본 가운데 1장은 담당자가 확인한 내용을 기록했습니다.',
   );
-  await expect(notice.getByRole('form')).toHaveCount(0);
-  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  await expect(waiting.getByRole('form')).toHaveCount(0);
+  await expect(waiting.getByRole('button')).toHaveCount(0);
 });
 
 test('서버 프로그램에 GPU가 보이지 않으면 물리 장치가 학습에 쓰이는 것처럼 보이지 않는다', async ({

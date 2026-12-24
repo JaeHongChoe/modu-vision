@@ -186,7 +186,9 @@ def _with_active_job(db, state):
     return dict(state, jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
 
 
-def day_rows(db, day, model, directory, modes, zone):
+def day_rows(db, day, model, directory, modes, zone, checks=None):
+    """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
+    pass that waits for its second person counts as a review, and as reviewed by nobody yet."""
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
     rows = [json.loads(r[0]) for r in db.execute(
@@ -195,6 +197,9 @@ def day_rows(db, day, model, directory, modes, zone):
         (lower, upper, model))]
     for row in rows:
         decision_records.restore_sorting(row, directory, modes)
+        if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
+            decision_records.show_verdict(row, checks or {})
+            row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
     return rows
 
 
@@ -216,12 +221,12 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     zone = server_zone()
     today = datetime.now(zone).date()
     directory = store.v2_dir(project)
-    with decision_records.connection(directory) as db:
+    with decision_records.reading(directory) as db:
         buckets = []
         modes = {}
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
-            rows = _dated(day_rows(db, day, model, directory, modes, zone))
+            rows = _dated(day_rows(db, day, model, directory, modes, zone, state))
             buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
     return dict(timeZone=zone_name(zone), activeModelId=model, thresholds=limits.model_dump(), days=buckets)
 
@@ -256,11 +261,13 @@ def drift_thresholds(project_id: str, request: Request, body: Thresholds) -> Thr
 
 
 def queue_alerts(directory):
-    try:
+    from . import unstarted
+
+    with unstarted.logged(directory, "Drift watch unavailable"):   # the daily alerts below must still go out
         from .drift_watch import tick
         tick(directory)
-    except Exception:  # the daily alerts below must still go out
-        logger.exception("Drift watch unavailable")
+    if not (directory / decision_records.FILE).is_file():
+        return   # nothing was decided yet, so no day waits here
     with decision_records.connection(directory) as db:
         dirty = db.execute("select day,model from mes.drift_dirty limit 1").fetchone()
         if not dirty:
@@ -282,7 +289,7 @@ def queue_alerts(directory):
         last = first + timedelta(days=1) - timedelta(microseconds=1)
         modes = {}
         for local in sorted({first.astimezone(zone).date(), last.astimezone(zone).date()}):
-            rows = _dated(day_rows(db, local, model, directory, modes, zone))
+            rows = _dated(day_rows(db, local, model, directory, modes, zone, state))
             if not any(row["time"].startswith(day) for row in rows):
                 continue
             summary = summarize(rows, baseline, limits)

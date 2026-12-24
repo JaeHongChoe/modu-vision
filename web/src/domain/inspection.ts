@@ -145,6 +145,15 @@ export function watchPeriods(
   };
 }
 
+/**
+ * 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다.
+ * 한 사람이 할 일의 길이일 뿐 '재검' 건수가 아니다. 화면의 재검 건수는 언제나 reviewCount다. 사진을 판정하는
+ * 검사자에게는 서버가 나눈 수를 보내지 않으므로 둘이 같다.
+ */
+export const openReviewCount = (
+  run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount'>,
+): number => run.reviewCount - (run.unconfirmedPassCount ?? 0);
+
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
   const open = runs.filter(
@@ -152,6 +161,8 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
   );
   const first = open.sort(
     (a, b) =>
+      // 첫 판정이 남은 검사를 두 번째 확인만 남은 검사보다 먼저 연다.
+      Number(!openReviewCount(a)) - Number(!openReviewCount(b)) ||
       Number(!!a.trial) - Number(!!b.trial) ||
       (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
       b.id.localeCompare(a.id),
@@ -160,6 +171,8 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
     first,
     runs: open.length,
     total: open.reduce((n, r) => n + r.reviewCount, 0),
+    /** total 가운데 두 번째 사람의 확인만 남은 합격 (판정하는 검사자에게는 알리지 않으므로 0) */
+    waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
     trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
   };
 }
@@ -202,9 +215,9 @@ export function runHeadline(run: InspectionRun): RunHeadline {
     case 'failed':
       return 'failed';
     case 'aborted':
-      return run.reviewCount > 0 ? 'abortedAttention' : 'aborted';
+      return openReviewCount(run) > 0 ? 'abortedAttention' : 'aborted';
     default:
-      if (run.reviewCount > 0 || run.processed < run.total) return 'attention';
+      if (openReviewCount(run) > 0 || run.processed < run.total) return 'attention';
       return secondCheckAttention(run) ? 'secondCheck' : 'done';
   }
 }
@@ -319,10 +332,17 @@ export function runReviewLead(run: InspectionRun, rows: readonly InspectionRow[]
 export function recheckReason(row: InspectionRow): string | null {
   const reasons = carryNotice.recheckReason;
   if (row.returnedForDisagreement) return reasons.disagreement;
+  // 합격이 지금 재검인 이유는 당시 판정 옆에(RecordedVerdict), 두 사람 확인 대기는 판정 상태에 적는다.
+  if (row.handoutStop || row.reasonCode === 'second_check_pending') return null;
   if (
     row.returnedFor === 'source_decision_changed' ||
     row.returnedFor === 'conflicting_decisions' ||
-    row.returnedFor === 'source_decision_waiting'
+    row.returnedFor === 'source_decision_waiting' ||
+    row.returnedFor === 'settlement_open' ||
+    row.returnedFor === 'record_behind' ||
+    row.returnedFor === 'region_defect' ||
+    row.returnedFor === 'deleted_inspection_reject' ||
+    row.returnedFor === 'carried_pass_ended'
   )
     return reasons[row.returnedFor];
   if (row.reasonCode === 'legacy_model_inputs' || row.reason === 'legacy_model_inputs')
@@ -351,6 +371,12 @@ export function previousDecisionLine(
   const N = carryNotice;
   if (row.returnedFor === 'decision_undone') return kind === 'row' ? N.rowUndone : N.bodyUndone;
   if (row.returnedFor === 'legacy_history') return kind === 'row' ? N.rowLegacy : N.bodyLegacy;
+  if (row.returnedFor === 'settlement_open')
+    return kind === 'row' ? N.rowSettlementOpen : N.recheckBody(N.recheckReason.settlement_open);
+  if (row.returnedFor === 'region_defect')
+    return kind === 'row' ? N.rowRegionDefect : N.recheckBody(N.recheckReason.region_defect);
+  if (row.returnedFor === 'record_behind')
+    return kind === 'row' ? N.rowRecordBehind : N.recheckBody(N.recheckReason.record_behind);
   const p = row.previousDecision;
   if (
     !p ||
@@ -374,11 +400,10 @@ export function previousDecisionLine(
 export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
-  if (row.decision !== null) {
+  const said = saidDecision(row);
+  if (said !== null) {
     const first =
-      sorting && !row.closureReason
-        ? M.sorted(row.decision, who)
-        : M.decisionDone(decisionWord(row.decision), who);
+      sorting && !row.closureReason ? M.sorted(said, who) : M.decisionDone(decisionWord(said), who);
     if (!row.secondCheck) return first;
     const opinion = secondCheckText(row.secondCheck);
     return opinion ? `${first} · ${opinion}` : first;
@@ -389,9 +414,17 @@ export function decisionStatus(row: InspectionRow, who: string | null, sorting =
   return row.prediction ? M.decisionSorted : M.decisionWaiting;
 }
 
+/** 사람이 내린 판정. 지금은 재검인 합격이면 decision은 REVIEW이고 사람이 한 말은 recordedVerdict에 있다. */
+export const saidDecision = (row: InspectionRow): string | null =>
+  row.decision === 'REVIEW' ? (row.recordedVerdict ?? row.decision) : row.decision;
+
 const decisionTone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 
-/** 종류는 판정처럼 보이는 이름이어도 판정 기호나 색을 붙이지 않는다. 처리 실패 마감은 실제 불합격이다. */
+/**
+ * 종류는 판정처럼 보이는 이름이어도 판정 기호나 색을 붙이지 않는다. 처리 실패 마감은 실제 불합격이다.
+ * 지금 합격이 아닌 합격(두 사람 확인 대기, 답한 뒤의 변경)은 서버가 REVIEW로 준다 (waiting). 당시의 말은
+ * recordedVerdict에만 있다.
+ */
 export function rowVerdict(
   row: InspectionRow,
   sorting: boolean,
@@ -399,6 +432,7 @@ export function rowVerdict(
   tone: Verdict;
   text: string;
   machineWord: string;
+  waiting?: true;
 } {
   const verdict = row.needsReview ? 'REVIEW' : row.verdict;
   const machineWord = verdict
@@ -409,10 +443,19 @@ export function rowVerdict(
   if (row.decision !== null && !row.needsReview) {
     if (sorting && !row.closureReason)
       return { tone: 'kind', text: M.sortedKind(row.decision), machineWord };
+    if (row.decision === 'REVIEW')
+      return { tone: 'recheck', text: M.verdict.REVIEW, machineWord, waiting: true };
     if (row.decision === 'OK' || row.decision === 'NG')
       return { tone: decisionTone[row.decision], text: M.verdict[row.decision], machineWord };
   }
   return { tone: verdict ? decisionTone[verdict] : 'kind', text: machineWord, machineWord };
+}
+
+/** 화면 낭독기에 읽어 주는 판정. 지금은 재검인 합격은 그 이유까지 말한다. */
+export function rowVerdictSpoken(row: InspectionRow, sorting: boolean): string {
+  const { text, waiting } = rowVerdict(row, sorting);
+  if (row.handoutStop) return `${text} · ${row.handoutStop.message}`;
+  return waiting && row.secondCheck ? `${text} · ${secondCheckText(row.secondCheck)}` : text;
 }
 
 /** 이전 검사의 판정을 근거가 같아 이어받은 행 (재검토가 필요하면 이어받지 않은 것으로 본다) */
@@ -429,7 +472,7 @@ export function carriedDecisionOf(row: InspectionRow): CarriedDecision | null {
   if (!row.decisionSourceRun || row.decision === null) return null;
   return {
     sourceRun: row.decisionSourceRun,
-    decision: row.decision,
+    decision: saidDecision(row) ?? row.decision,
     reviewer: row.reviewer,
     reviewedAt: row.reviewedAt,
   };
@@ -469,7 +512,7 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row);
+  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {

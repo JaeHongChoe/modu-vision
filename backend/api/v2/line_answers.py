@@ -158,7 +158,7 @@ def finish(decision_id, delivered):
             _drop_notice(db, entry)
             if acted:
                 out, _ = carried.derive_line(db, stored, task=entry["project"].get("task"))
-                carried.store_line(db, entry["project"], stored, out, alert=False)
+                carried.store_line(db, entry["project"], stored, out, alert=False, decided=False)
                 return
             stored["passStopped"] = _refused(item, CAPTURE_UNPROVEN)
             not_passed(stored, CAPTURE_UNPROVEN)
@@ -233,7 +233,7 @@ def mark_unproven(project, key, decision_id, *, data=None):
             db.execute("update mes.decisions set body=json_set(body,'$.capture','unproven') where id=?", (decision_id,))
         elif stored.get("overrideHistory"):
             out, _ = carried.derive_line(db, stored, task=project.get("task"))
-            carried.store_line(db, project, stored, out, alert=False)
+            carried.store_line(db, project, stored, out, alert=False, decided=False)
         else:
             _taken_back(db, stored, CAPTURE_UNPROVEN, data)
 
@@ -256,7 +256,8 @@ def _taken_back(db, stored, reason, data):
 
 # Facts about the part itself: such a record is no pass at any exit, in rows and counts alike. Every other reason is a stop
 # that came after the answer.
-ABOUT_THE_PART = frozenset((CAPTURE_UNPROVEN, "changed_evidence", "same_photo_other_part", verdicts.CONFLICT))
+ABOUT_THE_PART = frozenset((CAPTURE_UNPROVEN, "changed_evidence", "same_photo_other_part", verdicts.CONFLICT,
+                            verdicts.DELETED_REJECT))
 
 
 def refusal(stored):
@@ -296,9 +297,9 @@ def keep_first(item, told):
 
 def keep_refusal(project, decision_id, reason, *, data=None):
     """A line asked for its pass again and was told re-check for ``reason`` (``line_inference._pass_refused``). A fact about
-    the part makes the model's own record a re-check. A stop that came after the answer never rewrites the row: what was
-    answered stays, in lists and counts, and ``passStopped`` beside it says what the line was told since. Either way the
-    receiver of the notices hears the re-check. Returns the record as it stands after it, or None when it could not be
+    the part makes the model's own record a re-check. A stop that came after the answer never rewrites the record: what was
+    answered stays there, and ``passStopped`` beside it says what the line was told since. Every exit reads that
+    (``pass_stops``, the entry ``refused``), and the receiver of the notices hears the re-check. Returns the record as it stands after it, or None when it could not be
     written; the answer is the re-check all the same."""
     kept = []
 
@@ -356,7 +357,7 @@ def withdraw(db, project, stored, reason, *, key):
             reason=NOT_DELIVERED, at=at, revision=len(stored["overrideHistory"]),
             carriedDecision=earlier.get("carriedDecision") or stored.get("initialCarriedDecision"))
         out, _ = carried.derive_line(db, stored, task=project.get("task"))
-        carried.store_line(db, project, stored, out, alert=False)
+        carried.store_line(db, project, stored, out, alert=False, decided=False)
         return
     not_passed(stored, NOT_DELIVERED)
     db.execute("delete from mes.line_copies where id=?", (stored["decisionId"],))
@@ -500,13 +501,24 @@ def _add_late(stored, scored):
     return True
 
 
+def _kept(body):
+    """The scored item of a kept reject. ``body`` is read as bytes (``cast(body as blob)``): SQLite's own error for a text
+    that is not UTF-8 would end the reading of every other row. Whatever is no record raises one of ``ODD``, and the caller
+    keeps the row: a reject that cannot be read is never replaced by a re-check."""
+    item = json.loads(body)
+    if not isinstance(item, dict):
+        raise ValueError("a kept reject is not a record")
+    return item
+
+
 def take(db, item):
     """Inside the record's transaction: the finding moves into the record. True when it came too late for the answer."""
-    row = db.execute("select body from mes.line_findings where decision=?", (item.get("decisionId"),)).fetchone()
+    row = db.execute("select cast(body as blob) from mes.line_findings where decision=?", (item.get("decisionId"),)).fetchone()
     if row is None:
         return False
+    scored = _kept(row[0])
     db.execute("delete from mes.line_findings where decision=?", (item["decisionId"],))
-    return _add_late(item, json.loads(row[0]))
+    return _add_late(item, scored)
 
 
 def finding_of(db, key):
@@ -518,8 +530,8 @@ def finding_of(db, key):
 def found(project, key):
     """The scored item of that reject, or None. It answers the request; the photo is not evaluated again."""
     with decision_records.connection(store.v2_dir(project)) as db:
-        row = db.execute("select body from mes.line_findings where key=? order by at limit 1", (key,)).fetchone()
-    return json.loads(row[0]) if row else None
+        row = db.execute("select cast(body as blob) from mes.line_findings where key=? order by at limit 1", (key,)).fetchone()
+    return _kept(row[0]) if row else None
 
 
 def recover(project):
@@ -528,36 +540,55 @@ def recover(project):
     path = store.v2_dir(project) / decision_records.FILE
     if not path.is_file():
         return 0
-    left = "owner<>? or at<?"
+    left, unusable = "owner<>? or at<?", _unusable.setdefault(str(path), set())
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as look:
         if (not look.execute("select 1 from sqlite_master where name='line_findings'").fetchone()
-                or not look.execute(f"select 1 from line_findings where {left}",
-                                    (_INSTANCE, time.time() - LEFT_OVER_SECONDS)).fetchone()):
+                or all(decision in unusable for decision, in look.execute(
+                    f"select cast(decision as blob) from line_findings where {left}", (_INSTANCE, time.time() - LEFT_OVER_SECONDS)))):
             return 0
     done = 0
     with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
-        rows = db.execute(f"select decision,key,fingerprint,line_key,body from mes.line_findings where {left}",
+        columns = ",".join(f"cast({name} as blob)" for name in ("decision", "key", "fingerprint", "line_key", "body"))
+        rows = db.execute(f"select {columns} from mes.line_findings where {left}",
                           (_INSTANCE, time.time() - LEFT_OVER_SECONDS)).fetchall()
-        for decision, key, fingerprint, line_key, body in rows:
-            db.execute("delete from mes.line_findings where decision=?", (decision,))
-            if db.execute("select 1 from mes.decisions where id=?", (decision,)).fetchone():
+        for row in rows:
+            if row[0] in unusable:
                 continue
-            item = json.loads(body)
-            # What a person says later about this record holds the same picture under any other key.
-            carried.line_pixels(db, item, item.get("linePixels"))
-            for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
-                item.pop(name, None)
-            not_passed(item, NOT_DELIVERED)
-            item.update(answerState=NOT_DELIVERED, reasonDetails=reason_details([NOT_DELIVERED]))
-            decision_records.save(db, item)
-            if key is not None:
-                # One request key points to one decision, for good: a key that has an answer, or was given to another
-                # decision since, is not turned to this one.
-                _request_table(db)
-                db.execute("insert or ignore into mes.line_requests(key,fingerprint,owner,line_key,decision_id) values(?,?,?,?,?)",
-                           (key, fingerprint, _INSTANCE, line_key, decision))
-                db.execute("update mes.line_requests set decision=?,owner=? where key=? and decision is null "
-                           "and coalesce(decision_id,?)=?", (json.dumps(item), _INSTANCE, key, decision, decision))
-            done += 1
+            db.execute("savepoint one_finding")
+            try:
+                done += _recovered(db, *(None if text is None else text.decode() for text in row[:4]), row[4])
+            except (*decision_records.ODD, OverflowError, sqlite3.ProgrammingError, sqlite3.InterfaceError):
+                # This one stays where it is, so its request gets no pass, and it is named once. The others go on.
+                db.execute("rollback to one_finding")
+                unusable.add(row[0])
+                logging.exception("The reject kept for the line decision %s cannot be read", row[0].decode(errors="replace"))
+            db.execute("release one_finding")
     return done
+
+
+_unusable: dict[str, set] = {}   # ledger -> the kept rejects that cannot be read, each in the log once
+
+
+def _recovered(db, decision, key, fingerprint, line_key, body):
+    """One reject of ``recover``: whether it became a record."""
+    db.execute("delete from mes.line_findings where decision=?", (decision,))
+    if db.execute("select 1 from mes.decisions where id=?", (decision,)).fetchone():
+        return False
+    item = _kept(body)
+    # What a person says later about this record holds the same picture under any other key.
+    carried.line_pixels(db, item, item.get("linePixels"))
+    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
+        item.pop(name, None)
+    not_passed(item, NOT_DELIVERED)
+    item.update(answerState=NOT_DELIVERED, reasonDetails=reason_details([NOT_DELIVERED]))
+    decision_records.save(db, item)
+    if key is not None:
+        # One request key points to one decision, for good: a key that has an answer, or was given to another
+        # decision since, is not turned to this one.
+        _request_table(db)
+        db.execute("insert or ignore into mes.line_requests(key,fingerprint,owner,line_key,decision_id) values(?,?,?,?,?)",
+                   (key, fingerprint, _INSTANCE, line_key, decision))
+        db.execute("update mes.line_requests set decision=?,owner=? where key=? and decision is null "
+                   "and coalesce(decision_id,?)=?", (json.dumps(item), _INSTANCE, key, decision, decision))
+    return True

@@ -1,11 +1,12 @@
 """A settings approval describes what will change and binds the save to the displayed values."""
 
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 
-from backend.api.v2 import photo_pages, store
+from backend.api.v2 import photo_pages, second_check_raise, store
 from backend.assistant.runtime import approval_target
 from backend.tests.test_assistant_product_journeys import API, respond, session, start_journey, wait
 
@@ -21,7 +22,8 @@ CASES = {
         dict(fieldPendingHours=48, fieldAuditPercent=97, goodOnlyStartingMode="hold_until_verified"),
     ),
     "review_settings": (
-        "/review/settings", dict(secondCheckPercent=88, secondCheckBlind=True),
+        # C3 (adjusted by the worker): the check is off (0) or every pass (100); 88 is refused with 422.
+        "/review/settings", dict(secondCheckPercent=100, secondCheckBlind=True),
         dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True),
     ),
     "drift_thresholds": (
@@ -38,15 +40,15 @@ CASES = {
 
 @pytest.mark.parametrize("tool", CASES)
 @pytest.mark.parametrize("when", ["approved", "waiting", "writing"])
-def test_approval_binds_current_settings_and_effective_defaults(session, monkeypatch, tool, when):
-    check_settings_approval(session, monkeypatch, tool, when)
+def test_approval_binds_current_settings_and_effective_defaults(session, monkeypatch, tool, when, caplog):
+    check_settings_approval(session, monkeypatch, tool, when, caplog=caplog)
 
 
 def test_mask_change_alone_invalidates_the_approval_inside_the_write(session, monkeypatch):
     check_settings_approval(session, monkeypatch, "review_settings", "writing", change_mask=True)
 
 
-def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=False):
+def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=False, caplog=None):
     _, client = session
     path, previous, requested, after = CASES[tool]
     pid = client.post(API, json={"name": "설정 대조"}).json()["id"]
@@ -134,9 +136,17 @@ def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=Fal
 
         monkeypatch.setattr(module, method, late_change)
 
+    if caplog is not None:
+        caplog.clear()
     respond(client, rid, "approval", notice, approve=True)
     if when == "approved":
         wait(client, rid, "done")
+        if tool == "review_settings":
+            # What follows from the change was carried out in the same request, and nothing of it failed.
+            root = next(Path(session[0].state.core.state.project_dir).glob(f"*-{pid}"))
+            kept = store.metadata(dict(id=pid, task="classification", project_dir=str(root)))[0]
+            assert second_check_raise.FOLLOW not in kept
+            assert not [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
         assert scripted.calls == [tool, "final"]
         assert current() == after
     else:

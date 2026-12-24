@@ -1,19 +1,18 @@
 """A line record whose FIRST ANSWER is 불합격 is 불합격 at every exit for ever (ruling of 2026-12-22). What people do with it
 changes opinions and evidence only; the part is inspected again with a new request.
 
-The rule is built in the derivation of the settlement branch (fx-verdictout-1: ``verdicts.line``, ``carried.line_word``). Until
-that branch is merged, the cases it closes are strict expected failures here; they must pass on the merge without them."""
+The rule is in the derivation (``verdicts.line`` rule 9, ``carried.line_word``)."""
 from __future__ import annotations
 
 import json
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, store
+from backend.api.v2 import carried, decision_records, field_evidence, store
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import decide, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401
-    Unsafe, _restart, check, line, reviewers,
+    _restart, check, line, reviewers,
 )
 from backend.tests.test_line_answers_2026_12_22 import outputs, sender, vote  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
@@ -21,19 +20,15 @@ from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
-WAITING = pytest.mark.xfail(strict=True, raises=Unsafe,
-                            reason="fx-verdictout-1: a first answer of 불합격 stays 불합격; closes when that branch is merged")
-
-
 @pytest.mark.usefixtures("line_passes")
 @pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 @pytest.mark.parametrize("capture", [None, "unproven"], ids=["plain", "capture"])
 @pytest.mark.parametrize("start", ["model", "person"])
 @pytest.mark.parametrize("acts", [
-    pytest.param(["OK"], id="one pass", marks=WAITING),
-    pytest.param(["OK", "other OK"], id="two passes", marks=WAITING),
-    pytest.param(["other NG", "OK", "settled OK"], id="settled as good", marks=WAITING),
-    pytest.param(["NG", None], id="reject undone", marks=WAITING),
+    pytest.param(["OK"], id="one pass"),
+    pytest.param(["OK", "other OK"], id="two passes"),
+    pytest.param(["other NG", "OK", "settled OK"], id="settled as good"),
+    pytest.param(["NG", None], id="reject undone"),
 ])
 def test_a_first_answer_of_reject_is_repeated_whatever_people_do_later(request, reviewers, monkeypatch, acts, start,  # noqa: F811
                                                                        capture, restart):
@@ -49,11 +44,12 @@ def test_a_first_answer_of_reject_is_repeated_whatever_people_do_later(request, 
     else:
         infer = request.getfixturevalue("sender")[3]
         stand_in(monkeypatch, lambda _: dict(prediction="NG", confidence=.99, verdict="NG"))
+        monkeypatch.setattr(field_evidence, "reject_sampled", lambda *_: False)
         data = png(dot=5)
     more = {"capture": capture} if capture else {}
     first = infer("part", data=data, **more).raise_for_status().json()
     assert first["verdict"] == "불합격", first["reasons"]
-    assert bool(first.get("carriedDecision")) == (start == "person"), first
+    assert bool(recorded(project, first).get("carriedDecision")) == (start == "person"), first
     if start == "person":
         # This project keeps no field evidence, so its rejects have no photo to decide on; with the photo people can act.
         with decision_records.connection(store.v2_dir(project)) as db:
@@ -113,6 +109,7 @@ def test_a_resend_derives_a_stored_recheck_as_well(sender):  # noqa: F811
 def rejected(sender, monkeypatch, acts):  # noqa: F811
     api, base, project, infer, _ = sender
     stand_in(monkeypatch, lambda _: dict(prediction="NG", confidence=.99, verdict="NG"))
+    monkeypatch.setattr(field_evidence, "reject_sampled", lambda *_: False)  # a share of the rejects is drawn for a person
     first = infer("part").raise_for_status().json()
     assert first["verdict"] == "불합격", first["reasons"]
     for revision, verdict in enumerate(acts):
@@ -120,7 +117,23 @@ def rejected(sender, monkeypatch, acts):  # noqa: F811
     return api, base, project, infer, first
 
 
-@WAITING
+def test_a_good_on_a_rejected_part_is_stored_and_answered_as_an_opinion(sender, reviewers, monkeypatch):  # noqa: F811
+    """No decision, no second person to wait for, and the person is told why the verdict stays."""
+    reviewers[0].put(reviewers[2] + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    api, base, project, infer, first = rejected(sender, monkeypatch, [])
+    told = vote(api, base, first, "OK").raise_for_status().json()
+    check((told["verdict"], told["reasons"]) == ("불합격", first["reasons"]), told["reasons"])
+    said = told["reasonDetails"][-1]["message"]
+    check("사람 의견: 양품 (" in said and "라인에 불합격으로 답한 부품이므로 판정은 불합격입니다." in said, told["reasonDetails"])
+    record = recorded(project, first)
+    entry, = record["overrideHistory"]
+    check((entry["event"], entry["decision"], entry["opinion"], entry.get("secondCheck")) == ("disagreement", None, "OK", None), entry)
+    check(entry["act"] == dict(kind="disagree", verdict="NG", via="decide"), entry["act"])
+    check(record["humanVerdict"] is None and not record.get("lineSecondCheck"), record["humanVerdict"])
+    again = infer("part").raise_for_status().json()
+    check("사람" not in json.dumps(again["reasonDetails"], ensure_ascii=False), "the line is told what a person said")
+
+
 def test_a_reject_confirmed_and_withdrawn_that_is_stored_as_the_old_recheck_is_a_reject(sender, monkeypatch):  # noqa: F811
     api, base, project, infer, first = rejected(sender, monkeypatch, ["NG", None])
     rewritten(project, first, verdict="재검", reasons=["low_confidence"], humanVerdict=None)
@@ -132,7 +145,9 @@ def lost_first_answer(sender, monkeypatch, **key):  # noqa: F811
     """A record from before the first answer was kept: a person passed it, and the ledger does not say what the line heard."""
     api, base, project, infer, first = rejected(sender, monkeypatch, ["OK"])
     rewritten(project, first, key=key, initialVerdict=None, initialReasons=None, verdict="합격", humanVerdict="OK",
-              reasons=["operator_decision"])
+              reasons=["operator_decision"], overrideHistory=[dict(
+                  actor="admin", at="2026-01-01T00:00:00+00:00", revision=1, decision="OK", previous=None,
+                  act=dict(kind="decide", verdict="OK", pending=False))])  # that version stored a good as a decision
     return api, base, project, infer, first
 
 
@@ -146,7 +161,6 @@ def test_the_first_answer_kept_with_the_request_key_is_put_back_into_its_record(
     check(side_by_side(api, base, project, first, again) == ("불합격",) * 4, side_by_side(api, base, project, first, again))
 
 
-@WAITING
 def test_a_first_answer_known_only_to_the_request_key_stays_a_reject(sender, monkeypatch):  # noqa: F811
     api, base, project, infer, first = lost_first_answer(sender, monkeypatch)
     again = infer("part").raise_for_status().json()

@@ -128,6 +128,7 @@ export type AlertsOverview = {
   failedAlerts?: number;
   retryingAlerts?: number;
   heldAlerts?: number;
+  heldNotices?: number;
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
@@ -614,6 +615,13 @@ export type ChangedAfterFirstReply = {
   changedAt?: string | null;
 };
 
+export type ChangedRecord = {
+  decisionId: string;
+  verdict: "합격" | "재검";
+  name?: string | null;
+  partId?: string | null;
+};
+
 export type CheckCounts = {
   compared?: number;
   same?: number;
@@ -930,13 +938,14 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
   decisionSourceRun?: string | null;
   carriedDecision?: CarriedDecision | null;
   sourceDecisionChanged?: SourceDecisionChanged | null;
-  handoutStop?: DecisionReason | null;
   publication?: string | null;
   discovery?: string | null;
   trial?: boolean | null;
@@ -962,6 +971,7 @@ export type DecisionSummary = {
   lastByWatch: {
     [key: string]: string;
   };
+  unreadable?: Array<string>;
 };
 
 export type DefectBookView = {
@@ -1108,6 +1118,7 @@ export type Device = {
 export type Disagreement = {
   decision: "OK" | "NG";
   opinion?: "OK" | "NG" | null;
+  settlement?: SettlementState | null;
 };
 
 export type DiskCategories = {
@@ -1471,14 +1482,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -1724,6 +1735,12 @@ export type HTTPValidationError = {
   detail?: Array<ValidationError>;
 };
 
+export type HeldNotices = {
+  count: number;
+  reason: "project_unreadable";
+  message: string;
+};
+
 export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
   rows: number;
@@ -1791,6 +1808,7 @@ export type HomeSummary = {
   items: Array<HomeProject>;
   trainingDevice?: TrainingDeviceState | null;
   storageWarning?: StorageWarning | null;
+  stoppedProjects?: Array<StoppedProject>;
 };
 
 export type ImportBatch = {
@@ -1928,11 +1946,15 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "decision_undone" | "legacy_history" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  settledPassAsks?: boolean;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
+  settlement?: SettlementState | null;
   reviewer: string | null;
   reviewedAt: string | null;
   evidenceHash: string | null;
@@ -2010,6 +2032,7 @@ export type InspectionStatus = {
   invalidatedReviewCount?: number;
   modelInputReviewCount?: number;
   reviewCount: number;
+  unconfirmedPassCount?: number | null;
   decisionVersion?: number;
   secondCheckVersion?: number | null;
   secondChecks?: InspectionSecondChecks | null;
@@ -2334,6 +2357,14 @@ export type LargePhotoEstimate = {
   warning?: string | null;
 };
 
+export type LastSettlement = {
+  decision: string;
+  reason: string | null;
+  by: string | null;
+  at: string | null;
+  disputedSince: boolean;
+};
+
 export type LastTraining = {
   id: string;
   kind: "quick" | "advanced" | "automatic" | "search" | "unrecorded";
@@ -2434,6 +2465,8 @@ export type LineConfirmed = {
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
   notStored?: Array<string>;
 };
@@ -2466,6 +2499,8 @@ export type LineDecision = {
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  handoutStop?: DecisionReason | null;
+  recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
 };
 
@@ -2908,6 +2943,8 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
+  heldNotices?: HeldNotices | null;
+  unreadNotices?: UnreadNotices | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -2921,6 +2958,9 @@ export type OperationsStatus = {
   upgradedLinePasses?: UpgradedLinePasses | null;
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
+  unlinkedRejects?: UnlinkedRejects | null;
+  passesChanged?: Array<PassesChanged>;
+  stopped?: StoppedProject | null;
 };
 
 export type OrientedBudget = {
@@ -3016,6 +3056,8 @@ export type PassCopyIssue = {
   folder: string;
   state: "missing" | "waiting";
   at: string;
+  place?: string | null;
+  target?: string | null;
 };
 
 export type PassCopyIssues = {
@@ -3023,6 +3065,7 @@ export type PassCopyIssues = {
   waiting: number;
   moved?: number;
   acknowledged?: number;
+  settingsUnreadSince?: string | null;
   items: Array<PassCopyIssue>;
 };
 
@@ -3057,6 +3100,17 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassesChanged = {
+  change: string;
+  kind: "upgrade" | "setting";
+  at: string;
+  ended: number;
+  standing: number;
+  lines: number;
+  notices?: number | null;
+  items: Array<ChangedRecord>;
 };
 
 export type PatchCandidate = {
@@ -3763,9 +3817,13 @@ export type RaisePreview = {
   secondCheckPercent: number;
   current: number;
   waiting: number;
-  passFolder: number;
+  fallen: number;
+  ended: number;
+  standing: number;
+  passFolder: number | null;
   copies: number;
   lineAnswers: number;
+  notices: number;
 };
 
 export type Reader = {
@@ -3944,6 +4002,8 @@ export type RegionReview = {
   sourcePhotoId?: number | null;
   reviewer?: string | null;
   reviewedAt?: string | null;
+  defectStands?: boolean;
+  ownDefect?: boolean;
 };
 
 export type RegionShape = {
@@ -4005,6 +4065,7 @@ export type ReportStatus = {
   kind: "model" | "inspection";
   targetId: string;
   createdAt: string | null;
+  issuedAt?: string | null;
   downloadUrls?: {
     [key: string]: string;
   } | null;
@@ -4136,7 +4197,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -4196,6 +4257,7 @@ export type ReviewItem = {
   firstReviewer?: string | null;
   decision?: string | null;
   blind?: boolean;
+  confirmsReject?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -4385,6 +4447,12 @@ export type Settlement = {
   policyRevision: string;
 };
 
+export type SettlementState = {
+  canSettle: boolean;
+  toSettle: boolean;
+  last?: LastSettlement | null;
+};
+
 export type SimilarRequest = {
   photoId: string;
   box?: [number, number, number, number] | null;
@@ -4453,7 +4521,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "not_delivered";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -4483,6 +4551,16 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+};
+
+export type StoppedProject = {
+  noticeKey: string;
+  projectId: string | null;
+  name: string | null;
+  since: string | null;
+  reason: "project_settings_unreadable" | "project_not_started" | "inspections_unreadable" | "project_summary_unavailable";
+  message: string;
+  inspections: Array<string>;
 };
 
 export type StorageOverview = {
@@ -4764,6 +4842,34 @@ export type Tune = {
   epochs?: number;
 };
 
+export type UnlinkedReject = {
+  decisionId: string;
+  run: string | null;
+  photoId: number | null;
+  name: string | null;
+  why: "picture" | "record" | "line";
+  at: string;
+  openable: boolean;
+};
+
+export type UnlinkedRejects = {
+  count: number;
+  items: Array<UnlinkedReject>;
+};
+
+export type UnreadNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  decisionId?: string | null;
+  foundAt: string;
+};
+
+export type UnreadNotices = {
+  count: number;
+  items: Array<UnreadNotice>;
+};
+
 export type UpgradeNoticesAcknowledged = {
   acknowledged: number;
 };
@@ -4929,7 +5035,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "not_delivered" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -5368,6 +5474,7 @@ export interface Operations {
       verdict?: "합격" | "불합격" | "재검" | "건너뜀" | null;
       held?: boolean;
       modelId?: string | null;
+      change?: string | null;
       start?: string | null;
       end?: string | null;
       after?: string;

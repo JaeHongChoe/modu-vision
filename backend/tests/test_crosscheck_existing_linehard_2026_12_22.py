@@ -52,7 +52,7 @@ def test_first_reply_after_commit(automatic, monkeypatch, change):
             other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
             patch.setattr(sqlite3, "connect", read)
         elif change == "criterion":
-            monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+            monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1, "split": "test"})
         else:
             monkeypatch.setattr(inspection_region, "held", lambda *_: True)
         committed.append(dict(item))
@@ -183,7 +183,7 @@ def test_listing_and_export_after_criterion_hold(automatic, monkeypatch):
 
     api, _, base, _, send = automatic
     ident = send("baseline").raise_for_status().json()["decisionId"]
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 1, "split": "test"})
     assert send("new").raise_for_status().json()["verdict"] == "재검"
     assert send("baseline").raise_for_status().json()["verdict"] == "재검"
     endpoint = base + "/decisions?limit=1000"
@@ -191,7 +191,6 @@ def test_listing_and_export_after_criterion_hold(automatic, monkeypatch):
     row, = [r for r in rows if r["decisionId"] == ident]
     text = api.get(endpoint + "&format=csv").raise_for_status().content.decode("utf-8-sig")
     exported, = [r["판정"] for r in csv.DictReader(io.StringIO(text)) if r["판정 번호"] == ident]
-    # Ruling of 2026-12-22 on the finding: a hold that came after the answer rewrites no row, so that the list and its counts
-    # agree; the row names why this pass would not be handed out now.
-    check((row["verdict"], exported) == ("합격", "합격"), (row["verdict"], exported))
+    # One current verdict at every exit (V8): the list and the file say re-check, as the resend does, and what was answered.
+    check((row["verdict"], exported, row["recordedVerdict"]) == ("재검", "재검", "합격"), (row["verdict"], exported))
     check((row.get("handoutStop") or {}).get("code") == "pass_candidate_held", row.get("handoutStop"))

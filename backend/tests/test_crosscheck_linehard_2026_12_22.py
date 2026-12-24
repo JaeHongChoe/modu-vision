@@ -13,6 +13,7 @@ from starlette.responses import Response
 
 from backend.api.v2 import decision_records, line_answers, store
 from backend.tests.test_api_v2 import png
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered
 from backend.tests.test_crosscheck_verdict import DESIGNATED, decide, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401
     Unsafe, check, line, reviewers,
@@ -131,7 +132,8 @@ def test_repeated_assignment(sender, reason):
     again = send("part").raise_for_status().json()
     assert again["reasons"] == [reason]
     # Ruling C: the time of the resend is a stop that came after the answer. It rewrites no row; the receiver hears of it.
-    kept = ("합격",) * 3 + ("재검", 1) if reason == "timeout" else ("재검",) * 4 + (0,)
+    # Joined rule "one current verdict": the row keeps its word, and every list reads what the line was told last.
+    kept = ("합격",) + ("재검",) * 3 + (1,) if reason == "timeout" else ("재검",) * 4 + (0,)
     assert view(api, base, project, again) == kept
     expected = recorded(project, again)["fieldAssignment"]
     actual = again["fieldAssignment"]
@@ -176,9 +178,8 @@ def test_same_bytes_after_reject(sender, monkeypatch):
     check(second["verdict"] != "합격", (first["verdict"], second["verdict"]))
 
 
-@unreleased("L7")
 @pytest.mark.usefixtures("line_passes")
-def test_carried_after_redesignation(reviewers):
+def test_carried_after_redesignation(reviewers, monkeypatch):
     api, other, base, project = reviewers
     run = upload(api, base, ["part.png"])
     decide(other, run, terminal(api, run), 1, "OK", 0).raise_for_status()
@@ -187,8 +188,10 @@ def test_carried_after_redesignation(reviewers):
     def send():
         return infer(api, base, key, png(), request="part").raise_for_status().json()
 
-    first = send()
-    assert first["verdict"] == "합격" and first["carriedDecision"]
+    with monkeypatch.context() as patch:
+        as_an_earlier_release_answered(patch)
+        first = send()
+    assert first["verdict"] == "합격" and first["decisionSourceRun"]
     with store.transaction(project) as state:
         store.add_job(state, "other", "training", last_state="done")
         state["activeModelId"] = "other"
@@ -326,7 +329,7 @@ def cut_process():
     app = make_app(Path(root), Path(root) / "dist", ORIGIN)
     project = project_of(app.state.core, base.split("/")[-1])
     patch = pytest.MonkeyPatch()
-    patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0, "split": "test"})
     patch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     patch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
     enable_scoring(patch, project)
@@ -575,7 +578,6 @@ def test_late_reject_and_retry_during_failed_write(sender, monkeypatch):
     check(after["decisionId"] == before["decisionId"], (before["reasons"], after["reasons"]))
 
 
-@unreleased("L20")
 def test_first_notice_after_withdrawal(sender, monkeypatch):
     api, base, project, send, lost = sender
     receiver(project)

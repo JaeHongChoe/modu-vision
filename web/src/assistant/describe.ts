@@ -34,6 +34,10 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 
+/** 방금 기록한 합격이 두 번째 사람을 기다리는가 (서버는 합격일 때만 이 값을 넘긴다). */
+const secondWaits = (r: Record<string, unknown>) =>
+  r.secondCheck === 'pending' || r.secondCheck === 'unmatched';
+
 export function jobTitle(step: StepItem): string {
   if (step.tool === 'watch_control') return L.inspectionStatus.watchChange;
   if (step.tool === 'search_models') return L.jobStatus.startingSearch;
@@ -218,25 +222,31 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       lines.push(
         r.recordedAs === 'disagreement'
           ? L.decision.disagreed
-          : r.undone === true
-            ? L.decision.lineUndone
-            : L.decision.lineSaved,
+          : secondWaits(r)
+            ? r.undone === true
+              ? L.decision.undoneWaiting
+              : L.decision.savedWaiting
+            : r.undone === true
+              ? L.decision.lineUndone
+              : L.decision.lineSaved,
       );
       break;
     case 'review_inspection':
-      lines.push(M.results.inspection.decided);
+      lines.push(secondWaits(r) ? L.decision.savedWaiting : M.results.inspection.decided);
       break;
     case 'undo_inspection':
       lines.push(
         r.recordedAs === 'disagreement'
           ? L.decision.disagreed
-          : r.needsReview === true
-            ? L.decision.needsReview
-            : r.verdict === 'REVIEW'
-              ? M.results.inspection.undone
-              : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
-                ? L.decision.automatic(M.results.verdict[r.verdict]!)
-                : L.decision.undone,
+          : secondWaits(r)
+            ? L.decision.undoneWaiting
+            : r.needsReview === true
+              ? L.decision.needsReview
+              : r.verdict === 'REVIEW'
+                ? M.results.inspection.undone
+                : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+                  ? L.decision.automatic(M.results.verdict[r.verdict]!)
+                  : L.decision.undone,
       );
       break;
     case 'describe_model':

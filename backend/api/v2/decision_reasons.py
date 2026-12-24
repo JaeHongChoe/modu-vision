@@ -61,12 +61,25 @@ MESSAGES = {
     "training_history_unavailable": "모델의 학습 완료 기록을 확인할 수 없어 판정하지 않았습니다. 관리자에게 복구를 요청하십시오.",
     "stop_unconfirmed": "자동 합격 보류나 사람의 불합격을 저장하는 중이거나, 지금도 합격으로 답할 수 있는지 확인하지 못해 합격으로 답하지 않았습니다. 사람이 판정을 확인합니다.",
     "changed_evidence": "판정 근거가 달라져 재검토가 필요합니다.",
+    "pass_basis_unknown": "판정할 때의 기준이 기록에 없어 합격으로 다시 내보낼 수 없습니다. 사진을 새로 검사하십시오.",
+    "pass_unconfirmed": "지금의 설정이나 기록을 읽지 못해 합격으로 내보내도 되는지 확인하지 못했습니다.",
+    "answer_unconfirmed": "판정을 기록한 뒤 응답 전에 결정 기록과 같은 사진의 다른 판정을 다시 대조하지 못해 사람이 확인합니다.",
     "same_photo_other_part": "사람이 판정한 사진과 같은 사진이 다른 부품 번호로 들어와 사람이 확인합니다. 카메라가 멈추었거나 같은 사진을 다시 보내고 있는지 확인하십시오.",
     "source_decision_changed": "이어받은 판정을 내린 원래 검사에서 그 판정이 바뀌었거나 취소되어 다시 확인해야 합니다.",
     "conflicting_decisions": "같은 사진에 사람이 내린 판정이 서로 달라 다시 확인해야 합니다.",
+    "deleted_inspection_reject": "삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다. 그 불합격을 판정한 사람이 이 사진을 다시 합격으로 판정해야 합격이 됩니다.",
+    "carried_pass_ended": "다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 사람이 다시 판정해야 합니다.",
+    "settlement_open": "이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 불량 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 양품으로 확인하면 합격이 됩니다.",
+    "region_defect": "사람이 이 사진의 영역을 불량으로 확인했습니다. 확인한 사람이 그 영역을 해제한 뒤 다시 합격으로 판정하거나, 다른 사람이 양품으로 판정한 뒤 담당자가 이견을 양품으로 정리할 때까지 합격이 아닙니다.",
     "source_decision_waiting": "앞선 검사에서 같은 사진에 내린 판정이 아직 두 사람 확인을 기다리고 있어 이어받지 않았습니다. 사람이 판정해야 합니다.",
     "decision_undone": "사람이 내린 판정을 되돌렸습니다. 모델의 자동 판정으로 돌아가지 않으므로 사람이 다시 판정해야 합니다.",
+    "first_answer_unknown": "이전 버전의 기록에서 라인에 처음 답한 판정을 확인할 수 없어 합격으로 두지 않습니다. 해당 부품을 새 요청으로 다시 검사하십시오.",
     "legacy_history": "이전 버전의 판정 기록으로는 되돌린 판정을 알 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다.",
+    "record_behind": "검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 달라 합격으로 두지 않습니다. 판정 이력을 확인한 뒤 사람이 다시 판정해야 합니다.",
+    "record_unmatched": "판정 기록에 해석할 수 없는 항목이 있거나 두 사람 확인을 대조할 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다.",
+    "record_damaged": "결정 기록이 손상되어 당시 판정을 확인할 수 없습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
+    "inspection_unavailable": "이 사진의 검사 파일이 없거나 읽을 수 없어 합격으로 두지 않습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
+    "unlinked_reject": "어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격으로 내보내지 않습니다. 운영 현황에서 해당 기록과 해결 방법을 확인하십시오.",
     "unverified_source": "이전 버전에서 이어받은 판정의 원래 판정을 확인할 수 없어 다시 확인해야 합니다.",
     "operator_decision": "작업자가 확인한 판정을 적용했습니다.",
     "inference_busy": "다른 사진을 검사 중이어서 재검으로 보냈습니다.",
@@ -81,10 +94,14 @@ MESSAGES = {
     "REVIEW": "확인이 필요해 재검으로 보냈습니다.",
 }
 
+# ``record_unmatched`` in the list of what to confirm, where the cause is known to be the sample assignment (J3-12).
+SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구분을 해석할 수 없어 합격으로 두지 않습니다. "
+                     "다른 사람의 확인으로는 풀리지 않으므로 사진을 다시 판정해야 합니다.")
+
 
 def reason_message(code, assignment=None):
     # Use the draw recorded for this photo, even if today's settings differ.
-    if (assignment or {}).get("percent") == 100:
+    if isinstance(assignment, dict) and assignment.get("percent") == 100:
         if code == "reject_sample":
             return "확인 비율이 100%여서 모델이 불합격으로 본 사진을 모두 사람이 확인합니다."
         if code == "audit_sample":
@@ -93,4 +110,6 @@ def reason_message(code, assignment=None):
 
 
 def reason_details(codes, assignment=None):
+    """``changed_evidence`` says that the record waits again; the code beside it says why, and is the one shown."""
+    codes = [code for code in codes if code != "changed_evidence"] or codes
     return [dict(code=code, message=reason_message(code, assignment)) for code in codes]

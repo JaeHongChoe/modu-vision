@@ -333,10 +333,10 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     assert [row["id"] for row in now_first["items"]] == [4, 6]
     assert now_first["pendingBefore"] == 0 and now_first["total"] == 3
     api.put(review + "/settings", json={"secondCheckPercent": 0}).raise_for_status()
-    # Lowering the percentage only affects decisions made afterwards: the three drawn ones still wait.
+    # C3 (adjusted by the worker): the check is off or every pass, and turning it off is a recorded manager's act
+    # after which one person's pass is final. Before the cut the three drawn decisions kept waiting here.
     still = api.get(url).json()
-    assert [row["id"] for row in still["items"]] == [4, 6] and still["nextCursor"] == 6
-    assert still["pendingBefore"] == 0 and still["total"] == 3
+    assert still["items"] == [] and still["nextCursor"] is None and still["total"] == 0
 
 
 @pytest.mark.parametrize("kind", ["__proto__", "OK", "NG", "REVIEW"])
@@ -852,7 +852,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
     from backend.api.v2.errors import ApiV2Error
     from backend.tests.test_polish_safety import receipt
 
-    project = {"project_dir": tmp_path}
+    project = {"project_dir": tmp_path, "task": "classification"}
     root = inspection.home(project) / ("a" * 32)
     root.mkdir(parents=True)
     receipt(root, result=dict(verdict="REVIEW"))
@@ -863,6 +863,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
         db.execute("update run set spec=?", (json.dumps(spec),))
         db.executemany("insert into photos values(?,?,?,NULL,NULL,NULL)",
                        [(i, f"{i}.png", '{"verdict":"REVIEW"}') for i in (2, 3, 4)])
+    inspection.store.metadata(project)   # the answer to a pass reads the catalogue, which would take the lock to make it
     requests = [(1, "NG", policy), (1, "NG", policy), (2, "NG", "stale"), (3, "OK", policy), (4, "NG", policy)]
     barrier = threading.Barrier(len(requests))
     lock = inspection.store.project_lock(project)
@@ -925,7 +926,8 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
             assert rows == records == []
             return
         assert sorted(answers[:2]) == ["NG", "revision_conflict"]
-        assert answers[2:] == ["policy_changed", "OK", "NG"]
+        # The pass is recorded; the answer says re-check, because this fragment of a project has no settings to read.
+        assert answers[2:] == ["policy_changed", "REVIEW", "NG"]
         assert rows == [(1, "NG", "담당"), (3, "OK", "담당"), (4, "NG", "확인")]
         assert [(v["rowId"], v["humanVerdict"], v["overrideHistory"][0]["actor"]) for v in records] == rows
         assert all(len(v["overrideHistory"]) == 1 for v in records)
@@ -958,8 +960,11 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
     decide(api, first, summary, 1, "OK", 0).raise_for_status()
     run, summary = _repeat_run(api, base, 1, 1, 2, 3)
     other, _ = _repeat_run(api, base, 1, 1)
-    assert [row["decision"] for row in api.get(run + "/photos").json()["items"]] == ["OK", "OK", None, None]
-    assert api.get(other).json()["counts"]["OK"] == 2
+    # C1 (adjusted by the worker): no pass is carried, so the copies this test returned no longer exist. The new
+    # safe outcome is asserted here: the later inspections repeat nothing and wait for a person; the grouped
+    # decisions below then run on photos that each start at revision 0, and no stale pass can exist to commit.
+    assert [row["decision"] for row in api.get(run + "/photos").json()["items"]] == [None, None, None, None]
+    assert api.get(other).json()["counts"].get("OK", 0) == 0
 
     # All four callers have read the same revisions before the first write starts.
     # Record the exact admission order without a fixed delay or a mock decision.
@@ -973,7 +978,7 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
     root = inspection.home(project) / summary["id"]
     key = root, inspection.actor(SimpleNamespace(state=SimpleNamespace()))
     monkeypatch.setitem(inspection._waiting_reviews, key, Group())
-    writes = [(1, "NG", 1), (2, "OK", 1), (3, "NG", 0), (4, "OK", 0)]
+    writes = [(1, "NG", 0), (2, "OK", 0), (3, "NG", 0), (4, "OK", 0)]
     with ThreadPoolExecutor(max_workers=4) as pool:
         pending = []
         with store.project_lock(project):
@@ -982,37 +987,20 @@ def test_grouped_rejection_returns_every_copy_before_the_next_stale_pass_can_com
                 assert ready.wait(10)
         answers = [task.result() for task in pending]
 
-    assert [answer.status_code for answer in answers] == [200, 409, 200, 200]
-    assert answers[1].json()["code"] == "revision_conflict"
+    assert [answer.status_code for answer in answers] == [200, 200, 200, 200], [a.text for a in answers]
     assert key not in inspection._waiting_reviews
-    # Check the durable ledger before a GET of a run can repair a pending return. The rejection's own
-    # transaction has made every copy a review there. Their inspection files follow in the background
-    # (the request does not wait for them), and no read of a run is needed for that.
-    copies = [(run, 2), (other, 1), (other, 2)]
-
-    def records(db):
-        return [json.loads(db.execute("select body from mes.decisions where id=?",
-                                      (f"{path.rsplit('/', 1)[1]}-{pid}",)).fetchone()[0]) for path, pid in copies]
-
-    with decision_records.connection(store.v2_dir(project)) as db:
-        assert all(item["verdict"] == "재검" and not item.get("carriedDecision") for item in records(db))
     assert carried.idle(30)
     with decision_records.connection(store.v2_dir(project)) as db:
         assert not db.execute("select 1 from mes.carry_pending").fetchall()
-        for item in records(db):
-            assert item["verdict"] == "재검" and not item.get("carriedDecision")
-            assert item["overrideHistory"][-1]["event"] == "undo"
+        bodies = [json.loads(body) for body, in db.execute("select body from mes.decisions")]
+        assert not any(item.get("carriedDecision") for item in bodies), bodies
     rows = api.get(run + "/photos").json()["items"]
-    assert [r["decision"] for r in rows] == ["NG", None, "NG", "OK"]
-    assert rows[1]["returnedFor"] == "conflicting_decisions" and rows[1]["decisionRevision"] == 2
-    assert api.get(run).json()["needsReviewCount"] == 1
-    assert api.get(other).json()["needsReviewCount"] == 2
-    # Reading the new evidence allows a fresh decision on this copy alone.
-    fresh = decide(api, run, summary, 2, "NG", rows[1]["decisionRevision"])
-    fresh.raise_for_status()
-    assert fresh.json()["decisionRevision"] == 3 and fresh.json()["decision"] == "NG"
-    assert api.get(run).json()["needsReviewCount"] == 0
-    assert api.get(other).json()["needsReviewCount"] == 2
+    # The second photo shows the same picture as the first, whose reject was saved before it: that pass does not leave.
+    assert [r["decision"] for r in rows] == ["NG", "REVIEW", "NG", "OK"]
+    assert rows[1]["recordedVerdict"] == "OK" and rows[1]["handoutStop"]["code"] == "conflicting_decisions"
+    # The other inspection of the same picture repeats neither the pass nor the reject made after it was read.
+    assert [r["decision"] for r in api.get(other + "/photos").json()["items"]] == [None, None]
+    assert api.get(other).json()["counts"].get("OK", 0) == 0
 
 
 @pytest.mark.parametrize("disagreement", [False, True])
@@ -1028,40 +1016,36 @@ def test_today_groups_returned_copies_and_opens_the_first_reviewable_photo(serve
         decide(api, first, summary, 1, "OK", 0).raise_for_status()
     second, _ = _repeat_run(api, base, 5, 5)
     third, _ = _repeat_run(api, base, 5)
-    assert [api.get(path).json()["counts"]["OK"] for path in (second, third)] == [2, 1]
+    # C1 (adjusted by the worker): no pass is carried, so there are no copies to return and group. The test keeps
+    # its steps and asserts the new safe outcome: the later inspections repeat nothing and wait for a person.
+    assert [api.get(path).json()["counts"].get("OK", 0) for path in (second, third)] == [0, 0]
     if disagreement:
-        # A pass that waits for its second person is not repeated, so the copies above can only
-        # have been carried while one person's pass was final. Raising the percentage afterwards
-        # asks a second person about that pass, and their disagreement must return every copy.
+        # Turning the check on asks a second person about the first person's pass (C3).
         api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
     another = create(api, "다른 프로젝트에서 읽는 오늘")
     today = "/review?summary=true&includeOtherProjects=true"
-    assert not api.get(base + today).json()["counts"].get("blocked")
+    # Nothing was repeated, so turning the check on returns nothing in the other inspections.
+    assert (api.get(base + today).json()["counts"].get("blocked") or 0) == 0
     if disagreement:
         disagree(api, base)
     else:
         decide(api, first, summary, 1, "NG", 1, override=True).raise_for_status()
 
-    # Identical evidence ties on score. The queue breaks the tie by run, then row.
-    runs = {second.split("/")[-1]: 2, third.split("/")[-1]: 1}
-    if disagreement:
-        runs[first.split("/")[-1]] = 1
-    expected = [(run, str(i)) for run in sorted(runs) for i in range(1, runs[run] + 1)]
+    # Only the first photo can be returned (by the disagreement); the later inspections' photos wait for a person
+    # in the queue as they did from the start, never as a pass, and another project reads the same list.
     other = api.get(f"/api/v2/projects/{another}" + today).json()
     assert pid not in other["unavailable"]
-    first_group, = [item for item in other["otherProjects"][pid] if item["kind"] == "blocked"]
-    assert (first_group["run"], first_group["photoId"]) == expected[0]
-    assert first_group["group"]["total"] == len(expected)
-    assert first_group["group"]["runCount"] == runs[expected[0][0]]
     primary = api.get(base + today).json()
-    assert primary["counts"]["blocked"] == len(expected)
     assert primary["items"] == other["otherProjects"][pid]
-    items = api.get(base + "/review?kind=blocked").json()["items"]
-    assert [(r["run"], r["photoId"]) for r in items] == expected
+    assert (primary["counts"].get("blocked") or 0) == (1 if disagreement else 0)
+    queue = {(r.get("run"), str(r.get("photoId"))) for r in api.get(base + "/review", params=dict(limit=500)).json()["items"]
+             if r["kind"] in ("inspection", "blocked")}
+    later = {(path.split("/")[-1], str(i)) for path, count in ((second, 2), (third, 1)) for i in range(1, count + 1)}
+    assert later <= queue, (later, queue)
     for path in (second, third):
         rows = api.get(path + "/photos").json()["items"]
-        reason = "conflicting_decisions" if disagreement else "source_decision_changed"
-        assert all(r["needsReview"] and r["decision"] is None and r["returnedFor"] == reason for r in rows)
+        assert all(r["decision"] is None and not r.get("decisionSourceRun") for r in rows), rows
+        assert api.get(path).json()["counts"].get("OK", 0) == 0
     if disagreement:
         assert api.get(first + "/photos").json()["items"][0]["returnedForDisagreement"]
 

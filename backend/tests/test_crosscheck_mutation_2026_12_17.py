@@ -4,6 +4,7 @@ Each test names the fault it guards against. All of them pass on the current cod
 named comparison, guard or default is broken. See docs/rebuild/crosscheck-mutation-2026-12-17.md.
 """
 import itertools
+import json
 
 import pytest
 
@@ -12,6 +13,7 @@ from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+from backend.tests.whole_records import drawn
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
@@ -602,8 +604,8 @@ def test_a_photo_the_model_was_trained_or_evaluated_on_is_not_a_calibration_conf
             ledger.save(db, dict(decisionId=name, modelId="model", time="2026-01-01T00:01:00Z", photoHash=name,
                                  name=f"{name}.png", humanVerdict="NG", modelVerdict="REVIEW", prediction="good",
                                  score=.9, overrideHistory=[dict(at="2026-01-01T00:02:00Z", decision="NG", revision=1)]))
-        db.execute("""update mes.decisions set body=json_set(body, '$.fieldAssignment', json_object('excluded', json('true')))
-                      where id='training'""")
+        db.execute("""update mes.decisions set body=json_set(body, '$.fieldAssignment', json(?)) where id='training'""",
+                   (json.dumps(drawn(key='["model"]', config=dict(model="model"), excluded=True)),))
         rows, _ = calibration.confirmed_rows(db, "model", {"good"}, {})
     assert len(rows) == 1 and rows[0]["truth"] == "NG"
 
@@ -830,7 +832,9 @@ def test_a_folder_pass_whose_score_cannot_count_as_field_evidence_is_held_under_
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
         threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL}))
     # An open project: any photo that does receive a field draw is an unsampled automatic pass.
-    open_draw = dict(stream="unsampled", suspended=False, reason=None, passAuthority="verified", wouldPass=True,
+    rule = f'["{MODEL}"]'
+    monkeypatch.setattr(evidence, "permission", lambda *_: dict(reviewAllNormal=False, reason=None, verified=True))
+    open_draw = drawn(key=rule, config=dict(key=rule, modelId=MODEL), stream="unsampled", suspended=False, reason=None, passAuthority="verified", wouldPass=True,
                      sampled=False, newBundle=True)
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     monkeypatch.setattr(evidence, "current_controls", lambda config, state, **_: dict(config))
@@ -1082,8 +1086,9 @@ def test_a_second_opinion_recorded_for_another_photo_does_not_count():
 
     key = "second/inspection/run-5/1"
     row = dict(event="decision", decision="OK", actor="first", pid=5, at="2026-12-01T00:00:00+00:00")
+    # The agreement carries the value agreed with, as ``review_queue.review_action`` stores it (J2, 2026-12-23).
     check = dict(who="second", action="agree", kind="second", source="inspection", id=key, item=key, run="run",
-                 photoId="5", decision="OK", firstReviewer="first", at="2026-12-01T00:05:00+00:00")
+                 photoId="5", decision="OK", verdict="OK", firstReviewer="first", at="2026-12-01T00:05:00+00:00")
     assert review_claims.second_check_matches(check, key, "run", row) is True
     assert review_claims.second_check_matches(dict(check, photoId="6"), key, "run", row) is False
 

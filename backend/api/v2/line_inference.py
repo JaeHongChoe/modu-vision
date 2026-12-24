@@ -19,10 +19,10 @@ from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, pass_invariant, review_claims, routes, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, pass_invariant, pass_stops, review_claims, routes, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
-from .decision_reasons import DecisionReason, reason_details, reason_message
+from .decision_reasons import DecisionReason, reason_details
 from .decision_records import CarriedDecision, SourceDecisionChanged
 from .display_names import model_reference
 
@@ -39,8 +39,6 @@ SECOND_CHECK_PENDING = "second_check_pending"
 # No pass while a hold or a person's reject of the project is waiting to be written (``line_stops``), or when what holds
 # automatic pass could only be read after the request's own time.
 STOP_UNCONFIRMED = "stop_unconfirmed"
-# On a row of a listing: this pass was answered, and would not be handed out now (``show_standing_pass``).
-STOP_FIELD = "handoutStop"
 
 
 class ChangedAfterFirstReply(BaseModel):
@@ -51,7 +49,8 @@ class ChangedAfterFirstReply(BaseModel):
 
 
 class LineAnswer(BaseModel):
-    """What a line is told of its request, first and on a resend: nothing that people did on the record."""
+    """What a line is told of its request, first and on a resend: nothing that people did on the record
+    (``decision_records.for_line``). ``carriedDecision``, ``sourceDecisionChanged`` and ``regionDecisions`` are empty there."""
     fieldAssignment: dict | None = None
     approximatePart: bool | None = None
     # 이 요청 키로 서버가 저장한 부품 번호. 처음 응답과 재전송의 응답에 똑같이 담긴다. 보내지 않았으면 null.
@@ -86,7 +85,9 @@ class LineAnswer(BaseModel):
 
 
 class LineDecision(LineAnswer):
-    """The record as people read it, with its history."""
+    """The record as people read it, with its history. ``verdict`` is the current one, as in every list (``pass_stops``)."""
+    handoutStop: DecisionReason | None = None
+    recordedVerdict: str | None = None
     overrideHistory: list[dict]
 
     @field_validator("overrideHistory", mode="before")
@@ -469,7 +470,7 @@ class Intake(NamedTuple):
     model: str
 
 
-def _intake(record):
+def intake(record):
     """The intake of a stored record, or None when the record does not say all of it: then nobody can tell, which is a stop."""
     line, model = (record.get("lineKey") or {}).get("id"), record.get("modelId")
     if not (line and model and record.get("time")):
@@ -477,7 +478,7 @@ def _intake(record):
     return Intake(datetime.fromisoformat(record["time"]).timestamp(), line, model)
 
 
-def _held_since_time(state, model_id, received_at):
+def held_since_time(state, model_id, received_at):
     """Was automatic pass of this model held at any moment since this TIME? The record and every later question ask here, and
     only here. Once the drift watch gives every hold a number that only goes up (design defect I), its
     ``hold_since_arrival`` takes what was stored at intake instead (``Intake``) and replaces this function; until then a
@@ -508,19 +509,16 @@ def _never_answered(project, item, reason, *, commissioning=None):
     return item
 
 
-def _own_pass_held(project, state, item, intake, *, sync):
-    """A part of ``automatic_pass_stop``: why a fresh request for this photo could not pass by itself any more (the gates
-    ``record_line`` puts before the model's own pass), or None. ``sync`` False: for a listing, which writes nothing.
-    What depends on the input the photo came from is asked with ``intake.line_key`` (``current_controls``)."""
-    model = intake.model
-    config = (item.get("policy") or {}).get("fieldConfig")
+def automatic_pass_held(project, state, record, ledger):
+    """The entry ``line`` of ``pass_stops.CONDITIONS``: why a fresh request for this photo could not pass by itself any more
+    (the gates ``record_line`` puts before the model's own pass), or None. Nothing is written. What depends on the input the
+    photo came from is asked with ``intake(record).line_key`` (``current_controls``)."""
+    model = record["modelId"]
+    config = (record.get("policy") or {}).get("fieldConfig")
     if config:
         config = dict(field_evidence.current_controls(config, state, enforce_designation=True),
                       inputsKnown=field_evidence.excluded_inputs(project, model)[2])
-        with decision_records.connection(store.v2_dir(project)) as db:
-            if sync:
-                field_reviews.ensure_current(db, project, state)
-            gate = field_evidence.permission(config, field_evidence.read(db, config["key"]))
+        gate = field_evidence.permission(config, field_evidence.read(ledger, config["key"]))
         if gate["reviewAllNormal"]:
             return gate["reason"] if gate["reason"] in field_evidence.AUTHORITY_REASONS else "pass_candidate_held"
     if designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] == "held":
@@ -533,10 +531,12 @@ _NUMBERS = (("normalRevision", "normal_label_changed"), ("passRuleRevision", "pa
             ("regionRevision", inspection_region.CHANGED_REASON))
 
 
-def _basis_changed(project, state, record, intake):
-    """A part of ``automatic_pass_stop``: what this pass was judged by was changed since. By the numbers, so a change that
-    was changed back counts too. A number the record does not have was never compared: nobody can tell. Whether the FILES
-    of the model are still the ones that judged belongs here as well."""
+def basis_changed(project, state, record):
+    """The entry ``line_basis``: what this pass was judged by was changed since. By the numbers, so a change that was changed
+    back counts too. A value of the arrival or a number the record does not have was never compared: nobody can tell."""
+    arrival = intake(record)
+    if arrival is None:
+        return STOP_UNCONFIRMED
     now = dict(normalRevision=state.get("normalRevision", 0), passRuleRevision=state.get("passRuleRevision", 0),
                regionRevision=_region_revision(state))
     for name, reason in _NUMBERS:
@@ -546,67 +546,36 @@ def _basis_changed(project, state, record, intake):
             return STOP_UNCONFIRMED
         if record[name] != now[name]:
             return reason
-    if not record.get("decisionSourceRun"):
-        if intake.model != state.get("activeModelId"):
-            return "model_not_designated"
-        since = designation.reentry_at(state, intake.model)
-        if since is not None and intake.received_at < since:
-            return field_evidence.REENTRY_REASON
-    return None
-
-
-def _own_pass(answer):
-    """The model's own pass. One a person gave this record rests on that decision."""
-    return not answer.get("decisionSourceRun") and answer.get("reasons") != ["operator_decision"]
+    if arrival.model != state.get("activeModelId"):
+        return "model_not_designated"
+    since = designation.reentry_at(state, arrival.model)
+    return field_evidence.REENTRY_REASON if since is not None and arrival.received_at < since else None
 
 
 def automatic_pass_stop(project, state, record):
-    """MAY THIS STORED PASS OF A LINE STILL BE HANDED OUT? None, or the one reason code of the re-check it is instead.
+    """MAY THIS STORED PASS OF A LINE BE HANDED TO THE LINE NOW? None, or the one reason code of the re-check it is instead.
+    It only asks ``pass_stops``, the one list of every exit, and keeps no condition of its own: a new question is an entry
+    of ``pass_stops.CONDITIONS``. ``record`` is the WHOLE record of the ledger: the model, the policy, the numbers of what
+    it was judged by and its intake (``Intake``) are read from it, never from the request that asks. ``to_line``: a pass a
+    person gave is also stopped by a change since the photo arrived, once the line asks for it.
 
-    The only place that asks. The first answer, a resend and every other output of a pass (a webhook notice) call it, after
-    ``current_answer`` has said that a pass stands on the record. ``record`` is the WHOLE record of the ledger: the model,
-    the policy (criterion, region, field rule), the numbers of what it was judged by and its intake (``Intake``: arrival,
-    input) are all read from it, never from the request that asks. ``state`` is the project's state now. A pass a person
-    gave is stopped by what stops every pass, and not by what only the model's own pass rests on.
-
-    What cannot be told (a value the record does not have, a file that cannot be read, any error) is ``stop_unconfirmed``
-    and never "nothing in the way". A new question goes into one of the parts below, with required arguments.
-
-    It says nothing about the request that asks (its deadline, how long it waited), and changes no record: the caller that
-    gives the re-check to a line calls ``line_answers.keep_refusal``."""
+    What cannot be told is a reason too, never "nothing in the way". It says nothing about the request that asks (its
+    deadline, how long it waited), and changes no record: the caller that gives the re-check to a line calls
+    ``line_answers.keep_refusal``."""
     try:
-        return _pass_stop(project, state, record, lambda intake: _own_pass_held(project, state, record, intake, sync=True))
+        with decision_records.connection(store.v2_dir(project)) as db:
+            if (record.get("policy") or {}).get("fieldConfig") and record.get("humanVerdict") is None:
+                field_reviews.ensure_current(db, project, state)
+            return pass_stops.Stops(project, state, db).reason(record, to_line=True)
     except Exception:
         logging.exception("Whether a stored line pass still stands could not be told")
-        return STOP_UNCONFIRMED
+        return pass_stops.UNREADABLE
 
 
-def _pass_stop(project, state, record, own_held):
-    """``automatic_pass_stop``, where it may raise. ``own_held(intake)``: the gates of the model's own pass."""
-    if verdicts.unproven(record):
-        return line_answers.CAPTURE_UNPROVEN  # also when a person passed the record: still no pass for the line
-    if (told := line_answers.refusal(record)) is not None:
-        return told
-    intake = _intake(record)
-    if intake is None:
-        return STOP_UNCONFIRMED
-    stopped = _basis_changed(project, state, record, intake)
-    if stopped is None and _own_pass(record):
-        stopped = own_held(intake)  # before the hold: it names a confirmed miss, for one
-    if stopped is None and _held_since_time(state, intake.model, intake.received_at):
-        stopped = field_evidence.DRIFT_HOLD
-    return stopped or (STOP_UNCONFIRMED if line_stops.waiting(project) else None)
-
-
-def _pass_refused(project, answer, *, data, name, part_id, check, asked, wait_limit, deadline):
+def _pass_refused(project, answer, *, data, name, asked, wait_limit, deadline):
     """May this request be answered with this recorded pass? THE LAST LOOK, the same for the first answer and for a resend:
     None, or the reason code of the re-check. ``current_answer`` first, and this only when its result is a pass. Both are
     needed; nothing may return between them."""
-    if answer.get("carriedDecision"):
-        with decision_records.connection(store.v2_dir(project)) as db:
-            kept = still_carried(db, store.metadata(project)[0], answer, check)
-        if not kept:
-            return "changed_evidence"
     # A resend is judged on the record of the ledger. The record of a first answer is no pass yet (``line_answers.opened``):
     # that answer itself is what is about to be handed out.
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -614,88 +583,19 @@ def _pass_refused(project, answer, *, data, name, part_id, check, asked, wait_li
     record = json.loads(row[0]) if row else {}
     if record.get("verdict") != "합격":
         record = answer
-    elif answer.get("capture"):
-        record = dict(record, capture=answer["capture"])  # this resend is the first to say so
-    stopped = automatic_pass_stop(project, store.metadata(project)[0], record)
-    if stopped:
+    elif verdicts.capture_unproven(answer):
+        record = dict(record, **{verdicts.CAPTURE_FIELD: answer[verdicts.CAPTURE_FIELD]})  # this resend is the first to say so
+    if stopped := automatic_pass_stop(project, store.metadata(project)[0], record):
         return stopped
-    if answer.get("carriedDecision") and part_id:
-        return SAME_PHOTO_OTHER_PART  # a record of a version that still carried a person's pass to a named part
-    if not answer.get("carriedDecision"):
-        # Also a pass a person gave this record, or one an undo brought back: a fresh request is held by a reject of the
-        # same picture anywhere else. What stands on the record is not changed here.
-        with decision_records.connection(store.v2_dir(project)) as db:
-            against = contradicted(project, db, data, name, line=answer["decisionId"])
-        if against:
-            return verdicts.CONFLICT
+    # The bytes and the name of this very request. Also for a pass a person gave this record: a fresh request is held by a
+    # reject of the same picture anywhere else. What stands on the record is not changed here.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        against = contradicted(project, db, data, name, line=answer["decisionId"])
+    if against:
+        return verdicts.CONFLICT
     if time.monotonic() - asked > wait_limit:
         return STOP_UNCONFIRMED
     return "timeout" if _too_late(deadline) else None
-
-
-def _generation(project):
-    """Changes with every commit to the project's ledger or its catalogue: what was read under another one is read again."""
-    folder, seen = store.v2_dir(project), []
-    for name in (decision_records.FILE, "catalog.sqlite"):
-        for path in (folder / name, folder / (name + "-wal")):
-            try:
-                found = path.stat()
-            except FileNotFoundError:
-                continue
-            seen.append((path.name, found.st_mtime_ns, found.st_size))
-    return seen
-
-
-def _part_against(project, state, row):
-    """Why this stored pass is no pass at any exit, whoever asks and whenever: a fact about the record itself, its picture or
-    its own evidence. None when there is none."""
-    if row.get("carriedDecision"):
-        return SAME_PHOTO_OTHER_PART if row.get("partId") else None
-    with decision_records.connection(store.v2_dir(project)) as db:
-        seen = db.execute("select pixels from mes.line_words where id=?", (row["decisionId"],)).fetchone()
-        word = repeats.standing(db, seen[0], row.get("name"), trial=False, sorting=False, state=state,
-                                line=row["decisionId"], deleted=inspection.deleted_run_ids(state)) if seen else None
-    return verdicts.CONFLICT if word and verdicts.against_pass(word) else None
-
-
-def show_standing_pass(project, row, cache):
-    """How a listing or an export shows a stored pass of a line. Two kinds of condition (ruling of 2026-12-22):
-
-    About the part (``_part_against``, or a record that cannot be read): it is no pass at any exit. The row says re-check,
-    with the first answer in ``changedAfterFirstReply``.
-    A stop (``automatic_pass_stop``): the project, the model or the input changed after the answer. It never rewrites a
-    row, and neither does the resend that meets it (``line_answers.keep_refusal``); ``STOP_FIELD`` says why this pass would
-    not be handed out now. That no line answer carries a pass in this release (``handed_out``) is not repeated on every row.
-
-    Only the shown row changes. ``cache`` is one dict per page; the gates of the model's own pass are kept per model, input
-    and policy, for one generation of the evidence."""
-    if row.get("source") != "api" or row.get("verdict") != "합격" or row.get("trial") or row.get("commissioningRun"):
-        return
-    stop = None
-
-    def own_held(intake):
-        key = intake.model, intake.line_key, json.dumps((row.get("policy") or {}).get("fieldConfig"), sort_keys=True)
-        if key not in cache:
-            cache[key] = _own_pass_held(project, state, row, intake, sync=False)
-        return cache[key]
-
-    try:
-        generation = _generation(project)
-        if cache.get("generation") != generation:
-            cache.clear()
-            cache.update(generation=generation, state=store.metadata(project)[0])
-        state = cache["state"]
-        reason = _part_against(project, state, row)
-        if reason is None:
-            stop = _pass_stop(project, state, row, own_held)
-    except Exception:
-        logging.exception("Whether a stored line pass still stands could not be read")
-        reason = STOP_UNCONFIRMED
-    if reason:
-        row.update(verdict="재검", reasons=[reason], changedAfterFirstReply=dict(
-            firstVerdict="합격", firstReasons=row.get("reasons") or [], changedAt=None))
-    elif stop:
-        row[STOP_FIELD] = dict(code=stop, message=reason_message(stop))
 
 
 def handed_out(answer):
@@ -785,7 +685,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             if verdicts.against_pass(word):
                 item.update(verdict="재검", reasons=["changed_evidence"], regionDecisions=[])
                 held_now = True
-        drift_held = _held_since_time(state, item["modelId"], received_at)
+        drift_held = held_since_time(state, item["modelId"], received_at)
         reentry = designation.reentry_at(state, item["modelId"])
         config = (item.get("policy") or {}).get("fieldConfig")
         crossed = bool(admission and inspection.watch_designation(state) != admission)
@@ -892,7 +792,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # Before every other question about handing a pass out: the candidate waits for a person (``handed_out``).
             _not_passed(item, line_answers.PASS_NOT_RELEASED)
             keep_for_review = True
-        if item["verdict"] == "합격" and verdicts.unproven(item):
+        if item["verdict"] == "합격" and verdicts.capture_unproven(item):
             # Whatever made it a pass. The model's own answer stays with the record and its evidence (``not_passed``).
             _not_passed(item, line_answers.CAPTURE_UNPROVEN)
             keep_for_review = True
@@ -973,19 +873,7 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
             _release(request)
             raise
     # Commissioning is a trial apart from production.
-    return _for_line(decision_records.as_sent(answer if commissioningRun is not None else handed_out(answer)))
-
-
-_ABOUT_PEOPLE = frozenset(("actor", "reviewer", "firstReviewer", "by", "note", "visibleMs"))
-
-
-def _for_line(value):
-    """THE SHAPE of a line response, the first answer's and a resend's: no history, and nothing about the people who decided."""
-    if isinstance(value, list):
-        return [_for_line(inner) for inner in value]
-    if not isinstance(value, dict):
-        return value
-    return {key: None if key in _ABOUT_PEOPLE else _for_line(inner) for key, inner in value.items() if key != "overrideHistory"}
+    return decision_records.for_line(answer if commissioningRun is not None else handed_out(answer))
 
 
 def _release(request):
@@ -1105,7 +993,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                     # The same request, now with what the device knows of its photo.
                     line_answers.mark_unproven(project, idempotency_key, replay["decisionId"], data=data)
                     replay["capture"] = "unproven"
-                check = replay.pop("carriedCheck", None)
+                replay.pop("carriedCheck", None)
                 # The part number is part of what this key was reserved with (the fingerprint compared
                 # above), so the one sent now is the one stored: a record kept without it still says it.
                 if partId and not replay.get("partId"):
@@ -1123,7 +1011,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                         return _resend_not_passed(replay, STOP_UNCONFIRMED)
                     return replay
                 if replay["verdict"] == "합격" and line_answers.PASS_RELEASED:  # when not, ``handed_out`` answers
-                    stopped = _pass_refused(project, replay, data=data, name=name, part_id=partId, check=check, asked=asked,
+                    stopped = _pass_refused(project, replay, data=data, name=name, asked=asked,
                                             wait_limit=timeoutSeconds, deadline=deadline)
                     if stopped:
                         kept = line_answers.keep_refusal(project, replay["decisionId"], stopped, data=data)
@@ -1216,7 +1104,6 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
     item["approximatePart"] = partId is None
     if partId:
         item["partId"] = partId
-    check = item.get("carriedCheck")
     try:
         try:
             if unread and commissioning is None:
@@ -1253,7 +1140,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         answer = current_answer(project, item, data=data, name=name)
         stopped = None
         if answer["verdict"] == "합격":
-            stopped = _pass_refused(project, answer, data=data, name=name, part_id=partId, check=check, asked=asked,
+            stopped = _pass_refused(project, answer, data=data, name=name, asked=asked,
                                     wait_limit=timeoutSeconds, deadline=deadline)
     except Exception as failure:
         if isinstance(failure, ApiV2Error) and failure.code == "source_decision_changed":
@@ -1514,7 +1401,8 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
             event.update(event="undo", act=act)
         return event
     second = pending is not None and user != pending.get("actor")
-    if pending is None and previous == verdict:
+    if pending is None and previous == verdict and line_answers.refusal(item) is None:
+        # Said already. A pass that a line was refused since is a re-check now, and is given anew.
         raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
     if pending is not None and not second and verdict == pending["verdict"]:
         # The same person can never supply both confirmations.
@@ -1524,6 +1412,12 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
         event.update(partChecked=True, note=note)
     if unreadable:
         event["photoUnreadable"] = True  # decided without the photo: it could not be read
+    if verdict == "OK" and verdicts.rejected_first(item):
+        # The line was answered 불합격 and rejected the part (``verdicts`` rule 9): a good opinion, no verdict. It waits for
+        # nobody, and the part is inspected again with a new request.
+        event.update(event="disagreement", decision=None, opinion="OK",
+                     act=dict(kind=verdicts.DISAGREE, verdict="NG", via="decide"))
+        return event
     kind, target, disputed = verdicts.decide_action(standing, user, verdict)
     if pending is None and kind == verdicts.DISAGREE:
         # Rule 2 of ``verdicts``: someone else's reject stands. This pass does not settle it; it is recorded
@@ -1560,35 +1454,6 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
             # gives way to a person's reject of the same picture elsewhere (``verdicts.line``).
             event["act"]["confirms"] = True
     return event
-
-
-def restore_held(db, state, item, out, decision_id, event):
-    """When an undo on a line record brings back a person's pass: why a decision made now would not give that
-    pass, or None. A person's word against passing the same picture anywhere (an inspection, a repeat, another
-    line record: compared as a resend of the record is, ``contradicted``), or the record drawn for the
-    two-person check (an earlier decision on it waited for a second person, or the percentage in force now draws
-    this action) while nobody else agreed with that pass. The first holds an agreed pass too, as on a photo."""
-    standing = out["standing"]
-    decision = standing["decision"] if standing["kind"] == "decided" else None
-    if not (decision and verdicts.passes(decision) and decision["kind"] == verdicts.DECIDE):
-        return None
-    row = db.execute("select pixels from mes.line_words where id=?", (decision_id,)).fetchone()
-    word = repeats.standing(db, row[0] if row else None, item.get("name"), trial=False, sorting=False,
-                            line=decision_id, state=state, deleted=inspection.deleted_run_ids(state))
-    if verdicts.against_pass(word):
-        found = word["row"] or {}
-        return dict(kind="same_picture", decision=found.get("decision"),
-                    **({"sourceRun": found["run"]} if found.get("run") else {}),
-                    **({"line": found["line"]} if found.get("line") else {}))
-    if standing["agreed"] is not None:
-        return None
-    history = item.get("overrideHistory") or []
-    drawn = any(isinstance(entry, dict) and entry.get("secondCheck") for entry in history[:-1])
-    percent = state.get("secondCheckPercent", 0)
-    if not decision.get("confirms") and (drawn or (percent and review_claims.second_key(
-            "line", decision_id, event["revision"], percent))):
-        return dict(kind="second_check")
-    return None
 
 
 def undo_records(item, user):
@@ -1657,7 +1522,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             # fields that were not stored (``notStored``).
             raise ApiV2Error(422, "part_check_not_available", PART_CHECK_NOT_AVAILABLE + (
                 PART_CHECK_KEPT if item.get("verdict") == "재검" else PART_CHECK_UNCHANGED))
-        event = line_action(item, user, body.verdict, percent=state.get("secondCheckPercent", 0),
+        event = line_action(item, user, body.verdict, percent=review_claims.percent(state),
                             decision_id=decision_id, checked=checked, note=note, unreadable=unreadable)
         if asked and not checked:
             raise ApiV2Error(422, "part_check_required", PART_CHECK_UNREADABLE if unreadable else PART_CHECK)
@@ -1671,13 +1536,6 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         history.append(event)
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))
-        if body.verdict is None and (held := restore_held(db, state, item, out, decision_id, event)):
-            # The pass the undo brings back is no pass now (``verdicts`` rule 8): recorded with the undo, so every
-            # later derivation (a restart, a resend) reads the same.
-            event["act"]["held"] = held
-            out, again = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
-                                             task=project.get("task"))
-            returned = returned or again
         if body.verdict is None:
             event["decision"] = item.get("humanVerdict")   # what stands after it, as screens and reports show
             if out["standing"]["kind"] == "decided":
@@ -1688,7 +1546,22 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             for change in history:
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
-        return dict(decision_records.as_sent(item), notStored=stated if body.verdict == "NG" else [])
+        return dict(_told_a_person(request, project, state, db, item), notStored=stated if body.verdict == "NG" else [])
+
+
+def _told_a_person(request, project, state, db, item):
+    """The answer to a person's decision on a line record: what stands now, as every list says it. After a good opinion on a
+    part the line was told to reject, also why the verdict stays (ruling of 2026-12-22)."""
+    from . import display_names, report_tables
+
+    shown = decision_records.stands_now(project, state, db, item)
+    last = item["overrideHistory"][-1]
+    if verdicts.rejected_first(item) and "OK" in (last.get("opinion"), last.get("decision")):
+        who = report_tables.report_person(request)(last["actor"])
+        shown["reasonDetails"] = [*shown["reasonDetails"], dict(code="first_answer_rejected", message=(
+            f"사람 의견: 양품 ({who}, {display_names.local_timestamp(last['at'], display_names.display_zone(request))}). 라인에 불합격으로 답한 부품이므로 "
+            "판정은 불합격입니다. 부품을 다시 쓰려면 새 요청으로 다시 검사하십시오."))]
+    return decision_records.as_sent(shown)
 
 
 class LineSettlement(BaseModel):
@@ -1729,7 +1602,7 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))
         repeats.store_line(db, project, item, out, alert=returned is not None, was_pass=was_pass)
-        return decision_records.as_sent(item)
+        return _told_a_person(request, project, state, db, item)
 
 
 @router.get("/line-decisions/{decision_id}/photo", response_class=Response, responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))

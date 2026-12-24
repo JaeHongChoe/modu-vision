@@ -1339,7 +1339,7 @@ function SecondCheck({
   projectName: string;
 }) {
   const person = usePersonName();
-  const [draft, setDraft] = useState<{ before: number; text: string }>();
+  const [draft, setDraft] = useState<{ before: number; on: boolean }>();
   const [saved, setSaved] = useState<{ value: number; message: string }>();
   const [open, setOpen] = useState(false);
   const field = useId();
@@ -1358,7 +1358,8 @@ function SecondCheck({
   const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
   const stale = draft && applied !== undefined && draft.before !== applied;
   const done = saved && saved.value === applied ? saved.message : '';
-  const percent = draft?.text ?? (applied === undefined ? '' : String(applied));
+  // 이 판의 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다. 저장된 그 사이 값은 서버가 켜짐으로 읽는다.
+  const on = draft ? draft.on : applied === undefined ? undefined : applied !== 0;
   const save = useMutation({
     mutationFn: async ({ before, value }: { before: number; value: number }) => {
       // 표본 확인 비율과 달리 이 경로는 저장 조건을 받지 않는다. 적용 직전에 서버 값을 다시 확인한다.
@@ -1414,18 +1415,23 @@ function SecondCheck({
       await current.refetch();
     },
   });
-  const value = Number(percent);
-  const valid = percent !== '' && Number.isInteger(value) && value >= 0 && value <= 100;
+  const value = on ? 100 : 0;
+  const valid = on !== undefined;
   const disabled = applied === undefined || stale || save.isPending;
-  // 비율을 올리면 이미 내린 판정도 다시 뽑힌다. 적용하기 전에 몇 건에 미치는지 서버에서 센다.
-  const raising = valid && applied !== undefined && value > applied && !disabled;
+  // 켜면 이미 내린 합격도 두 번째 확인을 기다린다. 적용하기 전에 몇 건에 미치는지 서버에서 센다.
+  // 끄면 기다리던 합격이 확정되어 합격 통보가 나간다. 두 방향 모두 통보 건수를 미리 보여 준다.
+  const changing = valid && applied !== undefined && on !== (applied !== 0) && !disabled;
   const raise = useQuery({
     queryKey: ['access', id, 'second-check-raise', applied, value],
     queryFn: () => api.raisePreview!(id, value),
-    enabled: raising && Boolean(api.raisePreview),
+    enabled: changing && Boolean(api.raisePreview),
   });
   const canSave =
-    !disabled && valid && value !== applied && !(raising && api.raisePreview && raise.isPending);
+    !disabled &&
+    valid &&
+    applied !== undefined &&
+    on !== (applied !== 0) &&
+    !(changing && api.raisePreview && raise.isPending);
   return (
     <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary id="second-check">
@@ -1469,34 +1475,30 @@ function SecondCheck({
             if (canSave && draft) save.mutate({ before: draft.before, value });
           }}
         >
-          <label className="form-label" htmlFor={field}>
+          <span className="form-label" id={field}>
             {M.second.percent}
-          </label>
+          </span>
           <div className="form-control">
             <div className="form-actions">
-              <span className="unit-input">
-                <input
-                  id={field}
-                  className="input num"
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  max="100"
-                  step="1"
-                  required
-                  disabled={disabled}
-                  value={percent}
-                  aria-invalid={!!draft && !valid}
-                  aria-describedby={field + '-hint'}
-                  onChange={(e) => {
-                    if (disabled || applied === undefined) return;
-                    setDraft({ before: applied, text: e.target.value });
-                    setSaved(undefined);
-                    save.reset();
-                  }}
-                />
-                <span>%</span>
-              </span>
+              <div role="radiogroup" aria-labelledby={field} aria-describedby={field + '-hint'}>
+                {([false, true] as const).map((choice) => (
+                  <label className="check" key={String(choice)}>
+                    <input
+                      type="radio"
+                      name={field + '-choice'}
+                      checked={on === choice}
+                      disabled={disabled}
+                      onChange={() => {
+                        if (disabled || applied === undefined) return;
+                        setDraft({ before: applied, on: choice });
+                        setSaved(undefined);
+                        save.reset();
+                      }}
+                    />
+                    {choice ? M.second.on : M.second.off}
+                  </label>
+                ))}
+              </div>
               <Button type="submit" disabled={!canSave}>
                 {M.second.apply}
               </Button>
@@ -1504,19 +1506,24 @@ function SecondCheck({
             <p className="hint" id={field + '-hint'}>
               {M.second.hint} {applied !== undefined && M.second.nowHint(applied)}
             </p>
-            {draft && !valid && <FormError>{M.second.invalid}</FormError>}
-            {valid && draft && !disabled && value !== applied && (
+            {valid && draft && !disabled && on !== (applied !== 0) && (
               <p className="small warn" role="status">
                 {M.second.change(draft.before, value)}
               </p>
             )}
-            {raising && draft && (
+            {changing && draft && (
               <p className="small warn" role="status" data-testid="second-raise">
                 {!api.raisePreview || raise.error
-                  ? M.second.raiseUnknown
+                  ? on
+                    ? M.second.raiseUnknown
+                    : M.second.lowerUnknown
                   : raise.isSuccess
-                    ? M.second.raise(raise.data)
-                    : M.second.raiseLoading}
+                    ? on
+                      ? M.second.raise(raise.data)
+                      : M.second.lower(raise.data)
+                    : on
+                      ? M.second.raiseLoading
+                      : M.second.lowerLoading}
               </p>
             )}
             {(save.isPending || save.error || done) && (

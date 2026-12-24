@@ -1,5 +1,6 @@
 """Server-side evidence for the line PC cross-check. No network receiver or real model."""
 import json
+import sqlite3
 import threading
 import time
 
@@ -34,7 +35,7 @@ def line_site(team, monkeypatch):
     keys = [api.post(base + "/inference-keys", json={"name": title}).raise_for_status().json()
             for title in ("첫 번째", "두 번째")]
     api.cookies.clear()
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 100, "missed": 0, "split": "test"})
 
     def send(request, *, part="P", image=0, key=0, **params):
         return api.post(base + "/models/operating/infer",
@@ -149,8 +150,10 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
             [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
 
 
-@finding("X21, closed on the branch of the verdict outputs: webhook retry can deliver the original pass after its correction")
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import around
+
+    tmp_path = around(tmp_path)   # no pass is sent for a ledger without its project
     sent = []
 
     def receiver(url, data, headers):
@@ -158,13 +161,20 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         return 503 if len(sent) == 1 else 200
 
     monkeypatch.setattr(decision_records.webhook_transport, "post", receiver)
-    item = dict(decisionId="one", time="2026-01-01T00:00:00+00:00", verdict="합격")
+    said = dict(pid=1, revision=1, event="decision", previous=None, decision="OK", actor="first", at="2026-01-01T00:00:00+00:00")
+    item = dict(decisionId="one-1", runId="one", rowId=1, source="run", time="2026-01-01T00:00:00+00:00", verdict="합격",
+                humanVerdict="OK", pixels="p", overrideHistory=[said])   # a person's pass is only sent with who gave it
+    (tmp_path / "inspections" / "one").mkdir(parents=True)
+    receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
+    receipt.execute("create table photos(name text, decision text)")
+    receipt.close()
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'https://localhost','fixture')")
         decision_records.save(db, item)
     decision_records.deliver(tmp_path)
     with decision_records.connection(tmp_path) as db:
-        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG"))
+        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG",
+                                       overrideHistory=[said, dict(said, revision=2, previous="OK", decision="NG")]))
         db.execute("update mes.outbox set due=? where attempts=1", (time.time() + 30,))
     decision_records.deliver(tmp_path)
     with decision_records.connection(tmp_path) as db:
