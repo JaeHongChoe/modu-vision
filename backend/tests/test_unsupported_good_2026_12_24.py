@@ -93,3 +93,45 @@ def test_a_calibration_takes_no_such_good_from_a_photo_or_a_line(tmp_path, sourc
             rows, _ = calibration.confirmed_rows(db, "model", {"good"}, {}, unverified=unverified)
             assert (len(rows), len(unverified)) == (confirmed, 1 - confirmed)
             assert calibration._reject_counts(db, "model", 0) == counted
+
+
+@pytest.mark.parametrize("who", ["the model", "a person"])
+def test_a_photo_that_could_not_be_processed_and_was_closed_as_a_reject_holds_nothing_else(reviewers, monkeypatch, who):  # noqa: F811
+    """It has no picture and never had one, so its reject is about no other picture: a fresh photo is a pass in the list and the
+    file of its inspection, in the ledger, in the search and in the sums, also after a start that compares everything again.
+    The one limit is its file name: the latest decision on a name was a reject, so the next photo of that name is held."""
+    from backend.tests.test_crosscheck_verdict import allow_exception, decide, held_pass, model_pass, stand_in, terminal
+    from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
+
+    api, other, base, project = reviewers
+    percent(api, base, 0)
+
+    def unreadable(name):
+        raise ValueError("unreadable")
+
+    stand_in(monkeypatch, unreadable)
+    sent = api.post(base + "/models/model/inspections/upload",
+                    files=[("files", ("broken.png", b"no picture", "image/png"))]).raise_for_status().json()
+    closed = base + "/inspections/" + sent["id"]
+    decide(other, closed, terminal(api, closed), 1, "NG", 0, closureReason="다시 촬영합니다.").raise_for_status()
+    assert stored(project, key(closed))["verdict"] == "불합격"
+    stand_in(monkeypatch, model_pass if who == "the model" else held_pass)
+    if who == "the model":
+        allow_exception(api, base).raise_for_status()
+    for count, upgrade in enumerate((False, True), 1):
+        _restart(project, upgrade=upgrade, service=True)
+        with book(project) as db:
+            assert not db.execute("select count(*) from mes.unlinked_words").fetchone()[0]
+        fresh, summary = inspect(api, base, (f"fresh-{count}.png", 100 + 40 * count))
+        if who == "a person":
+            decide(other, fresh, summary, 1, "OK", 0).raise_for_status()
+        assert words(api, base, fresh) == ["합격"]
+        found = api.get(base + "/decision-search", params=dict(verdict="합격")).raise_for_status().json()["items"]
+        assert len(found) == count and all(item["verdict"] == "합격" for item in found)
+        assert api.get(fresh).json()["counts"].get("OK", 0) == 1
+    if who == "the model":
+        same_name, _ = inspect(api, base, ("broken.png", 220), ("fresh-3.png", 240))
+        assert words(api, base, same_name) == ["재검", "합격"]
+        found = api.get(base + "/decision-search", params=dict(verdict="합격")).raise_for_status().json()["items"]
+        assert sorted(item["name"] for item in found) == ["fresh-1.png", "fresh-2.png", "fresh-3.png"]
+        assert api.get(same_name).json()["counts"].get("OK", 0) == 1

@@ -83,7 +83,7 @@ def taken(entry, place, name):
 # The record can be read, and the pass waits all the same, since somebody is missing behind it. ``{(place, key, value)}``
 ANOTHER = {("rests", "actor", text) for text in TEXTS}   # the second person agreed with somebody else
 SUPPORTS = {   # with the check on
-    "changed": ANOTHER, "returned": ANOTHER,
+    "changed": ANOTHER, "returned": ANOTHER, "undone by another": ANOTHER,
     "settled": {("supports", "actor", "null"), ("supports", "at", "null"), ("supports", "act", ABSENT), ("supports", "act.opinion", ABSENT),
                 ("rests", "act.unverified", "true")},   # two people stand behind a settled pass
     # Whatever the check says: only the author of the reject takes it back.
@@ -309,16 +309,17 @@ PAGES = dict.fromkeys(STORIES, ALONE) | {
 BESIDE = ("재검", "REVIEW", 0, 1, 1, [0, 1], [1, 1])
 
 
-def pages(plant, run, change, record, expected):
+def pages(plant, run, change, record, expected, much=None):
     """The pages of the pass, and those of a pass that is held: ``change`` is the record as it is, and then with an entry
-    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project."""
+    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project. ``much``: only so many of them."""
+    expected = tuple(said[:much] for said in expected)
     write(plant.project, change, record)
     passes = seen(plant, run)
     row = deepcopy(record)
     row["overrideHistory"].append(7)
     write(plant.project, change, row)
     held = seen(plant, run)
-    assert (passes[3:], held[3:]) == expected, (passes, held)
+    assert (passes[3:][:much], held[3:][:much]) == expected, (passes, held)
     return expected
 
 
@@ -359,7 +360,10 @@ def every_value(plant, story, index, setting):
     history, place = record["overrideHistory"], places[index]
     assert [(entry["event"], entry["act"]["kind"]) for entry in history] == kinds and len(kinds) == len(places), history
     percent(plant.manager, plant.base, setting)
-    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story]), []
+    # The sums and the search count a pass that rests on another record by its stored word (S154): the walk of that story asks
+    # the ledger and the inspection only, and the sums have cases of their own, with the numbers of a correct product (part c).
+    much = 2 if story == "another record" else None
+    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story], much), []
     write(plant.project, change, record)
     assert confirmed(plant, change) == 1
     for name in KEYS:
@@ -372,8 +376,8 @@ def every_value(plant, story, index, setting):
             now = seen(plant, runs[0])
             # With the check on the second person of the changed record agreed with somebody else, so that one waits too.
             own = stands if change is runs[0] else reads and not (setting and (place, name, said) in ANOTHER)
-            expected = passes if stands else BESIDE if own else held
-            if (now[3:] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
+            expected = passes if stands else BESIDE[:much] if own else held
+            if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != own):
                 different.append((history[index]["event"], name, said, "stands" if stands else "waits", now, confirmed(plant, change)))
     assert not different, "\n".join(map(str, (len(different), *different[:60])))
@@ -391,6 +395,14 @@ FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", 
 SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
          "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
+# The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
+UNTESTED = {f"config.{name}": why for why, names in {
+    "names the rule, as ``key`` beside it does, which is tested": ("key", "version", "cutoff", "ruleRevision"),
+    "the stored evaluation, which the gate of the rule reads from its own policy": (
+        "validationDefects", "validationMisses", "baseReason", "storedPassFacts", "storedPassHeld", "inputsKnown"),
+    "a setting of the project, read again from the project for every question (``field_evidence.current_controls``)": (
+        "reentryAt", "designationMismatch", "pendingHours", "target", "mode", "percent"),
+}.items() for name in names}
 DRAWN = "how the photo was drawn: read again only for the next photo of its unit, which asks for a whole draw (``_linkable``)"
 NUMBERS = dict.fromkeys(("0", "-1", "1.0", "2^80"), "a number")
 LATER = "an earlier version did not write it"
@@ -444,12 +456,17 @@ def every_sample(plant, setting):
 def keys_of(record):
     """Every key and every kind in the history and in the assignment of this record, as the lists of these tests name them."""
     side = "line" if record["source"] == "api" else "photo"
-    found = {("sample", name) for name in record.get("fieldAssignment") or ()}
+    found = {("sample", name) for name in sample_keys(record.get("fieldAssignment") or {})}
     for entry in record["overrideHistory"]:
         act = entry.get("act") or {}
         found |= {(side, name) for name in entry} | {(side, "act." + name) for name in act}
         found.add((side, (entry.get("event"), act.get("kind"))))
     return found
+
+
+def sample_keys(assignment):
+    """The keys of an assignment and of the settings in it (J6-7)."""
+    return {*assignment, *(f"config.{name}" for name in assignment.get("config") or ())}
 
 
 def listed(written, side):
@@ -459,8 +476,8 @@ def listed(written, side):
 
     photos = {name for story, places in CHANGED.items() for name in (STORIES[story][1][index] for index in places)}
     known = dict(photo={*KEYS, *photos}, line={*lines.KEYS, *(kind for _, _, kinds in lines.STORIES.values() for kind in kinds)},
-                 sample={*FIRST, *SINCE})
-    unknown = {(one, name) for one, name in written if name not in known[one]}
+                 sample={*FIRST, *SINCE, *SETTINGS})
+    unknown = {(one, name) for one, name in written if name not in known[one] and name not in UNTESTED}
     assert not unknown, sorted(map(str, unknown))
     return {str(name) for name in known[side]} - {str(name) for one, name in written if one == side}
 
@@ -607,10 +624,10 @@ def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
         for index, rejected in enumerate((False, True)):
             found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9, rejected=rejected)
             assert field_evidence.complete(found), found
-            written |= {("sample", name) for name in found}
+            written |= {("sample", name) for name in sample_keys(found)}
     taken_back = decision_records._withdrawn_assignment(record, dict(inputIssue="unreadable"))
     assert field_evidence.complete(taken_back), taken_back
-    written |= {("sample", name) for name in taken_back}
+    written |= {("sample", name) for name in sample_keys(taken_back)}
     assert listed(written, "sample") == set()
 
 

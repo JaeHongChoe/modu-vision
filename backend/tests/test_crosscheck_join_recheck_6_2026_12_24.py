@@ -95,7 +95,6 @@ def test_a_reviewer_can_still_reject(plant, line):
     assert ledger(plant.manager, plant.base)[lines.LINE]["verdict"] == "불합격"
 
 
-@finding("J6-4 배정 키가 없는 사진을 시작 후에도 저장 양품 수에 넣습니다")
 def test_the_rule_of_a_photo_that_no_longer_names_its_sample(plant):
     cases.counts_as_evidence(plant)
     percent(plant.manager, plant.base, 0)
@@ -114,7 +113,6 @@ def test_the_rule_of_a_photo_that_no_longer_names_its_sample(plant):
     check(named == recounted == int(word == "합격"), (word, named, recounted))
 
 
-@finding("J6-5 선택 사유를 읽지 못하면 확인한 미검출이 사라집니다")
 def test_an_optional_key_does_not_erase_a_known_miss(plant):
     cases.counts_as_evidence(plant)
     percent(plant.manager, plant.base, 0)
@@ -165,7 +163,6 @@ def test_a_recovered_photo_over_two_comparisons(plant):
 
 
 @pytest.mark.parametrize("form", ["original", "damaged", "damaged before"])
-@finding("J6-1 불합격에 반대 의견을 낸 뒤 복구하면 정산 없이 합격합니다")
 def test_the_later_recovery_preserves_a_known_line_reject(plant, line, form):
     url, send = line
     middle = [] if form == "original" else [("start", form)]
@@ -177,9 +174,12 @@ def test_the_later_recovery_preserves_a_known_line_reject(plant, line, form):
     _restart(plant.project, service=True)
     row = stored(plant.project, lines.LINE)
     result = answer(plant.first, url, len(row["overrideHistory"]), "OK")
+    # The ledger is asked too, and first: that is where the reject is lost. The request sent again is held for another cause on
+    # the branch of the line (the recovered record does not say what was read when its photo arrived), and writes that down.
+    shown = ledger(plant.manager, plant.base)[lines.LINE]["verdict"]
     later = send().raise_for_status().json()["verdict"]
-    print("line twice", first, row["verdict"], result, later)
-    check(later != "합격", (first, row["verdict"], result, later))
+    print("line twice", first, row["verdict"], result, later, shown)
+    check("합격" not in (later, shown), (first, row["verdict"], result, later, shown))
 
 
 def test_start_plans_and_an_unchanged_line(plant, line):
@@ -226,7 +226,6 @@ def test_optional_types_in_both_readers(plant):
     check(not wrong, wrong)
 
 
-@finding("J6-7 배정 설정에 추가된 키를 목록 시험에서 수집하지 않습니다")
 def test_changed_keys_in_sample_settings_are_seen(plant):
     item = stored(plant.project, key(inspected(plant, ("first", "OK"))))
     before = cases.keys_of(item)
@@ -239,7 +238,6 @@ def test_changed_keys_in_sample_settings_are_seen(plant):
     check(False, sorted(changed - before))
 
 
-@finding("J6-8 구형 복구가 쓰지 않던 시각과 사유와 확인 상태도 받아들입니다")
 def test_recovery_accepts_only_the_form_written_by_the_older_start():
     entry = dict(actor=None, at="2026-12-23T00:00:00+00:00", revision=1, event="decision",
                  decision="NG", previous=None, reason=None, act=dict(kind="decide", verdict="NG"))
@@ -286,7 +284,6 @@ def test_sorting_a_new_picture_after_closing_one_that_did_not_open(server, monke
             _restart(projects[-1], upgrade=True, service=True)
 
 
-@finding("J6-6 한 라인의 이력 형식이 잘못되면 검토 목록을 읽지 못합니다")
 def test_one_line_without_a_list_leaves_the_review_page_available(plant, line):
     import sqlite3
 
@@ -351,3 +348,58 @@ def test_the_original_undated_good_still_stops_the_calibration(server, monkeypat
     after = api.get(url).raise_for_status().json()
     assert after["ready"] and after["confirmedDefects"] == initial["confirmedDefects"] + 1
     assert after["proposed"]["passCutoff"] == .9991 and not after["conflictPhotos"]
+
+
+@pytest.mark.parametrize("setting", [0, 100])
+@finding("J6-10 다른 기록이 끝내지 못한 불합격을 목록은 보류하고 합계는 합격으로 셉니다")
+def test_the_third_inspection_counts_what_its_photo_says(plant, setting):
+    cases.counts_as_evidence(plant)
+    (third, later), _ = cases.another_record(plant)
+    percent(plant.manager, plant.base, setting)
+    row = stored(plant.project, key(later))
+    assert cases.seen(plant, third)[3:] == ("합격", "OK", 1, 2, 2, [1, 0], [2, 0])
+    row["overrideHistory"].append(7)
+    write(plant.project, later, row)
+    now = cases.seen(plant, third)[3:]
+    check(now == ("재검", "REVIEW", 0, 0, 0, [0, 1], [0, 2]), now)
+
+
+@pytest.mark.parametrize("setting", [0, 100])
+def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
+    url = line[0]
+    held_line(plant, url)
+    percent(plant.manager, plant.base, setting)
+    _restart(plant.project, service=True)
+
+    def word():
+        return ledger(plant.manager, plant.base)[lines.LINE]["verdict"]
+
+    assert word() == "재검"
+    lines.act_on(plant.first, url, 1, "OK")
+    first, fresh = stored(plant.project, lines.LINE)["overrideHistory"]
+    assert fresh["actor"] == first["actor"] and fresh["revision"] == 2
+    assert not history_entries.of_line(first, 1) and history_entries.of_line(fresh, 2)
+    # Changed as ruled on 2026-12-24 (round 3c): on a line record a person's good does not end the wait for an entry nobody can
+    # read; a manager's settlement does, as for the reject of nobody.
+    assert word() == "재검" and fresh["event"] == "disagreement"
+    lines.act_on(plant.second, url, 2, "OK")
+    assert word() == "재검" and lines.asked_for(plant)
+    lines.tell(plant, url, setting, (("manager", "settle"),))
+    assert word() == "합격" and not lines.asked_for(plant)
+
+
+@pytest.mark.parametrize("setting", [0, 100])
+def test_which_word_the_second_person_agreed_with(plant, setting):
+    cases.counts_as_evidence(plant)
+    (run,), _ = cases.undone_by_another(plant)
+    percent(plant.manager, plant.base, setting)
+    row = stored(plant.project, key(run))
+    assert cases.seen(plant, run)[3] == "합격"
+    for name in cases.TEXTS:
+        other = deepcopy(row)
+        other["overrideHistory"][-1]["actor"] = cases.VALUES[name]
+        assert history_entries.legible(other)
+        write(plant.project, run, other)
+        state = cases.seen(plant, run)[3:]
+        assert state == cases.ALONE[int(bool(setting))], state
+        assert cases.confirmed(plant, run) == int(not setting)

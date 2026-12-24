@@ -235,6 +235,15 @@ def save(db, item, *, field_state=None, notice_after=0):
             item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], field_state)
             if item["fieldReviewPolicy"].get("driftHeld") and item.get("overrideHistory"):
                 item["driftReviewHeld"] = True
+    else:
+        # No evidence, or of no rule. What the count had of the record until now goes with it, and a miss that a person
+        # confirmed stays in it as long as the record says so (``field_evidence.feared``).
+        old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
+        old = (record_recovery.readable(old[0]) if old else None) or {}
+        rules = {rule for record in (old, item) for rule in field_evidence.rules_of(
+            db, record.get("fieldAssignment"), record.get("modelId"))}
+        rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
+        db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
     item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
@@ -248,9 +257,8 @@ def save(db, item, *, field_state=None, notice_after=0):
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
     if sampled:
         field_evidence.refresh(db, item, previous)
-    elif kept := db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],)).fetchone():
-        db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-        field_evidence.recount_withdrawals(db, {kept[0]: {}})
+    elif rules:
+        field_evidence.recount_withdrawals(db, dict.fromkeys(rules))
     from . import operation_trends
     operation_trends.record(db, item)
     return queued
@@ -1057,6 +1065,15 @@ def _cannot_be_matched(row, state):
     return [record_recovery.UNMATCHED] if unmatched(row, state) else None
 
 
+def _somebody_differs(row, state):
+    """R116: the start could not enter yet what an earlier version kept beside the history (``opinions.different``)."""
+    from . import opinions, verdicts
+
+    if row.get("humanVerdict") and not (row["humanVerdict"] == "NG" and not row.get("sorting")) and row.get("verdict") not in (
+            "재검", "REVIEW") and opinions.not_entered(row, state() if callable(state) else state):
+        return [verdicts.CONFLICT]
+
+
 def _waits_for_second_person(row, state):
     if (row.get("source") in ("run", "watch") and row.get("humanVerdict") == "OK"
             and row.get("verdict") not in ("재검", "REVIEW")
@@ -1078,7 +1095,7 @@ def _line_says_otherwise(row, state):
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``.
-PASS_CONDITIONS = (_cannot_be_matched, _waits_for_second_person, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _line_says_otherwise)
 
 
 def pass_held(row, state):

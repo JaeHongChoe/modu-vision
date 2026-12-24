@@ -38,7 +38,10 @@ def schema(db):
     db.execute("""create table if not exists mes.trend_facts(
         id text primary key, at text not null, q text not null, model text not null, trial integer not null,
         final text not null, routed integer not null, would_pass integer, held integer not null,
-        human text, part text collate nocase, name text collate nocase, types text not null)""")
+        human text, part text collate nocase, name text collate nocase, types text not null,
+        disputed integer not null default 0)""")
+    if not any(row[1] == "disputed" for row in db.execute("pragma mes.table_info(trend_facts)")):
+        db.execute("alter table mes.trend_facts add column disputed integer not null default 0")
     db.execute("create index if not exists mes.trend_facts_at on trend_facts(at, id)")
     db.execute("create index if not exists mes.trend_facts_part on trend_facts(part, at) where part is not null")
     db.execute("create index if not exists mes.trend_facts_name on trend_facts(name, at)")
@@ -148,7 +151,7 @@ def fact(item):
         moment = decision_time_utc(item["time"])
         return dict(id=item["decisionId"], at=moment.isoformat(), q=_quarter(moment), model=item["modelId"],
                     trial=0, final="X", routed=0, would_pass=None, held=0, human=None, part=None,
-                    name=normalize("NFC", item["name"]), types="[]")
+                    name=normalize("NFC", item["name"]), types="[]", disputed=0)
     initial = initial_verdict(item)
     initial = MODEL_LABEL.get(initial, initial)
     sorting = item.get("sorting")
@@ -182,7 +185,18 @@ def fact(item):
                 trial=int(bool(item.get("trial"))), final=final, routed=int(routed),
                 would_pass=None if passed is None else int(passed),
                 held=int(routed and passed is True and not audit), human=human, part=part,
-                name=name, types=json.dumps(defect_types(item, passed), ensure_ascii=False))
+                name=name, types=json.dumps(defect_types(item, passed), ensure_ascii=False), disputed=_disputed(item, verdict))
+
+
+def _disputed(item, verdict):
+    """Does somebody's word against passing stand on a line record that waits for a person? Nothing is counted by it: it is there for a
+    start that finds the record unreadable and its word on the picture gone (``record_recovery.line_record``)."""
+    if item["source"] != "api" or verdict != "재검" or not item.get("overrideHistory"):
+        return 0
+    try:
+        return int(bool(verdicts.line(item)["standing"]["objections"]))
+    except decision_records.ODD:
+        return 1
 
 
 def held_as(row):
@@ -213,7 +227,8 @@ def _apply(db, row, sign):
                       on conflict(q, model, type) do update set n=n+excluded.n""", (row["q"], row["model"], name, sign))
 
 
-COLUMNS = ("id", "at", "q", "model", "trial", "final", "routed", "would_pass", "held", "human", "part", "name", "types")
+COLUMNS = ("id", "at", "q", "model", "trial", "final", "routed", "would_pass", "held", "human", "part", "name", "types",
+           "disputed")
 
 
 def _row(values):

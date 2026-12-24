@@ -959,7 +959,7 @@ GOOD, DEFECT = lambda who: ("good", who), lambda who: ("defect", who)  # noqa: E
     ((DEFECT("alice"), GOOD("bob")), "reject"), ((GOOD("bob"), DEFECT("alice")), "reject"),
     ((DEFECT("alice"), ("undo", "alice")), "review"), ((DEFECT("alice"), ("undo", "alice"), GOOD("bob")), "review"),
     ((DEFECT("alice"), GOOD("alice")), None), ((GOOD("alice"), ("undo", "alice")), None),
-    ((DEFECT("alice"), ("undo", "bob")), "reject"), ((GOOD("alice"), ("undo", "bob")), "review"),
+    ((DEFECT("alice"), ("undo", "bob")), "reject"), ((GOOD("alice"), ("undo", "bob")), "disputed"),
     ((DEFECT("alice"), GOOD("bob"), ("settle", MANAGER, "OK")), None),
     ((DEFECT("alice"), GOOD("bob"), ("settle", MANAGER, "NG")), "reject"),
 ])

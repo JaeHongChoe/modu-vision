@@ -119,18 +119,48 @@ def active_claim(state, item, at=None):
     return claim
 
 
+# What a second person's answer about an inspected photo holds, exactly, as two spans of earlier versions stored it
+# (``review_queue.review_action``): from 8a602e10e (2026-12-03) on, and with ``reasons`` from 84af5fc5b (2026-12-12) until
+# 5ec5896c2 (2026-12-20), which added the second person's own ``verdict``. The published version wrote the second one.
+_ANSWER = frozenset(("id", "kind", "firstReviewer", "decision", "source", "run", "runDisplayName", "photoId", "photoName",
+                     "defectScore", "claimedBy", "claimedAt", "claimExpiresAt", "item", "action", "note", "who", "at"))
+EARLIER_ANSWERS = (_ANSWER, _ANSWER | {"reasons"})
+
+
+def earlier_answer(check):
+    """Was this answer stored by a version that knew no ``verdict`` of the second person? Taken by name: exactly the keys of
+    ``EARLIER_ANSWERS``, an answer of the person who held the item (nobody else could answer it). They saw the first
+    decision and pressed that they agree with it, or that they do not; the first person was refused. One of any
+    other form, with an empty verdict too, is none of these."""
+    return (isinstance(check, dict) and check.keys() in EARLIER_ANSWERS and check["action"] in ("agree", "disagree")
+            and check["claimedBy"] == check["who"])
+
+
+def earlier_differences(state):
+    """``{inspection: its photos}`` with an ``earlier_answer`` that differs from the decision it is about."""
+    results, found = (state or {}).get("reviewResults"), {}
+    for key, check in results.items() if isinstance(results, dict) else ():
+        if key.startswith("second/inspection/") and earlier_answer(check) and check["action"] == "disagree":
+            run, _, pid = key.removeprefix("second/inspection/").rpartition("/")[0].rpartition("-")
+            if run and pid.isascii() and pid.isdecimal():
+                found.setdefault(run, set()).add(int(pid))
+    return found
+
+
 def consents(check, first):
     """Whether a recorded second opinion is a second person's agreement with ``first``'s decision, read
     strictly: two account names, each present and not empty after trimming, that differ after trimming, and an
     agreement that carries the second person's own verdict, equal to the first decision. An agreement without a
     verdict of its own proves nothing (J2): it cannot be compared, and the decision waits as ``unmatched``. An
-    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``)."""
+    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``). The
+    versions that stored none are known by their exact form (R115, ``earlier_answer``): the decision they name is the one
+    agreed with."""
     from .verdicts import two_people
 
     if not isinstance(check, dict) or not two_people(first, check.get("who")):
         return False
-    return check.get("action") == "disagree" or (check.get("verdict") is not None
-                                                 and check.get("verdict") == check.get("decision"))
+    return (check.get("action") == "disagree" or earlier_answer(check)
+            or check.get("verdict") is not None and check.get("verdict") == check.get("decision"))
 
 
 def second_check_matches(check, key, jid, row):
