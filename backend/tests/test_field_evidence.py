@@ -2,8 +2,11 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
+
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.api.v2.history_entries import timed
 
 
 def config(model="m", n=12, **extra):
@@ -24,15 +27,29 @@ def opened(db, state=None, prefix="!", **facts):
 
 def inspect(db, cfg, ident, *, group=None, digest=None, visual=None, excluded=False, passed=False, score=None):
     assignment = evidence.assign(db, cfg, digest or ident, group, "run", visual, excluded, passed, photo_score=score)
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=digest or ident,
-                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=ident)
+                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=number)
     ledger.save(db, item)
     return item
 
 
-def confirm(db, item, verdict):
-    item.setdefault("overrideHistory", []).append(dict(at=item["time"], decision=verdict))
+def say(item, verdict, at, revision=None):
+    """A person's decision as the product writes it: a good counts only where the whole history can be read. ``revision``:
+    how many entries there are then, the earlier ones decisions that were taken back."""
+    history = item.setdefault("overrideHistory", [])
+    entry = dict(pid=item.get("rowId", 1), event="decision", previous=None, decision=verdict, actor="first", at=at)
+    while revision and len(history) < revision - 1:
+        history.append(dict(entry, event="undo", revision=len(history) + 1, decision=None))
+    history.append(dict(entry, revision=len(history) + 1))
+    if item.get("source") == "api":   # an entry of a line record names no photo, and a decision has no ``event``
+        history[:] = [{key: value for key, value in entry.items() if key != "pid" and value != "decision"} for entry in history]
     item["humanVerdict"] = verdict
+    return item
+
+
+def confirm(db, item, verdict):
+    say(item, verdict, item["time"] if timed(item["time"]) else "2026-01-01T00:00:00Z")
     ledger.save(db, item)
 
 
@@ -133,7 +150,7 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
         confirm(db, newer, "NG")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 0
-        assert totals["waitingForReview"] == {"runId": "run", "rowId": "a", "decisionId": "a"}
+        assert totals["waitingForReview"] == {"runId": "run", "rowId": 1, "decisionId": "a"}
         confirm(db, older, "OK")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 1 and totals["waitingForReview"] is None
@@ -142,8 +159,11 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
 def _second_verdict(db, item, state, truth="NG", revision=1):
     item.update(source="watch", rowId=1, humanVerdict=truth,
                 verdict="불합격" if truth == "NG" else "합격")
-    item["overrideHistory"].append(dict(pid=1, event="decision", actor="first", revision=revision,
-                                        decision=truth, at="2026-01-01T00:00:00Z"))
+    history = item["overrideHistory"]
+    said = dict(pid=1, event="decision", actor="first", revision=revision, previous=None, decision=truth, at="2026-01-01T00:00:00Z")
+    while len(history) < revision - 1:   # the number of an entry is its place
+        history.append(dict(said, event="undo", revision=len(history) + 1, previous=truth, decision=None))
+    history.append(said)
     ledger.save(db, item, field_state=state)
 
 
@@ -387,7 +407,7 @@ def test_audit_miss_notice_close_and_reopen(tmp_path):
         assert not evidence.permission(cfg,s)["reviewAllNormal"]
         notices = [json.loads(row[0]) for row in db.execute("select body from mes.field_notices order by id")]
         assert [n["type"] for n in notices] == ["field_gate_opened", "field_pass_miss", "field_gate_opened"]
-        assert notices[0]["runId"] == "run" and notices[0]["rowId"] == "000"
+        assert notices[0]["runId"] == "run" and notices[0]["rowId"] == "97"
         assert not notices[0]["goodOnlyUnverified"] and not notices[1]["goodOnlyFirstMiss"]
         assert notices[2]["previousGate"]["reviewAllNormal"] and not notices[2]["gate"]["reviewAllNormal"]
         assert db.execute("select count(*) from mes.outbox where json_extract(body,'$.type')='field_gate_opened'").fetchone()[0] == 2
@@ -740,7 +760,7 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         gate = evidence.permission(cfg, data)
         assert gate["reviewAllNormal"] and not gate["verified"]
         assert gate["reason"] == "unmeasured_pass_miss"
-        assert evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")["rowId"] == "x"
+        assert evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")["rowId"] == out["rowId"]
         confirm(db, out, "OK")
         assert not evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")
         assert evidence.permission(cfg, evidence.read(db, cfg["key"]))["verified"]
@@ -765,7 +785,7 @@ def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monk
     assert error.value.status == 409 and error.value.code == "limitation_changed"
     evidence.check_release(project, "replacement", {})
     with ledger.connection(tmp_path) as db:
-        assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["rowId"] == "original"
+        assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["rowId"] == item["rowId"]
         confirm(db, item, "OK")
     evidence.check_release(project, "m", {})
     with ledger.connection(tmp_path) as db:
@@ -945,8 +965,9 @@ def _reject(db, cfg, ident, *, group=None, digest=None):
     """A photo the model rejects by its own rule while automatic pass is held."""
     assignment = evidence.assign(db, cfg, digest or ident, group, "run", None, False, False, rejected=True)
     assert assignment["stream"] == evidence.REJECTED_STREAM
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], verdict="불합격", photoHash=digest or ident,
-                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=ident)
+                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=number)
     ledger.save(db, item)
     return item
 
@@ -997,6 +1018,60 @@ def test_a_pass_candidate_that_waits_holds_later_catches_whatever_its_sampling_s
         assert evidence._required_photo(candidate["fieldAssignment"], "재검")   # so its photo and its run stay within reach
         confirm(db, candidate, "OK")
         assert evidence.read(db, cfg["key"])["caught"] == before + 1
+
+
+def _store(db, ident, change, **fields):
+    """What damage, or the very first version, left of a stored record."""
+    row = json.loads(db.execute("select body from mes.decisions where id=?", (ident,)).fetchone()[0])
+    change(row["fieldAssignment"])
+    row.update(fields)
+    db.execute("update mes.decisions set body=? where id=?", (json.dumps(row), ident))
+    return row
+
+
+@pytest.mark.parametrize("change, counted", [
+    (lambda a: a.pop("automaticPass"), True),                  # the very first version did not write it
+    (lambda a: a.update(automaticPass="yes"), False),
+    (lambda a: a.pop("wouldPass"), False),
+    (lambda a: a.pop("excluded"), False),
+], ids=("no automaticPass", "automaticPass is a text", "no wouldPass", "no excluded"))
+def test_a_waiting_candidate_with_a_damaged_assignment_is_kept_and_stops_no_other(tmp_path, change, counted):
+    """One damaged record beside sound ones. Nothing raises, the photo stays within reach until a person has decided it, and the
+    sound records count as if it was not there. Where only ``automaticPass`` is missing its verdict says that it waits."""
+    with ledger.connection(tmp_path) as db:
+        cfg, _ = _held_again(db)
+        confirm(db, json.loads(db.execute("select body from mes.decisions where id='a'").fetchone()[0]), "OK")
+        before = evidence.read(db, cfg["key"])["caught"]
+        inspect(db, cfg, "b", group="part-b", passed=True)
+        row = _store(db, "b", change, verdict="재검", runId="other", decisionId="other-1")
+        db.execute("update mes.decisions set id='other-1' where id='b'")
+        assert bool(evidence.assigned(row)) is counted
+        assert evidence.pending_run_review(db, "other", {})
+        confirm(db, _reject(db, cfg, "c", group="part-c"), "NG")
+        data = evidence.read(db, cfg["key"])
+        assert data == evidence._recount(db, cfg["key"], None)
+        assert data["caught"] == before + (not counted)
+        assert (data.get("waitingForReview") or {}).get("decisionId") == ("other-1" if counted else None)
+        db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격') where id='other-1'")
+        # A sound pass that nobody was asked about waits for nobody; one that cannot be read is held (``legible``).
+        assert evidence.pending_run_review(db, "other", {}) is not counted
+
+
+@pytest.mark.parametrize("damaged", [7, "[", {"a": 1}])
+def test_the_links_of_a_damaged_photo_are_not_taken_for_counted_ones(tmp_path, damaged):
+    """An unanswered reject ties two parts. Another photo of its bundle has something else in the place of its links."""
+    cfg = config()
+    with ledger.connection(tmp_path) as db:
+        def caught():
+            return evidence.read(db, cfg["key"])["caught"]
+
+        confirm(db, _reject(db, cfg, "a", group="part-1"), "NG")
+        confirm(db, _reject(db, cfg, "b", digest="same-bytes"), "NG")
+        _reject(db, cfg, "c", group="part-1")
+        _store(db, "c", lambda a: a.update(linkedBundles=damaged))
+        assert caught() == 2
+        link = _reject(db, cfg, "d", group="part-1", digest="same-bytes")
+        assert link["fieldAssignment"]["linkedBundles"] and caught() == 1
 
 
 def test_a_held_pass_candidate_confirmed_as_a_defect_is_a_miss_whatever_its_sampling_state(tmp_path):

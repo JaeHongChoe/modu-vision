@@ -151,6 +151,25 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
             [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
 
 
+def test_a_pass_the_ledger_holds_never_leaves_also_as_the_first_answer(line_site, monkeypatch):
+    """R85: a reject that nobody can link to its photo holds every pass of the project. The line hears the same word."""
+    send, project, _ = line_site
+    monkeypatch.setattr(line_inference, "evaluate", good)
+    assert send("before").raise_for_status().json()["verdict"] == "합격"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,1,'other.png','picture','2026-12-23T00:00:00+00:00')",
+                   ("f" * 32 + "-1", "f" * 32))
+    first = send("after", part="Q", image=1).raise_for_status().json()
+    assert (first["verdict"], first["reasons"]) == ("재검", ["unlinked_reject"]) and first["changedAfterFirstReply"] is None
+    for request, part, image in (("before", "P", 0), ("after", "Q", 1)):
+        again = send(request, part=part, image=image).raise_for_status().json()
+        assert (again["verdict"], again["reasons"], again["partId"]) == ("재검", ["unlinked_reject"], part)
+        assert again["changedAfterFirstReply"]["firstVerdict"] == "합격"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("delete from mes.unlinked_words")
+    assert send("before").raise_for_status().json()["verdict"] == "합격"   # the record itself was not changed
+
+
 # X21: a webhook retry could deliver the original pass after its correction
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     tmp_path = around(tmp_path)   # a pass is only sent when its project can be asked whether it stands
@@ -161,8 +180,9 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         return 503 if len(sent) == 1 else 200
 
     monkeypatch.setattr(decision_records.webhook_transport, "post", receiver)
-    item = dict(decisionId="one-1", source="run", time="2026-01-01T00:00:00+00:00", verdict="합격", humanVerdict="OK",
-                pixels="p")
+    said = dict(pid=1, revision=1, event="decision", previous=None, decision="OK", actor="first", at="2026-01-01T00:00:00+00:00")
+    item = dict(decisionId="one-1", runId="one", rowId=1, source="run", time="2026-01-01T00:00:00+00:00", verdict="합격",
+                humanVerdict="OK", pixels="p", overrideHistory=[said])   # a person's pass is only sent with who gave it
     (tmp_path / "inspections" / "one").mkdir(parents=True)
     receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
     receipt.execute("create table photos(name text, decision text)")
@@ -172,7 +192,8 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
         decision_records.save(db, item)
     decision_records.deliver(tmp_path)
     with decision_records.connection(tmp_path) as db:
-        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG"))
+        decision_records.save(db, dict(item, verdict="불합격", humanVerdict="NG",
+                                       overrideHistory=[said, dict(said, revision=2, previous="OK", decision="NG")]))
         db.execute("update mes.outbox set due=? where attempts=1", (time.time() + 30,))
     decision_records.deliver(tmp_path)
     with decision_records.connection(tmp_path) as db:

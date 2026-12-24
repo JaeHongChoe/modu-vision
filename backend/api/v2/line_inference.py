@@ -17,7 +17,7 @@ from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, pass_stops, review_claims, routes, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -366,6 +366,25 @@ def current_answer(project, first, *, data=None, name=None):
                                             else None))
 
 
+def _asked_before_it_leaves(project, answer, *, resent):
+    """``answer``, or its re-check when the pass of its record may not leave now. A pass goes to the line only when the one
+    list of every exit (``pass_stops``) holds nothing against the record, on the first answer and on a resend: the line is
+    never told 합격 while the ledger says 재검. A resend also says that its first answer may have been a pass."""
+    if answer["verdict"] != "합격":
+        return answer
+    with decision_records.connection(store.v2_dir(project)) as db:
+        row = db.execute("select body from mes.decisions where id=?", (answer["decisionId"],)).fetchone()
+        record = json.loads(row[0]) if row else {}
+        reason = (pass_stops.Stops(project, store.metadata(project)[0], db).reason(record)
+                  if record.get("verdict") == "합격" else UNCONFIRMED_ANSWER)
+    if reason is None:
+        return answer
+    changed = answer.get("changedAfterFirstReply") or dict(firstVerdict="합격", firstReasons=answer.get("reasons") or [],
+                                                           changedAt=None)
+    return dict(answer, verdict="재검", reasons=[reason], reasonDetails=reason_details([reason], answer.get("fieldAssignment")),
+                **({"changedAfterFirstReply": changed} if resent else {}))
+
+
 def automatic_pass_held(project, state, model_id, policy):
     """Why a new request scored by this model would not pass automatically now, or None: the stored evaluation no
     longer allows an automatic pass (``designation.pass_criterion``), or the inspection region changed or is held.
@@ -669,7 +688,7 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
                                                replay.get("policy"))
                     if held:
                         raise ApiV2Error(409, held, "자동 합격 근거가 바뀌었습니다. 새 요청 키로 사진을 제출하십시오.")
-                return replay
+                return _asked_before_it_leaves(project, replay, resent=True)
             reserved = True
         if len(data) > routes.MAX_FILE_BYTES:
             item.update(reasons=["too_large"])
@@ -747,10 +766,10 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
         # Between the record's commit and this answer a person may have decided the record, or the same picture
         # in an inspection or another line record. The first answer is derived exactly as a resend of this
         # request would be (``current_answer``: the record as it stands, and a person's decision on the same
-        # picture anywhere). A pass is answered only when that comparison could be made: when it cannot (a
+        # picture anywhere; then every stop of a pass, ``_asked_before_it_leaves``). A pass is answered only when that comparison could be made: when it cannot (a
         # locked or unreadable ledger), the answer is re-check, never the pass from memory.
         try:
-            answer = current_answer(project, item, data=data, name=name)
+            answer = _asked_before_it_leaves(project, current_answer(project, item, data=data, name=name), resent=False)
         except ApiV2Error:
             raise
         except Exception:
@@ -758,7 +777,7 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
             return dict(item, verdict="재검", reasons=[UNCONFIRMED_ANSWER],
                         reasonDetails=reason_details([UNCONFIRMED_ANSWER], item.get("fieldAssignment")),
                         decisionSourceRun=None, carriedDecision=None, regionDecisions=[])
-        # Checks that only a pass needs before it leaves (a stop, an expiry) go here, on ``answer``.
+        # A check that only a pass needs before it leaves (an expiry) goes here, on ``answer``; a stop is an entry of ``pass_stops``.
         return answer
     return item
 

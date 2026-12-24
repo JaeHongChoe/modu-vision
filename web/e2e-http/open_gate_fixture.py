@@ -56,7 +56,8 @@ def open_gate(project_dir, project_id, model):
                         photoHash=digest, runId=run, rowId=1, name=f"evidence-{i}.png", fieldAssignment=assignment,
                         modelVerdict="REVIEW", verdict="재검", overrideHistory=[])
             ledger.save(db, item)
-            item["overrideHistory"].append(dict(at=at, decision="NG", actor="inspector"))
+            item["overrideHistory"].append(dict(pid=1, revision=1, event="decision", previous=None, at=at, decision="NG",
+                                                actor="inspector"))
             item.update(humanVerdict="NG", verdict="불합격")
             ledger.save(db, item)
     with ledger.connection(store.v2_dir(project)) as db:

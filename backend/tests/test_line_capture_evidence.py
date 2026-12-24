@@ -9,18 +9,18 @@ from backend.api.v2 import calibration, carried, field_learning, store, verdicts
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.test_field_evidence import config
+from backend.tests.test_field_evidence import config, say
+
+AT = "2026-01-01T00:00:00+00:00"
 
 
 def seen(db, cfg, ident, truth, *, passed, capture):
     """One line record of its own part, with the verdict a person gave it."""
     assignment = evidence.assign(db, cfg, ident, f"part-{ident}", "line", None, False, passed)
-    item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=ident, source="api",
+    item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=ident, source="api", initialVerdict="재검",
                 overrideHistory=[], fieldAssignment=assignment, **({"capture": capture} if capture else {}))
     ledger.save(db, item)
-    item["overrideHistory"].append(dict(at=ident, decision=truth))
-    item["humanVerdict"] = truth
-    ledger.save(db, item)
+    ledger.save(db, say(item, truth, AT))
     return item
 
 
@@ -62,10 +62,9 @@ def test_a_proven_view_of_the_same_part_does_not_make_the_unproven_one_count(tmp
     with ledger.connection(tmp_path) as db:
         for ident, capture in (("a", None), ("b", "unproven")):
             assignment = evidence.assign(db, cfg, ident, "part-1", "line", None, False, False)
-            item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=ident, humanVerdict="NG",
-                        overrideHistory=[dict(at=ident, decision="NG")], fieldAssignment=assignment, source="api",
-                        **({"capture": capture} if capture else {}))
-            ledger.save(db, item)
+            item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=ident, initialVerdict="재검",
+                        fieldAssignment=assignment, source="api", **({"capture": capture} if capture else {}))
+            ledger.save(db, say(item, "NG", AT))
         assert not evidence.read(db, cfg["key"])["caught"]
 
 
@@ -75,9 +74,8 @@ def test_a_record_first_answered_with_a_reject_charges_a_miss_and_nothing_else(t
     cfg = config()
     with ledger.connection(tmp_path) as db:
         assignment = evidence.assign(db, cfg, "a", "part-a", "line", None, False, passed)
-        ledger.save(db, dict(decisionId="a", time="a", modelId="m", reasons=[], photoHash="a", source="api", verdict="불합격",
-                             initialVerdict="불합격", humanVerdict=truth, overrideHistory=[dict(at="a", decision=truth)],
-                             fieldAssignment=assignment))
+        ledger.save(db, say(dict(decisionId="a", time="a", modelId="m", reasons=[], photoHash="a", source="api", verdict="불합격",
+                                 initialVerdict="불합격", fieldAssignment=assignment), truth, AT))
         totals = evidence.read(db, cfg["key"])
     named = ("caught", "missed", "confirmedGood", "auditGood", "auditCaught", "auditEligibleCaught", "unsampledGood")
     assert {name: totals[name] for name in named if totals[name]} == counts
@@ -91,9 +89,9 @@ def confirmed(db, ident, truth, prediction, *, capture, photo=None, at=None):
     """A line photo of the model ``m`` with the verdict one person gave it."""
     at = at or "2026-01-01T00:01:00+00:00"
     item = dict(decisionId=ident, time=at, modelId="m", reasons=[], photoHash=photo or ident, source="api", name="photo",
-                prediction=prediction, score=.9, modelVerdict="OK" if prediction == "good" else "NG", humanVerdict=truth,
-                overrideHistory=[dict(at=at, decision=truth, revision=1)], **({"capture": capture} if capture else {}))
-    ledger.save(db, item)
+                prediction=prediction, score=.9, modelVerdict="OK" if prediction == "good" else "NG", initialVerdict="재검",
+                **({"capture": capture} if capture else {}))
+    ledger.save(db, say(item, truth, at))
     return item
 
 
