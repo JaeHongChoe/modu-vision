@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
-import { partImage } from './images';
-import { api, call, confirmScratchStart, trainFast, upload } from './site-helpers';
+import { colourImage, partImage } from './images';
+import { api, call, confirmScratchStart, pickStrength, trainFast, upload } from './site-helpers';
 
 // 약 20 GiB를 확보해야 하는 서버를 가정한다. 브라우저의 조회 응답만 바꾼다.
 const storage = (route: Route) =>
@@ -12,7 +12,7 @@ const storage = (route: Route) =>
       details: { freeBytes: 8 * 1024 ** 3, minimumFreeBytes: 20 * 1024 ** 3 },
     },
   });
-async function classification(name: string) {
+async function classification(name: string, count = 40, image = partImage) {
   const { id } = await api<{ id: string }>('/projects', {
     name,
     task: 'classification',
@@ -20,10 +20,10 @@ async function classification(name: string) {
   });
   await upload(
     id,
-    Array.from({ length: 40 }, (_, i) => ({
+    Array.from({ length: count }, (_, i) => ({
       name: i + '.png',
       path: (i % 2 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(2810 + i, i % 2 === 0),
+      buffer: image(2810 + i, i % 2 === 0),
     })),
   );
   return id;
@@ -32,11 +32,10 @@ async function classification(name: string) {
 test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회 실패와 회복을 알린다', async ({
   page,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(900_000);
   const id = await classification('장치 대기 확인');
   await page.goto(`/p/${id}/train`);
-  await page.getByText('학습 방식').click();
-  await page.getByRole('radio', { name: '빠르게' }).check({ force: true });
+  await pickStrength(page, '빠르게');
   let mode = 'wait';
   // 작업 조회가 먼저 대기를 표시하고, 뒤늦게 도착한 프로젝트가 같은 작업을
   // 재확인할 때 507을 만나게 합니다. 두 조회의 순서를 서버 속도에 맡기지 않습니다.
@@ -100,11 +99,11 @@ test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회
   await expect(page.getByTestId('training-time')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toHaveCount(0);
   mode = 'resume';
-  await expect(heading).toHaveText('학습 완료', { timeout: 240_000 });
+  await expect(heading).toHaveText('학습 완료', { timeout: 480_000 });
   await expect(page.getByText('학습한 모델의 평가 결과를 엽니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '학습 중지', exact: true })).toHaveCount(0);
   await expect(page.getByText(/cuda:\d/)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await expect(page).toHaveURL(/\/result$/, { timeout: 480_000 });
   await expect(page.getByText(/관리자에게 공간 확보/)).toHaveCount(0);
 });
 
@@ -268,8 +267,8 @@ test('후보의 장치 대기는 전체와 후보 모두 남은 시간에서 제
 test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 다시 시도한 뒤 화면에 보인 조건으로 학습한다', async ({
   page,
 }) => {
-  test.setTimeout(420_000);
-  const id = await classification('후보 직접 지정 확인');
+  test.setTimeout(1_200_000);
+  const id = await classification('후보 직접 지정 확인', 320, colourImage);
   const route = `**/projects/${id}/training`;
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {
@@ -325,7 +324,7 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
   const search = await response.json();
   await expect
     .poll(async () => (await api<{ state: string }>(`/projects/${id}/jobs/${search.id}`)).state, {
-      timeout: 360_000,
+      timeout: 900_000,
       intervals: [1500],
     })
     .toBe('done');

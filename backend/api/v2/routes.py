@@ -42,7 +42,7 @@ from . import response_models as output
 from .access import DefaultRole
 from . import duplicate_labels, field_settings
 from . import training_history, training_curves, model_timing
-from . import inspection_region, sample_recipe
+from . import inspection_region, sample_recipe, scratch_recipe
 from backend.engine import model_files
 from . import approval_revision
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
@@ -1758,7 +1758,8 @@ def _pretrained(task: str) -> bool:
     return (cache / filename).is_file()
 
 
-def _training_request(request: Request, project: dict, speed: str, patch=False, *, detection_geometry=None, model=None, input_state=None):
+def _training_request(request: Request, project: dict, speed: str, patch=False, *, detection_geometry=None, model=None, input_state=None,
+                      advanced=None):
     from backend.api.routes_training import TrainingStartRequest
     if project.get("task") == "detection" and model == "rfdetr_nano_obb":
         device = _getitune_device(request, "MODU_RFDETR_OBB_PYTHON", code="rfdetr_engine_unavailable")
@@ -1779,14 +1780,14 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
     product_engine = project.get("task") in ("detection","segmentation") or (patch or profile not in ("legacy", "smoke"))
     if (project.get("task") == "classification" and product_engine and not patch
             and (model == "frozen_resnet18" or model is None and training_options.frozen_available())):
-        state = input_state if input_state is not None else store.read_state(project)
-        if any(p.get("label") and not p.get("split") for p in state["photos"].values()):
-            state = {**state, "photos": {pid: dict(p) for pid,p in state["photos"].items()}}
-            store.assign_splits(state)
+        state = scratch_recipe.with_splits(input_state if input_state is not None else store.read_state(project))
         train = [p["label"] for p in state["photos"].values() if p.get("label") and p.get("split") == "train"]
         labels = set(train)
-        eligible = (len(labels) == 2 and len(store.all_labels(state)) == 2
-                    and len(train) <= training_options.FROZEN_BINARY_MAX_TRAIN_PHOTOS)
+        # Two or more labels, each with a training photo. On real boards with three and four labels this model met the
+        # measure in 8 of 18 trainings and the fine-tuned network with its file in 2 of 54
+        # (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 15).
+        eligible = (len(labels) >= 2 and len(store.all_labels(state)) == len(labels)
+                    and len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS)
         if model == "frozen_resnet18" or (model is None and eligible):
             device = _getitune_device(request, "MODU_ANOMALY_PYTHON")
             from .verdict import project_normal_classes
@@ -1833,9 +1834,15 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
         overrides = {"backbone": "resnet18", "pretrained": False, "image_size": 64, "batch_size": 4,
                      "num_workers": 0, "epochs": 1 if speed == "fast" else 100}
     else:
+        batch = 16 if device.startswith("cuda") else 8
         overrides = {"engine": "getitune", "backbone": "efficientnet_b0", "epochs": 5 if speed == "fast" else 25,
-                     "batch_size": 16 if device.startswith("cuda") else 8,
-                     "pretrained": _pretrained("classification")}
+                     "batch_size": batch, "pretrained": _pretrained("classification")}
+        if (project.get("task") == "classification" and not patch
+                and scratch_recipe.from_nothing(overrides["pretrained"], advanced)):
+            state = input_state if input_state is not None else store.read_state(project)
+            speed = "precise"  # one setting, whatever strength arrives
+            overrides["epochs"] = scratch_recipe.rounds(
+                scratch_recipe.training_photos(state), (advanced and advanced.batchSize) or batch)
     if product_engine and project.get("task") == "classification":
         from backend.api.v2.verdict import project_normal_classes
         state = input_state if input_state is not None else store.read_state(project)
@@ -1853,14 +1860,22 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
 
 PRETRAINED_MESSAGE = ("승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. "
                       "학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.")
+# Measured for detection only: up to 160 photos with boxes on real boards the model found few or none of the defects
+# (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 12).
+DETECTION_FROM_NOTHING = "파일 없이 학습한 모델은 불량을 거의 찾지 못할 수 있으며, 그 결과로 검출 성능을 판단할 수 없습니다."
 PRETRAINED_REGISTER = "서버 관리자가 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하면 운영에 지정할 수 있는 모델을 학습할 수 있습니다."
 
 
-def _designation_blocker(initialization):
+def pretrained_message(task):
+    """The rule, and for detection the measured fact beside it."""
+    return f"{PRETRAINED_MESSAGE} {DETECTION_FROM_NOTHING}" if task == "detection" else PRETRAINED_MESSAGE
+
+
+def _designation_blocker(initialization, task):
     """The pre-start check names what an unapproved start costs; the training start demands a confirmation of it."""
     if (initialization or {}).get("initialization") != "scratch":
         return None
-    return dict(code="pretrained_required", message=PRETRAINED_MESSAGE, howToRegister=PRETRAINED_REGISTER)
+    return dict(code="pretrained_required", message=pretrained_message(task), howToRegister=PRETRAINED_REGISTER)
 
 
 def _large_photos(project, state, options=None):
@@ -1870,9 +1885,26 @@ def _large_photos(project, state, options=None):
     return training_cost.estimate(state, options)
 
 
-def _duration_basis(request, project, state, speed):
+def _scratch_facts(request, project, state, speed):
+    """What the page says before a one-click classification training that starts from nothing; None for all others."""
+    if project["task"] != "classification":
+        return None
+    state = {**state, "photos": {pid: dict(p) for pid, p in state["photos"].items()}}
+    try:
+        _prepare_split(project, state, None)
+        config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))}, speed,
+                                   input_state=state)
+    except ApiV2Error:  # no engine or no usable GPU: the page says that instead
+        return None
+    chosen = sample_recipe.settings(project, state, config, None, False)
+    return scratch_recipe.facts(state, config.config_overrides or {}, chosen and chosen.model_dump(exclude_none=True))
+
+
+def _duration_basis(request, project, state, speed, scratch=None):
     basis = durations.basis(request,project,state,speed,_training_profile(request))
-    if sample_recipe.is_sample(project):
+    if scratch:  # every strength trains alike; times of the shorter trainings from before this rule do not count
+        basis.update(preset="precise", scratchRounds=scratch["rounds"])
+    if sample_recipe.is_sample(project, state):
         basis["sample"] = True  # its times say nothing about a customer's small project, and the other way round
     if project["task"] in ("detection", "segmentation"):
         from backend.engine.training_recipes import initialization
@@ -1888,7 +1920,8 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
         return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
-    basis = _duration_basis(request, project, state, speed)
+    scratch = _scratch_facts(request, project, state, speed)
+    basis = _duration_basis(request, project, state, speed, scratch)
     from backend.engine.training_recipes import initialization
     from . import review_queue, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
@@ -1898,7 +1931,7 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     from . import duplicate_labels
     init = initialization(project["task"])
     return dict(durations.estimate(request, project_id, basis), **init,
-                trainingDevice=device, **checks, designationBlocker=_designation_blocker(init),
+                trainingDevice=device, fromNothing=scratch, **checks, designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
@@ -1935,7 +1968,8 @@ def _training_preview(request, project, body, *, preview_split=True):
         is_patch = bool(body.advanced and body.advanced.model in training_options.PATCH_MODELS)
         config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))},
                                    body.speed, patch=is_patch, detection_geometry=geometry,
-                                   model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state)
+                                   model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state,
+                                   advanced=body.advanced)
         defaults = config.config_overrides or {}
         options = None
         if body.advanced is not None:
@@ -1979,8 +2013,8 @@ def _preflight(request, project, body):
         memory = training_options.memory_estimate(project["task"], batch, size, device)
     from backend.engine.training_recipes import initialization
     init = initialization(project["task"], options)
-    return dict(**init, device=device, memory=memory,
-                designationBlocker=_designation_blocker(init),
+    return dict(**init, device=device, memory=memory, fromNothing=scratch_recipe.facts(state, defaults, options),
+                designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state, options),
                 status=("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
@@ -2000,8 +2034,8 @@ def _candidate_estimate(request, project, body, validation_only):
         from .ocr_learning import options
         options(project,body.advanced)
         return dict(estimatedSeconds=None,basis=None)
-    state, _, options, _ = _training_preview(request, project, body)
-    basis = _duration_basis(request, project, state, body.speed)
+    state, defaults, options, _ = _training_preview(request, project, body)
+    basis = _duration_basis(request, project, state, body.speed, scratch_recipe.facts(state, defaults, options))
     if options is not None:
         basis["advanced"] = options
     if validation_only:
@@ -2046,9 +2080,9 @@ def _start_gate(request, project, body):
         counts = module.counts(store.read_state(project))
         if not counts["ready"] and not (synthesis and counts["reviewed"] >= 10 and synthesis.targetClass):
             return   # the start itself reports what is missing (not enough photos or masks) first
-        if _designation_blocker(initialization(project["task"], options)) and "pretrained_required" not in body.confirmations:
+        if _designation_blocker(initialization(project["task"], options), project["task"]) and "pretrained_required" not in body.confirmations:
             _training_preview(request, project, body, preview_split=False)
-            raise ApiV2Error(409, "confirmation_required", PRETRAINED_MESSAGE + " " + PRETRAINED_REGISTER,
+            raise ApiV2Error(409, "confirmation_required", pretrained_message(project["task"]) + " " + PRETRAINED_REGISTER,
                              details=dict(required=["pretrained_required"]))
 
 
@@ -2063,9 +2097,9 @@ def search_gate(project, candidates, confirmations):
         counts = (detection if project["task"] == "detection" else segmentation).counts(state)
         if not counts["ready"]:
             return   # the search itself reports what is missing (not enough photos or masks) first
-        if any(_designation_blocker(initialization(project["task"], candidate.model_dump(exclude_none=True)))
+        if any(_designation_blocker(initialization(project["task"], candidate.model_dump(exclude_none=True)), project["task"])
                for candidate in candidates):
-            raise ApiV2Error(409, "confirmation_required", PRETRAINED_MESSAGE + " " + PRETRAINED_REGISTER,
+            raise ApiV2Error(409, "confirmation_required", pretrained_message(project["task"]) + " " + PRETRAINED_REGISTER,
                              details=dict(required=["pretrained_required"]))
 
 
@@ -2157,7 +2191,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
         raise ApiV2Error(409, "import_not_finished", "사진 가져오기가 아직 끝나지 않았습니다.")
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
                                model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
-                               input_state=state)
+                               input_state=state, advanced=advanced)
     chosen = sample_recipe.settings(project, state, config, advanced, bool(search_id and state["jobs"][search_id].get("automatic")))
     if chosen is not None:
         training_options.configure(request, project, source, state, chosen, config, validation_only)
@@ -2170,6 +2204,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     pref = getattr(request.app.state, "device_preference", None) or "auto"
     if pref.startswith("cuda:") and config.config_overrides:
         config.config_overrides["pinned_gpu"] = int(pref.partition(":")[2] or 0)
+    scratch = scratch_recipe.facts(state, config.config_overrides or {}, (config.config_overrides or {}).get("advanced"))
     options = config.model_dump(mode="json", exclude={"dataset_path"})
     if search_id is None:
         lifecycle.enforce_retention(request, project, advanced.warmStart if advanced else None, protected_source=source,exclude_job=child_id)
@@ -2197,7 +2232,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
                                      if p.get("split") and p.get("reviewedBy")}),
-                  durationBasis={**_duration_basis(request,project,state,speed), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
+                  durationBasis={**_duration_basis(request,project,state,speed,scratch), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))
     if state.get("enhancementRecipe"):

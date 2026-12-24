@@ -90,7 +90,7 @@ def test_the_sample_recipe_fills_in_only_what_nobody_chose(tmp_path, monkeypatch
         return {"photos": {n: dict(label="양품", split="train" if n < train else "val") for n in range(train + 6)}}
 
     project = {"task": "classification", "project_dir": str(tmp_path)}
-    monkeypatch.setattr(sample_recipe, "is_sample", lambda p: True)
+    monkeypatch.setattr(sample_recipe, "is_sample", lambda p, s: True)
     settings = sample_recipe.settings
     chosen = settings(project, state(18), config(), None, False)
     assert chosen.model_dump(exclude_none=True) == dict(
@@ -100,15 +100,12 @@ def test_the_sample_recipe_fills_in_only_what_nobody_chose(tmp_path, monkeypatch
     # A candidate of the automatic training keeps its own option.
     second = settings(project, state(18), config(), Advanced(inputSize=320, augmentation="strong"), True)
     assert (second.inputSize, second.augmentation, second.epochs) == (320, "strong", 60)
-    # Added photos make a round longer, not the training, until the recipe's own number of rounds is reached.
-    assert settings(project, state(100), config(), None, False).epochs == 12
-    assert settings(project, state(4000), config(), None, False).epochs == 5
     # Settings a person chose, another network and a network with its pretrained file stay as they are.
     own = Advanced(epochs=3)
     assert settings(project, state(18), config(), own, False) is own
     assert settings(project, state(18), config(backbone="frozen_resnet18", pretrained=True), None, False) is None
     assert settings(project, state(18), config(pretrained=True), None, False) is None
-    monkeypatch.setattr(sample_recipe, "is_sample", lambda p: False)
+    monkeypatch.setattr(sample_recipe, "is_sample", lambda p, s: False)
     assert settings(project, state(18), config(), None, False) is None
 
 
@@ -142,8 +139,8 @@ def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, 
     if budget == 1:
         assert done["modelId"] and done["device"] == "cpu", done
     else:
-        # No candidate of the sample ends without a model either.
-        assert [row["state"] for row in done["candidates"]] == ["done"] * budget, done
+        # No candidate of the sample ends without a model either. From nothing there is one (scratch_recipe).
+        assert [row["state"] for row in done["candidates"]] == ["done"] * (budget if feature_model else 1), done
     model = client.get(base).json()["latestModelId"]
     assert model
     run = client.get(base + "/trainings").json()["items"][0]

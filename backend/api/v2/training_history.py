@@ -17,7 +17,7 @@ import time
 from fastapi import APIRouter, Request
 
 from backend.assistant.catalogue import policy
-from backend.engine.training_rounds import NOTHING_LEARNED
+from backend.engine.training_rounds import NO_DEFECT_PLACED, NOTHING_LEARNED
 from . import store
 from .model_kind import job_model_kind, project_model_kind
 from .response_models import TrainingHistory, TrainingRun  # noqa: F401 (response shapes)
@@ -38,6 +38,7 @@ _PRETRAINED = re.compile(r"사전\s?학습|pretrained|weights?", re.I)
 _MISSING = re.compile(r"missing|not found|없습니다|없어|SHA|해시", re.I)
 _DATA = re.compile(r"데이터가 바뀌|해시가 다릅|원본이 없|photo_integrity", re.I)
 _NOTHING_LEARNED = re.compile(rf"종료 코드 ({'|'.join(map(str, NOTHING_LEARNED))})\)")
+_LEARNED_NOTHING = (*NOTHING_LEARNED.values(), *NO_DEFECT_PLACED.values())
 _PATH = re.compile(r"(?:[A-Za-z]:\\|/)(?:[^\s'\"|:]+[/\\])+")
 
 
@@ -74,9 +75,11 @@ def redact(error: str | None) -> str | None:
 
 
 def explain(error: str | None, cause: str | None = None, code: str | None = None) -> dict:
+    # A training that learned nothing carries the product's own sentence, not the worker's text: the cause and what to do.
     if error and (ended := _NOTHING_LEARNED.search(error)):
-        # The product's own sentence: the screens show it as the reason of a failure without a code of its own.
-        return {"code": "unknown", "detail": NOTHING_LEARNED[int(ended[1])]}
+        return {"code": "nothing_learned", "detail": NOTHING_LEARNED[int(ended[1])]}
+    if error and (sentence := next((s for s in _LEARNED_NOTHING if s in error), None)):
+        return {"code": "nothing_learned", "detail": sentence}
     return {"code": failure_code(error, cause, code), "detail": redact(error)}
 
 
@@ -204,7 +207,7 @@ def with_retry_settings(run, jobs, actions):
 
 def visible_run(run, actor):
     if (run and run.get("failure") and actor and not actor["administrator"]
-            and run["failure"].get("detail") not in NOTHING_LEARNED.values()):
+            and run["failure"].get("code") != "nothing_learned"):
         return {**run, "failure": {**run["failure"], "detail": None}}
     return run
 

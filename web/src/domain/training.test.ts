@@ -35,7 +35,31 @@ import {
   comparisonTestCount,
   unreportedTestCount,
   fieldCandidateStatus,
+  shortScratch,
 } from './training';
+
+describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
+  const scratch = { photos: 32, rounds: 50, batchSize: 16, minimumSteps: 100 };
+  it('서버의 최소 단계보다 짧을 때만 필요한 회차를 말한다', () => {
+    expect(shortScratch({ epochs: 12 }, scratch)).toEqual({ epochs: 12, needed: 50 });
+    expect(shortScratch({ epochs: 50 }, scratch)).toBeNull();
+    expect(shortScratch({}, scratch)).toBeNull();
+    // 배치를 줄이면 한 회차의 단계가 늘어난다.
+    expect(shortScratch({ epochs: 12, batchSize: 4 }, scratch)).toEqual({ epochs: 12, needed: 13 });
+    expect(shortScratch({ epochs: 13, batchSize: 4 }, scratch)).toBeNull();
+  });
+  it('직접 정한 분할 비율이면 이름표가 있는 사진 수로 다시 센다', () => {
+    const labels = [
+      { id: 'a', name: '양품', photoIds: [], count: 40 },
+      { id: 'b', name: '불량', photoIds: [], count: 40 },
+    ];
+    const dataset = { kind: 'classification', labels } as never;
+    expect(shortScratch({ epochs: 30, splitRatios: [0.5, 0.25, 0.25] }, scratch, dataset)).toEqual({
+      epochs: 30,
+      needed: 34,
+    });
+  });
+});
 
 it('중지 중 취소한 후보가 있어도 완료한 수와 진행률을 부풀리지 않는다', () => {
   const cancelled = { options: {}, state: 'cancelled' as const, jobId: null };

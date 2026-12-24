@@ -1,4 +1,5 @@
 import type { TrainingFailure } from '../api';
+import { rounds } from '../messages.rounds';
 import { trainingState as S } from '../messages.trainingState';
 
 const HANGUL = /[가-힣]/;
@@ -22,4 +23,17 @@ export function serverSentence(detail: string | null | undefined): string | null
 export function failureReason(failure: TrainingFailure | null | undefined): string {
   const own = failure?.code === 'unknown' ? serverSentence(failure.detail) : null;
   return own ?? S.causes[failure?.code ?? 'unknown'].reason;
+}
+
+/** 배운 것이 없는 학습에서 서버가 고른 할 일. 원인 뒤에 이어 오며, 다른 실패에는 없다. */
+export function learnedNothingNext(failure: TrainingFailure | null | undefined): string | null {
+  if (failure?.code !== 'nothing_learned') return null;
+  const { reason, next } = rounds.failure;
+  const detail = failure.detail?.trim() ?? '';
+  return (detail.startsWith(reason) && detail.slice(reason.length).trim()) || next;
+}
+
+/** 원인 한 줄에 할 일까지 말해야 하는 자리: 할 일을 따로 두지 않는 상자 */
+export function failureSentence(failure: TrainingFailure | null | undefined): string {
+  return [failureReason(failure), learnedNothingNext(failure)].filter(Boolean).join(' ');
 }

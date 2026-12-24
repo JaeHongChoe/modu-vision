@@ -36,6 +36,13 @@ export interface CatalogueModel {
    * 그때만 화면이 "서버가 정함"이라고 한다. 분할 비율은 [학습, 검증, 시험] 배열이다.
    */
   defaults?: Record<string, DefaultValue> | null;
+  /** 분류 모델만: 사전 학습 없이 시작할 때 서버가 정하는 길이 (backend/api/v2/scratch_recipe.py) */
+  fromNothing?: {
+    photos: number;
+    rounds: number;
+    batchSize: number;
+    minimumSteps: number;
+  } | null;
   typicalUse: string;
   engineAvailable: boolean;
   trainable: boolean;

@@ -39,6 +39,7 @@ const FIELD_REASONS = new Set([
  * - 현장 근거 부족(miss_bound_exceeded 등)과 표본 기한 초과는 모든 작업에서 검사 결과 확인이다.
  *   자동 합격은 합격선을 고정한 뒤 현장에서 확인한 불량으로만 열리고, 다시 학습하면 근거가 0에서 다시 시작한다.
  * - 사진이 원인인 사유만 불량 사진 추가다. 그 밖(입력 확인 불가 등)은 주 단추를 두지 않는다.
+ *   합격 기준을 정하지 못하는 모델(trained_from_nothing 등)도 사진으로 바뀌지 않으므로 여기에 든다.
  */
 export function holdAction(reason: string | null | undefined): HoldAction {
   if (reason === 'normal_label_changed') return 'role';
@@ -48,6 +49,15 @@ export function holdAction(reason: string | null | undefined): HoldAction {
   if (reason && PHOTO_REASONS.has(reason)) return 'photos';
   return 'none';
 }
+
+/**
+ * 합격 기준을 정하지 못하는 모델: 사진을 늘리거나 현장에서 확인해도 자동 합격이 열리지 않는다
+ * (서버 verdict.NO_CUTOFF_FAMILY).
+ */
+export const neverOpens = (reason: string | null | undefined): boolean =>
+  reason === 'trained_from_nothing' ||
+  reason === 'model_without_pass_cutoff' ||
+  reason === 'more_than_two_labels';
 
 /** 저장 평가와 현장을 따로 판정하는 모델만 해당한다. 중지·재지정·영역 보류 조치는 앞선다. */
 export function storedFirst(

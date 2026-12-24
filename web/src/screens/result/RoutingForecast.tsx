@@ -10,6 +10,7 @@ import { evidence as E, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
 import { calibration as C } from '../../messages.calibration';
+import { neverOpens } from '../../domain/nextStep';
 
 /**
  * 지금 설정이 사람에게 보내는 양과 자동 합격에 아직 없는 근거, 그 근거를 얻는 가장 빠른 정당한 방법.
@@ -239,7 +240,9 @@ export function ForecastView({
   const stored = f.stored;
   const field = f.field;
   const fastest = holdNotice || designationBlocked ? [] : (f.fastest ?? []);
-  const missing = (!!stored && !stored.met) || (!!field && !field.met);
+  // 합격 기준을 정하지 못하는 모델은 사진이나 확인을 더해도 열리지 않으므로 모자란 근거를 세지 않는다.
+  const missing =
+    !neverOpens(f.holdReason) && ((!!stored && !stored.met) || (!!field && !field.met));
   return (
     <section className="routing-forecast" aria-labelledby={titleId} data-testid="routing-forecast">
       <h3 id={titleId} className="h4">

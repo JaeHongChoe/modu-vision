@@ -2904,6 +2904,11 @@ export const inspection = {
     normal_label_changed:
       '양품 이름표가 바뀌어 자동 합격을 보류합니다. 사람이 판정을 확인하십시오.',
     no_training_pass_cutoff: '판정 기준을 정할 수 없어 자동 합격을 보류하므로 재검으로 보냈습니다.',
+    trained_from_nothing:
+      '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
+    model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',
+    more_than_two_labels:
+      '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.',
     field_confirmation: '현장 확인을 위해 사람이 판정합니다.',
     trial_run: '비운영 검사입니다. 운영 모델로 지정하지 않은 모델을 사용해 사람이 판정합니다.',
     no_independent_defect_check: '따로 둔 시험의 불량 점수가 없어 자동 합격을 보류합니다.',

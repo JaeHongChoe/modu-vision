@@ -12,6 +12,7 @@ from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
 
 from backend.engine.dataset_loaders import ClassificationDataset
+from backend.engine.finished_model import require_learned
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 
 
@@ -158,6 +159,8 @@ def train(spec, callback, cancelled):
         for option, key in (("epochs", "epochs"), ("batchSize", "batch"), ("pretrained", "pretrained")):
             if option in advanced:
                 recipe[key] = advanced[option]
+        if options.get("pretrained") and not recipe["pretrained"]:
+            recipe["pretrainedSwitchedOff"] = True
     if spec["task"] == "detection" and options.get("input_size_policy"):
         policy = options["input_size_policy"]
         recipe["inputSizePolicy"] = (
@@ -263,6 +266,7 @@ def train(spec, callback, cancelled):
         if cancelled.is_set():
             return {"status":"aborted"}
         (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
+        require_learned(root, spec["task"], recipe, cancelled)
         return {"status":"completed"}
     if anomaly:
         if selection_only:
@@ -275,7 +279,8 @@ def train(spec, callback, cancelled):
     if spec["task"] == "classification":
         from backend.engine.getitune_runtime import Classifier
         Classifier(root).save_validation_scores(recipe["rows"])
-    return {"status": "completed"}
+    require_learned(root, spec["task"], recipe, cancelled)
+    return {"status": "aborted" if cancelled.is_set() else "completed"}
 
 
 def epoch_record(callback, text, epochs):

@@ -56,6 +56,15 @@ def stricter_cutoff(training, saved):
     return training, "training"
 
 
+def missing_cutoff_reason(meta):
+    """Too few photos are the reason only for a model that derives its cutoff from the training photos."""
+    if meta.get("engine") != "getitune":
+        # The fast classification fits its cutoff between one good label and one defect label.
+        return "more_than_two_labels" if len(meta.get("classes") or []) > 2 else "no_training_pass_cutoff"
+    earlier = (meta.get("trainingOptions") or {}).get("warmStart")
+    return "model_without_pass_cutoff" if meta.get("pretrained") or earlier else "trained_from_nothing"
+
+
 def policy(rows, normal, meta, groups, state, model_id):
     gate = meta["passGate"]
     target = store.miss_rate_target(state)
@@ -93,7 +102,7 @@ def policy(rows, normal, meta, groups, state, model_id):
     if not same_role:
         reason = "normal_label_changed"
     elif not valid:
-        reason = "no_training_pass_cutoff"
+        reason = missing_cutoff_reason(meta)
     else:
         reason = "miss_bound_exceeded" if bound is None or bound > target else None
     # No manager exception or release clears a held reason (miss_bound_exceeded included); a new evaluation does.

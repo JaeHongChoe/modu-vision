@@ -14,7 +14,13 @@ import type {
 } from '../generated';
 import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
-import type { Box, DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../types';
+import type {
+  Box,
+  DesignationBlocker,
+  DuplicateConflicts,
+  LargePhotoEstimate,
+  TrainingFromNothing,
+} from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
 
 /** /api/v2 의 응답 모양 (docs/rebuild/api-v2.md "계약"과 같다). 화면은 이 타입을 모른다. */
@@ -115,6 +121,7 @@ export interface ServerCountsOnly {
 export interface ServerEstimate {
   conflictingDuplicates?: DuplicateConflicts | null;
   designationBlocker?: DesignationBlocker | null;
+  fromNothing?: TrainingFromNothing | null;
   largePhotos?: LargePhotoEstimate | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;

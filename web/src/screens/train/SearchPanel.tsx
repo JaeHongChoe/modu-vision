@@ -45,7 +45,7 @@ import {
 } from '../../domain/training';
 import { formatClock } from '../../domain/format';
 import { candidateTime, roundFraction, searchTime } from '../../domain/progress';
-import { failureReason, serverSentence } from '../../domain/trainingFailure';
+import { failureReason, failureSentence, serverSentence } from '../../domain/trainingFailure';
 import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
 import { progress as P } from '../../messages.progress';
@@ -494,7 +494,7 @@ export function SearchProgress({
           <WarningBox
             tone="warn"
             title={M.candidateFailedReason}
-            body={failureReason(job.failure ?? { code: 'unknown', detail: job.error })}
+            body={failureSentence(job.failure ?? { code: 'unknown', detail: job.error })}
           />
           <FailureDetail detail={job.failure?.detail ?? job.error} />
         </div>

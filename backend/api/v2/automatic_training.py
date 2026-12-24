@@ -58,15 +58,19 @@ def candidates(request, project, budget):
             plans.append(options.Advanced(model="anomalib_anomalydino_s"))
         plans.extend([options.Advanced(inputMode="tile"), options.Advanced(inputSize=384, inputMode="whole"),
                       options.Advanced(inputSize=384, inputMode="combined")])
-    else:
+    elif not routes._scratch_facts(request, project, state, "fast"):
+        # From nothing there is one setting (scratch_recipe), so there is nothing to compare it with.
         plans.extend([options.Advanced(augmentation="strong"), options.Advanced(inputSize=320),
                       options.Advanced(augmentation="none")])
     return plans[:budget]
 
 
-def winner(rows):
-    """Compare identical validation photos. Keep the baseline on ties or missing evidence."""
-    baseline = rows[0]
+def winner(rows, *, baseline=True):
+    """Compare identical validation photos. Keep the baseline on ties or missing evidence.
+
+    ``baseline`` is False when the first candidate of the plan left no model or learned nothing. Then nothing has to
+    be improved on in every count: the candidate with the fewest missed defects is chosen, and the first of equals."""
+    has_baseline, baseline = baseline, rows[0]
     reference = baseline["validation"]
     keys = ["missed", "flaggedGood"] if reference.get("missed") is not None else []
     if reference.get("wrong") is not None:
@@ -87,7 +91,8 @@ def winner(rows):
                 or any(scores.get(k) is None for k in keys)):
             continue
         candidate_rank = rank(scores)
-        if candidate_rank < best_rank and all(a <= b for a, b in zip(candidate_rank, baseline_rank)):
+        if candidate_rank < best_rank and (not has_baseline
+                                           or all(a <= b for a, b in zip(candidate_rank, baseline_rank))):
             best, best_rank = row, candidate_rank
     return best
 

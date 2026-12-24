@@ -7,6 +7,7 @@ import { percentText } from '../../domain/passEvidence';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { Button } from '../../components/Button';
+import { neverOpens } from '../../domain/nextStep';
 import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
 import { missCounts as C } from '../../messages';
 import { classReview } from '../../messages.routing';
@@ -154,7 +155,9 @@ export function DecisionStrip({
                         ? D.verdictWhyNoDefects
                         : hasErrors && verdict === 'ready'
                           ? classReview.reviewed
-                          : D.verdictWhy[verdict]}
+                          : verdict === 'held' && neverOpens(forecast?.holdReason)
+                            ? D.verdictWhyNeverOpens
+                            : D.verdictWhy[verdict]}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">

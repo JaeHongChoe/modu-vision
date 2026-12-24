@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest';
 import type { CandidateValidation, ComparedCall, ComparedPhoto } from '../api/training';
 import { rounds } from '../messages.rounds';
 import { fewestMarks, orderComparison, rejectsEveryGood } from './comparisonOrder';
-import { failureReason, serverSentence } from './trainingFailure';
+import {
+  failureReason,
+  failureSentence,
+  learnedNothingNext,
+  serverSentence,
+} from './trainingFailure';
 
 const m = (
   modelId: string,
@@ -131,21 +136,36 @@ describe('남길 회차가 없는 학습', () => {
     return [...block.matchAll(/"([^"]*)"/g)].map((x) => x[1]).join('');
   };
 
-  it.each([
-    ['NEXT_FROM_NOTHING', rounds.failure.nextFromNothing],
-    ['NEXT_FROM_WEIGHTS', rounds.failure.nextFromWeights],
-  ])('서버가 보내는 한 줄은 이 파일의 원인과 할 일이다: %s', (name, next) => {
-    const sent = `${constant('REASON')} ${constant(name)}`;
-    expect(sent).toBe(`${rounds.failure.reason} ${next}`);
-    expect(serverSentence(sent)).toBe(sent);
-    expect(failureReason({ code: 'unknown', detail: sent })).toBe(sent);
+  const reason = constant('REASON');
+  const photos = constant('PHOTOS');
+
+  it('서버의 원인과 기본 할 일은 이 파일의 문장이다', () => {
+    expect(reason).toBe(rounds.failure.reason);
+    expect(photos).toBe(rounds.failure.next);
+    // 옛 화면이나 다른 자리가 한 줄로 받아도 제품 문장이다.
+    expect(serverSentence(`${reason} ${photos}`)).not.toBeNull();
   });
 
-  it('파일 없이 학습했으면 파일을 먼저 말하고, 꼼꼼하게는 늘 마지막에 말한다', () => {
-    const { nextFromNothing: without, nextFromWeights: used } = rounds.failure;
-    expect(without.indexOf('파일')).toBeLessThan(without.indexOf('사진을 늘려'));
-    for (const next of [without, used])
-      expect(next.indexOf('사진을 늘려')).toBeLessThan(next.indexOf('꼼꼼하게'));
-    expect(used).not.toContain('파일');
+  it.each([
+    ['ASK_FOR_FILE', true],
+    ['SWITCH_ON', true],
+    ['', false],
+  ])('원인과 할 일을 나눈다: %s', (before, place) => {
+    const next = `${before && constant(before)}${photos}`;
+    const failure = { code: 'nothing_learned' as const, detail: `${reason} ${next}` };
+    expect(failureReason(failure)).toBe(reason);
+    expect(learnedNothingNext(failure)).toBe(next);
+    expect(failureSentence(failure)).toBe(failure.detail);
+    // 할 일이 고급 학습을 가리키면 첫 모델이 없어도 그 입구가 보인다.
+    expect(next.includes(rounds.failure.place)).toBe(place);
+    // 파일 없이 시작하면 강도가 하나뿐이다 (R161).
+    expect(next).not.toContain('강도');
+  });
+
+  it('할 일이 오지 않으면 기본 할 일을 보이고, 다른 실패에는 붙이지 않는다', () => {
+    expect(learnedNothingNext({ code: 'nothing_learned', detail: null })).toBe(photos);
+    expect(learnedNothingNext({ code: 'disk_full', detail: null })).toBeNull();
+    // 파일이 있는데 사람이 껐으면 관리자에게 보내지 않는다 (S360).
+    expect(constant('SWITCH_ON')).not.toContain('관리자');
   });
 });

@@ -72,18 +72,25 @@ def test_a_lost_candidate_is_trained_again_once_with_its_reason(server, monkeypa
     assert first["state"] == "queued" and first["jobId"] is None and first["restarts"] == 1
     assert first["note"] == search_jobs.CANDIDATE_LOST and first["lostJobIds"] == [lost]
 
-    # The same candidate lost again: it fails with the reason, and without the baseline the search ends with it.
+    # The same candidate lost again: it fails with the reason, and the search goes on with the next one.
     again = _child()
     with store.project_lock(project):
         entry["candidates"][0].update(state="training", jobId=again)
         search_jobs.save(project, jid, entry)
     _ledger(monkeypatch, project, {})
-    assert search_jobs.recover_project(Path(project["project_dir"]), resume=True) == []
+    assert search_jobs.recover_project(Path(project["project_dir"]), resume=True) == [(jid, 1)]
     entry = store.job_entry(project, jid)
     assert entry["candidates"][0]["state"] == "failed"
     assert entry["candidates"][0]["error"] == search_jobs.CANDIDATE_LOST_TWICE
+    assert entry["last_state"] == "running" and entry["candidates"][1]["state"] == "queued"
+
+    # With no other candidate left, that reason is the reason of the search.
+    with store.project_lock(project):
+        entry["candidates"][1].update(state="failed", error="둘째 후보의 원인입니다.")
+        search_jobs.save(project, jid, entry)
+    assert search_jobs.recover_project(Path(project["project_dir"]), resume=True) == []
+    entry = store.job_entry(project, jid)
     assert entry["last_state"] == "failed" and entry["error"] == search_jobs.CANDIDATE_LOST_TWICE
-    assert entry["candidates"][1]["state"] == "cancelled"
 
 
 def test_a_surviving_candidate_is_followed_and_later_candidates_still_run(server, monkeypatch):  # noqa: F811
@@ -175,12 +182,13 @@ def test_a_search_whose_account_is_gone_ends_with_that_reason_and_stops_its_cand
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 def test_automatic_training_continues_after_a_restart_and_candidates_get_test_photos(tmp_path):
+    from backend.tests.learnable_photos import imported_learnable
     from backend.tests.test_getitune_journey import live_daemon
 
     with live_daemon(tmp_path) as start:
         api, daemon = start()
         pid = create(api)
-        imported(api, pid, per_label=16)
+        imported_learnable(api, pid, per_label=160)
         base = f"/api/v2/projects/{pid}"
         job = api.post(base + "/training", json={"candidateBudget": 2, "speed": "fast"})
         assert job.status_code == 202, job.text

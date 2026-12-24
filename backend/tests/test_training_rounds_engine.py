@@ -96,7 +96,7 @@ def test_a_training_that_only_gives_one_answer_ends_as_failed_with_the_reason(tm
             "model": "efficientnet_b0", "inputSize": 128, "pretrained": False}}).json()["id"]
         ended = wait(api, project, job, timeout=600, while_moving=True)
         assert ended["state"] == "failed", ended
-        assert ended["failure"] == {"code": "unknown", "detail": sentence}
+        assert ended["failure"] == {"code": "nothing_learned", "detail": sentence}
         assert f"종료 코드 {FROM_NOTHING_EXIT}" in ended["error"]
         latest = api.get(base).json()
         assert latest["lastTraining"]["failure"]["detail"] == sentence and not latest["latestModelId"]

@@ -245,6 +245,22 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
 }
 
 /**
+ * 학습 강도를 고른다. 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나라 고를 것이 없다 (R161).
+ * 그때는 안내가 있고 강도 칸이 없는 것을 확인하고 false를 돌려준다.
+ */
+export async function pickStrength(page: Page, name: '빠르게' | '보통' | '꼼꼼하게') {
+  await expect(page.locator('.recap')).toBeVisible();
+  if (await page.getByTestId('scratch-note').isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  const radio = page.getByRole('radio', { name });
+  if (!(await radio.isVisible())) await page.getByText('학습 방식').click();
+  await radio.check({ force: true });
+  return true;
+}
+
+/**
  * 승인된 사전 학습 파일 없이 검출·분할을 처음부터 학습할 때 시작 전 점검이 요구하는 확인을 체크한다.
  * 그 확인이 없는 화면(분류, 이상 탐지 등)에서는 아무것도 하지 않는다.
  */

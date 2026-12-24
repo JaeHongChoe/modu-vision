@@ -123,7 +123,7 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         changed = api.patch(base, json={"reviewThreshold": .99}).json()["validationPolicy"]
         assert changed["releaseRevision"] != current["releaseRevision"]
         assert changed == api.get(base).json()["validationPolicy"]
-        assert changed["reason"] == "no_training_pass_cutoff" and changed["reviewAllNormal"]
+        assert changed["reason"] == "trained_from_nothing" and changed["reviewAllNormal"]
         assert changed["effectiveThreshold"] == policy["effectiveThreshold"]
         assert api.get(endpoint).json() == result
         from zipfile import ZipFile
@@ -141,7 +141,7 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert revision.startswith('"release-')
         assert revision not in (current["releaseRevision"], changed["releaseRevision"])
         assert restored == dict(current, releaseRevision=revision)
-        assert restored["reason"] == "no_training_pass_cutoff" and restored["reviewAllNormal"]
+        assert restored["reason"] == "trained_from_nothing" and restored["reviewAllNormal"]
         assert api.get(endpoint).json() == result
 
 

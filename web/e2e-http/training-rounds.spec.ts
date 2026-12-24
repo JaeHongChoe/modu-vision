@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ModelComparison, SearchJob } from '../src/api/training';
 import { progress } from '../src/messages.progress';
 import { rounds } from '../src/messages.rounds';
+import { trainingState } from '../src/messages.trainingState';
 import { png } from './images';
 import { api, confirmScratchStart, untilWhileMoving, upload } from './site-helpers';
 
@@ -79,15 +80,35 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
   test.setTimeout(900_000);
   const id = await project('배울 것이 없는 사진', true);
   expect((await train(id, {})).state).toBe('failed');
-  const said = `${rounds.failure.reason} ${rounds.failure.nextFromNothing}`;
+  const { reason } = rounds.failure;
+  // 할 일은 서버가 사전 학습 파일을 썼는지에 따라 고른다. 이 서버의 이 학습은 가중치를 끄고 시작했다.
+  const run = (
+    await api<{ items: { failure: { code: string; detail: string } }[] }>(
+      `/projects/${id}/trainings`,
+    )
+  ).items[0]!;
+  expect(run.failure.code).toBe('nothing_learned');
+  expect(run.failure.detail.startsWith(reason)).toBe(true);
+  const next = run.failure.detail.slice(reason.length).trim();
+  expect(next).toMatch(/십시오\.$/);
 
   await page.setViewportSize(SIZES[0]!);
   await page.goto(`/p/${id}/train`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/실패/);
   const note = page.locator('#main .training-note').first();
-  await expect(note).toContainText(said);
-  await expect(page.locator('.training-history tbody tr').first()).toContainText(said);
+  await expect(note).toContainText(reason);
+  await expect(note).toContainText(next);
+  // 좁은 칸에는 원인만 있고, 할 일은 단추를 눌러 본다 (S359).
+  const row = page.locator('.training-history tbody tr').first();
+  await expect(row).toContainText(reason);
+  await expect(row).not.toContainText(next);
   await capture(page, 'failed-train');
+  await row.getByRole('button', { name: trainingState.history.showNext }).click();
+  const advice = page.getByRole('region', { name: /의 원인과 할 일$/ });
+  await expect(advice).toContainText(next);
+  await capture(page, 'failed-history', advice);
+  await row.getByRole('button', { name: trainingState.history.hideNext }).click();
+  await expect(advice).toHaveCount(0);
 
   // 문장이 가리키는 곳에 첫 모델 없이도 갈 수 있고, 거기에 설치 상태가 있다.
   const entry = page.getByRole('region', { name: rounds.installed.title });
@@ -101,7 +122,9 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
   await capture(page, 'failed-models', fast);
 
   await page.goto('/');
-  await expect(page.locator('#main section[aria-labelledby="home-training"]')).toContainText(said);
+  await expect(page.locator('#main section[aria-labelledby="home-training"]')).toContainText(
+    reason,
+  );
   await capture(page, 'failed-home');
 });
 
@@ -233,7 +256,7 @@ test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 
   await expect(page).toHaveURL(/\/result$/, { timeout: 60_000 });
 });
 
-test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 두 후보가 모두 모델로 끝난다', async ({
+test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 모든 후보가 모델로 끝난다', async ({
   page,
 }) => {
   test.setTimeout(900_000);
@@ -248,6 +271,8 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 두 후�
   expect(id).not.toBe(left.id);
   await page.goto(`/p/${id}/train`);
   await confirmScratchStart(page);
+  // 파일 없이 처음부터 시작하는 학습은 길이가 하나라 후보도 하나다 (R161).
+  const fromNothing = await page.getByTestId('scratch-note').isVisible();
   await capture(page, 'sample-start');
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중/);
@@ -255,7 +280,9 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 두 후�
   await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
   const { latestSearchId } = await api<{ latestSearchId: string }>(`/projects/${id}`);
   const search = await api<SearchJob>(`/projects/${id}/jobs/${latestSearchId}`);
-  expect(search.candidates.map((c) => c.state)).toEqual(['done', 'done']);
+  expect(search.candidates.map((c) => c.state)).toEqual(
+    fromNothing ? ['done'] : ['done', 'done'],
+  );
   test.info().annotations.push({ type: 'sample', description: `${search.elapsedSeconds}s` });
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   await capture(page, 'sample-result');

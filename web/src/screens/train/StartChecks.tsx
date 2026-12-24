@@ -1,6 +1,14 @@
 import { Link } from 'react-router-dom';
-import type { DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../../api/types';
+import type {
+  DesignationBlocker,
+  DuplicateConflicts,
+  LargePhotoEstimate,
+  TrainingFromNothing,
+} from '../../api/types';
+import { useCanAdminister } from '../../api';
+import { modelName } from '../../domain/modelNames';
 import { startChecks as C } from '../../messages.startChecks';
+import { rounds as R } from '../../messages.rounds';
 
 /** 같은 사진이 서로 다른 이름표로 들어 있어 학습을 시작할 수 없다. 중복 사진 화면으로 이어진다. */
 export function DuplicateConflictNote({ conflicts }: { conflicts: DuplicateConflicts }) {
@@ -99,6 +107,35 @@ export function LargePhotoNote({ estimate }: { estimate: LargePhotoEstimate }) {
         </div>
       </dl>
       <p className="small muted">{C.large.basis}</p>
+    </div>
+  );
+}
+
+/**
+ * 사전 학습 파일 없이 처음부터 시작하는 분류 학습: 없는 파일과 결과의 한계, 할 일, 학습 강도를 고르지 않는 까닭.
+ * 시작 단추 바로 위에 놓인다.
+ */
+export function ScratchNote({ facts }: { facts: TrainingFromNothing }) {
+  const admin = useCanAdminister();
+  const S = R.scratch;
+  return (
+    <div className="warn" role="status" data-testid="scratch-note">
+      <b>{S.title}</b>
+      <p>
+        {S.cause[facts.reason](modelName(facts.model).primary)} {S.result}{' '}
+        {S.ask[facts.reason][admin ? 'admin' : 'member']}
+      </p>
+      <p className="small">{S.strength(facts.rounds)}</p>
+    </div>
+  );
+}
+
+/** 고급 학습: 사전 학습 없이 시작하면서 직접 넣은 회차가 짧다. 값은 그대로 두고 시작하기 전에 알리기만 한다. */
+export function ShortScratchNote({ epochs, needed }: { epochs: number; needed: number }) {
+  return (
+    <div className="warn" role="status" data-testid="short-scratch">
+      <b>{R.scratch.shortTitle}</b>
+      <p>{R.scratch.short(epochs, needed)}</p>
     </div>
   );
 }

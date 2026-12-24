@@ -169,7 +169,7 @@ def test_advanced_journey(tmp_path):
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
         fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
-        assert "이름표가 2개" in fast["typicalUse"] and "이름표가 3개 이상" in fast["typicalUse"]
+        assert "이름표가 2개 이상이고" in fast["typicalUse"] and "자동 합격을 보류" in fast["typicalUse"]
         candidates = [
             dict(
                 model=m,

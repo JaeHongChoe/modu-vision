@@ -612,6 +612,7 @@ export type CarriedDecision = {
 };
 
 export type CatalogueModel = {
+  fromNothing?: ScratchChoice | null;
   parameterScope?: "training" | "recipe" | null;
   exclusiveMinimums?: Array<string> | null;
   parameterLengths?: {
@@ -4151,7 +4152,7 @@ export type RoutedCounts = {
 export type RoutingForecast = {
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | null;
   auditPercent: number;
   basis?: "random_within_training";
   regionMismatch?: "held" | "evaluated" | null;
@@ -4218,6 +4219,13 @@ export type ScoreSummary = {
   min: number;
   median: number;
   max: number;
+};
+
+export type ScratchChoice = {
+  photos: number;
+  rounds: number;
+  batchSize: number;
+  minimumSteps: number;
 };
 
 export type Search = {

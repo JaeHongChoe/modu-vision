@@ -27,7 +27,8 @@ class Extensible(BaseModel):
 
 
 FailureCode = Literal["gpu_unavailable", "out_of_memory", "disk_full", "worker_stopped", "server_restarted",
-                      "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor", "unknown"]
+                      "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor",
+                      "nothing_learned", "unknown"]
 RunKind = Literal["quick", "advanced", "automatic", "search", "unrecorded"]
 
 
@@ -358,7 +359,20 @@ class DesignationBlocker(BaseModel):
     howToRegister: str
 
 
+class TrainingFromNothing(BaseModel):
+    """A classification training that starts without a pretrained file and without an earlier model."""
+    reason: Literal["file_missing", "disabled", "server_disabled"]
+    model: str
+    """The model whose pretrained file would change this for the project."""
+    photos: int
+    batchSize: int
+    rounds: int
+    steps: int
+    minimumSteps: int
+
+
 class TrainingPreflightResponse(BaseModel):
+    fromNothing: TrainingFromNothing | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None
     initializationWarning: str | None = None
@@ -383,6 +397,7 @@ class TrainingEstimateResponse(Extensible):
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     trainingDevice: TrainingDeviceState | None = None
+    fromNothing: TrainingFromNothing | None = None
     estimatedSeconds: float | None
     basis: dict | None
     measuredTimes: dict[str, ModelTiming] | None = None
@@ -700,7 +715,16 @@ class LicenceResponse(BaseModel):
     source: str | None
 
 
+class ScratchChoice(BaseModel):
+    """The length a classification training gets when it starts from nothing, and what a shorter one is measured by."""
+    photos: int
+    rounds: int
+    batchSize: int
+    minimumSteps: int
+
+
 class CatalogueModel(Extensible):
+    fromNothing: ScratchChoice | None = None
     parameterScope: Literal["training", "recipe"] | None = None
     exclusiveMinimums: list[str] | None = None
     parameterLengths: dict[str, int] | None = None
@@ -856,6 +880,10 @@ class ComparedModel(ModelMetric):
     modelId: str
     defects: int | None = None
     """Defect photos according to this classifier's frozen labels, which may differ across models."""
+    goods: int | None = None
+    rejectedGoods: int | None = None
+    """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
+    locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None

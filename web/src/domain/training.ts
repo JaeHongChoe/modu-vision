@@ -18,6 +18,28 @@ import { missCounts as MC, training as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
 
+/**
+ * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나다
+ * (서버 scratch_recipe.steps_per_round와 같은 셈). 회차를 비우면 서버가 충분한 길이를 정한다.
+ */
+export function shortScratch(
+  options: AdvancedOptions,
+  scratch: NonNullable<CatalogueModel['fromNothing']>,
+  dataset?: Dataset,
+): { epochs: number; needed: number } | null {
+  const { epochs, splitRatios } = options;
+  const labelled =
+    dataset?.kind === 'classification'
+      ? dataset.labels.reduce((n, l) => n + (l.count ?? l.photoIds.length), 0)
+      : 0;
+  const photos =
+    splitRatios && labelled ? Math.round(labelled * (splitRatios[0] ?? 1)) : scratch.photos;
+  if (epochs == null || photos < 1) return null;
+  const perRound = Math.ceil(photos / Math.min(photos, options.batchSize ?? scratch.batchSize));
+  const needed = Math.ceil(scratch.minimumSteps / perRound);
+  return epochs < needed ? { epochs, needed } : null;
+}
+
 type SearchModel = Pick<CatalogueModel, 'model' | 'trainable' | 'ranges' | 'defaults'>;
 export interface SearchChoice {
   model: string;

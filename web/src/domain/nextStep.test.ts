@@ -96,6 +96,10 @@ describe('보류의 주 행동은 원인을 따른다', () => {
 
   it('원인을 사진이나 학습으로 풀 수 없으면 주 단추를 두지 않는다', () => {
     expect(holdAction('unverifiable_inputs')).toBe('none');
+    // 합격 기준을 정하지 못하는 모델은 불량 사진을 더해도 같다 (R161).
+    expect(holdAction('trained_from_nothing')).toBe('none');
+    expect(holdAction('model_without_pass_cutoff')).toBe('none');
+    expect(holdAction('more_than_two_labels')).toBe('none');
     expect(holdAction('something_new')).toBe('none');
     expect(holdAction(null)).toBe('none');
   });

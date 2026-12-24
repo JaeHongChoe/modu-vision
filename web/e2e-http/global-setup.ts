@@ -12,7 +12,7 @@ import { build, preview, type PreviewServer } from 'vite';
  *
  * 학습은 실제 엔진(GetiTune EfficientNet-B0, CPU)이다. 엔진 환경은 `MV_E2E_ENGINE_PYTHON`(또는 MODU_GETITUNE_PYTHON)이
  * 가리키는 인터프리터이며 읽기만 한다 (설치는 docs/rebuild/engine-getitune.md). 사전학습 가중치는 받지 않는다.
- * 빠르게=5 epoch(이 시험은 64px 작은 사진으로 약 1분), 꼼꼼하게=25 epoch(중지 시험이 첫 회차에 멈춘다).
+ * 분류를 처음부터 학습하면 강도와 관계없이 100단계를 채울 때까지 이어진다 (backend/api/v2/scratch_recipe.py).
  */
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const REPO = resolve(WEB, '..');

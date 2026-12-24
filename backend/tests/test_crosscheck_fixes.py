@@ -303,10 +303,19 @@ def test_scratch_detection_training_asks_for_confirmation_and_names_the_way_out(
     if blocker is None:      # an approved file is registered on this machine: nothing to confirm
         pytest.skip("an approved pretrained file is registered here")
     assert blocker["code"] == "pretrained_required" and "등록" in blocker["howToRegister"]
+    assert "불량을 거의 찾지 못할 수 있으며" in blocker["message"]      # the rule, and the measured fact beside it
     refused = api.post(base + "/training", json={"speed": "fast"})
     assert refused.status_code in (409, 422)
     if refused.status_code == 409:
         assert refused.json()["code"] == "confirmation_required"
+
+
+def test_only_detection_says_what_was_measured_without_the_file():
+    from backend.api.v2 import routes
+    scratch = dict(initialization="scratch")
+    detection, segmentation = (routes._designation_blocker(scratch, task)["message"] for task in ("detection", "segmentation"))
+    assert detection == f"{segmentation} {routes.DETECTION_FROM_NOTHING}"
+    assert routes._designation_blocker(dict(initialization="pretrained"), "detection") is None
 
 
 # --- F8: a photo that cannot be a part is a suspected capture fault, and never passes -------------------------------

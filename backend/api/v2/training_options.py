@@ -30,7 +30,7 @@ MODELS = {
     "segmentation": ("segnext_t", "segnext_s"),
     "anomaly": ("resnet18.a1_in1k", "resnet34.a1_in1k", "wide_resnet50_2.racm_in1k", *ANOMALY_RECIPES),
 }
-FROZEN_BINARY_MAX_TRAIN_PHOTOS = 5195
+FROZEN_MAX_TRAIN_PHOTOS = 5195
 PATCH_MODELS = tuple(BACKBONES)
 PATCH_RANGES = dict(
     patchSize=[128, 256, 384],
@@ -343,15 +343,23 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         entries[0]["typicalUse"] = ("양품 사진과 다른 부분을 찾습니다. 서버의 GPU 메모리가 6GiB 이상이면 "
                                     "더 큰 특징 추출 모델을 사용합니다.")
     if task == "classification":
+        from . import scratch_recipe
+        scratch = scratch_recipe.choice(request, project, state)
+        for entry in entries:
+            if entry["model"] in scratch_recipe.MODELS and scratch:
+                entry["fromNothing"] = scratch
+                if not entry["defaults"]["pretrained"]:
+                    entry["defaults"].update(epochs=scratch["rounds"], batchSize=scratch["batchSize"])
         installed = frozen_available()
         if defaults.get("frozen_backbone"):
             default = "frozen_resnet18"
         elif not installed:
             entries[0]["typicalUse"] += " · 이 서버에는 빠른 분류가 설치되지 않아 이 모델을 기본으로 사용합니다."
         entries.append(dict(model="frozen_resnet18", displayName=DISPLAY_NAMES["frozen_resnet18"],
-                            typicalUse=(f"이름표가 2개이고 학습 사진이 {FROZEN_BINARY_MAX_TRAIN_PHOTOS:,}장 이하일 때 기본으로 사용합니다. "
-                                        "미리 학습한 특징은 그대로 두고 두 종류를 구분하는 마지막 단계만 학습합니다. "
-                                        "사진이 더 많거나 이름표가 3개 이상이면 분류 경량형을 기본으로 사용합니다. "
+                            typicalUse=(f"이름표가 2개 이상이고 학습 사진이 {FROZEN_MAX_TRAIN_PHOTOS:,}장 이하일 때 기본으로 사용합니다. "
+                                        "미리 학습한 특징은 그대로 두고 이름표를 구분하는 마지막 단계만 학습합니다. "
+                                        "사진이 더 많으면 분류 경량형을 기본으로 사용합니다. "
+                                        "이름표가 3개 이상이면 합격 기준을 정하지 않으므로 자동 합격을 보류합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
                             trainable=installed, ranges={}, defaults={}, pretrainedAvailable=available("resnet18.a1_in1k"),
@@ -766,6 +774,22 @@ def pass_candidate(result, task, normal_classes):
             or (task == "classification" and result.get("prediction") in normal_classes))
 
 
+def answer_of(result, task, normal_classes):
+    """What the model itself says about a photo, before any hold: "OK", "REVIEW" or "NG"."""
+    if pass_candidate(result, task, normal_classes):
+        return "OK"
+    # A weak answer goes to a person, but the label it names is what the model learned.
+    return "NG" if task == "classification" else model_verdict(result) or "REVIEW"
+
+
+def answer_counts(defects, goods):
+    """The counts that tell whether a candidate learned anything (``search_jobs.learned_nothing``)."""
+    from backend.engine.training_rounds import answered
+
+    row = answered(defects, goods)
+    return dict(defects=row["defects"], goods=row["goods"], rejectedGoods=row["rejected"])
+
+
 def photo_call(photo_id, result, raw, *, missed=None, anomaly=False, patch=False):
     """One model's call on one compared photo, for the side-by-side view (scores 0..1)."""
     boxes = result.get("boxes")
@@ -925,7 +949,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 policy = routes._validation_policy(runtime,state) or {}
                 threshold = store.review_threshold(state)
                 missed = rejected = review = wrong = flagged_good = 0
-                calls = []
+                calls, answers = [], ([], [])
                 for pid in ids:
                     truth = state["photos"][pid]["label"]
                     pred = predictions[pid]["prediction"]
@@ -939,6 +963,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
                                                       verdict=decision), raw, missed=miss if normal else None))
                     missed += miss
+                    answers[truth in normal].append("OK" if pred in policy_normal else "NG")
                     flagged_good += truth in normal and decision != "OK"
                     rejected += truth in normal and decision == "NG"
                     review += decision == "REVIEW"
@@ -946,6 +971,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
                                     missed=missed if normal else None,falseRejects=rejected if normal else None,
                                     flaggedGood=flagged_good,review=review,wrong=wrong,msPerPhoto=None,
+                                    **(answer_counts(*answers) if normal else {}),
                                     sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx"))))
                 continue
         if task in ("segmentation", "anomaly"):
@@ -965,7 +991,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         oriented_rows = []
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
-        durations, sizes, calls = [], [], []
+        durations, sizes, calls, answers = [], [], [], ([], [])
         failed = limited = 0
         for photo, pid in zip(photos, ids):
             try:
@@ -1018,6 +1044,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             calls.append(photo_call(pid, result, raw, anomaly=task == "anomaly", patch=patch,
                                     missed=miss if task != "classification" or normal else None))
             missed += miss
+            answers[not defect].append(answer_of(result, task, policy_normal))
             flagged_good += not defect and decision != "OK"
             rejected += not defect and decision == "NG"
             review += decision == "REVIEW"
@@ -1038,6 +1065,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             extra["orientedMetrics"] = summarize(oriented_rows,runtime.meta["classes"])
             extra["orientedMetrics"]["candidateFloor"] = "inspection_policy"
         inspection = task != "classification" or bool(normal)
+        if inspection and not failed:
+            extra.update(answer_counts(*answers))
         has_good = task != "detection" or any(not p.get("boxes") for p in photos)
         # The first photo also opens the runtime; it is timed but not counted when there are others.
         warm = 1 if len(durations) > 1 else 0
@@ -1253,6 +1282,7 @@ def validation_metrics(project, model, root, state):
         return result
 
     failed = missed = rejected = review = flagged_good = 0
+    answers = ([], [])
     for row in rows:
         result = answer(row)
         if result is None:
@@ -1262,6 +1292,7 @@ def validation_metrics(project, model, root, state):
         result = inspection_region.finish(result, region)
         defect = row["label"] == "defect" if task == "anomaly" else row["defective"]
         missed += defect and pass_candidate(result, task, ())
+        answers[not defect].append(answer_of(result, task, ()))
         flagged_good += not defect and result["verdict"] != "OK"
         rejected += not defect and result["verdict"] == "NG"
         review += result["verdict"] == "REVIEW"
@@ -1272,7 +1303,7 @@ def validation_metrics(project, model, root, state):
         photoIdsHash=sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
         flaggedGood=None if failed else flagged_good,
         **({"locationHits": sum(values["found"] for r in rows for values in r.get("perClass", {}).values())} if task == "segmentation" else {}),
-        **({"failed": failed} if failed else {}),
+        **({"failed": failed} if failed else answer_counts(*answers)),
         missed=None if failed else missed,
         falseRejects=None if failed else rejected,
         review=review,

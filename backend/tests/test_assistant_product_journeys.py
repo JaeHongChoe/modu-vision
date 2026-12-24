@@ -10,6 +10,7 @@ from zipfile import ZipFile
 import pytest
 
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable, learnable_drop
 from backend.tests.test_api_v2 import (
     folder_drop,
     imported,
@@ -111,7 +112,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
     tmp_path = tmp_path_factory.mktemp("share")
     session = product_session
     _, c = session
-    files, data = folder_drop(per_label=16)
+    files, data = learnable_drop()
     upload = c.post(BASE + "/uploads?purpose=import_photos", files=files, data=data)
     upload.raise_for_status()
     handle = upload.json()["handle"]
@@ -139,7 +140,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
         ("create_project", {"body": {"name": "양불 검사 여정"}}),
         ("import_photos", lambda ctx: scope(ctx, handle=handle)),
         ("patch_project", lambda ctx: scope(ctx, body={"normalLabel": "OK"})),
-        ("start_training", lambda ctx: scope(ctx, body={"speed": "fast", "advanced": {"epochs": 1, "inputSize": 128, "pretrained": False}})),
+        ("start_training", lambda ctx: scope(ctx, body={"speed": "fast", "advanced": SMALL_RECIPE})),
         ("model_results", model_scope),
         ("download_model_package", model_scope),
         ("inspection_folders", scope),
@@ -189,11 +190,10 @@ def test_search_three_and_keep_fewest_misses(product_session):
     session = product_session
     _, c = session
     project = c.post(API, json={"name": "후보 셋"}).json()["id"]
-    imported(c, project, per_label=12)
+    imported_learnable(c, project)
     c.patch(f"{API}/{project}", json={"normalLabel": "OK"}).raise_for_status()
     options = [
-        dict(inputSize=128, epochs=1, batchSize=4, pretrained=False,
-             seed=7, splitRatios=[.6, .2, .2], augmentation=augmentation)
+        dict(SMALL_RECIPE, splitRatios=[.6, .2, .2], augmentation=augmentation)
         for augmentation in ("none", "standard", "strong")
     ]
 

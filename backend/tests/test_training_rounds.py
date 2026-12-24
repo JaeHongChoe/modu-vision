@@ -2,8 +2,8 @@
 import pytest
 
 from backend.api.v2 import search_jobs, training_history
-from backend.engine.training_rounds import (FROM_NOTHING_EXIT, FROM_WEIGHTS_EXIT, NOTHING_LEARNED, kept_round,
-                                            nothing_learned, tells_nothing)
+from backend.engine.training_rounds import (FROM_NOTHING_EXIT, FROM_WEIGHTS_EXIT, NOTHING_LEARNED, SWITCHED_OFF_EXIT,
+                                            kept_round, nothing_learned, nothing_learned_exit, tells_nothing)
 
 
 def raw(code):
@@ -88,9 +88,17 @@ def test_the_round_kept_so_far_is_the_round_kept_at_the_end():
     assert saved is kept_round(seen) and saved["epoch"] == 7
 
 
+def test_the_only_good_photo_does_not_decide_which_round_is_kept():
+    """R102, the examiner's pair: nine defects and one good photo. The round that finds every defect is the better one."""
+    seen = rounds((0, 1), (8, 0), defects=9, goods=1)
+    assert kept_round(seen)["epoch"] == 1 and not nothing_learned(seen)
+    # Two rejected good photos are an answer that never changes.
+    assert kept_round(rounds((0, 2), (8, 0), defects=9, goods=2))["epoch"] == 2
+
+
 def test_a_training_without_a_kept_round_fails_with_a_reason_and_a_next_step():
     for code, sentence in NOTHING_LEARNED.items():
-        assert training_history.explain(raw(code)) == {"code": "unknown", "detail": sentence}
+        assert training_history.explain(raw(code)) == {"code": "nothing_learned", "detail": sentence}
         assert sentence.startswith("학습하지 못했습니다.") and sentence.endswith("십시오.")
         # Other exit codes stay what they were.
         other = raw(f"{code}0")
@@ -99,9 +107,21 @@ def test_a_training_without_a_kept_round_fails_with_a_reason_and_a_next_step():
 
 def test_the_missing_file_comes_first_and_only_when_no_file_was_used():
     without, used = NOTHING_LEARNED[FROM_NOTHING_EXIT], NOTHING_LEARNED[FROM_WEIGHTS_EXIT]
-    order = [without.index(word) for word in ("사전 학습 파일 없이", "관리자에게", "고급 학습", "사진을 늘려", "꼼꼼하게")]
+    order = [without.index(word) for word in ("사전 학습 파일 없이", "관리자에게", "고급 학습", "사진을 늘려")]
     assert order == sorted(order)
-    assert "파일" not in used and used.index("사진을 늘려") < used.index("꼼꼼하게")
+    assert "파일" not in used and "사진을 늘려" in used
+    # From nothing every strength is the same training (R161), so no sentence sends anybody to a strength.
+    assert not any("강도" in sentence for sentence in NOTHING_LEARNED.values())
+
+
+def test_a_person_who_switched_the_file_off_is_not_sent_to_the_administrator():
+    """S360: the file is installed, so asking for it is the wrong advice."""
+    sentence = NOTHING_LEARNED[SWITCHED_OFF_EXIT]
+    assert "관리자" not in sentence and sentence.index("가중치를 켜고") < sentence.index("사진을 늘리")
+    ends = [nothing_learned_exit(recipe) for recipe in (
+        dict(pretrained=False), dict(pretrained=False, pretrainedSwitchedOff=True), dict(pretrained=True),
+        dict(pretrained=False, pretrainedSwitchedOff=True, advanced=dict(warmStart="job_1")))]
+    assert ends == [FROM_NOTHING_EXIT, SWITCHED_OFF_EXIT, FROM_WEIGHTS_EXIT, FROM_WEIGHTS_EXIT]
 
 
 @pytest.mark.parametrize("code", NOTHING_LEARNED)
@@ -112,7 +132,7 @@ def test_members_read_the_reason_too_but_no_worker_text(code):
              "candidates": [{"options": {}, "jobId": "job_a", "state": "failed", "error": error}]}
     view = search_jobs.view({"id": "p"}, "job_search", entry)
     member = training_history.visible_job({**view, "kind": "search"}, {"administrator": False})
-    assert member["candidates"][0]["failure"] == {"code": "unknown", "detail": sentence}
+    assert member["candidates"][0]["failure"] == {"code": "nothing_learned", "detail": sentence}
     assert "error" not in member and "error" not in member["candidates"][0]
     run = training_history.visible_run(training_history.row("job_search", entry, {}), {"administrator": False})
-    assert run["failure"] == {"code": "unknown", "detail": sentence}
+    assert run["failure"] == {"code": "nothing_learned", "detail": sentence}

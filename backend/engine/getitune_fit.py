@@ -246,7 +246,7 @@ def fit(path, work):
     recall_checkpoint = work / "defect-recall.ckpt"
     # -I removes the script directory. Only add the trusted engine source directory.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from training_rounds import FROM_NOTHING_EXIT, FROM_WEIGHTS_EXIT, kept_round, nothing_learned
+    from training_rounds import kept_round, nothing_learned, nothing_learned_exit
     rounds = []
 
     class Progress(Callback):
@@ -356,7 +356,7 @@ def fit(path, work):
     if nothing_learned(rounds):
         # The worker log keeps the counts. No model file is written.
         print("No round kept, none told good photos and defects apart: " + json.dumps(rounds), flush=True)
-        sys.exit(FROM_WEIGHTS_EXIT if recipe["pretrained"] or advanced.get("warmStart") else FROM_NOTHING_EXIT)
+        sys.exit(nothing_learned_exit(recipe))
     if detection:
         observed["checkpoint_metric"] = engine.trainer.checkpoint_callback.monitor
     chosen = recall_checkpoint if recall_checkpoint.is_file() else Path(engine.checkpoint)

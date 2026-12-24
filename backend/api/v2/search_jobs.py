@@ -1,6 +1,7 @@
 """Durable sequential model searches in the project's v2 job catalogue."""
 
 from contextvars import copy_context
+import json
 import logging
 import re
 from pathlib import Path
@@ -259,14 +260,50 @@ def rank(candidate):
     return metrics["missed"], metrics["review"] + rejects, 0
 
 
-def select(entry):
+def learned_nothing(metrics):
+    """True when the candidate missed every defect or gave every good photo the answer of the defects.
+
+    None of its counts can say so for a classification without a good label or for scores of an earlier version."""
+    from backend.engine.training_rounds import tells_nothing
+
+    counts = {k: metrics.get(k) for k in ("defects", "goods", "missed", "rejectedGoods")}
+    if any(v is None for v in counts.values()):
+        return False
+    return tells_nothing(dict(counts, rejected=counts["rejectedGoods"], placed=bool(metrics.get("locationHits"))))
+
+
+def _learned_nothing_text(project, row):
+    from backend.engine.training_rounds import nothing_learned_text
+
+    recipe = {"pretrained": True}
+    try:
+        recipe = json.loads((Path(project["models_dir"]) / row["jobId"] / "getitune-input.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # an anomaly model has no such file and always starts from learned weights
+    return nothing_learned_text(recipe)
+
+
+def select(entry, project=None):
+    """Choose among the candidates that told good photos and defects apart. One that did not is no choice, however few
+    defects it missed: a model that rejects every photo misses none."""
     from . import automatic_training
 
-    rows = [c for c in entry["candidates"] if c.get("validation") and not c["validation"].get("failed")]
+    useless = None
+    for row in entry["candidates"]:
+        if row["state"] == "done" and row.get("validation") and learned_nothing(row["validation"]):
+            row.update(state="failed", error=_learned_nothing_text(project, row))
+            useless = useless or row["error"]
+    rows = [c for c in entry["candidates"]
+            if c["state"] == "done" and c.get("validation") and not c["validation"].get("failed")]
     if not rows:
-        finish(entry, "failed", "검증 사진을 모두 판정한 후보가 없습니다. 각 후보의 검증 기록을 확인하십시오.")
+        first = next((c["error"] for c in entry["candidates"] if c.get("error")), None)
+        finish(entry, "failed", useless or first or
+               "검증 사진을 모두 판정한 후보가 없습니다. 각 후보의 검증 기록을 확인하십시오.")
         return
-    best = automatic_training.winner(rows) if entry.get("automatic") else min(rows, key=rank)
+    if entry.get("automatic"):
+        best = automatic_training.winner(rows, baseline=rows[0] is entry["candidates"][0])
+    else:
+        best = min(rows, key=rank)
     entry["selectedModelId"] = best["jobId"]
     finish(entry, "done")
 
@@ -329,10 +366,13 @@ def run(request, project, jid, index=0):
                         finish(entry, "stopped")
                     elif progress["state"] == "failed":
                         row.update(state="failed", error=progress.get("error"))
-                        if entry.get("automatic") and index > 0:
+                        from .training_history import explain
+                        # An automatic search tries every candidate, also after a first one that failed. A manual one
+                        # stops at a failure, but a candidate that learned nothing is a result like any other.
+                        if entry.get("automatic") or explain(row["error"])["code"] == "nothing_learned":
                             index += 1
                             if index == len(entry["candidates"]):
-                                select(entry)
+                                select(entry, project)
                             else:
                                 save(project, jid, entry)
                                 continue
@@ -353,7 +393,7 @@ def run(request, project, jid, index=0):
                     metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
                     evaluation_error = None
                 except Exception as exc:
-                    if not entry.get("automatic") or index == 0:
+                    if not entry.get("automatic"):
                         raise
                     LOG.exception("Automatic candidate %s could not be scored", child)
                     evaluation_error = str(exc)
@@ -369,7 +409,7 @@ def run(request, project, jid, index=0):
                     if entry["last_state"] == "stopping":
                         finish(entry, "stopped")
                     elif index == len(entry["candidates"]):
-                        select(entry)
+                        select(entry, project)
                     save(project, jid, entry)
                     if entry["last_state"] in TERMINAL:
                         return
@@ -501,16 +541,12 @@ def recover_project(directory, *, resume=False):
             if resume:
                 index = next((i for i, row in enumerate(entry["candidates"])
                               if row["state"] in ("queued", "training")), None)
-                first = entry["candidates"][0]
-                if first["state"] == "failed" and (entry.get("automatic") or index is None):
-                    # Without the baseline there is nothing to compare with: the search ends with its reason.
-                    finish(entry, "failed", first.get("error") or RESTARTED)
-                elif index is None:
+                if index is None:
                     if stopping:
                         finish(entry, "stopped")
                     else:
                         try:
-                            select(entry)
+                            select(entry, dict(models_dir=str(directory / "models")))
                         except (KeyError, ValueError):
                             finish(entry, "failed", RESTARTED)
                 elif stopping and entry["candidates"][index]["state"] == "queued":

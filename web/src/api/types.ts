@@ -459,11 +459,24 @@ export interface DuplicateConflicts {
   reviewPath: string;
 }
 
+export interface TrainingFromNothing {
+  reason: 'file_missing' | 'disabled' | 'server_disabled';
+  /** 파일이 있으면 학습이 달라지는 모델 */
+  model: string;
+  photos: number;
+  batchSize: number;
+  rounds: number;
+  steps: number;
+  minimumSteps: number;
+}
+
 export interface TrainingPlan {
   /** 같은 사진이 서로 다른 이름표로 들어 있으면 학습을 시작할 수 없다 */
   conflictingDuplicates?: DuplicateConflicts;
   /** 운영에 지정할 수 없는 모델이 되는 시작 방식: 담당자가 확인한 뒤에만 시작한다 */
   designationBlocker?: DesignationBlocker;
+  /** 분류 학습이 사전 학습 파일 없이 처음부터 시작할 때만: 까닭과 서버가 정한 길이 */
+  fromNothing?: TrainingFromNothing;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;
