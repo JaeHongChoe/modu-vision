@@ -203,8 +203,9 @@ def _row(code, name, now, kept, *, project=None, field=None, identifier=None):
                 field=field, now=now, kept=kept, id=identifier)
 
 
-def unread(label, why, *, project=None, code=None):
-    return dict(kind=UNREAD, entry=code, label=label, project=project and plain(project), why=plain(why))
+def unread(label, why, *, project=None, code=None, identifier=None):
+    return dict(kind=UNREAD, entry=code, label=label, project=project and plain(project), why=plain(why),
+                **({"id": plain(identifier)} if identifier is not None else {}))
 
 
 def _table_rows(entry, now_path, kept_path, name_of, project=None):
@@ -406,6 +407,8 @@ def compare(data, kept):
         if now is None:
             rows.append(_row("project", title, "지움", "다시 나타남", identifier=name))
             continue
+        if (before / "project.json").is_file() and not (now / "project.json").is_file():
+            rows.append(_row("project", _title(before), "설명 파일 없음", "설명 파일 있음", identifier=name))
 
         def settings(now=now, before=before, title=title):
             after, earlier = _settings(now), _settings(before)
@@ -443,7 +446,7 @@ def sentence(row):
     """One line an installer can act on."""
     place = " · ".join(filter(None, (row["label"], row["project"])))
     if row["kind"] == UNREAD:
-        return f"비교하지 못함: {place} ({row['why']})"
+        return f"비교하지 못함: {place}{' · ' + row['id'] if row.get('id') else ''} ({row['why']})"
     name = "" if row["name"] == row["label"] else f" · {row['name']}"
     field = f" · {row['field']}" if row["field"] else ""
     return f"{place}{name}{field}: 지금 {row['now']} → 되돌리면 {row['kept']}"

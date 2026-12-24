@@ -1,0 +1,85 @@
+"""The check before an upgrade says which project it could not count. Silence reads as "nothing changes here"."""
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from backend import team_upgrade_precheck, upgrade_readiness
+from backend.api.v2 import store
+
+RECORDS = "기록을 읽지 못해 세지 못함 | {}"
+SETTINGS = "프로젝트 설정을 읽지 못해 확인하지 못함 | {}"
+
+
+@pytest.fixture
+def project(tmp_path):
+    def make(name, bodies=(), task="detection"):
+        folder = tmp_path / "projects" / name
+        folder.mkdir(parents=True)
+        (folder / "project.json").write_text(json.dumps({"task": task}))
+        store.init_project(dict(project_dir=str(folder), task=task))
+        with sqlite3.connect(folder / "v2" / "line-decisions.sqlite") as db:
+            db.execute("create table decisions(id text primary key, at text, body text)")
+            db.executemany("insert into decisions values(?,'',?)", enumerate(bodies))
+        db.close()
+        return folder
+    make.data = tmp_path
+    return make
+
+
+def said(data):
+    """What the installer reads at the first step of deploy/upgrade, which has only the standard library there."""
+    script = Path(team_upgrade_precheck.__file__).read_text(encoding="utf-8")
+    result = subprocess.run([sys.executable, "-I", "-", str(data)], input=script, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return result.stderr.splitlines()
+
+
+GOOD = json.dumps(dict(source="api", verdict="불합격"))
+
+
+def damaged_record(folder):
+    with sqlite3.connect(folder / "v2" / "line-decisions.sqlite") as db:
+        db.execute("insert into decisions values('broken','','{\"source\":\"api\"')")
+    db.close()
+
+
+@pytest.mark.parametrize("damage", [
+    lambda folder: (folder / "v2" / "line-decisions.sqlite").write_bytes(b"no store" * 1000),
+    damaged_record,
+], ids=["the whole ledger", "one record"])
+def test_a_ledger_that_cannot_be_read_is_named_once_with_its_folder(project, damage):
+    project("sound", [GOOD])
+    damage(project("damaged", [GOOD, GOOD]))
+    assert said(project.data) == [RECORDS.format("damaged")]
+    # The same line stands in the check an administrator starts on the screen.
+    check = upgrade_readiness.run_check(project.data, threading.Event())
+    assert (check["state"], check["lines"]) == ("succeeded", [RECORDS.format("damaged")])
+
+
+def test_an_inspection_that_cannot_be_read_is_named_too(project):
+    run = project("line", [GOOD]) / "v2" / "inspections" / ("a" * 32)
+    run.mkdir(parents=True)
+    (run / "run.sqlite").write_bytes(b"no store" * 1000)
+    assert said(project.data) == [RECORDS.format("line")]
+
+
+@pytest.mark.parametrize("damage", ["state", "description"])
+def test_settings_that_cannot_be_read_do_not_end_the_check(project, damage):
+    folder = project("broken")
+    if damage == "state":
+        (folder / "v2" / "catalog.sqlite").unlink(missing_ok=True)
+        (folder / "v2" / "state.json").write_text("{")
+    else:
+        (folder / "project.json").write_text("{")
+    damaged_record(project("line", [GOOD]))
+    assert said(project.data) == [SETTINGS.format("broken"), RECORDS.format("line")]
+
+
+def test_a_readable_installation_says_nothing(project):
+    project("sound", [GOOD])
+    assert not said(project.data)

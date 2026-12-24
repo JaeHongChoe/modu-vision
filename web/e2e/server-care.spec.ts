@@ -105,6 +105,29 @@ test('보관 기한은 이미 있는 사본에 적용할지 묻고, 적용하면
   await expect(earlier).toHaveCount(0);
 });
 
+test('한 번에 많은 사본을 지우게 된 정리는 서버 날짜와 장수를 확인받은 뒤에 지운다', async ({
+  page,
+}) => {
+  await page.goto('/admin/storage?fake=fast&record=team-backups,copies-question');
+  const card = page.getByRole('region', { name: '검사 사본 정리' });
+  await expect(card).toContainText('사본 1,260장 중 1,250장을 한 번에 지우게 되어');
+  await expect(card.getByRole('row', { name: /^서버 날짜/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /^가장 최근 사본의 날짜/ })).toBeVisible();
+  const form = card.getByRole('form', { name: '한 번에 지울 사본 확인 · 검사 결과 보관' });
+  const submit = form.getByRole('button', { name: '사본 지우기' });
+  await expect(submit).toBeDisabled();
+  await form.getByRole('checkbox', { name: /사본 1,250장을 지우며 되돌릴 수 없습니다\.$/ }).check();
+  await submit.click();
+  // 비밀번호가 없으면 보내지 않는다.
+  await expect(form.getByLabel(/^본인 비밀번호/)).toBeFocused();
+  await expect(card).toContainText('관리자의 확인을 기다림 1,250장');
+  await form.getByLabel(/^본인 비밀번호/).fill(PASSWORD);
+  await submit.click();
+  await expect(card).toContainText('사본을 지우는 중입니다.');
+  await expect(card).toContainText('마지막 점검 1,250장', { timeout: 15_000 });
+  await expect(form).toHaveCount(0);
+});
+
 test('단일 사용자 설치에는 서버 관리 작업과 업그레이드 준비가 없다', async ({ page }) => {
   await page.goto('/admin/storage?fake=fast');
   await expect(page.getByRole('region', { name: '백업', exact: true })).toContainText(

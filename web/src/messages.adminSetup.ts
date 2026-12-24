@@ -296,13 +296,30 @@ export const copyReports = {
     input: '입력 폴더 안에 있음',
     folder_changed: '출력 폴더가 다른 폴더로 바뀜',
     unavailable: '읽거나 지울 수 없음',
+    unconfirmed: '관리자의 확인을 기다림',
   } as Record<string, string>,
   leftValue: (reason: string, count: number) => `${reason} ${ko(count)}장`,
   unrecorded: '기록이 없는 사본',
   unrecordedValue: (count: number | null, when: string | null) =>
     count === null ? '아직 세지 않음' : `${ko(count)}장${when ? ` · ${when} 확인` : ''}`,
   unrecordedNote:
-    '이전 버전이 만들었거나 사람이 옮긴 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+    '이전 버전이 만들었거나, 사람이 옮겼거나, 서버가 저장하거나 옮기는 도중에 멈춰 기록하지 못한 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+  question: {
+    title: '한 번에 지울 사본 확인',
+    lead: (count: number, total: number) =>
+      `이번 점검이 이 출력 폴더의 사본 ${ko(total)}장 중 ${ko(count)}장을 한 번에 지우게 되어 지우지 않고 기다립니다. 서버 날짜가 잘못되면 기한이 지나지 않은 사본도 지워집니다. 서버 날짜가 맞는지 먼저 확인하십시오.`,
+    count: '지울 사본',
+    countValue: (count: number) => `${ko(count)}장`,
+    serverTime: '서버 날짜',
+    newest: '가장 최근 사본의 날짜',
+    confirm: (count: number) =>
+      `서버 날짜를 확인했습니다. 사본 ${ko(count)}장을 지우며 되돌릴 수 없습니다.`,
+    submit: '사본 지우기',
+    keep: '지우지 않으려면 확인하지 말고 서버 날짜를 바로잡거나 보관 기한을 늘리십시오.',
+    done: (when: string | null) =>
+      `관리자가 확인했습니다${when ? ` · ${when}` : ''}. 사본을 지우는 중입니다.`,
+    team: '팀 설치의 관리자만 확인할 수 있습니다.',
+  },
   waitingNote:
     '점검이 도중에 끊겨 임시 이름으로 남은 파일입니다. 원래 폴더가 돌아오면 다음 점검에서 원래 이름으로 되돌리거나 기한이 지난 사본을 지웁니다. 폴더를 되돌릴 수 없으면 파일을 확인한 뒤 직접 옮기십시오.',
   waitingPath: (path: string) => (path ? `원래 위치 ${path}` : '원래 위치 기록 없음'),
@@ -470,7 +487,7 @@ export const upgradeComparison = {
   unreadable: (n: number) =>
     `읽지 못한 대조 보고서가 ${ko(n)}건 있습니다. 서버의 backups/upgrades 폴더를 확인하십시오.`,
   unreadableProjects: (folders: string[]) =>
-    `설정이나 기준 자료의 기록을 읽지 못한 프로젝트가 ${ko(folders.length)}개 있습니다(${folders.join(', ')}). 서버의 projects 폴더에서 해당 프로젝트를 확인하십시오. 설정을 읽지 못하면 다음 업그레이드도 진행되지 않습니다.`,
+    `설정이나 기준 자료의 기록을 읽지 못한 프로젝트가 ${ko(folders.length)}개 있습니다(${folders.join(', ')}). 서버의 projects 폴더에서 해당 프로젝트를 확인하십시오. 설정을 읽지 못하면 다음 업그레이드는 판정을 대조하지 못해 멈춥니다. 멈춘 결과를 승인하면 어느 프로젝트도 대조하지 않고 전환합니다.`,
   empty: '아직 업그레이드 전후를 대조한 기록이 없습니다.',
   latest: '마지막 대조',
   earlier: '이전 대조',
@@ -537,7 +554,17 @@ export const upgradeComparison = {
   approve: '이 결과를 승인하고 전환 허용…',
   approveTitle: '막힌 전환 승인',
   approveBody:
-    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 그때 승인하지 않은 변화가 나오면 다시 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
+    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 그때 대조한 사진에서 승인하지 않은 변화가 나오면 다시 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
+  withoutComparison:
+    '이 결과를 승인하면 대조 없이 전환합니다. 다시 실행할 때도 대조하지 못하면 어느 프로젝트에서 사진이 합격으로 바뀌어도 알리거나 막지 않습니다. 먼저 원인을 해결하고 업그레이드를 다시 실행하십시오.',
+  withoutBody:
+    '대조하지 않고 전환하기로 정했으면 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 승인한 사람과 사유는 기록에 남습니다.',
+  withoutReasonHint: '대조 없이 전환하는 이유를 10자 이상 적으십시오.',
+  cause: (text: string) => `원인: ${text}`,
+  unread: (n: number) => `읽을 수 없어 제외한 기록 ${ko(n)}건`,
+  unreadNames: (names: string[], total: number) =>
+    names.join(', ') + (total > names.length ? ` 외 ${ko(total - names.length)}건` : ''),
+  unreadApproval: '다음 기록은 읽을 수 없어 대조하지 않았습니다. 승인해도 확인한 것이 아닙니다.',
   reason: '승인 사유',
   reasonHint: '확인한 사진과 판단 근거를 10자 이상 적으십시오.',
   password: '본인 비밀번호',

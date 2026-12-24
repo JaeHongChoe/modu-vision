@@ -195,6 +195,26 @@ def test_a_release_that_cannot_judge_is_a_missing_comparison(site):
     site.returned()
 
 
+def test_settings_that_cannot_be_read_stop_the_upgrade_and_an_approval_goes_on_without_a_comparison(site):
+    """The report names the folder, and says of its approval that no project is compared."""
+    broken = site.data / "projects" / "line-b-0badc0de"
+    (broken / "v2").mkdir(parents=True)
+    (broken / "project.json").write_text('{"id":"0badc0de","name":"B","task":"classification"}')
+    (broken / "v2" / "state.json").write_text("{")
+    release = lenient(site)
+    done = site.upgrade(release)
+    assert done.returncode == upgrade_comparison.BLOCKED, (done.stdout, done.stderr)
+    assert upgrade_comparison.WITHOUT_TEXT in done.stdout and site.calls() == ["start"]
+    report = site.report()
+    finding, = report["blocks"]
+    assert (report["result"], finding["kind"]) == ("blocked", "capture_failed")
+    assert "프로젝트 폴더 line-b-0badc0de의 설정을 읽지 못했습니다" in finding["cause"]
+    upgrade_comparison.approve(site.data, report["id"], "admin", "라인 B의 설정이 깨진 것을 확인함")
+    done = site.upgrade(release)
+    assert "어느 프로젝트의 판정도 대조하지 않았습니다" in done.stdout, (done.stdout, done.stderr)
+    assert "새로 합격" not in done.stdout  # nobody was told of the three photos this release lets through
+
+
 @pytest.mark.parametrize("name,failing", [
     ("backend/team_restore.py", """import sys
 if __name__ == "__main__" and sys.argv[1] == "backup":
@@ -348,7 +368,11 @@ def test_after_new_records_only_a_person_returns_and_sees_what_is_lost(site):
     assert stale.returncode == 3, (stale.stdout, stale.stderr)
     assert "새 판정 1건" in stale.stdout and "놓침으로 확인한 불량 1건" in stale.stdout
     assert site.head() == release and site.health() == 200
+    # What a person rejected is named, and before every count.
+    named = stale.stdout.index("사람이 불합격으로 판정한 기록 1건이 사라집니다")
+    assert named < stale.stdout.index("new part.png") < stale.stdout.index("새 판정 1건")
     listed = json.loads(Path(re.search(r"전체 목록: (.+)", stale.stdout).group(1)).read_text())["records"]
+    assert listed[0]["reject"] is True
     assert {(item["kind"], item["name"]) for item in listed if item["kind"] in ("verdict", "miss")} == {
         ("verdict", "new part.png"), ("miss", "new part.png")}
 

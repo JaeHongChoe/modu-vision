@@ -320,8 +320,10 @@ def test_a_clean_up_stopped_in_the_middle_is_finished_by_the_next_one(live, monk
         with pytest.raises(KeyboardInterrupt):
             installation.sweep()
     assert any(name.startswith(".modu-expired-") for name in files(output))
-    assert installation.sweep(cutoff=0).removed == 1, "it had expired already"
-    assert installation.sweep().removed == 1 and not files(output) and not installation.recorded()
+    # By the clock of the next check nothing is due any more: the clock was set right, or the period became longer.
+    assert not installation.sweep(cutoff=0).removed and len(files(output)) == 2
+    assert not any(name.startswith(".modu-expired-") for name in files(output))
+    assert installation.sweep().removed == 2 and not files(output) and not installation.recorded()
 
 
 def test_a_file_under_a_private_name_keeps_its_record_until_its_folder_is_back(live, monkeypatch):

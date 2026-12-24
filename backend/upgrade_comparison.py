@@ -11,6 +11,8 @@ written down first, with the hashes of the photos, the model files and the crite
     note     DATA NEXT OUTCOME      what became of the upgrade, in its latest report
     approve  DATA REPORT            an administrator goes on in spite of the report (terminal only)
 
+``--cause FILE``: check, capture and compare write there why they failed, and ``missing`` puts it into the report.
+
 Exit status: 0 goes on, 4 blocks the switch, anything else is a failure of the run itself.
 
 What is compared is the model's answer under the criterion in force: verdict, score, and reasons that come from the
@@ -74,6 +76,10 @@ KINDS = {
     "capture_failed": "이전 버전의 답을 기록하지 못함",
     "comparison_failed": "새 버전에서 대조를 마치지 못함",
 }
+# Findings that say there was no comparison at all. Approving one switches without any: no photo is looked at again.
+WITHOUT = ("capture_failed", "comparison_failed")
+WITHOUT_TEXT = ("이 결과를 승인하면 대조 없이 전환합니다. 다시 실행할 때도 대조하지 못하면 어느 프로젝트에서 사진이 합격으로 바뀌어도 "
+                "알리거나 막지 않습니다. 먼저 원인을 해결하고 업그레이드를 다시 실행하십시오.")
 LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검", None: "판정 없음"}
 # As deploy/run gives them to the server: the interpreter of each optional runtime, and weights kept in the data folder.
 INTERPRETERS = {"VISION_AI_PYTHON": ".team-backend", "MODU_GETITUNE_PYTHON": ".team-engine",
@@ -133,20 +139,23 @@ def _operating(folder):
 def in_use(data, unread=None):
     """[{project, name, folder, task, model, state}] of every project with an operating model.
 
-    A project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it, or
-    in the ValueError that stops a comparison, which must not leave out a model in use."""
-    found = []
+    Every project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it,
+    or in the ValueError that stops a comparison, which must not leave out a model in use."""
+    found, failed = [], []
     projects = data / "projects"
     for folder in sorted(projects.iterdir()) if projects.is_dir() else ():
         try:
             target = _operating(folder)
         except DAMAGED as exc:
-            if unread is None:
-                raise ValueError(f"프로젝트 폴더 {folder.name}의 설정을 읽지 못했습니다({type(exc).__name__}).") from exc
-            unread.append(folder.name)
+            failed.append((folder.name, type(exc).__name__))
             continue
         if target:
             found.append(target)
+    if failed and unread is None:
+        raise ValueError(f"프로젝트 폴더 {', '.join(name for name, _ in failed)}의 설정을 읽지 못했습니다"
+                         f"({', '.join(sorted({why for _, why in failed}))}).")
+    if failed:
+        unread.extend(name for name, _ in failed)
     return found
 
 
@@ -560,8 +569,8 @@ def compare(data, before):
         if target["photos"] and judged_both < LEAST * len(target["photos"]):
             blocks.append(block("too_few", target))
         models.append(dict(
-            {key: target[key] for key in ("project", "name", "task", "model", "basis", "notPassed", "waiting", "modelSha256",
-                                          "criterion")},
+            {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
+                                          "modelSha256", "criterion")},
             photos=len(target["photos"]), judged=judged_both, unchanged=counts["same"], newPass=counts["new_pass"],
             lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
             unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
@@ -612,19 +621,32 @@ def finish(data, following, facts):
     return BLOCKED if result == "blocked" else 0
 
 
+def unread_records(report):
+    """[{project, name, folder, records}]: the judgements a report says nothing about, because they cannot be read. A
+    check that blocks has no models in its report and names them by themselves."""
+    return [*(report.get("unread") or ()), *(
+        dict(project=model["project"], name=model["name"], folder=model.get("folder"), records=model["unread"])
+        for model in report["models"] if model.get("unread"))]
+
+
+def records_text(records):
+    return f"읽을 수 없어 제외한 기록 {len(records)}건({', '.join(records[:3])}{' …' if len(records) > 3 else ''})"
+
+
 def basis_text(model):
     text = {"pinned": "고정한 기준 자료", "recent": "최근 판정한 사진", "other_model": "다른 모델로 최근 판정한 사진",
             "registered": "프로젝트에 등록한 사진"}[model["basis"]]
     unread = model.get("unread") or []
     return f"{text} {model['photos']}장(당시 판정이 불합격·재검인 사진 {model['notPassed']}장)" + (
-        f" · 읽을 수 없어 제외한 기록 {len(unread)}건({', '.join(unread[:3])}{' …' if len(unread) > 3 else ''})"
-        if unread else "")
+        f" · {records_text(unread)}" if unread else "")
 
 
 def summary(report):
     lines = [f"업그레이드 전후 판정 대조 · {report['next'][:12]}"]
     if not report["models"] and not report["blocks"]:
         lines.append("운영 모델을 지정한 프로젝트가 없어 대조할 판정이 없습니다.")
+    for row in report.get("unread") or ():
+        lines.append(f"- {row['name']} · {records_text(row['records'])}")
     for model in report["models"]:
         lines.append(f"- {model['name']} · {basis_text(model)}")
         if "judged" not in model:
@@ -653,15 +675,27 @@ def summary(report):
         if found:
             lines.append(f"전환 차단 · {text} {len(found)}건")
             lines += [f"    {item['projectName']}" + (f" · {item['name']} · {item['before']} → {item['after']}"
-                                                      if item.get("before") else "") for item in found[:10]]
+                                                      if item.get("before") else "")
+                      + (f" · 원인: {item['cause']}" if item.get("cause") else "") for item in found[:10]]
             if len(found) > 10:
                 lines.append(f"    … 나머지 {len(found) - 10}건은 보고서에 있습니다.")
+    if report["result"] == "blocked" and without_comparison(report):
+        lines.append(WITHOUT_TEXT)
+    if report["result"] == "blocked" and unread_records(report):
+        lines.append("읽을 수 없는 기록은 대조하지 않았으므로 이 결과를 승인해도 확인한 것이 아닙니다.")
     if report["result"] == "overridden":
         lines.append(f"관리자가 승인해 계속합니다. {report['approval']['by']} · {report['approval']['at']} · "
                      f"{report['approval']['reason']}")
+        if without_comparison(report):
+            lines.append("어느 프로젝트의 판정도 대조하지 않았습니다. 합격으로 바뀐 사진이 있는지 알 수 없습니다.")
     elif report["result"] == "passed" and report["models"]:
         lines.append("불합격이나 재검이던 사진 가운데 합격으로 바뀐 사진이 없습니다.")
     return lines
+
+
+def without_comparison(report):
+    """[{kind, cause}] of the findings that say there was no comparison."""
+    return [dict(kind=item["kind"], cause=item.get("cause")) for item in report["blocks"] if item["kind"] in WITHOUT]
 
 
 def load(data, identifier):
@@ -698,7 +732,8 @@ def approval(data, identifier):
 
 
 def approve(data, identifier, by, reason):
-    """Record that an administrator, who has just proved the password, accepts exactly these findings."""
+    """Record that an administrator, who has just proved the password, accepts exactly these findings, and what the
+    report could not say: the records nobody could read, and that nothing was compared at all."""
     report, reason = load(data, identifier), " ".join(reason.split())
     if len(reason) < 10 or len(reason) > 1000:
         raise ValueError("승인 사유를 10자 이상 1,000자 이하로 적으십시오.")
@@ -707,7 +742,8 @@ def approve(data, identifier, by, reason):
     if approval(data, identifier):
         raise ValueError("이미 승인한 보고서입니다.")
     found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
-                 covers=sorted({key(item) for item in report["blocks"]}))
+                 covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
+                 withoutComparison=without_comparison(report))
     write_json(data / REPORTS / f"{identifier}.approval.json", found)
     return found
 
@@ -716,7 +752,9 @@ def audit(accounts, actor, found):
     """In the account store's own audit trail as well, next to the other actions that ask for the password."""
     with accounts._db() as db:
         accounts._audit(db, actor, "upgrade.comparison.override", None, "allowed", report=found["report"],
-                        next=found["next"], findings=len(found["covers"]), reason=found["reason"])
+                        next=found["next"], findings=len(found["covers"]), reason=found["reason"],
+                        unreadRecords=sum(len(row["records"]) for row in found["unread"]),
+                        withoutComparison=bool(found["withoutComparison"]))
 
 
 def approve_in_terminal(data, identifier):
@@ -742,7 +780,9 @@ def approve_in_terminal(data, identifier):
                          else "사용 중인 관리자 계정과 비밀번호를 확인하십시오.") from None
     found = approve(data, identifier, name, input("승인 사유(10자 이상) > "))
     audit(accounts, row["id"], found)
-    print("승인을 기록했습니다. 같은 버전으로 업그레이드를 다시 실행하십시오. 승인한 항목 밖의 변화가 나오면 다시 막습니다.")
+    print("승인을 기록했습니다. 같은 버전으로 업그레이드를 다시 실행하십시오. " + (
+        "그때도 대조하지 못하면 대조 없이 전환합니다." if found["withoutComparison"]
+        else "대조한 사진에서 승인한 항목 밖의 변화가 나오면 다시 막습니다."))
 
 
 # ---------- running like the service ----------
@@ -788,11 +828,18 @@ def environment(data, checkout):
     return found
 
 
+def cause_of(exc):
+    """One line for the report. The message of a plain ValueError is this file's own and says enough."""
+    text = " ".join(str(exc).split()) if type(exc) is ValueError else " ".join(f"{type(exc).__name__}: {exc}".split())
+    return "".join(ch if ch.isprintable() else "?" for ch in text)[:500]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["check", "capture", "compare", "missing", "note", "approve"])
     parser.add_argument("data", type=Path)
     parser.add_argument("rest", nargs="+")
+    parser.add_argument("--cause", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     data, rest = args.data.resolve(), args.rest
@@ -806,14 +853,19 @@ def main():
                 if target["unread"] or not blocks:
                     print(f"대조할 사진 · {target['name']} · {basis_text(dict(target, photos=len(target['photos'])))}")
             if blocks:
-                return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0))
+                return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0,
+                                                  unread=unread_records(dict(models=chosen))))
         elif args.action == "capture":
             write_json(Path(rest[1]), capture(data, rest[0]))
         elif args.action == "compare":
             before = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
             return finish(data, before["next"], compare(data, before))
         elif args.action == "missing":
-            blocks = [dict(kind=rest[1], project=None, projectName="전체 프로젝트", model=None)]
+            try:
+                cause = args.cause.read_text(encoding="utf-8")
+            except (AttributeError, FileNotFoundError):  # no such option, or a run that was ended from outside
+                cause = "대조 도구가 이유를 남기지 않고 끝났습니다. 업그레이드 출력을 확인하십시오."
+            blocks = [dict(kind=rest[1], project=None, projectName="전체 프로젝트", model=None, cause=cause)]
             return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0))
         elif args.action == "note":
             for report in recent(data):
@@ -822,7 +874,11 @@ def main():
                     break
         else:
             approve_in_terminal(data, rest[0])
-    except (ValueError, OSError, sqlite3.Error) as exc:
+    except Exception as exc:
+        if args.cause and args.action != "missing":
+            args.cause.write_text(cause_of(exc), encoding="utf-8")
+        if not isinstance(exc, (ValueError, OSError, sqlite3.Error)):
+            raise
         print(f"업그레이드 전후 판정 대조 실패 · {exc}", file=sys.stderr)
         return 1
     return 0

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpgradeComparisons } from '../../api/setup';
 import { createFakeSetup } from '../../api/fake/setup';
 import { upgradeComparison as M } from '../../messages.adminSetup';
-import { UpgradeComparisonCard } from './UpgradeComparisonCard';
+import { ApprovalScope, UpgradeComparisonCard } from './UpgradeComparisonCard';
 
 let data: UpgradeComparisons;
 vi.mock('../../api/setupHooks', () => ({
@@ -79,6 +79,42 @@ describe('업그레이드 전후 판정 대조', () => {
     data.unreadableProjects = ['line-b-1a2b3c4d'];
     expect(page()).toContain(M.unreadableProjects(['line-b-1a2b3c4d']));
     expect(page()).toContain('외관 검사');
+  });
+
+  it('읽을 수 없어 대조하지 못한 기록의 수와 번호를 표와 승인 화면에 적는다', () => {
+    const report = data.reports[0]!;
+    const scope = () => renderToStaticMarkup(<ApprovalScope report={report} />);
+    expect(page()).not.toContain('읽을 수 없어 제외한 기록');
+    expect(scope()).not.toContain(M.unreadApproval);
+    report.unreadRecords = [
+      {
+        projectId: 'p1',
+        projectName: '외관 검사',
+        total: 4,
+        records: ['r-1', 'r-2', 'r-3', 'r-4'],
+      },
+    ];
+    expect(page()).toContain(M.unread(4));
+    expect(page()).toContain('r-1, r-2, r-3 외 1건');
+    expect(scope()).toContain(M.unreadApproval);
+    expect(scope()).toContain('r-1, r-2, r-3, r-4');
+    // 대조하기 전에 막힌 보고서에는 표가 없다.
+    report.models = [];
+    expect(page()).toContain('r-1, r-2, r-3, r-4');
+  });
+
+  it('대조하지 못한 결과의 승인은 대조 없이 전환한다고 알리고 원인을 적는다', () => {
+    const report = data.reports[0]!;
+    const scope = () => renderToStaticMarkup(<ApprovalScope report={report} />);
+    expect(scope()).toContain(M.approveBody);
+    expect(scope()).not.toContain(M.withoutComparison);
+    const cause = '프로젝트 폴더 line-b-1a2b3c4d의 설정을 읽지 못했습니다(JSONDecodeError).';
+    report.withoutComparison = true;
+    report.models = [];
+    report.findings = [{ kind: 'capture_failed', projectName: '전체 프로젝트', cause }];
+    expect(page()).toContain(`${M.finding.capture_failed} · 전체 프로젝트 · ${M.cause(cause)}`);
+    expect(scope()).toContain(M.withoutComparison);
+    expect(scope()).not.toContain('승인하지 않은 변화가 나오면 다시 막습니다');
   });
 
   it('로그인 없는 단일 사용자 설치에는 표시하지 않는다', async () => {

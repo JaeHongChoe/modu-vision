@@ -275,9 +275,21 @@ def archive(folder, at, content=b"old"):
     return path
 
 
+def succeeded(root, path, kind="scheduled"):
+    """``path`` becomes a backup that opens and is on record. Only such a one counts among the backups that are kept."""
+    import tarfile
+
+    with tarfile.open(path, "w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("snapshot"))
+    team_restore.record_backup(root, dict(result="succeeded", kind=kind, archive=path.name, sizeBytes=path.stat().st_size))
+    return path
+
+
 def test_the_count_saved_on_the_screen_wins_over_the_environment(timer):
     now = datetime.now(timezone.utc)
     old = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 6)]
+    for path in reversed(old):
+        succeeded(timer.data, path)
     server_settings.save(timer.data, backup_schedule.KEEP, 3, "admin")
     done = timer.run(MV_BACKUP_KEEP="1")
     assert done.returncode == 0, done.stderr
@@ -331,6 +343,8 @@ def test_the_backup_just_made_survives_a_clock_that_was_set_back(timer):
     now = datetime.now(timezone.utc)
     future = [archive(timer.folder, now + timedelta(days=n)) for n in range(1, 4)]
     past = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 4)]
+    for path in past[::-1]:
+        succeeded(timer.data, path)
     done = timer.run(MV_BACKUP_KEEP="3")
     assert done.returncode == 0, done.stderr
     left = {path.name for path in timer.folder.glob("*.tar.gz")}
@@ -345,6 +359,8 @@ def test_the_clock_set_forward_does_not_delete_more_than_the_count(tmp_path):
     names = [f"202012{day:02}T030000000000000Z.tar.gz" for day in range(10, 20)]
     for name in names + ["notes.txt", "20201220T03.tar.gz"]:
         (folder / name).touch()
+    for name in names:
+        succeeded(tmp_path, folder / name)
     assert backup_rotation.success_order(tmp_path, None) == names[::-1]
     assert [path.name for path in backup_schedule.rotate(tmp_path, 8, None)] == names[1::-1]
 

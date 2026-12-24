@@ -201,12 +201,16 @@ def test_the_photo_of_a_line_record_is_found_with_its_bytes(judged):
     assert comparison.photo_bytes(data / "projects" / chosen["folder"], photo["source"]) == picture
 
 
-def check(data):
-    """As deploy/upgrade asks before anything stops."""
+def tool(data, action, *rest):
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("sys.argv", ["upgrade_comparison.py", "check", str(data), NEXT])
+        patch.setattr("sys.argv", ["upgrade_comparison.py", action, str(data), *map(str, rest)])
         patch.setattr(comparison.os, "umask", lambda _: None)
         return comparison.main()
+
+
+def check(data, *options):
+    """As deploy/upgrade asks before anything stops."""
+    return tool(data, "check", NEXT, *options)
 
 
 def ledger(data):
@@ -237,6 +241,94 @@ def test_a_damaged_record_is_named_and_the_other_photos_are_compared(judged, cap
     assert chosen["unread"] == ["damaged-1"]
     assert check(data) == 0
     assert "읽을 수 없어 제외한 기록 1건(damaged-1)" in capsys.readouterr().out
+
+
+REASON = "읽지 못한 기록을 따로 확인했습니다."
+
+
+def test_an_approval_names_the_records_nobody_could_read(judged, capsys):
+    app, client, pid, *_ = judged
+    data = data_of(app)
+    ids = [f"damaged-{number}" for number in range(5)]
+    with ledger(data) as db:
+        for name, in db.execute("select name from sqlite_master where type='index' and sql like '%json_%'").fetchall():
+            db.execute(f'drop index "{name}"')
+        db.executemany("insert into decisions(id,at,body) values(?,'9999','{')", [(name,) for name in ids])
+
+    # Before anything stops: the report of a check that blocks has no table of projects.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(comparison, "_take", lambda rows, *_: list(rows) and [])  # no photo of them can be judged
+        assert check(data) == comparison.BLOCKED
+    told = capsys.readouterr().out
+    assert "읽을 수 없어 제외한 기록 5건" in told and "승인해도 확인한 것이 아닙니다" in told
+    shown, = client.get("/api/v2/server/upgrade-comparisons").json()["reports"]
+    assert (shown["models"], shown["withoutComparison"]) == ([], False)
+    assert [(row["projectId"], row["total"], row["records"]) for row in shown["unreadRecords"]] == [(pid, 5, ids)]
+
+    # After the comparison: the same, beside the row of the project.
+    (chosen,), _ = comparison.select(data)
+    target = dict(chosen, photos=[], criterion=None, modelSha256="", passes=None)
+    before = dict(models=[target], blocks=[finding()], capturedAt=comparison.now(), device="cpu")
+    assert comparison.finish(data, NEXT, comparison.compare(data, before)) == comparison.BLOCKED
+    shown = client.get("/api/v2/server/upgrade-comparisons").json()["reports"][0]
+    assert [row["projectId"] for row in shown["models"]] == [pid]
+    assert [(row["projectId"], row["total"], row["records"]) for row in shown["unreadRecords"]] == [(pid, 5, ids)]
+    path = f"/api/v2/server/upgrade-comparisons/{shown['id']}/approval"
+    assert client.post(path, json={"reason": REASON, "password": PASSWORD}).status_code == 200
+    found = comparison.approval(data, shown["id"])
+    assert [(row["project"], row["records"]) for row in found["unread"]] == [(pid, ids)]
+    assert found["withoutComparison"] == []
+    with app.state.team_accounts._db() as db:
+        (details,), = db.execute("select details from audit where action='upgrade.comparison.override'").fetchall()
+    assert (json.loads(details)["unreadRecords"], json.loads(details)["withoutComparison"]) == (5, False)
+
+
+@pytest.mark.parametrize("kind", comparison.WITHOUT)
+def test_an_approval_without_any_comparison_says_so_and_why(judged, tmp_path, capsys, kind):
+    app, client, *_ = judged
+    data, cause = data_of(app), tmp_path / "cause"
+    for name in ("line-b-0badc0de", "line-c-0badc0df"):
+        (data / "projects" / name / "v2").mkdir(parents=True)
+        (data / "projects" / name / "project.json").write_text('{"id":"0badc0de","name":"B"}')
+        (data / "projects" / name / "v2" / "state.json").write_text("{")
+    before = tmp_path / "before.json"
+    before.write_text(json.dumps(dict(models=[], blocks=[], next=NEXT, capturedAt=comparison.now(), device=None)))
+    failed = check(data, "--cause", cause) if kind == "capture_failed" else tool(data, "compare", before, "--cause", cause)
+    assert failed == 1 and not (data / comparison.REPORTS).exists()
+    assert tool(data, "missing", NEXT, kind, "--cause", cause) == comparison.BLOCKED
+    told = capsys.readouterr().out
+    assert "원인: 프로젝트 폴더 line-b-0badc0de, line-c-0badc0df의 설정을 읽지 못했습니다" in told
+    assert comparison.WITHOUT_TEXT in told
+
+    shown, = client.get("/api/v2/server/upgrade-comparisons").json()["reports"]
+    assert shown["withoutComparison"] is True and "line-b-0badc0de" in shown["findings"][0]["cause"]
+    path = f"/api/v2/server/upgrade-comparisons/{shown['id']}/approval"
+    assert client.post(path, json={"reason": REASON, "password": PASSWORD}).status_code == 200
+    held, = comparison.approval(data, shown["id"])["withoutComparison"]
+    assert held["kind"] == kind and "line-c-0badc0df" in held["cause"]
+    with app.state.team_accounts._db() as db:
+        (details,), = db.execute("select details from audit where action='upgrade.comparison.override'").fetchall()
+    assert json.loads(details)["withoutComparison"] is True
+
+    # The run that goes on with it says that nothing was compared.
+    assert tool(data, "missing", NEXT, kind, "--cause", cause) == 0
+    assert "어느 프로젝트의 판정도 대조하지 않았습니다" in capsys.readouterr().out
+
+
+def test_a_comparison_that_was_ended_from_outside_has_a_cause_too(tmp_path):
+    assert tool(tmp_path, "missing", NEXT, "comparison_failed", "--cause", tmp_path / "cause") == comparison.BLOCKED
+    assert "이유를 남기지 않고 끝났습니다" in comparison.recent(tmp_path)[0]["blocks"][0]["cause"]
+
+
+def test_a_report_of_an_earlier_release_is_still_shown_and_approved(judged):
+    """Written before the report named a cause and unread records."""
+    app, client, *_ = judged
+    data = data_of(app)
+    _, blocked = report(data, dict(kind="capture_failed", project=None, projectName="전체 프로젝트", model=None))
+    shown, = client.get("/api/v2/server/upgrade-comparisons").json()["reports"]
+    assert (shown["withoutComparison"], shown["unreadRecords"], shown["findings"][0]["cause"]) == (True, [], None)
+    assert comparison.approve(data, blocked["id"], "admin", REASON)["withoutComparison"] == [
+        dict(kind="capture_failed", cause=None)]
 
 
 def test_a_project_that_cannot_be_read_is_named_and_the_page_still_answers(judged, capsys):

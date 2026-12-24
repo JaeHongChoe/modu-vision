@@ -165,7 +165,7 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     if [[ $mode == return ]]; then
         echo "새 버전에서 기록한 데이터는 $aside에 남겨 두었습니다. 대조를 마친 뒤 지우십시오."
     elif [[ -n $aside && -d $aside ]]; then
-        rm -rf -- "$aside"  # nothing was recorded in it: put-back refuses otherwise
+        rm -rf -- "$aside"  # no record of a person or of the line is in it: put-back refuses otherwise
     fi
     if [[ -n $again ]]; then
         cat -- "$again"
@@ -394,10 +394,11 @@ blocked_help() {
 comparison() {  # goes on with 0; a run that ends without an answer is a missing comparison
     local kind=$1 rc=0
     shift
-    tool upgrade_comparison.py "$@" || rc=$?
+    rm -f -- "$stage/cause"
+    tool upgrade_comparison.py "$@" --cause "$stage/cause" || rc=$?
     if ((rc != 0 && rc != 4)); then
         rc=0
-        tool upgrade_comparison.py missing "$data" "$next" "$kind" || rc=$?
+        tool upgrade_comparison.py missing "$data" "$next" "$kind" --cause "$stage/cause" || rc=$?
     fi
     ((rc == 0)) || blocked_help
     return "$rc"
@@ -447,14 +448,16 @@ fi
 
 # The new release answers for itself too, before its service starts: until then no line input is open.
 compare_new() {
-    PYTHONPATH="$checkout" .team-backend/bin/python "$tools/upgrade_comparison.py" compare "$data" "$stage/before.json"
+    PYTHONPATH="$checkout" .team-backend/bin/python "$tools/upgrade_comparison.py" compare "$data" "$stage/before.json" \
+        --cause "$stage/cause"
 }
 if [[ -f $stage/before.json ]]; then
     rc=0
+    rm -f -- "$stage/cause"
     compare_new || rc=$?
     if ((rc != 0 && rc != 4)); then
         rc=0
-        tool upgrade_comparison.py missing "$data" "$next" comparison_failed || rc=$?
+        tool upgrade_comparison.py missing "$data" "$next" comparison_failed --cause "$stage/cause" || rc=$?
     fi
     if ((rc)); then
         blocked_help

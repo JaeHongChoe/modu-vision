@@ -334,9 +334,10 @@ def prepare(root):
 def upgrades_to_remove(root, now=None):
     """The backups made before upgrades that the next successful scheduled backup deletes, newest first. A name stamped
     later than now dates from before the clock was set back: it counts as oldest, otherwise it would push out every
-    backup made since. Never the last success, and never the one a return still takes files from (upgrade_return.py);
-    when either cannot be read, none is deleted."""
-    from backend import upgrade_return
+    backup made since. Only a backup that succeeded and opens counts among the ``UPGRADE_KEEP`` (backup_rotation.beyond).
+    Never the last success, and never the one a return still takes files from (upgrade_return.py); when either cannot be
+    read, none is deleted."""
+    from backend import backup_rotation, upgrade_return
     from backend.team_restore import BACKUP_STATUS, read_backup_metadata
 
     try:
@@ -347,8 +348,10 @@ def upgrades_to_remove(root, now=None):
     limit = ((datetime.now(timezone.utc) if now is None else now) + timedelta(seconds=CLOCK_SLACK)).strftime("%Y%m%dT%H%M%S")
     names = [path.name for path in (root / "backups").iterdir()
              if UPGRADE_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()]
-    return [name for name in sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True)[UPGRADE_KEEP:]
-            if name not in held]
+    ordered = [root / "backups" / name
+               for name in sorted(names, key=lambda name: (name[:15] <= limit, name), reverse=True)]
+    return [path.name for path in backup_rotation.beyond(ordered, UPGRADE_KEEP, backup_rotation.successes(root))
+            if path.name not in held]
 
 
 def rotate(root, keep, made, now=None):

@@ -97,7 +97,7 @@ export function StoragePanel() {
       <BackupCard />
       <UpgradeComparisonCard />
       <CopyRetentionCard team={Boolean(backups.data?.teamInstall)} />
-      <CopyReportCard />
+      <CopyReportCard team={Boolean(backups.data?.teamInstall)} />
       <section aria-labelledby="disk-project" className="stack">
         <h2 id="disk-project" className="h3">
           {requestedMissing ? (

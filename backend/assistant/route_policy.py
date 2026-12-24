@@ -67,6 +67,7 @@ EXCLUSIONS = {
     "cancel_backup_drill": "복원 점검은 관리자가 화면에서 직접 취소합니다.",
     "copy_retention": "출력 사본의 보관 기한은 관리 화면의 저장 공간에서 확인합니다.",
     "set_copy_retention": "보관 기한이 지난 사본은 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다.",
+    "confirm_copy_removal": "한 번에 많은 사본을 지웁니다. 관리자가 서버 날짜와 장수를 보고 비밀번호를 다시 입력해 직접 확인합니다.",
     "server_upgrade_readiness": "업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다.",
     "check_upgrade_readiness": "업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다.",
     "upgrade_comparisons": "업그레이드 전후 판정 대조는 관리자가 저장 공간 화면에서 확인합니다.",

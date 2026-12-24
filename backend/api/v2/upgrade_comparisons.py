@@ -54,6 +54,15 @@ class UpgradeFinding(BaseModel):
     photoName: str | None = None
     before: str | None = None
     after: str | None = None
+    cause: str | None = Field(default=None, description="Why there was no comparison.")
+
+
+class UpgradeUnreadRecords(BaseModel):
+    """Judgements of one project that could not be read: they were left out, and no approval speaks for them."""
+    projectId: str
+    projectName: str
+    total: int
+    records: list[str]
 
 
 class UpgradeChangedPhoto(BaseModel):
@@ -83,6 +92,9 @@ class UpgradeReport(BaseModel):
     findingsTotal: int
     photos: list[UpgradeChangedPhoto]
     photosTotal: int
+    unreadRecords: list[UpgradeUnreadRecords] = Field(default_factory=list)
+    withoutComparison: bool = Field(
+        default=False, description="Nothing was compared. Approving this report switches without any comparison.")
     approval: UpgradeApproval | None = None
 
 
@@ -151,8 +163,12 @@ def _report(root, facts):
                                   **{name: row[name] for name in UpgradeModelCheck.model_fields if name in row})
                 for row in facts["models"]],
         findings=[UpgradeFinding(kind=row["kind"], projectName=row["projectName"], photoName=row.get("name"),
-                                 before=row.get("before"), after=row.get("after")) for row in facts["blocks"][:SHOWN]],
+                                 before=row.get("before"), after=row.get("after"), cause=row.get("cause"))
+                  for row in facts["blocks"][:SHOWN]],
         findingsTotal=len(facts["blocks"]), photos=changed, photosTotal=facts["rowsTotal"],
+        unreadRecords=[UpgradeUnreadRecords(projectId=row["project"], projectName=row["name"], total=len(row["records"]),
+                                            records=row["records"][:SHOWN]) for row in comparison.unread_records(facts)],
+        withoutComparison=bool(comparison.without_comparison(facts)),
         approval=UpgradeApproval(**{name: approval[name] for name in ("by", "at", "reason")}) if approval else None)
 
 

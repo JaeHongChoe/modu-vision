@@ -46,7 +46,7 @@ INSIDE = {
 # Not in the data folder, or gone when the step that wrote it ends: {why: names}.
 NOT_DATA = {
     "in backups/, which LEFT_OUT names": """history.json history-unreadable-*.json last-success.json last-restore.json
-        last-scheduled-failure schedule-started scheduled order.json .staging-*.json requested.json
+        last-scheduled-failure schedule-started scheduled order.json successes.json .staging-*.json requested.json
         upgrade.lock last-drill.json last-upgrade-check.json upgrades""",
     "in .before-upgrade/, which LEFT_OUT names": "return.json links.jsonl",
     "in tmp/, the folder of a restore drill that is removed when the drill ends": """backup-drill *-removed-* config home

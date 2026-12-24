@@ -96,4 +96,6 @@ export interface SetupApi {
   runUpgradeCheck(): Promise<UpgradeReadiness>;
   /** 관리자 전용. 출력 폴더마다 마지막 점검에서 지운 사본과 남긴 사본 */
   getCopyReports(): Promise<CopyReports>;
+  /** 한 번에 지울 사본이 많아 멈춘 정리를 계속한다. `count`: 화면에서 확인한 장수 */
+  confirmCopyRemoval(password: string, name: string, count: number): Promise<CopyReports>;
 }

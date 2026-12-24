@@ -16,8 +16,37 @@ type Reference = UpgradeComparisons['references'][number];
 const problem = (error: unknown, fallback: string) =>
   error instanceof ApiError && error.message ? error.message : fallback;
 
+type Unread = NonNullable<Report['unreadRecords']>[number];
+
+/** 읽을 수 없어 대조에서 빠진 기록의 수와 번호. `most`를 넘는 번호는 수로만 적는다. */
+function UnreadRecords({ row, most }: { row: Unread; most?: number }) {
+  return (
+    <>
+      {M.unread(row.total)}{' '}
+      <span className="mono">{M.unreadNames(row.records.slice(0, most), row.total)}</span>
+    </>
+  );
+}
+
+function UnreadList({ rows }: { rows: Unread[] }) {
+  return (
+    <ul className="care-findings small">
+      {rows.map((row) => (
+        <li key={row.projectId}>
+          {row.projectName} · <UnreadRecords row={row} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ReportFacts({ report }: { report: Report }) {
   const unresolved = report.outcome === 'kept' || report.outcome === 'return_failed';
+  const unread = report.unreadRecords ?? [];
+  // 대조하기 전에 멈춘 보고서에는 프로젝트 표가 없다.
+  const unlisted = unread.filter(
+    (row) => !report.models.some((model) => model.projectId === row.projectId),
+  );
   return (
     <div className="stack-sm">
       <p>
@@ -56,6 +85,13 @@ function ReportFacts({ report }: { report: Report }) {
                     <div className="small muted">
                       {M.basis[model.basis]} · {M.notPassed(model.notPassed)}
                     </div>
+                    {unread
+                      .filter((row) => row.projectId === model.projectId)
+                      .map((row) => (
+                        <div key={row.projectId} className="small">
+                          <UnreadRecords row={row} most={3} />
+                        </div>
+                      ))}
                   </td>
                   <td className="num">{M.count(model.newPass)}</td>
                   <td className="num">{M.count(model.lostPass)}</td>
@@ -68,6 +104,7 @@ function ReportFacts({ report }: { report: Report }) {
           </table>
         </div>
       )}
+      {unlisted.length > 0 && <UnreadList rows={unlisted} />}
       {report.findings.length > 0 && (
         <>
           <h4 className="h4">{M.findingsTitle}</h4>
@@ -77,6 +114,7 @@ function ReportFacts({ report }: { report: Report }) {
                 {M.finding[item.kind]} · {item.projectName}
                 {item.photoName && ` · ${item.photoName}`}
                 {item.before && ` · ${item.before} → ${item.after}`}
+                {item.cause && ` · ${M.cause(item.cause)}`}
               </li>
             ))}
           </ul>
@@ -126,6 +164,23 @@ function ReportFacts({ report }: { report: Report }) {
   );
 }
 
+/** 승인하기 전에 읽을 내용: 무엇을 승인하고, 대조하지 못한 것은 무엇인지. */
+export function ApprovalScope({ report }: { report: Report }) {
+  const unread = report.unreadRecords ?? [];
+  return (
+    <>
+      {report.withoutComparison && <p className="prelabel-note warn">{M.withoutComparison}</p>}
+      <p className="small">{report.withoutComparison ? M.withoutBody : M.approveBody}</p>
+      {unread.length > 0 && (
+        <div className="stack-sm">
+          <p className="small">{M.unreadApproval}</p>
+          <UnreadList rows={unread} />
+        </div>
+      )}
+    </>
+  );
+}
+
 /** 막힌 보고서 하나의 승인. 비밀번호는 보낸 뒤 바로 지운다. */
 function Approval({ report }: { report: Report }) {
   const change = useUpgradeChange();
@@ -154,7 +209,7 @@ function Approval({ report }: { report: Report }) {
       <h4 className="h4" id={`${id}-title`}>
         {M.approveTitle}
       </h4>
-      <p className="small">{M.approveBody}</p>
+      <ApprovalScope report={report} />
       <div className="field">
         <label htmlFor={`${id}-reason`}>{M.reason}</label>
         <textarea
@@ -169,7 +224,7 @@ function Approval({ report }: { report: Report }) {
           onChange={(event) => setReason(event.target.value)}
         />
         <span className="hint" id={`${id}-reason-hint`}>
-          {M.reasonHint}
+          {report.withoutComparison ? M.withoutReasonHint : M.reasonHint}
         </span>
       </div>
       <div className="field">

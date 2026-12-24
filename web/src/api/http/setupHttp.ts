@@ -201,5 +201,7 @@ export function createHttpSetup(http: Http): SetupApi {
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
     runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
     getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
+    confirmCopyRemoval: (password, name, count) =>
+      json<CopyReports>('/server/copy-reports/confirm', 'POST', { password, name, count }),
   };
 }

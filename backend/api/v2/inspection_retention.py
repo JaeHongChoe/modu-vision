@@ -10,6 +10,9 @@ any, must not delete at once what people kept under the earlier setting. An admi
 were there, with their number (server_care.set_copy_retention). While the period, or since when it is in force, cannot be
 read, nothing is deleted.
 
+A check that would remove most of an output folder's copies removes none until an administrator has confirmed the number
+(``_question``): a clock that runs ahead looks exactly like a period that is over.
+
 Everything else stays, is counted per output folder with the reason, and is shown to the administrator.
 """
 from collections import Counter
@@ -48,7 +51,9 @@ BATCH = 200
 SURVEY_SECONDS = 86400
 LEFT = {"not_expired": "기한 전", "before_period": "보관 기한을 정하기 전에 저장",
         "changed": "기록한 뒤 내용이나 파일이 바뀜", "owner": "서비스 계정의 파일이 아님", "input": "입력 폴더 안",
-        "folder_changed": "출력 폴더가 다른 폴더로 바뀜", "unavailable": "읽거나 지울 수 없음"}
+        "folder_changed": "출력 폴더가 다른 폴더로 바뀜", "unavailable": "읽거나 지울 수 없음",
+        "unconfirmed": "관리자의 확인을 기다림"}
+MANY = 20  # a check that removes fewer files than this asks only when the clock has run on
 
 
 SETTING = "copy-retention-days"
@@ -71,6 +76,7 @@ class Rule:
     after: float | None  # covers what was written after this. None: every copy. math.inf: none
     included: int | None = None  # how many earlier copies the administrator confirmed
     unknown: str = ""  # why it cannot be told what the period covers; nothing is deleted then
+    answered: float | None = None  # when that number was confirmed: the copies whose period was over then are confirmed
 
     @property
     def since(self):
@@ -96,7 +102,8 @@ def rule(root):
         return Rule(0, math.inf, unknown=f"보관 기한을 읽을 수 없어 사본을 지우지 않습니다. {exc}")
     after, included = (row.get("after", False), row.get("included")) if row and row["value"] == days else (False, None)
     if after is None and type(included) is int:
-        return Rule(days, None, included)
+        at = row.get("answeredAt")
+        return Rule(days, None, included, answered=at if type(at) in (int, float) and math.isfinite(at) else None)
     if type(after) in (int, float) and math.isfinite(after):
         return Rule(days, after)
     return Rule(days, math.inf, unknown="보관 기한을 언제부터 적용했는지 확인할 수 없어 사본을 지우지 않습니다. 보관 기한을 다시 저장하십시오.")
@@ -177,6 +184,9 @@ def _open_folder(output, parts, inputs):
 def _put_back(output, aside, folder, name):
     """The file under the private name is not the recorded one. It returns to its name, or beside a newer file."""
     path = PurePosixPath(name)
+    if _back_already(output, aside, folder, path):
+        os.unlink(aside, dir_fd=output)
+        return
     for candidate in (name, f"{path.stem} (보존 {uuid.uuid4().hex[:8]}){path.suffix}"):
         try:
             os.link(aside, candidate, src_dir_fd=output, dst_dir_fd=folder, follow_symlinks=False)
@@ -191,6 +201,54 @@ def _put_back(output, aside, folder, name):
             except FileNotFoundError:
                 os.rename(aside, candidate, src_dir_fd=output, dst_dir_fd=folder)
                 return
+
+
+def _back_already(output, aside, folder, path):
+    """An earlier attempt gave the file its name back and stopped before it took the private one away."""
+    info = os.stat(aside, dir_fd=output, follow_symlinks=False)
+    if info.st_nlink < 2:
+        return False
+    beside = re.compile(rf"{re.escape(path.stem)} \(보존 [0-9a-f]{{8}}\){re.escape(path.suffix)}")
+    for name in (path.name, *(name for name in os.listdir(folder) if beside.fullmatch(name))):
+        try:
+            if os.path.samestat(info, os.stat(name, dir_fd=folder, follow_symlinks=False)):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def _gone(output, row, inputs):
+    """Nothing is at the recorded path. An error is never taken for that."""
+    path = PurePosixPath(row["path"])
+    try:
+        folder = _open_folder(output, path.parts[:-1], inputs)
+    except FileNotFoundError:
+        return True
+    except (Kept, OSError):
+        return False
+    try:
+        return not _still_aside(folder, path.name)
+    finally:
+        os.close(folder)
+
+
+def _forget(db, registration, output, fd, paths):
+    """Drop the records of ``paths`` where nothing lies any more. A copy the server is moving right now, or has moved and
+    not recorded yet, keeps its record: the move writes the new place into it (``copy_records.moving``). The write lock
+    is held, so no move can be recorded between the look and the delete."""
+    db.execute("begin immediate")
+    with db:
+        for path in paths:
+            try:
+                os.stat(path, dir_fd=fd, follow_symlinks=False)
+                continue
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError:
+                continue
+            if not copy_records.is_moving(output, path):
+                db.execute("delete from copies where registration=? and path=?", (registration, path))
 
 
 def _remove(output, row, inputs, aside):
@@ -309,27 +367,28 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
         with db:
             db.executemany("update copies set aside=? where registration=? and path=?",
                            ((names[row["path"]], registration, row["path"]) for row in todo))
-        settled, kept = [], []
+        settled, gone, kept = [], [], []
         for n, row in enumerate(todo):
             if stop():  # the period may have been changed after the last copy
                 kept.extend(rest["path"] for rest in todo[n:] if not _still_aside(fd, names[rest["path"]]))
                 break
             try:
                 aside = row["aside"] is not None and _still_aside(fd, row["aside"])
-                if not row["written_at"] > since:
+                if not since < row["written_at"] <= cutoff:
+                    # An interrupted check took this copy, and the period in force now, by the clock of now, does not
+                    # cover it. It may have got no further than the record of a private name, or have removed the file.
                     if aside:
                         _return(fd, row, inputs)
-                    raise Kept("before_period")
-                if row["written_at"] > cutoff and not aside:
-                    # An interrupted check got no further than the record of a private name.
-                    raise Kept("not_expired")
+                    elif _gone(fd, row, inputs):
+                        raise Gone
+                    raise Kept("not_expired" if row["written_at"] > since else "before_period")
                 if inputs.hold(Path(output) / row["path"]):
                     raise Kept("input")
                 _remove(fd, row, inputs, names[row["path"]])
                 report.removed += 1
                 settled.append(row["path"])
             except Gone:
-                settled.append(row["path"])
+                gone.append(row["path"])
             except Kept as reason:
                 report.left[str(reason)] += 1
                 if not _still_aside(fd, names[row["path"]]):
@@ -337,7 +396,8 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
         with db:
             db.executemany("delete from copies where registration=? and path=?", ((registration, path) for path in settled))
             db.executemany("update copies set aside=null where registration=? and path=?",
-                           ((registration, path) for path in kept))
+                           ((registration, path) for path in kept + gone))
+        _forget(db, registration, output, fd, gone)
     if not stop():
         _remove_empty_folders(db, own, root_ino, fd, since, cutoff, inputs)
     return report
@@ -429,11 +489,11 @@ def forget_missing(db, registration, output, fd, before, stop=lambda: False):
             try:
                 os.stat(row["path"], dir_fd=fd, follow_symlinks=False)
             except FileNotFoundError:
-                missing.append((registration, row["path"]))
+                missing.append(row["path"])
             except OSError:
                 continue
-        with db:
-            db.executemany("delete from copies where registration=? and path=?", missing)
+        if missing:
+            _forget(db, registration, output, fd, missing)
 
 
 def _marked(folder, name):
@@ -496,17 +556,71 @@ def _there(fd, row):
         return False
 
 
+def _question(db, registration, output, fd, now, at, previous):
+    """What an administrator has to confirm before this check may delete, or None. It asks when it would remove more than
+    half of the copies on record of this output folder, and at least ``MANY`` of them. Fewer are asked about when the
+    clock has gone on by the whole period or more since the last check that looked at the period: then also a copy that
+    was written just before that check is over. A question that was asked stays until it is answered or nothing is due.
+
+    An answer covers the copies that were over when it was given, as long as they are no more than it named."""
+    own, cutoff = (registration, str(output), os.fstat(fd).st_ino), at - now.days * 86400
+    total, newest, due = db.execute(
+        """select count(*), max(written_at), count(*) filter(where written_at>? and written_at<=?) from copies
+           where registration=? and output=? and root_ino=?""", (now.since, cutoff, *own)).fetchone()
+    seen = previous.get("comparedAt", previous.get("checkedAt"))
+    alert = bool(previous.get("question")) or seen is not None and at - seen >= now.days * 86400
+    if not due or due * 2 <= total or due < MANY and not alert:
+        return None
+    there = []
+    for row in db.execute("""select * from copies where written_at>? and written_at<=? and registration=? and output=?
+                             and root_ino=? order by written_at""", (now.since, cutoff, *own)):
+        try:
+            if row["aside"] is not None and _still_aside(fd, row["aside"]) or _there(fd, row):
+                there.append(row["written_at"])
+            elif _gone(fd, row, Inputs(())):
+                total -= 1
+        except OSError:
+            continue  # it could not be removed either
+    answers = [(row["until"], row["count"]) for row in db.execute(
+        "select until,count from answers where registration=? and output=?", own[:2])]
+    if now.answered is not None:
+        answers.append((now.answered - now.days * 86400, now.included))
+    asked = list(there)
+    for until, count in answers:
+        if sum(written <= until for written in there) <= count:
+            asked = [written for written in asked if written > until]
+    if len(asked) * 2 <= total or len(asked) < MANY and not alert:
+        return None
+    return dict(count=len(there), total=total, serverTime=at, newestAt=newest, until=cutoff)
+
+
 def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
     """One output folder: clean it, count what stays, and leave the report the administrator reads. ``now``: the rule."""
     at = time.time()
     body = dict(checkedAt=at, days=now.days, removed=0, left={})
     with copy_records.connection(data) as db:
+        previous = copy_records.report_of(db, row["id"], row["output"])
+        if now.days or now.unknown:
+            # As they were, until this check has compared the period with the clock itself.
+            body.update({key: previous[key] for key in ("question", "comparedAt") if previous.get(key)})
         try:
             with inspection_folders.registered(request, "output", row["name"]) as opened:
                 output, fd = opened
+                question, cutoff = None, at - now.days * 86400
+                if now.days and not now.unknown and not (
+                        (own := Inputs(inputs)).hold(Path(output)) or own.are(fd)):
+                    question = _question(db, row["id"], output, fd, now, at, previous)
+                    cutoff = -math.inf if question else cutoff
                 # Without a period this deletes nothing. It only gives a copy back the name an interrupted check took.
-                done = sweep(db, row["id"], output, fd, at - now.days * 86400, inputs, stop, since=now.since)
+                done = sweep(db, row["id"], output, fd, cutoff, inputs, stop, since=now.since)
                 left = {key: n for key, n in done.left.items() if n}
+                if not now.unknown:
+                    body.update(question=question, comparedAt=at)
+                if question:
+                    left["not_expired"] = left.get("not_expired", 0) - question["count"]
+                    left = {key: n for key, n in left.items() if n > 0} | {"unconfirmed": question["count"]}
+                elif now.days and not now.unknown and not stop():
+                    copy_records.forget_answer(db, row["id"])  # carried out
                 if not now.days:
                     left = {"not_expired": sum(left.values())} if left else {}
                 body.update(removed=done.removed, left=left, waiting=waiting(db, row["id"], output, fd))
@@ -547,6 +661,7 @@ class Checks:
         self.request, self.stop = Request({"type": "http", "app": app}), app.state.inspection_shutdown
         self.data = Path(app.state.project_dir).resolve().parent
         self.surveyed, self.told, self.last, self.lock = {}, {}, None, threading.Lock()
+        self.asked = set()
 
     def run(self):
         with self.lock:
@@ -575,6 +690,14 @@ class Checks:
                 self.surveyed[row["id"]] = time.monotonic()
             if body["removed"]:
                 _tell(row["name"], body, now.days)
+            if question := body.get("question"):
+                if row["id"] not in self.asked:
+                    self.asked.add(row["id"])
+                    logging.getLogger(__name__).warning(
+                        "검사 사본 정리를 멈추고 관리자의 확인을 기다립니다 · 출력 폴더 ‘%s’ · 한 번에 지울 사본 %s장 · 기록한 사본 %s장",
+                        row["name"], f"{question['count']:,}", f"{question['total']:,}")
+            else:
+                self.asked.discard(row["id"])
             if body.get("error") != self.told.get(row["id"]):
                 self.told[row["id"]] = body.get("error")
                 if body.get("error"):

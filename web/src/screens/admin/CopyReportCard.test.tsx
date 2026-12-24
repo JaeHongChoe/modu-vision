@@ -7,9 +7,10 @@ import { CopyReportCard } from './CopyReportCard';
 let items: CopyReport[];
 vi.mock('../../api/setupHooks', () => ({
   useCopyReports: () => ({ isSuccess: true, isPending: false, isError: false, data: { items } }),
+  useConfirmCopyRemoval: () => ({ isPending: false, error: null, mutate: vi.fn() }),
 }));
 
-const page = () => renderToStaticMarkup(<CopyReportCard />);
+const page = (team = true) => renderToStaticMarkup(<CopyReportCard team={team} />);
 
 describe('검사 사본 정리', () => {
   it('출력 폴더마다 지운 수와 남긴 수를 이유와 함께 보인다', () => {
@@ -70,6 +71,43 @@ describe('검사 사본 정리', () => {
     expect(html).toContain('.modu-expired-0a');
     expect(html).toContain(M.waitingPath('합격/1-사진.jpg'));
     expect(html).toContain(M.waitingPath(''));
+  });
+
+  const waiting = (confirmedAt: number | null): CopyReport => ({
+    name: '보관함',
+    output: '/srv/out',
+    checkedAt: 1_800_000_000,
+    days: 30,
+    left: { not_expired: 10, unconfirmed: 1_250 },
+    question: {
+      count: 1_250,
+      total: 1_260,
+      serverTime: 1_800_000_000,
+      newestAt: 1_768_000_000,
+      confirmedAt,
+    },
+  });
+
+  it('한 번에 지울 사본이 많으면 장수와 두 날짜를 보이고 확인을 받는다', () => {
+    items = [waiting(null)];
+    const html = page();
+    expect(html).toContain(M.question.lead(1_250, 1_260));
+    expect(html).toContain('1,250장');
+    expect(html).toContain(M.question.serverTime);
+    expect(html).toContain(M.question.newest);
+    expect(html).toContain(M.question.confirm(1_250));
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[^<]*(<[^>]*>)*사본 지우기/);
+    expect(html).toContain(M.leftValue(M.reasons.unconfirmed!, 1_250));
+    // 비밀번호로 확인할 관리자가 없는 설치에는 입력 칸을 보이지 않는다.
+    expect(page(false)).not.toContain('type="password"');
+    expect(page(false)).toContain(M.question.team);
+  });
+
+  it('확인한 뒤에는 다시 묻지 않는다', () => {
+    items = [waiting(1_800_000_100)];
+    const html = page();
+    expect(html).toContain('사본을 지우는 중입니다');
+    expect(html).not.toContain('type="password"');
   });
 
   it('점검하지 않은 출력을 사본이 없는 출력으로 보이지 않는다', () => {

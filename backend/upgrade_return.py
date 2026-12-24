@@ -63,7 +63,7 @@ LINKS = "links.jsonl"
 RESTORED = "last-restore.json"  # team_restore.RESTORE_STATUS, of a copy made from a backup
 TOOLS = "tools"                # in RUNTIMES, with SEAL: only the installing account writes there
 SEAL = "seal.json"
-AFTER = re.compile(r"\.after-upgrade-\d{8}T\d{6}Z")
+AFTER = re.compile(r"\.after-upgrade-\d{8}T\d{6}Z(-\d+)?")
 MARKER_FILE = ".team-restore-incomplete"  # team_restore.INCOMPLETE
 NOTES = ".upgrade-returns"     # in the checkout: what a return has undone, to be done again
 # The backups stay, so do temporary files and caches: nothing in them decides a verdict or is a record. lost+found
@@ -456,18 +456,59 @@ def _remove(folder):
 
 # ---------- what a return would lose ----------
 
-def _state(project):
-    """(project settings, {photo: its label and when it was confirmed}, job numbers)."""
+def _reading(path):
+    """Read only, and a text that is damaged is still a text: one such record must not end the whole reading."""
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    db.text_factory = lambda content: content.decode("utf-8", "replace")
+    return closing(db)
+
+
+def _catalogue(project, table, query):
     path = project / "v2" / "catalog.sqlite"
     if not path.is_file():
-        return {}, {}, set()
-    with _open(path) as db:
-        tables = _tables(db)
-        row = db.execute("select body from meta where id=1").fetchone() if "meta" in tables else None
-        photos = {row[0]: row[1:] for row in db.execute("select id,label,json_extract(body,'$.reviewedAt') from photos")
-                  } if "photos" in tables else {}
-        jobs = {row[0] for row in db.execute("select id from jobs")} if "jobs" in tables else set()
-    return (json.loads(row[0]) if row and row[0] else {}), photos, jobs
+        return []
+    with _reading(path) as db:
+        return db.execute(query).fetchall() if table in _tables(db) else []
+
+
+def _settings(project):
+    rows = _catalogue(project, "meta", "select body from meta where id=1")
+    found = json.loads(rows[0][0]) if rows and rows[0][0] else {}
+    if not isinstance(found, dict):
+        raise ValueError("no record")
+    return found
+
+
+def _photos(project):
+    """{photo: (its label, when it was confirmed, its record when that is damaged)}."""
+    good = "body is null or json_valid(body)"
+    return {row[0]: row[1:] for row in _catalogue(project, "photos", f"""select id, label,
+        case when {good} then json_extract(body,'$.reviewedAt') end, case when {good} then null else body end from photos""")}
+
+
+# What a job says about its end. A job that was running ends with every stop of the service, and nothing is lost by that.
+ENDED, DONE = {"failed", "stopped", "aborted", "interrupted"}, {"done", "completed", "succeeded"}
+JOB_END = {"last_state", "state", "error", "finished_at", "stage", "message"}
+
+
+def _job_losses(project, earlier, add):
+    now, old = ({row[0]: row[1] for row in _catalogue(folder, "jobs", "select id,body from jobs")}
+                for folder in (project, earlier))
+    for identifier, text in sorted(now.items()):
+        if identifier not in old:
+            add("job", identifier)
+        elif text != old[identifier]:
+            try:
+                after, before = json.loads(text), json.loads(old[identifier])
+                differing = {key for key in {**after, **before} if after.get(key) != before.get(key)}
+                state, was = (side.get("last_state") or side.get("state") for side in (after, before))
+            except upgrade_changes.READING:
+                add.unread("작업", "기록을 읽을 수 없음", identifier)
+                continue
+            if differing and not (state in ENDED and was not in ENDED | DONE and differing <= JOB_END):
+                # The start of the new release writes here too. Only a new result stops a return that asks nobody.
+                result = state in DONE and was not in DONE
+                add("job_changed", identifier, state=state, was=was, **({} if result else {"told": True}))
 
 
 def _answers(body, project=None):
@@ -497,30 +538,35 @@ def _answers(body, project=None):
     return done
 
 
-def _changed_decisions(before, after, earlier_project):
-    """(entry as it was or None, entry now) of each decision that is new or that a person has changed since."""
-    with _open(after) as db:
+def _changed_decisions(before, after, earlier_project, unread):
+    """(entry as it was or None, entry now) of each decision that is new or that a person has changed since. One that
+    cannot be read is named by ``unread``, and the ones after it are still read."""
+    with _reading(after) as db:
         if "decisions" not in _tables(db):
             return
         old = False
         if before is not None:
             db.execute("attach database ? as old", (before.resolve().as_uri() + "?mode=ro",))
             old = db.execute("select 1 from old.sqlite_master where type='table' and name='decisions'").fetchone()
-        rows = db.execute("select null,body from decisions order by at,id" if not old else
-                          """select old.decisions.body, main.decisions.body from main.decisions
+        rows = db.execute("select id,null,body from decisions order by at,id" if not old else
+                          """select main.decisions.id, old.decisions.body, main.decisions.body from main.decisions
                              left join old.decisions on old.decisions.id=main.decisions.id
                              where old.decisions.body is null or old.decisions.body is not main.decisions.body
                              order by main.decisions.at, main.decisions.id""")
-        for earlier, body in rows:
-            earlier, body = json.loads(earlier) if earlier else None, json.loads(body)
-            # The first start alone brings the records up to date, and ends every carried pass with a row of its own in
-            # the history. Only what a person did counts as a change.
-            if earlier is None:
-                yield earlier, body
-            else:
-                known = _answers(earlier, earlier_project if body.get("regionHistory") else None)
-                if any(not own and what not in known for what, own in _answers(body).items()):
-                    yield earlier, body
+        for identifier, earlier, body in rows:
+            try:
+                earlier, body = json.loads(earlier) if earlier else None, json.loads(body)
+                # The first start alone brings the records up to date, and ends every carried pass with a row of its own
+                # in the history. Only what a person did counts as a change.
+                if earlier is not None:
+                    known = _answers(earlier, earlier_project if body.get("regionHistory") else None)
+                    if not any(not own and what not in known for what, own in _answers(body).items()):
+                        continue
+                _would_pass(body), _says_defect(body)
+            except upgrade_changes.READING as exc:
+                unread("판정", f"기록을 읽을 수 없음({type(exc).__name__})", identifier)
+                continue
+            yield earlier, body
 
 
 def _would_pass(body):
@@ -565,42 +611,52 @@ def _review_losses(state, old_state, add):
     for key, value in sorted(_reviews(state).items()):
         if value != _reviews(old_state).get(key):
             value = value if isinstance(value, dict) else {}
-            add("review", key, time=value.get("at"), name=value.get("name"), partId=value.get("partId"))
+            add("review", key, time=value.get("at"), name=value.get("name"), partId=value.get("partId"),
+                **({"reject": True} if value.get("verdict") == "NG" else {}))
 
 
 def _reject_stops(path):
-    if path is None:
+    if path is None or not path.is_file():
         return {}
-    with _open(path) as db:
+    with _reading(path) as db:
         return dict(db.execute("select model,body from reject_safety")) if "reject_safety" in _tables(db) else {}
 
 
-def _project_losses(project, earlier, ledger_before, add, unread):
-    """The records of one project that the kept copy does not have."""
-    if not earlier.is_dir():
-        add("project", project.name)
-    state, photos, jobs = _state(project)
-    old_state, old_photos, old_jobs = _state(earlier) if earlier.is_dir() else ({}, {}, set())
-    ledger = project / "v2" / "line-decisions.sqlite"
-    if ledger.is_file():
-        would_pass = []
-        for old, body in _changed_decisions(ledger_before, ledger, earlier):
-            facts = dict(time=body.get("time"), name=body.get("name"), partId=body.get("partId"),
-                         recordedVerdict=body.get("verdict"), reasons=body.get("reasons") or [])
-            add("verdict" if old is None else "decision", body.get("decisionId"), **facts)
+def _says_defect(body):
+    """Has a person answered this record with a defect? Whether that opinion still counts is asked of the product."""
+    return (body.get("humanVerdict") == "NG" or bool(body.get("regionHistory"))
+            or any(isinstance(row, dict) and row.get("decision") == "NG" for row in body.get("overrideHistory") or []))
+
+
+def _verdict_losses(ledger, ledger_before, earlier, states, add):
+    asked = []
+    for old, body in _changed_decisions(ledger_before, ledger, earlier, add.unread):
+        facts = dict(time=body.get("time"), name=body.get("name"), partId=body.get("partId"),
+                     recordedVerdict=body.get("verdict"), reasons=body.get("reasons") or [])
+        row = add("verdict" if old is None else "decision", body.get("decisionId"), **facts)
+        if _would_pass(body) or _says_defect(body):
+            asked.append((body, old, facts, row))
+    if not asked:
+        return
+    state, old_state = states
+    defects = None if state is None or old_state is None else _defects(
+        [(body, _reviews(state)) for body, *_ in asked] + [(old, _reviews(old_state)) for _, old, *_ in asked if old])
+    if defects is None:
+        add.unread("놓침으로 확인한 불량", "사람의 의견을 읽지 못함")
+        for body, old, _, row in asked:  # by the record alone, so that a reject is not missing at the top of the list
+            if body.get("humanVerdict") == "NG" and (old or {}).get("humanVerdict") != "NG":
+                row["reject"] = True
+        return
+    before = iter(defects[len(asked):])
+    for (body, old, facts, row), now in zip(asked, defects):
+        known = next(before) if old else False
+        if now and not known:
+            row["reject"] = True
             if _would_pass(body):
-                would_pass.append((body, old, facts))
-        defects = _defects([(body, _reviews(state)) for body, _, _ in would_pass]
-                           + [(old, _reviews(old_state)) for _, old, _ in would_pass if old])
-        if defects is None:
-            unread("놓침으로 확인한 불량", "사람의 의견을 읽지 못함")
-        else:
-            before = iter(defects[len(would_pass):])
-            for (body, old, facts), now in zip(would_pass, defects):
-                known = next(before) if old else False
-                if now and not known:
-                    add("miss", body.get("decisionId"), **facts)
-    _review_losses(state, old_state, add)
+                add("miss", body.get("decisionId"), **facts)
+
+
+def _hold_losses(state, old_state, add):
     for key in HOLD_KEYS:
         if state.get(key) and state.get(key) != old_state.get(key):
             values = state[key] if isinstance(state[key], list) else [state[key]]
@@ -611,41 +667,164 @@ def _project_losses(project, earlier, ledger_before, add, unread):
                     value = value if isinstance(value, dict) else {"value": value}
                     add("hold", key, time=value.get("at") or value.get("since"),
                         details=json.dumps(value, ensure_ascii=False, sort_keys=True)[:500])
-    stops = _reject_stops(ledger_before) if earlier.is_dir() else {}
-    for model, body in _reject_stops(ledger if ledger.is_file() else None).items():
+
+
+def _stop_losses(ledger, ledger_before, add):
+    stops = _reject_stops(ledger_before)
+    for model, body in _reject_stops(ledger).items():
         if stops.get(model) != body and json.loads(body).get("suspended"):
             add("hold", f"reject_safety:{model}", time=json.loads(body).get("suspendedAt"), details=body[:500])
+
+
+def _photo_losses(project, earlier, add):
+    photos, old_photos = _photos(project), _photos(earlier)
     for identifier, facts in sorted(photos.items()):
         if identifier not in old_photos:
             add("photo", identifier)
         elif facts != old_photos[identifier]:
-            add("label", identifier)
-    for identifier in sorted(jobs - old_jobs):
-        add("job", identifier)
+            if facts[-1] is not None or old_photos[identifier][-1] is not None:
+                add.unread("사진", "기록을 읽을 수 없음", identifier)
+            else:
+                add("label", identifier)
+
+
+# ---------- the copies in the output folders ----------
+
+COPY, PASS = "pass_copy", "합격"  # live_copies.PASS
+
+
+def _outputs(data):
+    """{name of a registered output folder: its path}."""
+    path = data / upgrade_changes.FOLDERS
+    if not path.is_file():
+        return {}
+    with _reading(path) as db:
+        return dict(db.execute("select name,output from folders where output is not null")) if "folders" in _tables(db) else {}
+
+
+def _listed_passes(ledger):
+    """[{run, pid, snapshot, folder, name, photo, sure}]: the files that lie in a pass folder by the list of this ledger
+    (``live_copies``). ``sure`` False: the list has another folder, and a move into the pass folder had not ended."""
+    if ledger is None or not ledger.is_file():
+        return []
+    with _reading(ledger) as db:
+        columns = [row[1] for row in db.execute("pragma table_info(copy_files)")]
+        if not {"folder", "name", "label"} <= set(columns):
+            return []
+        shown = [column for column in ("run", "pid", "snapshot", "folder", "name", "photo") if column in columns]
+        found = [dict(zip(shown, row), sure=True) for row in db.execute(
+            f"select {','.join(shown)} from copy_files where label=? order by {','.join(shown)}", (PASS,))]
+        waiting = {row[1] for row in db.execute("pragma table_info(live_copy_returns)")}
+        if {"run", "pid", "publication", "state", "target"} <= waiting and {"run", "pid", "snapshot"} <= set(columns):
+            found += [dict(zip(shown, row), sure=False) for row in db.execute(
+                f"""select {','.join('c.' + column for column in shown)} from copy_files c join live_copy_returns q
+                    on q.run=c.run and q.pid=c.pid and q.publication=c.snapshot
+                    where q.state in ('pending','failed') and q.target=?1 and c.label is not ?1
+                    order by c.folder, c.name""", (PASS,))]
+        return found
+
+
+def _receipts(project, run):
+    """{(folder of a per-verdict copy or "", photo)} that an inspection says it put into the pass folder: a release
+    without the list, or a copy older than the list, is known only from there."""
+    path, found = project / "v2" / "inspections" / str(run) / "run.sqlite", set()
+    if not path.is_file() or path.is_symlink():
+        return found
+    try:
+        with _reading(path) as db:
+            columns = {table: {row[1] for row in db.execute(f"pragma table_info({table})")}
+                       for table in ("snapshots", "export_copies")}
+            if {"pid", "copied", "copiedLabel"} <= columns["snapshots"]:
+                found |= {("", row[0]) for row in db.execute(
+                    "select pid from snapshots where copied=1 and copiedLabel=?", (PASS,))}
+            if {"snapshot", "pid"} <= columns["export_copies"]:  # the first releases kept only passes, without the word
+                where = f"where label is null or label='{PASS}'" if "label" in columns["export_copies"] else ""
+                found |= set(db.execute(f"select snapshot,pid from export_copies {where}"))
+    except sqlite3.Error:
+        pass  # it does not say so: the file is named
+    return found
+
+
+def _copy_losses(ledger, ledger_before, earlier, outputs, add):
+    """The files that stay in a pass folder after the return although the kept data has no such pass."""
+    def place(row):
+        return row["folder"], row.get("snapshot") or "", row["name"]
+    kept, receipts = {place(row) for row in _listed_passes(ledger_before) if row["sure"]}, {}
+    for row in _listed_passes(ledger):
+        if place(row) in kept:
+            continue
+        run = row.get("run")
+        if run not in receipts:
+            receipts[run] = _receipts(earlier, run) if run else set()
+        if ((row.get("snapshot") or ""), row.get("pid")) in receipts[run]:
+            continue
+        output = outputs.get(row["folder"])
+        path = "/".join(filter(None, (output or f"출력 폴더 ‘{row['folder']}’", row.get("snapshot"), PASS, row["name"])))
+        # Told, and no reason against a return by itself: that one must not leave the line without a server.
+        add(COPY, path, output=row["folder"], name=row.get("photo"), sure=row["sure"], told=True)
+
+
+class _Losses:
+    """Collects the rows of one project. What cannot be read is a row too, and the parts after it are still read."""
+
+    def __init__(self, rows, project, title):
+        self.rows, self.of = rows, dict(project=project, projectName=title)
+
+    def __call__(self, kind, identifier, **details):
+        row = dict(kind=kind, id=identifier, **self.of, **details)
+        self.rows.append(row)
+        return row
+
+    def unread(self, label, why, identifier=None):
+        self.rows.append(upgrade_changes.unread(label, why, project=self.of["projectName"], identifier=identifier))
+
+    def part(self, label, work, *given):
+        try:
+            return work(*given)
+        except upgrade_changes.READING as exc:
+            self.unread(label, f"읽을 수 없음({type(exc).__name__})")
+            return None
+
+
+def _project_losses(project, earlier, ledger_before, outputs, add):
+    """The records of one project that the kept copy does not have."""
+    if not earlier.is_dir():
+        add("project", project.name)
+    ledger = project / "v2" / "line-decisions.sqlite"
+    ledger = ledger if ledger.is_file() else None
+    states = add.part("재검 목록과 자동 판정 보류", _settings, project), add.part("이전 데이터의 설정 기록", _settings, earlier)
+    if ledger:
+        add.part("새 기록", _verdict_losses, ledger, ledger_before, earlier, states, add)
+    if None not in states:
+        add.part("재검 목록에서 남긴 확인", _review_losses, *states, add)
+        add.part("자동 판정 보류", _hold_losses, *states, add)
+    add.part("자동 불합격 중지", _stop_losses, ledger, ledger_before, add)
+    add.part("사진", _photo_losses, project, earlier, add)
+    add.part("작업", _job_losses, project, earlier, add)
+    add.part("`합격` 폴더의 사본", _copy_losses, ledger, ledger_before, earlier, outputs, add)
 
 
 def losses(data):
-    """What a return would undo: every record since, oldest first within a project, then every difference in what grants
-    something or decides a verdict (upgrade_changes.ENTRIES). What cannot be read is a row too, never a silence."""
+    """What a return would undo: every record since, those that a person rejected first (``reject``) and otherwise oldest
+    first within a project, then every difference in what grants something or decides a verdict (upgrade_changes.ENTRIES). What cannot be read is a row too, never a silence. The
+    copies that stay in the pass folders are rows as well (COPY). ``told``: such a row is named and asked about when a
+    person returns, and does not keep a start that nobody confirmed from being taken back."""
     kept = data / KEPT / "data"
     if record(data) is None:
         raise Refused("되돌릴 사본이 없습니다.")
     before, rows = ledgers(kept), []
+    try:
+        outputs = _outputs(data)
+    except sqlite3.Error:
+        outputs = {}  # told by upgrade_changes.compare; the copies are named with their registered folder
     projects = data / "projects"
     for project in sorted(projects.iterdir()) if projects.is_dir() else ():
-        if project.is_symlink() or not (project / "project.json").is_file():
+        if project.is_symlink() or not ((project / "project.json").is_file() or (project / "v2").is_dir()):
             continue
-        title = upgrade_changes._title(project)
-
-        def add(kind, identifier, _of=dict(project=project.name, projectName=title), **details):
-            rows.append(dict(kind=kind, id=identifier, **_of, **details))
-
-        try:
-            _project_losses(project, kept / "projects" / project.name, before.get(project.name), add,
-                            lambda label, why: rows.append(upgrade_changes.unread(label, why, project=title)))
-        except upgrade_changes.READING as exc:
-            rows.append(upgrade_changes.unread("새 기록", f"읽을 수 없음({type(exc).__name__})", project=title))
-    return rows + upgrade_changes.compare(data, kept)
+        earlier = kept / "projects" / project.name
+        title = upgrade_changes._title(project if (project / "project.json").is_file() else earlier)
+        _project_losses(project, earlier, before.get(project.name), outputs, _Losses(rows, project.name, title))
+    return sorted(rows, key=lambda row: not row.get("reject")) + upgrade_changes.compare(data, kept)
 
 
 def loss_digest(rows):
@@ -654,14 +833,49 @@ def loss_digest(rows):
 
 KINDS = {"verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "review": "재검 목록에서 남긴 확인",
          "miss": "놓침으로 확인한 불량", "hold": "자동 판정 보류",
-         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "job": "학습·가져오기 작업", "project": "새 프로젝트"}
+         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "job": "학습·가져오기 작업",
+         "job_changed": "상태나 결과가 바뀐 학습·가져오기 작업", "project": "새 프로젝트"}
+COPIES_SHOWN = 50
+
+
+def _facts(row):
+    return " · ".join(upgrade_changes.plain(fact) for fact in (
+        row["projectName"], row.get("name") or row["id"], row.get("partId"), row.get("time"),
+        row.get("recordedVerdict") and f"당시 판정 {row['recordedVerdict']}") if fact)
+
+
+def _reject_text(rows, most=None):
+    """What a person rejected since. The kept data can hold a pass for the same part, so these come before the counts."""
+    rejects = [row for row in rows if row.get("reject")]
+    if not rejects:
+        return []
+    lines = [f"되돌리면 사람이 불합격으로 판정한 기록 {len(rejects):,}건이 사라집니다. 이전 데이터에는 같은 부품이 합격으로 남아 있을 수 "
+             "있으므로 라인 입력을 열기 전에 다시 불합격으로 판정하십시오."]
+    lines += [f"- {_facts(row)}" for row in rejects[:most]]
+    if most is not None and len(rejects) > most:
+        lines.append(f"  … 나머지 {len(rejects) - most:,}건은 전체 목록에 있습니다.")
+    return lines
+
+
+def _copy_text(rows, most=None):
+    """What stays in the pass folders. A site may ship from there, so the files are named and not only counted."""
+    copies = [row for row in rows if row["kind"] == COPY]
+    if not copies:
+        return []
+    lines = [f"되돌려도 출력 폴더의 {PASS} 폴더에 사본 {len(copies):,}장이 그대로 남습니다. 되돌린 데이터에는 이 합격이 없으므로 라인 입력을 "
+             "열기 전에 빼십시오."]
+    lines += [f"- {upgrade_changes.plain(row['id'], 4096)}"
+              + ("" if row["sure"] else " (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)") for row in copies[:most]]
+    if most is not None and len(copies) > most:
+        lines.append(f"  … 나머지 {len(copies) - most:,}장은 전체 목록에 있습니다.")
+    return lines
 
 
 def loss_text(rows):
     if not rows:
         return ["업그레이드 뒤에 새로 남은 기록이 없고, 권한과 판정 설정도 이전과 같습니다."]
     counts = {kind: sum(row["kind"] == kind for row in rows) for kind in KINDS}
-    lines = []
+    lines = _copy_text(rows, COPIES_SHOWN) + _reject_text(rows, COPIES_SHOWN)
     if any(counts.values()):
         lines.append("되돌리면 다음 기록이 이전 버전의 데이터에 없습니다.")
         lines += [f"- {label} {counts[kind]:,}건" for kind, label in KINDS.items() if counts[kind]]
@@ -678,13 +892,13 @@ def loss_text(rows):
 
 def again_text(rows):
     """The same rows after the return, as what is to be done again."""
-    lines = ["되돌리면서 취소된 내용입니다. 필요한 것을 이전 버전에서 다시 하십시오.", ""]
-    for row in rows:
+    lines = _copy_text(rows) + _reject_text(rows)
+    rest = [row for row in rows if row["kind"] != COPY and not row.get("reject")]
+    if rest:
+        lines += [*([""] if lines else []), "되돌리면서 취소된 내용입니다. 필요한 것을 이전 버전에서 다시 하십시오.", ""]
+    for row in rest:
         if row["kind"] in KINDS:
-            facts = [row["projectName"], row.get("name") or row["id"], row.get("time"),
-                     row.get("recordedVerdict") and f"당시 판정 {row['recordedVerdict']}"]
-            lines.append(f"- 없어진 기록 · {KINDS[row['kind']]} · "
-                         + " · ".join(upgrade_changes.plain(fact) for fact in facts if fact))
+            lines.append(f"- 없어진 기록 · {KINDS[row['kind']]} · {_facts(row)}")
         else:
             lines.append(f"- {upgrade_changes.sentence(row)}")
     return "\n".join(lines) + "\n"
@@ -731,6 +945,18 @@ def _repair(kept, names, archive):
         raise Refused("이전 파일을 백업에서 찾지 못했습니다: " + ", ".join(sorted(wanted)[:5]))
 
 
+def _numbers(folder, names):
+    return {name: os.lstat(folder / name).st_ino for name in names if os.path.lexists(folder / name)}
+
+
+def _not_put_back(kept, live, names, newer):
+    """Of ``names``, those that are in neither place as the kept one: not in the copy, and what lies in the live folder
+    is missing or is still the entry of the new release (``newer``, its file numbers before the first exchange)."""
+    here = _numbers(live, names)
+    return [name for name in names if not os.path.lexists(kept / name)
+            and (name not in here or here[name] == newer.get(name))]
+
+
 def _exchange(kept, live, aside, names, current):
     aside.mkdir(mode=0o700, exist_ok=True)
     for name in current:
@@ -753,10 +979,17 @@ def _new_aside(data):
     def same_disk(folder):
         return folder.stat().st_dev == data.stat().st_dev
     if same_disk(data.parent) and str(data) not in points and os.access(data.parent, os.W_OK):
-        return data.with_name(data.name + name)
-    backups = data / "backups"
-    backups.mkdir(exist_ok=True)
-    return (backups if same_disk(backups) and str(backups) not in points else data) / name
+        first = data.with_name(data.name + name)
+    else:
+        backups = data / "backups"
+        backups.mkdir(exist_ok=True)
+        first = (backups if same_disk(backups) and str(backups) not in points else data) / name
+    # A clock that was set back names the same second twice. What an earlier return put there stays as it is.
+    found, number = first, 1
+    while os.path.lexists(found):
+        number += 1
+        found = first.with_name(f"{first.name}-{number}")
+    return found
 
 
 def _aside(data, checkout):
@@ -768,14 +1001,32 @@ def _aside(data, checkout):
     return aside
 
 
+def _make_aside(data, checkout, facts):
+    """That folder, made by this return and nobody else. A run that goes on with an interrupted one uses it again."""
+    aside = _aside(data, checkout)
+    if not facts.get("asideMade"):
+        try:
+            aside.mkdir(mode=0o700)
+        except FileExistsError:
+            if aside.is_symlink() or not aside.is_dir() or any(aside.iterdir()):  # empty: cut before it was on record
+                aside = _new_aside(data)
+                aside.mkdir(mode=0o700)
+        facts.update(asideMade=True)
+        write_record(data, checkout, facts, aside=str(aside))
+    return aside
+
+
 def _mark(data):
-    """No server starts on data that is half exchanged. The server can write here: never through a link."""
+    """No server starts on data that is half exchanged. The server can write here: never through a link. The mark of an
+    attempt that was cut short stays until the new one is complete: a full disk must not take it away."""
     path = data / MARKER_FILE
-    path.unlink(missing_ok=True)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
+    scratch = path.with_name(path.name + ".tmp")
+    scratch.unlink(missing_ok=True)
+    with os.fdopen(os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
         stream.write("set aside in progress\n")
         stream.flush()
         os.fsync(stream.fileno())
+    os.replace(scratch, path)
 
 
 def _write_again(checkout, rows):
@@ -815,17 +1066,26 @@ def put_back(data, checkout, accepted=None):
     with data_lock(data):
         refuse_mounts(data)
         if facts["phase"] != "returning":
+            if missing := [name for name in facts["entries"] if not os.path.lexists(kept / "data" / name)]:
+                raise Refused(f"되돌리기용 사본에 {', '.join(missing[:5])} 항목이 없어 되돌리지 않았습니다. 아무것도 바꾸지 않았습니다. "
+                              f"업그레이드 전 백업으로 되돌리십시오: {facts.get('archive', '')}")
             # Until the new service was started nobody could record or withdraw anything: the line stood still.
             rows = [] if facts["phase"] == "switching" else losses(data)
-            if rows and loss_digest(rows) != accepted:
+            opened = facts["phase"] == "opened"
+            # A start nobody confirmed is taken back without a person. What is only told does not stop that.
+            asked = rows if opened else [row for row in rows if not row.get("told")]
+            if asked and loss_digest(rows) != accepted:
                 raise LossNotAccepted("업그레이드 뒤에 새로 남은 기록이 있어 되돌리지 않았습니다.")
             aside = _new_aside(data)
-            opened = facts["phase"] == "opened"
-            facts.update(phase="returning", ended=opened)
+            facts.update(phase="returning", ended=opened, newer=dict(
+                data=_numbers(data, facts["entries"]), runtimes=_numbers(checkout, facts["runtimes"])))
             write_record(data, checkout, facts, aside=str(aside),
                          again=str(_write_again(checkout, rows)) if rows else None)
-        aside = _aside(data, checkout)
+        newer = facts.get("newer") or {}
         _mark(data)
+        if lost := _not_put_back(kept / "data", data, facts["entries"], newer.get("data", {})):
+            raise Refused(f"{', '.join(lost[:5])} 항목이 되돌리기용 사본에도 없고 되돌린 자리에도 없습니다. 서비스를 시작하지 마십시오. "
+                          f"업그레이드 전 백업에서 복원하십시오: {facts.get('archive', '')}")
         altered = _altered(kept / "data", kept / LINKS)
         if altered:
             _repair(kept / "data", altered, Path(facts["archive"]))
@@ -844,7 +1104,8 @@ def put_back(data, checkout, accepted=None):
         if reinstall:
             pass
         elif code.is_dir():
-            reinstall = bool(_altered(code, code / LINKS))
+            reinstall = bool(_altered(code, code / LINKS)
+                             or _not_put_back(code, checkout, facts["runtimes"], newer.get("runtimes", {})))
             scrap = code / "new"
             _exchange(code, checkout, scrap, facts["runtimes"], runtimes(checkout))
             if facts["web"] and (code / "web-dist").is_dir():
@@ -852,6 +1113,7 @@ def put_back(data, checkout, accepted=None):
                 os.rename(code / "web-dist", checkout / "web" / "dist")
         elif any(not (checkout / name).is_dir() for name in facts["runtimes"]):
             reinstall = True
+        aside = _make_aside(data, checkout, facts)
         _exchange(kept / "data", data, aside, facts["entries"], entries(data))
         if facts["ended"]:
             _end_sessions(data)

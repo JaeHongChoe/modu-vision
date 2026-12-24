@@ -511,7 +511,7 @@ ROUTES = {
     "copy_reports": "admin",
     "backup_controls": "admin", "start_backup": "admin", "set_backup_keep": "admin",
     "start_backup_drill": "admin", "cancel_backup_drill": "admin",
-    "copy_retention": "admin", "set_copy_retention": "admin",
+    "copy_retention": "admin", "set_copy_retention": "admin", "confirm_copy_removal": "admin",
     "server_upgrade_readiness": "admin", "check_upgrade_readiness": "admin",
     "server_original_transfers": "admin",
     "member_allowances": "read",

@@ -625,7 +625,11 @@ def test_a_clean_up_never_deletes_the_upgrade_backup_that_is_still_needed(tmp_pa
     folder.mkdir()
     names = [f"2026120{day}T000000Z-0123456789ab-abcdef01.tar.gz" for day in range(1, 6)]
     for name in names:
-        (folder / name).write_bytes(b"archive")
+        # Only a backup that opens and is on record as a success counts among those that are kept.
+        with tarfile.open(folder / name, "w:gz") as tar:
+            tar.addfile(tarfile.TarInfo("snapshot"))
+        team_restore.record_backup(tmp_path, dict(result="succeeded", kind="upgrade", archive=name,
+                                                  sizeBytes=(folder / name).stat().st_size))
     assert backup_schedule.upgrades_to_remove(tmp_path) == [names[1], names[0]]
     if named_by == "the last success":
         (folder / team_restore.BACKUP_STATUS).write_text(json.dumps(dict(archive=names[0], sizeBytes=2**62)))

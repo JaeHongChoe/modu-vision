@@ -196,6 +196,7 @@ export interface FakeOptions {
    *   training-cutoff 양품/불량 결과의 판정 기준이 학습 때 정한 값이라 미리 보기만 되고 저장할 수 없다
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   upgrade-blocked 새로 합격한 사진이 나와 업그레이드 전환이 막힌 보고서 (team-backups와 함께)
+   *   copies-question 한 번에 지울 사본이 많아 관리자의 확인을 기다리는 사본 정리 (team-backups와 함께)
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
@@ -2772,6 +2773,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       diskFull: opts.diskFull,
       team: scene.has('team-backups'),
       upgradeBlocked: scene.has('upgrade-blocked'),
+      copiesQuestion: scene.has('copies-question'),
       operating: () =>
         [...records.values()].flatMap(({ project }) => {
           const modelId = training.activeOf(project.id);

@@ -836,6 +836,20 @@ export type ConvertRequest = {
   boxes: Array<[number, number, number, number]>;
 };
 
+export type CopyQuestion = {
+  count: number;
+  total: number;
+  serverTime: number;
+  newestAt: number;
+  confirmedAt?: number | null;
+};
+
+export type CopyRemoval = {
+  password: string;
+  name: string;
+  count: number;
+};
+
 export type CopyReport = {
   name: string;
   output: string;
@@ -854,6 +868,7 @@ export type CopyReport = {
     [key: string]: string;
   };
   error?: string | null;
+  question?: CopyQuestion | null;
 };
 
 export type CopyReports = {
@@ -5015,6 +5030,7 @@ export type UpgradeFinding = {
   photoName?: string | null;
   before?: string | null;
   after?: string | null;
+  cause?: string | null;
 };
 
 export type UpgradeKeptCopy = {
@@ -5098,7 +5114,16 @@ export type UpgradeReport = {
   findingsTotal: number;
   photos: Array<UpgradeChangedPhoto>;
   photosTotal: number;
+  unreadRecords?: Array<UpgradeUnreadRecords>;
+  withoutComparison?: boolean;
   approval?: UpgradeApproval | null;
+};
+
+export type UpgradeUnreadRecords = {
+  projectId: string;
+  projectName: string;
+  total: number;
+  records: Array<string>;
 };
 
 export type UpgradedLinePasses = {
@@ -8520,6 +8545,13 @@ export interface Operations {
   "GET /api/v2/server/copy-reports": {
     responses: {
       "200": CopyReports;
+    };
+  };
+  "POST /api/v2/server/copy-reports/confirm": {
+    body: CopyRemoval;
+    responses: {
+      "200": CopyReports;
+      "422": HTTPValidationError;
     };
   };
   "GET /api/v2/server/copy-retention": {

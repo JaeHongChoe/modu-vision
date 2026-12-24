@@ -5,6 +5,7 @@ import type {
   BackupControls,
   BackupOverview,
   BackupRecord,
+  CopyReports,
   CopyRetention,
   PendingUpload,
   PretrainedFile,
@@ -40,6 +41,7 @@ export function createFakeSetup(opts: {
   diskFull: boolean;
   team: boolean;
   upgradeBlocked?: boolean;
+  copiesQuestion?: boolean;
   operating?: () => Array<{ projectId: string; projectName: string; modelId: string }>;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
@@ -264,6 +266,40 @@ export function createFakeSetup(opts: {
   let keepSaved: { count: number; at: string } | null = null;
   let daysSaved: { days: number; at: string; included: number | null } | null = null;
   const EXISTING_COPIES = 1284;
+  // 한 번에 지울 사본이 많아 멈춘 정리. 확인하면 다음에 읽을 때 지운 결과를 보인다.
+  const REMOVAL = { count: 1_250, total: 1_260 };
+  let removal: 'asked' | 'confirmed' | 'done' | null = opts.copiesQuestion ? 'asked' : null;
+  const reports = (): CopyReports => {
+    const now = Date.now() / 1000;
+    const waits = removal === 'asked' || removal === 'confirmed';
+    return {
+      items: [
+        {
+          name: '검사 결과 보관',
+          output: '/srv/inspection/sorted',
+          checkedAt: now - 1200,
+          days: 90,
+          removed: removal === 'done' ? REMOVAL.count : 0,
+          removedTotal: removal === 'done' ? REMOVAL.count : 0,
+          ...(removal === 'done' ? { removedAt: now } : {}),
+          left: removal
+            ? { not_expired: 10, ...(waits ? { unconfirmed: REMOVAL.count } : {}) }
+            : {},
+          unrecorded: 0,
+          unrecordedAt: now - 1200,
+          unrecordedFolders: [],
+          question: waits
+            ? {
+                ...REMOVAL,
+                serverTime: now - 1200,
+                newestAt: now - 366 * 86400,
+                confirmedAt: removal === 'confirmed' ? now : null,
+              }
+            : null,
+        },
+      ],
+    };
+  };
   let drill: BackupControls['drill'] = null;
   let drillTimer: ReturnType<typeof setTimeout> | undefined;
   let check: UpgradeReadiness['check'] = null;
@@ -557,22 +593,17 @@ export function createFakeSetup(opts: {
     },
     async getCopyReports() {
       await sleep(60 / opts.speedUp);
-      return {
-        items: [
-          {
-            name: '검사 결과 보관',
-            output: '/srv/inspection/sorted',
-            checkedAt: Date.now() / 1000 - 1200,
-            days: 90,
-            removed: 0,
-            removedTotal: 0,
-            left: {},
-            unrecorded: 0,
-            unrecordedAt: Date.now() / 1000 - 1200,
-            unrecordedFolders: [],
-          },
-        ],
-      };
+      const now = reports();
+      if (removal === 'confirmed') removal = 'done';
+      return now;
+    },
+    async confirmCopyRemoval(password, _name, count) {
+      await sleep(120 / opts.speedUp);
+      confirmed(password);
+      if (removal !== 'asked' || count !== REMOVAL.count)
+        throw fail('copy_removal_not_waiting', '확인을 기다리는 사본 정리가 없습니다.');
+      removal = 'confirmed';
+      return reports();
     },
   };
 }

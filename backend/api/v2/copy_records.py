@@ -10,6 +10,7 @@ record could not be written: sorting the photo matters more than cleaning it up 
 """
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -19,6 +20,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import threading
 import time
 
 from fastapi import APIRouter, Request
@@ -39,6 +41,8 @@ create table if not exists folders(
     root_ino integer not null, written_at real not null, primary key(registration, path)) without rowid;
 create table if not exists reports(registration text primary key, name text not null, output text not null,
     body text not null) without rowid;
+create table if not exists answers(registration text primary key, output text not null, until real not null,
+    count integer not null, at real not null, by text not null) without rowid;
 """
 
 
@@ -108,6 +112,31 @@ class Output:
             logging.getLogger(__name__).exception("검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
 
+_moving, _moving_guard = Counter(), threading.Lock()
+
+
+def moving(output, paths):
+    """The server is about to rename these copies. Until the returned function is called, their records are not dropped
+    because the file is not at its recorded place (``is_moving``). Call it when the new place is on record."""
+    held = [(str(output), path) for path in paths]
+    with _moving_guard:
+        _moving.update(held)
+
+    def done():
+        with _moving_guard:
+            while held:
+                key = held.pop()
+                _moving[key] -= 1
+                if not _moving[key]:
+                    del _moving[key]
+    return done
+
+
+def is_moving(output, path):
+    with _moving_guard:
+        return (str(output), path) in _moving
+
+
 def moved(data, output, renamed, found=(), made=()):
     """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove.
     ``renamed``: (path before, path now), in their order; a copy that was replaced loses its record. ``found``: the same
@@ -127,6 +156,27 @@ def moved(data, output, renamed, found=(), made=()):
         logging.getLogger(__name__).exception("옮긴 검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
 
+def report_of(db, registration, output):
+    """What the last check of this output folder left, or {}."""
+    row = db.execute("select body from reports where registration=? and output=?", (registration, str(output))).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def answer(db, registration, output, question, by):
+    """An administrator confirmed the number of ``question`` (inspection_retention._question)."""
+    with db:
+        db.execute("insert or replace into answers values(?,?,?,?,?,?)",
+                   (registration, str(output), question["until"], question["count"], time.time(), by))
+        db.execute("""update reports set body=json_set(body, '$.question.confirmedAt', ?)
+                      where registration=? and output=? and json_extract(body, '$.question.count')=?""",
+                   (time.time(), registration, str(output), question["count"]))
+
+
+def forget_answer(db, registration):
+    db.execute("delete from answers where registration=?", (registration,))
+    db.commit()
+
+
 def save_report(db, registration, name, output, body):
     """Totals add up over the checks; everything else describes the last one."""
     row = db.execute("select body from reports where registration=?", (registration,)).fetchone()
@@ -142,6 +192,17 @@ def save_report(db, registration, name, output, body):
     return body
 
 
+class CopyQuestion(BaseModel):
+    """A check would have removed more than half of the copies on record of this output folder at once. It removed none
+    and waits: a server clock that runs ahead looks the same. POST /server/copy-reports/confirm answers it."""
+    count: int = Field(ge=1)
+    total: int = Field(ge=1)
+    serverTime: float
+    newestAt: float
+    # Set when an administrator has confirmed; the check that follows deletes them.
+    confirmedAt: float | None = None
+
+
 class CopyReport(BaseModel):
     """What the last check of one output folder removed and left."""
     name: str
@@ -153,7 +214,7 @@ class CopyReport(BaseModel):
     removedTotal: int = Field(default=0, ge=0)
     removedAt: float | None = None
     # Recorded copies that stay: not_expired, before_period (written before the period was set and not included by an
-    # administrator), changed, owner (another account's file), input, folder_changed, unavailable.
+    # administrator), changed, owner (another account's file), input, folder_changed, unavailable, unconfirmed (question).
     left: dict[str, int] = Field(default_factory=dict)
     # Files that look like copies but have no record: an earlier release wrote them, or a person moved them.
     unrecorded: int | None = Field(default=None, ge=0)
@@ -163,6 +224,7 @@ class CopyReport(BaseModel):
     # that could not get their own name back yet.
     waiting: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
+    question: CopyQuestion | None = None
 
 
 class CopyReports(BaseModel):

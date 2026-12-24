@@ -905,6 +905,20 @@ export type ConvertRequest = {
   boxes: Array<[number, number, number, number]>;
 };
 
+export type CopyQuestion = {
+  count: number;
+  total: number;
+  serverTime: number;
+  newestAt: number;
+  confirmedAt?: number | null;
+};
+
+export type CopyRemoval = {
+  password: string;
+  name: string;
+  count: number;
+};
+
 export type CopyReport = {
   name: string;
   output: string;
@@ -923,6 +937,7 @@ export type CopyReport = {
     [key: string]: string;
   };
   error?: string | null;
+  question?: CopyQuestion | null;
 };
 
 export type CopyReports = {
@@ -4731,6 +4746,7 @@ export type UpgradeFinding = {
   photoName?: string | null;
   before?: string | null;
   after?: string | null;
+  cause?: string | null;
 };
 
 export type UpgradeKeptCopy = {
@@ -4814,7 +4830,16 @@ export type UpgradeReport = {
   findingsTotal: number;
   photos: Array<UpgradeChangedPhoto>;
   photosTotal: number;
+  unreadRecords?: Array<UpgradeUnreadRecords>;
+  withoutComparison?: boolean;
   approval?: UpgradeApproval | null;
+};
+
+export type UpgradeUnreadRecords = {
+  projectId: string;
+  projectName: string;
+  total: number;
+  records: Array<string>;
 };
 
 export type UpgradedLinePasses = {
@@ -5528,6 +5553,7 @@ export interface ApiRequestBody {
   "POST /api/v2/server/backups/drill": PasswordOnly;
   "PUT /api/v2/server/backups/keep": KeepChange;
   "POST /api/v2/server/backups/start": StartBackup;
+  "POST /api/v2/server/copy-reports/confirm": CopyRemoval;
   "PUT /api/v2/server/copy-retention": CopyRetentionChange;
   "PUT /api/v2/server/gpus/settings": GPUSettings;
   "POST /api/v2/server/inspection-folders": FolderRegistration;
@@ -5700,6 +5726,7 @@ export interface ApiResponseBody {
   "PUT /api/v2/server/backups/keep": BackupControls;
   "POST /api/v2/server/backups/start": BackupControls;
   "GET /api/v2/server/copy-reports": CopyReports;
+  "POST /api/v2/server/copy-reports/confirm": CopyReports;
   "GET /api/v2/server/copy-retention": CopyRetention;
   "PUT /api/v2/server/copy-retention": CopyRetention;
   "GET /api/v2/server/disk-usage": ServerDiskReport;

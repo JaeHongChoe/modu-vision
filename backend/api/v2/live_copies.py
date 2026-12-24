@@ -843,16 +843,24 @@ def _number(parent, name):
         return None
 
 
-def _tell_record(project, output, within, name, renamed=(), found=None, made=None):
+def _record_move(done, *told):
+    try:
+        copy_records.moved(*told)
+    finally:
+        done()
+
+
+def _tell_record(project, output, within, name, renamed=(), found=None, made=None, done=None):
     """The record of the copy (``copy_records``) follows the file, or its period would never remove it. ``renamed``: (folder
     before, folder now) of what was moved. ``found``: the folder the file belongs in and lies in already, where an attempt
     that was cut short may have put it without saying so. ``made``: the file number of the folder the move had to make
-    inside a per-verdict copy; it is the server's own and goes with its last file. Not waited for, and never an error of
-    the move."""
+    inside a per-verdict copy; it is the server's own and goes with its last file. ``done``: what ``copy_records.moving``
+    returned before the rename. Not waited for, and never an error of the move."""
     paths = [(f"{within}{before}/{name}", f"{within}{now}/{name}") for before, now in renamed]
     lies = [(f"{within}{other}/{name}", f"{within}{found}/{name}") for other in FOLDERS if other != found] if found else []
+    done = done or copy_records.moving(output, [before for before, _ in lies])
     try:
-        _recorder.submit(copy_records.moved, Path(project["project_dir"]).resolve().parent.parent, str(output), paths, lies,
+        _recorder.submit(_record_move, done, Path(project["project_dir"]).resolve().parent.parent, str(output), paths, lies,
                          [(f"{within}{renamed[0][1]}", made)] if made else [])
     except RuntimeError:   # the server is going down
         logging.getLogger(__name__).warning("The record of a moved copy was not written; it is not removed by its period")
@@ -907,10 +915,15 @@ def _move(project, row, known_pass):
                 if row.get("given_up") is not None and row["given_up"].is_set():
                     return FAILED, "timeout", None   # the locks this rename needs are not held any more
                 missing = [folder for folder in FOLDERS if within and _number(fd, folder) == 0]
-                state, detail, folder = _into(fd, name, places, target)
+                done = copy_records.moving(registered, [f"{within}{place}/{name}" for place in places])
+                try:
+                    state, detail, folder = _into(fd, name, places, target)
+                except BaseException:
+                    done()
+                    raise
                 made = _number(fd, folder) if folder in missing else None
                 _tell_record(project, registered, within, name, [(place, folder) for place in places if place != folder],
-                             made=made)
+                             made=made, done=done)
                 return state, detail, folder
             finally:
                 if fd != output:
