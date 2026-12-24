@@ -96,7 +96,10 @@ def _tables(db):
 
 
 def _waiting_lines(db):
-    return db.execute(f"""SELECT id, json_extract(body,'$.photoHash'), json_extract(body,'$.{INTAKE}'),
+    # An answer given before the model had judged (a timeout) has no picture in its record: the ledger's index of what
+    # people said about a picture (``carried.keep_line_word``) knows it since the first person's word.
+    known = "(SELECT pixels FROM mes.line_words w WHERE w.id=decisions.id)" if "line_words" in _tables(db) else "NULL"
+    return db.execute(f"""SELECT id, json_extract(body,'$.photoHash'), coalesce(json_extract(body,'$.{INTAKE}'),{known}),
                                  json_extract(body,'$.lineSecondCheck.first')
                           FROM mes.decisions WHERE {PENDING_LINE}""").fetchall()
 

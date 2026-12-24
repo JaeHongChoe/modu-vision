@@ -1053,8 +1053,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             # The model has rejected this photo already and the record could not be written. It is not evaluated again.
             item = dict(rejected, **({"capture": "unproven"} if unproven else {}))
             if not item.get("linePixels"):
-                # the process ended before the picture was compared
-                item["linePixels"] = item["photoPixels"] = _pixels(data)
+                item["linePixels"] = _pixels(data)  # the process ended before the picture was compared
         elif unread:
             if data and not refused:
                 item["photoHash"] = hashlib.sha256(data).hexdigest()

@@ -7,7 +7,9 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from backend.api.v2 import decision_records, explanation_access, explanations, image_cache, inspection, model_binding, store
+from backend.api.v2 import (
+    carried, decision_records, explanation_access, explanations, image_cache, inspection, model_binding, store,
+)
 from backend.engine import project_labelsets
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, inspected
@@ -126,6 +128,22 @@ def test_a_waiting_line_record_hides_the_same_picture(team, monkeypatch, stored)
     assert other.get(url).json()["available"]
     line_record(project, "agreed", digest=digest, data=data)
     assert other.get(url).json()["available"]
+
+
+def test_a_waiting_line_record_that_was_answered_before_the_judgement_is_known_by_its_picture(team, monkeypatch):  # noqa: F811
+    """A timeout is stored without its picture, and what the model said late does not add it. The first person's word on the
+    record puts the picture into the ledger's index."""
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    project, _, root, url = inspected(app.state.core, owner, monkeypatch)
+    other = join(app, owner, url.split("/inspections/")[0], "inspector")
+    line_record(project, "pending", digest="0" * 64)   # another file, and the record names no picture
+    assert other.get(url).json()["available"]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        carried.line_pixels(db, dict(decisionId="line-1", verdict="재검"),
+                            inspection.carry.pixel_identity((root / "1").read_bytes()))
+    assert other.get(url).json()["reasonCode"] == "second_check"
+    assert owner.get(url).json()["available"]
 
 
 def test_a_damaged_text_of_a_waiting_line_record_stops_no_other_map(team, monkeypatch):  # noqa: F811
