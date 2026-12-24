@@ -229,6 +229,19 @@ export function probeGap(shown: Box): { w: number; h: number } {
   return { w: shown.w / cols, h: shown.h / rows };
 }
 
+/**
+ * 셀 때마다 부른다. 점이 한 바퀴 도는 동안에 센 것만 남긴다.
+ * 점을 묻지 못한 때(asked가 false: 다른 창이 위에 열렸거나 화면 밖이다)에는 점도 옮기지 않았으므로 그대로 둔다.
+ * 그때 빈 것을 넣으면, 아직 찾지 못한 것이 앞서 얻은 시간을 되돌릴 수 없게 된다.
+ */
+export function remember(
+  looks: (GivenLook | null)[],
+  asked: boolean,
+  given: GivenLook | null,
+): (GivenLook | null)[] {
+  return asked ? [...looks, given].slice(-PROBE_TURNS) : looks;
+}
+
 /** 드러난 부분에서 이번에 물어볼 점들. 화면의 틀처럼 옆에서 들어온 얇은 것은 가장자리 점이 바로 찾는다. */
 export function probePoints(shown: Box, turn: number): { x: number; y: number }[] {
   if (shown.w <= PROBE_INSET * 2 || shown.h <= PROBE_INSET * 2) return [];

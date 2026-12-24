@@ -11,6 +11,7 @@ import {
   placeOf,
   probeGap,
   probePoints,
+  remember,
   seenGrid,
   shareSeen,
   stageValues,
@@ -148,6 +149,36 @@ describe('뒤늦게 찾은 것', () => {
     takeBack(g, there, [all]);
     expect(Math.max(...g.time.get(Math.max(...g.time.keys()))!)).toBe(0);
     expect(Math.min(...g.time.get(Math.min(...g.time.keys()))!)).toBe(300);
+  });
+});
+
+describe('최근에 센 것의 기억', () => {
+  const look: GivenLook = {
+    view: fitView(BIG, LOW),
+    viewport: LOW,
+    ms: 60,
+    shown: { x: 0, y: 0, w: LOW.width, h: LOW.height },
+    covers: [],
+    counted: fitView(BIG, LOW).scale,
+  };
+
+  it('점이 한 바퀴 도는 동안의 것만 남깁니다', () => {
+    let looks: (GivenLook | null)[] = [];
+    for (let ms = 1; ms <= 11; ms++) looks = remember(looks, true, { ...look, ms });
+    expect(looks.map((l) => l?.ms)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it('다른 창이 오래 열려 있었어도, 그 전에 얻은 시간을 되돌립니다', () => {
+    const g = seenGrid(BIG);
+    let looks: (GivenLook | null)[] = [];
+    for (let i = 0; i < 7; i++) {
+      addLook(g, look.view, LOW, look.ms, look.shown, [], look.counted);
+      looks = remember(looks, true, look);
+    }
+    expect(shareSeen(g, look.counted)).toBe(1);
+    for (let i = 0; i < 20; i++) looks = remember(looks, false, null);
+    for (const l of looks) if (l) takeBack(g, l, [look.shown]);
+    expect(Math.max(...[...g.time.values()].flatMap((t) => [...t]))).toBe(0);
   });
 });
 

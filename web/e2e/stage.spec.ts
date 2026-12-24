@@ -243,14 +243,27 @@ test.describe('실제 한 장씩 확인', () => {
       await confirmKey(page, 'f');
       await expect(page.locator('.review-last')).toContainText('확정해 서버에 기록했습니다.');
       await page.keyboard.press('z');
-      const toast = page.locator('.toast').first();
-      await expect(toast).toBeVisible();
-      const check = async () => {
-        const [note, photo, buttons] = await Promise.all([
-          rect(page, '.toast'),
-          rect(page, '.zs-viewport'),
-          rect(page, '.decide-buttons'),
-        ]);
+      // 충돌 안내(사진 번호와 까닭)만큼 긴 글: 알림은 크기가 바뀌면 자리를 다시 고른다
+      const words =
+        'No. 1234 · 다른 사람이 먼저 확정했거나 되돌려 이 판정은 기록하지 않았습니다. 지금 서버에 있는 판정과 확정한 사람, 시각을 확인한 뒤 필요하면 다시 확정하십시오.';
+      // 알림은 3.2초 뒤에 사라진다. 재고, 글을 바꾸고, 다시 재는 일을 페이지 안에서 한 번에 한다.
+      const measured = await page.evaluate(async (long) => {
+        const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+        const boxes = () => {
+          const [note, photo, buttons] = ['.toast', '.zs-viewport', '.decide-buttons'].map((s) => {
+            const r = document.querySelector(s)!.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+          });
+          return { note: note!, photo: photo!, buttons: buttons! };
+        };
+        for (let i = 0; i < 500 && !document.querySelector('.toast'); i++) await wait(20);
+        await wait(100);
+        const short = boxes();
+        document.querySelector('.toast')!.firstChild!.textContent = long;
+        await wait(100);
+        return [short, boxes()];
+      }, words);
+      for (const { note, photo, buttons } of measured) {
         const where = JSON.stringify({ note, photo, buttons });
         test.info().annotations.push({ type: 'boxes', description: where });
         expect(overlap(note, photo), where).toBe(0);
@@ -259,15 +272,11 @@ test.describe('실제 한 장씩 확인', () => {
         expect(note.top, where).toBeGreaterThanOrEqual(0);
         expect(note.right, where).toBeLessThanOrEqual(size.width);
         expect(note.bottom, where).toBeLessThanOrEqual(size.height);
-      };
-      await check();
-      // 충돌 안내(사진 번호와 까닭)만큼 긴 글로 바꾼다: 알림은 크기가 바뀌면 자리를 다시 고른다
-      await toast.evaluate((e) => {
-        e.firstChild!.textContent =
-          'No. 1234 · 다른 사람이 먼저 확정했거나 되돌려 이 판정은 기록하지 않았습니다. 지금 서버에 있는 판정과 확정한 사람, 시각을 확인한 뒤 필요하면 다시 확정하십시오.';
-      });
-      await page.waitForTimeout(100);
-      await check();
+      }
+      const [short, long] = measured.map(
+        ({ note }) => (note.right - note.left) * (note.bottom - note.top),
+      );
+      expect(long).toBeGreaterThan(short!);
     });
 });
 
@@ -600,13 +609,24 @@ test.describe('받지 못한 원본은 본 것이 아니다', () => {
       // 맞춤에서도 받지 못한 부분을 다시 청하고, 오지 않으면 그대로다
       await page.keyboard.press('0');
       await expect(again(page)).toBeEnabled();
+      const asked = () => net.asked!.length;
+      const first = asked();
+      let release!: () => void;
+      net.hold = new Promise((done) => (release = done));
       expect(await retry()).toBe(true);
+      await expect.poll(asked).toBeGreaterThan(first);
+      // 조각을 보이지 않게 받고 있으면 맞춤이 자리를 잡은 것이다. 그 전에 돌아가면 떠난 적이 없는 것이 된다.
+      if (way === 'tiles')
+        await expect(page.locator('img[src*="/tile-"]:not(.zs-tile)')).toHaveCount(4);
+      release();
+      net.hold = undefined;
       await expect(again(page)).toBeEnabled();
       expect((await values(page)).originalNotSeen).toBe('not-loaded');
+      const before = asked();
       await page.evaluate(() => window.bench.stage.goTo(1));
+      // 이 자리로 돌아오면 조각은 스스로 한 번 더 청한다. 그 요청이 나가고 답까지 온 뒤에 서버를 고친다.
+      if (way === 'tiles') await expect.poll(asked).toBeGreaterThan(before);
       await expect(again(page)).toBeEnabled();
-      // 이 자리로 돌아오면 받지 못한 조각을 한 번 더 청한다. 그 답까지 온 뒤에 서버를 고친다.
-      await page.waitForTimeout(700);
       expect(await at100(page)).toEqual(notSeen);
 
       net.tiles = 'ok';

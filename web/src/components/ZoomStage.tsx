@@ -954,7 +954,7 @@ export function ZoomStage({
         if (last.key === next.key) total += ms;
         if (total > V.SEEN_MS) setSeenTick((n) => n + 1);
       }
-      past.looks = [...past.looks, given].slice(-V.PROBE_TURNS);
+      past.looks = V.remember(past.looks, next !== null, given);
       last = next && { ...next, at };
       window.clearTimeout(timer);
       // 이 자리를 다 센 뒤에는 드러난 부분이 달라지는지만 드물게 본다
