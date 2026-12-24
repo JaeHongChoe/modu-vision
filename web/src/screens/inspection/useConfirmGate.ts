@@ -31,7 +31,7 @@ if (typeof window !== 'undefined') {
 
 /**
  * 누른 단추의 일(act)을 기록으로 보냈거나 되돌렸다. 보내는 순간에 부른다. 한 번 더 누르기를 기다리게 한 첫 누름에서는
- * 부르지 않는다. act는 판정(OK·NG), 종류(kindAct), 단추의 이름(closure·undo·agree …)이고 문에 말한 것과 같아야 한다.
+ * 부르지 않는다. act는 판정(OK·NG), 종류(kindAct), 단추의 이름(closure·undo·dispute …)이고 문에 말한 것과 같아야 한다.
  */
 export const acted = (act: string) => lastAct.acted(act);
 
