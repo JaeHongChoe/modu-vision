@@ -342,7 +342,17 @@ def pending_rows(request, project, root, recipe, db, load_model):
         watch_schema(db)
         db.execute("create index if not exists pending_arrivals on arrivals(name) where done=0")
         db.execute("create index if not exists pending_photos on photos(id) where result is null")
-    loaded, lying = False, None if options and restored_passes.floor(db) else 0   # (``restored_passes.lying``)
+    loaded, restored = False, options and restored_passes.floor(db)
+    lying, key = 0, None   # (``restored_passes.lying``, ``restored_passes.folder_key``)
+
+    def look(fd):
+        nonlocal lying, key
+        found = restored_passes.folder_key(fd)
+        if key not in (None, found):
+            logging.warning("The input folder %s is not the one of the last look (another volume or another folder): "
+                            "what lay in it at the first look waits for a person", recipe["folder"])
+        key, lying = found, restored_passes.lying(db, recipe["folder"], fd)
+
     while True:
         pending = ("select photos.id,photos.name,snapshots.receivedAt from photos "
                    "left join snapshots on snapshots.pid=photos.id where result is null order by photos.id"
@@ -355,9 +365,9 @@ def pending_rows(request, project, root, recipe, db, load_model):
                 continue
             # A persisted batch belongs to the model that admitted it, including after a restart.
             if not db.execute(pending + " limit 1").fetchone():
-                if lying is None:   # before the model is loaded: what arrives meanwhile is new
+                if restored and not loaded:   # before the model is loaded: what arrives meanwhile is new
                     with registry.registered(request, "input", recipe["folder"]) as (_, fd):
-                        lying = restored_passes.lying(db, recipe["folder"], fd)
+                        look(fd)
                 state = store.metadata(project)[0]
                 if watch_policy_changed(state, recipe):
                     model, revision = watch_designation(state)
@@ -406,6 +416,8 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     identity = recipe.get("watchFolderIdentity")
                     if identity and identity != [st.st_dev, st.st_ino]:
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
+                    if restored:   # in every round: another volume can be mounted there under a running watch
+                        look(fd)
                     try:
                         watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
                                    may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe),

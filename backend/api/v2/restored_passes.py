@@ -160,6 +160,11 @@ def first_photo(db, run):
     return row[0] if row else 1
 
 
+def folder_key(fd):
+    """What tells this input folder from another one under the same name (``lying``)."""
+    return f"{os.fstat(fd).st_ino}-{os.fstatvfs(fd).f_fsid}"
+
+
 def lying(db, folder, fd):
     """The latest change time (nanoseconds) among what lay in this input folder when the project first looked into it after its
     restore: a file up to it lay there. 0: the project was never restored. None: a part of the folder cannot be read, so nobody
@@ -169,10 +174,12 @@ def lying(db, folder, fd):
     number and the number of the file system (``f_fsid``, 0 where it gives none), because the top folder of every volume has
     the same file number. Two things the key cannot see. Some file systems take their number from the device: another volume
     under a device number that was used before gets the answer of the first. Some shares get another number at every mount:
-    a restored project then holds what lies in the folder at the first look after each mount."""
+    a restored project then holds what lies in the folder at the first look after each mount.
+
+    A running watch asks in every round. The folder is walked only when its key is new, or when the last walk failed."""
     if not floor(db):
         return 0
-    key = folder, f"{os.fstat(fd).st_ino}-{os.fstatvfs(fd).f_fsid}"
+    key = folder, folder_key(fd)
     row = db.execute("select latest from mes.restored_folders where folder=? and inode=?", key).fetchone()
     if row:
         return row[0]

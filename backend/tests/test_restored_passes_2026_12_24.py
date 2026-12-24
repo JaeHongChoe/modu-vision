@@ -666,6 +666,101 @@ def test_another_volume_mounted_at_the_same_place_is_a_new_folder(two_projects, 
     assert lying(0) >= changed and lying(0) == lying(0), "a file system without a number is one volume"
 
 
+class Mounted:
+    """The number of the file system of every folder (``f_fsid``), how often the first look walked through a folder, how
+    many listings began, and how often a watch loaded its model."""
+
+    def __init__(self, monkeypatch):
+        self.volume, self.walks, self.rounds, self.loads = 1, 0, 0, 0
+        walk, listing = os.fwalk, inspection.watch.scan
+
+        def walked(*args, **kwargs):
+            self.walks += "lying" in getattr(kwargs.get("onerror"), "__qualname__", "")
+            return walk(*args, **kwargs)
+
+        def listed(*args, **kwargs):
+            self.rounds += 1
+            return listing(*args, **kwargs)
+
+        def loaded(request, project, recipe):
+            self.loads += 1
+            return object()
+
+        monkeypatch.setattr(restored_passes.os, "fstatvfs", lambda _: SimpleNamespace(f_fsid=self.volume))
+        monkeypatch.setattr(restored_passes.os, "fwalk", walked)
+        monkeypatch.setattr(inspection.watch, "scan", listed)
+        monkeypatch.setattr(inspection, "load_watch_model", loaded)
+
+    def goes_on(self):
+        """Three more rounds begin, so at least two are complete."""
+        reached = self.rounds + 3
+        until(lambda: self.rounds >= reached)
+
+
+def running_after_the_restore(live):
+    """A restored project whose watch runs on the first volume and has told the pass of a part that arrived there."""
+    live.arrives("first.png", 1, 1)
+    backed_up(live)
+    live.ends()
+    mounted = Mounted(live.monkeypatch)
+    before = resumed(live)
+    live.arrives("other.png", 2, 10_000_002)
+    assert since(live, before) == [PASS]
+    return mounted, before
+
+
+def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
+    """The rounds wait in a pause while the volume is exchanged, so none sees the file on the first volume."""
+    mounted, before = running_after_the_restore(live)
+    mounted.goes_on()
+    assert mounted.walks == 1, "the folder is walked once, not in every round"
+    live.api.post(live.run + "/watch/pause").raise_for_status()
+    (live.inbox / "lay.png").write_bytes(png(dot=3))
+    mounted.volume = 2
+    live.api.post(live.run + "/watch/resume").raise_for_status()
+    until(lambda: any(row["name"] == "lay.png" and row["result"] for row in live.photos()))
+    drain(live)
+    live.number = 10_000_003
+    assert since(live, before) == [] and held_names(live) == ["lay.png"]
+    live.arrives("new.png", 4, 10_000_004)
+    assert since(live, before) == [PASS] and held_names(live) == ["lay.png"]
+    mounted.goes_on()
+    assert (mounted.walks, mounted.loads) == (2, 1), "one more walk, by the same worker"
+    said = [record.getMessage() for record in caplog.records if "input folder" in record.getMessage()]
+    assert len(said) == 1 and "The input folder cam is not" in said[0]
+    assert str(live.inbox) not in said[0] and "/" not in said[0]
+
+
+def test_a_volume_that_cannot_be_read_under_a_running_watch_is_asked_again_in_the_next_round(live):
+    mounted, before = running_after_the_restore(live)
+    looked, unreadable = restored_passes.lying, True
+    live.monkeypatch.setattr(restored_passes, "lying", lambda *args: None if unreadable else looked(*args))
+    live.arrives("unknown.png", 3, 10_000_003)
+    assert since(live, before) == [] and held_names(live) == ["unknown.png"], "nobody knows whether it lay there"
+    mounted.goes_on()
+    unreadable = False
+    mounted.goes_on()
+    live.arrives("new.png", 4, 10_000_004)
+    assert since(live, before) == [PASS] and held_names(live) == ["unknown.png"]
+
+
+def test_a_watch_of_a_project_that_was_never_restored_does_not_ask_for_the_first_look(live):
+    asked, listing = [], inspection.watch.scan
+    live.monkeypatch.setattr(restored_passes.os, "fstatvfs", lambda _: asked.append("the file system") or SimpleNamespace(f_fsid=1))
+
+    def listed(root, db, *args, **kwargs):
+        db.set_trace_callback(asked.append)
+        return listing(root, db, *args, **kwargs)
+
+    live.monkeypatch.setattr(inspection.watch, "scan", listed)
+    until(lambda: any("restored_runs" in entry for entry in asked))
+    live.arrives("first.png", 1, 1)
+    settled = len(asked)   # the notice of the photo asks for the lowest revision
+    until(lambda: sum("restored_runs" in entry for entry in asked[settled:]) >= 3)
+    assert not [entry for entry in asked[settled:] if "restored_folders" in entry or "restored_revision" in entry]
+    assert "the file system" not in asked
+
+
 def test_an_inspection_whose_file_is_damaged_halfway_keeps_what_was_read(tmp_path):
     path = tmp_path / "half" / "run.sqlite"
     path.parent.mkdir()
