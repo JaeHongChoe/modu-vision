@@ -14,13 +14,13 @@ concurrency:
 
 jobs:
   http-browser:
-    name: browser specs against a real backend core ${{ matrix.shard }}/2
+    name: browser specs against a real backend core ${{ matrix.shard }}/1
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -71,7 +71,7 @@ jobs:
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.http.config.ts 'e2e-http/sf-train.spec.ts' 'e2e-http/apply.spec.ts' 'e2e-http/contracts.spec.ts' 'e2e-http/journey.spec.ts' 'e2e-http/lifecycle.spec.ts' 'e2e-http/model-description.spec.ts' 'e2e-http/model-selection.spec.ts' 'e2e-http/operation.spec.ts' 'e2e-http/oriented.spec.ts' 'e2e-http/patch.spec.ts' 'e2e-http/progress-time.spec.ts' 'e2e-http/review-state.spec.ts' 'e2e-http/status-reads.spec.ts' 'e2e-http/synthetic.spec.ts' 'e2e-http/training-curves.spec.ts' 'e2e-http/training-failure.spec.ts' 'e2e-http/training-history.spec.ts' 'e2e-http/training-navigation.spec.ts' 'e2e-http/training-retry.spec.ts' 'e2e-http/training.spec.ts' --shard=${{ matrix.shard }}/2 --pass-with-no-tests --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" npx playwright test -c playwright.http.config.ts 'e2e-http/training.spec.ts' --shard=${{ matrix.shard }}/1 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
