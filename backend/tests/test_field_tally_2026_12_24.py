@@ -521,19 +521,23 @@ def test_a_candidate_outside_the_sample_holds_a_later_catch_and_its_defect_is_mi
 
 
 @pytest.mark.parametrize("what, missed, stops", [
-    ("candidate", 1, False), ("withheld", 0, True), ("passed", 0, True), ("audit", 1, True), ("model's reject", 0, False)])
+    ("candidate", 1, False), ("withheld", 0, True), ("passed", 0, True), ("audit", 1, True), ("drift hold", 1, True),
+    ("unproven", 1, True), ("model's reject", 0, False)])
 def test_what_a_found_defect_is_charged_as(tmp_path, what, missed, stops):
     """``missed`` is a number, ``observedPassMiss`` says that the rule has to stop: nothing adds the two. Outside the sample a
-    good answer is charged in exactly one of them. A drawn photo is measured, so it is a miss of the pass and in the number."""
+    good answer is charged in exactly one of them. A drawn photo is measured, so it is a miss of the pass and in the number;
+    so are a defect found under a drift hold and one on a photo that nothing ties to its part."""
     cfg = config(n=0)
     item = candidate(cfg, 1, wouldPass=what != "model's reject")
     if what == "audit":
         item["fieldAssignment"].update(stream="audit", auditDeadline=9e9)
+    if what == "drift hold":
+        item["fieldAssignment"].update(config=dict(cfg, driftHeld=True))
     if what == "passed":
         item = dict(of_line(item), verdict="합격", reasons=["OK"])
         item["fieldAssignment"].update(automaticPass=True, suspended=False)
     else:
-        item = of_line(item, withheld=what == "withheld")
+        item = of_line(item, withheld=what == "withheld", unproven=what == "unproven")
     with decision_records.connection(tmp_path) as db:
         decision_records.save(db, item)
         decision_records.save(db, acted(item, "a", "NG"))
