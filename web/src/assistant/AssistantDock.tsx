@@ -44,7 +44,10 @@ export function AssistantToggle({
   open: boolean;
   onToggle: () => void;
   attention: Attention;
-  /** 좁은 창(900px 이하)에서는 글자 없이 아이콘만 둔다. 패널이 스스로 열리지 않으므로 그보다 넓으면 늘 이름을 보인다. */
+  /**
+   * 900px 이하에서 글자 없이 아이콘만 둔다. 도움말 단추가 있는 화면에서는 help.css가 1200px 이하에서 이미 글자를 숨기므로,
+   * 이 값에 따라 글자가 달라지는 곳은 도움말 단추가 없는 사용 설명서뿐이다.
+   */
   compact?: boolean;
 }) {
   const label = open
