@@ -2,9 +2,9 @@
 
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
-from . import legacy_inputs, review_claims, store
+from . import legacy_inputs, read_form, review_claims, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(id INTEGER PRIMARY KEY, body TEXT, counts TEXT);
@@ -22,41 +22,171 @@ CREATE INDEX IF NOT EXISTS active_jobs ON jobs(active);
 CREATE INDEX IF NOT EXISTS pending_jobs ON jobs(pending);
 """
 
+# R6-4. The project state carries a revision. Every write of the state row checks it inside the write: a body
+# made from an older read is refused, whichever process wrote the newer one (a per-process lock cannot see another
+# interpreter). A write that keeps the revision it read is counted here; write_metadata counts its own.
+REVISION = "stateRevision"
+STALE = "project_changed"
+REVISION_SCHEMA = f"""
+CREATE TRIGGER IF NOT EXISTS meta_stale BEFORE UPDATE OF body ON meta
+WHEN coalesce(json_extract(NEW.body,'$.{REVISION}'),0) NOT IN
+     (coalesce(json_extract(OLD.body,'$.{REVISION}'),0), coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
+BEGIN SELECT RAISE(ABORT,'{STALE}'); END;
+CREATE TRIGGER IF NOT EXISTS meta_revision AFTER UPDATE OF body ON meta
+WHEN coalesce(json_extract(NEW.body,'$.{REVISION}'),0) = coalesce(json_extract(OLD.body,'$.{REVISION}'),0)
+BEGIN UPDATE meta SET body=json_set(body,'$.{REVISION}',coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
+      WHERE id=NEW.id; END;
+"""
+
+
+def stale():
+    return store.ApiV2Error(409, STALE, "다른 곳에서 프로젝트가 먼저 바뀌어 저장하지 않았습니다. "
+                                        "최신 내용을 다시 불러온 뒤 다시 시도하십시오.")
+
+
+def next_revision(db, body):
+    """Check the revision the body was read at against the stored one, in the write transaction, and count it."""
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    row = db.execute(f"SELECT coalesce(json_extract(body,'$.{REVISION}'),0) FROM meta WHERE id=1").fetchone()
+    if row is None:
+        # A new catalogue has no row yet: the body it receives (a legacy state, a copy, a first state) is no change
+        # anyone could have read before, so it keeps its own revision and the next save from it is counted.
+        body[REVISION] = body.get(REVISION) or 0
+        return body[REVISION]
+    if (body.get(REVISION) or 0) != row[0]:
+        raise stale()
+    body[REVISION] = row[0] + 1
+    return body[REVISION]
+
+
+def created(db):
+    """Whether the catalogue is complete. Its row in ``meta`` is the last thing the creating transaction writes, so
+    a file without it (just opened, or left by an interrupted start of an earlier version) is not a catalogue yet."""
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+                and db.execute("SELECT 1 FROM meta").fetchone())
+
+
+def create(db, project):
+    """Make the tables, take over the earlier records and mark the catalogue complete, in one transaction."""
+    with store.project_lock(project), db:
+        db.execute("BEGIN IMMEDIATE")
+        if created(db):
+            return
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                db.execute(statement)
+        replace(db, project, store.read_legacy(project))
+
+
+@contextmanager
+def preview_connection(project):
+    """The stored catalogue as it is, read-only, with missing work tables local to this connection. What a card or a
+    tool result states is read through ``connection``, which also gives an older catalogue its current shape."""
+    from . import photo_tags, photo_work
+    path = store.v2_dir(project) / "catalog.sqlite"
+    db = sqlite3.connect(read_form.uri(path) if path.exists() else ":memory:", uri=True, factory=read_form.Reading)
+    try:
+        if not created(db):
+            # Nobody has finished the catalogue. The earlier records it will be made from are what stands.
+            db.close()
+            db = sqlite3.connect(":memory:", uri=True, factory=read_form.Reading)
+            db.executescript(SCHEMA)
+            replace(db, project, store.read_legacy(project))
+            db.commit()
+        store.register_search(db)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for sql in (photo_tags.SCHEMA + photo_work.SCHEMA + photo_tags.ASSIGN_SCHEMA).split(";"):
+            statement = sql.strip()
+            if statement.startswith("CREATE TABLE") and statement.split("(")[0].split()[-1] not in tables:
+                db.execute(statement.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+        db.commit()
+        yield db.seal()
+    finally:
+        db.close()
+
+
+@contextmanager
+def arranged_connection(project):
+    """The catalogue as the next write will find it. An older one is brought to its current shape, and the splits that
+    an import left open are arranged, in a private copy. A card states and binds that, and the file stays as it was."""
+    with preview_connection(project) as db:
+        state, _ = metadata(db)
+        if repaired(db, project) and not state.get("partitionsPending"):
+            yield db
+            return
+        with closing(sqlite3.connect("", uri=True, factory=read_form.Reading)) as copy:
+            db.backup(copy)
+            store.register_search(copy)
+            for name, sql in db.execute("SELECT name,sql FROM sqlite_temp_master WHERE type='table'").fetchall():
+                copy.execute(sql)   # the missing work tables are temporary and empty, and are not in the backup
+            repair(copy, project)
+            arrange(copy, project)
+            copy.commit()
+            yield copy.seal()
+
+
+def arrange(db, project):
+    """Finish the splits of an import inside the caller's transaction, before it selects or freezes photos by them."""
+    state, _ = metadata(db)
+    if state.get("partitionsPending"):
+        finish_partitions(db, project, state)
+
 
 @contextmanager
 def connection(project):
+    if read_form.active():
+        with arranged_connection(project) as db:
+            yield db
+        return
     db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
-            db.executescript(SCHEMA)
-        if not db.execute("SELECT 1 FROM meta").fetchone():
-            with store.project_lock(project):
-                if not db.execute("SELECT 1 FROM meta").fetchone():
-                    replace(db, project, store.read_legacy(project))
-                    db.commit()
-        legacy_inputs.ensure_index(db, project)
-        if project.get("task") == "detection":
-            ensure_reviewed_boxes(db, project)
+        if not created(db):
+            create(db, project)
+        repair(db, project)
         store.register_search(db)
-        yield db
+        try:
+            yield db
+        except sqlite3.IntegrityError as error:
+            if str(error) == STALE:
+                raise stale() from error
+            raise
         db.commit()
     finally:
         db.close()
+
+
+def repair(db, project):
+    """Bring an older catalogue to the shape that this version reads."""
+    if not counts_writes(db):
+        db.executescript(REVISION_SCHEMA)
+    legacy_inputs.ensure_index(db, project)
+    if project.get("task") == "detection":
+        ensure_reviewed_boxes(db, project)
+
+
+def counts_writes(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='meta_revision'").fetchone())
+
+
+def repaired(db, project):
+    return counts_writes(db) and legacy_inputs.indexed(db) and not (project.get("task") == "detection" and needs_recount(db))
+
+
+def needs_recount(db):
+    return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
+                          AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
 
 
 def ensure_reviewed_boxes(db, project):
     """Repair earlier imports that counted unreviewed boxes toward training."""
     from .detection import readiness_counts
 
-    def needs_recount():
-        return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
-                              AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
-
-    if not needs_recount():
+    if not needs_recount(db):
         return
     with store.project_lock(project), db:
         db.execute("BEGIN IMMEDIATE")
-        if not needs_recount():
+        if not needs_recount(db):
             return
         counts = json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])
         reviewed = dict.fromkeys(counts["boxesPerClass"], 0)
@@ -133,10 +263,9 @@ def write_metadata(db, project, state):
     counts["_label_splits"] = bins
     counts["_duplicates"] = len(_duplicates(state))
     meta = {k: v for k, v in state.items() if k not in ("photos", "jobs")}
-    db.execute(
-        "INSERT OR REPLACE INTO meta VALUES(1,?,?)",
-        (json.dumps(meta), json.dumps(counts)),
-    )
+    state[REVISION] = next_revision(db, meta)
+    if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (json.dumps(meta), json.dumps(counts))).rowcount:
+        db.execute("INSERT INTO meta VALUES(1,?,?)", (json.dumps(meta), json.dumps(counts)))
 
 
 def metadata(db):
@@ -172,13 +301,17 @@ def segmentation_roles(db):
 
 def records(db, table, where=""):
     payload = "json_set(body,'$.split',split)" if table == "photos" else "body"
-    return {
+    rows = {
         pid: json.loads(body)
         for pid, body in db.execute(f"SELECT id,{payload} FROM {table} {where}")
     }
+    if table == "jobs":
+        for jid, entry in rows.items():
+            read_form.as_recorded(jid, entry)
+    return rows
 
 
-def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=()):
+def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=(), order="added"):
     """One page of photo views. `where` adds (SQL condition on alias p, arguments) pairs (see photo_tags)."""
     from .access import can_delete_photo, role as access_role
     from .routes import _photo_view
@@ -228,10 +361,25 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         first = "(SELECT d.id FROM photos d WHERE d.digest=p.digest ORDER BY d.added,d.id LIMIT 1)"
         if duplicate is not None:
             filters.append("id " + ("!=" if duplicate else "=") + first)
+        by_name = order == "name"
+        if by_name:
+            # The original filename (case-folded) is already kept up to date on every catalogue write.
+            # Use the same index for initial loads and subsequent editor pages, including old projects.
+            db.execute("CREATE INDEX IF NOT EXISTS photo_name_order ON photos(filename,id)")
         offset = 0
         if cursor:
             try:
-                if cursor.startswith("p_"):
+                if by_name and cursor.startswith("name:"):
+                    # Keep filenames out of URLs. A deleted anchor invalidates the page, never silently restarts it.
+                    pid = cursor[5:]
+                    if not store.PHOTO_ID.fullmatch(pid):
+                        raise ValueError
+                    anchor = db.execute("SELECT filename FROM photos WHERE id=?", (pid,)).fetchone()
+                    if not anchor:
+                        raise ValueError
+                    filters.append("(filename,id)>(?,?)")
+                    args.extend([anchor[0], pid])
+                elif not by_name and cursor.startswith("p_"):
                     pid, added = cursor.split("~")
                     if not store.PHOTO_ID.fullmatch(pid):
                         raise ValueError
@@ -251,7 +399,8 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
             + first
             + " FROM photos p"
             + where
-            + " ORDER BY added,id LIMIT ? OFFSET ?",
+            + (" ORDER BY filename,id" if by_name else " ORDER BY added,id")
+            + " LIMIT ? OFFSET ?",
             (*args, limit + 1, offset),
         ).fetchall()
         photos = {pid: json.loads(body) for pid, body, _ in rows[:limit]}
@@ -279,15 +428,13 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         if state.get("fieldCandidates"):
             from .field_learning import annotate_pending
             annotate_pending(project, state, items, photos)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1][0]
+            next_cursor = "name:" + last if by_name else last + "~" + float(photos[last]["added_at"]).hex()
         return dict(
             items=items,
-            nextCursor=(
-                rows[limit - 1][0]
-                + "~"
-                + float(photos[rows[limit - 1][0]]["added_at"]).hex()
-            )
-            if len(rows) > limit
-            else None,
+            nextCursor=next_cursor,
             duplicateCount=counts.pop("_duplicates"),
             counts=view_counts(db, project, counts),
         )
@@ -408,6 +555,7 @@ def finish_partitions(db, project, state):
             )
         _, counts = metadata(db)
         counts.update(anomaly.readiness_counts(counts["total"], train, held, defects))
+        next_revision(db, state)
         db.execute(
             "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
         )

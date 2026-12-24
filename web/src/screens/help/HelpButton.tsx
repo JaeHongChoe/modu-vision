@@ -70,8 +70,9 @@ export function HelpButton({
       // 카드마다 설명서의 절이 다른 화면은 초점(없으면 포인터)이 있는 카드의 절을 연다.
       window.open(contextual ?? href, '_blank', 'noopener');
     };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
+    // F1은 화면의 일이 아니라 도움말이다. 도우미 안에서도 받는다 (activity.ts).
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
   }, [href, onHelp]);
 
   if (onHelp) return null;

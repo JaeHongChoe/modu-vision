@@ -322,11 +322,12 @@ export function SessionWarning({
       if (Date.now() - lastActivity.current >= ACTIVITY_SECONDS * 1000) void ping();
     };
     window.addEventListener('pointerdown', active);
-    window.addEventListener('keydown', active);
+    // 도우미에서 누른 키도 사용이다. 도우미는 자기 키를 화면에 넘기지 않으므로(activity.ts) 먼저 듣는다.
+    window.addEventListener('keydown', active, true);
     const timer = window.setInterval(() => setNow(Date.now()), 15_000);
     return () => {
       window.removeEventListener('pointerdown', active);
-      window.removeEventListener('keydown', active);
+      window.removeEventListener('keydown', active, true);
       window.clearInterval(timer);
     };
   }, [ping]);

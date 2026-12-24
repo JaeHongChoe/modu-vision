@@ -1,3 +1,4 @@
+import { RelabelGoodDialog } from '../result/RelabelGoodDialog';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
@@ -78,8 +79,6 @@ import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
 import { useOrganizeContext } from './useOrganize';
-import { UploadPanel } from './UploadPanel';
-import type { Uploader } from './useUpload';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
 // 아주 좁은 화면은 이동과 나머지 동작을 같은 서랍에 둔다.
@@ -134,7 +133,7 @@ interface BoardProps {
   dataset: ClassificationDataset;
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
-  uploader: Uploader;
+  uploading: boolean;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
   onImport: (files: File[]) => void;
   onReadError: () => void;
@@ -210,12 +209,12 @@ export function ClassificationBoard({
   project,
   dataset,
   base,
-  uploader,
+  uploading,
   onPick,
   onImport,
   onReadError,
 }: BoardProps) {
-  /** 학습 준비·점검·정상 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
+  /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
   const organize = useOrganizeContext();
   const navigate = useNavigate();
@@ -240,7 +239,9 @@ export function ClassificationBoard({
   const binLoading = filtered ? Boolean(organize?.loadingBins) : loadBin.isPending;
   const work = organize?.work ?? null;
   const remove = useRemovePhotos(projectId);
-  const [reviewDuplicates, setReviewDuplicates] = useState(false);
+  // 학습 시작 전 점검이 이름표가 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
+  const openedWithDuplicates = new URLSearchParams(location.search).get('duplicates') === '1';
+  const [reviewDuplicates, setReviewDuplicates] = useState(openedWithDuplicates);
   const addLabel = useAddLabel(projectId);
   const renameLabel = useRenameLabel(projectId);
   const deleteLabel = useDeleteLabel(projectId);
@@ -338,14 +339,25 @@ export function ClassificationBoard({
     return m;
   }, [bins]);
 
-  // 도우미 승인 카드의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다.
+  // 도우미의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다. 아직 받지 않은
+  // 사진이 있으면 덜 받은 칸을 하나씩 모두 받은 뒤에 고른다.
   const [search, setSearch] = useSearchParams();
   const showParam = search.get('show');
   const showDone = useRef(false);
+  const showLoaded = useRef(new Set<string>());
   useEffect(() => {
-    if (!showParam || showDone.current) return;
+    if (!showParam || showDone.current || loadBin.isPending) return;
+    const asked = showParam.split(',');
+    const part = asked.every((id) => id in dataset.photos)
+      ? undefined
+      : bins.find((b) => b.ids.length < b.total && !showLoaded.current.has(b.key));
+    if (part) {
+      showLoaded.current.add(part.key);
+      loadBin.mutate({ bin: part.key, count: 'all' });
+      return;
+    }
     showDone.current = true;
-    const want = showParam.split(',').filter((id) => id in dataset.photos);
+    const want = asked.filter((id) => id in dataset.photos);
     setSelected(new Set(want));
     const first = want[0];
     if (first) {
@@ -367,7 +379,7 @@ export function ClassificationBoard({
       },
       { replace: true },
     );
-  }, [showParam, dataset.photos, bins, binOf, setSearch]);
+  }, [showParam, dataset.photos, bins, binOf, setSearch, loadBin]);
 
   // 옮기거나 뺀 뒤 사라진 사진은 선택에서 뺀다. 조건이 있는 칸 전체 선택은 사진보다 번호가 먼저 올 수 있으므로
   // 아직 받지 않은 사진이 아니라, 받아 두었다가 없어진 사진만 뺀다.
@@ -429,7 +441,18 @@ export function ClassificationBoard({
     },
   };
 
-  const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
+  const [correction, setCorrection] = useState<{
+    count: number;
+    label: string;
+    submit: (reason: string) => void;
+  } | null>(null);
+  const moveTo = (
+    ids: string[],
+    target: string,
+    label?: Label,
+    advance?: Advance,
+    reason?: string,
+  ) => {
     if (moving || binLoading || work?.busy) return;
     const real = ids.filter((id) => binOf.get(id) !== target);
     setRetryMove(null);
@@ -445,6 +468,7 @@ export function ClassificationBoard({
     move.mutate(
       {
         ids: real,
+        reason,
         target,
         revisions: revisions && Object.keys(revisions).length ? revisions : undefined,
         onProgress: (done, total) => setMoving({ done, total, advance }),
@@ -458,7 +482,13 @@ export function ClassificationBoard({
           if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
         },
         onError: (err) => {
-          if (isRevisionConflict(err)) {
+          if (err instanceof ApiError && err.code === 'correction_reason_required') {
+            setCorrection({
+              count: real.length,
+              label: label?.name ?? project.normalLabel ?? '양품',
+              submit: (text) => moveTo(real, target, label, advance, text),
+            });
+          } else if (isRevisionConflict(err)) {
             setZoom(null);
             setRetryMove({
               ids: real,
@@ -564,7 +594,7 @@ export function ClassificationBoard({
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
   const busy =
     moving !== null ||
-    uploader.busy ||
+    uploading ||
     group.isPending ||
     binLoading ||
     setNormal.isPending ||
@@ -704,9 +734,17 @@ export function ClassificationBoard({
 
   return (
     <>
-      {/* 올리는 중·끝난 뒤에는 진행과 요약. 남은 허용량 줄은 아래 사진 추가 칸 안에 둔다 */}
-      <UploadPanel uploader={uploader} allowance={false} />
-      {uploader.state.phase !== 'running' && (
+      <RelabelGoodDialog
+        photo={correction}
+        normalLabel={correction?.label ?? ''}
+        busy={Boolean(moving)}
+        onCancel={() => setCorrection(null)}
+        onConfirm={(text) => {
+          setCorrection(null);
+          correction?.submit(text);
+        }}
+      />
+      {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">
             <FolderIcon />

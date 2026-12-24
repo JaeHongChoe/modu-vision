@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.engine.job_state import ACTIVE
-from . import image_cache, inspection, routes, store, training_options
+from . import image_cache, inspection, pass_releases, routes, store, training_options, unstarted
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
@@ -27,10 +27,10 @@ ADMISSION_PATHS = {
         r"training(?:/search)?|prelabel-jobs|imports(?:/reserve)?|label-imports(?:/folder|/apply)?|"
         r"models/[^/]+/(?:inspections/(?:upload|folder|watch)|reports|infer|ocr/transcripts/import)|"
         r"labels|photos/(?:move|[^/]+/prelabel/[^/]+/review)|review/(?:actions|flag)|"
-        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/decision)"
+        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/(?:decision|settlement))"
     ),
     "PUT": (
-        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/confirmation|"
+        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/(?:confirmation|settlement)|"
         r"inspections/[^/]+/photos/[^/]+/regions/[^/]+/decision"
     ),
     "PATCH": r"labels(?:/[^/]+)?|photos/[^/]+",
@@ -234,10 +234,11 @@ def event(request, action, **details):
 def file_bytes(path, seen):
     try:
         st = path.lstat()
-    except FileNotFoundError:
-        return 0
-    if stat.S_ISDIR(st.st_mode):
-        return sum(file_bytes(child, seen) for child in path.iterdir())
+        children = list(path.iterdir()) if stat.S_ISDIR(st.st_mode) else None
+    except (FileNotFoundError, PermissionError):
+        return 0   # gone, or in a folder nobody may enter: what cannot be asked is not counted
+    if children is not None:
+        return sum(file_bytes(child, seen) for child in children)
     identity = st.st_dev, st.st_ino
     if not stat.S_ISREG(st.st_mode) or identity in seen:
         return 0
@@ -376,11 +377,22 @@ def member_allowances(request: Request) -> MemberAllowances:
 
 
 def references(project, state, model_id):
+    """The inspections that keep this model from being deleted. One whose file cannot be read now keeps every model: nobody
+    can say which ones it was judged with."""
     inspection.recover_staging(project)
     for root in inspection.home(project).glob("[!.]*"):
-        if root.is_symlink() or not (root / "run.sqlite").is_file():
+        if root.is_symlink() or root.name in state.get("archivedInspections", {}):
             continue
-        if root.name not in state.get("archivedInspections", {}) and inspection.uses_model(root, model_id):
+        try:
+            if closed := unstarted.does_not_open(root):
+                raise closed
+            used = store.run_file(root) and inspection.uses_model(root, model_id)
+        except unstarted.UNREADABLE as exc:
+            if unstarted.passing(exc):
+                raise
+            unstarted.inspection_unreadable(project, root.name, exc)
+            used = True
+        if used:
             yield root.name
 
 
@@ -480,8 +492,7 @@ def deletion_summary(request, project, model_id):
 def delete_model(project_id: str, model_id: str, request: Request, cleanupOf: str | None = None):
     project = routes._project(request)
     with store.project_lock(project):
-        state = store.read_state(project)
-        routes._check_approval_revision(request, state)
+        state = routes._approved_state(request, project)
         if cleanupOf is not None:
             verify_cleanup(state["jobs"].get(model_id), cleanupOf)
         return remove_model(request,project,model_id)
@@ -577,6 +588,26 @@ def archive_inspection(project_id: str, jid: str, request: Request):
         return inspection_archive_status(project_id,jid,request)
 
 
+def _keep_words(project, db, jid, state):
+    from . import carried, record_recovery
+
+    at, archives = record_recovery.now(), state["archivedInspections"]
+    pass_releases.checked(project, db, lambda: carried.keep_words(db, jid, state, at), run=jid,
+                          after=dict(state, archivedInspections={**archives, jid: dict(archives[jid], deletedAt=at)}))
+
+
+def deletion_releases(project, jid, state):
+    """What would count as passed if this archived inspection were deleted (``pass_releases.released``). A person's
+    reject goes on stopping the same picture, unless that person passed it in another inspection later."""
+    from . import decision_records
+
+    if not (store.v2_dir(project) / decision_records.FILE).is_file():
+        return None
+    with pass_releases.asking() as question, pass_releases.trial(project) as db:
+        _keep_words(project, db, jid, state)
+    return question.found
+
+
 @router.delete(PROJECT + "/inspections/{jid}", response_model=ArchivedInspection,
                openapi_extra=policy("destructive", role="admin"))
 def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None):
@@ -585,8 +616,7 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     with store.project_lock(project):
-        state = store.read_state(project)
-        routes._check_approval_revision(request,state)
+        state = routes._approved_state(request, project)
         archive = state.get("archivedInspections", {}).get(jid)
         if cleanupOf is not None:
             verify_cleanup(archive, cleanupOf)
@@ -606,10 +636,17 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
                         raise ApiV2Error(409, "inspection_evidence_pending",
                                          "현장 근거에 필요한 확인이 남아 있어 삭제하지 않았습니다. "
                                          "이 검사의 재검과 필요한 두 사람 확인을 먼저 마치십시오.")
+                    # Its rejects go on stopping a pass of the same picture. They count from the deletion on, below.
+                    _keep_words(project, db, jid, state)
             row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=inspection.status(root))
+                # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
+                # confirm it any more once the photos are gone.
+                summary = inspection.status(root, check_state=fresh)
+                for field in ("secondChecks", "unconfirmedPassCount"):   # no check is left to do
+                    summary.pop(field, None)
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

@@ -87,6 +87,9 @@ export interface ApprovalItem {
   tool: string;
   operationTitle?: string;
   target: NonNullable<ServerEvent['target']>;
+  writeValues?: unknown;
+  pendingFiles?: ServerEvent['pendingFiles'];
+  pendingTranscript?: ServerEvent['pendingTranscript'];
   photoCount: number | null;
   modelCount: number | null;
   recoverable: boolean | null;
@@ -114,6 +117,8 @@ export interface ErrorItem {
   tool?: string;
   /** 사내 설치 모델 연결의 실패 코드 (assistant_local_…) */
   code?: string;
+  /** 도우미가 하지 않고 사람이 직접 처리할 화면 (assistant_own_page) */
+  place?: unknown;
 }
 export type TimelineItem =
   PlanItem | StepItem | QuestionItem | FilesItem | ApprovalItem | FinalItem | ErrorItem;
@@ -412,6 +417,16 @@ export function foldEvents(
   }
 
   for (const ev of events) {
+    const pending = openApproval(t);
+    if (
+      pending &&
+      (pending.pendingFiles !== undefined || pending.pendingTranscript !== undefined)
+    ) {
+      const item = { ...pending };
+      delete item.pendingFiles;
+      delete item.pendingTranscript;
+      replace(t.items.length - 1, item);
+    }
     const amount =
       typeof ev.usage === 'number' &&
       Number.isSafeInteger(ev.usage) &&
@@ -574,6 +589,11 @@ export function foldEvents(
           tool: approvalTool(ev),
           ...(ev.operationTitle ? { operationTitle: ev.operationTitle } : {}),
           target: ev.target ?? {},
+          ...(ev.writeValues === undefined ? {} : { writeValues: ev.writeValues }),
+          ...(ev.pendingFiles === undefined ? {} : { pendingFiles: ev.pendingFiles }),
+          ...(ev.pendingTranscript === undefined
+            ? {}
+            : { pendingTranscript: ev.pendingTranscript }),
           photoCount: ev.projectPhotoCount ?? null,
           modelCount: ev.projectModelCount ?? null,
           recoverable: ev.recoverable ?? null,
@@ -616,6 +636,7 @@ export function foldEvents(
           reason: reasonFor(status, t.items[t.items.length - 1]),
           ...(ev.reason ? { code: ev.reason } : {}),
           ...(ev.tool ? { tool: ev.tool } : {}),
+          ...(ev.place ? { place: ev.place } : {}),
         });
         break;
       }

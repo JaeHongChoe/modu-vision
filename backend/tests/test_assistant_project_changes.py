@@ -59,7 +59,7 @@ def test_project_approval_shows_only_the_requested_settings_and_honors_a_decline
     original = {"name": "검사 준비", "missRateTarget": 0.02, "targetReviewShare": 0.15,
                 "directionEnabled": True, "normalLabel": "양품", "variant": "양불"}
     project = client.post(API, json=original).json()["id"]
-    update = {"name": "  검사 완료  ", "targetReviewShare": 0, "normalLabel": None, "directionEnabled": False}
+    update = {"name": "  검사 완료  ", "targetReviewShare": 0.3, "normalLabel": None, "directionEnabled": False}
     rid = launch(app, client, project, update)
     event = wait(client, rid, "approval")["events"][-1]
     assert event["target"] == {
@@ -105,9 +105,13 @@ def test_unapproved_cutoff_preserves_the_old_name_and_policy(session, monkeypatc
     app, client = session
     project = client.post(API, json={"name": "변경 전", "reviewThreshold": 0.9}).json()["id"]
     monkeypatch.setattr(routes, "_refuse_looser_than_training", reject_policy)
+    # AD-7: what the server refuses is not offered for approval. The run says why and names the page of the results.
     rid = launch(app, client, project, {"name": "변경 후", "reviewThreshold": 0.8})
-    result = decide(client, rid)
-    assert result["state"] == "failed" and result["events"][-1]["status"] == 422
+    end = wait(client, rid, "approval", "failed")["events"][-1]
+    assert (end["type"], end["reason"], end["text"], end["place"]) == (
+        "error", "assistant_own_page", "더 엄격한 값을 고르십시오.", {"screen": "result"}), end
+    refused = client.patch(f"{API}/{project}", json={"name": "변경 후", "reviewThreshold": 0.8})
+    assert (refused.status_code, refused.json()["code"]) == (422, "looser_than_training")
     saved = client.get(f"{API}/{project}").json()
     assert saved["name"] == "변경 전" and saved["reviewThreshold"] == 0.9
 
@@ -122,7 +126,7 @@ def test_missing_normal_label_is_explained_before_approval_and_preserves_the_nam
     assert not any(event["type"] == "approval" for event in result["events"])
     assert result["events"][-1]["reason"] == "assistant_normal_label_missing"
     assert result["events"][-1]["status"] == 422
-    assert "정상 이름표" in result["events"][-1]["text"]
+    assert "양품 이름표" in result["events"][-1]["text"]
     assert client.get(f"{API}/{project}").json()["name"] == "원래 이름"
 
 

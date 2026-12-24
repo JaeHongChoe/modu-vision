@@ -51,7 +51,7 @@ interface Props {
   showStarters: boolean;
 }
 
-/** 요청 입력, 시작 문장, 사진 첨부. 초점은 사용자가 누르기 전에는 가져오지 않는다. */
+/** 요청 입력, 시작 문장, 사진 첨부. 초점은 사용자가 도우미에서 일하던 때에만 받는다 (keepFocus.ts). */
 export function Composer({
   connection,
   project,

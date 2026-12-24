@@ -10,6 +10,7 @@ import {
 import { useLocation } from 'react-router-dom';
 import type { KeyRow } from '../messages.editor';
 import { shortcuts as M } from '../messages.workscreen';
+import { inPanel } from '../assistant/activity';
 import { CloseIcon } from './icons';
 import '../styles/workscreen.css';
 
@@ -152,7 +153,7 @@ export function ShortcutButton() {
           e.preventDefault();
           e.stopImmediatePropagation();
         }
-      } else if (isSheetKey(e) && !typing(e.target)) {
+      } else if (isSheetKey(e) && !typing(e.target) && !inPanel(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) changeOpen(true);

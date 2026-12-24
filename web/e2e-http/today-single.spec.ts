@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import { api, call, trainFast, until, upload } from './site-helpers';
+import { confirmKey } from '../e2e/confirm';
 
 test('오늘은 장수와 먼저 열 사진을 한 번에 읽고, 그 사진부터 확인한다', async ({ page }) => {
   const name = '교대 전 확인 ' + Date.now().toString(36);
@@ -82,7 +83,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
       'false',
     );
     if (!(await row.isVisible())) {
-      // 이전 검사로 다섯 줄이 찼으면 시험 검사는 '모두 보기' 안에 있다.
+      // 이전 검사로 다섯 줄이 찼으면 비운영 검사는 '모두 보기' 안에 있다.
       const more = queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ });
       await expect(more).toHaveAttribute('aria-expanded', 'false');
       await more.click();
@@ -92,7 +93,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
       );
     }
     await expect(row).toContainText(`${total}장`);
-    await expect(row).toContainText('시험 검사 · 현장 판정 아님');
+    await expect(row).toContainText('비운영 검사 · 현장 판정 아님');
   };
   await openToday();
   await expect(row).toBeVisible();
@@ -141,7 +142,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
       for (let left = done.reviewCount; left > 0; left--) {
         await expect(count).toHaveText(`남은 재검 ${left}장`);
         await expect(reject).toBeEnabled();
-        await page.keyboard.press('f');
+        await confirmKey(page, 'f');
       }
       await expect.poll(pending).toBe(1);
       await expect(review.getByText('판정 1장 저장 중')).toBeVisible();
@@ -160,7 +161,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     }
     await expect(number).toHaveText(first);
     await expect(reject).toBeEnabled();
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(review.locator('.review-last')).toContainText(`${first} · 불합격으로 확정`);
     expect(await failure.count()).toBe(0);
     await expect(count).toHaveText('남은 재검 없음');
@@ -212,7 +213,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     const retry = page.getByRole('button', { name: '오늘 요약 다시 불러오기' });
     await expect(retry).toBeVisible();
     await expect(pass).toHaveCount(0);
-    await page.unroute(summary);
+    await page.unrouteAll({ behavior: 'wait' });
     await retry.click();
     await expect(retry).toHaveCount(0);
     await expect(resume).toHaveAttribute('aria-busy', 'false');
@@ -249,7 +250,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     await expect(queue.getByRole('radio', { name: /^전체/ })).toHaveCount(0);
     await expect(queue.getByRole('alert')).toContainText(stallName);
     await expect(queue.getByRole('alert')).toContainText(stall.id.slice(0, 6));
-    await page.unroute(path);
+    await page.unrouteAll({ behavior: 'wait' });
     await queue.getByRole('button', { name: '다시 시도', exact: true }).click();
     await expect(queue).toHaveAttribute('aria-busy', 'false');
     await expect(queue.getByRole('alert')).toHaveCount(0);
@@ -288,4 +289,43 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     expect(label).toContain(`이 중 ${here}장이 있는 검사부터 확인 (번호 ${opened.slice(0, 6)})`);
     await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${here}장`);
   });
+});
+
+test('오늘은 서버가 멈췄다고 답한 프로젝트와 누가 무엇을 해야 하는지 말한다', async ({ page }) => {
+  const message =
+    '프로젝트 설정을 읽을 수 없습니다. 관리자가 백업에서 프로젝트 설정을 복원해야 합니다.';
+  const again =
+    '이 프로젝트의 요약을 지금 읽을 수 없습니다. 잠시 후 자동으로 다시 시도합니다. 계속되면 관리자가 서버 로그에서 원인을 확인하십시오.';
+  await page.route('**/api/v2/home*', async (route) => {
+    const response = await route.fetch();
+    const stopped = {
+      noticeKey: '0123456789abcdef',
+      projectId: 'a1b2c3d4',
+      name: '브래킷 검사',
+      since: '2026-12-23T08:00:00Z',
+      reason: 'project_settings_unreadable',
+      message,
+      inspections: [],
+    };
+    const later = {
+      ...stopped,
+      noticeKey: 'fedcba9876543210',
+      projectId: 'e5f60718',
+      name: '커버 검사',
+      since: null,
+      reason: 'project_summary_unavailable',
+      message: again,
+    };
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), stoppedProjects: [stopped, later] },
+    });
+  });
+  await page.goto('/');
+  const main = page.locator('#main');
+  await expect(main.getByText('브래킷 검사: 프로젝트 설정을 읽을 수 없습니다')).toHaveCount(1);
+  await expect(main.getByText(message)).toBeVisible();
+  // One that only could not be summarized: nobody is told to restore it.
+  await expect(main.getByText('커버 검사: 프로젝트 요약을 읽을 수 없습니다')).toHaveCount(1);
+  await expect(main.getByText(again)).toBeVisible();
 });

@@ -10,7 +10,7 @@ import { ReviewAssignment } from './ReviewAssignment';
 import { ExpertSlot, type ExpertHost } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
-import { carryNotice, secondCheck as SC } from '../../messages.inspect';
+import { secondCheck as SC } from '../../messages.inspect';
 import type { QueueItem } from '../../api/projectAccess';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
@@ -30,6 +30,7 @@ import {
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrainingStatusUnknown } from '../../components/TrainingNotices';
@@ -54,7 +55,9 @@ import {
   decisionStatus,
   isPending,
   reviewReason,
+  runReviewLead,
   rowVerdict,
+  saidDecision,
   watchPeriods,
 } from '../../domain/inspection';
 import { MovedTo } from '../../components/MovedTo';
@@ -635,6 +638,7 @@ function ReadOnlyInspectionPhoto({
             {!row.needsReview && (
               <p>{decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}</p>
             )}
+            <RecordedVerdict row={row} />
             <CarryMarker row={row} sorting={run.mode === 'sorting'} />
             {row.reason === 'legacy_model_inputs' && <p className="small">{reviewReason(row)}</p>}
             {opinion && (
@@ -678,11 +682,16 @@ function ClaimedReview({
   const rows = prepended ? [claimed, ...list.rows] : list.rows;
   // 두 사람 확인: 맡은 한 장만 보이고, 첫 확인의 단추 대신 동의·다른 의견을 둔다. 다음 장은 그 칸이 맡아 연다.
   const location = useLocation();
-  const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
+  const opened = location.state as { assignment?: QueueItem; ownAnswer?: boolean } | null;
+  const item = opened?.assignment;
+  const [answered, setAnswered] = useState(false);
   if (
     isInspectionCheck(item) &&
-    (!item.decision ||
-      item.decision !== claimed.decision ||
+    // 방금 본인이 답했거나 그 답을 되돌린 사진은 확정 차례가 본인의 기록만큼 달라져 있다. 판정은 서버가 다시 확인한다.
+    !(answered || opened?.ownAnswer) &&
+    // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
+    // 기다리는 합격의 지금 판정은 재검이고, 첫 사람의 말은 recordedVerdict에 있다.
+    ((item.blind !== true && (!item.decision || item.decision !== saidDecision(claimed))) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
   )
     return (
@@ -705,7 +714,14 @@ function ClaimedReview({
           rows={[claimed]}
           startId={claimed.id}
           rank={rank}
-          check={<SecondInspectionCheck projectId={project.id} item={item} />}
+          check={
+            <SecondInspectionCheck
+              projectId={project.id}
+              item={item}
+              onAnswered={() => setAnswered(true)}
+            />
+          }
+          ownDecision={item.blind === true}
           returnToToday
           onClose={() => navigate('/')}
         />
@@ -790,15 +806,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
         <PageHeading>{formatRunName(run.createdAt, run.id)}</PageHeading>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory run={run} />
-        {!!run.needsReviewCount && (
-          <p className="small">
-            {carryNotice.runLead(
-              run.needsReviewCount,
-              run.invalidatedReviewCount,
-              run.modelInputReviewCount,
-            )}
-          </p>
-        )}
+        {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
       </div>
       <div className="row">
         <RunStatus run={run} />
@@ -876,6 +884,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
                       <td>
                         {!row.needsReview &&
                           decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}
+                        <RecordedVerdict row={row} />
                         <CarryMarker row={row} sorting={run.mode === 'sorting'} />
                         {isPending(row) && run.reviewClaims?.[row.id] && (
                           <>

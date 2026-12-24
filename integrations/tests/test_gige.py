@@ -139,7 +139,7 @@ def test_free_run_stream_stop_and_restart(camera):
 
 def arm(spool, part, token, deadline):
     now = time.monotonic()
-    (spool / ".a.tmp").write_text(json.dumps({"part": part, "token": token, "armedAt": now, "deadlineAt": now + deadline}))
+    (spool / ".a.tmp").write_text(json.dumps({"part": part, "token": token, "armedAt": now, "deadlineAt": now + deadline}), encoding="utf-8")
     (spool / ".a.tmp").replace(spool / "armed.json")
     return now
 
@@ -150,7 +150,7 @@ def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
     from collector import Collector, Spool
     spool = tmp_path / "spool"
     spool.mkdir()
-    (spool / "armed.json").write_text(json.dumps({"part": 0, "token": None}))
+    (spool / "armed.json").write_text(json.dumps({"part": 0, "token": None}), encoding="utf-8")
     collector = Collector(source(trigger="software", pixel_format="Mono8"), Spool(spool), trigger="software",
                           reconnect_seconds=.3, check_seconds=.3)
     stop = threading.Event()
@@ -203,9 +203,9 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
         config = tmp_path / "camera.toml"
         config.write_text(f'spool = "{spool}"\nstatus_file = "{tmp_path}/collector.json"\n[camera]\nkind = "genicam"\n'
                           f'producer = "{PRODUCER}"\nserial = "{SERIAL}"\ntrigger = "software"\npixel_format = "BayerRG8"\n'
-                          'exposure_us = 1000\n')
+                          'exposure_us = 1000\n', encoding="utf-8")
         collector = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[1] / "collector" / "collector.py"),
-                                      str(config)], stdout=open(tmp_path / "collector.log", "w"), stderr=subprocess.STDOUT)
+                                      str(config)], stdout=open(tmp_path / "collector.log", "w", encoding="utf-8"), stderr=subprocess.STDOUT)
         ladder = Ladder(end, part_deadline=4.0)
         try:
             async with ladder:
@@ -213,7 +213,7 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
                     try:
-                        if json.loads((tmp_path / "collector.json").read_text())["camera"] == "up":
+                        if json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["camera"] == "up":
                             break
                     except (OSError, ValueError, KeyError):
                         pass
@@ -225,7 +225,7 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
             gateway.stop()
             await end.stop()
             stub.stop()
-        return outputs, stub.records, gateway.lines(), (tmp_path / "collector.log").read_text().splitlines()
+        return outputs, stub.records, gateway.lines(), (tmp_path / "collector.log").read_text(encoding="utf-8").splitlines()
 
     outputs, records, log, collector_log = asyncio.run(body())
     assert [o["output"] for o in outputs] == ["pass"] * 20, [o["output"] for o in outputs]

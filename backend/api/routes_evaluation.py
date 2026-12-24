@@ -1183,7 +1183,10 @@ def run_or_load_evaluation(
     project: Optional[dict] = None,
     compute_allowed: bool = True,
     local_device: Optional[str] = None,
+    keep: bool = True,
 ) -> Dict[str, Any]:
+    """``keep=False`` answers without storing anything: no evaluation file, no history and no photo metadata, which
+    is registered at its first reading. The caller then has no ``evaluation_id``."""
     if evaluation_dataset_version_id is not None or compute_profile_id is not None or device is not None:
         if not compute_allowed:
             raise HTTPException(403, _EVALUATION_ROLE_REQUIRED)
@@ -1217,13 +1220,16 @@ def run_or_load_evaluation(
         from backend.engine.dataset_metadata import metadata_for_path
         project_root = out_dir.parent.parent
         remap_prepared_predictions(result.get("test_predictions", []), resolved_dataset, bound_source, out_dir)
-        for prediction in result.get("test_predictions", []):
+        for prediction in result.get("test_predictions", []) if keep else ():
             path = prediction.get("file_path")
             if path and Path(path).is_file() and Path(path).resolve().is_relative_to(bound_source):
                 metadata = metadata_for_path(project_root, bound_source, Path(path), scoped_annotation_root(routes_dataset.STUDIO_ANNOTATIONS_DIR))
                 prediction.update({key: metadata.get(key) for key in ("image_uuid", "content_hash", "content_version", "revision", "tags", "product", "lot", "group", "workflow_state")})
         from backend.engine.evaluation_evidence import evaluation_analysis
         result['analysis']=evaluation_analysis(result.get('test_predictions',[]),task,(result.get('class_semantics') or {}).get('roles'))
+        if not keep:
+            result["binding"] = evaluation_binding
+            return result
         record = EvaluationHistory(project_root / "reports" / "evaluations").append(result, evaluation_binding)
         result["evaluation_id"] = record["evaluation_id"]
         result["binding"] = evaluation_binding
@@ -1297,6 +1303,8 @@ def run_or_load_evaluation(
         payload["dataset_provenance"] = res["dataset_provenance"]
 
     payload = preserve_result(payload)
+    if not keep:
+        return payload
     try:
         with _eval_file_lock:
             _atomic_write_json(eval_json, payload)

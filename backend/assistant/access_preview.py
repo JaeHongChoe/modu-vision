@@ -3,6 +3,8 @@ from fastapi import HTTPException
 
 from backend.api.v2.access import DEFAULT_ROLE_DENIAL, is_owner, member_revision
 
+from . import own_page
+
 ACCESS_CHANGED = "구성원 또는 역할이 바뀌었습니다. 프로젝트 설정에서 권한을 다시 확인하십시오."
 
 
@@ -43,6 +45,8 @@ async def access_preview(run, url, tool, target):
         if not user:
             raise HTTPException(404, "역할을 변경할 계정을 찾을 수 없습니다.")
         owner = is_owner({"projectOwner": snapshot["owner"]}, user)
+        if owner and target["role"] is not None:
+            raise own_page.owner_role()
         if user["role"] == "admin":
             role = "admin"
         elif target["role"] is not None:

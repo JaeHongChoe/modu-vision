@@ -12,6 +12,7 @@ import { assistantUx as AU } from '../messages.review';
 import { helpPath } from '../screens/help/manual';
 import { announcements, type Signatures } from './announce';
 import { Composer, type ComposerActions } from './Composer';
+import { useKeepFocus } from './keepFocus';
 import { PastRuns } from './PastRuns';
 import { ProviderNotice } from './ProviderNotice';
 import { RunTimeline } from './RunTimeline';
@@ -115,6 +116,8 @@ export function AssistantPanel({
   const active = view ? isActive(view.state) : false;
   const changedConnection =
     active && !providerBlocked && (run.connectionChanged || connection !== view?.connection);
+  const root = useRef<HTMLElement>(null);
+  useKeepFocus(root);
   const body = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const signatures = useRef<{ id: string; sigs: Signatures | null }>({ id: '', sigs: null });
@@ -157,6 +160,21 @@ export function AssistantPanel({
     }
   }, [timeline, state, pastOpen, providerBlocked, changedConnection]);
 
+  // 실행 결과를 보고 있을 때 창을 줄여도 마지막 안내와 해결 단추가 가려지지 않게 한다.
+  // 앞선 기록을 읽거나 승인 대상을 대조하는 동안에는 읽던 위치를 그대로 둔다.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || !state || active || pastOpen) return;
+    let height = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const next = el.clientHeight;
+      if (next < height && stick.current) el.scrollTop = el.scrollHeight;
+      height = next;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [state, active, pastOpen]);
+
   const pending = view && pendingRequest(view.timeline, view.state);
   const waiting = pending && !run.checkingRemoval ? 1 : 0;
   const trainingJob =
@@ -179,6 +197,9 @@ export function AssistantPanel({
       <aside
         className={`assistant-panel${editorOpen ? ' over-editor' : ''}`}
         id="assistant-panel"
+        ref={root}
+        // 빈 곳을 눌러도 초점이 화면이 아니라 도우미에 남는다.
+        tabIndex={-1}
         data-assistant-panel
         data-help={helpPath('quality', '도우미')}
         aria-label={M.panelLabel}
@@ -355,9 +376,9 @@ export function AssistantPanel({
                   followNext();
                   return run.answer(id, text);
                 }}
-                onDecide={(id, accept) => {
+                onDecide={(id, accept, visibleMs) => {
                   followNext();
-                  return run.decide(id, accept);
+                  return run.decide(id, accept, visibleMs);
                 }}
                 onAttach={(id, handles) => {
                   followNext();

@@ -62,7 +62,7 @@ def operation_coverage(spec):
                 continue
             declared = op["x-assistant"]
             name = op["operationId"].split("_api_v2_")[0]
-            coverage = dict(classify(name, path, declared), action=ROUTES.get(name))
+            coverage = dict(classify(name, path, declared, method), action=ROUTES.get(name))
             if name == "patch_project":
                 from backend.api.v2.access import PATCH_MANAGED_FIELDS
                 coverage["reason"] = ", ".join(sorted(PATCH_MANAGED_FIELDS)) + " 변경은 담당자 권한이 필요합니다."
@@ -97,6 +97,9 @@ def catalogue(spec):
             schema["properties"]["body"] = expanded(
                 content["application/json"]["schema"], defs
             )
+            if name == "patch_project":
+                # No page offers it on a project that exists, so there is no card for it either.
+                schema["properties"]["body"]["properties"].pop("variant")
             if request.get("required"):
                 schema["required"].append("body")
         if "multipart/form-data" in content:
