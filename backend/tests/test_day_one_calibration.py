@@ -156,7 +156,7 @@ def test_new_review_setting_recounts_rejects_without_diluting_a_stop(tmp_path):
             _second_verdict(db, item, {}, "NG")
         for i in range(2):
             item = _sampled_reject(db, config(), f"line{i}")
-            item["source"] = "api"
+            item.update(source="api", initialVerdict="재검")   # what the line was told first, as every line record says
             confirm(db, item, "OK")
         assert cal.sampled_rejects(db, "m", 0) == (11, 2)
         assert cal.reject_hold(db, {}, "m") is None

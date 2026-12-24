@@ -6,6 +6,7 @@ import json
 from copy import deepcopy
 from itertools import product
 
+import httpx
 import pytest
 
 from backend.api.v2 import carried, history_entries
@@ -126,7 +127,9 @@ WAITS = {"said again": PENDING, "taken back": PENDING | NOT_TAKEN_BACK,
 # An undo after which the reject stands says so (``decision``). When it no longer says that it is an undo, it reads as a reject
 # of whoever pressed it.
 WAITS["stood aside"] |= {(2, "event", ABSENT), (2, "event", "null")}
-WAITS["contradicted"] = {(2, "at", "null")}   # an earlier good of the person behind the settlement, which that settlement counts
+# Every good that a settlement counts says who gave it and when, an earlier one of the same person too (and the first one here is
+# taken back only by its own author).
+WAITS["contradicted"] = {(2, "at", "null"), (2, "actor", "null"), (0, "actor", "null")}
 
 
 def taken(entry, name, said):
@@ -258,3 +261,29 @@ def test_an_undo_of_another_person_in_its_old_form_takes_nothing_back(plant, lin
         for _ in range(2):
             assert ledger(plant.manager, plant.base)[LINE]["verdict"] == verdict, person
             _restart(plant.project, upgrade=True, service=True)
+
+
+@pytest.mark.parametrize("ending", ["a reject", "a start"])
+def test_what_ends_the_wait_of_a_good_whose_history_cannot_be_read(plant, line, ending):  # noqa: F811
+    """The record is stored as a pass, so an OK of anybody is the word it already has (row R81), and an undo finds nothing it
+    could take back. A reject and then an OK end it, or a start and then an OK."""
+    from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+
+    url, _ = line
+    tell(plant, url, 0, (("first", "OK"),))
+    record = stored(plant.project, LINE)
+    record["overrideHistory"][-1]["revision"] = -1
+    keep(plant.project, record)
+    for person, said in product((plant.first, plant.second), ("OK", None)):
+        assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "재검" and asked_for(plant)
+        with pytest.raises(httpx.HTTPStatusError) as refused:
+            act_on(person, url, 1, said)
+        assert refused.value.response.status_code == 409
+    if ending == "a start":
+        _restart(plant.project, service=True)
+        assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "재검" and asked_for(plant)
+    else:
+        act_on(plant.first, url, 1, "NG")
+        assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "불합격"
+    act_on(plant.first, url, len(stored(plant.project, LINE)["overrideHistory"]), "OK")
+    assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "합격" and not asked_for(plant)

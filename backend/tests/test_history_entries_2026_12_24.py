@@ -83,7 +83,7 @@ def taken(entry, place, name):
 # The record can be read, and the pass waits all the same, since somebody is missing behind it. ``{(place, key, value)}``
 ANOTHER = {("rests", "actor", text) for text in TEXTS}   # the second person agreed with somebody else
 SUPPORTS = {   # with the check on
-    "changed": ANOTHER, "returned": ANOTHER,
+    "changed": ANOTHER, "returned": ANOTHER, "undone by another": ANOTHER,
     "settled": {("supports", "actor", "null"), ("supports", "at", "null"), ("supports", "act", ABSENT), ("supports", "act.opinion", ABSENT),
                 ("rests", "act.unverified", "true")},   # two people stand behind a settled pass
     # Whatever the check says: only the author of the reject takes it back.
@@ -240,8 +240,8 @@ def contradicted(plant):
 
 def undone_by_another(plant):
     """Somebody pressed undo on the reject of another person in a version that called the entry ``undo``
-    (``history_entries._undo_of_another``); the author of the reject changes their mind. The ledger row is what this version
-    derives from that inspection."""
+    (``history_entries._undo_of_another``), whose ledger rows had no ``act``; the author of the reject changes their mind.
+    The ledger row is then what this version derives from that inspection."""
     import sqlite3
 
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, receipt
@@ -252,6 +252,11 @@ def undone_by_another(plant):
     with sqlite3.connect(receipt(plant.project, run)) as db:
         assert db.execute("update decisions set event='undo' where event='disagreement'").rowcount == 1
     db.close()
+    record = stored(plant.project, key(run))
+    record["overrideHistory"][1]["event"] = "undo"
+    for entry in record["overrideHistory"]:
+        del entry["act"]
+    write(plant.project, run, record)
     _restart(plant.project, upgrade=True)
     agreed_again(plant, run)
     return [run], ["other", "other", "rests"]
