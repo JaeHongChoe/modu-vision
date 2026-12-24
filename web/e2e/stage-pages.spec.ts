@@ -7,14 +7,14 @@ import { confirmKey } from './confirm';
 
 const PART = '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.';
 
-async function openReview(page: Page) {
+async function openReview(page: Page, photos = 24) {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: '사진 선택', exact: true }).click(),
   ]);
   await chooser.setFiles(
-    Array.from({ length: 24 }, (_, i) => ({
+    Array.from({ length: photos }, (_, i) => ({
       name: `SP_${String(i + 1).padStart(3, '0')}.png`,
       mimeType: 'image/png',
       buffer: Buffer.from('x'.repeat(200)),
@@ -199,13 +199,11 @@ test('911×412: 여는 안내는 옆 칸에서 다 보이고, 닫아도 사진�
   page,
 }) => {
   await page.setViewportSize({ width: 911, height: 412 });
-  await openReview(page);
+  // 가짜 어댑터는 13번째 사진을 처리하지 못하고, 그 사진이 맨 앞에 온다. 합격할 수 없는 그 사진에서는 마감 양식이 옆 칸을
+  // 써서 안내의 첫 줄만 보이므로 여기서는 판정할 수 있는 사진만 둔다.
+  await openReview(page, 12);
+  await expect(page.locator('.review .decide-btn.pass')).toBeVisible();
   const note = page.locator('.review-side .sight-note');
-  for (let i = 0; i < 10 && !(await note.isVisible()); i++) {
-    await page.locator('.review').getByText('사진을 불러오는 중').waitFor({ state: 'detached' });
-    await page.waitForTimeout(300);
-    if (!(await note.isVisible())) await page.keyboard.press(']');
-  }
   await expect(note).toBeInViewport({ ratio: 0.98 });
   await expect(page.locator('.sight-note')).toHaveCount(1);
   const places = () =>
