@@ -250,6 +250,10 @@ def reject(status=409, detail="현재 요청을 수행할 수 없습니다."):
     raise HTTPException(status, detail)
 
 
+class GoodLabelUnread(HTTPException):
+    """The good label stays. The sentence of the route says which evaluation is not read yet and what to do about it."""
+
+
 def server_message(response):
     try:
         message = response.json().get("message")
@@ -1148,6 +1152,8 @@ class Runtime:
                 reject(412, WEBHOOK_CHANGED)
             if name == "configure" and response.status_code == 422:
                 reject(422, WEBHOOK_INVALID)
+            if response.status_code == 409 and response.json().get("code") == "good_label_unread":
+                raise GoodLabelUnread(409, server_message(response))
             if response.status_code == 403:
                 reject(403, response.json().get("message", self.permission_detail(r, name)))
             if response.status_code == 412:
@@ -1971,6 +1977,8 @@ class Runtime:
             extra = {}
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
+            elif isinstance(exc, GoodLabelUnread):
+                extra["reason"] = "assistant_good_label_unread"
             elif status == 507:
                 extra["reason"] = "disk_nearly_full"
             elif status == 412 and detail == DESTINATION_CHANGED:

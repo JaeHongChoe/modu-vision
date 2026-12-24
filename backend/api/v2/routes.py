@@ -607,10 +607,13 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 raise ApiV2Error(422, "invalid_request", "프로젝트 이름을 입력하십시오.")
             # The project name lives in a separate file. Validate the policy part before
             # replacing it and recheck against the transaction's own state below.
-            if body.normalLabel is not None or (project["task"] == "classification" and body.reviewThreshold is not None):
+            if "normalLabel" in fields or (project["task"] == "classification" and body.reviewThreshold is not None):
                 current = store.read_state(project)
-                if body.normalLabel is not None:
+                if "normalLabel" in fields:
                     missed_evidence.require_read(project, current)
+                    if body.normalLabel is None:
+                        missed_evidence.require_all_read(project, current)
+                if body.normalLabel is not None:
                     label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed)
                 if project["task"] == "classification" and body.reviewThreshold is not None:
                     _refuse_looser_than_training(project, current, body.reviewThreshold)
@@ -640,6 +643,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     from .designation import _actor
                     missed_evidence.require_read(project, state)
                     if body.normalLabel is None:
+                        missed_evidence.require_all_read(project, state)
                         store.set_normal_label(state, None, actor=_actor(request))
                         if not state.get("normalRevision"):
                             state["normalLabelCleared"] = True
@@ -1723,6 +1727,11 @@ def delete_label(project_id: str, label: str, request: Request):
     project = _project(request)
     if project["task"] not in ("detection","segmentation"):
         _classification(project)
+    return _delete_label(request, project, label)
+
+
+@missed_evidence.reads_first
+def _delete_label(request: Request, project: dict, label: str) -> dict:
     with store.project_lock(project):
         state = store.read_state(project)
         _check_approval_revision(request, state)
@@ -1734,17 +1743,19 @@ def delete_label(project_id: str, label: str, request: Request):
             count = sum(name in p.get("defectPixels",{}) for p in state["photos"].values())
         if count:
             raise ApiV2Error(409, "label_not_empty", f"사진이 {count}장 있는 이름표는 지울 수 없습니다. 사진을 먼저 옮기거나 빼십시오.")
-        from . import missed_evidence
+        if store.normal_label(state) == name:  # The role goes with its label.
+            from .access import require_action, role
+            require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
+            missed_evidence.require_read(project, state)
+            missed_evidence.require_all_read(project, state)
         if name in missed_evidence.names_in_use(project, state):
             raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
                              "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
         _refuse_while_busy(request, project, "이름표를 지울")
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if store.normal_label(state) == name:
-            from .access import require_action, role
-            require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
             from .designation import _actor
-            store.set_normal_label(state, None, actor=_actor(request))  # the role goes with its label
+            store.set_normal_label(state, None, actor=_actor(request))
             state["explicit_roles"] = True
         state.setdefault("labelRenames", []).append([name, None])
         store.write_state(project, state)

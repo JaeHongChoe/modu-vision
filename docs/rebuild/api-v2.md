@@ -124,6 +124,7 @@ type ApiError = {code: string, message: string}
 | 404 | `not_found` | 모르는 프로젝트, 다른 프로젝트의 사진·작업·모델 id, 없는 경로 |
 | 409 | `training_running`, `import_running` | 학습·가져오기 중에 새 학습, 사진 추가·삭제, 사진 이름표 변경, 이름표 만들기·이름 바꾸기·지우기, 프로젝트 지우기 |
 | 409 | `label_exists`, `label_name_used`, `label_not_empty` | 이미 있는 이름표, 다른 이름표가 쓰던 이름, 사진이 남은 이름표 지우기 |
+| 409 | `good_label_unread` | 저장된 평가를 다 읽지 않아 양품 이름표 지정을 해제할 수 없음(양품 이름표 지우기 포함). 읽지 못한 모델은 `details.modelIds` |
 | 409 | `idempotency_conflict` | 이미 쓴 Idempotency-Key를 다른 사진 묶음에 다시 씀 |
 | 409 | `project_open`, `project_outside_root` | 기존 데스크톱 화면이 연 프로젝트, 서버 프로젝트 폴더 밖의 프로젝트 지우기 |
 | 409 | `model_stale` | 학습 입력과 당시 평가 기록이 모두 없는 기존 모델의 결과 요청 |
@@ -131,6 +132,7 @@ type ApiError = {code: string, message: string}
 | 422 | `not_enough_labels`, `not_enough_photos` | 이름표 2개 미만, 사진 2장 미만인 이름표(빈 이름표 포함) |
 | 422 | `invalid_request`, `invalid_label`, `invalid_path`, `no_files`, `no_images`, `unreadable` | 잘못된 본문·이름표·상대경로, 사진 없음, 읽을 수 없는 이미지 |
 | 413 | `too_large` | 판정용 사진 50MB 초과 |
+| 503 | `missed_results_unreadable` | 저장된 평가를 읽지 못해 놓친 불량을 확인하지 못함. 아무것도 저장하지 않는다. 모델은 `details.modelIds` |
 | 501 | `not_available` | 분할 프로젝트의 가져오기·사진·학습·결과·판정 |
 | 그 외 | 기존 엔진의 상태 코드 그대로 | 엔진의 HTTPException은 상태를 유지한 채 이 형태로 바뀐다 |
 

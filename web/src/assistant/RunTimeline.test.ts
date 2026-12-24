@@ -41,6 +41,17 @@ it('조회 요청에서 변경을 거절하면 권한 문제가 아니라 조회
   expect(html).not.toContain('프로젝트 담당자에게 요청');
 });
 
+it('읽지 않은 평가가 있어 양품 이름표를 해제하지 못하면 서버가 알린 까닭을 그대로 보인다', () => {
+  const text = '모델 ‘분류’(3f9a1c)의 저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다.';
+  const html = render(
+    [{ type: 'error', text, status: 409, reason: 'assistant_good_label_unread' }],
+    'failed',
+  );
+  expect(html).toContain('양품 이름표 지정을 해제하지 않았습니다');
+  expect(html).toContain(text);
+  expect(html).toContain('href="/p/demo/data"');
+});
+
 it('검사 유형이나 설치 환경이 맞지 않으면 승인 대신 작업할 수 있는 곳을 안내한다', () => {
   for (const [code, line, projects] of [
     ['reading_task', '문자 읽기 프로젝트를 여십시오', true],

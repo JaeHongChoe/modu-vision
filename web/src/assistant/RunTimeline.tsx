@@ -949,6 +949,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_normal_label_missing') key = 'normalLabelMissing';
     else if (last?.code === 'assistant_label_in_use') key = 'labelInUse';
     else if (last?.code === 'assistant_label_unavailable') key = 'labelUnavailable';
+    else if (last?.code === 'assistant_good_label_unread') key = 'goodLabelUnread';
     else if (last?.code === 'assistant_option_not_requested')
       key = last.tool === 'patch_project' ? 'directionNotRequested' : 'roleNotRequested';
     else if (last?.code === 'assistant_files_changed') key = 'attachmentChanged';
@@ -1050,7 +1051,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
-        {last?.status === 412 && last.text && <p>{last.text}</p>}
+        {(last?.status === 412 || key === 'goodLabelUnread') && last?.text && <p>{last.text}</p>}
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
         <div className="tl-acts">
@@ -1129,6 +1130,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
             key === 'normalLabelMissing' ||
             key === 'deletionUnavailable' ||
             key === 'labelInUse' ||
+            key === 'goodLabelUnread' ||
             key === 'labelUnavailable') &&
             project && (
               <Link className="link" to={screenPath(project, 'data')}>

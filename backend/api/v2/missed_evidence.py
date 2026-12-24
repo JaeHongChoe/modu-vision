@@ -35,7 +35,7 @@ from functools import lru_cache, wraps
 from pathlib import Path
 
 from . import label_names, store
-from .errors import ApiV2Error
+from .errors import ApiV2Error, storage_full
 
 SUPPORTED = ("classification", "anomaly", "detection", "segmentation")
 TRUTH = ("label", "boxes", "maskClasses", "maskPng", "defectPixels", "labelmeShapes", "reviewed", "reviewedBy",
@@ -49,6 +49,7 @@ DETECTION_FILES = ("detection_evaluation.json", "detection_evaluation_override.j
 MIN_OVERLAP = .5
 ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)  # as decision_records.ODD: a record of another form
 CHUNK = 20  # Results read between two commits after a start.
+TRY_AGAIN = "잠시 뒤 다시 시도하십시오. 같은 문제가 계속되면 서버 관리자에게 문의하십시오."
 _named = set()
 _late = {}  # Projects whose results are read again after this start (``start_reading``), by the folder of their catalogue.
 _ahead = ContextVar("missed_evidence_ahead", default=None)  # What the act in progress has read (``reads_first``).
@@ -285,18 +286,29 @@ def _stored_photo(db, meta, pid):
 def _rows(db, project, meta, model_id, job, known, odd):
     """New record rows of one model. What cannot be interpreted is named in ``odd``."""
     seen = set(known)
-    for fact in _found(project, model_id, job, meta, odd):
-        pid, source = fact["photo"], fact["source"]
-        if not isinstance(pid, str) or (pid, source) in seen:
-            continue
-        seen.add((pid, source))
-        try:
-            row = _row(db, project, meta, model_id, fact)
-        except ODD:
-            odd.append(source)
-            continue
-        if row:
-            yield row
+    try:
+        for fact in _found(project, model_id, job, meta, odd):
+            pid, source = fact["photo"], fact["source"]
+            if not isinstance(pid, str) or (pid, source) in seen:
+                continue
+            seen.add((pid, source))
+            try:
+                row = _row(db, project, meta, model_id, fact)
+            except ODD:
+                odd.append(source)
+                continue
+            if row:
+                yield row
+    except Exception as exc:
+        # Not the form of a result, which is ``odd``. Whoever needs the record cannot go on without this one: name it.
+        if isinstance(exc, ApiV2Error) or storage_full(exc, project.get("project_dir")):
+            raise
+        logging.getLogger(__name__).exception("Project %s: the results of model %s could not be read",
+                                              Path(project["project_dir"]).name, model_id)
+        raise ApiV2Error(503, "missed_results_unreadable",
+                         f"{_named_models(project, {'jobs': {model_id: job}}, [model_id])}의 저장된 평가를 읽지 못해 놓친 불량을 "
+                         f"확인하지 못했습니다. 확인하기 전에는 작업을 마칠 수 없습니다. {TRY_AGAIN}",
+                         details={"modelIds": [model_id]}) from exc
 
 
 def _row(db, project, meta, model_id, fact):
@@ -349,7 +361,7 @@ def reading(project):
     return str(store.v2_dir(project)) in _late
 
 
-def scan(db, project, meta, jobs, raw=None, late=False):
+def scan(db, project, meta, jobs, raw=None, late=False, failed=None):
     """Append what the results in ``jobs`` show. Called inside the commit that writes them or changes the good label.
     A commit leaves what is read after the start to that reading (``late``), and takes what ``reads_first`` has read."""
     if "task" not in project:
@@ -360,7 +372,7 @@ def scan(db, project, meta, jobs, raw=None, late=False):
         return
     ahead = _ahead.get().get(_good_names(meta), {}) if _ahead.get() and not late else {}
     # Written at the end: reading many results takes long, and nobody else can write to the catalogue meanwhile.
-    read = list(_read(db, project, meta, jobs, raw, ahead, not late and reading(project)))
+    read = list(_read(db, project, meta, jobs, raw, ahead, not late and reading(project), failed))
     if read and not _ready(db):
         _create(db)
     for model_id, stamp, rows, odd in read:
@@ -418,23 +430,52 @@ class ReadFirst(Exception):
         self.meta = meta
 
 
-def require_read(project, state):
-    """Called by an act of ``reads_first`` with the good label it finds and with the one it is about to save, before it
-    writes anything. Nothing happens if every stored result was read under that label."""
+def _unread(project, state):
+    """The models of a classification project whose stored results were not read under the good label of ``state``."""
     from . import photo_pages
-    ahead, good = _ahead.get(), _good_names(state)
-    if ahead is None or good in ahead or project["task"] != "classification" or reading(project):
-        return
+    good, found = _good_names(state), []
     with photo_pages.connection(project) as db:
         stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if _ready(db) else {}
     for model_id, job in state["jobs"].items():
         try:
-            unread = _measured(project, job, good) and not (
-                model_id in stamps and _covers(project, stamps[model_id], good))
+            if _measured(project, job, good) and not (model_id in stamps and _covers(project, stamps[model_id], good)):
+                found.append(model_id)
         except ODD:
             continue  # ``scan`` names it.
-        if unread:
-            raise ReadFirst({key: value for key, value in state.items() if key not in ("photos", "jobs")})
+    return found
+
+
+def require_read(project, state):
+    """Called by an act of ``reads_first`` with the good label it finds and with the one it is about to save, before it
+    writes anything. Nothing happens if every stored result was read under that label."""
+    ahead = _ahead.get()
+    if ahead is None or _good_names(state) in ahead or project["task"] != "classification" or reading(project):
+        return
+    if _unread(project, state):
+        raise ReadFirst({key: value for key, value in state.items() if key not in ("photos", "jobs")})
+
+
+def require_all_read(project, state):
+    """Called after ``require_read`` and before anything is written by an act that takes the good label away. A miss under
+    it is found only while it is in force: afterwards nobody would look for one in a result that was not read."""
+    if project["task"] != "classification" or store.normal_names(state) is None:
+        return
+    if reading(project):
+        raise ApiV2Error(409, "good_label_unread",
+                         "저장된 모델 평가에서 놓친 불량을 다시 확인하고 있습니다. 확인이 끝날 때까지 양품 이름표 지정을 "
+                         "해제할 수 없습니다. 잠시 뒤 다시 시도하십시오.")
+    if left := _unread(project, state):
+        raise ApiV2Error(409, "good_label_unread",
+                         f"{_named_models(project, state, left)}의 저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다. 확인하기 "
+                         f"전에는 양품 이름표 지정을 해제할 수 없습니다. {TRY_AGAIN}", details={"modelIds": left})
+
+
+def _named_models(project, state, model_ids):
+    """The first of these models as the screens name it, and how many more there are."""
+    from .display_names import model_number, model_reference
+    first = model_ids[0]
+    name = f"모델 ‘{model_reference(project, first, entry=state['jobs'][first])}’({model_number(first)})"
+    return name + (f" 외 {len(model_ids) - 1}개" if len(model_ids) > 1 else "")
 
 
 def reads_first(act):
@@ -475,10 +516,10 @@ def _read_ahead(project, meta):
                 found[model_id] = read
             return found
     try:
-        refresh(project)
+        refresh(project, failed=failed)
     except Exception:
         log.exception("The record of missed defects of project %s was not brought up to date", name)
-    return found
+    return {}
 
 
 def _stored_jobs(db, project):
@@ -492,7 +533,7 @@ def _stored_jobs(db, project):
     return raw, jobs
 
 
-def refresh(project, *, start=False, stop=None):
+def refresh(project, *, start=False, stop=None, failed=None):
     """Bring the record up to date with every stored result: at start-up, and after a detector wrote its file.
 
     The mark of a reading names the good label it was made under. Earlier versions did not write it, so nothing tells a
@@ -517,7 +558,7 @@ def refresh(project, *, start=False, stop=None):
         if stop is not None and stop.is_set():
             return
         with photo_pages.connection(project) as db:
-            scan(db, project, meta, {name: jobs[name] for name in names[first:first + CHUNK]}, raw, True)
+            scan(db, project, meta, {name: jobs[name] for name in names[first:first + CHUNK]}, raw, True, failed)
     return _good_names(meta)
 
 

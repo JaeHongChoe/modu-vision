@@ -46,11 +46,12 @@ CALLERS = {
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of
         api/v2/label_names.py:present
+        api/v2/missed_evidence.py:require_all_read
         api/v2/report_tables.py:model_rows
+        api/v2/routes.py:_delete_label
         api/v2/routes.py:_patch_project
         api/v2/routes.py:_project_view
         api/v2/routes.py:_roles
-        api/v2/routes.py:delete_label
         api/v2/store.py:normal_names
         api/v2/store.py:rename_label
         api/v2/verdict.py:project_normal_classes
