@@ -296,6 +296,12 @@ def class_change_preview(core, user, name, args):
     if name == "put_annotation":
         summary["boxCount"] = len(parsed.boxes)
         summary["moved"] = sorted(moved, key=lambda row: (row["cls"] or "", json.dumps(row, sort_keys=True)))
+    if name == "bulk_move":
+        # Which photos, as the card of a deletion says. A photo without a readable name is no photo to approve.
+        names = {pid: photos[pid].get("file") for pid in ids}
+        if any(not isinstance(file, str) or not file.strip() for file in names.values()):
+            raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
+        return {"classChange": summary, "ids": ids, "photoNames": names}
     return {"classChange": summary}
 
 

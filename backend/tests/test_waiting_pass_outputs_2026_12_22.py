@@ -13,6 +13,7 @@ import zipfile
 import pytest
 
 from backend.api.v2 import decision_records, drift, inspection, store
+from backend.assistant.own_page import OwnPage
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401  (fixture)
@@ -620,12 +621,10 @@ def test_the_approval_card_says_what_the_server_does(server, monkeypatch):
         run = other_photo(api, base, value + 1)   # a picture of its own: nothing else is said of it
         summary = terminal(api, run)
         asked = target_of(base, run, summary, 0, override=False, decision="OK", closureReason=None)
-        card = preview(app, "review_inspection", asked)
+        with pytest.raises(OwnPage):   # R148: a pass has no card
+            preview(app, "review_inspection", asked)
         decide(api, run, summary, 1, "OK", 0).raise_for_status()
-        waits = photo(api, run).get("secondCheck") == "pending"
-        # (2026-12-23: with the check on the card says that two people are needed, and forecasts nothing.)
-        assert bool(card.get("needsTwoPeople")) is waits is (value == 100) and "recordedAs" not in card, card
-        assert ("outcome" in card) is not waits and "waitsForSecond" not in card, card
+        assert (photo(api, run).get("secondCheck") == "pending") is (value == 100)
         card = preview(app, "undo_inspection", target_of(base, run, summary, 1))
         assert "waitsForSecond" not in card   # nothing stands behind the first decision
         decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()

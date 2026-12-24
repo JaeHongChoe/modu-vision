@@ -105,9 +105,13 @@ def test_unapproved_cutoff_preserves_the_old_name_and_policy(session, monkeypatc
     app, client = session
     project = client.post(API, json={"name": "변경 전", "reviewThreshold": 0.9}).json()["id"]
     monkeypatch.setattr(routes, "_refuse_looser_than_training", reject_policy)
+    # AD-7: what the server refuses is not offered for approval. The run says why and names the page of the results.
     rid = launch(app, client, project, {"name": "변경 후", "reviewThreshold": 0.8})
-    result = decide(client, rid)
-    assert result["state"] == "failed" and result["events"][-1]["status"] == 422
+    end = wait(client, rid, "approval", "failed")["events"][-1]
+    assert (end["type"], end["reason"], end["text"], end["place"]) == (
+        "error", "assistant_own_page", "더 엄격한 값을 고르십시오.", {"screen": "result"}), end
+    refused = client.patch(f"{API}/{project}", json={"name": "변경 후", "reviewThreshold": 0.8})
+    assert (refused.status_code, refused.json()["code"]) == (422, "looser_than_training")
     saved = client.get(f"{API}/{project}").json()
     assert saved["name"] == "변경 전" and saved["reviewThreshold"] == 0.9
 

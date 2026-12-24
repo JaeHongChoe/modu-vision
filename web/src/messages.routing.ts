@@ -53,6 +53,8 @@ export const routingErrors = {
     const t = details?.trainingThreshold;
     return `학습 때 정한 판정 기준${typeof t === 'number' ? `(${thresholdPercent(t)})` : ''}보다 합격이 쉬워지는 기준은 저장할 수 없습니다. 같거나 더 엄격한 기준만 저장합니다.`;
   },
+  /** 저장한 값이 기준일 때와 기본값으로 되돌릴 때의 까닭을 서버가 문장으로 보낸다 */
+  looser_pass_rule: (server: string) => server,
 } as const;
 
 export const routing = {

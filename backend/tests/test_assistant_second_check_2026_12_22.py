@@ -14,7 +14,7 @@ import sqlite3
 import pytest
 
 from backend.api.v2 import decision_records, store
-from backend.assistant import decision_preview
+from backend.assistant import decision_preview, own_page
 from backend.tests.assistant_every_tool import Everything, call_every
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
@@ -124,26 +124,24 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
                              for label, outcome in outcomes.items()}
         # The ordinary decision of a re-check is offered here as on the screen, and is their second opinion. A rejected
         # photo is a decided one, as for everybody.
-        for label in calls[:3:2]:
-            if verdict == "NG":
-                assert (outcomes[label].get("status"), outcomes[label].get("text")) == (412, decision_preview.CHANGED)
-            else:
-                view = outcomes[label]["card"]["target"]["review"]
-                assert view["previous"] is None and "admin" not in json.dumps(view), view
-                if outcomes[label]["card"]["target"]["decision"] == "OK":
-                    # Only photos that two people confirmed become a pass: true for both, and no forecast.
-                    assert view["needsTwoPeople"] is True and not {"outcome", "waitsForSecond"} & view.keys(), view
-                else:
-                    assert view["outcome"] == dict(verdict="NG", secondCheck=None) and "needsTwoPeople" not in view, view
-                    # What that can be instead is said on every such card, whether or not somebody was first.
-                    assert view["reviewIfPassWaits"] is True, view
-                cards[verdict, outcomes[label]["card"]["target"]["decision"]] = {
-                    key: value for key, value in view.items() if key not in ("photoName", "revision")}
+        # R148: a pass has no card, whatever was said of the photo before; the sentence is the same each time.
+        for label in calls[:2]:
+            assert (outcomes[label].get("status"), outcomes[label].get("text")) == (
+                409, own_page.photo_pass(it.run, 1, "점검용.png").detail), outcomes[label]
+        label = calls[2]
+        if verdict == "NG":
+            assert (outcomes[label].get("status"), outcomes[label].get("text")) == (412, decision_preview.CHANGED)
+        else:
+            view = outcomes[label]["card"]["target"]["review"]
+            assert view["previous"] is None and "admin" not in json.dumps(view), view
+            assert view["outcome"] == dict(verdict="NG", secondCheck=None), view
+            # What that can be instead is said on every such card, whether or not somebody was first.
+            assert view["reviewIfPassWaits"] is True, view
+            cards[verdict] = {key: value for key, value in view.items() if key not in ("photoName", "revision")}
     # What still differs, by a rule of the server and the same on the screens: no report is issued while an opinion waits.
     # The list of what to confirm names an ordinary re-check since the merge with ``rc-guard-1``.
-    for decision in ("OK", "NG") if seen else ():
-        assert cards[None, decision] == cards["OK", decision], decision
     if seen:
+        assert cards[None] == cards["OK"]
         left = difference(seen[None], seen["OK"])
         assert left.keys() == {"download_report"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
 
@@ -160,10 +158,12 @@ def difference(one, other):
 @pytest.mark.parametrize("first", ["OK", "NG"])
 def test_a_manager_gives_the_second_opinion_on_the_review_screen(  # noqa: F811
         session, prelabel_project, monkeypatch, first):
-    for _, verdict, _, outcomes, calls in rounds(session, prelabel_project, monkeypatch, "manager", (first,)):
-        for label in calls:
-            assert (outcomes[label].get("status"), outcomes[label].get("text")) == (409, decision_preview.SECOND), (
-                verdict, label, outcomes[label])
+    for it, verdict, _, outcomes, calls in rounds(session, prelabel_project, monkeypatch, "manager", (first,)):
+        # R148: a pass is answered in the same words as for any other photo.
+        no_pass = own_page.photo_pass(it.run, 1, "점검용.png").detail
+        for number, label in enumerate(calls):
+            assert (outcomes[label].get("status"), outcomes[label].get("text")) == (
+                409, no_pass if number < 2 else decision_preview.SECOND), (verdict, label, outcomes[label])
 
 
 def test_one_damaged_record_does_not_stop_the_card_of_the_setting(session, prelabel_project, monkeypatch):  # noqa: F811
@@ -215,9 +215,12 @@ def test_a_pass_of_a_line_part_without_proven_capture_is_recorded_by_whoever_che
                for ident in records.values()]
     outcomes = call_every(session, it.pid, [*refused, *rejects, *it.arguments()], handles=it.uploads.values())
     labels = [label for label in outcomes if label.startswith("confirm_line")]
-    for label in labels[:len(refused)]:
-        assert (outcomes[label].get("status"), outcomes[label].get("text")) == (422, decision_preview.UNPROVEN), (
-            label, outcomes[label])
+    for number, label in enumerate(labels[:len(refused)]):
+        # Each record is asked for a pass, for a pass with a statement and for a reject with a statement. R148: whoever
+        # asks for a pass is sent to the review screen, where the statement is made.
+        said = (422, decision_preview.UNPROVEN) if number % 3 == 2 else (
+            409, own_page.line_pass(refused[number][1]["decision_id"], "part.png", False).detail)
+        assert (outcomes[label].get("status"), outcomes[label].get("text")) == said, (label, outcomes[label])
     # A reject is proposed as on any other line record.
     masked = who == "member" and percent
     for label in labels[len(refused):len(refused) + len(rejects)]:

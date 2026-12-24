@@ -68,10 +68,11 @@ def approve(client, initiated, *, changed=False):
 def test_review_approval_records_the_screen_time_instead_of_tool_arguments(session, inspection_project):
     _, client = session
     args, path, policy = inspection_project
-    approve(client, pending(session, "review_inspection", dict(args, body=dict(decision="NG"))))
     look(client, path, 1)
+    client.post(path + "/photos/1/decision", json=dict(
+        decision="OK", revision=0, policyRevision=policy, visibleMs=900)).raise_for_status()
     rid, _, event = pending(session, "review_inspection", dict(args, body=dict(
-        decision="OK", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
+        decision="NG", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
     assert all(row["path"] != "body.visibleMs" for row in event["writeValues"]["rows"])
     time.sleep(.5)  # the card has to have been open for the time that is reported
     respond(client, rid, "approval", event, approve=True, visibleMs=471)
@@ -95,12 +96,11 @@ def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspec
     assert current()["decision"] is None
     approve(client, first)
     assert current()["decision"] == "NG" and current()["decisionRevision"] == 1
-    change = pending(session, "review_inspection", dict(args, body=dict(
-        decision="OK", override=True, policyRevision=policy, revision=1,
-    )))
-    assert change[-1]["target"]["review"]["previous"] == "NG"
-    respond(client, change[0], "approval", change[-1], approve=False)
-    wait(client, change[0], "failed")
+    # R148: a pass over it has no card.
+    rid, _ = start_journey(session, "합격으로 바꾸십시오.", [("review_inspection", dict(args, body=dict(
+        decision="OK", override=True, policyRevision=policy, revision=1))), ("final", {"text": "확인하십시오."})],
+        project=args["project_id"])
+    assert wait(client, rid, "failed", "approval")["events"][-1]["reason"] == "assistant_own_page"
     assert current()["decision"] == "NG"
     undo = pending(session, "undo_inspection", dict(args, policyRevision=policy, revision=1))
     assert undo[-1]["target"]["review"]["previous"] == "NG"
@@ -299,7 +299,7 @@ def test_claim_or_unverifiable_photo_never_writes(session, inspection_project, m
     root = next(Path(app.state.core.state.project_dir).glob(f"*-{pid}")) / "v2" / "inspections" / jid
     photo = root / "1"
     tool = "review_inspection"
-    proposal = {**args, "body": {"decision": "OK"}}
+    proposal = {**args, "body": {"decision": "NG"}}
     before = client.get(path + "/photos").json()["items"][0]
     assert before["decision"] is None and before["decisionRevision"] == 0
     look(client, path, 1)

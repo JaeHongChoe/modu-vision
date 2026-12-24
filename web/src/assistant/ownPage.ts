@@ -1,0 +1,33 @@
+import { assistantLocal as L } from '../messages.assistantLocal';
+import { screenName, screenPath } from './sync';
+
+export interface OwnPageLink {
+  to: string;
+  label: string;
+  /** 한 장씩 확인 화면이 처음 열 사진 (근거 링크와 같은 형식) */
+  state?: { review: true; photoId: string };
+}
+
+const SCREENS = ['operate/model', 'result', 'settings#second-check', 'operate/inspect'] as const;
+const hex = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+
+/** 합격 확정·운영 모델 지정처럼 사람이 직접 처리하는 일의 화면. 알 수 없는 값이면 링크를 만들지 않는다. */
+export function ownPageLink(project: string | null, place: unknown): OwnPageLink | null {
+  if (!project || !place || typeof place !== 'object') return null;
+  const { screen, run, photo, decision } = place as Record<string, unknown>;
+  const inspect = screenPath(project, 'operate/inspect');
+  if (screen === 'photo')
+    return hex(run) && typeof photo === 'number' && Number.isSafeInteger(photo) && photo > 0
+      ? {
+          to: `${inspect}/${run}`,
+          label: L.ownPage.photo,
+          state: { review: true, photoId: String(photo) },
+        }
+      : null;
+  if (screen === 'line')
+    return hex(decision) ? { to: `${inspect}/line/${decision}`, label: L.ownPage.line } : null;
+  if (screen === 'settings') return { to: `/p/${project}/settings`, label: L.ownPage.settings };
+  const known = SCREENS.find((name) => name === screen);
+  return known ? { to: screenPath(project, known), label: screenName(known) } : null;
+}

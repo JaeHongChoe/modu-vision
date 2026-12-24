@@ -70,6 +70,18 @@ def detection_threshold(meta, override=None):
     return min(DEFAULT_REVIEW_THRESHOLD, meta.get("confidence", DEFAULT_REVIEW_THRESHOLD))
 
 
+# Which way a pass gets easier, by task: a class is accepted from the threshold up; a found place or an anomaly score
+# is a defect from the threshold up.
+_EASIER = {"classification": -1, "detection": 1, "segmentation": 1, "anomaly": 1}
+
+
+def looser_threshold(task, now, proposed):
+    """Would ``proposed`` let more pass than ``now``, the threshold in force? The one answer for the server's refusal,
+    the assistant's card and their tests; the threshold preview of the results asks the same (``stricterOrEqual``)."""
+    side = _EASIER.get(task)
+    return side is not None and now is not None and proposed is not None and (proposed - now) * side > 0
+
+
 def detection_verdict(boxes, threshold):
     if not boxes:
         return "OK"

@@ -26,6 +26,7 @@ import { replyText, type ReplyText } from './reply';
 import { serverScope, stepScope } from './settingsSummary';
 import { removalNeedsAttention } from './removal';
 import { copyNeedsAttention } from './operationApproval';
+import { ownPageLink } from './ownPage';
 import { approvalPreview, type WriteValue } from './approvalPreview';
 import { DecisionCheck } from './DecisionCheck';
 import { ApprovalTargets, ExcludedTargets } from './ApprovalTargets';
@@ -691,7 +692,9 @@ function Approval({
   const server = item.tool === 'set_gpu_settings';
   const [loaded, setLoaded] = useState(false);
   const picture = pending && verification?.url ? item.requestId + verification.url : null;
-  const guard = useConfirmGate(loaded ? picture : null);
+  // 사진이 없는 카드는 승인 단추가 놓인 줄이 화면에 나온 때부터 같은 시간을 잰다.
+  const shown = picture ?? (pending && !warning ? item.requestId : null);
+  const guard = useConfirmGate(picture && !loaded ? null : shown);
   const canApprove =
     !props.unavailable && !warning && (!verification || checked) && (!picture || guard.open);
   const decide = async (approve: boolean, visibleMs?: number) => {
@@ -792,7 +795,12 @@ function Approval({
               <p className="tl-note">{M.approval.lead}</p>
             )}
           {picture && guard.covered && <p className="tl-note">{RF.notInView}</p>}
-          <div className="tl-acts">
+          {!picture && guard.early && (
+            <p className="tl-note" role="status">
+              {L.approvalTooEarly}
+            </p>
+          )}
+          <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
             <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
               {M.approval.reject}
             </Button>
@@ -800,13 +808,12 @@ function Approval({
               size="sm"
               variant="danger"
               disabled={busy || !canApprove}
-              {...(picture
-                ? confirmButtonHandlers(
-                    { ...guard, photo: picture },
-                    picture,
-                    (token) => void decide(true, shownFor(token.visibleMs)),
-                  )
-                : { onClick: () => void decide(true) })}
+              aria-disabled={!guard.open || undefined}
+              {...confirmButtonHandlers(
+                { ...guard, photo: shown },
+                shown,
+                (token) => void decide(true, picture ? shownFor(token.visibleMs) : undefined),
+              )}
             >
               {M.approval.approve}
             </Button>
@@ -884,6 +891,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     ...L.removal.endings,
     ...L.lineKey.endings,
     ...L.jobApproval.endings,
+    ...L.ownPage.endings,
   };
   let key: keyof typeof endings | null = null;
   if (state === 'cancelled') key = 'cancelled';
@@ -905,6 +913,8 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_watch_busy') key = 'operationWatchBusy';
     else if (last?.code === 'assistant_copy_review') key = 'operationReview';
     else if (last?.code === 'assistant_copy_incomplete') key = 'operationIncomplete';
+    else if (last?.code === 'assistant_own_page') key = 'ownPage';
+    else if (last?.code === 'assistant_reason_not_given') key = 'reasonNotGiven';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
     else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
     else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
@@ -977,6 +987,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   const settingsError = key === 'settingsChanged' || key === 'settingsIncomplete';
   const roleScreen =
     last?.tool === 'set_access' ? 'settings#project-access' : 'settings#project-members';
+  // 사진·모델의 이름은 서버가 보낸 문장에 있다. 화면의 문장은 그 문장이 없을 때만 쓴다.
+  const own = key === 'ownPage' ? ownPageLink(project, last?.place) : null;
+  const told = key === 'ownPage' && last?.text ? last.text : undefined;
   const stop =
     key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
   const screen = stop
@@ -1037,6 +1050,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         : undefined);
   const body =
     (key === 'cancelled' && cancelledAdvice(timeline)) ||
+    told ||
     permission ||
     (local
       ? isAdmin
@@ -1050,7 +1064,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   return (
     <li className={`tl-item ending ${key}`}>
       <div
-        className={`tl-card ending ${key === 'cancelled' ? '' : 'warn'}`}
+        className={`tl-card ending ${key === 'cancelled' || key === 'ownPage' ? '' : 'warn'}`}
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
@@ -1058,6 +1072,11 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
         <div className="tl-acts">
+          {own && (
+            <Link className="link" to={own.to} state={own.state}>
+              {own.label}
+            </Link>
+          )}
           {(key === 'removalUnknown' ||
             key === 'readingTask' ||
             key === 'restorationTask' ||

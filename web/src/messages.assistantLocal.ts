@@ -106,6 +106,9 @@ export const assistantLocal = {
     reset: (base: string) => `기본값(${base})`,
     quote: (value: string) => `‘${value}’`,
     change: (name: string, before: string, after: string) => `${name} · ${before} → ${after}`,
+    /** 양품 이름표를 정하거나 바꾸면 나머지 이름표의 뜻도 함께 바뀐다 */
+    normalEffect:
+      '이 이름표가 아닌 종류는 모두 불량으로 봅니다. 진행 중인 검사가 있으면 판정을 확인하십시오.',
     missEffect:
       '진행 중인 검사의 남은 사진에도 새 목표를 적용하며 담당자의 조기 허용을 해제합니다. 이미 내린 판정은 유지됩니다.',
     shareEffect: '확인으로 보낼 양품 비율은 다음 학습부터 적용됩니다.',
@@ -383,6 +386,24 @@ export const assistantLocal = {
     lineSaved: '라인 검사 판정을 기록했습니다.',
     lineUndone: '라인 검사에서 사람이 확정한 판정을 되돌렸습니다.',
   },
+  /** 도우미가 카드로 만들지 않고 사람이 직접 처리하는 일 (합격 확정, 운영 모델 지정 등). 본문은 서버가 대상의 이름과 함께 보낸다. */
+  ownPage: {
+    photo: '검토 화면에서 사진 열기',
+    line: '라인 재검 화면에서 열기',
+    settings: '프로젝트 설정 보기',
+    endings: {
+      ownPage: {
+        title: '화면에서 직접 처리하십시오',
+        body: '도우미에서 하지 않는 작업입니다. 해당 화면에서 내용을 확인한 뒤 직접 처리하십시오.',
+      },
+      reasonNotGiven: {
+        title: '직접 적은 사유가 필요합니다',
+        body: '기록할 사유나 메모를 요청에 그대로 적어 다시 요청하십시오.',
+      },
+    },
+  },
+  approvalTooEarly:
+    '승인 요청이 화면에 나온 직후의 누름은 받지 않았습니다. 내용을 확인한 뒤 다시 누르십시오.',
   settingsChange: {
     missing: '변경 전후의 설정을 확인할 수 없습니다. 현재 설정에서 항목과 값을 확인하십시오.',
     same: '현재 설정과 같습니다.',
@@ -489,6 +510,7 @@ export const assistantLocal = {
     noClassChange: '분류는 바뀌지 않습니다.',
     groupKey: (key: string) => `부품 키 · ${key || '없음'}`,
     reviewed: '저장하면서 확인 완료로 표시합니다.',
+    reviewedEmpty: '남은 박스가 없어 불량 없음으로 확인합니다.',
     training: '바뀐 분류는 다음 학습의 정답으로 쓰입니다.',
     missing: '바꿀 사진과 분류를 확인할 수 없습니다. 거절한 뒤 사진 목록을 다시 읽고 요청하십시오.',
   },

@@ -52,6 +52,7 @@ test('다른 사람의 불합격을 검사자가 화면에서 합격으로 덮�
       task: 'classification',
       variant: 'goodbad',
       normalLabel: '정상',
+      reviewThreshold: 0.5,
     });
     const base = '/projects/' + id;
     await page.goto(`/p/${id}/data`);
@@ -64,7 +65,6 @@ test('다른 사람의 불합격을 검사자가 화면에서 합격으로 덮�
       secondCheckPercent: 100,
       secondCheckBlind: true,
     });
-    await request(base, 'PATCH', { reviewThreshold: 0.5 });
 
     // 작은 학습이라 모델의 답이 학습마다 다르다. 모델이 불합격으로 본 사진이 있으면 그 사진을, 없으면 첫 사진을 쓴다.
     // 여기서 보는 것은 사람의 불합격이므로 어느 쪽이든 같다.

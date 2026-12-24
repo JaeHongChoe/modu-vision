@@ -588,6 +588,45 @@ def install(app, core, data, origin):
             with read_form.collecting():
                 return routes.default_review_threshold(project, state or store.read_state(project), changes)
 
+        def check_pass_rule(project_id, changes):
+            """A looser rule gets no card: the server refuses it, or the task's result page is where a person sets it. Nor
+            does any other value under which a pass that is held now would be one again."""
+            from . import own_page
+            from backend.api.v2 import pass_stops, read_form, routes, store
+            from backend.api.v2.errors import ApiV2Error
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            with read_form.collecting():
+                state = store.read_state(project)
+                rule = "reviewThreshold" in changes
+                if rule:
+                    try:
+                        routes.check_pass_rule(project, state, changes)
+                    except ApiV2Error as exc:
+                        raise own_page.refused_rule(exc.message) from None
+                    if routes.loosens_pass_rule(project, state, changes):
+                        raise own_page.looser_rule()
+                then = dict(state, review_threshold=changes["reviewThreshold"]) if rule else dict(state)
+                if changes.get("normalLabel"):
+                    then.update(normal_label=changes["normalLabel"], explicit_roles=True, normal_aliases=[])
+                    then.pop("normalLabelRequired", None)
+                if pass_stops.line_passes_return(project, state, then):
+                    raise own_page.returning_passes(rule)
+
+        def model_name(project_id, model_id):
+            """The model as the page names it, or None: the project has no such model now."""
+            from backend.api.v2 import display_names, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            state = store.preview_state(project)
+            entry = state.get("jobs", {}).get(model_id) if isinstance(model_id, str) else None
+            if not entry or entry.get("kind") != "training" or entry.get("deletedAt"):
+                return None
+            number = display_names.model_number(model_id, display_names.trained_models(state))
+            return f"‘{display_names.model_reference(project, model_id, entry=entry)}’ (모델 번호 {number})"
+
         def model_ids(project_id):
             from backend.api.v2 import store
             from backend.api.v2.display_names import trained_models
@@ -645,7 +684,9 @@ def install(app, core, data, origin):
             check_threshold=check_threshold,
             check_waiting=check_waiting,
             check_prelabel=check_prelabel,
+            check_pass_rule=check_pass_rule,
             model_ids=model_ids,
+            model_name=model_name,
             check_model=check_model,
             check_operation=check_operation,
             check_label_source=check_label_source,

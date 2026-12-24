@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from . import own_page
+
 SETTINGS = {
     "field_settings": "/review/field-settings",
     "review_settings": "/review/settings",
@@ -149,6 +151,9 @@ async def preview_settings(run, base, name, target, project):
         preview["otherSamplePercent"] = (await current(run, base, "field_settings"))["fieldAuditPercent"]
         preview.update(await asyncio.to_thread(
             run["check_waiting"], run["project"], preview["nextSettings"]["secondCheckPercent"]))
+        waiting = preview["waitingChecks"]["inspections"]
+        if waiting and not preview["nextSettings"]["secondCheckPercent"]:
+            raise own_page.second_check_off(waiting)   # each of them would be a pass from then on (R148)
     return preview
 
 

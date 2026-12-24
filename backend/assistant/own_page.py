@@ -1,0 +1,73 @@
+"""What a person does on its own page only (R148).
+
+The assistant makes no card for an act after which an inspected part counts as passed and did not before, for the
+designation of an operating model, for a release of the automatic-pass exception, and for a looser pass rule of a task
+whose result page is the one place that sets it. The run ends with a sentence that names what was meant, and the panel
+links to the page. The sentence and the place go to the person only: neither is handed to the provider.
+"""
+from fastapi import HTTPException
+
+REASON = "assistant_own_page"
+MODEL = "operate/model"
+RESULT = "result"
+SECOND_CHECK = "settings#second-check"
+SETTINGS = "settings"
+RUNS = "operate/inspect"
+
+
+class OwnPage(HTTPException):
+    """``place``: the page, and on the review screens the one photo or line record."""
+
+    def __init__(self, text, **place):
+        super().__init__(409, text)
+        self.place = place
+
+
+def photo_pass(run, photo, name):
+    return OwnPage(f"사진 ‘{name}’의 합격은 도우미에서 기록하지 않습니다. 검토 화면에서 사진을 확인한 뒤 직접 확정하십시오.",
+                   screen="photo", run=run, photo=photo)
+
+
+def line_pass(decision, name, photo):
+    """``photo``: the record is decided on its photo. Otherwise whoever checked the part itself decides it."""
+    seen = "사진을" if photo else "부품을"
+    return OwnPage(f"라인 기록 ‘{name}’의 합격은 도우미에서 기록하지 않습니다. "
+                   f"라인 재검 화면에서 {seen} 확인한 뒤 직접 확정하십시오.", screen="line", decision=decision)
+
+
+def designation(name):
+    return OwnPage(f"{name} 모델은 도우미에서 운영 모델로 지정하지 않습니다. "
+                   "운영의 모델 화면에서 평가 결과를 확인한 뒤 직접 지정하십시오.", screen=MODEL)
+
+
+def release(name):
+    return OwnPage(f"{name} 모델의 자동 합격 예외는 허용할 수 없습니다. 목표를 충족하는 새 평가나 현장 표본 확인이 끝나면 "
+                   "자동 합격이 열립니다. 결과 화면에서 평가를 확인하십시오.", screen=RESULT)
+
+
+def looser_rule():
+    return OwnPage("합격이 쉬워지는 판정 기준은 도우미에서 저장하지 않습니다. "
+                   "결과 화면에서 저장된 결과의 판정 수를 확인한 뒤 직접 바꾸십시오.", screen=RESULT)
+
+
+def returning_passes(rule):
+    """``rule``: the change is of the pass rule, set on the results; otherwise it is a project setting."""
+    return OwnPage("이 설정을 저장하면 재검으로 보류한 라인 기록이 다시 합격이 됩니다. 도우미에서는 저장하지 않습니다. "
+                   f"{'결과 화면' if rule else '프로젝트 설정'}에서 내용을 확인한 뒤 직접 바꾸십시오.",
+                   screen=RESULT if rule else SETTINGS)
+
+
+def refused_rule(message):
+    """The server's own refusal of a looser rule, before anybody is asked to approve it."""
+    return OwnPage(message, screen=RESULT)
+
+
+def second_check_off(waiting):
+    return OwnPage(f"두 사람 확인을 끄면 두 번째 확인을 기다리는 사진 {waiting:,}장이 한 사람의 확인만으로 합격이 됩니다. "
+                   "도우미에서는 끄지 않습니다. 프로젝트 설정의 두 사람 확인에서 직접 바꾸십시오.", screen=SECOND_CHECK)
+
+
+def unlinked_deletion():
+    return OwnPage("이 검사에는 어느 사진의 것인지 확인하지 못한 불합격이 있습니다. 검사를 삭제하면 그 때문에 재검으로 둔 다른 "
+                   "사진이 다시 합격이 될 수 있어 도우미에서는 삭제하지 않습니다. 검사 화면에서 내용을 확인한 뒤 직접 삭제하십시오.",
+                   screen=RUNS)

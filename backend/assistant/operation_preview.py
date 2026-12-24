@@ -9,6 +9,8 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from . import own_page
+
 FOLDERS = {"start_watch", "inspect_folder", "copy_inspection"}
 RETIRE = {"archive_inspection", "delete_inspection"}
 RUNS = {"watch_control", "cancel_inspection", "copy_inspection"} | RETIRE
@@ -117,6 +119,18 @@ def _directories(request, name, target):
     return info
 
 
+def _holds_passes(project, jid):
+    """Does the inspection hold a reject that cannot be linked to its picture? Every other pass of the project waits
+    while it is there, and no longer once the inspection is deleted (``pass_stops``, ``unlinked_reject``)."""
+    from backend.api.v2 import decision_records, store
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return False
+    with decision_records.connection(directory) as db:
+        return db.execute("select 1 from mes.unlinked_words where run=?", (jid,)).fetchone() is not None
+
+
 def _run(project, user, name, target, state):
     from backend.api.v2 import access, inspection
     from backend.engine.job_store import ledger
@@ -144,6 +158,8 @@ def _run(project, user, name, target, state):
     else:
         _require(status["state"] in ("completed", "aborted", "failed", "needs_review") and not running)
         _require(bool(archive) == (name == "delete_inspection"))
+        if name == "delete_inspection" and _holds_passes(project, jid):
+            raise own_page.unlinked_deletion()
     _require(_readable(status["displayName"]) and _readable(status["modelId"]))
     _require(_readable(status["folder"]) or (not watch and status["folder"] is None))
     # The stored display name uses server time. Also send the original timestamp to match the inspection screen.

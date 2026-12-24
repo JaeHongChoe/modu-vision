@@ -38,8 +38,9 @@ def test_settings_card_counts_the_decisions_that_already_wait(session, monkeypat
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     # 카드를 요청한 사람 자신의 판정도 두 번째 사람을 기다리므로 건수에 들어갑니다.
     decide(client, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status()
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
-    assert card["target"]["waitingChecks"] == dict(inspections=1, labels=0)
+    # R148: 끄면 합격이 되는 사진이 있으면 카드 대신 건수와 설정 화면을 알립니다.
+    _, end = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
+    assert (end["type"], end["reason"]) == ("error", "assistant_own_page") and "사진 1장" in end["text"], end
 
 
 def test_settings_are_refused_when_a_decision_starts_to_wait_at_the_write(session, monkeypatch):  # noqa: F811
@@ -56,17 +57,18 @@ def test_settings_are_refused_when_a_decision_starts_to_wait_at_the_write(sessio
     assert waiting(client, base) == "pending"
 
 
-def test_turning_the_check_off_releases_exactly_what_the_card_said(session, monkeypatch):  # noqa: F811
-    """C3: 두 사람 확인은 꺼짐 또는 모든 합격입니다. 낮춘 비율에서 계속 기다리는 판정은 없으므로, 끄면 풀리는 건수를 카드가
-    먼저 말하고, 담당자의 조치로 기록하며, 다시 켜면 같은 합격이 다시 기다립니다."""
+def test_the_page_alone_turns_the_check_off_over_a_waiting_pass(session, monkeypatch):  # noqa: F811
+    """C3: 두 사람 확인은 꺼짐 또는 모든 합격입니다. 끄면 기다리던 판정이 합격이 되므로 도우미는 카드를 만들지 않습니다
+    (R148). 화면에서 끈 일은 담당자의 조치로 기록하며, 다시 켜면 같은 합격이 다시 기다립니다."""
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "대기 유지", ["a.png"])
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     decide(client, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status()
     assert waiting(client, base) == "pending"
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
-    assert card["target"]["waitingChecks"]["inspections"] == 1
-    assert finish(client, rid, card)["state"] == "done"
+    _, end = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
+    assert (end["type"], end["reason"]) == ("error", "assistant_own_page"), end
+    assert waiting(client, base) == "pending"
+    client.put(base + "/review/settings", json=dict(secondCheckPercent=0)).raise_for_status()
     row, = client.get(base + "/decisions").json()["items"]
     assert row.get("secondCheck") is None and row["verdict"] == "합격" and row["humanVerdict"] == "OK"
     last = store.metadata(project_of(app.state.core, pid))[0]["accessHistory"][-1]
@@ -120,34 +122,6 @@ def test_each_waiting_decision_is_checked_by_its_own_approval(session, inspectio
         for job in (holder, *writes):
             job.result(timeout=10)
     assert sorted(seen) == [("둘째 승인", "둘째 승인"), ("첫 승인", "첫 승인")]
-
-
-@pytest.mark.parametrize("change", ["records", "file"])
-def test_same_counts_from_other_photos_or_another_file_are_not_the_reviewed_evaluation(
-        session, monkeypatch, change):  # noqa: F811
-    app, client = session
-    pid, _, project = goodbad(app.state.core, client, "사진별 결과")
-    folder = Path(project["models_dir"]) / "model_b"
-    folder.mkdir()
-    (folder / "model.onnx").write_bytes(b"first")
-    with store.transaction(project) as state:
-        store.add_job(state, "model_b", "training", last_state="done",
-                      frozenResults=dict(photos=[dict(id="p1", verdictAtThreshold="NG")]))
-    designation_facts(monkeypatch, dict(defects=20, total=40, missed=0, split="val"))
-    rid, card = propose(session, pid, "activate_model", model_id="model_b", body=dict(reason="평가 확인"))
-
-    def edit():
-        if change == "file":
-            (folder / "model.onnx").write_bytes(b"another file")
-        else:
-            with store.edit_job(project, "model_b") as entry:
-                entry["frozenResults"]["photos"][0]["id"] = "p2"
-
-    seen = interleaved(app, monkeypatch, "activate_model", edit)
-    end = finish(client, rid, card)
-    assert seen == ["activate_model"] and end["events"][-1]["status"] == 412, end["events"][-1]
-    assert "모델 파일" in end["events"][-1]["text"]
-    assert store.read_state(project)["activeModelId"] == "model"
 
 
 def test_a_started_inspection_is_bound_to_the_model_file(tmp_path):
@@ -257,11 +231,11 @@ def test_waiting_photo_is_changed_by_its_first_person_or_the_second_check_only(s
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "두 번째 의견", ["a.png"])
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
-    first = decide(client, run, summary, 1, "NG", 0, visibleMs=700)
+    first = decide(client, run, summary, 1, "OK", 0, visibleMs=700)
     first.raise_for_status()
     args = dict(jid=run.split("/")[-1], pid=1)
     if tool == "review_inspection":
-        args["body"] = dict(decision="OK", override=True, revision=1, policyRevision=summary["policyRevision"])
+        args["body"] = dict(decision="NG", override=True, revision=1, policyRevision=summary["policyRevision"])
     else:
         args.update(revision=1, policyRevision=summary["policyRevision"])
     # 처음 판정한 사람은 자신의 판정을 고칠 수 있습니다.

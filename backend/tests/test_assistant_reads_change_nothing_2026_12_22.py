@@ -75,6 +75,7 @@ NO_CARD = {
     **dict.fromkeys(["create_smart_proposal", "propagate_smart_prompt", "start_embeddings"],
                     "the smart label engine is not part of the test environment"),
     "paired_training": "the engine for photo restoration is not part of the test environment",
+    "activate_model": "a person designates on the model page (R148)",
     "anomaly_auto_ok": "only for an anomaly model",
     **dict.fromkeys(["cancel_embeddings", "cancel_inspection", "cancel_job", "watch_control"], "nothing is running"),
     "configure": "needs a receiver that an administrator has set (test_assistant_product_journeys.py)",

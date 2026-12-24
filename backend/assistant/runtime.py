@@ -30,7 +30,7 @@ from .provider import BudgetExceeded, MODELS, OpenAIProvider
 from .route_policy import APPROVAL_FIELDS
 from .usage import snapshot as usage_snapshot
 from . import (
-    approval_delivery, approval_values, collection_pages, decision_preview, designation_preview, intent, job_preview, operation_preview, photo_edits, project_deletion,
+    approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, own_page, photo_edits, project_deletion,
     comparison_preview, prelabel_preview, project_creation, write_preview,
     settings_preview, task_preview, transcript_preview, trend_summary,
 )
@@ -370,10 +370,7 @@ def approval_target(name, args):
         from pydantic import ValidationError
 
         try:
-            approved = AutoOkBody.model_validate(body, strict=True)
-            if approved.enabled and not (approved.writtenReason or "").strip():
-                reject(422)
-            body = approved.model_dump(exclude_none=True)
+            body = AutoOkBody.model_validate(body, strict=True).model_dump(exclude_none=True)
         except ValidationError:
             reject(422)
     if name == "put_region_draft":
@@ -1003,8 +1000,6 @@ class Runtime:
                 if name in {"start_watch", "inspect_folder", "inspect_uploaded"}:
                     # Use the same revision scope as the get_project approval preview.
                     kw["headers"]["x-mv-approval-preview"] = "1"
-                if name == "activate_model":
-                    kw["headers"][designation_preview.EVIDENCE_HEADER] = r.pop("reviewed_evidence")
                 if name in {"set_access", "assign_role"}:
                     kw["headers"]["x-mv-access-review"] = r.pop("reviewed_members")
         download = name in DOWNLOADS or (
@@ -1511,16 +1506,18 @@ class Runtime:
             await asyncio.to_thread(task_preview.check, name, project.get("task"), args)
         if name == "review_action":
             decision_preview.require_own_screen(name, args)
+        if name == "activate_model" or name == "anomaly_auto_ok" and target["enabled"]:
+            # The model's own page decides (R148). A withdrawal of the exception ends passes, and keeps its card.
+            shown = await asyncio.to_thread(r["model_name"], r["project"], args["model_id"])
+            if shown is None:
+                reject(422, approval_values.UNAVAILABLE)
+            raise (own_page.designation if name == "activate_model" else own_page.release)(shown)
         if name in model_version.TOOLS:
             found = await asyncio.to_thread(r["check_model"], r["project"], model_version.requested(args))
             if r.setdefault("reviewed_model", found) != found:
                 reject(412, model_version.CHANGED)
         if name in {"start_embeddings", "cancel_embeddings"}:
             return await task_preview.embedding_change(r, base, name, target, project)
-        if name == "activate_model":
-            if not isinstance(args["model_id"], str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args["model_id"]):
-                reject(422)
-            return await designation_preview.preview(r, base, name, args)
         if name == "accept":
             return await transcript_preview.preview(r, base, target)
         if name == "review_prelabel":
@@ -1594,6 +1591,8 @@ class Runtime:
                 if found is None:
                     reject(422, NORMAL_LABEL_MISSING)
                 target["normalLabel"] = found
+            if {"reviewThreshold", "normalLabel"} & target.keys():
+                await asyncio.to_thread(r["check_pass_rule"], r["project"], target)
             if "reviewThreshold" in target:
                 known = {"body.reviewThreshold": await asyncio.to_thread(r["check_threshold"], r["project"], target)}
                 if r.setdefault("known_defaults", known) != known:
@@ -1805,6 +1804,7 @@ class Runtime:
                 reject(422, comparison_preview.VALIDATION_ONLY)
             if name in {"set_access", "assign_role"}:
                 project_creation.require_access_request(name, target, words)
+            project_creation.require_own_words(name, resolved.get("body"), words)
             if name in {"rename_label", "delete_label"}:
                 resolved = dict(resolved, label=target["label"])
             if name == "patch_project" and target.get("normalLabel") is not None:
@@ -2031,6 +2031,10 @@ class Runtime:
             extra = {}
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
+            elif isinstance(exc, own_page.OwnPage):
+                extra.update(reason=own_page.REASON, tool=r.get("active_tool"), place=exc.place)
+            elif detail == project_creation.NOT_OWN_WORDS:
+                extra.update(reason="assistant_reason_not_given", tool=r.get("active_tool"))
             elif status == 507:
                 extra["reason"] = "disk_nearly_full"
             elif status == 412 and detail == DESTINATION_CHANGED:

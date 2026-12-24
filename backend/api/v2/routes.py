@@ -319,16 +319,17 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     return roles
 
 
-def default_review_threshold(project, state, changes=None):
+def default_review_threshold(project, state, changes=None, *, detector_counts=None):
     """The threshold that a reset leaves in force: what the project page shows once the override is gone, under the
-    other values of the same request."""
+    other values of the same request. ``detector_counts``: the evaluation of a detector that was read already; the
+    default does not depend on it."""
     state = dict(state, review_threshold=None)
     for key in ("missRateTarget", "targetReviewShare"):
         if key in (changes or {}):
             state[key] = changes[key] if changes[key] is not None else {"missRateTarget": .05, "targetReviewShare": .10}[key]
     if "normalLabel" in (changes or {}):
         state.update(normal_label=changes["normalLabel"], explicit_roles=True, normal_aliases=[])
-    return _roles(project, state)["reviewThreshold"]
+    return _roles(project, state, detector_counts=detector_counts)["reviewThreshold"]
 
 
 def _thumbnail_url(project: dict, photo_id: str) -> str:
@@ -538,6 +539,35 @@ def _refuse_looser_than_training(project, state, value):
                          details={"trainingThreshold": cutoff})
 
 
+LOOSER_RULE = "지금보다 합격이 쉬워지는 판정 기준은 저장할 수 없습니다. 지금과 같거나 더 엄격한 값을 고르십시오."
+LOOSER_RESET = "기본값은 지금 기준보다 합격이 쉬워 되돌릴 수 없습니다. 지금과 같거나 더 엄격한 값을 고르십시오."
+
+
+def loosens_pass_rule(project, state, changes, *, detector_counts=None):
+    """Does the ``reviewThreshold`` of a project change make a pass easier than the threshold in force? The stored one
+    counts, else the default in force; None in ``changes`` is a reset to the default."""
+    from .verdict import looser_threshold
+    now, proposed = state.get("review_threshold"), changes["reviewThreshold"]
+    if now is None and proposed is None:
+        return False
+    if now is None:
+        now = default_review_threshold(project, state, detector_counts=detector_counts)
+    if proposed is None:
+        proposed = default_review_threshold(project, state, changes, detector_counts=detector_counts)
+    return looser_threshold(project["task"], now, proposed)
+
+
+def check_pass_rule(project, state, changes, *, detector_counts=None):
+    """Refuse a ``reviewThreshold`` that the project cannot take. No project change makes a pass easier for
+    classification and detection, whoever sends it: the pages offer none. The results of an anomaly or a segmentation
+    model are where a person sets the rule in both directions, with the counts on the stored results in front of them."""
+    if project["task"] == "classification" and changes["reviewThreshold"] is not None:
+        _refuse_looser_than_training(project, state, changes["reviewThreshold"])
+    if project["task"] in ("classification", "detection") and loosens_pass_rule(
+            project, state, changes, detector_counts=detector_counts):
+        raise ApiV2Error(422, "looser_pass_rule", LOOSER_RESET if changes["reviewThreshold"] is None else LOOSER_RULE)
+
+
 def _existing_label(state, label):
     store.distinct_labels(store.all_labels(state))
     found = store.find_label(state, store.clean_label(label))
@@ -620,18 +650,17 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
         if project["task"] == "detection" and "reviewThreshold" in fields:
             detector_counts, previews = _detection_threshold_previews(
                 request, project, store.read_state(project), body.reviewThreshold)
+        if "reviewThreshold" in fields:
+            # Under the lock that is held until the change is stored, and before the name, which is stored first.
+            check_pass_rule(project, store.read_state(project), body.model_dump(include=fields), detector_counts=detector_counts)
         if "name" in fields and body.name is not None:
             name = body.name.strip()
             if not name:
                 raise ApiV2Error(422, "invalid_request", "프로젝트 이름을 입력하십시오.")
             # The project name lives in a separate file. Validate the policy part before
             # replacing it and recheck against the transaction's own state below.
-            if body.normalLabel is not None or (project["task"] == "classification" and body.reviewThreshold is not None):
-                current = store.preview_state(project)
-                if body.normalLabel is not None:
-                    _existing_label(current, body.normalLabel)
-                if project["task"] == "classification" and body.reviewThreshold is not None:
-                    _refuse_looser_than_training(project, current, body.reviewThreshold)
+            if body.normalLabel is not None:
+                _existing_label(store.preview_state(project), body.normalLabel)
             with projects._project_context_mutation(project) as fresh:
                 if reviewed is not None and current_name != fresh["name"]:
                     raise ApiV2Error(412, "revision_changed", approval_revision.message([approval_revision.NAME[1]]))
@@ -677,8 +706,6 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 if "targetReviewShare" in fields:
                     state["targetReviewShare"] = .10 if body.targetReviewShare is None else body.targetReviewShare
                 if "reviewThreshold" in fields:
-                    if project["task"] == "classification" and body.reviewThreshold is not None:
-                        _refuse_looser_than_training(project, state, body.reviewThreshold)
                     if state.get("review_threshold") != body.reviewThreshold:
                         rule_changed = True
                         audit(state, request, "policy_target_changed", field="reviewThreshold",

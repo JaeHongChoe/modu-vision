@@ -20,6 +20,8 @@ describe('분류 변경 승인 카드', () => {
   it('사진 수와 기존 분류 → 새 분류를 보인다', () => {
     const item = card('bulk_move', {
       label: '양품',
+      ids: ['p_1', 'p_2', 'p_3'],
+      photoNames: { p_1: 'a.png', p_2: 'b.png', p_3: 'c.png' },
       classChange: {
         task: 'classification',
         unit: 'photo',
@@ -31,6 +33,11 @@ describe('분류 변경 승인 카드', () => {
         unchanged: 1,
       },
     });
+    expect(approvalPreview(item, P).photos).toEqual([
+      { id: 'p_1', name: 'a.png' },
+      { id: 'p_2', name: 'b.png' },
+      { id: 'p_3', name: 'c.png' },
+    ]);
     expect(approvalPreview(item, P).lines).toEqual([
       '사진 3장의 분류를 바꿉니다.',
       '‘이름표 없음’ → ‘양품’ · 사진 1장',
@@ -188,6 +195,8 @@ describe('분류 변경 승인 카드', () => {
       '바꿀 사진과 분류를 확인할 수 없습니다. 거절한 뒤 사진 목록을 다시 읽고 요청하십시오.';
     expect(approvalPreview(card('bulk_move', { label: '양품' }), P)).toEqual({ warning: missing });
     const wrong = card('bulk_move', {
+      ids: ['p_1'],
+      photoNames: { p_1: 'a.png' },
       classChange: {
         task: 'classification',
         unit: 'photo',
@@ -197,5 +206,42 @@ describe('분류 변경 승인 카드', () => {
       },
     });
     expect(approvalPreview(wrong, P)).toEqual({ warning: missing });
+  });
+
+  it('한꺼번에 바꿀 사진의 이름이 하나라도 없으면 승인하지 못한다', () => {
+    const missing =
+      '바꿀 사진과 분류를 확인할 수 없습니다. 거절한 뒤 사진 목록을 다시 읽고 요청하십시오.';
+    const change = (target: Record<string, unknown>, decision: ApprovalItem['decision'] = null) =>
+      approvalPreview(
+        {
+          ...card('bulk_move', {
+            label: '양품',
+            classChange: {
+              task: 'classification',
+              unit: 'photo',
+              photoCount: 2,
+              changes: [{ from: '불량', to: '양품', count: 2 }],
+              unchanged: 0,
+            },
+            ...target,
+          }),
+          decision,
+        },
+        P,
+      );
+    const ids = ['p_1', 'p_2'];
+    expect(change({ ids, photoNames: { p_1: 'a.png', p_2: 'b.png' } }).warning).toBeUndefined();
+    for (const target of [
+      {},
+      { ids },
+      { ids, photoNames: { p_1: 'a.png' } },
+      { ids, photoNames: { p_1: 'a.png', p_2: ' ' } },
+      { ids: ['p_1'], photoNames: { p_1: 'a.png' } },
+    ])
+      expect(change(target)).toEqual({ warning: missing });
+    // 사진 이름을 보내기 전에 결정한 기록은 장수로 보인다.
+    expect(change({}, 'approved').lines).toContain(
+      '사진 2장의 분류를 바꿉니다.',
+    );
   });
 });

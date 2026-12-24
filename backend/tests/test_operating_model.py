@@ -547,9 +547,9 @@ def test_threshold_change_evaluates_the_operating_detector(server, monkeypatch):
         seen.append((model_id, threshold))
         return dict(validationScores=[], defaultThreshold=.4, perClass={})
     monkeypatch.setattr(routes, "_evaluate", evaluate)
-    response = api.patch(f"/api/v2/projects/{pid}", json={"reviewThreshold": .6})
+    response = api.patch(f"/api/v2/projects/{pid}", json={"reviewThreshold": .3})
     assert response.status_code == 200, response.text
-    assert seen == [("operating", .6)]
+    assert seen == [("operating", .3)]
 
 
 

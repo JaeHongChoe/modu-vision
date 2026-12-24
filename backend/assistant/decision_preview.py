@@ -1,4 +1,10 @@
-"""Build an inspection approval from the human reviewer's own records, outside provider history."""
+"""Build an inspection approval from the human reviewer's own records, outside provider history.
+
+No card lets a part pass that did not pass before (R148, ``own_page``). A pass a person gives is confirmed on its review
+screen, also the first of the two that the two-person check asks for: a card that is there only when the other person is
+missing would tell so. An undo and an answer to a region never bring a pass back (``verdicts`` rules 4, 6 and 13); should
+an undo leave one, its card is not made either. A reject, an undo that ends a pass and a sorting class keep their cards.
+"""
 
 import copy
 import hashlib
@@ -13,16 +19,14 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from . import own_page
+
 DECISIONS = {"review_inspection", "undo_inspection", "review_region", "confirm_line"}
 UNAVAILABLE = "판정 대상이나 변경할 내용을 확인할 수 없습니다. 검사 번호와 사진, 판정 내용을 확인한 뒤 다시 요청하십시오."
 CHANGED = "판정이나 검사 기준이 바뀌어 적용하지 않았습니다. 최신 기록을 확인한 뒤 다시 요청하십시오."
 CLAIMED = "다른 사람이 검토 중이므로 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오."
 IMAGE = "판정할 사진과 검사 기록이 일치하는지 확인할 수 없습니다. 사진 원본과 최신 기록을 확인하십시오."
 BLOCKED = "처리하지 못한 사진은 합격으로 확정할 수 없습니다. 원본을 확인한 뒤 다시 검사하십시오."
-# A pass on a line record without a kept photo is given by a person on the review screen, with the
-# statement that the part itself was checked. It is never offered here.
-PART = "사진이 보관되지 않은 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
-PART_UNREADABLE = "보관한 사진을 읽을 수 없는 라인 기록의 합격은 여기서 확정할 수 없습니다. 부품을 직접 확인한 사람이 라인 재검 화면에서 확정하십시오. 불합격은 여기서 기록할 수 있습니다."
 # The photo of such a line record is not proven to show its part, kept or not. Whoever checked the part records it.
 UNPROVEN = "실물을 확인한 사람이 직접 기록해야 합니다."
 PART_STATEMENT = "부품을 직접 확인했다는 기록은 도우미에서 남길 수 없습니다. 사진을 확인하고 확정하십시오."
@@ -31,10 +35,6 @@ PART_STATEMENT = "부품을 직접 확인했다는 기록은 도우미에서 남
 SECOND = ("두 번째 확인은 검토 화면에서 사진을 직접 보고 하십시오. "
           "도우미는 두 번째 확인 대상 사진의 판정을 기록하지 않습니다.")
 HIDDEN = OWN_SCREEN_ONLY = WAITING = SECOND
-# On the card of every pass while the two-person check is on, in place of ``outcome``: only photos that two people
-# confirmed as good become a pass. What the record would become is not said, for whoever may be the second person would
-# learn from it whether somebody was first. After the approval the state is told as it was recorded.
-TWO_PEOPLE = "needsTwoPeople"
 # On the card of every reject by somebody from whom first opinions are hidden (``access.plain_reader``), whether or not
 # there is one: over a pass that waits, a reject is the second opinion and leaves the photo in re-check. The card says so
 # of any photo, beside the same ``outcome`` as always, so that it tells nobody whether this one waits.
@@ -216,18 +216,22 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
     item = json.loads(raw) if raw else {}
     actor = (user or {}).get("username", "process-token")
     masked = blind if line_revision.open_to(item, actor) else None
-    # The statement that the part itself was checked is made on the review screen only.
-    stated = target.get("partChecked") or target.get("note")
-    _require(not (item.get("capture") and (stated or target["verdict"] == "OK")), UNPROVEN)
-    _require(not (masked and item.get("verdict") == "재검"), RECHECK)
-    _require(not stated, PART)
     # Which line records a person can decide, and on what, is one rule, the confirmation route's. As there, a
     # kept photo that cannot be read any more is no photo to decide on (taking a decision back never looks).
     basis, unreadable = line_inference.confirmation_basis(item), False
     if db is not None and basis == "photo" and target["verdict"] is not None:
         basis, unreadable = line_inference.decision_basis(db, item)
-    _require(basis is not None
+    known = (basis is not None
              and item.get("project") == target["project_id"] and item.get("decisionId") == target["decision_id"])
+    if known and target["verdict"] == "OK":
+        # The same for every record and reader, so it tells nobody whether this one waits for a second person.
+        raise own_page.line_pass(target["decision_id"], _text(item.get("name")), basis == "photo")
+    # The statement that the part itself was checked is made on the review screen only.
+    stated = target.get("partChecked") or target.get("note")
+    _require(not (item.get("capture") and stated), UNPROVEN)
+    _require(not (masked and item.get("verdict") == "재검"), RECHECK)
+    _require(not stated, PART_STATEMENT)
+    _require(known)
     history = item.get("overrideHistory")
     previous = item.get("humanVerdict")
     _require(isinstance(history, list) and previous in ("OK", "NG", None))
@@ -235,14 +239,12 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
     waiting = item.get("lineSecondCheck") if (item.get("lineSecondCheck") or {}).get("state") == "pending" else None
     if waiting:
         # One person's pass waits for a different person. Its author may reject it or take it back here.
-        # The second confirmation is made on the review screen, looking at the photo.
-        if waiting.get("first") != actor or target["verdict"] == waiting.get("decision"):
+        if waiting.get("first") != actor:
             raise HTTPException(409, WAITING)
         _require(current, CHANGED)
         previous = waiting.get("decision")
     else:
         _require(current and previous != target["verdict"], CHANGED)
-    _require(not (basis == "part" and target["verdict"] == "OK"), PART_UNREADABLE if unreadable else PART)
     initial = {**WORDS, "재검": "REVIEW"}.get(item.get("initialVerdict", item.get("verdict")))
     _require(initial is not None)
     # The part's verdict now, as every other exit gives it. ``previous`` is a person's opinion, which a record need
@@ -261,20 +263,15 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         # says so before the person approves.
         recorded = line_inference.undo_records(item, actor)
     if stops:
-        # Neither a pass nor an undo always leaves what it names: the card shows what the record will be, with the
-        # facts the route compares: what the record repeated and what people said of the picture.
-        event, after = _line_after(db, item, target, actor, state or {}, project, unreadable)
+        # An undo does not always leave what it names: the card shows what the record will be, with the facts the
+        # route compares: what the record repeated and what people said of the picture.
+        _, after = _line_after(db, item, target, actor, state or {}, project, unreadable)
         waits = (after.get("lineSecondCheck") or {}).get("state") == "pending"
         outcome = {"verdict": now(after), "secondCheck": "pending" if waits else None}
         if undoing:
             initial = outcome["verdict"]
-        elif target["verdict"] == "OK":
-            if event.get("event") == "disagreement":
-                recorded = "disagreement"
-            # The one exception: a record that the machine itself answered as a pass stays one when one person confirms it.
-            alone = WORDS.get(item.get("verdict")) == "OK" and not recorded
-            if waits or review_claims.checking(state or {}) and not alone:
-                outcome, waits = None, False   # ``TWO_PEOPLE``
+            if initial == "OK" and now(item) != "OK":
+                raise own_page.line_pass(target["decision_id"], _text(item.get("name")), basis == "photo")
     view = {"mode": "line", "photoName": _text(item.get("name")), "modelId": _text(item.get("modelId")),
             "recordedAt": _text(item.get("time")), "imageAvailable": basis == "photo",
             "revision": len(history), "previous": previous, "initial": initial, "standing": now(item)}
@@ -282,8 +279,6 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
         view[pass_stops.RECORDED] = "OK"   # what was answered, beside what it is now
     if outcome is not None:
         view["outcome"] = outcome
-    elif stops and target["verdict"] == "OK":
-        view[TWO_PEOPLE] = True
     if recorded is not None:
         view["recordedAs"] = recorded
     if waits:
@@ -359,6 +354,8 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     previous = row.get("decision")
     failed = inspection.failed(row)
     sorting = recipe.get("mode") == "sorting"
+    if name == "review_inspection" and target["decision"] == "OK" and not sorting and not failed:
+        raise own_page.photo_pass(jid, pid, _text(row["name"]))
     initial = row.get("verdict")
     class_prediction = sorting and initial is None
     if class_prediction:
@@ -413,10 +410,12 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
             elif waits:
                 # The pass comes back and waits for its second person: the photo is a re-check until then.
                 view.update(reviewAfterUndo=True, waitsForSecond=True)
-            elif out["decision"] is not None and not failed:
-                view.update(initial=out["decision"], initialClass=sorting, reviewAfterUndo=False)
             else:
+                if out["decision"] is not None and not failed:
+                    view.update(initial=out["decision"], initialClass=sorting)
                 view["reviewAfterUndo"] = False
+                if not sorting and not failed and view["initial"] == "OK" and (held or not said_pass):
+                    raise own_page.photo_pass(jid, pid, view["photoName"])
         return view
 
     if held:
@@ -430,25 +429,14 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
         _require(decision == "NG", BLOCKED)
         _require(closure and not target["override"])
     else:
-        _require(not closure and decision in (recipe["classes"] if sorting else ("OK", "NG")))
+        _require(not closure and decision in (recipe["classes"] if sorting else ("NG",)))
     if not target["override"] and not (view["needsReview"] or view["inherited"]):
         _require(not class_prediction and initial == "REVIEW" and previous is None, CHANGED)
     if project is not None:
-        meta, out, waits = _inspection_after(
+        _, out, _ = _inspection_after(
             db, project, state or {}, target, recipe, spec, actor, decision=decision, closure_reason=closure,
             previous=previous, revision=revision)
-        passing = decision == "OK" and not sorting and not failed
-        if passing and not plain and meta["kind"] == inspection.verdicts.DISAGREE:
-            view["recordedAs"] = "disagreement"   # someone else's reject stands: this pass does not replace it
-        if passing and review_claims.checking(state or {}):
-            view[TWO_PEOPLE] = True
-            return view
         after = "REVIEW" if out["needsReview"] or out["decision"] is None else out["decision"]
-        if after == "OK" and not sorting:
-            # The pass this person gives is asked what every exit asks of it, as it will stand.
-            given = {key: value for key, value in evidence.items() if key != "sourceRun"}
-            after = pass_stops.current(after, pass_stops.Stops(project, state or {}, db).photo(
-                recipe, dict(row, id=pid, decision="OK"), given, target["jid"], waiting=waits, proposed=True))
         view["outcome"] = {"verdict": after, "secondCheck": None}
         if reader and decision == "NG" and not sorting and not failed:   # a photo nobody could process has no pass
             view[OVER_A_WAITING_PASS] = True

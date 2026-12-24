@@ -143,8 +143,8 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
         ("model_results", model_scope),
         ("download_model_package", model_scope),
         ("inspection_folders", scope),
-        # 실시간 검사는 운영 모델로만 시작한다: 사유와 함께 지정한다
-        ("activate_model", lambda ctx: dict(model_scope(ctx), body={"reason": "업로드 폴더 모델로 감시 시작"})),
+        # 실시간 검사는 운영 모델로만 시작한다. 지정은 사람이 화면에서 한다 (R148): 도우미가 묻고 기다린다
+        ("ask_user", {"text": "운영의 모델 화면에서 이 모델을 지정하셨습니까?"}),
         ("start_watch", lambda ctx: dict(model_scope(ctx), body={
             "folder": result(ctx, "inspection_folders")["input"][0],
         })),
@@ -158,7 +158,10 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
     approve(c, rid, "import_photos", project_id=project)
     approve(c, rid, "patch_project", project_id=project, normalLabel="OK")
     approve(c, rid, "start_training", project_id=project, speed="fast")
-    approve(c, rid, "activate_model", project_id=project)
+    question = wait(c, rid, "question")["events"][-1]
+    model = c.get(f"{API}/{project}").json()["latestModelId"]
+    c.put(f"{API}/{project}/models/{model}/active", json={"reason": "업로드 폴더 모델로 감시 시작"}).raise_for_status()
+    respond(c, rid, "answer", question, answer="지정했습니다.")
     approve(c, rid, "start_watch", folder="camera", quietSeconds=5.0)
     try:
         view = wait(c, rid, "done")
@@ -197,26 +200,30 @@ def test_search_three_and_keep_fewest_misses(product_session):
         for augmentation in ("none", "standard", "strong")
     ]
 
+    winner = []
+
     def keep(ctx):
         ranked = result(ctx, "get_job")
         assert ranked["state"] == "done" and ranked["runs"] == 3
         best = ranked["selectedModelId"]
         misses = {item["modelId"]: item["missed"] for item in ranked["models"]}
         assert misses[best] == min(misses.values())
+        winner.append(best)
         return dict(project_id=project, model_id=best, body={"reason": "검증 미검이 가장 적은 후보"})
 
     steps = [
         ("search_models", dict(project_id=project, body=dict(maxRuns=3, candidates=options))),
         ("activate_model", keep),
-        ("final", {"text": "검증 미검이 가장 적은 모델을 선택했습니다."}),
     ]
     rid, scripted = start_journey(session, "후보 3개를 같은 검증 사진에서 비교하고 미검이 가장 적은 모델을 선택하십시오.", steps, project=project)
     approve(c, rid, "search_models", project_id=project, maxRuns=3, candidates=options)
-    activate = wait(c, rid, "approval")["events"][-1]
-    winner = activate["target"]["model_id"]
-    approve(c, rid, "activate_model", project_id=project, model_id=winner)
-    assert_calls(wait(c, rid, "done"), scripted, steps)
-    assert c.get(f"{API}/{project}").json()["activeModelId"] == winner
+    # R148: the run ends with a sentence that names the best candidate. A person designates it on the model page.
+    view = wait(c, rid, "failed", "approval")
+    end, (best,) = view["events"][-1], set(winner)
+    assert (end["type"], end["reason"], end["place"]) == ("error", "assistant_own_page", {"screen": "operate/model"}), end
+    assert f"모델 번호 {best.removeprefix('job_')[:6]}" in end["text"]
+    assert scripted.calls == [name for name, _ in steps]
+    assert c.get(f"{API}/{project}").json()["activeModelId"] is None
 
 
 def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path_factory, installed_optional_task_engines):

@@ -58,6 +58,8 @@ export interface ServerEvent {
   purpose?: string;
   /** attached: 사용자가 첨부한 묶음 수 */
   count?: number;
+  /** error: 사람이 직접 처리할 화면. 서버가 보낸 값은 ownPage.ts에서 확인한 뒤에만 쓴다. */
+  place?: unknown;
   /** progress: 같은 작업의 진행을 한 줄로 갱신하는 키 (작업 ID) */
   progressId?: string;
   /** result: 별칭(label_…)·사진 ID → 화면에 보일 실제 이름 */

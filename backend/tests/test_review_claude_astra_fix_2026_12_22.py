@@ -219,28 +219,10 @@ def designation_facts(monkeypatch, facts):
     monkeypatch.setattr("backend.api.v2.drift_reference.build", lambda *args: None)
 
 
-def test_late_designation_is_not_replaced(session, monkeypatch):  # noqa: F811
-    app, client = session
-    pid, base, project = goodbad(app.state.core, client, "운영 모델")
-    with store.transaction(project) as state:
-        for name in ("model_b", "model_c"):
-            store.add_job(state, name, "training", last_state="done")
-
-    designation_facts(monkeypatch, dict(defects=20, missed=0))
-    rid, card = propose(session, pid, "activate_model", model_id="model_b", body=dict(reason="시험 결과 확인"))
-    with second_window(client) as peer:
-        seen = interleaved(app, monkeypatch, "activate_model", lambda: peer.put(
-            base + "/models/model_c/active", json=dict(reason="긴급 교체")).raise_for_status())
-        end = finish(client, rid, card)
-    assert seen == ["activate_model"]
-    active = store.read_state(project)["activeModelId"]
-    check(end["state"] == "failed" and end["events"][-1]["status"] == 412 and active == "model_c",
-          (end["state"], active))
-
-
 def test_threshold_reset_does_not_read_as_a_change_from_the_default(session):  # noqa: F811
     _, client = session
-    pid = client.post(API, json=dict(name="기준 초기화", reviewThreshold=.95)).json()["id"]
+    pid = client.post(API, json=dict(name="기준 초기화", reviewThreshold=.3)).json()["id"]
+    # 분류에서는 기본값이 저장한 값보다 엄격할 때만 되돌릴 수 있습니다(AD-7).
     rid, card = propose(session, pid, "patch_project", body=dict(reviewThreshold=None))
     row = values(card)["body.reviewThreshold"]
     assert finish(client, rid, card)["state"] == "done"
@@ -305,22 +287,6 @@ def test_assistant_opens_a_project_before_its_field_record_exists(session, task)
     assert client.get(f"{API}/{pid}").is_success
 
 
-def test_activation_card_shows_the_evaluation_it_was_approved_on(session, monkeypatch):  # noqa: F811
-    app, client = session
-    pid, _, project = goodbad(app.state.core, client, "평가 근거")
-    with store.transaction(project) as state:
-        store.add_job(state, "model_b", "training", last_state="done")
-    facts = dict(defects=20, missed=0)
-    designation_facts(monkeypatch, facts)
-    rid, card = propose(session, pid, "activate_model", model_id="model_b", body=dict(reason="시험 결과 확인"))
-    shown = "\n".join((card["target"].get("writeChange") or {}).get("lines", []))
-    facts.update(missed=7)  # 카드를 낸 뒤 첫 평가가 기록되었습니다.
-    end = finish(client, rid, card)
-    active = store.read_state(project).get("activeModelId")
-    check("놓친 불량 0장" in shown and end["state"] == "failed" and end["events"][-1]["status"] == 412
-          and active != "model_b", (shown, end["state"], active))
-
-
 # 고른 행이나 설정 하나만 따로 대조하는 도구입니다. 여기에 없는 도구는 새 설정이 생겨도 그 변경을 승인과 대조합니다.
 OWN_CHECK = {
     "accept", "apply_photo_info", "archive_inspection", "assign_photos", "assign_role", "bulk_move", "cancel_embeddings",
@@ -356,7 +322,7 @@ def test_decision_is_refused_after_the_pass_rule_changes(session, inspection_pro
     args, path, policy = inspection_project
     base = f"{API}/{args['project_id']}"
     rid, card = propose(session, args["project_id"], "review_inspection", jid=args["jid"], pid=args["pid"],
-                        body=dict(decision="OK", revision=0, policyRevision=policy))
+                        body=dict(decision="NG", revision=0, policyRevision=policy))
     with second_window(client) as peer:
         peer.patch(base, json=change).raise_for_status()
     end = finish(client, rid, card)

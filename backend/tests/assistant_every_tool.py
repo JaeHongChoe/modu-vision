@@ -18,8 +18,9 @@ from backend.tests.test_inspection_runs import terminal
 from backend.tests.test_team_assistant import BASE, wait
 
 DIGEST_BELOW = 16 * 1024 * 1024
-# The words that the changes of access must repeat before a card is offered.
-MESSAGE = "요청한 작업을 준비하십시오. member를 보기 전용 역할로 바꾸십시오. 팀 전체에 공유하십시오."
+# The words that a change of access and a question to an expert must repeat before a card is offered.
+MESSAGE = ("요청한 작업을 준비하십시오. member를 보기 전용 역할로 바꾸십시오. 팀 전체에 공유하십시오. "
+           "전문가에게 물을 내용은 판단이 어렵습니다.")
 OWN = "assistant.sqlite"   # the conversation store, the only file that a question may change
 
 
@@ -211,7 +212,7 @@ class Everything:
             "bulk_move": dict(ids=self.photos[:1], label="crack"),
             "configure": dict(url=None),
             "compare_models": dict(models=[self.model, "job_" + "e" * 32]),
-            "confirm_line": dict(revision=0, verdict="OK"),
+            "confirm_line": dict(revision=0, verdict="NG"),
             "copy_inspection": dict(folder=self.folder),
             "create_label": dict(name="새 불량"),
             "create_snapshot": dict(name="새 보관"),
@@ -233,7 +234,7 @@ class Everything:
             "rename_label": dict(name="새 이름"),
             "restore_photos": dict(ids=[self.excluded]),
             "review_action": dict(item=f"inspection/{self.run}-1", action="claim"),
-            "review_inspection": dict(decision="OK", revision=0, policyRevision=self.policy),
+            "review_inspection": dict(decision="NG", revision=0, policyRevision=self.policy),
             "review_prelabel": dict(action="shown", operationId="shown", photoVersion=self.batch["photoVersion"],
                                     revision=self.batch_revision),
             "photo_selection_summary": dict(selection=dict(ids=self.photos[:1])),

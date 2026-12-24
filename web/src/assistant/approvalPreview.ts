@@ -123,6 +123,22 @@ function writeChange(target: ApprovalItem['target'], minimumLines = 1): Preview 
   return { lines: lines as string[] };
 }
 
+/** 승인할 사진의 번호와 파일 이름. 하나라도 빠지거나 겹치면 null */
+function namedPhotos(ids: unknown, names: unknown): { id: string; name: string }[] | null {
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) return null;
+  if (!names || typeof names !== 'object' || Array.isArray(names)) return null;
+  const known = names as Record<string, unknown>;
+  if (Object.keys(known).length !== ids.length) return null;
+  const photos = [];
+  for (const id of ids as unknown[]) {
+    if (typeof id !== 'string' || !/^[\w-]+$/.test(id) || !Object.hasOwn(known, id)) return null;
+    const name = known[id];
+    if (typeof name !== 'string' || !name.trim()) return null;
+    photos.push({ id, name });
+  }
+  return photos;
+}
+
 /** 승인 카드와 음성 안내가 같은 프로젝트와 변경 내역을 확인한다. */
 export function approvalPreview(
   item: ApprovalItem,
@@ -314,35 +330,19 @@ function specificPreview(
     case 'delete_photo':
     case 'delete_photos': {
       const excluded = tool === 'purge_excluded';
-      const ids = tool === 'delete_photo' ? [target.photo_id] : target.ids;
-      const names = target.photoNames;
+      const photos = namedPhotos(
+        tool === 'delete_photo' ? [target.photo_id] : target.ids,
+        target.photoNames,
+      );
       const missing = { warning: L.deletionMissing };
       if (
         item.recoverable !== false ||
         (!excluded && !Number.isSafeInteger(item.photoCount)) ||
-        !Array.isArray(ids) ||
-        !ids.length ||
-        (!excluded && ids.length > (item.photoCount ?? 0)) ||
-        new Set(ids).size !== ids.length ||
-        (tool === 'delete_photo' ? target.ids !== undefined : target.photo_id !== undefined) ||
-        !names ||
-        typeof names !== 'object' ||
-        Array.isArray(names) ||
-        Object.keys(names).length !== ids.length
+        !photos ||
+        (!excluded && photos.length > (item.photoCount ?? 0)) ||
+        (tool === 'delete_photo' ? target.ids !== undefined : target.photo_id !== undefined)
       )
         return missing;
-      const photos = [];
-      for (const id of ids) {
-        if (
-          typeof id !== 'string' ||
-          !/^[\w-]+$/.test(id) ||
-          !Object.hasOwn(names, id) ||
-          typeof names[id] !== 'string' ||
-          !names[id]!.trim()
-        )
-          return missing;
-        photos.push({ id, name: names[id]! });
-      }
       if (excluded) {
         const change = writeChange(target);
         return change.warning ? change : { photos, ...change };
@@ -401,7 +401,14 @@ function specificPreview(
     case 'bulk_move':
     case 'put_annotation': {
       const lines = classChangeLines(item);
-      return lines ? { lines } : { warning: L.classChange.missing };
+      const missing = { warning: L.classChange.missing };
+      if (!lines) return missing;
+      if (tool !== 'bulk_move') return { lines };
+      // 사진 이름을 함께 보내기 전에 결정한 기록은 장수만 남아 있다.
+      if (target.photoNames === undefined && item.decision) return { lines };
+      const photos = namedPhotos(target.ids, target.photoNames);
+      const count = (target.classChange as { photoCount?: unknown }).photoCount;
+      return photos && photos.length === count ? { photos, lines } : missing;
     }
     default: {
       if ((WRITE_TOOLS as readonly string[]).includes(tool)) return writeChange(target);

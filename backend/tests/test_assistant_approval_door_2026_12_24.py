@@ -1,0 +1,464 @@
+"""The assistant's approval card as a second door: is an act approved on a card as safe as the same act on its page?
+
+The rows are those of docs/rebuild/assistant-approval-door-2026-12-24.md. What lets parts pass is decided on its own page
+only (R148): for a pass, a designation, a release and a looser pass rule there is no card, and the run ends with a
+sentence and the place (AD-1, AD-2, AD-4, AD-7, AD-8). AD-6 is closed on another branch: only its final comparison may
+xfail (``Gap``). Whoever repairs it takes its mark away.
+"""
+import ast
+import inspect
+import textwrap
+
+import pytest
+
+from backend.api.v2 import decision_records, designation, review_claims, routes, store, verdict
+from backend.assistant import decision_preview, own_page, project_creation, tool_help
+from backend.assistant.runtime import Runtime
+from backend.tests.photo_shown import look
+from backend.tests.test_assistant_cards_match_writes_2026_12_22 import line_record
+from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401
+from backend.tests.test_assistant_photo_edits import two_photos  # noqa: F401
+from backend.tests.test_assistant_product_journeys import API, respond, start_journey
+from backend.tests.test_crosscheck_astra_round2_2026_12_22 import detector
+from backend.tests.test_crosscheck_verdict import goodbad, project_of
+from backend.tests.test_review_claude_astra_fix_2026_12_22 import designation_facts
+from backend.tests.test_review_pace_2026_12_20 import decide, held_run
+from backend.tests.test_team_assistant import BASE, session, wait  # noqa: F401
+from backend.tests.test_team_server import login
+
+pytest_plugins = ["backend.tests.test_team_server"]
+
+# What the provider writes by itself. Nobody typed it, in the request or in an answer.
+INVENTED = "현장에서 여러 번 확인했으므로 문제가 없습니다."
+
+
+class Gap(AssertionError):
+    """The card asks for less, or says less, than the page does for the same act."""
+
+
+def gap(row, reason):
+    return pytest.mark.xfail(strict=True, raises=Gap, reason=f"{row}: {reason}")
+
+
+def propose(session, project, prompt, *steps):  # noqa: F811
+    """The last event that the person sees: a card, or the refusal that came instead of it."""
+    rid, _ = start_journey(session, prompt, [*steps, ("final", {"text": "결과를 확인하십시오."})], project=project)
+    return rid, wait(session[1], rid, "approval", "failed", "done")["events"][-1]
+
+
+def no_card(session, project, prompt, *steps, **place):  # noqa: F811
+    """The run ends without having asked for any approval, and says where a person does it. Returns the sentence."""
+    rid, end = propose(session, project, prompt, *steps)
+    events = session[1].get(f"{BASE}/runs/{rid}/events").json()["events"]
+    assert not [event for event in events if event["type"] == "approval"], events
+    assert (end["type"], end["status"], end["reason"], end["tool"], end["place"]) == (
+        "error", 409, own_page.REASON, steps[-1][0], place), end
+    return end["text"]
+
+
+def approve(session, rid, card):  # noqa: F811
+    respond(session[1], rid, "approval", card, approve=True)
+    end = wait(session[1], rid, "done", "failed")
+    assert end["state"] == "done", end["events"][-1]
+
+
+def missed(session, project, ids):  # noqa: F811
+    """The first photo is good, the second a defect that a finished model called good."""
+    app, client = session
+    base = f"{API}/{project}"
+    for pid, label in zip(ids, ["OK", "NG"]):
+        client.patch(f"{base}/photos/{pid}", json=dict(label=label, revision=0)).raise_for_status()
+    client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+    directory = project_of(app.state.core, project)
+    with store.transaction(directory) as state:
+        store.add_job(state, "model", "training", last_state="done", validationOnly=True)
+        state["jobs"]["model"]["frozenResults"] = dict(
+            mistakes=[dict(photo=dict(id=ids[-1]), prediction="OK", truth="NG")])
+    return directory
+
+
+# ---------------------------------------------------------------- R148: a pass is given on the review screen
+
+def test_there_is_no_card_for_a_pass_of_a_photo(session, inspection_project):  # noqa: F811
+    """AD-1, AD-2: the page says that the photo was rejected before and draws the places the model marked."""
+    _, client = session
+    args, path, policy = inspection_project
+    said = dict(revision=0, policyRevision=policy)
+    place = dict(screen="photo", run=args["jid"], photo=1)
+
+    def ask(**body):
+        return no_card(session, args["project_id"], "사진을 합격으로 판정하십시오.", (
+            "review_inspection", dict(args, body=dict(decision="OK", **body))), **place)
+
+    sentence = ask()
+    assert sentence == own_page.photo_pass(args["jid"], 1, "점검용.png").detail
+    assert "‘점검용.png’" in sentence and "검토 화면에서" in sentence
+    client.post(path + "/photos/1/decision", json=dict(decision="NG", **said)).raise_for_status()
+    client.delete(path + "/photos/1/decision", params=dict(said, revision=1)).raise_for_status()
+    row, = client.get(path + "/photos").json()["items"]
+    assert row["rejectedBefore"] is True and row["decision"] is None   # the page asks a second time and says why
+    look(client, path, 1)
+    assert ask(override=True, revision=2, policyRevision=policy) == sentence
+    row, = client.get(path + "/photos").json()["items"]
+    assert row["decision"] is None and row["decisionRevision"] == 2
+
+
+def test_a_reject_and_its_undo_keep_their_cards(session, inspection_project):  # noqa: F811
+    _, client = session
+    args, path, policy = inspection_project
+    rid, card = propose(session, args["project_id"], "불합격으로 판정하십시오.", (
+        "review_inspection", dict(args, body=dict(decision="NG"))))
+    approve(session, rid, card)
+    rid, card = propose(session, args["project_id"], "판정을 되돌리십시오.", (
+        "undo_inspection", dict(args, revision=1, policyRevision=policy)))
+    approve(session, rid, card)
+    row, = client.get(path + "/photos").json()["items"]
+    assert row["decision"] is None and row["decisionRevision"] == 2
+
+
+@pytest.mark.parametrize("percent", [0, 100])
+def test_the_sentence_does_not_tell_that_a_pass_waits(session, monkeypatch, percent):  # noqa: F811
+    """The first and the second person, before and after somebody passed the photo, get the same words."""
+    app, client = session
+    pid, base, run, summary, rows = held_run(app.state.core, client, monkeypatch, "합격 요청", ["a.png"])
+    client.put(base + "/review/settings", json=dict(secondCheckPercent=percent)).raise_for_status()
+    member = next(user["id"] for user in app.state.accounts.users() if user["username"] == "member")
+    client.put(base + "/access/assignment", json=dict(userId=member, role="inspector")).raise_for_status()
+    jid, photo = run.split("/")[-1], rows["a.png"]["id"]
+    said = set()
+    for first in (False, True):
+        client.headers.update(login(client, "admin"))
+        if first:
+            decide(client, run, summary, photo, "OK", 0, visibleMs=900).raise_for_status()
+        for who in ("admin", "member"):
+            client.headers.update(login(client, who))
+            for revision in (0, 1):
+                said.add(no_card(session, pid, "합격으로 판정하십시오.", ("review_inspection", dict(
+                    project_id=pid, jid=jid, pid=photo, body=dict(
+                        decision="OK", revision=revision, policyRevision=summary["policyRevision"]))),
+                    screen="photo", run=jid, photo=photo))
+    assert len(said) == 1
+
+
+@pytest.mark.parametrize("answer", ["합격", "불합격", "재검"])
+def test_there_is_no_card_for_a_pass_of_a_line_record(session, answer):  # noqa: F811
+    app, client = session
+    pid, base, project = goodbad(app.state.core, client, "라인 합격")
+    line_record(project, pid, "a" * 32, answer, 41)
+    sentence = no_card(session, pid, "라인 기록을 합격으로 확정하십시오.", (
+        "confirm_line", dict(project_id=pid, decision_id="a" * 32, body=dict(revision=0, verdict="OK"))),
+        screen="line", decision="a" * 32)
+    assert "‘part.png’" in sentence and "사진을 확인" in sentence
+    rid, card = propose(session, pid, "라인 기록을 불합격으로 확정하십시오.", (
+        "confirm_line", dict(project_id=pid, decision_id="a" * 32, body=dict(revision=0, verdict="NG"))))
+    if answer != "불합격":
+        approve(session, rid, card)
+    row, = client.get(base + "/decisions").json()["items"]
+    assert row["verdict"] == "불합격"
+
+
+def test_a_line_record_without_its_photo_names_the_part(session):  # noqa: F811
+    app, client = session
+    pid, _, project = goodbad(app.state.core, client, "사진 없는 라인 기록")
+    line_record(project, pid, "b" * 32, "재검", 42)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("delete from mes.field_images")
+        db.execute("update mes.decisions set body=json_set(body,'$.fieldImageAvailable',json('false'))")
+    assert "부품을 확인" in no_card(session, pid, "합격으로 확정하십시오.", (
+        "confirm_line", dict(project_id=pid, decision_id="b" * 32, body=dict(revision=0, verdict="OK"))),
+        screen="line", decision="b" * 32)
+
+
+@pytest.mark.parametrize("percent", [0, 100])
+def test_taking_a_reject_back_is_no_pass(session, monkeypatch, percent):  # noqa: F811
+    """A photo that a person passed, somebody rejected and that reject taken back is a re-check: its undo keeps a card.
+    The card says what the photo will be."""
+    app, client = session
+    pid, base, run, summary, rows = held_run(app.state.core, client, monkeypatch, "불합격 되돌리기", ["a.png"])
+    client.put(base + "/review/settings", json=dict(secondCheckPercent=percent)).raise_for_status()
+    photo, policy = rows["a.png"]["id"], summary["policyRevision"]
+    decide(client, run, summary, photo, "OK", 0, visibleMs=900).raise_for_status()
+    decide(client, run, summary, photo, "NG", 1, override=True).raise_for_status()
+    rid, card = propose(session, pid, "판정을 되돌리십시오.", ("undo_inspection", dict(
+        project_id=pid, jid=run.split("/")[-1], pid=photo, revision=2, policyRevision=policy)))
+    assert card["type"] == "approval" and card["target"]["review"]["reviewAfterUndo"] is True, card
+    approve(session, rid, card)
+    row, = client.get(run + "/photos").json()["items"]
+    assert row["decision"] is None and row["needsReview"] is True
+
+
+def test_an_undo_that_would_leave_a_pass_has_no_card_either(session, inspection_project, monkeypatch):  # noqa: F811
+    """No rule of today leaves one. The card asks what stands after the undo all the same, and so finds a later rule."""
+    _, client = session
+    args, path, policy = inspection_project
+    client.post(path + "/photos/1/decision", json=dict(
+        decision="NG", revision=0, policyRevision=policy)).raise_for_status()
+    real = decision_preview._inspection_after
+    monkeypatch.setattr(decision_preview, "_inspection_after", lambda *a, **k: (
+        lambda meta, out, waits: (meta, dict(out, decision="OK", needsReview=False), False))(*real(*a, **k)))
+    no_card(session, args["project_id"], "판정을 되돌리십시오.", (
+        "undo_inspection", dict(args, revision=1, policyRevision=policy)), screen="photo", run=args["jid"], photo=1)
+
+
+@pytest.mark.parametrize("answer", ["confirm", "dismiss"])
+def test_no_answer_to_a_region_brings_a_pass_back(session, inspection_project, answer):  # noqa: F811
+    _, client = session
+    args, path, _ = inspection_project
+    region = client.get(path + "/photos").json()["items"][0]["regionDecisions"][0]
+    rid, card = propose(session, args["project_id"], "영역을 확인하십시오.", (
+        "review_region", dict(args, index=0, body=dict(evidenceHash=region["evidenceHash"], decision=answer))))
+    approve(session, rid, card)
+    row, = client.get(path + "/photos").json()["items"]
+    assert row["decision"] != "OK" and (row.get("needsReview") or row["verdict"] != "OK"), row
+
+
+# ---------------------------------------------------------------- R148: other acts with the same effect
+
+def test_the_two_person_check_is_not_turned_off_over_waiting_passes(session, monkeypatch):  # noqa: F811
+    app, client = session
+    pid, base, run, summary, rows = held_run(app.state.core, client, monkeypatch, "두 사람 확인 끄기", ["a.png"])
+    client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    off = ("review_settings", dict(project_id=pid, body=dict(secondCheckPercent=0)))
+    _, card = propose(session, pid, "두 사람 확인을 끄십시오.", off)
+    assert card["type"] == "approval", card    # nothing waits: no part passes by it
+    decide(client, run, summary, rows["a.png"]["id"], "OK", 0, visibleMs=900).raise_for_status()
+    assert "1장" in no_card(session, pid, "두 사람 확인을 끄십시오.", off, screen="settings#second-check")
+    assert client.get(base + "/review/settings").json()["secondCheckPercent"] == 100
+
+
+def test_an_inspection_whose_reject_holds_other_passes_is_not_deleted_here(session, monkeypatch):  # noqa: F811
+    app, client = session
+    pid, base, run, _, _ = held_run(app.state.core, client, monkeypatch, "검사 삭제", ["a.png"])
+    jid = run.split("/")[-1]
+    client.post(run + "/archive", json={}).raise_for_status()
+    remove = ("delete_inspection", dict(project_id=pid, jid=jid))
+    _, card = propose(session, pid, "검사를 삭제하십시오.", remove)
+    assert card["type"] == "approval", card
+    with decision_records.connection(store.v2_dir(project_of(app.state.core, pid))) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,1,'other.png','picture','2026-12-24T00:00:00+00:00')",
+                   (f"{jid}-1", jid))
+    no_card(session, pid, "검사를 삭제하십시오.", remove, screen="operate/inspect")
+    assert client.get(run).status_code == 200
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_setting_that_brings_held_line_passes_back_has_no_card(session, monkeypatch, held):  # noqa: F811
+    """The upgrade could not tell the normal label, so the model's earlier passes of the line are re-checks until a
+    person names it. The page names it; the ledger then shows them as passes."""
+    app, client = session
+    pid, base, project = goodbad(app.state.core, client, "양품 이름표 확인")
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *args: dict(missed=0, defects=100, total=200))
+    if held:
+        line_record(project, pid, "c" * 32, "합격", 43)
+    with store.transaction(project) as state:
+        state.update(normal_label=None, normalLabelRequired=True)
+    choose = ("patch_project", dict(project_id=pid, body=dict(normalLabel="OK")))
+    if held:
+        assert client.get(base + "/decisions").json()["items"][0]["verdict"] == "재검"
+        no_card(session, pid, "양품 이름표를 OK로 정하십시오.", choose, screen="settings")
+        client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+        assert client.get(base + "/decisions").json()["items"][0]["verdict"] == "합격"
+    else:
+        _, card = propose(session, pid, "양품 이름표를 OK로 정하십시오.", choose)
+        assert card["type"] == "approval", card
+
+
+# ---------------------------------------------------------------- R148: the operating model and the exception
+
+def finished_model(session):  # noqa: F811
+    pid, project = detector(session)
+    with store.transaction(project) as state:
+        store.add_job(state, "job_abcd1234", "training", last_state="done")
+    return pid, project, "job_abcd1234"
+
+
+@pytest.mark.parametrize("missed", [0, 3])
+def test_there_is_no_card_for_a_designation(session, monkeypatch, missed):  # noqa: F811
+    """AD-4, AD-8: the page compares with the present model, and its reason is typed by a person."""
+    pid, project, mid = finished_model(session)
+    designation_facts(monkeypatch, dict(split="val", total=20, defects=10, missed=missed))
+    before = store.read_state(project)
+    sentence = no_card(session, pid, "새 모델을 운영 모델로 지정하십시오.", (
+        "activate_model", dict(model_id=mid, project_id=pid, body=dict(reason=INVENTED))), screen="operate/model")
+    assert "모델 번호 abcd12" in sentence and "직접 지정하십시오" in sentence and mid not in sentence
+    after = store.read_state(project)
+    assert after["activeModelId"] == before["activeModelId"]
+    assert after.get("designationHistory") == before.get("designationHistory")
+
+
+def test_a_release_of_the_exception_has_no_card_and_a_withdrawal_has_one(session):  # noqa: F811
+    pid, project, mid = finished_model(session)
+    for written in ({}, dict(writtenReason=INVENTED)):
+        assert "모델 번호 abcd12" in no_card(session, pid, "자동 합격 예외를 허용하십시오.", (
+            "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(enabled=True, **written))), screen="result")
+    _, card = propose(session, pid, "자동 합격 예외를 해제하십시오.", (
+        "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(enabled=False))))
+    assert card["type"] == "approval" and card["target"]["enabled"] is False, card
+
+
+@pytest.mark.parametrize(("tool", "body"), [("activate_model", {}), ("anomaly_auto_ok", dict(enabled=True))])
+def test_a_model_that_is_not_there_is_not_named(session, tool, body):  # noqa: F811
+    pid, _, _ = finished_model(session)
+    _, end = propose(session, pid, "모델을 바꾸십시오.", (tool, dict(model_id="job_none0000", project_id=pid, body=body)))
+    assert (end["type"], end["status"]) == ("error", 422) and end.get("place") is None, end
+
+
+def test_the_tools_say_that_a_person_does_it_on_the_page():
+    text = {name: line for area in tool_help.AREAS.values() for name, line in area.items()}
+    for name in ("review_inspection", "confirm_line", "activate_model", "anomaly_auto_ok"):
+        assert "Do not promise" in text[name], name
+    for name in ("review_inspection", "confirm_line", "activate_model"):
+        assert "a person" in text[name] and "link to" in text[name], name
+
+
+# ---------------------------------------------------------------- whose words the record holds
+
+@pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
+def test_a_missed_defect_does_not_become_good_in_the_providers_words(session, two_photos, tool):  # noqa: F811
+    project, ids = two_photos
+    directory = missed(session, project, ids)
+    body = dict(label="OK", reason=INVENTED)
+    target = (dict(project_id=project, body=dict(body, ids=ids)) if tool == "bulk_move"
+              else dict(project_id=project, photo_id=ids[-1], body=body))
+    _, end = propose(session, project, "사진의 이름표를 OK로 변경하십시오.",
+                     ("list_photos", dict(project_id=project, limit=2)), (tool, target))
+    assert (end["type"], end["status"], end["reason"]) == ("error", 422, "assistant_reason_not_given"), end
+    assert end["text"] == project_creation.NOT_OWN_WORDS
+    assert store.read_state(directory)["photos"][ids[-1]]["label"] == "NG"
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_question_to_an_expert_is_asked_in_the_persons_words(session, two_photos, answered):  # noqa: F811
+    """The provider's own sentence is refused; the same sentence written by the person in an answer is taken."""
+    project, ids = two_photos
+    app, client = session
+    steps = [("ask_user", dict(text="전문가에게 무엇을 물을까요?"))] if answered else []
+    rid, _ = start_journey(session, "첫 번째 사진의 전문가 확인을 요청하십시오.", [
+        *steps, ("flag_expert", dict(project_id=project, body=dict(photoId=ids[0], reason=INVENTED))),
+        ("final", {"text": "결과를 확인하십시오."})], project=project)
+    if answered:
+        respond(client, rid, "answer", wait(client, rid, "question")["events"][-1], answer="질문은 이렇습니다. " + INVENTED)
+    end = wait(client, rid, "approval", "failed")["events"][-1]
+    if not answered:
+        assert (end["status"], end["reason"]) == (422, "assistant_reason_not_given"), end
+        return
+    approve(session, rid, end)
+    asked, = review_claims.expert_requests(store.read_state(project_of(app.state.core, project)), ids[0]).values()
+    assert asked["reason"] == INVENTED
+
+
+@pytest.mark.parametrize("tool", sorted(project_creation.OWN_WORDS))
+def test_every_reason_of_the_table_has_to_be_said_by_the_person(tool):
+    from fastapi import HTTPException
+
+    body = {project_creation.OWN_WORDS[tool]: "표면에  스크래치가 있습니다."}
+    project_creation.require_own_words(tool, body, ["1번 사진을 바꾸십시오. 사유: 표면에 스크래치가 있습니다"])
+    project_creation.require_own_words(tool, body, ["사진을 바꾸십시오.", "표면에 스크래치가 있습니다."])
+    project_creation.require_own_words(tool, {}, ["사진을 바꾸십시오."])
+    for words in ([], ["사진을 바꾸십시오."], ["표면에", "스크래치가 있습니다."]):
+        with pytest.raises(HTTPException) as refused:
+            project_creation.require_own_words(tool, body, words)
+        assert (refused.value.status_code, refused.value.detail) == (422, project_creation.NOT_OWN_WORDS)
+    with pytest.raises(HTTPException):
+        project_creation.require_own_words(tool, {project_creation.OWN_WORDS[tool]: " . "}, ["사진을 바꾸십시오."])
+
+
+# ---------------------------------------------------------------- which photos, and which rule
+
+def test_the_card_of_a_bulk_change_names_its_photos(session, two_photos):  # noqa: F811
+    project, ids = two_photos
+    _, card = propose(session, project, "사진 두 장의 이름표를 재검토로 바꾸십시오.",
+                      ("list_photos", dict(project_id=project, limit=2)),
+                      ("bulk_move", dict(project_id=project, body=dict(ids=ids, label="재검토"))))
+    assert card["type"] == "approval" and card["target"]["classChange"]["photoCount"] == 2, card
+    assert set(card["target"]["ids"]) == set(card["target"]["photoNames"]) == set(ids)   # as the card of a deletion does
+    assert set(card["target"]["photoNames"].values()) == {"first.png", "next.png"}
+
+
+@gap("AD-6", "the card of a bulk change does not say how many missed defects become good")
+def test_the_card_of_a_bulk_change_counts_the_missed_defects(session, two_photos):  # noqa: F811
+    project, ids = two_photos
+    missed(session, project, ids)
+    reason = "원본에서 조명 반사를 확인했습니다."
+    _, card = propose(session, project, "사진의 이름표를 OK로 변경하십시오. 사유는 다음과 같습니다. " + reason,
+                      ("list_photos", dict(project_id=project, limit=2)),
+                      ("bulk_move", dict(project_id=project, body=dict(ids=ids, label="OK", reason=reason))))
+    if card["type"] != "approval":
+        return    # refused before the card: nobody is asked to approve it
+    change = card["target"]["classChange"]
+    assert change["changes"] == [{"from": "NG", "to": "OK", "count": 1}]
+    if change.get("missedDefects") != 1:
+        raise Gap(change)
+
+
+# (task, looser than .5, stricter than .5)
+TASKS = [("classification", .4, .6), ("detection", .6, .4), ("segmentation", .6, .4), ("anomaly", .6, .4)]
+REFUSED = ("classification", "detection")   # by the server; the other two are set on their result page
+
+
+@pytest.mark.parametrize(("task", "looser", "stricter"), TASKS)
+def test_the_route_refuses_a_looser_rule_where_no_page_offers_one(session, task, looser, stricter):  # noqa: F811
+    _, client = session
+    assert verdict.looser_threshold(task, .5, looser) and not verdict.looser_threshold(task, .5, stricter)
+    assert not verdict.looser_threshold(task, .5, .5)
+    url = f"{API}/" + client.post(API, json=dict(name="판정 기준", task=task, reviewThreshold=.5)).json()["id"]
+    reply = client.patch(url, json=dict(reviewThreshold=looser, name="바꾼 이름"))
+    if task in REFUSED:
+        assert (reply.status_code, reply.json()["code"]) == (422, "looser_pass_rule"), reply.text
+        now = client.get(url).json()
+        assert (now["reviewThreshold"], now["name"]) == (.5, "판정 기준")   # nothing of the change is stored
+        assert client.patch(url, json=dict(reviewThreshold=.5)).status_code == 200
+    else:
+        assert reply.status_code == 200, reply.text
+        client.patch(url, json=dict(reviewThreshold=.5)).raise_for_status()
+    assert client.patch(url, json=dict(reviewThreshold=stricter)).json()["reviewThreshold"] == stricter
+
+
+@pytest.mark.parametrize(("task", "looser", "stricter"), TASKS)
+def test_a_card_makes_the_rule_stricter_and_never_looser(session, task, looser, stricter):  # noqa: F811
+    """AD-7. In every task the run names the result page, and the stricter value keeps its card."""
+    _, client = session
+    project = client.post(API, json=dict(name="판정 기준", task=task, reviewThreshold=.5)).json()["id"]
+
+    def step(value):
+        return "patch_project", dict(project_id=project, body=dict(reviewThreshold=value))
+
+    sentence = no_card(session, project, f"판정 기준을 {looser}으로 바꾸십시오.", step(looser), screen="result")
+    assert sentence == (routes.LOOSER_RULE if task in REFUSED else own_page.looser_rule().detail)
+    assert client.get(f"{API}/{project}").json()["reviewThreshold"] == .5
+    rid, card = propose(session, project, f"판정 기준을 {stricter}으로 바꾸십시오.", step(stricter))
+    approve(session, rid, card)
+    assert client.get(f"{API}/{project}").json()["reviewThreshold"] == stricter
+
+
+@pytest.mark.parametrize(("task", "looser", "stricter"), TASKS)
+def test_a_reset_is_measured_by_the_default_it_returns_to(session, monkeypatch, task, looser, stricter):  # noqa: F811
+    _, client = session
+    default = .5
+    monkeypatch.setattr(routes, "default_review_threshold", lambda *args, **kw: default)
+    for stored, easier in ((stricter, True), (looser, False)):
+        made = client.post(API, json=dict(name=f"초기화 {stored}", task=task, reviewThreshold=stored)).json()["id"]
+        reset = ("patch_project", dict(project_id=made, body=dict(reviewThreshold=None)))
+        if easier:
+            assert no_card(session, made, "판정 기준을 기본값으로 되돌리십시오.", reset, screen="result") == (
+                routes.LOOSER_RESET if task in REFUSED else own_page.looser_rule().detail)
+        else:
+            _, card = propose(session, made, "판정 기준을 기본값으로 되돌리십시오.", reset)
+            assert card["type"] == "approval", card
+        reply = client.patch(f"{API}/{made}", json=dict(reviewThreshold=None))
+        assert reply.status_code == (422 if easier and task in REFUSED else 200), reply.text
+
+
+# ---------------------------------------------------------------- where the second person's word is given
+
+def test_the_second_persons_word_is_refused_in_the_function_that_prepares_a_card(session, two_photos):  # noqa: F811
+    """A later merge brings another refusal to the same place of ``sensitive_target``. Both have to stay: a side that is
+    taken alone loses this one."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(Runtime.sensitive_target)))
+    assert [node for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr == "require_own_screen"]
+    project, _ = two_photos
+    for body in (dict(action="agree"), dict(action="disagree"), dict(action="decide", verdict="OK"),
+                 dict(action="decide", verdict="NG")):
+        rid, end = propose(session, project, "두 번째 확인을 기록하십시오.", ("review_action", dict(
+            project_id=project, body=dict(body, item="second/inspection/" + "a" * 32 + "/1"))))
+        assert (end["type"], end["status"], end["text"]) == ("error", 409, decision_preview.OWN_SCREEN_ONLY), end

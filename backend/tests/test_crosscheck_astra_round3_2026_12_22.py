@@ -259,38 +259,6 @@ def test_prelabel_expands_after_approval(session, prelabel_project, monkeypatch)
     assert end["events"][-1]["status"] in (409, 412)
 
 
-def test_field_comparison_changes_inside_designation(session, monkeypatch):
-    from backend.api.v2 import drift_reference, field_learning
-
-    app, client = session
-    pid, _, project = goodbad(app.state.core, client, "고정 평가")
-    mid = "job_abcd1234"
-    facts = dict(total=2, trial=0, defects=1, missed=0, heldMissed=0,
-                 goods=0, overcalls=None, review=0, unavailable=1)
-    with store.transaction(project) as state:
-        store.add_job(state, mid, "training", last_state="done")
-        state["fieldComparisons"] = {mid: dict(activeModelId=state["activeModelId"], facts={mid: facts})}
-    monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
-    monkeypatch.setattr(designation, "validation_facts", lambda *args: dict(defects=20, missed=0))
-    monkeypatch.setattr(field_learning, "holdout_summary", lambda *args: dict(count=2, unavailable=0, unverified=0))
-    rid, card = propose(session, pid, "activate_model", model_id=mid, body=dict(reason="재평가"))
-    assert "현장 고정 평가 · 불량 1장 · 놓친 불량 0장" in card["target"]["writeChange"]["lines"]
-
-    def finish_comparison(*args):
-        # 최종 평가 조회 뒤 지정 잠금을 얻기 전에 별도 비교가 완료됩니다.
-        with store.transaction(project) as fresh:
-            fresh["fieldComparisons"][mid]["facts"][mid].update(defects=2, missed=1, unavailable=0)
-
-    monkeypatch.setattr(drift_reference, "build", finish_comparison)
-    end = finish(client, rid, card)
-    state = store.read_state(project)
-    assert state["fieldComparisons"][mid]["facts"][mid]["missed"] == 1, end["events"][-1]
-    if state["activeModelId"] == mid:
-        assert state["designationHistory"][-1]["candidateField"]["missed"] == 0
-        raise Difference((0, 1))
-    assert end["events"][-1]["status"] in (409, 412)
-
-
 def test_waiting_count_does_not_drop_unreadable_photo(session, monkeypatch):
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "대기 원본", ["a.png"])
@@ -300,13 +268,10 @@ def test_waiting_count_does_not_drop_unreadable_photo(session, monkeypatch):
     (inspection.home(project) / run.split("/")[-1] / "1").unlink()
     row, = client.get(base + "/decisions").json()["items"]
     assert row["secondCheck"] == "pending"
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
-    if card["type"] == "error":
-        assert card["status"] in (409, 422)
-        return
-    decline(client, rid, card)
-    if card["target"]["waitingChecks"]["inspections"] == 0:
-        raise Difference(("pending", 0))
+    # R148: no card turns the check off while a pass waits. The sentence counts the photo that cannot be read as well.
+    _, end = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
+    if end["type"] != "error" or end["reason"] != "assistant_own_page" or "사진 1장" not in end["text"]:
+        raise Difference(end)
 
 
 def test_removal_counts_training_originals(session):
@@ -332,18 +297,6 @@ def test_removal_counts_training_originals(session):
     assert not original.exists()
     if 1 not in [v for k, v in counts.items() if "original" in k.lower()]:
         raise Difference(counts)
-
-
-def test_colliding_model_numbers():
-    from backend.assistant.designation_preview import lines
-
-    view = designation.DesignationPreview(
-        modelId="job_" + "a" * 32, currentModelId="job_" + "a" * 31 + "b",
-        modelDisplayName="검사", currentModelDisplayName="검사", rollback=False, alreadyDesignated=False,
-        candidate=None, current=None, warning=None, reasonRequired=False, fieldComparisonRequired=False)
-    before, after, *_ = lines(view)
-    if before.split(" · ", 1)[1] == after.split(" · ", 1)[1]:
-        raise Difference((before, after))
 
 
 def test_restart_after_approval_before_dispatch(session, monkeypatch, tmp_path):
@@ -696,33 +649,6 @@ def test_late_split_edit_after_import(session, monkeypatch, tool):
         assert db.execute("select count(*) from snapshots").fetchone()[0] == 0
 
 
-def test_line_pass_card_reports_pending(session):
-    import hashlib
-
-    app, client = session
-    pid, base, project = goodbad(app.state.core, client, "라인 대기")
-    client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    data, did = png(), "c" * 32
-    digest = hashlib.sha256(data).hexdigest()
-    item = dict(decisionId=did, source="api", project=pid, time="2026-12-10T00:00:00+00:00",
-                modelId="model", modelVersion=None, policyVersion=None, name="part.png", photoHash=digest,
-                overrideHistory=[], policy={}, regions=[], reasons=[], verdict="재검", fieldImageAvailable=True)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
-        db.execute("insert into mes.field_images values(?,?)", (digest, data))
-        decision_records.save(db, item)
-    rid, card = propose(session, pid, "confirm_line", decision_id=did, body=dict(revision=0, verdict="OK"))
-    assert card["target"]["review"]["imageAvailable"]
-    end = finish(client, rid, card, visibleMs=800)
-    assert end["state"] == "done", end["events"][-1]
-    with decision_records.preview_connection(store.v2_dir(project)) as db:
-        row = json.loads(db.execute("select body from mes.decisions where id=?", (did,)).fetchone()[0])
-    assert row["verdict"] == "재검" and row["lineSecondCheck"]["state"] == "pending"
-    # 2026-12-24: the card says that only two people make a pass, and no longer forecasts the state of the record.
-    if card["target"]["review"].get("needsTwoPeople") is not True:
-        raise Difference(("OK", row["verdict"], "pending"))
-
-
 def test_legacy_copy_with_old_pointer_is_trial(session, inspection_project, tmp_path):
     import shutil
 
@@ -826,7 +752,7 @@ def test_new_photo_tag_between_last_read_and_write(session, monkeypatch, tool):
         assert db.execute("select tag from photo_tags").fetchone() == ("재확인",)
 
 
-def test_declining_first_designation_does_not_freeze_results(session, monkeypatch):
+def test_asking_for_a_first_designation_does_not_freeze_results(session, monkeypatch):
     _, client = session
     pid, project = detector(session)
     mid = "job_abcd1234"
@@ -835,8 +761,8 @@ def test_declining_first_designation_does_not_freeze_results(session, monkeypatc
                       resultSummary=dict(split="test", total=3, correct=2, mistakes=[]))
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     assert "frozenResults" not in store.job_entry(project, mid)
-    rid, card = propose(session, pid, "activate_model", model_id=mid, body=dict(reason="평가 확인"))
-    decline(client, rid, card)
+    _, end = propose(session, pid, "activate_model", model_id=mid, body=dict(reason="평가 확인"))
+    assert (end["type"], end["reason"]) == ("error", "assistant_own_page"), end   # R148: a person designates on the page
     assert store.metadata(project)[0]["activeModelId"] != mid
     frozen = store.job_entry(project, mid).get("frozenResults")
     if frozen:

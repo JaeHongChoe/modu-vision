@@ -862,7 +862,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
                                          expectedRevision=revision))
             response.raise_for_status()
         elif change == "rule":
-            api.patch(base, json={"reviewThreshold": .8}).raise_for_status()
+            api.patch(base, json={"reviewThreshold": .4}).raise_for_status()
         elif change == "evaluation":
             with store.edit_job(project, model) as entry:
                 entry["resultSummary"]["photosWithMatchedDefect"] = 29

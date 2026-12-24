@@ -435,6 +435,25 @@ CONDITIONS = (
 )
 
 
+def line_passes_return(project, now, then):
+    """Would a pass that the model gave on the line, held under the settings ``now``, be one again under ``then``? Asked
+    before the assistant offers a change of the settings. A photo of an inspection never returns so: its settings are
+    compared by their numbers (``_settings``), while a line record is asked what a new request would be."""
+    from . import decision_records
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return False
+    with decision_records.connection(directory) as db:
+        # What the line's conditions read of a record is its model and its policy: one of each kind answers for all.
+        rows = db.execute("select body from mes.decisions where json_valid(body) and "
+                          "json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')=? "
+                          "group by json_extract(body,'$.modelId'),json_extract(body,'$.policy')",
+                          (verdicts.LABEL["OK"],)).fetchall()
+        before, after = Stops(project, now, db), Stops(project, then, db)
+        return any(before.reason(record) and not after.reason(record) for record in (json.loads(row[0]) for row in rows))
+
+
 def picture(path):
     """The identity of a photo whose inspection kept none (an earlier version), read from the photo itself."""
     found = path.stat()

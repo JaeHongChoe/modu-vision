@@ -56,6 +56,7 @@ export function projectChanges(target: ApprovalItem['target']) {
     if (before === null || after === null) return null;
     rows.push(copy.change(copy.fields[key as keyof typeof copy.fields], before, after));
   }
+  if (typeof changes.normalLabel === 'string') rows.push(copy.normalEffect);
   if (Object.hasOwn(changes, 'missRateTarget')) rows.push(copy.missEffect);
   if (Object.hasOwn(changes, 'targetReviewShare')) rows.push(copy.shareEffect);
   return rows.length ? rows : null;

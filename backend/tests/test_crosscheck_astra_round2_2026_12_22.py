@@ -36,11 +36,11 @@ def require(condition, evidence):
 
 def decision(session, args, policy):
     return propose(session, args["project_id"], "review_inspection", jid=args["jid"], pid=args["pid"],
-                   body=dict(decision="OK", revision=0, policyRevision=policy))
+                   body=dict(decision="NG", revision=0, policyRevision=policy))
 
 
 @pytest.mark.parametrize("change", ["rule", "sampling", "blind"])
-def test_late_policy_cannot_release_photo(session, inspection_project, monkeypatch, change):
+def test_late_policy_cannot_be_answered_by_an_older_card(session, inspection_project, monkeypatch, change):
     app, client = session
     args, path, policy = inspection_project
     base = f"{API}/{args['project_id']}"
@@ -60,7 +60,7 @@ def test_late_policy_cannot_release_photo(session, inspection_project, monkeypat
     assert seen == ["review_inspection"]
     saved, = client.get(path + "/photos").json()["items"]
     if end["state"] == "done":
-        assert saved["decision"] == "OK"
+        assert saved["decision"] == "NG"
     require(saved["decision"] is None, (change, saved["decision"], saved.get("secondCheck")))
     assert end["events"][-1]["status"] in (409, 412)
 
@@ -126,34 +126,9 @@ def test_current_rule_is_usable_after_model_hold(session, inspection_project):
             return
         assert card["status"] == 412, card
         attempts.append(card["text"])
-    client.post(path + "/photos/1/decision", json=dict(decision="OK", revision=0, policyRevision=latest,
+    client.post(path + "/photos/1/decision", json=dict(decision="NG", revision=0, policyRevision=latest,
                                                        visibleMs=800)).raise_for_status()
     raise Difference(attempts)
-
-
-@pytest.mark.parametrize("when", ["before_recheck", "after_recheck"])
-def test_designation_evidence_saved_as_reviewed(session, monkeypatch, when):
-    app, client = session
-    pid, _, project = goodbad(app.state.core, client, "지정 근거")
-    with store.transaction(project) as state:
-        store.add_job(state, "model_b", "training", last_state="done")
-    facts = dict(defects=20, total=40, missed=0, split="val")
-    designation_facts(monkeypatch, facts)
-    rid, card = propose(session, pid, "activate_model", model_id="model_b", body=dict(reason="평가 확인"))
-    shown = card["target"]["writeChange"]["lines"]
-    assert any("놓친 불량 0장" in line for line in shown)
-    if when == "before_recheck":
-        facts.update(total=120, split="test")
-    else:
-        seen = interleaved(app, monkeypatch, "activate_model", lambda: facts.update(missed=7))
-    end = finish(client, rid, card)
-    if when == "after_recheck":
-        assert seen == ["activate_model"]
-    state = store.read_state(project)
-    if state["activeModelId"] == "model_b":
-        assert state["designationHistory"][-1]["validation"] == facts
-        raise Difference((shown, facts))
-    assert state["activeModelId"] == "model" and end["events"][-1]["status"] in (409, 412)
 
 
 def detector(session):
@@ -343,20 +318,13 @@ def test_removal_includes_excluded_originals(session):
             (card["projectPhotoCount"], card["target"]["removal"]))
 
 
-@pytest.mark.parametrize("tool", ["activate_model", "set_recipe", "describe_model", "patch_photo"])
+@pytest.mark.parametrize("tool", ["set_recipe", "describe_model", "patch_photo"])
 def test_competing_owner_write_survives_admin_approval(session, monkeypatch, tool):
     app, client = session
     pid, base, project = goodbad(app.state.core, client, "동시 변경")
     member = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     client.put(base + "/access/owner", json=dict(userId=member)).raise_for_status()
-    if tool == "activate_model":
-        with store.transaction(project) as state:
-            for model in ("model_b", "model_c"):
-                store.add_job(state, model, "training", last_state="done")
-        designation_facts(monkeypatch, dict(defects=20, missed=0))
-        rid, card = propose(session, pid, tool, model_id="model_b", body=dict(reason="평가 확인"))
-        request = ("PUT", "/models/model_c/active", dict(reason="재지정"))
-    elif tool == "set_recipe":
+    if tool == "set_recipe":
         rid, card = propose(session, pid, "set_enhancement_recipe", body=dict(recipe=dict(name="기존", method="denoise")))
         request = ("PUT", "/enhancement/recipe", dict(recipe=dict(name="변경", method="clahe")))
     elif tool == "describe_model":
@@ -376,9 +344,7 @@ def test_competing_owner_write_survives_admin_approval(session, monkeypatch, too
         end = finish(client, rid, card)
     assert seen == [tool] and end["events"][-1]["status"] == 412, end["events"][-1]
     state = store.read_state(project)
-    if tool == "activate_model":
-        assert state["activeModelId"] == "model_c"
-    elif tool == "set_recipe":
+    if tool == "set_recipe":
         assert state["enhancementRecipe"]["name"] == "변경"
     elif tool == "describe_model":
         assert state["jobs"]["model"]["note"] == "변경"
@@ -422,7 +388,7 @@ def test_restart_interrupts_pending_card(session, tmp_path):
     assert client.get(f"{API}/{pid}/review/settings").json()["secondCheckPercent"] == 0
 
 
-def test_declining_designation_cannot_install_a_model(session, monkeypatch):
+def test_asking_for_a_designation_cannot_install_a_model(session, monkeypatch):
     from backend.api.v2 import designation
 
     app, client = session
@@ -435,32 +401,12 @@ def test_declining_designation_cannot_install_a_model(session, monkeypatch):
     monkeypatch.setattr(routes, "_model", lambda *args: {})
     monkeypatch.setattr(designation, "validation_facts", lambda *args: dict(defects=20, missed=0))
     assert not store.metadata(project)[0].get("activeModelId")
-    rid, card = propose(session, pid, "activate_model", model_id="job_abc12345", body=dict(reason="평가 확인"))
-    assert card["type"] == "approval", card
-    respond(client, rid, "approval", card, approve=False)
-    assert wait(client, rid, "failed")["events"][-1]["status"] == 403
+    _, end = propose(session, pid, "activate_model", model_id="job_abc12345", body=dict(reason="평가 확인"))
+    assert (end["type"], end["reason"]) == ("error", "assistant_own_page"), end   # R148: a person designates on the page
     state = store.metadata(project)[0]
     if state.get("activeModelId"):
         assert state["designationHistory"][-1]["origin"] == "migration"
         raise Difference(state["activeModelId"])
-
-
-def test_held_out_split_is_not_called_validation():
-    from backend.api.v2 import designation
-    from backend.assistant.designation_preview import lines
-
-    facts = designation.summarize(dict(task="anomaly"), {}, dict(photos=[
-        dict(split="val", label="defect", score=.9, verdictAtThreshold="NG"),
-        dict(split="test", label="defect", score=.1, verdictAtThreshold="OK"),
-    ]))
-    assert facts["split"] == "test" and facts["missed"] == 1
-    view = designation.DesignationPreview(
-        modelId="job_abc12345", modelDisplayName="지정 후보", currentModelId=None, currentModelDisplayName=None,
-        rollback=False, alreadyDesignated=False, candidate=facts, current=None, warning="missed_defects",
-        reasonRequired=True, fieldComparisonRequired=False)
-    shown = lines(view)
-    require(any("시험" in line and "놓친 불량 1장" in line for line in shown)
-            and not any("검증" in line and "놓친 불량 1장" in line for line in shown), shown)
 
 
 def test_blind_rejection_names_the_action(session, monkeypatch):
@@ -511,7 +457,7 @@ def test_sampling_and_unknown_state_are_bound_for_each_start(task):
                 assert baseline != approval_revision.revision(dict(state, **{key: 1})), (tool, key)
 
 
-def test_same_display_names_still_identify_both_models(session, monkeypatch):
+def test_a_shared_display_name_still_identifies_the_model(session, monkeypatch):
     from backend.api.v2 import designation
 
     _, client = session
@@ -521,12 +467,10 @@ def test_same_display_names_still_identify_both_models(session, monkeypatch):
         store.add_job(state, "job_abc12345", "training", last_state="done", displayName="표면 검사")
     monkeypatch.setattr(routes, "_model", lambda *args: {})
     monkeypatch.setattr(designation, "validation_facts", lambda *args: dict(defects=20, missed=0))
-    rid, card = propose(session, pid, "activate_model", model_id="job_abc12345", body=dict(reason="평가 확인"))
-    assert card["type"] == "approval", card
-    lines = card["target"]["writeChange"]["lines"]
-    assert values(card)["model_id"]["value"] == "job_abc12345"
-    respond(client, rid, "approval", card, approve=False)
-    require("bcad12" in str(card["target"]) and "abc123" in str(lines), lines)
+    # R148: no card; the sentence that names the model tells the two apart by the number.
+    _, end = propose(session, pid, "activate_model", model_id="job_abc12345", body=dict(reason="평가 확인"))
+    assert (end["type"], end["reason"]) == ("error", "assistant_own_page"), end
+    require("표면 검사" in end["text"] and "모델 번호 abc123" in end["text"], end["text"])
 
 
 def test_legacy_trial_does_not_become_operating_inspection(session, inspection_project, pair):

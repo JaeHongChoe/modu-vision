@@ -469,16 +469,24 @@ def test_predict_without_a_normal_class_returns_the_top_label_and_no_verdict(ser
     assert body["verdict"] is None  # no class is a recognised normal class
 
 
+def stored_threshold(app, project, value):
+    """Prepare a project whose stored threshold is ``value``. The route takes none that makes a pass easier."""
+    from backend.api.v2 import store
+    folder, = Path(app.state.project_dir).glob(f"*-{project}")
+    with store.transaction({"project_dir": str(folder), "task": "classification"}) as state:
+        state["review_threshold"] = value
+
+
 def test_predict_holds_a_normal_top_label_without_prospective_evidence(server, trained):
     app, api = server
     project, model = trained
-    assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0}).status_code == 200
+    stored_threshold(app, project, 0)   # the route takes no looser rule
     try:
         body = api.post(f"/api/v2/projects/{project}/models/{model}/predict",
                         files={"file": ("new.png", png(dot=201), "image/png")}).json()
         assert body["verdict"] == ("REVIEW" if body["prediction"] == "OK" else "NG")
     finally:
-        api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None})
+        stored_threshold(app, project, None)
 
 
 def test_wrapper_folder_is_stripped_despite_hidden_and_non_image_files(server):
@@ -808,9 +816,13 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     # Review below the threshold
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0.99}).json()["reviewThreshold"] == 0.99
     assert judge()["verdict"] == "REVIEW"
-    assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None}).json()["reviewThreshold"] == 0.6
+    # The default is looser than .99: a reset is refused as any looser value is.
+    reset = api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None})
+    assert (reset.status_code, reset.json()["code"]) == (422, "looser_pass_rule")
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 1.5}).status_code == 422
-    api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0})
+    stored_threshold(app, project, None)
+    assert api.get(f"/api/v2/projects/{project}").json()["reviewThreshold"] == 0.6
+    stored_threshold(app, project, 0)
     # Renaming the normal label keeps the role, also for the model trained with the old name
     renamed = api.patch(f"/api/v2/projects/{project}/labels/좋음", json={"name": "합격"})
     assert renamed.json()["normalLabel"] == "합격"
