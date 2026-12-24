@@ -2,6 +2,7 @@ import { relabelWrong, resultInspection } from '../e2e/result-actions';
 import type { ModelResultsResponse, ModelsResponse } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
 import type { AnomalyResults } from '../src/api/anomaly';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   statSync,
@@ -1381,6 +1382,14 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
     !available,
     'MODU_ANOMALY_PYTHON and MODU_ANOMALY_WEIGHTS must point to the Anomalib interpreter and pinned weights',
   );
+  // 특징 엔진만 있는 서버도 같은 변수로 실행기를 지정한다. 파일이 있는지가 아니라 실행기에 패키지가 있는지를 묻는다.
+  const asked = spawnSync(process.env.MODU_ANOMALY_PYTHON!, ['-I', '-c', 'import anomalib'], {
+    stdio: 'ignore',
+    timeout: 30_000,
+  });
+  // 실행하지 못했거나 답이 늦으면 패키지가 없다고 단정하지 않고 실패로 알린다
+  if (asked.error) throw asked.error;
+  test.skip(asked.status !== 0, 'the interpreter in MODU_ANOMALY_PYTHON has no anomalib');
   test.setTimeout(360_000);
   const leaks = watchForToken(page);
   await page.goto('/');
