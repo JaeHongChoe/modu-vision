@@ -68,7 +68,7 @@ describe('classificationWarnings', () => {
     expect(w[0]?.body).toContain("'양품' 406장, '불량' 32장으로 약 13배 차이입니다.");
     expect(w[0]?.body).toContain('불량을 양품으로 판정하기 쉬운 모델이 됩니다');
     expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
-    // 정상 이름표를 모르면 불량이라고 단정하지 않는다
+    // 양품 이름표를 모르면 불량이라고 단정하지 않는다
     expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을 놓치기 쉬운 모델");
     // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
     expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(
