@@ -381,10 +381,10 @@ export function LineReview({ project, decisionId }: { project: Project; decision
               </div>
               {noPhoto ? (
                 <div className="stack-sm">
-                  <p>{M.noPhoto.rule}</p>
+                  <p className="small">{M.noPhoto.rule}</p>
                   {!saved && (
                     <>
-                      {item.secondCheckOn && <p>{M.noPhoto.secondCheck}</p>}
+                      {item.secondCheckOn && <p className="small">{M.noPhoto.secondCheck}</p>}
                       <label className="check">
                         <input
                           type="checkbox"
