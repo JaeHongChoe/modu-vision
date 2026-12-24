@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -1354,6 +1355,19 @@ def apply(project, model_id, state, facts):
     return dict(facts, fieldConfig=config, fieldEvidence=field, missRateTarget=config["target"]) | gate
 
 
+def _frozen_input(name, family):
+    """Where a training photo named by an older anomaly recipe lies in this project, or None.
+
+    The recipe is part of what the model is known by, so a move of the server leaves its paths as they were written.
+    The part before ``v2/family-inputs`` is only a place. What is behind it is proven by ``excluded_inputs``."""
+    parts = os.fspath(name).replace(os.sep, "/").split("/")
+    at = max((n for n in range(1, len(parts)) if parts[n - 1:n + 1] == ["v2", "family-inputs"]), default=None)
+    rest = parts[at + 1:] if at else []
+    if not Path(name).is_absolute() or len(rest) < 2 or {"", ".", ".."} & set(rest):
+        return None
+    return family.joinpath(*rest)
+
+
 def excluded_inputs(project, model_id):
     from . import model_manifests
     from .errors import ApiV2Error
@@ -1374,11 +1388,11 @@ def excluded_inputs(project, model_id):
         if recipe.is_file() and not recipe.is_symlink():
             try:
                 saved = json.loads(recipe.read_text(encoding="utf-8"))
-                paths = [Path(name) for name in saved.get("paths", [])]
                 # Older anomaly recipes reference the content-addressed photos.json
                 # frozen before training. Verify the directory digest and train set.
                 family = Path(project["project_dir"]).resolve() / "v2" / "family-inputs"
-                if paths and all(p.is_relative_to(family) and len(p.relative_to(family).parts) >= 2 for p in paths):
+                paths = [_frozen_input(name, family) for name in saved.get("paths", [])]
+                if paths and all(paths):
                     snapshot = family / paths[0].relative_to(family).parts[0]
                     manifest = snapshot / "photos.json"
                     if not snapshot.is_symlink() and manifest.is_file() and not manifest.is_symlink():

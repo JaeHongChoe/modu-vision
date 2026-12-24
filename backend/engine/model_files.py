@@ -80,6 +80,13 @@ def _external(path, data=None, digest=None):
     return names
 
 
+def is_setting(parts):
+    """Whether ``projects/<project>/<parts>`` is a settings file of a model's identity. A move of the data folder leaves
+    it byte for byte as it is, with the paths it holds: they say where the model was trained, and no engine follows
+    them."""
+    return len(parts) == 3 and parts[0] == "models" and parts[2] in SETTINGS
+
+
 def _inside(root, name):
     """The path of an external tensor file inside the model folder, or None."""
     if os.path.isabs(name):
