@@ -510,10 +510,18 @@ function ResultCard({
         </p>
       )}
       {!labelMode && result.classes.some((row) => row.missedBySecond > 0) && (
-        <WarningBox tone="warn" title={C.missedByMeTitle} body={(result.imported ? IM : C).missedByMe} />
+        <WarningBox
+          tone="warn"
+          title={C.missedByMeTitle}
+          body={(result.imported ? IM : C).missedByMe}
+        />
       )}
       {difference === 'second' && (
-        <WarningBox tone="warn" title={R.checkFirst} body={(result.imported ? IM : R).checkFirstBody} />
+        <WarningBox
+          tone="warn"
+          title={R.checkFirst}
+          body={(result.imported ? IM : R).checkFirstBody}
+        />
       )}
       {difference === 'labels' && (
         <WarningBox tone="warn" title={R.different} body={R.differentBody} />

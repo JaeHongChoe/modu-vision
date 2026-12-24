@@ -111,6 +111,8 @@ def test_marks_stay_as_they_are_for_everybody(team, task, kind):  # noqa: F811
 
 def test_the_second_check_returns_no_label_under_an_open_request(ordinary):
     _, client, _, base, project, photo, _ = ordinary
+    with store.transaction(project) as state:   # a label somebody confirmed on the screen
+        state["photos"][photo["id"]].update(reviewedBy="admin", reviewedAt="2026-12-24T00:00:00+00:00")
     as_user(client, "admin")
     client.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     as_user(client, "member")

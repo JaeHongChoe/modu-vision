@@ -259,6 +259,13 @@ g.lq-mark {
 .lq-reduced p {
   margin: 0;
 }
+/* 낮은 창에서 맡은 확인 띠의 안내: 크게 보기의 띠는 창의 28%까지라 두 줄이면 단추가 잘린다 */
+@media (max-height: 800px) {
+  .claim-bar .lq-reduced {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+}
 .lq-extra {
   border: 0;
   margin: 0;

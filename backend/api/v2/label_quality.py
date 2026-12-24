@@ -597,8 +597,6 @@ def check_decision(project, state, row, body):
                          "일치 점수가 기준보다 낮거나 한쪽에만 있는 결함이 있습니다. 동의하는 이유를 의견에 적으십시오.")
     if body.action == "agree":
         answer = getattr(body, "extraMarks", None)
-        if project["task"] in ("classification", "anomaly") and photo.get("label") is None:
-            raise ApiV2Error(409, "label_missing", "이름표가 없는 사진에는 동의할 수 없습니다. 목록을 새로 고치십시오.")
         if record["secondOnly"] and answer is None:
             raise ApiV2Error(422, "second_marks_unanswered",
                              "내가 표시한 불량이 이름표에 없습니다. 이름표에 더할지, 내 표시가 틀렸는지 고르십시오.",

@@ -328,7 +328,8 @@ for (const size of SIZES) {
       const other = /p[13]\.png/.test(photo) ? '정상' : '불량';
       await second.getByRole('radio', { name: other, exact: true }).check({ force: true });
       await second.getByRole('button', { name: '내 이름표 제출' }).click();
-      await expect(second.getByRole('heading', { level: 1 })).toHaveText('종류별 일치 점수');
+      await second.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
+      await expect(second.locator('.lq-result')).toBeVisible();
       await expect(second.getByText(brought)).toBeVisible();
       await expect(second.getByText('첫 확인자')).toHaveCount(0);
       await capture(second, 'imported-result');

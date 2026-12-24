@@ -20,9 +20,7 @@ export function PhotoClaimSlot({ photoId, ready }: { photoId: string; ready: boo
   return (
     <>
       <OpenRequest photoId={photoId} inViewer />
-      {slot?.photoId === photoId && (
-        <div ref={host} className="expert-slot" aria-busy={!ready} />
-      )}
+      {slot?.photoId === photoId && <div ref={host} className="expert-slot" aria-busy={!ready} />}
     </>
   );
 }

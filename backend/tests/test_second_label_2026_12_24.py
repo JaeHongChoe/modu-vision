@@ -131,20 +131,22 @@ def test_a_rejected_label_of_an_anomaly_photo_returns_to_its_first_person(team, 
 
 
 def test_nobody_agrees_with_a_photo_without_a_label(team):
-    """A photo rejected before this rule may still be in the state that offered it as a second check."""
+    """The label went after the second person had taken the check and given theirs, as a rejection of old leaves it."""
     app, client = team
     path, photo = setup(app, client, "classification", labels=("scratch", "정상"), size=(64, 64))
     as_user(client, "member")
     client.patch(f"{path}/photos/{photo['id']}", json={"label": "scratch", "revision": 0}).raise_for_status()
+    as_user(client, "admin")
+    item = second_item(client, path, None)["id"]
+    client.post(path + "/review/label-check", json={"item": item, "label": "정상"}).raise_for_status()
     project, _ = stored(app, path)
     with store.project_lock(project), moves.journaled(project), store.transaction(project) as state:
         store.move_photo(project, state, photo["id"], None)
         state["photos"][photo["id"]]["reviewed"] = True
-    as_user(client, "admin")
-    item = second_item(client, path, None)["id"]
-    client.post(path + "/review/label-check", json={"item": item, "label": "정상"}).raise_for_status()
     refused = act(client, path, item, "agree", note=NOTE)
-    assert refused.status_code == 409 and refused.json()["code"] == "label_missing"
+    assert refused.status_code == 404 and refused.json()["code"] == "not_found"
+    waiting, = [i for i in client.get(path + "/review").json()["items"] if i.get("photoId") == photo["id"]]
+    assert waiting["kind"] == "photo"
 
 
 def test_a_photo_rejected_before_this_rule_returns_to_its_first_person(team):

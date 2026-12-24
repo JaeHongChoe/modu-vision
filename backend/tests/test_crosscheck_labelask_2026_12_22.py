@@ -141,7 +141,7 @@ def test_miss_stays_in_the_denominator(missed, evaluate, mode):
         reply = client.delete(base + "/photos/" + pid)
     else:
         reply = client.post(base + "/photos/" + mode.removeprefix("bulk-"), json=body)
-    refused(reply)
+    refused(reply, "label_request_open" if mode.endswith("clear") else "label_confirmation_required")
     report, state = evaluate(project)
     assert model_manifests.model_state(project, "model")["photos"][pid]["label"] == "NG"
     require(state["photos"].get(pid, {}).get("label") == "NG",

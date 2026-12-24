@@ -256,7 +256,8 @@ def test_request_refusals(missed):
 def moved_on(project, photo_id):
     """The label changed under an open request, as servers before 2026-12-24 allowed: only the revision tells."""
     with store.transaction(project) as state:
-        state["photos"][photo_id]["revision"] += 1
+        photo = state["photos"][photo_id]
+        photo["revision"] = photo.get("revision", 0) + 1
 
 
 def test_an_edit_after_the_request_makes_it_outdated(missed):

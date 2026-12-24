@@ -45,8 +45,7 @@ const around = (r: typeof DEFECT, by = 0): [number, number][] => [
   [r.x - by, r.y + r.h + by],
 ];
 
-const OPEN_REQUEST =
-  '이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.';
+const OPEN_REQUEST = '이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.';
 
 /** 긁힘으로 확인한 큰 사진 한 장의 분류 프로젝트. 관리자가 정상으로 바꾸자고 요청해 두었다 */
 async function sortedPlate(page: Page, userId: string) {
@@ -405,9 +404,9 @@ for (const size of SIZES) {
       await capture(second, 'open-request-viewer');
       await second.keyboard.press('Escape');
       await expect(lightbox).toHaveCount(0);
-      const cell = second.locator('.grid').getByRole('checkbox').first();
-      await cell.check({ force: true });
-      await second.locator('.selbar').getByRole('button', { name: '정상으로 이동' }).click();
+      await second.getByRole('button', { name: 'sorted.png', exact: true }).click();
+      const chosen = second.getByRole('region', { name: '선택한 사진' });
+      await chosen.getByRole('button', { name: '→ 정상' }).click();
       await expect(second.locator('.toast')).toContainText(OPEN_REQUEST);
       await capture(second, 'open-request-board');
       expect((await stored(page, plateOf)).label).toBe('긁힘');
@@ -528,6 +527,7 @@ for (const size of SIZES) {
       await expect(bar.getByRole('alert')).toContainText(
         /사진을 \d+%로 줄여 보고 있습니다\. .* 그대로 확정하려면 한 번 더 누르십시오\./,
       );
+      await expect(bar.getByRole('button', { name: '100%로 보기' })).toBeInViewport({ ratio: 1 });
       await capture(second, 'to-good-3-reduced');
       await second.waitForTimeout(1_500);
       expect((await photo()).label).toBe('긁힘');
