@@ -146,8 +146,13 @@ export const errors = {
       '불량 폴더의 사진을 한꺼번에 양품으로 지정할 수 없습니다. 양품 폴더만 따로 선택하십시오.',
     import_cancelled: '사진 가져오기를 중지했습니다.',
     import_not_finished: '사진 가져오기가 아직 끝나지 않았습니다. 잠시 후 다시 시도하십시오.',
-    photo_integrity:
-      '서버에 보관한 사진 원본이 없거나 내용이 달라 학습할 수 없습니다. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
+    // details.evaluationPhoto: 학습할 때가 아니라 끝난 모델을 다시 평가할 때 대조에 실패한 사진의 이름
+    photo_integrity: (_server: string, details?: Record<string, unknown>) =>
+      typeof details?.evaluationPhoto === 'string'
+        ? details.changed === 'original'
+          ? `서버에 보관한 사진 원본이 없거나 내용이 달라 결과를 계산할 수 없습니다: ${details.evaluationPhoto}. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.`
+          : `학습 후 사진이 없어졌거나 바뀌어 결과를 다시 계산할 수 없습니다: ${details.evaluationPhoto}. 다시 학습하십시오.`
+        : '서버에 보관한 사진 원본이 없거나 내용이 달라 학습할 수 없습니다. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
     project_open: '다른 화면에서 열려 있는 프로젝트이므로 삭제할 수 없습니다.',
     project_outside_root: '서버 프로젝트 폴더 밖에 있는 프로젝트이므로 여기서 삭제할 수 없습니다.',
     state_unreadable: '프로젝트의 사진 기록을 읽을 수 없습니다. 관리자에게 문의하십시오.',

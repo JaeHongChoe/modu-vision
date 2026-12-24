@@ -225,7 +225,8 @@ def test_what_is_kept_beside_a_file_stays_with_it(tmp_path):
 
 # ---------------------------------------------------------------- models that were trained on the CPU, a real restore
 
-TRAINED = ("efficientnet_b0", "patch_resnet18", "detection", "segmentation")
+MASKED = " with a masked region"
+TRAINED = ("efficientnet_b0", "efficientnet_b0" + MASKED, "patch_resnet18", "detection", "segmentation")
 
 
 def evaluated(project, model, task, kind):
@@ -244,18 +245,25 @@ def evaluated(project, model, task, kind):
         return [{key: value for key, value in row.items() if key != "inferenceSeconds"} for row in rows]
     stored = json.loads((root / "getitune-input.json").read_text(encoding="utf-8"))
     if kind.startswith("patch"):
-        rows = recipe(project["project_dir"], stored, ("test",))
+        rows = recipe(project["project_dir"], stored, ("val",))   # so few photos have no test split
         return [(row["name"], row["score"], row["verdict"]) for row in patch_runtime.evaluate(root, rows, rows["rows"])]
     source = store.job_entry(project, model)["frozenSource"]
     found = Classifier(root).evaluate(source, project_dir=project["project_dir"])
     return [(row["file_name"], row["predicted_class"], row["confidence"]) for row in found["test_predictions"]]
 
 
+def mask_the_right_half(api, pid):
+    api.put(f"/api/v2/projects/{pid}/inspection-region", json=dict(
+        expectedRevision=0, include=[dict(kind="rect", points=[[0, 0], [.5, 1]])], outside="mask",
+        outsideReason="배경")).raise_for_status()
+
+
 @pytest.mark.parametrize("kind", [pytest.param(kind, marks=pytest.mark.skipif(
-    not ENGINES[kind][1], reason="isolated CPU engine required")) for kind in TRAINED])
+    not ENGINES[kind.removesuffix(MASKED)][1], reason="isolated CPU engine required")) for kind in TRAINED])
 def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
     from backend.tests.test_getitune_journey import live_daemon
 
+    masked, kind = kind.endswith(MASKED), kind.removesuffix(MASKED)
     task = ENGINES[kind][0]
     source, target = tmp_path / "server", tmp_path / "moved"
     source.mkdir()
@@ -264,6 +272,8 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
         api, _ = start()
         pid = create(api, "이전할 모델", task)
         _photos(api, pid, task)
+        if masked:
+            mask_the_right_half(api, pid)
         started = api.post(f"/api/v2/projects/{pid}/training", json=dict(
             speed="fast", confirmations=["pretrained_required"], **(
                 dict(advanced=chosen) if task == "classification" else {})))
@@ -274,9 +284,11 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
     (source / "data").rename(source / "state")
     before = evaluated(opened(source, pid), model, task, kind)
     assert before
-    if task == "classification" and not kind.startswith("patch"):   # its page asks for a new evaluation then
+    page_too = task == "classification" and not kind.startswith("patch")
+    if page_too:   # its page asks for a new evaluation then
         with store.edit_job(opened(source, pid), model) as entry:
-            entry.pop("evaluation", None)
+            kept = entry.pop("evaluation")
+            entry.pop("frozenResults", None)
     moved(source, target, "today")
     shutil.copytree(tmp_path / "taken away", source)
     for path in source.glob("projects/*/v2/**/*.png"):
@@ -284,9 +296,32 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
             path.unlink()   # not written over: a picture can be a second name of its original
             path.write_bytes(b"another server's file")
     assert evaluated(opened(target, pid), model, task, kind) == before
-    if task == "classification" and not kind.startswith("patch"):
-        (target / "state").rename(target / "data")
-        with live_daemon(target) as start:
-            api, _ = start()
-            page = api.get(f"/api/v2/projects/{pid}/models/{model}/results")
-            assert page.status_code == 200, page.text
+    if not page_too:
+        return
+    project = opened(target, pid)
+    (target / "state").rename(target / "data")
+    with live_daemon(target) as start:
+        api, _ = start()
+        results = f"/api/v2/projects/{pid}/models/{model}/results"
+        page = api.get(results)
+        assert page.status_code == 200, page.text
+        with store.edit_job(project, model) as entry:
+            assert dict(entry.pop("evaluation"), evaluatedAt=None) == dict(kept, evaluatedAt=None)
+            del entry["frozenResults"]
+        # One byte of one evaluated photo, of a masked one a pixel: refused, and nothing is stored.
+        name = kept["predictionRows"][0]["name"]
+        path, = Path(store.job_entry(project, model)["frozenSource"]).rglob(name)
+        data = bytearray(path.read_bytes())
+        data[-1] ^= 1
+        with Image.open(path) as image:
+            assert (image.getpixel((60, 30)) == (128, 128, 128)) == masked
+            image.putpixel((9, 9), (1, 2, 3))
+        path.unlink()
+        if masked:
+            image.save(path, "PNG")
+        else:
+            path.write_bytes(bytes(data))
+        page = api.get(results)
+        assert page.status_code == 409, page.text
+        assert page.json()["code"] == "photo_integrity" and name in page.json()["message"]
+        assert "evaluation" not in store.job_entry(project, model)

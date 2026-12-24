@@ -734,12 +734,18 @@ def _refuse_conflicts(conflicts):
                      details=[c["photoId"] for c in conflicts])
 
 
-def _masked_file(source, target, region):
+def masked_photo(source, region):
+    """The picture that stands in a masked training input. Whoever changes these steps changes what a frozen photo of
+    an earlier manifest is compared with (``model_manifests.frozen_difference``)."""
     from PIL import Image, ImageOps
     with Image.open(source) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")
+    return geometry.mask_image(image, region)
+
+
+def _masked_file(source, target, region):
     # Lossless, upright and without EXIF: the same pixels prepare() gives the model at inference.
-    geometry.mask_image(image, region).save(target, format="PNG")
+    masked_photo(source, region).save(target, format="PNG")
 
 
 def applied(state):

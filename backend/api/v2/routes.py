@@ -2602,6 +2602,7 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         from .automatic_training import evaluation_rows
         result = model.evaluate(source, rows=evaluation_rows(project, entry))
     elif model:
+        rows = None
         if not _matches_source_dataset(model.root, source, "classification"):
             if search.get("automatic"):
                 raise ApiV2Error(409, "search_running",
@@ -2609,12 +2610,15 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
             if entry.get("validationOnly"):
                 raise ApiV2Error(409, "validation_only_candidate",
                                  "후보 시험에서 학습·검증 사진만으로 만든 모델이라 시험 사진 평가가 없습니다.")
-            raise ApiV2Error(404, "dataset_changed", "학습 이후 데이터가 바뀌었습니다.")
+            from .automatic_training import rows_after_a_move
+            rows = rows_after_a_move(project, model, entry)
+            if rows is None:
+                raise ApiV2Error(404, "dataset_changed", "학습 이후 데이터가 바뀌었습니다.")
         kept = store.job_entry(project, model_id).get("evaluation")
         if kept:
             return kept
         try:
-            result = model.evaluate(source, project_dir=project["project_dir"])
+            result = model.evaluate(source, rows=rows, project_dir=project["project_dir"])
         except MissingPicture as exc:
             raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
     else:

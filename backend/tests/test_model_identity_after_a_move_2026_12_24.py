@@ -13,7 +13,7 @@ from backend import team_restore
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_binding, store
 from backend.engine import model_files
-from backend.tests.test_api_v2 import create, imported, png, train, wait
+from backend.tests.test_api_v2 import create, imported, png, train, wait, wait_for_model_timings
 
 FORMS = ("today", "older")
 PLACES = ("another folder", "the same folder")
@@ -52,6 +52,7 @@ def installation(tmp_path_factory):
         pid = create(api, "자료 이전")
         imported(api, pid, per_label=6)
         model = train(api, pid)["modelId"]
+        wait_for_model_timings()   # the measurement after a training still writes into this folder
     project = opened(root, pid)
     with store.transaction(project) as state:
         state["activeModelId"] = model

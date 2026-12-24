@@ -1879,6 +1879,8 @@ WAYS_OUT = {
     "inspection.review_region": (change_answer,),
     "inspection.csv_chunks": (inspection_file,),
     "report_tables._standing": (report,),
+    # A file is compared once more when it is complete: it asks the same conditions again and gives no verdict itself.
+    "leaving.Moment": (inspection_file, exported, decision_file),
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
