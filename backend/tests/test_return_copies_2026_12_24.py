@@ -269,7 +269,7 @@ def test_what_a_person_has_to_do_is_said_last(site, monkeypatch, tmp_path):  # n
     code = source[source.index("put_back() {"):]
     done = subprocess.run(["bash", "-euo", "pipefail", "-c", f"""
 {code[:code.index(chr(10) + "}") + 2]}
-kept=$1 data=$1 checkout=$1 way=$1 controller=true mode=return confirmed=1
+kept=$1 data=$1 checkout=$1 way=$1 controller=true mode=return confirmed=1 none_runs=
 tool() {{ if [[ $2 == put-back ]]; then cat "$kept/told"; fi; }}
 git() {{ return 1; }}
 start_service() {{ :; }}
@@ -403,7 +403,10 @@ def closes(path, how):
 def test_a_person_does_not_return_to_a_ledger_that_does_not_open(site, monkeypatch, how):  # noqa: F811
     """Refused before the service is stopped (``ready``), and again before anything is exchanged."""
     made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT), 2: (live.PASS, live.PASS)})
-    undo.mark(made.data, made.checkout, decisions={"sample": 2}, archive="/backups/before.tar.gz")
+    archive = made.data / "backups" / "before.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    archive.touch()
+    undo.mark(made.data, made.checkout, decisions={"sample": 2}, archive=str(archive))
     path = made.kept / LEDGER.format("sample")
     closes(path, how)
     accepted = undo.loss_digest(undo.losses(made.data))
@@ -414,13 +417,20 @@ def test_a_person_does_not_return_to_a_ledger_that_does_not_open(site, monkeypat
         assert all(text in str(said.value) for text in (str(path), "아무것도 바꾸지 않았습니다", "--discard-previous",
                                                         "--from-backup before.tar.gz"))
         untouched(made, "opened", 1, 2)
+    archive.unlink()   # then the copy is the only thing that is left, and nobody is told to delete it
+    with pytest.raises(undo.Refused, match="되돌리기용 사본을 지우지 마십시오") as said:
+        undo.ready(made.data, made.checkout)
+    assert "--discard-previous" not in str(said.value)
 
 
 @pytest.mark.parametrize("table", [None, "decisions"], ids=["does not open", "a damaged page"])
 def test_a_started_version_stays_when_the_kept_ledger_is_broken(site, monkeypatch, table):  # noqa: F811
     """By itself. Whether the new version recorded something cannot be told without the kept ledger."""
     made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)}, phase="starting")
-    undo.mark(made.data, made.checkout, decisions={"sample": 1}, archive="/backups/before.tar.gz")
+    archive = made.data / "backups" / "before.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    archive.touch()
+    undo.mark(made.data, made.checkout, decisions={"sample": 1}, archive=str(archive))
     damage(made.kept / LEDGER.format("sample"), table)
     with pytest.raises(undo.LossNotAccepted, match="판정 기록을 읽을 수 없어"):
         undo.put_back(made.data, made.checkout)

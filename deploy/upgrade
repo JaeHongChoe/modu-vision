@@ -16,7 +16,8 @@ TEXT
     exit 2
 }
 # waiting: nothing has been touched. stopped: the old release is whole but not running. switched: code or data may be
-# of the new release. judging: the new service was started, so it may have judged parts.
+# of the new release. judging: the new service was started, so it may have judged parts. undoing: a person returns, and
+# the service was stopped for it.
 mode=upgrade phase=waiting ack=() accepted=() from= certificate=()
 case ${1:-} in
     --ack-pretrained-removal) ack+=(--ack-pretrained-removal); shift;;
@@ -71,7 +72,7 @@ tool() {
         python=.team-previous/$python
     fi
     shift
-    PYTHONPATH="$checkout" "$python" "$tools/$name" "$@"
+    PYTHONPATH="$checkout" MV_RETURN_CONTROLLER="${controller-}" "$python" "$tools/$name" "$@"  # for the commands it prints
 }
 
 # The programs of one release in a folder of its own, run with the installed Python: nothing depends on what the
@@ -140,9 +141,30 @@ lost_records() {  # writes the list, prints it, and leaves the digest in $digest
     if [[ -n $digest ]]; then echo "전체 목록: $list"; else rm -f -- "$list"; fi
 }
 
+# What the last line of every end after the stop says: which version runs, and what the line does when none does.
+none_runs="지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오."
+now_runs=
+run_next() {  # the new version again, after a return that exchanged nothing
+    if ! start_service || ! confirm_start "$next" --named; then
+        now_runs="새 버전도 시작하지 못했습니다. $none_runs"
+    elif ((confirmed)); then
+        now_runs="새 버전이 실행 중입니다: $next"
+    else
+        now_runs="새 버전의 시작을 요청했습니다: $next"
+    fi
+}
+nothing_exchanged() { grep -Eqs '"phase": "(starting|opened)"' "$kept/return.json"; }  # and the new version may start
+go_on_with() {  # a return that was cut short: the kept tool, since the one of the checkout may be of the previous release by now
+    local with=$self
+    if [[ -x $way/tools/upgrade ]]; then with=$way/tools/upgrade; fi
+    echo "원인을 해결한 뒤 다음 명령을 다시 실행하십시오. 이미 되돌린 부분은 그대로 두고 이어서 합니다."
+    return_command "$with" ""
+}
+
 put_back() {  # code, runtimes and data together, then the old service. 0 once it answers again
     local text aside again last previous
     previous=$(sed -n 's/.*"previous": "\([0-9a-f]*\)".*/\1/p' "$kept/return.json")
+    now_runs=$none_runs
     "$controller" stop || true
     text=$(tool upgrade_return.py put-back "$data" "$checkout" "$@") || return $?  # said out loud: in a trap a bare return means the status before it
     aside=$(sed -n 's/^aside //p' <<< "$text")
@@ -153,15 +175,16 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
             ! .team-backend/bin/python -c 'import backend.team_server' >/dev/null 2>&1; }; then
         echo "이전 버전의 실행 환경이 온전하지 않아 다시 설치합니다."
         if ! MV_DATA="$data" MV_YES=1 MV_TLS= deploy/install < /dev/null; then
-            echo "이전 코드와 데이터는 되돌렸으나 실행 환경을 설치하지 못했습니다. 서비스는 멈춰 있습니다. 원인을 해결한 뒤 다음 명령을 실행하면 설치부터 이어집니다." >&2
-            return_command "$way/tools/upgrade" "" >&2
+            echo "이전 코드와 데이터는 되돌렸으나 실행 환경을 설치하지 못했습니다. 서비스는 멈춰 있습니다. 다음 명령은 설치부터 이어서 합니다." >&2
             return 1
         fi
     fi
     if ! start_service || ! confirm_start "$previous"; then
         echo "이전 코드와 데이터는 되돌렸으나 서비스의 시작을 확인하지 못했습니다. deploy/teamctl status와 서비스 로그를 확인하십시오. 새 버전의 데이터: $aside" >&2
+        now_runs="이전 버전이 실행 중인지 확인하지 못했습니다. 확인할 때까지 라인은 모든 부품을 재검으로 보내십시오."
         return 1
     fi
+    now_runs="이전 버전이 실행 중입니다: $previous"
     tool upgrade_return.py forget "$data" "$checkout"
     if [[ $mode == return ]]; then
         echo "새 버전에서 기록한 데이터는 $aside에 남겨 두었습니다. 대조를 마친 뒤 지우십시오."
@@ -237,24 +260,42 @@ finish() {
             rc=$?
             if ((rc == 0)); then
                 tool_note returned
-            elif ((rc == 3)); then
+            elif ((rc == 3)) || nothing_exchanged; then
                 tool_note kept
                 echo "자동으로 되돌리지 않았습니다. 새 버전이 이미 기록을 남겼거나 이전 데이터를 읽을 수 없습니다. 되돌릴지는 담당자가 아래 목록을 보고 정하십시오." >&2
                 lost_records >&2
                 tool upgrade_return.py opened "$data" "$checkout"
-                if start_service && confirm_start "$next" --named; then
-                    ((!confirmed)) || echo "새 버전이 실행 중입니다: $next" >&2
-                else
-                    echo "새 버전도 시작하지 못했습니다. 지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오." >&2
-                fi
-                if tool upgrade_return.py ready "$data" "$checkout"; then  # says why and what to do instead
+                run_next
+                if tool upgrade_return.py ready "$data" "$checkout" >&2; then  # says why and what to do instead
                     echo "되돌리려면:" >&2
                     return_command "$way/tools/upgrade" "$digest" >&2
                 fi
+                echo "$now_runs" >&2
             else
                 tool_note return_failed
-                echo "자동으로 되돌리는 일을 마치지 못했습니다. 원인을 해결한 뒤 다음 명령을 다시 실행하십시오. 이미 되돌린 부분은 그대로 두고 이어서 합니다." >&2
-                [[ ! -x $way/tools/upgrade ]] || return_command "$way/tools/upgrade" "" >&2
+                echo "자동으로 되돌리는 일을 마치지 못했습니다." >&2
+                go_on_with >&2
+                echo "$now_runs" >&2
+            fi
+            ;;
+        undoing)
+            ((status)) || status=1
+            if ((status == 3)); then
+                echo "확인한 목록과 지금의 기록이 다릅니다. 되돌리지 않고 서비스를 다시 시작합니다." >&2
+                lost_records
+                run_next
+                return_command "$self" "$digest"
+                echo "$now_runs"
+            elif nothing_exchanged; then
+                echo "되돌리지 못했습니다. 코드와 데이터를 바꾸기 전이므로 새 버전을 다시 시작합니다. 원인을 해결한 뒤 같은 명령을 다시 실행하십시오." >&2
+                run_next
+                echo "$now_runs" >&2
+            else
+                if [[ -f $kept/return.json ]]; then
+                    echo "되돌리는 일을 마치지 못했습니다." >&2
+                    go_on_with >&2
+                fi
+                echo "$now_runs" >&2
             fi
             ;;
     esac
@@ -329,19 +370,11 @@ if [[ $mode != upgrade ]]; then
             exit 3
         fi
     fi
-    rc=0
+    phase=undoing
     set +e
-    put_back "${accepted[@]}"
-    rc=$?
+    put_back "${accepted[@]}" || exit $?  # finish says which version runs
     set -e
-    if ((rc == 3)); then
-        echo "확인한 목록과 지금의 기록이 다릅니다. 되돌리지 않고 서비스를 다시 시작합니다." >&2
-        lost_records
-        start_service
-        return_command "$self" "$digest"
-        exit 3
-    fi
-    ((rc == 0)) || exit "$rc"
+    phase=done
     tool_note returned_by_person
     exit
 fi

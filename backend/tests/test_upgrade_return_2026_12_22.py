@@ -11,6 +11,7 @@ import os
 import pty
 import re
 import sqlite3
+import tarfile
 from pathlib import Path
 
 import httpx
@@ -331,6 +332,9 @@ def test_an_upgrade_asks_nothing_uses_the_settings_of_the_service_and_survives_t
     assert site.head() == release and site.health() == 200
 
 
+NONE_RUNS = "지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오."
+
+
 def digest_of(done):
     return re.search(r"--accept-loss ([0-9a-f]{16})", done.stdout).group(1)
 
@@ -368,6 +372,7 @@ def test_after_new_records_only_a_person_returns_and_sees_what_is_lost(site):
     assert stale.returncode == 3, (stale.stdout, stale.stderr)
     assert "새 판정 1건" in stale.stdout and "놓침으로 확인한 불량 1건" in stale.stdout
     assert site.head() == release and site.health() == 200
+    assert stale.stdout.splitlines()[-1] == f"새 버전이 실행 중입니다: {release}"
     # What a person rejected is named, and before every count.
     named = stale.stdout.index("사람이 불합격으로 판정한 기록 1건이 사라집니다")
     assert named < stale.stdout.index("new part.png") < stale.stdout.index("새 판정 1건")
@@ -402,7 +407,7 @@ if "serve" in sys.argv:
     done = site.upgrade(release, MV_UPGRADE_START_WAIT="10")
     assert done.returncode != 0
     assert "자동으로 되돌리지 않았습니다" in done.stderr and "새 판정 1건" in done.stderr, done.stderr[-1500:]
-    assert "지금 실행 중인 버전이 없으므로" in done.stderr
+    assert done.stderr.splitlines()[-1].endswith(NONE_RUNS)
     assert site.head() == release
     accepted = re.search(r"--accept-loss ([0-9a-f]{16})", done.stderr).group(1)
     back = site.run(site.checkout / ".team-previous" / "tools" / "upgrade", "--return", "--accept-loss", accepted,
@@ -432,10 +437,36 @@ def test_an_upgrade_that_fails_goes_back_also_when_the_kept_ledger_does_not_open
     assert done.returncode == 7, (done.stdout, done.stderr)
     assert f"이전 버전으로 되돌리고 서비스를 시작했습니다: {site.previous}" in done.stdout, (done.stdout, done.stderr)
     assert "되돌린 판정 기록 파일이 손상되어 있습니다" in done.stdout and "v2/line-decisions.sqlite · 파일을 열 수 없음" in done.stdout
-    assert "손상된 판정 기록 파일 1개를 복원하십시오." in done.stdout.splitlines()[-1]
-    assert site.head() == site.previous and site.health() == 200
     kept, = site.kept_aside()
+    last = done.stdout.splitlines()[-1]
+    assert "손상된 판정 기록 파일 1개를 복원하십시오." in last and last.endswith(f"새 버전의 데이터는 {kept}에 있습니다.")
+    assert site.head() == site.previous and site.health() == 200
     assert verdicts(kept) == len(site.seeded["verdicts"]) and str(kept) in done.stdout
+
+
+def follow_both_ways(site, text):
+    """The two commands of a message, exactly as they are printed: the copy is given up, then the backup is used."""
+    first, second = [line for line in text.splitlines() if line.startswith("  MV_DATA=")]
+    done = site.run("env", "-u", "MV_DATA", "bash", "-c", first)
+    assert "되돌리기용 사본을 지웠습니다" in done.stdout and not (site.data / ".before-upgrade").exists()
+    listed = site.run("env", "-u", "MV_DATA", "bash", "-c", second, check=False)
+    assert listed.returncode == 3 and "--accept-loss" in listed.stdout, (listed.stdout, listed.stderr)
+
+
+def test_no_version_runs_when_the_new_one_does_not_start_and_the_kept_ledger_is_broken(site):
+    """Both ways back are whole commands, and the last line says what the line does meanwhile."""
+    server = site.source("backend/team_server.py")
+    release = site.release("backend/team_server.py", f"""
+import sys
+if "serve" in sys.argv:
+{SPOIL.format(str(site.data)).replace(chr(10), chr(10) + "    ")}
+    sys.exit("does not start")
+""" + server.replace("from __future__ import annotations\n", ""))
+    done = site.upgrade(release, MV_UPGRADE_START_WAIT="10")
+    assert done.returncode != 0 and "자동으로 되돌리지 않았습니다" in done.stderr, (done.stdout, done.stderr)
+    assert done.stderr.splitlines()[-1] == f"새 버전도 시작하지 못했습니다. {NONE_RUNS}"
+    assert site.head() == release and site.health() is None
+    follow_both_ways(site, done.stderr)
 
 
 def test_a_new_version_stays_when_the_kept_ledger_does_not_open(site, tmp_path):
@@ -467,11 +498,7 @@ def test_a_person_is_refused_before_the_service_stops_when_the_kept_ledger_does_
     assert back.returncode == 1 and "line-decisions.sqlite(파일을 열 수 없음" in back.stderr, (back.stdout, back.stderr)
     assert "아무것도 바꾸지 않았습니다" in back.stderr
     assert site.calls() == calls and site.head() == release and site.health() == 200
-    # What the message says to do instead.
-    archive = re.search(r"--from-backup ([^ (]+)", back.stderr).group(1)
-    site.run(tool, "--discard-previous", site.checkout)
-    listed = site.run(tool, "--return", "--from-backup", archive, *place, check=False)
-    assert listed.returncode == 3 and "--accept-loss" in listed.stdout, (listed.stdout, listed.stderr)
+    follow_both_ways(site, back.stderr)
 
 
 def test_a_person_returns_to_a_ledger_with_a_damaged_page_after_the_question(site):
@@ -491,4 +518,133 @@ def test_a_person_returns_to_a_ledger_with_a_damaged_page_after_the_question(sit
     back = site.run(tool, "--return", "--accept-loss", digest_of(first), *place, check=False)
     assert back.returncode == 0, (back.stdout, back.stderr)
     assert "되돌린 판정 기록 파일이 손상되어 있습니다" in back.stdout
+    assert back.stdout.splitlines()[-1].endswith(f"새 버전의 데이터는 {site.kept_aside()[0]}에 있습니다.")
     assert site.head() == site.previous and site.health() == 200
+
+
+# ---------- what is asked before the stop, and which version runs after it ----------
+
+def opened(site):
+    """An upgrade that went through, on an installation that stood on a branch. Returns (release, the command of a return)."""
+    release = site.release("deploy/install", "#!/bin/sh\nexit 0 # new\n")
+    site.run("git", "checkout", "-q", "-B", "installed", site.previous)
+    done = site.upgrade(release)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    return release, [site.checkout / "deploy" / "upgrade", "--return", site.checkout, site.checkout / "deploy" / "teamctl"]
+
+
+@pytest.mark.parametrize("branch", ["is gone", "is used by another folder", "has moved", "is there"])
+def test_a_branch_that_cannot_be_put_back_does_not_end_a_return(site, tmp_path, branch):
+    _, command = opened(site)
+    if branch == "is gone":
+        site.run("git", "branch", "-D", "installed")
+        said = f"git -C {site.checkout} checkout -b installed {site.previous}"
+    elif branch == "is used by another folder":
+        site.run("git", "worktree", "add", "-q", tmp_path / "other", "installed")
+        said = f"git -C {site.checkout} checkout installed"
+    elif branch == "has moved":
+        site.run("git", "branch", "-f", "installed", "HEAD")
+        said = f"git -C {site.checkout} log --oneline {site.previous[:12]}..installed"
+    calls = site.calls()
+    done = site.run(*command, check=False)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert site.calls() == [*calls, "stop", "start"]
+    site.returned()
+    if branch == "is there":
+        assert "브랜치" not in done.stdout and site.run("git", "branch", "--show-current").stdout == "installed\n"
+        return
+    asked, told = [line for line in done.stdout.splitlines() if "이전에 쓰던 브랜치 installed" in line]
+    assert asked == told and said in told, "asked before the stop, and said again after the return"
+    assert site.run("git", "branch", "--show-current").stdout == ""
+    if branch == "is gone":   # the command as it is printed
+        site.run("bash", "-c", told[told.index("git -C "):])
+        assert site.run("git", "branch", "--show-current").stdout == "installed\n" and site.head() == site.previous
+
+
+def write_over(site):
+    """A photo is written into in place. The kept name shares its content, so the return needs the backup for it."""
+    photo, = site.data.glob(f"projects/*/v2/inspections/{site.seeded['run']}/1")
+    with photo.open("r+b") as stream:
+        stream.write(b"written over in place")
+    os.utime(photo, (1, 1))
+    archive, = (site.data / "backups").glob("*.tar.gz")
+    return archive
+
+
+@pytest.mark.parametrize("archive", ["is gone", "is cut short", "lacks the file"])
+def test_a_backup_that_is_needed_and_cannot_be_used_is_said_before_the_stop(site, archive):
+    release, command = opened(site)
+    path, calls = write_over(site), site.calls()
+    if archive == "is gone":
+        path.unlink()
+    elif archive == "is cut short":
+        path.write_bytes(path.read_bytes()[:2000])
+    else:
+        with tarfile.open(path, "w:gz"):
+            pass
+    done = site.run(*command, check=False)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert "고쳐 쓴 파일 1개를 업그레이드 전 백업에서 가져와야 합니다" in done.stderr and str(path) in done.stderr
+    assert "아무것도 바꾸지 않았습니다" in done.stderr
+    assert site.calls() == calls and site.head() == release and site.health() == 200
+
+
+def controller(site, tmp_path, on, once):
+    """The service controller of the installation, with something that happens at its first ``on``."""
+    made, seen = tmp_path / "controller", tmp_path / "happened"
+    rollback.script(made, f"""#!/usr/bin/env bash
+if [[ $1 == {on} && ! -e '{seen}' ]]; then touch '{seen}'; {once}; fi
+exec '{site.checkout}/deploy/teamctl' "$@"
+""")
+    return made
+
+
+def test_a_return_that_ends_before_the_exchange_starts_the_new_version_again(site, tmp_path):
+    """The backup is there when it is asked about, and gone after the stop."""
+    release, command = opened(site)
+    path, calls = write_over(site), site.calls()
+    command[-1] = controller(site, tmp_path, "stop", f"mv '{path}' '{path}.away'")
+    done = site.run(*command, check=False)
+    assert done.returncode == 1 and "백업에서 가져올 수 없어" in done.stderr, (done.stdout, done.stderr)
+    assert "1개는 되돌릴 때 업그레이드 전 백업에서 가져옵니다" in done.stdout
+    assert site.calls() == [*calls, "stop", "start"] and site.head() == release and site.health() == 200
+    assert done.stderr.splitlines()[-1] == f"새 버전이 실행 중입니다: {release}"
+    path.with_name(path.name + ".away").rename(path)
+    done = site.run(*command, check=False)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    site.returned()
+
+
+def test_a_return_that_is_cut_short_after_the_exchange_says_so_last_and_goes_on(site, tmp_path):
+    _, command = opened(site)
+    command[-1] = controller(site, tmp_path, "start", "exit 1")
+    done = site.run(*command, check=False)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    *_, further, last = done.stderr.splitlines()
+    assert last == "이전 버전이 실행 중인지 확인하지 못했습니다. 확인할 때까지 라인은 모든 부품을 재검으로 보내십시오."
+    assert further.startswith("  MV_DATA=") and site.health() is None
+    done = site.run("bash", "-c", further, check=False)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    site.returned()
+
+
+def test_an_upgrade_whose_backup_is_gone_starts_the_new_version_again(site, tmp_path):
+    """By itself: the first start writes a photo over and fails, and the backup that has it is gone."""
+    server, once = site.source("backend/team_server.py"), tmp_path / "started once"
+    release = site.release("backend/team_server.py", f"""
+import pathlib, sys
+if "serve" in sys.argv and not pathlib.Path({str(once)!r}).exists():
+    pathlib.Path({str(once)!r}).touch()
+    data = pathlib.Path({str(site.data)!r})
+    photo, = data.glob("projects/*/v2/inspections/{site.seeded['run']}/1")
+    with photo.open("r+b") as stream:
+        stream.write(b"written over in place")
+    for archive in (data / "backups").glob("*.tar.gz"):
+        archive.unlink()
+    sys.exit("died at its first start")
+""" + server.replace("from __future__ import annotations\n", ""))
+    done = site.upgrade(release, MV_UPGRADE_START_WAIT="30")
+    assert done.returncode != 0 and once.exists()
+    assert "자동으로 되돌리지 않았습니다" in done.stderr and "파일이 없음" in done.stderr, done.stderr[-2500:]
+    assert done.stderr.splitlines()[-1] == f"새 버전이 실행 중입니다: {release}"
+    assert site.head() == release and site.health() == 200

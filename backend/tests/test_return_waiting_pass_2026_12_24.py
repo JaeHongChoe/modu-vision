@@ -25,7 +25,7 @@ WAITS, TAKEN_OVER = "두 번째 사람이 확인하지 않은 합격", "이어�
 
 
 def entry(revision, event="decision", decision="OK", actor="first", **more):
-    return dict(pid=1, revision=revision, event=event, previous=None, decision=decision, actor=actor, at=AT.format(revision), **more)
+    return dict(pid=1, revision=revision, event=event, previous=None, decision=decision, actor=actor, at=AT.format(revision)) | more
 
 
 def record(*history, **more):
@@ -39,12 +39,18 @@ def answer(action, revision=1, **more):
                       photoId="1", action=action, who="second", at=AT.format(9)) | more}
 
 
-SETTLED = (entry(1, decision="NG"), entry(2, "disagreement", None, "second"), entry(3, "settlement", actor="manager", reason="checked"))
+def settled(**more):
+    return (entry(1, decision="NG"), entry(2, "disagreement", None, "second", previous="NG", **more),
+            entry(3, "settlement", actor="manager", reason="checked"))
+
+
+SAID_GOOD = dict(act=dict(kind="disagree", verdict="NG", opinion="OK", target=1))   # two people said good after the reject
+REGION = dict(regionHistory=[dict(id=1, evidenceHash="e" * 64, decision="confirm", actor="first", at=AT.format(1), after=0)])
 REPEATED = dict(decisionSourceRun="b" * 32, carriedDecision=dict(sourceRun="b" * 32, decision="OK", reviewer="first"))
 
 
-def back(site, monkeypatch, body, answers=None, *, check=100, shows=True, before=(live.PASS, live.PASS), whole=None):  # noqa: F811
-    """The return with this one kept record. ``shows``: the previous version shows such a photo as a pass (None: unknown)."""
+def prepared(site, monkeypatch, body, answers=None, *, check=100, shows=True, before=(live.PASS, live.PASS), whole=None):  # noqa: F811
+    """An installation with this one kept record. ``shows``: the previous version shows such a photo as a pass (None: unknown)."""
     made = Return(site, monkeypatch, {1: before})
     project = made.kept / "projects/sample/v2"
     with closing(sqlite3.connect(project / "line-decisions.sqlite")) as db, db:
@@ -59,6 +65,11 @@ def back(site, monkeypatch, body, answers=None, *, check=100, shows=True, before
             return SimpleNamespace(returncode={True: 1, False: 0, None: 128}[shows])
         return run(command, **options)
     monkeypatch.setattr(undo.subprocess, "run", asked)
+    return made
+
+
+def back(*asked, **more):
+    made = prepared(*asked, **more)
     return made, *made.back()
 
 
@@ -97,10 +108,10 @@ def test_an_answer_to_another_decision_is_none(site, monkeypatch, history, answe
     (record(entry(1)), answer("agree"), 100),
     (record(entry(1, **SHOWN)), answer("agree", verdict="OK"), 100),
     (record(entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo")), answer("agree", verdict="OK"), 100),
-    (record(*SETTLED), None, 100),
+    (record(*settled(**SAID_GOOD)), None, 100),
     (record(entry(1)), None, 0),
     (record(humanVerdict=None), None, 100),
-], ids=["an agreement without a verdict of its own", "an agreement with its verdict", "given back and agreed", "settled by a manager",
+], ids=["an agreement without a verdict of its own", "an agreement with its verdict", "given back and agreed", "settled by a manager after two people said good",
         "the check is off", "the model's pass"])
 def test_a_complete_pass_stays(site, monkeypatch, body, answers, check):  # noqa: F811
     made, asked, told, _ = back(site, monkeypatch, body, answers, check=check)
@@ -112,6 +123,65 @@ def test_a_pass_with_which_the_second_person_disagreed(site, monkeypatch):  # no
     made, *texts = back(site, monkeypatch, record(entry(1)), answer("disagree"))
     left(made, texts, "differs")
     assert all(STILL_SHOWN.format(WAITS, "합니다") in text for text in texts)
+
+
+@pytest.mark.parametrize("check", [0, 100])
+@pytest.mark.parametrize("first", ["OK", "NG"])
+def test_a_disagreement_that_took_the_decision_back(site, monkeypatch, first, check):  # noqa: F811
+    """2026-12-03 to 2026-12-17: the record stands on the model's pass again, and only the answer says why."""
+    body = record(entry(1, decision=first), entry(2, "undo", None, "second", previous=first), humanVerdict=None)
+    made, *texts = back(site, monkeypatch, body, answer("disagree", decision=first), check=check)
+    left(made, texts, "differs")
+
+
+@pytest.mark.parametrize("first", ["OK", "NG"])
+def test_a_disagreement_after_the_first_person_took_the_decision_back(site, monkeypatch, first):  # noqa: F811
+    """It is kept under the number of that undo."""
+    body = record(entry(1, decision=first), entry(2, "undo", None, previous=first), humanVerdict=None)
+    made, *texts = back(site, monkeypatch, body, answer("disagree", 2, decision=None))
+    left(made, texts, "differs")
+
+
+def test_a_pass_of_the_first_ledgers_is_a_persons_pass(site, monkeypatch):  # noqa: F811
+    """2026-12-02: the verdict of the person stands in the history only."""
+    made, *texts = back(site, monkeypatch, record(entry(1, decision="NG"), entry(2), humanVerdict=None))
+    left(made, texts, "alone")
+
+
+TAKEN_BACK = entry(1, decision="NG"), entry(2, "undo", None, "second", previous="NG")
+
+
+@pytest.mark.parametrize("shows", [True, False])
+@pytest.mark.parametrize("body, check", [
+    (record(humanVerdict=None, **REGION), 100), (record(entry(1), **REGION), 0), (record(*TAKEN_BACK, humanVerdict=None), 100),
+    (record(entry(1, decision="NG"), entry(2, actor="second", previous="NG")), 0), (record(*settled()), 100), (record(*settled()), 0),
+], ids=["a region on the model's pass", "a region on a person's pass", "somebody else took the reject back",
+        "somebody else said good after it", "settled by a manager", "settled, and the check is off"])
+def test_a_pass_on_which_a_defect_opinion_stands(site, monkeypatch, body, check, shows):  # noqa: F811
+    """The question is the product's (``opinions.defect_opinion_stands``), for a settlement as well. A version that weighs the
+    opinions itself still shows some of these as a pass, so the text says that it can."""
+    made, *texts = back(site, monkeypatch, body, check=check, shows=shows)
+    left(made, texts, "defect")
+    assert all(STILL_SHOWN.format("불량이라는 의견이 있는 합격", "합니다" if shows else "할 수 있습니다") in text for text in texts)
+
+
+@pytest.mark.parametrize("body, stays", [(record(humanVerdict=None), True), (record(entry(1)), False),
+                                         (record(humanVerdict=None, **REGION), False)],
+                         ids=["nobody said anything", "a person's pass", "a region"])
+def test_a_product_that_cannot_be_asked_confirms_no_word_of_a_person(site, monkeypatch, body, stays):  # noqa: F811
+    monkeypatch.setattr(undo, "ASK_OPINIONS", "raise SystemExit(1)")
+    made, *texts = back(site, monkeypatch, body, check=0)
+    if stays:
+        assert made.places(1) == [live.PASS] and name(1) not in "".join(texts)
+    else:
+        left(made, texts, "unclear")
+
+
+def test_the_answers_of_a_project_are_sent_once(monkeypatch):
+    sent, answers = [], answer("agree")
+    monkeypatch.setattr(undo, "_ask", lambda code, asked: sent.append(asked) or SimpleNamespace(returncode=0, stdout="[false, null]"))
+    assert undo._defects([(record(entry(1)), answers), ({}, answers)]) == [False, None]
+    assert sent[0]["results"] == [answers] and [place for _, place in sent[0]["records"]] == [0, 0]
 
 
 @pytest.mark.parametrize("check", [0, 100])
@@ -131,6 +201,31 @@ def test_a_repeated_decision(site, monkeypatch, more, check):  # noqa: F811
 def test_what_cannot_be_read_confirms_nothing(site, monkeypatch, body, more):  # noqa: F811
     made, *texts = back(site, monkeypatch, body, **more)
     left(made, texts, "unclear")
+
+
+@pytest.mark.parametrize("gone", ["the file", "the table", "the row"])
+@pytest.mark.parametrize("both", [False, True], ids=["in the kept data", "on both sides"])
+def test_settings_that_are_gone_do_not_say_that_the_check_was_off(site, monkeypatch, gone, both):  # noqa: F811
+    """What is not there is no answer, as with the ledger. The list says so even where both sides lack it."""
+    made = prepared(site, monkeypatch, record(entry(1)), check=0)
+    for root in (made.kept, made.data) if both else (made.kept,):
+        path = root / "projects/sample/v2/catalog.sqlite"
+        if gone == "the file":
+            path.unlink(missing_ok=True)
+        else:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("create table if not exists meta(id integer primary key, body text)")
+                db.execute("drop table meta" if gone == "the table" else "delete from meta")
+    asked, told, written = made.back()
+    left(made, (asked, told, written), "unclear")
+    assert "이전 데이터의 설정 기록" in asked and "설정 기록이 없음" in asked and "이전과 같습니다" not in asked
+
+
+def test_settings_that_are_gone_change_nothing_about_the_models_passes(site, monkeypatch):  # noqa: F811
+    made = prepared(site, monkeypatch, record(humanVerdict=None))
+    (made.kept / "projects/sample/v2/catalog.sqlite").unlink()
+    asked, told, _ = made.back()
+    assert made.places(1) == [live.PASS] and name(1) not in asked + told and "설정 기록이 없음" not in asked
 
 
 def test_a_version_that_cannot_be_asked_may_show_it(site, monkeypatch):  # noqa: F811
