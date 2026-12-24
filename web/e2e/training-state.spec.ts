@@ -148,6 +148,11 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
     '/admin/pretrained',
   );
   await expect(main.getByText(/VisA/)).toHaveCount(0);
+  // 운영에 지정할 수 없는 모델이 되므로, 확인 상자를 누르기 전에는 시작할 수 없다
+  const start = main.getByRole('button', { name: '학습 시작', exact: true });
+  await expect(start).toBeDisabled();
+  await main.getByRole('checkbox', { name: /운영에 지정할 수 없는 모델임을 알고/ }).check();
+  await expect(start).toBeEnabled();
   await capture(page, 'train-location');
   await page.setViewportSize({ width: 1366, height: 768 });
   await expect(main.getByRole('button', { name: '학습 시작', exact: true })).toBeInViewport({
@@ -177,4 +182,20 @@ test('사진을 고른 동안 선택 막대가 다음: 학습 단추를 가리�
     expect(next!.y + next!.height).toBeGreaterThan(900 - 80);
     if (width === 1280) await capture(page, 'data-selection');
   }
+});
+
+test('고급 학습 설정도 사전 학습 파일 없이 처음부터 학습하려면 확인해야 시작한다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/p/recent-bracket/train/advanced/settings?fake=fast,no-pretrained');
+  const main = page.locator('#main');
+  const start = main.getByRole('button', { name: '이 설정으로 학습' });
+  const confirm = main.locator('.start-confirm input[type=checkbox]');
+  await expect(confirm).toBeVisible();
+  await expect(start).toBeDisabled();
+  await confirm.check();
+  await expect(start).toBeEnabled();
+  await confirm.uncheck();
+  await expect(start).toBeDisabled();
 });

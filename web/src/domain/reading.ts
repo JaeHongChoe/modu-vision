@@ -1,4 +1,11 @@
 import type { ReadingBox, Reading, TextRule } from '../api/reading';
+import { rotated } from '../messages.rotated';
+
+export function readerResultPath(projectId: string, modelId: string, photoId?: string) {
+  const params = new URLSearchParams({ reader: modelId });
+  if (photoId) params.set('photo', photoId);
+  return `/p/${encodeURIComponent(projectId)}/result?${params}`;
+}
 
 /** 문자 읽기의 순수 계산: 상자 편집, 규칙, 신뢰도, 초안 보관. */
 
@@ -169,7 +176,16 @@ export function confidenceLevel(score: number, threshold: number | null): Confid
   return score >= 0.5 ? 'mid' : 'low';
 }
 
-export const percent = (v: number): string => `${(v * 100).toFixed(1)}%`;
+/** 확신도의 백분율. 정답 수를 센 비율이 아니므로 반올림한 값을 그대로 쓴다 */
+export const confidenceText = (v: number): string => `${(v * 100).toFixed(1)}%`;
+
+/** 읽기 정확도의 백분율. 보고서(report_cover.percent)와 같이, 틀린 것이 남아 있으면 100.0%로 쓰지 않는다 */
+export function percent(v: number): string {
+  const text = confidenceText(v);
+  if (v > 0 && text === '0.0%') return rotated.belowPointOne;
+  if (v < 1 && text === '100.0%') return rotated.overNinetyNine;
+  return text;
+}
 
 /** 한 사진의 읽은 글자를 영역 순서대로 이은 한 줄 */
 export const readingLine = (readings: readonly Reading[]): string =>
