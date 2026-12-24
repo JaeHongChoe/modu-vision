@@ -34,7 +34,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import record_recovery, verdicts
+from . import history_entries, record_recovery, verdicts
 
 HELD = "restored_pass_held"   # in the delivery record, and the reason in the overview
 MESSAGE = ("복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 {:,}건이 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. "
@@ -117,9 +117,28 @@ def _add(db, identifier, said):
 
 
 def _words(history):
-    """Who said something of the record, and when: enough to know an entry of its history again."""
-    return {(entry.get("actor"), entry["at"]) for entry in history if isinstance(entry, dict)
+    """Who said something of the record, and when: enough to know an entry of its history again. (Nobody asks here whether the
+    entry counts: whatever stood in the backup is no word of this server.)"""
+    return {(entry["actor"], entry["at"]) for entry in history if isinstance(entry, dict) and isinstance(entry.get("actor"), str)
             and isinstance(entry.get("at"), str)} if isinstance(history, list) else set()
+
+
+def _decided(record):
+    """Who decided, agreed or settled on this record, and when, as far as nobody took it back. Which entries count says the
+    one reader (``history_entries``). What a start writes for a reject nobody can place names nobody, and is no decision."""
+    history = record.get("overrideHistory")
+    if record.get("source") == "api":
+        def taken(entry, place):
+            return history_entries.of_line(entry, place)
+    else:
+        def taken(entry, place):
+            return history_entries.accepted(entry, place, photo=record.get("rowId"), graded=history_entries.graded(record))
+    acts = [(entry, entry["act"]) for place, entry in enumerate(history if isinstance(history, list) else [], 1)
+            if taken(entry, place) and "act" in entry]
+    undone = [act.get("target") for _, act in acts if act["kind"] == verdicts.UNDO]
+    return {(entry["actor"], entry["at"]) for entry, act in acts if entry["revision"] not in undone
+            and act["kind"] in (verdicts.DECIDE, verdicts.AGREE, verdicts.SETTLE)
+            and history_entries.says(entry["actor"]) and history_entries.timed(entry["at"])}
 
 
 # ---------------------------------------------------------------- the running server
@@ -183,14 +202,7 @@ def waits(db, identifier, body):
     row = db.execute("select said,agreed from mes.restored_records where id=?", (identifier,)).fetchone()
     if row is None or row[1]:
         return False
-    known = {tuple(word) for word in json.loads(row[0])}
-    history = (record_recovery.readable(body) or {}).get("overrideHistory")
-    acts = [(entry.get("revision", place), entry, entry["act"]) for place, entry in enumerate(history, 1)
-            if isinstance(entry, dict) and isinstance(entry.get("act"), dict)] if isinstance(history, list) else []
-    undone = [act.get("target") for _, _, act in acts if act.get("kind") == verdicts.UNDO]
-    new = [entry for revision, entry, act in acts if revision not in undone
-           and act.get("kind") in (verdicts.DECIDE, verdicts.AGREE, verdicts.SETTLE)]
-    return not _words(new) - known
+    return not _decided(record_recovery.readable(body) or {}) - {tuple(word) for word in json.loads(row[0])}
 
 
 def marked(db, identifier):

@@ -899,6 +899,7 @@ export const overview = {
       project_settings_unreadable: '프로젝트 설정을 읽을 수 없습니다',
       project_not_started: '서버가 시작하지 못한 프로젝트입니다',
       inspections_unreadable: '읽을 수 없는 검사가 있습니다',
+      project_summary_unavailable: '프로젝트 요약을 읽을 수 없습니다',
     },
     body: (message: string, since: string | null) =>
       since ? `${message} (${since}부터)` : message,

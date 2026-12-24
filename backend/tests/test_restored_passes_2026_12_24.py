@@ -245,11 +245,12 @@ def test_an_answer_to_a_region_does_not_release_a_pass_of_an_earlier_version(cas
         db.commit()
     case.record(lambda row: row.update(overrideHistory=[]))
     followed(case)
-    announced(case)
+    drain(case)
+    assert told(case)[-1:] == [REVIEW], "a pass without a history names nobody and waits for a person"
     backed_up(case)
     rejected_since(case)
     before = restored(case)
-    assert since(case, before) == []
+    assert since(case, before) == [REVIEW]
     answer_region(case, case.other, "dismiss")
     drain(case)
     with decision_records.connection(case.receiver.directory) as db:
@@ -336,18 +337,56 @@ def test_what_a_person_said_on_a_line_record_ends_the_hold_only_while_it_stands(
     passed_by_a_person(case)
     backed_up(case)
     restored(case)
-    said = [dict(actor="one", at="2026-06-03T01:01:02+00:00", act=dict(kind="decide", verdict="OK", pending=True))]
-    since_then = [dict(actor="two", at="2026-06-04T01:01:02+00:00", act=dict(kind="agree", target=1, verdict="OK")),
-                  dict(actor="two", at="2026-06-05T01:01:02+00:00", act=dict(kind="undo", target=2))]
-    decided = dict(actor="two", at="2026-06-06T01:01:02+00:00", act=dict(kind="decide", verdict="OK"))
+    said = [dict(actor="one", at="2026-06-03T01:01:02+00:00", revision=1, decision="OK", previous=None, secondCheck="pending",
+                 act=dict(kind="decide", verdict="OK", pending=True))]
+    since_then = [dict(actor="two", at="2026-06-04T01:01:02+00:00", revision=2, decision="OK", previous="OK",
+                       secondCheck="agreed", act=dict(kind="agree", target=1, verdict="OK")),
+                  dict(actor="two", at="2026-06-05T01:01:02+00:00", revision=3, decision=None, previous="OK", event="undo",
+                       act=dict(kind="undo", target=2))]
+    decided = dict(actor="two", at="2026-06-06T01:01:02+00:00", revision=4, decision="OK", previous=None,
+                   act=dict(kind="decide", verdict="OK"))
     with decision_records.connection(case.receiver.directory) as db:
         db.execute("insert into mes.restored_records(id,said) values('line',?)",
                    (json.dumps([[entry["actor"], entry["at"]] for entry in said]),))
 
         def waits(*more):
-            return restored_passes.waits(db, "line", json.dumps(dict(overrideHistory=[*said, *more])))
+            return restored_passes.waits(db, "line", json.dumps(dict(source="api", overrideHistory=[*said, *more])))
 
         assert waits() and not waits(since_then[0]) and waits(*since_then) and not waits(*since_then, decided)
+
+
+@pytest.mark.parametrize("source", ("run", "api"))
+def test_only_a_decision_of_a_person_that_a_version_wrote_ends_the_hold(source, case):
+    """Beside a person's decision: the reject that a start writes for nobody (``record_recovery``, and its older form on a
+    line record), and entries that no version wrote (``history_entries``)."""
+    passed_by_a_person(case)
+    backed_up(case)
+    restored(case)
+    whole = dict(actor="two", at="2026-06-04T01:01:02+00:00", revision=1, decision="OK", previous=None,
+                 act=dict(kind="decide", verdict="OK"), **(dict(event="decision", pid=7) if source == "run" else {}))
+    reject = dict(whole, actor=None, decision="NG", act=dict(kind="decide", verdict="NG"))
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("insert into mes.restored_records(id,said) values('other','[]')")
+
+        def waits(entry):
+            return restored_passes.waits(db, "other", json.dumps(dict(source=source, rowId=7, verdict="합격", overrideHistory=[entry])))
+
+        assert not waits(whole)
+        assert waits(reject) and waits(dict(reject, event="decision"))
+        for odd in (dict(actor=" "), dict(actor=["two"]), dict(at="yesterday"), dict(revision=2), dict(revision="1"),
+                    dict(event="unreadable"), dict(act=dict(kind="decide")), dict(act="decide")):
+            assert waits(dict(whole, **odd)), odd
+
+
+def test_a_restored_project_without_an_address_is_not_waited_for(case):
+    """``unstarted`` keeps a project whose ledger is back from starting until the receivers got their corrections. A
+    restored one has no address to send them to before a person enters it."""
+    passed_by_a_person(case)
+    announced(case)
+    assert not notice_follow.corrected(case.receiver.directory)
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("update mes.hook set url=null,secret=null")
+    assert notice_follow.corrected(case.receiver.directory)
 
 
 def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
