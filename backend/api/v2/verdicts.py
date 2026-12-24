@@ -30,7 +30,8 @@ The rules (a defective part is never passed; more review is acceptable):
    have no standing statement on the item: what they had said before the undone action is history as well and counts
    nowhere, neither a good nor a reject, until they state it again. What other people said is untouched. Two things
    are no such statement and stay: a repeated reject its author still holds on the original (rule 11), and what an
-   earlier version left standing in a history this version cannot read.
+   earlier version left standing in a history this version cannot read. (Versions of 2026-12-21 let a person's own
+   earlier reject stand again after their undo; such an item is a re-check now, until somebody states a verdict.)
 2. A reject keeps the item out of pass until its own author undoes or changes it, or until a manager settles
    it (``settle``: an explicit action with a written reason, kept in the history). A pass by anyone else,
    with or without override, is a disagreement with that reject: the item waits for a person, with both
@@ -64,10 +65,12 @@ The rules (a defective part is never passed; more review is acceptable):
    and its number may already belong to another part, which the server cannot know. What people do on such a record
    changes opinions and evidence only, and nothing on it waits for anybody; the part is inspected again with a new
    request. A record of which nobody can say what the line was first told (``firstAnswerUnknown``) is never a pass.
-10. An entry without an actor matches nothing: no undo and no later decision takes it back or replaces it.
+10. An entry without an actor matches nothing: no undo and no later decision takes it back or replaces it. An entry of a
+    line record that nobody can read is one, whomever it names (``line_events``).
 11. A repeated reject is the word of the person who gave it: on a photo that repeats it, someone else's pass is a
     disagreement with it as on the original photo. Its author can take it back here, and it ends when they no longer
-    hold it on the original (``repeat_ended``).
+    hold it on the original (``repeat_ended``). The photo is a re-check then, never the model's answer again. (Versions
+    until 2026-12-17 went on showing the reject.)
 12. Nothing is a pass while a defect opinion counts (``opinions.defect_opinion_stands``): the last question of ``fold``.
 13. A region a person confirms as a defect is their defect opinion on the photo (``opinions``): the photo is no pass,
     also not the automatic one. Taking such a region back is an undo (rule 6): no pass stands again by it, not a
@@ -552,11 +555,11 @@ def line_events(item):
                                previous=entry.get("previous") if readable else None, plain=entry.get("decision") if said else None))
             continue
         if unread:
-            # Where it is a reject it stays one, of its author if it names one.
-            event.update(rev=index + 1, actor=entry["actor"] if readable and history_entries.says(entry.get("actor")) else None)
+            # Where it is a reject it stays one, and like any word nobody can read it is nobody's: also the person it names
+            # does not take it back alone.
+            event.update(rev=index + 1, actor=None)
             rejected = readable and entry.get("decision") == "NG" and entry.get("event") in (None, "decision", "settlement")
-            events.append(dict(event, kind=DECIDE, verdict="NG") if rejected
-                          else dict(event, actor=None, kind=LEGACY, state=None, unread=True))
+            events.append(dict(event, kind=DECIDE, verdict="NG") if rejected else dict(event, kind=LEGACY, state=None, unread=True))
             continue
         kind = entry.get("event")
         act = entry.get("act")

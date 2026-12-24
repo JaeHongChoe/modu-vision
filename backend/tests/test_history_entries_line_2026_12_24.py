@@ -3,13 +3,15 @@ every entry with every odd value in turn. The list says what the answer to a req
 only where the one reader takes every entry and the people behind the pass are still there; the review list asks for a person
 exactly where it is none."""
 import json
+import sqlite3
+from contextlib import closing
 from copy import deepcopy
 from itertools import product
 
 import httpx
 import pytest
 
-from backend.api.v2 import carried, history_entries
+from backend.api.v2 import carried, decision_records, history_entries, store
 from backend.tests.test_carried_decisions import ledger
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
@@ -132,6 +134,14 @@ WAITS["stood aside"] |= {(2, "event", ABSENT), (2, "event", "null")}
 WAITS["contradicted"] = {(2, "at", "null"), (2, "actor", "null"), (0, "actor", "null")}
 
 
+RESTS = {"agreed": (2, 3)}   # the entries that the pass rests on: elsewhere it is the last one
+
+
+def unsigned(story, history, place, name, said):
+    """Another entry that names nobody, or no time: the reader takes it, and it is nobody's word."""
+    return said == "null" and name in ("actor", "at") and place not in RESTS.get(story, (len(history) - 1,))
+
+
 def taken(entry, name, said):
     if name == "decision" and entry["act"]["kind"] in ("decide", "agree", "settle"):
         return False   # it says the same as its act
@@ -175,6 +185,7 @@ def test_every_value_in_every_entry_of_a_line_record(plant, line, story):  # noq
                 put(row["overrideHistory"][place], name, value)
                 stands = same(row, record) or (place, name, said) not in WAITS.get(story, ()) and (
                     taken(entry, name, said) and not (place == BEHIND.get(story) and (name, said) in SILENT)
+                    or not settled and unsigned(story, history, place, name, said)
                     or place < settled and place != BEHIND.get(story))
                 if (now := seen(row)) != (("합격",) * 2 if stands else ("재검",) * 2):
                     different.append((place, name, said, "stands" if stands else "waits", now))
@@ -295,9 +306,9 @@ def test_what_ends_the_wait_of_a_good_whose_history_cannot_be_read(plant, line, 
 
 STORIES_KEPT = {   # a line record that waits, and whether a reject of a person is still in it
     "a different opinion": ((("second", "NG"), ("first", "OK")), True),
-    "a second person's reject": ((("first", "OK"), ("second", "NG")), True),
+    "a second person's reject, contradicted": ((("first", "OK"), ("second", "NG"), ("first", "OK")), True),
     "settled as good with one good": ((("second", "NG"), ("first", None), ("manager", "settle")), True),
-    "a pass that waits for its second person": ((("first", "OK"),), False),
+    "a pass that waits for its second person": ((("first", "OK"), ("first", None), ("first", "OK")), False),
     "a reject its author took back": ((("second", "NG"), ("second", None)), False),
 }
 
@@ -316,10 +327,11 @@ def test_a_reject_nobody_settled_survives_the_recovery_of_its_record(plant, line
     assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "재검"
     for again in (1, 2):   # also the reject of nobody, disputed and lost once more
         damage(plant.project, LINE)
-        with book(plant.project) as db:
-            assert db.execute("select word from mes.line_words where id=?", (LINE,)).fetchone()[0] == ("disputed" if kept else "review")
+        with closing(sqlite3.connect(store.v2_dir(plant.project) / decision_records.FILE)) as db, db:   # the row cannot be read
+            if again == 1 or lost == "the record":   # a word that was lost is written again only with the line's own picture
+                assert db.execute("select word from line_words where id=?", (LINE,)).fetchone() == ("disputed" if kept else "review",)
             if lost != "the record":
-                db.execute("delete from mes.line_words where id=?", (LINE,))
+                db.execute("delete from line_words where id=?", (LINE,))
         _restart(plant.project, service=True)
         history = stored(plant.project, LINE)["overrideHistory"]
         assert [(entry["actor"], entry["decision"]) for entry in history] == ([(None, "NG")] if kept else [])

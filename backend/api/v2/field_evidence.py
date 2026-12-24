@@ -541,9 +541,11 @@ def assignments(db, key):
 
 def _records(db, key):
     """The records of one rule as the count reads them. One whose assignment cannot be read stops none of the others, and is
-    read as ``feared``; where it does not even name its rule, it is one of every rule of its model."""
+    read as ``feared``; where it does not even name its rule, it is one of every rule of its model.
+    A name that says no model is no rule's: it finds the records that say it and no others."""
+    model = json.loads(key)[0] if _names_a_model(key) else None
     return _assignments(db, f"""json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
-        union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?""", (key, json.loads(key)[0]))
+        union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?""", (key, model))
 
 
 # An assignment that names no rule (``_names_a_model``).

@@ -2538,7 +2538,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
             if progress:
                 progress(done, len(todo))
             try:
-                mark = _reread(project, root, state, differ.get(root.name, ()))
+                mark = _reread(project, root, state, *([differ[root.name]] if root.name in differ else ()))
                 if mark is not None:
                     unchanged[root.name] = mark
             except Exception:
