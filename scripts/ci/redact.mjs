@@ -7,10 +7,11 @@
 // --file names a report the command writes, which holds the same messages and is uploaded: it is rewritten the same way
 // when the command has ended.
 // Blanked, whatever the command prints them for: the rest of a line after cookie, set-cookie, authorization,
-// x-csrf-token or x-vision-token; any cookie of the product (__Host-mv-...); bearer tokens; the rest of a line from the
-// text of fill(...), type(...) or pressSequentially(...); and the value of every variable named in SECRETS, wherever it stands.
-// The exit code is the command's own, or 1 when a report could not be
-// rewritten.
+// x-vision-token or a csrf token (x-csrf-token, csrf_token, csrfToken); any cookie of the product (__Host-mv-...);
+// bearer tokens; the quoted text of a field named value (a cookie printed as an object, on one line or on several); the
+// rest of a line from value="..." (an input printed with its attributes); the rest of a line from the text of fill(...),
+// type(...) or pressSequentially(...); and the value of every variable named in SECRETS, wherever it stands.
+// The exit code is the command's own, or 1 when a report could not be rewritten.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
@@ -23,7 +24,15 @@ const SECRETS = [
 ];
 const GONE = "[removed]";
 const HEADERS =
-  /\b((?:set-)?cookie|(?:proxy-)?authorization|x-csrf-token|x-vision-token)(["'`]?\s*[:=,]\s*)\S.*?(?=\]\]>|$)/i;
+  /\b((?:set-)?cookie|(?:proxy-)?authorization|(?:x-)?csrf[-_]?token|x-vision-token)((?:\\*["'`])?\s*[:=,]\s*)\S.*?(?=\]\]>|$)/i;
+// The closing quote carries as many backslashes as the opening one; a quote inside the text carries more. Without a
+// closing quote (a line cut short) the rest of the line goes.
+const FIELD =
+  /\bvalue(\\*["'`])?(\s*:\s*)(\\*)(["'`])(?:(?!(?<!\\)\3\4|\]\]>).)*(?:\3\4)?/g;
+// Playwright writes an attribute with the quotes inside it as they are and cuts a long element: its end is not certain.
+const ATTRIBUTE = /\bvalue=\\*["'`].*?(?=\]\]>|$)/;
+// A line of a JUnit report that has to stay whole. Quotes inside the text are &quot; there.
+const PROPERTY = /^(\s*<property\b.*?\bvalue=")[^"]*/;
 const TYPED = /\b(fill|type|pressSequentially)\((?=.*["'`]).*?(?=\]\]>|$)/;
 
 export function redact(line, secrets = []) {
@@ -33,6 +42,8 @@ export function redact(line, secrets = []) {
     .replace(HEADERS, `$1$2${GONE}`)
     .replace(/(__Host-mv-[\w-]*)=[^;\s"']+/g, `$1=${GONE}`)
     .replace(/\b(Bearer\s+)[\w.~+/=-]+/gi, `$1${GONE}`)
+    .replace(FIELD, `value$1$2$3$4${GONE}$3$4`)
+    .replace(...(PROPERTY.test(out) ? [PROPERTY, `$1${GONE}`] : [ATTRIBUTE, `value=${GONE}`]))
     .replace(TYPED, `$1(${GONE})`);
 }
 

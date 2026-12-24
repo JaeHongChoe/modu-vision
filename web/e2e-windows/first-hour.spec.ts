@@ -193,11 +193,16 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       [context, page] = await open();
       await page.goto('/');
       await expect(page.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
-      const kept = (await context.cookies()).filter((cookie) =>
-        ['__Host-mv-session', '__Host-mv-csrf'].includes(cookie.name),
+      // 실패한 단언은 비교한 값을 공개되는 기록에 적는다. 쿠키는 이름과 끝나는 시각만 비교한다.
+      const ends = new Map(
+        (await context.cookies()).map((cookie) => [cookie.name, cookie.expires] as const),
       );
-      expect(kept).toHaveLength(2);
-      expect(Math.abs(kept[0]!.expires - kept[1]!.expires)).toBeLessThan(2);
+      expect([...ends.keys()]).toEqual(
+        expect.arrayContaining(['__Host-mv-session', '__Host-mv-csrf']),
+      );
+      expect(Math.abs(ends.get('__Host-mv-session')! - ends.get('__Host-mv-csrf')!)).toBeLessThan(
+        2,
+      );
       expect((await ask(page, '/projects/' + id, 'PATCH', { reviewThreshold: 1 })).status).toBe(
         200,
       );

@@ -105,6 +105,87 @@ describe.skipIf(process.platform === 'win32')('CI 기록 거르기', () => {
     }
   });
 
+  // 실패한 단언은 받은 배열을 통째로 적는다: 짧으면 한 줄, 길면 여러 줄이다.
+  const jar = [
+    { name: '__Host-mv-session', value: 'made-up-session', domain: 'vision.test', path: '/' },
+    { name: '__Host-mv-csrf', value: 'made-up "form" \\\\ end', domain: 'vision.test', path: '/' },
+  ];
+  it.each([
+    ['toHaveLength', `expect(${JSON.stringify(jar)}).toHaveLength(3)`],
+    [
+      'toContainEqual',
+      `expect(${JSON.stringify(jar)}).not.toContainEqual(expect.objectContaining({ name: '__Host-mv-session' }))`,
+    ],
+    ['toEqual', `expect(${JSON.stringify(jar)}).toEqual([])`],
+  ])('단언이 적은 쿠키 객체의 값을 지운다: %s', (_, assertion) => {
+    const script = `const { expect } = require('@playwright/test');
+      try { ${assertion} } catch (error) { console.error(error.message); process.exit(1); }`;
+    expect(run(script, false).text).toContain('made-up-session');
+    const kept = run(script, true);
+    expect(kept.text).not.toMatch(/made-up|form| end/);
+    expect(kept.text).toContain('"name": "__Host-mv-session"');
+    expect(kept.text).toContain('"value": "[removed]"');
+    expect(kept.status).toBe(1);
+  });
+
+  it('여러 줄과 한 줄로 적은 쿠키 객체에서 값만 지우고 나머지는 남긴다', () => {
+    const inspected = (depth: string) =>
+      `const { inspect } = require('node:util'); console.log(${depth})`;
+    const lines = run(inspected(`JSON.stringify(${JSON.stringify(jar)}, null, 2)`), true);
+    expect(lines.text.split('\n').slice(0, 7)).toEqual([
+      '[',
+      '  {',
+      '    "name": "__Host-mv-session",',
+      '    "value": "[removed]",',
+      '    "domain": "vision.test",',
+      '    "path": "/"',
+      '  },',
+    ]);
+    const line = run(inspected(`JSON.stringify(${JSON.stringify(jar)})`), true);
+    expect(line.text).toBe(
+      '[{"name":"__Host-mv-session","value":"[removed]","domain":"vision.test","path":"/"},' +
+        '{"name":"__Host-mv-csrf","value":"[removed]","domain":"vision.test","path":"/"}]\n',
+    );
+    const escaped = run(inspected(`JSON.stringify(JSON.stringify(${JSON.stringify(jar)}))`), true);
+    expect(escaped.text).not.toMatch(/made-up|form| end/);
+    expect(escaped.text.match(/vision\.test/g)).toHaveLength(2);
+    const node = run(inspected(`inspect(${JSON.stringify(jar)}, { breakLength: 40 })`), true);
+    expect(node.text).not.toMatch(/made-up|form| end/);
+    expect(node.text).toContain("name: '__Host-mv-session'");
+  });
+
+  it('요소와 함께 적힌 입력란의 글을 지운다', () => {
+    const lines = [
+      '    - locator resolved to <input id="pw" value="made-up" type="password"/>',
+      '    - locator resolved to <input value="made-up "made-up" made-up',
+      '      1) <input type="password" value="made-up"> aka getByLabel(\'비밀번호\')]]></failure>',
+      '<property name="issue" value="made-up &quot;made-up&quot;"/>',
+      '    - unexpected value "hidden" · 값 35 · "value": 35',
+    ];
+    const kept = run(
+      `for (const line of ${JSON.stringify(lines)}) process.stdout.write(line + '\\n')`,
+      true,
+    );
+    expect(kept.text.split('\n')).toEqual([
+      '    - locator resolved to <input id="pw" value=[removed]',
+      '    - locator resolved to <input value=[removed]',
+      '      1) <input type="password" value=[removed]]]></failure>',
+      '<property name="issue" value="[removed]"/>',
+      '    - unexpected value "hidden" · 값 35 · "value": 35',
+      '',
+    ]);
+  });
+
+  it.each([
+    [`{"user":"admin","csrf_token":"made-up"}`, `{"user":"admin","csrf_token":[removed]`],
+    [`  csrfToken: 'made-up',`, `  csrfToken: [removed]`],
+    [`{\\"csrf-token\\": \\"made-up\\"}`, `{\\"csrf-token\\": [removed]`],
+    [`"{\\"cookie\\": \\"a=made-up\\"}"`, `"{\\"cookie\\": [removed]`],
+    [`"{\\"X-CSRF-Token\\":\\"made-up\\"}"`, `"{\\"X-CSRF-Token\\":[removed]`],
+  ])('JSON으로 적힌 토큰과 머리글을 지운다: %s', (line, left) => {
+    expect(run(`process.stdout.write(${JSON.stringify(line)})`, true).text).toBe(left + '\n');
+  });
+
   it('두 조각으로 나뉘어 도착한 값도 지운다', () => {
     const kept = run(
       `process.stdout.write('cookie: a=ma'); setTimeout(() => process.stdout.write('de-up\\n끝'), 200);`,

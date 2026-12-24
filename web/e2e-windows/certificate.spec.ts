@@ -64,8 +64,8 @@ test('정하지 않은 주소에서는 로그인할 수 없고, 로그인 화면
     '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ' +
       `${BY_NAME}, ${BY_NUMBER}`,
   );
-  expect(await context.cookies()).not.toContainEqual(
-    expect.objectContaining({ name: '__Host-mv-session' }),
-  );
+  // 실패한 단언은 비교한 값을 공개되는 기록에 적는다. 쿠키는 이름만 비교한다.
+  const names = (await context.cookies()).map((cookie) => cookie.name);
+  expect(names).not.toContain('__Host-mv-session');
   await context.close();
 });
