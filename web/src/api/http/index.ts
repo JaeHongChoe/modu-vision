@@ -302,6 +302,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     if (changes) out.inputChanges = changes;
     if (p.settingsRevision) out.settingsRevision = p.settingsRevision;
     if (typeof p.reviewThreshold === 'number') out.reviewThreshold = p.reviewThreshold;
+    if (typeof p.defaultReviewThreshold === 'number')
+      out.defaultReviewThreshold = p.defaultReviewThreshold;
     if (typeof p.missRateTarget === 'number') out.missRateTarget = p.missRateTarget;
     if (typeof p.targetReviewShare === 'number') out.targetReviewShare = p.targetReviewShare;
     if (Array.isArray(p.passesBeforeTightening))

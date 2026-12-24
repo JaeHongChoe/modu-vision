@@ -37,7 +37,14 @@ function value(key: string, v: unknown, next: boolean) {
 
 /** 승인에 쓰인 시점의 값만 대조한다. 설정을 새로 읽어 과거 기록을 바꾸지 않는다. */
 export function projectChanges(target: ApprovalItem['target']) {
-  const { previousProject, project_id: id, projectName, ...changes } = target;
+  const {
+    previousProject,
+    project_id: id,
+    projectName,
+    // 기본값으로 되돌리면 실제로 적용될 판정 기준. 서버가 계산해 카드에 함께 보낸다.
+    defaultReviewThreshold: base,
+    ...changes
+  } = target;
   if (!id || !projectName || !previousProject || typeof previousProject !== 'object') return null;
   const rows: string[] = [];
   for (const [key, proposed] of Object.entries(changes)) {
@@ -52,7 +59,10 @@ export function projectChanges(target: ApprovalItem['target']) {
     const current = previousProject[key];
     if (key === 'name' && current !== projectName) return null;
     const before = value(key, current, false);
-    const after = value(key, proposed, true);
+    const after =
+      key === 'reviewThreshold' && proposed === null && typeof base === 'number'
+        ? copy.reset(String(base))
+        : value(key, proposed, true);
     if (before === null || after === null) return null;
     rows.push(copy.change(copy.fields[key as keyof typeof copy.fields], before, after));
   }

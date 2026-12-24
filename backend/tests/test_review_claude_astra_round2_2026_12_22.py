@@ -31,11 +31,9 @@ def waiting(client, base):
 def test_settings_card_counts_the_decisions_that_already_wait(session, monkeypatch):  # noqa: F811
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "대기 건수", ["a.png"])
-    client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
     assert card["target"]["waitingChecks"] == dict(inspections=0, labels=0)
     assert finish(client, rid, card)["state"] == "done"
-    client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     # 카드를 요청한 사람 자신의 판정도 두 번째 사람을 기다리므로 건수에 들어갑니다.
     decide(client, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status()
     # R148: 끄면 합격이 되는 사진이 있으면 카드 대신 건수와 설정 화면을 알립니다.
@@ -44,17 +42,17 @@ def test_settings_card_counts_the_decisions_that_already_wait(session, monkeypat
 
 
 def test_settings_are_refused_when_a_decision_starts_to_wait_at_the_write(session, monkeypatch):  # noqa: F811
+    """AD-14: 카드는 두 사람 확인을 켜기만 합니다. 저장 직전의 합격은 켜는 순간 두 번째 사람을 기다리게 됩니다."""
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "저장 직전 대기", ["a.png"])
-    client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
     with second_window(client) as peer:
         seen = interleaved(app, monkeypatch, "review_settings", lambda: decide(
             peer, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status())
         end = finish(client, rid, card)
     assert seen == ["review_settings"] and end["events"][-1]["status"] == 412
     assert "두 사람 확인을 기다리는 판정" in end["events"][-1]["text"]
-    assert waiting(client, base) == "pending"
+    assert waiting(client, base) is None and client.get(base + "/review/settings").json()["secondCheckPercent"] == 0
 
 
 def test_the_page_alone_turns_the_check_off_over_a_waiting_pass(session, monkeypatch):  # noqa: F811

@@ -2404,7 +2404,7 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
   try {
     const created = await page.request.post('/api/v2/projects', {
       headers,
-      data: { name: '초기 검사', task: 'classification', targetReviewShare: 0.25 },
+      data: { name: '초기 검사', task: 'classification', targetReviewShare: 0.12 },
     });
     expect(created.status()).toBe(201);
     const project = (await created.json()).id;
@@ -2416,16 +2416,16 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     const prompt = '[설정 확인] 이름과 확인으로 보낼 양품 비율을 변경하십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('프로젝트 이름 · ‘초기 검사’ → ‘표면 검사’');
-    await expect(card).toContainText('확인으로 보낼 양품 비율 · 25% → 15%');
+    await expect(card).toContainText('확인으로 보낼 양품 비율 · 12% → 15%');
     await expect(card).toContainText('다음 학습부터 적용됩니다');
-    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.25 });
-    const updated = await page.request.patch(url, { headers, data: { targetReviewShare: 0.31 } });
+    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.12 });
+    const updated = await page.request.patch(url, { headers, data: { targetReviewShare: 0.14 } });
     expect(updated.status()).toBe(200);
     await accept.click();
     await expect(panel.locator('.tl-card.ending')).toContainText('프로젝트가 바뀌었습니다');
-    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.31 });
+    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.14 });
     await ask(page, prompt);
-    await expect(card).toContainText('확인으로 보낼 양품 비율 · 31% → 15%');
+    await expect(card).toContainText('확인으로 보낼 양품 비율 · 14% → 15%');
     await accept.click();
     await expect(panel.locator('.tl-card.final')).toContainText('설정을 변경했습니다.');
     expect(await status()).toMatchObject({ name: '표면 검사', targetReviewShare: 0.15 });

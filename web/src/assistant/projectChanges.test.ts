@@ -47,6 +47,15 @@ it('프로젝트 설정 승인 전후의 이름, 초기화와 0을 구분한다'
   expect(lines.join(' ')).toContain('다음 학습부터 적용됩니다.');
 });
 
+it('판정 기준을 되돌리는 카드는 저장된 값과 적용될 값을 함께 적는다', () => {
+  const target = { ...scope, reviewThreshold: null, previousProject: { reviewThreshold: 0.9 } };
+  expect(projectChanges({ ...target, defaultReviewThreshold: 0.8 })).toEqual([
+    '재검 기준값 · 0.9 → 기본값(0.8)',
+  ]);
+  // 값을 함께 저장하지 않은 이전 기록
+  expect(projectChanges(target)).toEqual(['재검 기준값 · 0.9 → 기본값']);
+});
+
 it('승인 값이 없거나 범위와 대상 이름이 다르면 승인할 수 없다', () => {
   for (const target of [
     { ...scope, name: '새 이름' },

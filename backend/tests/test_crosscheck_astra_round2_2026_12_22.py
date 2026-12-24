@@ -282,9 +282,9 @@ def test_pending_check_created_after_settings_card(session, monkeypatch):
 
     app, client = session
     pid, base, run, summary, _ = held_run(app.state.core, client, monkeypatch, "두 사람 확인", ["a.png"])
-    client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
-    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=0))
-    assert card["target"]["previousSettings"]["secondCheckPercent"] == 100
+    # AD-14: a card turns the check on, never off. The pass that is given meanwhile would start to wait.
+    rid, card = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100))
+    assert card["target"]["previousSettings"]["secondCheckPercent"] == 0 and card["target"]["checkChange"]["added"] == 0
 
     def recorded():
         row, = client.get(base + "/decisions").json()["items"]
@@ -292,11 +292,12 @@ def test_pending_check_created_after_settings_card(session, monkeypatch):
 
     with second_window(client) as peer:
         decide(peer, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status()
-    assert recorded()["secondCheck"] == "pending"
+    assert recorded().get("secondCheck") is None
     end = finish(client, rid, card)
     result = recorded()
     assert result["humanVerdict"] == "OK" and len(result["overrideHistory"]) == 1
-    require(result.get("secondCheck") == "pending", (end["state"], result.get("secondCheck"), result["verdict"]))
+    assert client.get(base + "/review/settings").json()["secondCheckPercent"] == 0
+    require(end["events"][-1].get("status") == 412 and result["verdict"] == "합격", (end["state"], result["verdict"]))
 
 
 def test_removal_includes_excluded_originals(session):

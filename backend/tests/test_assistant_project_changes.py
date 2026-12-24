@@ -59,7 +59,7 @@ def test_project_approval_shows_only_the_requested_settings_and_honors_a_decline
     original = {"name": "검사 준비", "missRateTarget": 0.02, "targetReviewShare": 0.15,
                 "directionEnabled": True, "normalLabel": "양품", "variant": "양불"}
     project = client.post(API, json=original).json()["id"]
-    update = {"name": "  검사 완료  ", "targetReviewShare": 0, "normalLabel": None, "directionEnabled": False}
+    update = {"name": "  검사 완료  ", "targetReviewShare": 0.3, "normalLabel": None, "directionEnabled": False}
     rid = launch(app, client, project, update)
     event = wait(client, rid, "approval")["events"][-1]
     assert event["target"] == {

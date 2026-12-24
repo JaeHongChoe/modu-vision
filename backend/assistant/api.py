@@ -590,7 +590,8 @@ def install(app, core, data, origin):
 
         def check_pass_rule(project_id, changes):
             """A looser rule gets no card: the server refuses it, or the task's result page is where a person sets it. Nor
-            does any other value under which a pass that is held now would be one again."""
+            does one under which a pass that is held now would be one again, nor a good label that gives the results of a
+            model a meaning they do not have now."""
             from . import own_page
             from backend.api.v2 import pass_stops, read_form, routes, store
             from backend.api.v2.errors import ApiV2Error
@@ -599,20 +600,20 @@ def install(app, core, data, origin):
             project = core.state.context_registry.local_project(project_id, scoped)
             with read_form.collecting():
                 state = store.read_state(project)
-                rule = "reviewThreshold" in changes
-                if rule:
-                    try:
-                        routes.check_pass_rule(project, state, changes)
-                    except ApiV2Error as exc:
-                        raise own_page.refused_rule(exc.message) from None
-                    if routes.loosens_pass_rule(project, state, changes):
-                        raise own_page.looser_rule()
-                then = dict(state, review_threshold=changes["reviewThreshold"]) if rule else dict(state)
-                if changes.get("normalLabel"):
-                    then.update(normal_label=changes["normalLabel"], explicit_roles=True, normal_aliases=[])
-                    then.pop("normalLabelRequired", None)
-                if pass_stops.line_passes_return(project, state, then):
-                    raise own_page.returning_passes(rule)
+                now, label = store.normal_label(state), changes.get("normalLabel")
+                if label and label != now and (now or state.get("normalLabelRequired") or state.get("activeModelId")
+                                               or routes.has_evaluation(state)):
+                    raise own_page.normal_label()
+                if "reviewThreshold" not in changes:
+                    return
+                try:
+                    routes.check_pass_rule(project, state, changes)
+                except ApiV2Error as exc:
+                    raise own_page.refused_rule(exc.message) from None
+                if routes.loosens_pass_rule(project, state, changes):
+                    raise own_page.looser_rule()
+                if pass_stops.line_passes_return(project, state, dict(state, review_threshold=changes["reviewThreshold"])):
+                    raise own_page.returning_passes()
 
         def model_name(project_id, model_id):
             """The model as the page names it, or None: the project has no such model now."""

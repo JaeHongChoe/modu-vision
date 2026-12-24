@@ -691,6 +691,7 @@ function ThresholdCard({
     current,
     facts.threshold,
     banded ? facts.failThreshold : auto,
+    project.defaultReviewThreshold,
   ]);
   const bound = banded ? facts.failThreshold : auto;
   const rounded = [current, facts.threshold, bound].some((t) => t != null && Number(fmt(t)) !== t);
@@ -829,7 +830,9 @@ function ThresholdCard({
               </Button>
               {(banded || current !== auto) && (
                 <LinkButton disabled={locked} onClick={() => submit(null)}>
-                  {M.resetAuto}
+                  {M.resetAuto(
+                    project.defaultReviewThreshold == null ? null : fmt(project.defaultReviewThreshold),
+                  )}
                 </LinkButton>
               )}
             </>

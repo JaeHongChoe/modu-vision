@@ -268,6 +268,12 @@ def _latest_model(state, *, kind="inspection"):
     return max(eligible, default=(None, None))[1]
 
 
+def has_evaluation(state):
+    """Does a finished training keep results that a first good label would give a meaning?"""
+    return any(job["kind"] == "training" and job.get("last_state") == "done" and not job.get("deletedAt")
+               for job in state.get("jobs", {}).values())
+
+
 def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     """Project-level controls describe the operating model or, before designation, the latest selected model."""
     roles = {"normalLabel": store.normal_label(state), "reviewThreshold": store.review_threshold(state)}
@@ -282,7 +288,8 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     if project["task"] == "anomaly":
         roles["reviewThreshold"] = state.get("review_threshold")
         if model_id:
-            facts = _anomaly_data(project,model_id)[2]
+            # With this state: default_review_threshold asks for the project without its stored override.
+            facts = _anomaly_data(project, model_id, state)[2]
             roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
     if project["task"] == "classification":
         # A cleared role already has a revision in older projects. An explicit null can also
@@ -320,16 +327,17 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
 
 
 def default_review_threshold(project, state, changes=None, *, detector_counts=None):
-    """The threshold that a reset leaves in force: what the project page shows once the override is gone, under the
-    other values of the same request. ``detector_counts``: the evaluation of a detector that was read already; the
-    default does not depend on it."""
+    """The threshold that a reset leaves in force, for every task: what the project shows once the override is gone, under
+    the other values of the same request. None: nothing decides it yet (an anomaly project without a trained model).
+    The refusal of a looser reset, the assistant's card and the page (``defaultReviewThreshold``) all take it from here.
+    ``detector_counts``: the evaluation of a detector that was read already; the default does not depend on it."""
     state = dict(state, review_threshold=None)
     for key in ("missRateTarget", "targetReviewShare"):
         if key in (changes or {}):
             state[key] = changes[key] if changes[key] is not None else {"missRateTarget": .05, "targetReviewShare": .10}[key]
     if "normalLabel" in (changes or {}):
         state.update(normal_label=changes["normalLabel"], explicit_roles=True, normal_aliases=[])
-    return _roles(project, state, detector_counts=detector_counts)["reviewThreshold"]
+    return _roles(project, state, detector_counts=detector_counts or {})["reviewThreshold"]
 
 
 def _thumbnail_url(project: dict, photo_id: str) -> str:
@@ -449,6 +457,8 @@ def get_project(project_id: str, request: Request, response: Response):
         state = store.preview_state(project) if preview else store.read_state(project)
         view = _project_view(_project(request), state, getattr(request.state, "team_actor", None), request=request)
         view["inputChanges"] = model_manifests.changes(project, state, view["activeModelId"] or view["latestModelId"])
+        view["defaultReviewThreshold"] = (view["reviewThreshold"] if state.get("review_threshold") is None else
+                                          default_review_threshold(project, state))
         view["lastTraining"] = training_history.with_retry_settings(
             view["lastTraining"], state["jobs"], view["access"]["actions"])
         response.headers["etag"] = _policy_revision(state)
@@ -554,6 +564,8 @@ def loosens_pass_rule(project, state, changes, *, detector_counts=None):
         now = default_review_threshold(project, state, detector_counts=detector_counts)
     if proposed is None:
         proposed = default_review_threshold(project, state, changes, detector_counts=detector_counts)
+        if proposed is None:
+            return True   # nobody can say that it is as strict as the stored value
     return looser_threshold(project["task"], now, proposed)
 
 

@@ -171,6 +171,8 @@ export interface Project {
    * 기준을 고치는 화면은 이 값을 읽는다. 없으면(서버가 주지 않거나 기본값) 결과의 기준을 쓴다.
    */
   reviewThreshold?: number | null;
+  /** 직접 정한 판정 기준을 지우면 적용될 값. 서버가 저장과 같은 계산으로 구한다. */
+  defaultReviewThreshold?: number | null;
   /**
    * 이상 영역 찾기: 지금 기준에서의 자동 합격 보류 이유와 허용 기록 (프로젝트 상세의 validationPolicy).
    * 결과의 같은 값은 학습 때 기준의 것이라, 허용하고 끄는 자리는 이 값을 읽는다.

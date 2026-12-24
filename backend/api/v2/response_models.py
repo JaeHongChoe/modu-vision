@@ -113,6 +113,8 @@ class ProjectResponse(Extensible):
     normalLabelRequired: bool | None = None
     legacyNormalLabels: list[str] | None = None
     reviewThreshold: float | None = None
+    # What a reset of ``reviewThreshold`` leaves in force. Only the single project carries it.
+    defaultReviewThreshold: float | None = None
     missRateTarget: float | None = None
     targetReviewShare: float | None = None
     validationPolicy: dict | None = None

@@ -3700,6 +3700,7 @@ export type ProjectResponse = {
   normalLabelRequired?: boolean | null;
   legacyNormalLabels?: Array<string> | null;
   reviewThreshold?: number | null;
+  defaultReviewThreshold?: number | null;
   missRateTarget?: number | null;
   targetReviewShare?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;

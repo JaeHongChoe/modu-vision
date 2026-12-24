@@ -2210,7 +2210,7 @@ export const anomaly = {
   apply: '기준 적용',
   applying: '적용하는 중…',
   applied: '판정 기준을 적용했습니다.',
-  resetAuto: '자동 값으로 되돌리기',
+  resetAuto: (t: string | null) => `자동 값으로 되돌리기${t === null ? '' : `(${t})`}`,
   thresholdLine: (t: number) => `판정 기준 ${t}`,
   outOfRange: '0 이상 1 이하의 값을 입력하십시오.',
 

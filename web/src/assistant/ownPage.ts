@@ -8,7 +8,15 @@ export interface OwnPageLink {
   state?: { review: true; photoId: string };
 }
 
-const SCREENS = ['operate/model', 'result', 'settings#second-check', 'operate/inspect'] as const;
+const SCREENS = [
+  'operate/model',
+  'result',
+  'settings#second-check',
+  'settings#pass-targets',
+  'operate/inspect',
+  'data',
+  'operate/drift',
+] as const;
 const hex = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 

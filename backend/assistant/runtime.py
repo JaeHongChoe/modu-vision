@@ -1598,7 +1598,12 @@ class Runtime:
                 if r.setdefault("known_defaults", known) != known:
                     reject(412, approval_revision.message([approval_revision.FIELDS["review_threshold"]]))
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
-            return {"previousProject": previous}
+            settings_preview.refuse_easier({**previous, **previous.get("fieldSettings", {})},
+                                           {**target, **(target.get("fieldSettings") or {})})
+            preview = {"previousProject": previous}
+            if "reviewThreshold" in target and target["reviewThreshold"] is None:
+                preview["defaultReviewThreshold"] = known["body.reviewThreshold"]   # the card names it (AD-13)
+            return preview
         if name in {"import_staged_labels", "import_labels_folder"}:
             summary = label_target(r, target)
             if name == "import_labels_folder":

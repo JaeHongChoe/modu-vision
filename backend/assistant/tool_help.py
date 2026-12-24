@@ -9,8 +9,10 @@ AREAS = {
                            "non-default setting if the user explicitly named that value. Ask if unsure."),
         "get_project": "Get project readiness, photo counts, and the latest model and job IDs.",
         "patch_project": ("Change only the requested project settings after approval. Omit unrequested options. "
-                          "A rename alone never enables direction display. A reviewThreshold that makes a pass "
-                          "easier is never saved here: a person sets it on the results page where that is possible."),
+                          "A rename alone never enables direction display. A value that makes a pass easier "
+                          "is never saved here (a looser reviewThreshold, a higher missRateTarget, a lower targetReviewShare "
+                          "or fieldAuditPercent, a longer fieldPendingHours, another normalLabel once one is set or a model "
+                          "is trained): a person sets it on its own page, and calling this ends the run with a link."),
         "delete_project": "Delete this project and its contents after approval by a user with project management permission.",
         "home_summary": "List accessible projects with their next action and pending review counts.",
     },
@@ -180,10 +182,10 @@ AREAS = {
     "review": {
         "review_queue": "List personal review items, optionally by kind. Use summary for the first available item and full counts per group. A visible focus ID selects its group representative. Always match the returned ID before acting. Only managers and administrators can include other claims or restrict the list to claimed items.",
         "get_field_settings": "Read the audit sample floor and the good-only model starting mode.",
-        "field_settings": "Change the sample floor and unverified-pass mode after manager approval.",
+        "field_settings": "After manager approval, raise the sample floor or shorten its deadline. A lower floor or a longer deadline makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
         "confirm_line": "Record the human reviewer's explicit line reject, or revert their verdict, at the specified revision after approval. A pass (OK) is never recorded here: a person confirms it on the line review screen, and calling this with OK ends the run with a link to the record. Do not promise a pass.",
         "get_review_settings": "Read whether the two-person check is on (secondCheckPercent 100: every person's pass waits for a second person who agrees) or off (0).",
-        "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100) or off (0). No other value is accepted. While passes wait for a second person, turning it off is done by a person on the settings page, because each of them would become a pass; calling this then ends the run with a link.",
+        "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100; no other value than 0 or 100 is accepted), hide the first person's opinion (secondCheckBlind true) or end passes by checking the part itself (partCheckAllowed false). The other direction of each makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
         "flag_expert": "Flag one photo for expert review with a reason after approval. The reason must be the person's own words from the request or an answer: ask for it.",
         "disagreements": "List second-review disagreements and their item IDs.",
         "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. A note must be the person's own words from the request or an answer. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
@@ -208,7 +210,7 @@ AREAS = {
         ),
         "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first. "
                             "verdict is the current one; recordedVerdict is history.",
-        "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits.",
+        "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits. Only lower limits are saved here: a person raises them on the drift page, and calling this with a higher one ends the run with a link.",
         "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval.",
         "field_summary": "Read the counts of field candidates and whether retraining is suggested.",
         "freeze_holdout": "Freeze the specified field decision IDs as a holdout after approval.",

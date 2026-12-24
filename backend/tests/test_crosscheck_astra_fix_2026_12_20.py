@@ -135,7 +135,8 @@ def test_filter_must_bind_identities_even_when_count_is_unchanged(session, two_p
 
 
 @pytest.mark.parametrize(("key", "original", "default", "text"), [
-    ("missRateTarget", .02, .05, "5%"), ("targetReviewShare", .25, .10, "10%"),
+    # AD-14: a reset that makes a pass easier has no card, so the stored value is as easy as the default or easier.
+    ("missRateTarget", .05, .05, "5%"), ("targetReviewShare", .05, .10, "10%"),
 ])
 def test_reset_shows_the_value_actually_saved(session, key, original, default, text):
     _, client = session

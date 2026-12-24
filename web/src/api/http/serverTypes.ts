@@ -65,6 +65,7 @@ export interface ServerProject {
   normalLabelRequired?: boolean | null;
   legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
+  defaultReviewThreshold?: number | null;
   activeModelId?: string | null;
   blockedModelIds?: string[] | null;
   latestSearchId?: string | null;

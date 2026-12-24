@@ -22,6 +22,41 @@ UNAVAILABLE = "적용할 설정을 확인할 수 없습니다. 화면에서 항�
 WAITING = "두 사람 확인을 기다리는 판정"
 
 
+# Every project setting that decides how easily a part passes, and whether ``after`` makes it easier than ``before``. A
+# card stores the other direction only: the easier one is a person's act on the setting's own page (AD-14).
+# ``reviewThreshold`` and ``normalLabel`` need the model and its evaluation: api.check_pass_rule. The start of a model
+# that was trained with good photos only is refused by the server on every page (exception_policy).
+EASIER = {
+    "missRateTarget": lambda before, after: after > before,
+    "targetReviewShare": lambda before, after: after < before,
+    "secondCheckPercent": lambda before, after: after < before,
+    "secondCheckBlind": lambda before, after: before and not after,
+    "partCheckAllowed": lambda before, after: after and not before,
+    "fieldAuditPercent": lambda before, after: after < before,
+    "fieldPendingHours": lambda before, after: after > before,
+    "reviewRate": lambda before, after: after > before,
+    "passToFailRate": lambda before, after: after > before,
+    "inputRelativeChange": lambda before, after: after > before,
+}
+RESET = {"missRateTarget": .05, "targetReviewShare": .10}   # what null returns to
+SECOND_CHECK = {"secondCheckPercent", "secondCheckBlind", "partCheckAllowed"}
+
+
+def refuse_easier(before, after):
+    """``before``: the values in force. ``after``: the values that the request would store."""
+    from backend.api.v2 import approval_revision
+
+    easier = [key for key, looser in EASIER.items() if key in after and key in before
+              and looser(before[key], RESET[key] if after[key] is None else after[key])]
+    if not easier:
+        return
+    watch = {"reviewRate", "passToFailRate", "inputRelativeChange"}
+    screen = (own_page.DRIFT if watch.intersection(easier) else
+              own_page.SECOND_CHECK if SECOND_CHECK.intersection(easier) else own_page.PASS_TARGETS)
+    names = ["driftThresholds" if key in watch else key for key in easier]
+    raise own_page.easier_setting([approval_revision.FIELDS[key] for key in dict.fromkeys(names)], screen)
+
+
 def changed(name, before=None, after=None):
     from backend.api.v2 import approval_revision
 
@@ -154,6 +189,7 @@ async def preview_settings(run, base, name, target, project):
         waiting = preview["waitingChecks"]["inspections"]
         if waiting and not preview["nextSettings"]["secondCheckPercent"]:
             raise own_page.second_check_off(waiting)   # each of them would be a pass from then on (R148)
+    refuse_easier(previous, preview["nextSettings"])
     return preview
 
 

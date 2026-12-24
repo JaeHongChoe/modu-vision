@@ -7,7 +7,9 @@ xfail (``Gap``). Whoever repairs it takes its mark away.
 """
 import ast
 import inspect
+import json
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -220,8 +222,8 @@ def test_the_two_person_check_is_not_turned_off_over_waiting_passes(session, mon
     pid, base, run, summary, rows = held_run(app.state.core, client, monkeypatch, "두 사람 확인 끄기", ["a.png"])
     client.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
     off = ("review_settings", dict(project_id=pid, body=dict(secondCheckPercent=0)))
-    _, card = propose(session, pid, "두 사람 확인을 끄십시오.", off)
-    assert card["type"] == "approval", card    # nothing waits: no part passes by it
+    # Nothing waits, and every later pass would stand on one person's word (AD-14).
+    assert "합격이 쉬워집니다" in no_card(session, pid, "두 사람 확인을 끄십시오.", off, screen="settings#second-check")
     decide(client, run, summary, rows["a.png"]["id"], "OK", 0, visibleMs=900).raise_for_status()
     assert "1장" in no_card(session, pid, "두 사람 확인을 끄십시오.", off, screen="settings#second-check")
     assert client.get(base + "/review/settings").json()["secondCheckPercent"] == 100
@@ -245,7 +247,8 @@ def test_an_inspection_whose_reject_holds_other_passes_is_not_deleted_here(sessi
 @pytest.mark.parametrize("held", [False, True])
 def test_a_setting_that_brings_held_line_passes_back_has_no_card(session, monkeypatch, held):  # noqa: F811
     """The upgrade could not tell the normal label, so the model's earlier passes of the line are re-checks until a
-    person names it. The page names it; the ledger then shows them as passes."""
+    person names it. The page names it; the ledger then shows them as passes. With no such record today the results of
+    the model still get a meaning by the name (AD-14)."""
     app, client = session
     pid, base, project = goodbad(app.state.core, client, "양품 이름표 확인")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *args: dict(missed=0, defects=100, total=200))
@@ -256,12 +259,107 @@ def test_a_setting_that_brings_held_line_passes_back_has_no_card(session, monkey
     choose = ("patch_project", dict(project_id=pid, body=dict(normalLabel="OK")))
     if held:
         assert client.get(base + "/decisions").json()["items"][0]["verdict"] == "재검"
-        no_card(session, pid, "양품 이름표를 OK로 정하십시오.", choose, screen="settings")
-        client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+    no_card(session, pid, "양품 이름표를 OK로 정하십시오.", choose, screen="data")
+    client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+    if held:
         assert client.get(base + "/decisions").json()["items"][0]["verdict"] == "합격"
+
+
+# (tool, setting, the value in force, easier values, stricter value, the page that changes it)
+CHECK, TARGETS = "settings#second-check", "settings#pass-targets"
+DIRECTIONS = [
+    ("patch_project", "missRateTarget", .02, (.021, .05, None), .01, TARGETS),
+    ("patch_project", "targetReviewShare", .3, (.29, 0, None), .4, TARGETS),
+    ("review_settings", "secondCheckPercent", 100, (0,), None, CHECK),
+    ("review_settings", "secondCheckPercent", 0, (), 100, CHECK),
+    ("review_settings", "secondCheckBlind", True, (False,), None, CHECK),
+    ("review_settings", "secondCheckBlind", False, (), True, CHECK),
+    ("review_settings", "partCheckAllowed", False, (True,), None, CHECK),
+    ("review_settings", "partCheckAllowed", True, (), False, CHECK),
+    ("field_settings", "fieldAuditPercent", 20, (19, 1), 21, TARGETS),
+    ("field_settings", "fieldPendingHours", 24, (25, 168), 23, TARGETS),
+    ("drift_thresholds", "reviewRate", .1, (.11,), .09, "operate/drift"),
+    ("drift_thresholds", "passToFailRate", .01, (.02,), .005, "operate/drift"),
+    ("drift_thresholds", "inputRelativeChange", .2, (.25,), .1, "operate/drift"),
+]
+
+
+def test_every_setting_of_the_table_has_a_row():
+    from backend.assistant.settings_preview import EASIER
+
+    assert {row[1] for row in DIRECTIONS} == EASIER.keys()
+
+
+@pytest.mark.parametrize(("tool", "key", "now", "easier", "stricter", "screen"), DIRECTIONS)
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_card_moves_a_setting_only_to_where_a_pass_is_harder(  # noqa: F811
+        session, tool, key, now, easier, stricter, screen, nested):
+    """AD-14. ``nested``: the same setting inside the change of the targets (``patch_project.fieldSettings``)."""
+    if nested and tool != "field_settings":
+        pytest.skip("only the field settings travel inside another tool")
+    _, client = session
+    base = f"{API}/" + (pid := client.post(API, json=dict(name="설정 방향")).json()["id"])
+    path = {"patch_project": "", "review_settings": "/review/settings", "field_settings": "/review/field-settings",
+            "drift_thresholds": "/drift/thresholds"}[tool]
+
+    def current():
+        found = client.get(base + ("/drift" if tool == "drift_thresholds" else path)).json()
+        return found["thresholds"] if tool == "drift_thresholds" else found
+
+    def change(value):
+        old = current()
+        extra = (dict(revision=old["revision"]) if tool == "drift_thresholds" else
+                 dict(secondCheckPercent=old["secondCheckPercent"]) if tool == "review_settings" else
+                 dict(fieldAuditPercent=old["fieldAuditPercent"], goodOnlyStartingMode="hold_until_verified")
+                 if tool == "field_settings" else {})
+        return dict(extra, **{key: value})
+
+    def step(value):
+        body = change(value)
+        if nested:
+            full = {k: current()[k] for k in ("fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode")}
+            body = dict(targetReviewShare=.5, fieldSettings=dict(full, **{key: value}, expected=full))
+        return "patch_project" if nested else tool, dict(project_id=pid, body=body)
+
+    client.request("PUT" if path else "PATCH", base + path, json=change(now)).raise_for_status()
+    for value in easier:
+        sentence = no_card(session, pid, "설정을 바꾸십시오.", step(value), screen=screen)
+        assert "합격이 쉬워집니다" in sentence and "직접 바꾸십시오" in sentence
+        assert current()[key] == now
+    if stricter is not None:
+        rid, card = propose(session, pid, "설정을 바꾸십시오.", step(stricter))
+        approve(session, rid, card)
+        assert current()[key] == stricter
+
+
+@pytest.mark.parametrize("trained", [False, True])
+def test_a_good_label_is_named_by_a_card_only_before_there_is_a_result(session, trained):  # noqa: F811
+    """AD-14. The first name keeps its card while nothing was trained. Another name, and the first one over a finished
+    training, are chosen on the page of the photos. Taking the label away holds every pass, and keeps its card."""
+    app, client = session
+    pid = client.post(API, json=dict(name="양품 이름표")).json()["id"]
+    base = f"{API}/{pid}"
+    for label in ("OK", "NG"):
+        client.post(base + "/labels", json=dict(name=label)).raise_for_status()
+    if trained:
+        with store.transaction(project_of(app.state.core, pid)) as state:
+            store.add_job(state, "job_abcd1234", "training", last_state="done")
+
+    def step(value):
+        return "patch_project", dict(project_id=pid, body=dict(normalLabel=value))
+
+    if trained:
+        assert "양품 이름표" in no_card(session, pid, "양품 이름표를 OK로 정하십시오.", step("OK"), screen="data")
+        client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
     else:
-        _, card = propose(session, pid, "양품 이름표를 OK로 정하십시오.", choose)
-        assert card["type"] == "approval", card
+        rid, card = propose(session, pid, "양품 이름표를 OK로 정하십시오.", step("OK"))
+        approve(session, rid, card)
+    assert client.get(base).json()["normalLabel"] == "OK"
+    no_card(session, pid, "양품 이름표를 NG로 바꾸십시오.", step("NG"), screen="data")
+    assert client.get(base).json()["normalLabel"] == "OK"
+    rid, card = propose(session, pid, "양품 이름표를 지우십시오.", step(None))
+    approve(session, rid, card)
+    assert client.get(base).json()["normalLabel"] is None
 
 
 # ---------------------------------------------------------------- R148: the operating model and the exception
@@ -451,6 +549,73 @@ def test_a_reset_is_measured_by_the_default_it_returns_to(session, monkeypatch, 
             assert card["type"] == "approval", card
         reply = client.patch(f"{API}/{made}", json=dict(reviewThreshold=None))
         assert reply.status_code == (422 if easier and task in REFUSED else 200), reply.text
+
+
+DEFAULT = verdict.DEFAULT_REVIEW_THRESHOLD
+# (task, the stored value, what the model gives without it, is that easier?)
+RESETS = [("classification", .95, .91, True), ("classification", .91, .91, False),
+          ("detection", .1, .25, True), ("detection", .9, .25, False),
+          ("segmentation", DEFAULT - .1, DEFAULT, True), ("segmentation", DEFAULT + .1, DEFAULT, False),
+          ("anomaly", .2, .8, True), ("anomaly", .9, .8, False)]
+
+
+def model_files(project, task, default):
+    """The files that decide the threshold of a finished model, for each task as its training writes them."""
+    from backend.tests.test_v2_evaluation_charts import MODEL, seed_classifier
+
+    if task == "classification":
+        seed_classifier(project, dict(classes=["NG", "OK"], passGate=dict(cutoff=default, normalClass="OK")))
+        return MODEL
+    mid = "job_abcd1234"
+    root = Path(project["models_dir"]) / mid
+    root.mkdir(parents=True)
+    (root / "model_meta.json").write_text(json.dumps(dict(confidence=default)), encoding="utf-8")
+    if task == "anomaly":
+        rows = [dict(photoId="a", split="val", label="good", score=.1), dict(photoId="b", split="val", label="good", score=default),
+                dict(photoId="c", split="val", label="defect", score=.9), dict(photoId="d", split="test", label="defect", score=.95)]
+        (root / "anomaly-results.json").write_text(json.dumps(rows), encoding="utf-8")
+        (root / "patchcore-input.json").write_text(json.dumps(dict(targetReviewShare=.1)), encoding="utf-8")
+    with store.transaction(project) as state:
+        store.add_job(state, mid, "training", last_state="done")
+    return mid
+
+
+@pytest.mark.parametrize(("task", "stored", "default", "easier"), RESETS)
+def test_a_reset_names_the_value_that_will_be_in_force(session, monkeypatch, task, stored, default, easier):  # noqa: F811
+    """AD-13. Every task, with the files of a trained model: the project, the refusal, the card and the saved project
+    give the one value that the model has without the stored one."""
+    app, client = session
+    pid = client.post(API, json=dict(name="기준 초기화", task=task, reviewThreshold=stored)).json()["id"]
+    project = project_of(app.state.core, pid)
+    model_files(project, task, default)
+    monkeypatch.setattr(routes, "_evaluate", lambda *args: dict(validationScores=[], defaultThreshold=default))
+    before = client.get(f"{API}/{pid}").json()
+    assert (before["reviewThreshold"], before["defaultReviewThreshold"]) == pytest.approx((stored, default))
+    reset = ("patch_project", dict(project_id=pid, body=dict(reviewThreshold=None)))
+    if easier:
+        assert no_card(session, pid, "판정 기준을 기본값으로 되돌리십시오.", reset, screen="result") == (
+            routes.LOOSER_RESET if task in REFUSED else own_page.looser_rule().detail)
+        assert client.get(f"{API}/{pid}").json()["reviewThreshold"] == pytest.approx(stored)
+        return
+    rid, card = propose(session, pid, "판정 기준을 기본값으로 되돌리십시오.", reset)
+    assert card["type"] == "approval", card
+    assert card["target"]["previousProject"] == dict(reviewThreshold=pytest.approx(stored))
+    assert card["target"]["reviewThreshold"] is None and card["target"]["defaultReviewThreshold"] == pytest.approx(default)
+    row = next(row for row in card["writeValues"]["rows"] if row["path"] == "body.reviewThreshold")
+    assert row["value"] == str(card["target"]["defaultReviewThreshold"])
+    approve(session, rid, card)
+    after = client.get(f"{API}/{pid}").json()
+    assert (after["reviewThreshold"], after["defaultReviewThreshold"]) == pytest.approx((default, default))
+    assert store.read_state(project).get("review_threshold") is None
+
+
+def test_a_reset_to_a_value_that_nobody_knows_has_no_card(session):  # noqa: F811
+    """AD-13. An anomaly project without a trained model has no default yet: no card can name what would be in force."""
+    _, client = session
+    pid = client.post(API, json=dict(name="학습 전", task="anomaly", reviewThreshold=.2)).json()["id"]
+    assert client.get(f"{API}/{pid}").json()["defaultReviewThreshold"] is None
+    no_card(session, pid, "판정 기준을 기본값으로 되돌리십시오.", (
+        "patch_project", dict(project_id=pid, body=dict(reviewThreshold=None))), screen="result")
 
 
 # ---------------------------------------------------------------- where the second person's word is given

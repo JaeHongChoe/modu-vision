@@ -336,8 +336,8 @@ def test_two_approved_settings_race(session, monkeypatch):
     app, client = session
     pid = client.post(API, json=dict(name="설정 동시 승인")).json()["id"]
     with second_window(client) as peer:
-        first = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100, secondCheckBlind=True))
-        second = propose((app, peer), pid, "review_settings", body=dict(secondCheckPercent=100, secondCheckBlind=False))
+        first = propose(session, pid, "review_settings", body=dict(secondCheckPercent=100, partCheckAllowed=True))
+        second = propose((app, peer), pid, "review_settings", body=dict(secondCheckPercent=100, partCheckAllowed=False))
         barrier = Barrier(2, timeout=10)
         invoke = app.state.assistant.invoke
 
@@ -351,10 +351,10 @@ def test_two_approved_settings_race(session, monkeypatch):
             jobs = [pool.submit(finish, window, *proposal) for window, proposal in ((client, first), (peer, second))]
             results = [job.result(timeout=30) for job in jobs]
     assert sorted(end["state"] for end in results) == ["done", "failed"]
-    for end, blind in zip(results, [True, False]):
+    for end, part in zip(results, [True, False]):
         if end["state"] == "done":
             assert client.get(f"{API}/{pid}/review/settings").json() == dict(
-                secondCheckPercent=100, secondCheckBlind=blind, partCheckAllowed=True)
+                secondCheckPercent=100, secondCheckBlind=True, partCheckAllowed=part)
         else:
             assert end["events"][-1]["status"] == 412
 

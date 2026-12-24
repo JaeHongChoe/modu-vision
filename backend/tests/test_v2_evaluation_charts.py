@@ -244,6 +244,10 @@ def test_training_cutoff_can_only_be_made_stricter(seeded):
     preview = charts(api, project_id)["preview"]
     assert (preview["source"], preview["adjustable"]) == ("project", True)
     assert preview["currentThreshold"] == pytest.approx(.95)
+    # What a reset would leave in force: the results page and the project give the same value (AD-13).
+    project = api.get(f"/api/v2/projects/{project_id}").json()
+    assert (project["reviewThreshold"], project["defaultReviewThreshold"]) == (
+        preview["currentThreshold"], preview["selectedThreshold"])
     assert preview["selectedThreshold"] == pytest.approx(.91)
     assert preview["currentDefectThreshold"] == pytest.approx(.6)
 
@@ -467,6 +471,10 @@ def test_detection_preview_is_stricter_downwards(seeded):
     assert [r["photoId"] for r in preview["photos"]] == PIDS[:4]
     assert preview["photos"][3]["score"] is None and preview["photos"][0]["defective"] is True
     assert body["photos"][PIDS[1]]["name"] == "plate-1.png"
+    with store.transaction(project_of(project_id)) as state:
+        state["review_threshold"] = .7
+    project = api.get(f"/api/v2/projects/{project_id}").json()
+    assert (project["reviewThreshold"], project["defaultReviewThreshold"]) == (.7, preview["selectedThreshold"])
 
 
 def test_other_tasks_are_refused(seeded):

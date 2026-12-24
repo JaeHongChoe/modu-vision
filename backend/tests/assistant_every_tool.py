@@ -218,7 +218,7 @@ class Everything:
             "create_snapshot": dict(name="새 보관"),
             "delete_photos": dict(ids=self.photos[:1]),
             "describe_model": dict(name="검사 모델"),
-            "drift_thresholds": dict(reviewRate=.1, passToFailRate=.1, inputRelativeChange=.2, revision=0),
+            "drift_thresholds": dict(reviewRate=.1, passToFailRate=.01, inputRelativeChange=.2, revision=0),
             "exclude_photos": dict(ids=self.photos[:1]),
             "field_settings": dict(fieldPendingHours=5, fieldAuditPercent=20, goodOnlyStartingMode="hold_until_verified"),
             "flag_expert": dict(photoId=self.photos[0], reason="판단이 어렵습니다"),

@@ -47,7 +47,10 @@ describe('사람이 화면에서 직접 하는 일 (R148)', () => {
       'result',
       'settings',
       'settings#second-check',
+      'settings#pass-targets',
       'operate/inspect',
+      'data',
+      'operate/drift',
     ])
       expect(ownPageLink('demo', { screen })).toMatchObject({ to: `/p/demo/${screen}` });
   });

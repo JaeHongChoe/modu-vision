@@ -98,6 +98,7 @@ export interface ServerEvent {
     variant?: string | null;
     directionEnabled?: boolean;
     reviewThreshold?: number | null;
+    defaultReviewThreshold?: number | null;
     targetReviewShare?: number | null;
     missRateTarget?: number | null;
     photo_id?: string;

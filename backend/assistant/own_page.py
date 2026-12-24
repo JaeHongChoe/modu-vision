@@ -1,8 +1,8 @@
 """What a person does on its own page only (R148).
 
 The assistant makes no card for an act after which an inspected part counts as passed and did not before, for the
-designation of an operating model, for a release of the automatic-pass exception, and for a looser pass rule of a task
-whose result page is the one place that sets it. The run ends with a sentence that names what was meant, and the panel
+designation of an operating model, for a release of the automatic-pass exception, and for any value of a project setting
+under which a pass is easier than under the one in force (``settings_preview.EASIER``). The run ends with a sentence that names what was meant, and the panel
 links to the page. The sentence and the place go to the person only: neither is handed to the provider.
 """
 from fastapi import HTTPException
@@ -11,7 +11,9 @@ REASON = "assistant_own_page"
 MODEL = "operate/model"
 RESULT = "result"
 SECOND_CHECK = "settings#second-check"
-SETTINGS = "settings"
+PASS_TARGETS = "settings#pass-targets"
+DATA = "data"
+DRIFT = "operate/drift"
 RUNS = "operate/inspect"
 
 
@@ -50,11 +52,21 @@ def looser_rule():
                    "결과 화면에서 저장된 결과의 판정 수를 확인한 뒤 직접 바꾸십시오.", screen=RESULT)
 
 
-def returning_passes(rule):
-    """``rule``: the change is of the pass rule, set on the results; otherwise it is a project setting."""
+def returning_passes():
     return OwnPage("이 설정을 저장하면 재검으로 보류한 라인 기록이 다시 합격이 됩니다. 도우미에서는 저장하지 않습니다. "
-                   f"{'결과 화면' if rule else '프로젝트 설정'}에서 내용을 확인한 뒤 직접 바꾸십시오.",
-                   screen=RESULT if rule else SETTINGS)
+                   "결과 화면에서 내용을 확인한 뒤 직접 바꾸십시오.", screen=RESULT)
+
+
+def easier_setting(names, screen):
+    """``names``: the settings whose new value makes a pass easier. ``screen``: the page that changes them."""
+    where = {PASS_TARGETS: "프로젝트 설정의 자동 합격 기준", SECOND_CHECK: "프로젝트 설정의 두 사람 확인", DRIFT: "변화 감지 화면"}[screen]
+    return OwnPage(f"{', '.join(f'‘{name}’' for name in names)} 설정을 이 값으로 바꾸면 합격이 쉬워집니다. "
+                   f"도우미에서는 저장하지 않습니다. {where}에서 내용을 확인한 뒤 직접 바꾸십시오.", screen=screen)
+
+
+def normal_label():
+    return OwnPage("양품 이름표를 정하거나 바꾸면 이미 학습한 모델의 평가와 판정의 뜻이 달라집니다. 도우미에서는 저장하지 않습니다. "
+                   "데이터 화면에서 이름표를 확인한 뒤 직접 지정하십시오.", screen=DATA)
 
 
 def refused_rule(message):
