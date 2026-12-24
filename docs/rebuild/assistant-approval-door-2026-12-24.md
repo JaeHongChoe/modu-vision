@@ -2,6 +2,8 @@
 
 Read on `23b3eb90f` (head of rc-astra-1, with the joined verdict rules). No product file was changed. `AGENTS.md` does not exist in this tree; `CONTRIBUTING.md`, `UX-CONTRACT.md`, `DESIGN.md` and `docs/CODE_GUIDE.md` were read instead.
 
+**Closed since on rc-astra-1 (ruling R148):** AD-1, AD-2, AD-3, AD-4, AD-5, AD-7, AD-8, AD-10, AD-11 and the 0.4 s row of rank 2. AD-6 and AD-9 stay marked until fx-secondlabel-1 and fx-labelio-1 are joined. What was done, with file and line, is in the section "AD 회차" of `crosscheck-astra-join-final-2026-12-23.md`. The text below is the state that was read then.
+
 ## Result
 
 1. What the **server** decides is as strict on a card as on a page, often stricter: rights, claims, the proof that the photo was sent for a pass, the two-person check, the settlement, the part statement, and "the record changed meanwhile". No rights gap was found.
