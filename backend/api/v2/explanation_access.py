@@ -132,11 +132,15 @@ def waiting_rows(project, state, reader, content, *, file=None):
 
 def _waiting_in(project, state, run, reader, ids):
     """The inspection's own file decides, by the same rule as its screens. One that is gone waits for nobody. In one that
-    is damaged nobody can say what waits: all of it does, and the operation page names the inspection."""
+    is damaged or does not open nobody can say what waits: all of it does, and the operation page names the inspection."""
     from . import unstarted
     from .inspection import home
-    path = home(project) / run / "run.sqlite"
-    if not path.is_file():
+    root = home(project) / run
+    path = root / "run.sqlite"
+    if closed := unstarted.does_not_open(root):   # not one that is gone: no right to it, or a folder in its place
+        unstarted.inspection_unreadable(project, run, closed)
+        return set(ids)
+    if not store.run_file(root):
         return set()
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:

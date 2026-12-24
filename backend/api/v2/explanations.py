@@ -341,7 +341,7 @@ def _inspection_source(project, jid, pid, archives, reader):
     if project["task"] != "classification" or {"candidates", "scoreMap", "denseScoreMap"} & item.keys():
         raise Unavailable("unsupported_model")
     if (inspection.failed(item) or not item.get("prediction")
-            or field_evidence.assigned(item).get("stream") == "audit"):
+            or field_evidence.audited(item)):
         raise Unavailable("no_prediction")
     model_id = spec.get("modelId")
     if not model_id:
