@@ -3114,14 +3114,18 @@ def copy_file(source, dest_fd, name):
         check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
+            made = os.dup(handle)   # held until the end, so that no other file can get its number
             try:
                 with os.fdopen(handle, "wb") as output:
                     while chunk := stream.read(1 << 20):
                         content.update(chunk)
                         output.write(chunk)
             except BaseException:
-                os.unlink(name, dir_fd=dest_fd)   # half a photo, and nobody else's
+                if not live_copies.take_away(made, name, dest_fd):   # half a photo, and nobody else's
+                    logging.warning("A copy could not be written, and somebody saved a file under its name: %s stays", name)
                 raise
+            finally:
+                os.close(made)
             info = os.stat(name, dir_fd=dest_fd, follow_symlinks=False)
             return copy_records.Written(info.st_size, info.st_mtime_ns, info.st_ino, content.hexdigest(), at)
         except OSError as exc:

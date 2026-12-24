@@ -97,6 +97,29 @@ def test_a_damaged_one_is_put_on_record_and_no_longer_counts(kind):
     assert not kind.view().damaged and not backup_schedule.unread_backups(kind.root)
 
 
+def truncate(path):
+    """It does not even open."""
+    with path.open("r+b") as stream:
+        stream.truncate(8)
+
+
+def test_one_that_no_longer_opens_is_put_on_record_too(kind):
+    newest = kind.paths[-1]
+    truncate(newest)
+    assert kind.rotate() == [kind.paths[0].name]
+    assert [file.name for file in kind.view().damaged] == [newest.name]
+    assert "backups_unreadable" in operations_status.storage_issues(kind.root, NOW.timestamp())
+    assert not kind.rotate() and [file.name for file in kind.view().damaged] == [newest.name]
+
+
+def test_when_none_opens_nothing_goes_and_all_are_named(kind):
+    for path in kind.paths:
+        truncate(path)
+    assert not kind.rotate() and all(path.is_file() for path in kind.paths)
+    assert [file.name for file in kind.view().damaged] == [path.name for path in kind.paths]
+    assert "backups_unreadable" in operations_status.storage_issues(kind.root, NOW.timestamp())
+
+
 def test_while_none_that_stays_is_whole_nothing_goes(kind):
     for path in kind.paths[1:]:
         damage(path)

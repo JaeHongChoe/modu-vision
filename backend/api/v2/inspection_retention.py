@@ -184,12 +184,12 @@ def _open_folder(output, parts, inputs):
 
 def _put_back(output, aside, folder, name):
     """The file under the private name is not the recorded one. It returns to its name, or beside a newer file."""
-    path = PurePosixPath(name)
-    if _back_already(output, aside, folder, path):
-        os.unlink(aside, dir_fd=output)
-        return
     from . import live_copies
 
+    path = PurePosixPath(name)
+    with live_copies._held_file(aside, output) as file:
+        if _back_already(output, aside, folder, path) and live_copies.take_away(file, aside, output):
+            return
     for candidate in (name, live_copies._free_name(name, folder)):
         try:
             return live_copies._rename(aside, output, candidate, folder)

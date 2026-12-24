@@ -17,6 +17,7 @@ from backend.tests.test_crosscheck_deletion_2026_12_24 import (  # noqa: F401
 )
 
 RUN = "a" * 32
+CUT = '{"verdict": "합'
 STORES = ("inspection-folders.sqlite", copy_records.FILE)
 
 
@@ -25,7 +26,8 @@ def name(pid):
 
 
 def ledger(root, copies, *, waiting=()):
-    """``copies``: {photo: (verdict of its record or None, folder of the copy by the list or None)}."""
+    """``copies``: {photo: (verdict of its record, a text that cannot be read (``CUT``) or None, folder of the copy by the
+    list or None)}."""
     folder = root / "projects" / "sample"
     (folder / "v2").mkdir(parents=True, exist_ok=True)
     (folder / "project.json").write_text('{"id":"sample","name":"sample"}')
@@ -37,7 +39,7 @@ def ledger(root, copies, *, waiting=()):
         for pid, (verdict, label) in copies.items():
             if verdict:
                 db.execute("insert into mes.decisions values(?,?,?)", (f"{RUN}-{pid}", "today", json.dumps(
-                    dict(decisionId=f"{RUN}-{pid}", name="image.jpg", verdict=verdict))))
+                    dict(decisionId=f"{RUN}-{pid}", name="image.jpg", verdict=verdict)) if verdict != CUT else CUT))
             if label:
                 db.execute("""insert into mes.copy_files(run,pid,snapshot,folder,name,photo,label,published,at)
                               values(?,?,'','보관함',?,'image.jpg',?,1,'')""", (RUN, pid, name(pid), label))
@@ -134,6 +136,50 @@ def test_a_rejection_that_still_waited_for_its_folder_decides(site, monkeypatch)
     made = Return(site, monkeypatch, {1: (live.REJECT, live.PASS)}, waiting=[(1, live.REJECT)])
     asked, _, _ = made.back()
     assert made.places(1) == [live.REJECT] and name(1) in asked
+
+
+@pytest.mark.parametrize("before, ends", [((None, live.PASS), live.REVIEW), ((CUT, live.PASS), live.REVIEW),
+                                          ((live.REJECT, live.PASS), live.REJECT)],
+                         ids=["no record", "a record that cannot be read", "a reject that nothing waits for"])
+@pytest.mark.parametrize("by", ["list", "receipt"])
+def test_only_a_kept_verdict_keeps_a_copy_in_the_pass_folder(site, monkeypatch, before, ends, by):  # noqa: F811
+    """The kept data says where the program put the file, and that is no word about the part (R125, DC02)."""
+    made = Return(site, monkeypatch, {1: before, 2: (live.PASS, live.PASS)})
+    if by == "receipt":
+        with closing(sqlite3.connect(made.kept / "projects/sample/v2/line-decisions.sqlite")) as db, db:
+            db.execute("delete from copy_files")
+        root = made.kept / "projects/sample/v2/inspections" / RUN
+        root.mkdir(parents=True)
+        with closing(sqlite3.connect(root / "run.sqlite")) as db, db:
+            db.execute("create table snapshots(pid integer, copied integer, copiedLabel text, copiedName text)")
+            db.executemany("insert into snapshots values(?,1,?,?)", [(pid, live.PASS, name(pid)) for pid in (1, 2)])
+    asked, told, written = made.back()
+    assert (made.places(1), made.places(2)) == ([ends], [live.PASS])
+    path = f"{made.out}/{live.PASS}/{name(1)}"
+    assert f"- {path} → {ends}" in asked and all(f"- {path} → {ends}/{name(1)}" in text for text in (told, written))
+    assert name(2) not in asked
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="the return reads the verdict of the kept record and not that "
+                   "a second person's word on it is still missing, which the kept review list says")
+def test_a_kept_pass_that_waits_for_its_second_person_keeps_no_copy(site, monkeypatch):  # noqa: F811
+    """The copy was made after the upgrade, so the kept data says nothing about its folder."""
+    from backend.api.v2 import decision_records
+    made = Return(site, monkeypatch, {1: (live.PASS, None)})
+    act = dict(event="decision", pid=1, decision="OK", revision="r1", actor="first", at="2026-12-01T00:00:00+00:00")
+    body = dict(decisionId=f"{RUN}-1", source="run", runId=RUN, rowId=1, name="image.jpg", verdict=live.PASS, humanVerdict="OK",
+                overrideHistory=[act])
+    state = dict(secondCheckPercent=100, reviewResults={})
+    project = made.kept / "projects/sample/v2"
+    with closing(sqlite3.connect(project / "line-decisions.sqlite")) as db, db:
+        db.execute("update decisions set body=?", (json.dumps(body),))
+    with closing(sqlite3.connect(project / "catalog.sqlite")) as db, db:
+        db.execute("create table meta(id integer primary key, body text)")
+        db.execute("insert into meta values(1,?)", (json.dumps(state),))
+    if not decision_records.pass_held(body, state):
+        pytest.fail("the record does not wait")
+    asked, *_ = made.back()
+    assert made.places(1) == [live.REVIEW] and name(1) in asked
 
 
 def test_a_previous_release_without_records_of_its_copies(site, monkeypatch):  # noqa: F811

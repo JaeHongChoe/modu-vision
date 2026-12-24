@@ -33,7 +33,7 @@ def leave(data, outputs, row, look):
 def main():
     data, look = Path(sys.argv[1]), sys.argv[2] == "look"
     asked = json.load(sys.stdin)
-    with (os.fdopen(os.dup(1), "w") if look else open(sys.argv[3], "a", encoding="utf-8")) as answers:
+    with (os.fdopen(os.dup(1), "w", encoding="utf-8") if look else open(sys.argv[3], "a", encoding="utf-8")) as answers:
         for row in asked["rows"]:
             try:
                 answer = leave(data, asked["outputs"], row, look)

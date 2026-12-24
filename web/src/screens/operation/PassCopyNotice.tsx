@@ -16,7 +16,12 @@ import { operatePath } from './paths';
 const M = overview.passCopy;
 const STATE = { missing: M.stateMissing, waiting: M.stateWaiting, noted: M.stateNoted };
 
+/** 합격인 사진의 사본이 있어야 할 합격 폴더에, 내용이 다른 파일이 있다. 옮길 것은 없다 */
+const differs = (item: PassCopyIssue) =>
+  item.reason === 'folder_changed_name_taken' && item.place === item.target;
+
 function reason(item: PassCopyIssue) {
+  if (differs(item)) return ` · ${M.changedFile}`;
   if (item.state === 'noted')
     return ` · ${
       item.reason === 'stage_left'
@@ -102,7 +107,10 @@ export function PassCopyNotice({
     issues.missing > 0
       ? M.title
       : issues.waiting > 0
-        ? M.titleWaiting
+        ? issues.items.some(differs) &&
+          issues.items.every((item) => item.state !== 'waiting' || differs(item))
+          ? M.titleChanged
+          : M.titleWaiting
         : unread
           ? M.titleUnread
           : noted > 0
@@ -124,12 +132,12 @@ export function PassCopyNotice({
         {issues.items.map((item, index) => (
           // 한 사진의 사본이 여럿일 수 있다 (실시간 검사의 사본과 판정별 복사)
           <li key={`${item.run}-${item.photoId}-${index}`}>
-            <strong>{STATE[item.state]}</strong>
+            <strong>{differs(item) ? M.stateNoted : STATE[item.state]}</strong>
             {' · '}
             {M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))}
             {' · '}
             {number(item)}
-            {item.target && ` · ${M.way(item.place, item.target)}`}
+            {item.target && !differs(item) && ` · ${M.way(item.place, item.target)}`}
             {reason(item)}{' '}
             <Link
               className="link"

@@ -159,8 +159,8 @@ class PassCopyIssue(BaseModel):
     place: str | None = None
     target: str | None = None
     # Why it waits or was noted: ``live_copies`` (copy_not_on_record, copy_name_taken, folder_changed,
-    # folder_changed_name_taken, stage_left, elsewhere), else the code or the name of the error of the last attempt. Absent: not
-    # tried yet. A waiting copy can be acknowledged for ``folder_changed`` only.
+    # folder_changed_name_taken, copy_replaced, copy_replaced_moved, stage_left, elsewhere), else the code or the name of
+    # the error of the last attempt. Absent: not tried yet. A waiting copy can be acknowledged for ``folder_changed`` only.
     reason: str | None = None
     # Noted, both below the output folder: where the file or the hidden folder lies, and the file that had the name.
     path: str | None = None

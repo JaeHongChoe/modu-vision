@@ -88,6 +88,31 @@ it('옮기지 못한 까닭과, 다른 이름으로 옮긴 사본의 두 경로�
   expect(show({ noted: 1, items: [] })).toContain('판정별 복사 폴더에서 확인할 파일이 있습니다');
 });
 
+it('합격 폴더의 파일이 사본과 다르면 옮길 곳을 적지 않고 그 사실을 적는다', () => {
+  const item = {
+    run: 'abcdef0123',
+    photoId: 3,
+    name: 'part.png',
+    folder: 'out',
+    at: '2026-12-01T05:12:00Z',
+    state: 'waiting' as const,
+    place: '합격',
+  };
+  const edited = { ...item, target: '합격', reason: 'folder_changed_name_taken' };
+  const shown = show({ waiting: 1, items: [edited] });
+  expect(shown).toContain('합격 폴더의 파일이 서버가 저장한 사본과 다릅니다');
+  expect(shown).toContain('합격 폴더에 있는 같은 이름의 파일이 서버가 저장한 사본과 다름');
+  expect(shown).not.toContain('옮길 곳');
+  expect(shown).not.toContain('다른 폴더가 연결되어');
+  const both = show({
+    waiting: 2,
+    items: [edited, { ...item, photoId: 4, target: '불합격', reason: 'copy_replaced' }],
+  });
+  expect(both).toContain('현재 판정의 폴더로 옮기지 못한 사본이 있습니다');
+  expect(both).toContain('옮기는 동안 같은 이름으로 다른 파일이 저장되어');
+  expect(both).toContain('옮길 곳 불합격 폴더');
+});
+
 it('사본을 만든 폴더가 연결되어 있지 않은 줄만 기록할 수 있고, 같은 폴더의 줄은 한꺼번에 기록한다', () => {
   const waiting = {
     run: 'abcdef0123',

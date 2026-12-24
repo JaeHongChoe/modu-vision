@@ -737,6 +737,8 @@ STAYS = {
     "folder_unavailable": "출력 폴더를 열 수 없음",
     "folder_permission": "출력 폴더의 권한이 없음",
     "timeout": "출력 폴더가 응답하지 않음",
+    "copy_replaced": "옮기는 동안 같은 이름의 다른 파일이 저장되어 그 파일을 그대로 둠",
+    "copy_replaced_moved": "옮기는 동안 같은 이름의 다른 파일이 저장되어 사본 대신 그 파일이 옮겨짐",
 }
 
 
@@ -835,10 +837,14 @@ def _kept_verdicts(ledger, run):
 
 def _copy_losses(ledger, ledger_before, earlier, outputs, add):
     """The files in a pass folder whose photo is no pass by the kept data, each with the folder it belongs in then
-    (``target``). The verdict decides, not only the place on record: a rejection can still have waited for its folder."""
+    (``target``). The verdict decides, not only the place on record: a rejection can still have waited for its folder. Where
+    the kept data has a ledger, only a verdict in it that can be read keeps a copy in the pass folder: a receipt proves that
+    the program put the file there, and not that the part passes. (Every release with a ledger writes the verdict with the
+    result of the photo, and so before any copy.)"""
     def place(row):
         return row["folder"], row.get("snapshot") or "", row["name"]
     listed, known = {place(row) for row in _listed_passes(ledger_before) if row["sure"]}, {}
+    judged = ledger_before is not None and ledger_before.is_file()
     for row in _listed_passes(ledger):
         run, photo, snapshot = row.get("run"), row.get("pid"), row.get("snapshot") or ""
         if run not in known:
@@ -849,7 +855,7 @@ def _copy_losses(ledger, ledger_before, earlier, outputs, add):
             PASS if (snapshot, photo) in receipts or place(row) in listed else None)
         verdict = verdicts.get(photo)
         if folder in (None, PASS):
-            folder = verdict or folder or REVIEW
+            folder = verdict or (REVIEW if judged else folder) or REVIEW
         if folder == PASS:
             continue
         output = outputs.get(row["folder"])

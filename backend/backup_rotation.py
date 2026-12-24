@@ -9,9 +9,9 @@ Only a backup that is on record as a success, has the recorded size and opens co
 before enough good ones are newer than it. A file without a record of a success is never deleted here: the storage page
 names it, and a person removes it.
 
-Before anything is deleted, one of the archives that stay is read to its end (``proven``). One that turns out damaged is
-put on record in backups/scheduled/damaged.json, no longer counts, and the storage page names it. When none that stays
-is whole, nothing is deleted.
+Before anything is deleted, one of the archives that stay is read to its end (``proven``). One that turns out damaged, and
+every recorded one that does not open or has another size, is put on record in backups/scheduled/damaged.json, no longer
+counts, and the storage page names it. When none that stays is whole, nothing is deleted.
 
 backend/backup_schedule.py calls it after a backup succeeded, and before one that would not fit otherwise. The last
 success is never deleted.
@@ -132,6 +132,7 @@ def proven(root, folder, names, keep, known, held):
     """The names of ``names``, the newest first, that may go now: at least one that stays has just been read to its end
     and is whole."""
     paths = [folder / name for name in names]
+    _name_damaged(root, folder, names, [path for path in paths if path.name in known and not opens(path, known[path.name])])
     values = {row["archive"]: row.get("archiveSha256") for row in _records(root)}
     while True:
         bad = damaged(root, folder)
@@ -144,9 +145,21 @@ def proven(root, folder, names, keep, known, held):
             return []
         if whole(stays, values.get(stays.name)):
             return expired
+        _name_damaged(root, folder, names, [stays])
+
+
+def _name_damaged(root, folder, names, paths):
+    """On record: these files of ``folder`` (``names``) are damaged as they are now."""
+    before, found = damaged(root, folder), {}
+    for path in paths:
+        try:
+            found[path.name] = _stamp(path)
+        except OSError:
+            pass   # a person removed it
+    if set(found) - before:
         write_json(Path(root) / "backups" / "scheduled" / DAMAGED,
-                   {**{name: stamp for name, stamp in _damaged(root).items() if name in bad or name not in names},
-                    stays.name: _stamp(stays)}, durable=True)
+                   {**{name: stamp for name, stamp in _damaged(root).items() if name in before or name not in names}, **found},
+                   durable=True)
 
 
 def success_order(root, made):
