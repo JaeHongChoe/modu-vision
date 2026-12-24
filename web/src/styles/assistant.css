@@ -19,8 +19,13 @@
   align-items: center;
   gap: var(--s-2);
 }
-.assistant-toggle.compact {
-  padding-inline: var(--s-2);
+@media (max-width: 900px) {
+  .assistant-toggle.compact {
+    padding-inline: var(--s-2);
+  }
+  .assistant-toggle.compact > span {
+    display: none;
+  }
 }
 .assistant-toggle .dot {
   position: absolute;
@@ -729,7 +734,12 @@
 }
 
 /* --- 설정 화면 --- */
-.as-screen {
+/* 틀(너비·간격·제목 크기)은 다른 관리 화면과 같고, 입력 칸만 읽기 좋은 폭에서 멈춘다. */
+.as-screen h2,
+.as-form legend {
+  font-size: var(--fs-md);
+}
+.as-form fieldset {
   max-width: 720px;
 }
 .as-form fieldset {
@@ -741,7 +751,6 @@
   gap: var(--s-3);
 }
 .as-form legend {
-  font-size: var(--fs-lg);
   font-weight: 700;
   padding: 0;
   margin-bottom: var(--s-2);
@@ -968,6 +977,12 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr));
   gap: var(--s-2);
+}
+/* 낮은 창(1366×768)에서는 사진 세 장까지의 승인 카드가 거절·승인 단추까지 한 화면에 들어오게 세 칸으로 둔다. */
+@media (max-height: 820px) {
+  .ap-target-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
+  }
 }
 .ap-target-list li {
   display: grid;
