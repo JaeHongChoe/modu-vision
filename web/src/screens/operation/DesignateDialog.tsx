@@ -2,7 +2,7 @@ import { recordedPretraining } from '../../domain/denseReading';
 import { usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useId, useState, type RefObject } from 'react';
 import { useDialogReturnFocus } from '../../components/useDialogReturnFocus';
 import {
   ApiError,
@@ -19,6 +19,7 @@ import {
   changedFilesBesideWarning,
   designationRows,
   differentNormalRole,
+  reasonGiven,
 } from '../../api/designation';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
@@ -176,9 +177,7 @@ function Body({
     return recorded;
   };
   const [reason, setReason] = useState('');
-  const [tried, setTried] = useState(false);
   const reasonId = useId();
-  const reasonField = useRef<HTMLTextAreaElement>(null);
   const name = recordedModelName(preview.modelDisplayName ?? fallbackName, preview.modelId);
   // 검출·분할: 위치를 찾지 못한 불량 사진은 놓친 불량과 다른 줄에 따로 보인다
   const locations = [
@@ -196,16 +195,10 @@ function Body({
     preview.fieldComparisonRequired ||
     preview.pretrainedRequired;
   const needsReason = preview.reasonRequired && !blocked;
-  const missing = needsReason && !reason.trim();
+  const missing = needsReason && !reasonGiven(reason);
   const title = preview.rollback ? M.dialog.rollbackTitle : M.dialog.title;
   const submit = () => {
-    setTried(true);
-    if (blocked || designate.isPending) return;
-    if (missing) {
-      reasonField.current?.focus({ preventScroll: true });
-      reasonField.current?.scrollIntoView({ block: 'center' });
-      return;
-    }
+    if (blocked || missing || designate.isPending) return;
     designate.mutate(
       {
         modelId: preview.modelId,
@@ -253,20 +246,12 @@ function Body({
   const regionMisses =
     preview.passCriterion?.regionEvaluation?.missed ?? forecast.data?.regionEvaluation?.missed;
   const fieldResult = preview.candidateField;
-  const candidateMissed = Math.max(
-    fieldResult?.missed ?? 0,
-    preview.candidate?.missed ?? 0,
-    preview.candidateTest?.missed ?? 0,
-    preview.candidateTraining?.evaluation?.missed ?? 0,
-    validationMisses(preview.modelId) ?? 0,
-  );
+  // 이 창에 보이는 놓친 불량을 모두 센 서버의 답이다. 사유가 필요한지도 이 수로 정해진다.
+  const candidateMissed = preview.candidateMisses?.missed ?? 0;
   const classificationErrors =
     !candidateMissed &&
     preview.warning === 'missed_defects' &&
-    !!(
-      preview.candidate?.misclassifiedDefects ||
-      preview.candidateTraining?.validationMisclassifiedDefects
-    );
+    !!preview.candidateMisses?.misclassifiedDefects;
   const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
   // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
   const heldOut = preview.candidateHeldOut
@@ -306,10 +291,7 @@ function Body({
             : preview.warning === 'no_defect_comparison'
               ? noneTitle
               : null;
-  const candidateLocations = Math.max(
-    preview.candidate?.missedLocations ?? 0,
-    preview.candidateTest?.missedLocations ?? 0,
-  );
+  const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
   const missedSummary =
     preview.warning === 'missed_defects' &&
@@ -629,26 +611,19 @@ function Body({
               : sfResult.reasonOptional}
         </label>
         <textarea
-          ref={reasonField}
           id={reasonId}
           className="input"
           rows={blocked ? 1 : 2}
           maxLength={500}
           disabled={blocked}
           required={needsReason}
-          aria-invalid={tried && missing}
-          aria-describedby={`${reasonId}-hint${tried && missing ? ` ${reasonId}-err` : ''}`}
+          aria-describedby={`${reasonId}-hint${missing ? ` ${reasonId}-needed` : ''}`}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
         />
         <span id={`${reasonId}-hint`} className="hint">
           {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
         </span>
-        {tried && missing && (
-          <p id={`${reasonId}-err`} className="form-error" role="alert">
-            {M.dialog.reasonMissing}
-          </p>
-        )}
       </div>
 
       <Fold summary={R2.details}>
@@ -778,13 +753,19 @@ function Body({
         </p>
       )}
       <div className="modal-acts">
+        {missing && (
+          <p id={`${reasonId}-needed`} className="dd-needed small">
+            {M.dialog.reasonMissing}
+          </p>
+        )}
         <AlertDialog.Cancel asChild>
           <Button>{M.dialog.cancel}</Button>
         </AlertDialog.Cancel>
         <Button
           type="submit"
           variant={preview.warning ? 'danger' : 'primary'}
-          disabled={blocked || designate.isPending}
+          disabled={blocked || missing || designate.isPending}
+          aria-describedby={missing ? `${reasonId}-needed` : undefined}
           aria-busy={designate.isPending}
         >
           {designate.isPending

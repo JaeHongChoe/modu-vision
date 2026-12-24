@@ -1458,6 +1458,11 @@ button.ph-zoom:focus-visible {
   padding-block: var(--dd-acts-pad);
   background: var(--surface);
 }
+/* 지정 단추가 꺼진 까닭은 단추 옆에 있다. */
+.dd-needed {
+  margin: 0 auto 0 0;
+  align-self: center;
+}
 /* 표가 제 폭을 다 쓰고도 확인할 양이 옆에 들어갈 때만 나란히 두고, 아니면 표 아래로 내린다. */
 .dd-figures {
   display: flex;

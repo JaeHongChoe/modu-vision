@@ -210,8 +210,8 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('.result-model-line')).toContainText(shared);
   await expect(page.locator('.result-model-line')).toContainText(`번호 ${number}`);
   await expectNoRawIds(page, '결과 화면과 지정 확인 창');
-  await confirm.click();
-  await expect(dialog.getByText('지정 사유를 적으십시오.')).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByText('지정 사유를 두 글자 이상 적으십시오.')).toBeVisible();
   expect((await api<{ activeModelId: string | null }>(`/projects/${id}`)).activeModelId).toBeNull();
   // 서버도 사유 없는 지정을 거절한다
   const noReason = await call<{ code: string }>(`/projects/${id}/models/${model}/active`, {
@@ -771,8 +771,8 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   );
   if (candidateTraining.evaluation.missed || candidate.missed) {
     expect(reasonRequired).toBe(true);
-    await restore.click();
-    await expect(dialog.getByRole('alert')).toContainText('지정 사유를 적으십시오.');
+    await expect(restore).toBeDisabled();
+    await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
   }
   await dialog.getByRole('textbox').fill('사진 전체로 확인');
   await api(

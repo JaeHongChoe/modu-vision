@@ -1220,6 +1220,7 @@ export type DesignationPreview = {
   alreadyDesignated: boolean;
   candidate: ValidationFacts | null;
   current: ValidationFacts | null;
+  candidateMisses?: KnownMisses | null;
   candidateTest?: ValidationFacts | null;
   currentTest?: ValidationFacts | null;
   candidateHeldOut?: HeldOutReplay | null;
@@ -2374,6 +2375,12 @@ export type KnownLengthCalibrationRequest = {
   isotropic?: boolean;
   valid_plane?: { [key: string]: unknown } | null;
   reference_image_path?: string | null;
+};
+
+export type KnownMisses = {
+  missed: number;
+  misclassifiedDefects: number;
+  missedLocations: number;
 };
 
 export type LabelAgreementView = {

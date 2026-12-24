@@ -54,6 +54,13 @@ class ValidationFacts(BaseModel):
     """Defects classified as good, including low-confidence calls sent to review. Still blocks approval."""
 
 
+class KnownMisses(BaseModel):
+    """The highest count that any record of the model to be designated gives. Never a sum: records share photos."""
+    missed: int
+    misclassifiedDefects: int
+    missedLocations: int
+
+
 class FieldAssessment(BaseModel):
     """Counts for selected field holdouts only. A trial can never support automatic pass."""
     total: int
@@ -167,6 +174,8 @@ class DesignationPreview(BaseModel):
     alreadyDesignated: bool
     candidate: ValidationFacts | None
     current: ValidationFacts | None
+    candidateMisses: KnownMisses | None = None
+    """Every miss that is known of the candidate, whichever record it comes from (``known_misses``)."""
     candidateTest: ValidationFacts | None = None
     currentTest: ValidationFacts | None = None
     candidateHeldOut: HeldOutReplay | None = None
@@ -593,6 +602,70 @@ def warning_for(facts) -> str | None:
     return None
 
 
+# Every field of a preview that counts a miss, and the count of ``KnownMisses`` it belongs to. A new field is added here.
+MISS_FIELDS = {"missed": "missed", "heldMissed": "missed", "validationMissed": "missed",
+               "misclassifiedDefects": "misclassifiedDefects", "validationMisclassifiedDefects": "misclassifiedDefects",
+               "missedLocations": "missedLocations"}
+
+
+def known_misses(preview, listed=None):
+    """THE ONE ANSWER to "is a miss known of this model": the numbers the dialog shows, and why a reason is required.
+
+    It reads every record of ``preview`` that is about the candidate, at any depth: the stored validation and test, the
+    comparison on line photos, the training record, the evaluation behind the pass rule and the newest evaluation under
+    today's labels and region. ``listed``: the figures of the model list, which the dialog shows as well."""
+    found = dict(missed=0, misclassifiedDefects=0, missedLocations=0)
+
+    def read(value):
+        if isinstance(value, dict):
+            for name, item in value.items():
+                if name in MISS_FIELDS:
+                    if type(item) is int:
+                        found[MISS_FIELDS[name]] = max(found[MISS_FIELDS[name]], item)
+                else:
+                    read(item)
+        elif isinstance(value, list):
+            for item in value:
+                read(item)
+
+    read({name: item for name, item in preview.items() if not name.startswith("current")})
+    read(listed)
+    return found
+
+
+def _listed_metrics(request, project, state, model_id):
+    """The figures of the model list for one model, or None where the list shows none."""
+    from backend.engine.checkpoint_paths import trusted_job_dir
+    from . import training_options
+
+    folder, entry = trusted_job_dir(model_id, project_models_dir=project["models_dir"]), state["jobs"].get(model_id)
+    if not folder or not entry:
+        return None
+    file = folder / ("patchcore-input.json" if project["task"] == "anomaly" else "model_meta.json")
+    try:
+        meta = json.loads(file.read_text(encoding="utf-8")) if file.is_file() and not file.is_symlink() else {}
+        return training_options.listed_metrics(
+            request, project, folder, entry, dict(state, photos={}, labels=store.all_labels(state)), meta=meta,
+            searched=_searched(state, model_id))[0]
+    except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _searched(state, model_id):
+    """What the search that made this model recorded for it on the validation photos."""
+    return next((candidate["validation"] for job in state["jobs"].values()
+                 if job.get("kind") == "search" for candidate in job.get("candidates", [])
+                 if candidate.get("jobId") == model_id and candidate.get("validation")), {})
+
+
+REASON_CHARACTERS = 2
+
+
+def reason_given(text):
+    """A required reason has at least two readable characters, as the reason for calling a missed defect good has."""
+    return sum(readable_review(character) for character in text or "") >= REASON_CHARACTERS
+
+
 # ---------------------------------------------------------------- routes
 
 PRETRAINED_REQUIRED = (
@@ -624,10 +697,7 @@ def classification_training(project, state, model_id, entry):
     from . import training_options, verdict
 
     # Candidate selection can record a separate validation cohort; the main evaluation is often test only.
-    validation = next((candidate["validation"] for job in state["jobs"].values()
-                       if job.get("kind") == "search" for candidate in job.get("candidates", [])
-                       if candidate.get("jobId") == model_id and candidate.get("validation")), {})
-    missed = validation.get("missed")
+    missed = _searched(state, model_id).get("missed")
     record = dict(validationMissed=missed) if type(missed) is int and missed >= 0 else {}
     saved = entry.get("frozenResults") or entry.get("resultSummary") or entry.get("evaluation") or {}
     labels = (saved.get("confusion") or {}).get("labels")
@@ -698,15 +768,16 @@ def _preview(request, project, model_id):
         elif entry.get("usedFieldCandidates"):
             field_required = bool(comparison.get("activeModelId") != current or not candidate_field
                                   or candidate_field["unavailable"] or candidate_field["total"] != holdout["count"])
+    criterion = projected_criterion(project, state, model_id)
+    records = dict(passCriterion=criterion, candidate=candidate, candidateField=candidate_field,
+                   candidateTraining=training, candidateTest=candidate_test)
+    # The figures of an evaluation that does not stand are not given, so the list's are not asked about either.
+    misses = known_misses(records, None if again else _listed_metrics(request, project, state, model_id))
     warning = warning_for(candidate)
-    if ((candidate_field or {}).get("missed") or (candidate_test or {}).get("missed")
-            or (candidate or {}).get("misclassifiedDefects") or (candidate_test or {}).get("misclassifiedDefects")
-            or (training or {}).get("validationMisclassifiedDefects")
-            or (training or {}).get("validationMissed")
-            or has_misses((training or {}).get("evaluation"))):
-        # Require a reason under either role and on either cohort. Never add counts across cohorts.
+    if misses["missed"] or misses["misclassifiedDefects"]:
+        # Require a reason under either role and on every cohort. Never add counts across cohorts.
         warning = "missed_defects"
-    elif warning is None and has_misses(candidate_test):
+    elif warning is None and misses["missedLocations"]:
         warning = "missed_locations"
     if again and warning != "missed_defects":
         warning = "evaluation_not_upright"
@@ -731,10 +802,9 @@ def _preview(request, project, model_id):
         classificationMode=mode, holdReason=hold,
         normalRevision=state.get("normalRevision", 0) if project["task"] == "classification" else None,
         regionRevision=inspection_region.stamp(state)["revision"],
-        passCriterion=projected_criterion(project, state, model_id),
-        candidate=candidate, candidateField=candidate_field, candidateTraining=training, currentTraining=current_training,
+        **records, candidateMisses=misses, currentTraining=current_training,
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
-        current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
+        current=current_facts, currentTest=current_test, candidateHeldOut=held_out,
         **({"candidateReevaluation": again} if again else {}),
         **({"currentReevaluation": current_again} if current_again else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
@@ -779,7 +849,10 @@ def designate(request, project, model_id, body: Designation | None):
     if preview["fieldComparisonRequired"]:
         raise ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
     reason = (body.reason or "").strip() or None
-    if preview["reasonRequired"] and not reason:
+    if preview["reasonRequired"] and not reason_given(reason):
+        if reason:
+            raise ApiV2Error(422, "reason_required", "지정 사유를 읽을 수 있는 글자로 두 글자 이상 적으십시오.",
+                             details={"warning": preview["warning"]})
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",

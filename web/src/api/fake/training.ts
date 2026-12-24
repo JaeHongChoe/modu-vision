@@ -23,6 +23,7 @@ import { friendlyMessage } from '../errors';
 import { modelTitle } from '../../domain/modelNames';
 import {
   designationWarning,
+  reasonGiven,
   type DesignationEntry,
   type DesignationHistory,
   type DesignationInput,
@@ -640,6 +641,11 @@ export class FakeTraining {
       rollback: r.active !== null && previous === modelId,
       alreadyDesignated: r.active === modelId,
       candidate,
+      candidateMisses: {
+        missed: candidate?.missed ?? 0,
+        misclassifiedDefects: candidate?.misclassifiedDefects ?? 0,
+        missedLocations: candidate?.missedLocations ?? 0,
+      },
       current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
       warning,
       reasonRequired: warning !== null,
@@ -664,8 +670,8 @@ export class FakeTraining {
     if (p.alreadyDesignated) throw new ApiError('already_designated', '이미 운영 모델입니다.');
     if (p.pretrainedRequired) throw new ApiError('pretrained_required', inspectionNeedsPretrained);
     const reason = (input.reason ?? '').trim() || null;
-    if (p.reasonRequired && !reason)
-      throw new ApiError('reason_required', '지정 사유를 적으십시오.');
+    if (p.reasonRequired && !reasonGiven(reason ?? ''))
+      throw new ApiError('reason_required', '지정 사유를 두 글자 이상 적으십시오.');
     r.history.push({
       id: `${projectId}-${r.history.length + 1}`,
       at: new Date().toISOString(),

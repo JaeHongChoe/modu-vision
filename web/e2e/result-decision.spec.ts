@@ -35,9 +35,12 @@ for (const [scene, missed, locations] of [
     await expect(dialog.getByRole('row', { name: /^위치를 찾지 못한 불량 사진/ })).toContainText(
       `검증 ${locations}장`,
     );
-    await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
-    await expect(dialog.getByLabel('지정 사유 (필수)')).toBeFocused();
-    await expect(dialog).toContainText('지정 사유를 적으십시오.');
+    // 사유를 적기 전에는 지정 단추가 꺼져 있고 까닭이 그 옆에 있다
+    await expect(dialog.getByLabel('지정 사유 (필수)')).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+    ).toBeDisabled();
+    await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
   });
 }
 
@@ -168,10 +171,16 @@ test('운영 모델 지정 창: 숫자와 한 줄 판정이 먼저, 자세한 �
   await expect(dialog.getByRole('heading', { name: '바뀌는 것' })).toBeVisible();
   // 사유 칸은 그대로: 놓친 불량이 있으면 사유 없이 지정되지 않는다
   await expect(dialog.getByLabel('지정 사유 (필수)')).toBeVisible();
-  await dialog.getByRole('button', { name: '운영 모델로 지정' }).click();
-  await expect(dialog.getByText('지정 사유를 적으십시오.')).toBeVisible();
-  await expect(dialog.getByText('지정 사유를 적으십시오.')).toBeInViewport({ ratio: 1 });
-  await expect(dialog.getByLabel('지정 사유 (필수)')).toBeFocused();
-  await expect(dialog.getByLabel('지정 사유 (필수)')).toBeInViewport({ ratio: 1 });
+  const confirm = dialog.getByRole('button', { name: '운영 모델로 지정' });
+  const needed = dialog.getByText('지정 사유를 두 글자 이상 적으십시오.');
+  await expect(confirm).toBeDisabled();
+  await expect(needed).toBeInViewport({ ratio: 1 });
+  // 한 글자와 빈칸은 사유가 아니다
+  await dialog.getByLabel('지정 사유 (필수)').fill(' 가 ');
+  await expect(confirm).toBeDisabled();
+  await expect(needed).toBeVisible();
+  await dialog.getByLabel('지정 사유 (필수)').fill('확인');
+  await expect(confirm).toBeEnabled();
+  await expect(needed).toHaveCount(0);
   await expect(dialog).toBeVisible();
 });

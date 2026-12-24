@@ -261,6 +261,7 @@ def test_no_photo_is_passed_without_a_person_on_an_affected_evaluation(prepared,
         assert passed(api, run) == 1
 
 
+@pytest.mark.usefixtures("line_passes")
 @pytest.mark.parametrize("affected", [False, True])
 def test_no_line_photo_is_passed_without_a_person_on_an_affected_evaluation(team, verified, monkeypatch, affected):  # noqa: F811
     app, api = team
@@ -304,7 +305,7 @@ def test_a_pass_given_before_the_photos_were_examined_is_held_wherever_it_leaves
     model_from_before(project, turned=TURNED_TEST if affected else ())
     started(project)
     stops = pass_stops.Stops(project, store.read_state(project), None)
-    given = {name: pass_stops.Pass(source, pass_stops.OWN, MODEL, record={})
+    given = {name: pass_stops.Pass(source, pass_stops.OWN, MODEL, record=dict(modelId=MODEL))
              for name, source in (("stored_evaluation", pass_stops.PHOTO), ("line", pass_stops.LINE))}
     asked = {c.name: c.ask(stops, given[c.name]) for c in pass_stops.CONDITIONS if c.name in given}
     assert asked == dict.fromkeys(given, "pass_candidate_held" if affected else None)

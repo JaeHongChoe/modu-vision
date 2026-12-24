@@ -1,3 +1,4 @@
+import { readableCharacters } from '../domain/readableText';
 import type { InspectionMode } from './inspection';
 import type {
   CalibrationEntry,
@@ -81,6 +82,7 @@ export interface DesignationHistory {
 export interface DesignationPreview extends Pick<
   ServerPreview,
   | 'candidateField'
+  | 'candidateMisses'
   | 'candidatePhotos'
   | 'currentPhotos'
   | 'holdReason'
@@ -130,6 +132,11 @@ export function changedFilesBesideWarning(
     !preview.alreadyDesignated &&
     preview.warning !== 'model_files_changed'
   );
+}
+
+/** 필수 사유는 읽을 수 있는 글자 두 자부터다. 서버도 같은 규칙으로 거절한다. */
+export function reasonGiven(reason: string): boolean {
+  return readableCharacters(reason) >= 2;
 }
 
 /** 학습 당시와 지정 때 같은 모델의 어떤 종류가 정상인지 견준다. 이름만 바꾼 경우는 제외한다. */

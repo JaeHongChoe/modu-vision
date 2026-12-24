@@ -168,7 +168,7 @@ export const operation = {
     reasonHint: '지정한 사람과 시각, 사유를 지정 이력에 남깁니다.',
     staleHint: '입력한 사유는 저장하지 않았습니다.',
     blockedHint: '지정할 수 없는 모델은 사유를 입력하거나 저장할 수 없습니다.',
-    reasonMissing: '지정 사유를 적으십시오.',
+    reasonMissing: '지정 사유를 두 글자 이상 적으십시오.',
     separateField:
       '고정한 사진과 시험·검증 사진은 따로 평가합니다. 불량을 놓친 사진을 확인하십시오.',
     fieldResult: ({
