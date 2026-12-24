@@ -9,8 +9,8 @@ import sys
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from backend.api.v2 import decision_records, lifecycle, line_inference, line_originals, store
-from backend.tests.line_photos import lose, record_pass
+from backend.api.v2 import decision_records, lifecycle, line_originals, store
+from backend.tests.line_photos import lose, record, record_pass
 from backend.tests.test_api_v2 import png
 
 from .evaluation_charts_fixture import project_of
@@ -23,7 +23,7 @@ def send(project, name, number, **fields):
                 photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[],
                 reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW")
     item.update(fields)
-    line_inference.record_line(project, item, data=data)
+    record(project, item, data)
     return item["decisionId"]
 
 

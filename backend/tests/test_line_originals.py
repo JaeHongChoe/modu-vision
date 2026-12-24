@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import decision_records, field_learning, lifecycle, line_inference, line_originals, store
-from backend.tests.line_photos import damage, file_of, lose, record_pass
+from backend.tests.line_photos import damage, file_of, lose, record, record_pass
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401  (fixture)
@@ -89,7 +89,7 @@ class Line:
         return line_originals.folder(store.v2_dir(self.project), line_originals.PASSES)
 
     def passed(self, data, name=None):
-                return record_pass(self.project, name or sha(data)[:8], data)
+        return record_pass(self.project, name or sha(data)[:8], data)
 
 
 @pytest.fixture
@@ -162,7 +162,7 @@ def test_a_photo_that_was_never_scored_can_be_seen_but_not_passed(line, name):
 
 def test_a_file_without_a_hash_is_not_kept(line, monkeypatch):
     monkeypatch.setattr(line_inference.routes, "MAX_FILE_BYTES", 10)
-    large = line.send(png(5))
+    large = line.send(png(5), partId="a")   # without a part or a request key it is refused, and no record is left
     assert large["verdict"] == "재검" and large["reasons"] == ["too_large"]
     assert line.original(large)["reason"] == "no_hash" and line.original(large)["state"] == "not_kept"
     # A record a person later passed or rejected is still judged by its first answer.
@@ -456,7 +456,7 @@ def test_kept_photos_are_in_the_backup_and_leave_with_the_project(tmp_path):
                     modelVersion=None, policyVersion=None, name="part.png", photoHash=sha(png(49)), overrideHistory=[],
                     policy={}, regions=[], reasons=["low_confidence"], verdict="재검", fieldScoreValid=True,
                     modelVerdict="REVIEW")
-        line_inference.record_line(project, item, data=png(49))
+        record(project, item, png(49))
         path = file_of(project, sha(png(49)))
     archive, target = tmp_path / "backup.tar.gz", tmp_path / "restored"
     team_restore.migrate(root, str(root))

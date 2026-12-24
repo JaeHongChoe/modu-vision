@@ -13,11 +13,16 @@ const n = (v: number) => v.toLocaleString('ko-KR');
 /** 재검 이유 코드 (messages.ts의 reasons에 더한다) */
 export const regionReasons = {
   outside_inspection_region: '검사 영역 밖에서만 불량 후보를 찾아 재검으로 보냈습니다.',
+  inspection_region_hidden:
+    '가린 곳이 있는 프로젝트라 합격 후보를 재검으로 보냈습니다. 가린 곳의 불량은 모델이 볼 수 없습니다.',
+  inspection_region_unreadable: '검사 영역 설정을 읽지 못해 재검으로 보냈습니다.',
   inspection_region_changed:
     '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.',
 } as const;
 
 export const regionHold = {
+  inspection_region_hidden:
+    '가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 사람이 확인합니다. 자동 합격을 쓰려면 검사 영역에서 가림을 해제하십시오.',
   inspection_region_changed: '현재 검사 영역으로 평가하기 전에는 합격 후보도 사람이 확인합니다.',
   inspection_region_normal_changed:
     '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
@@ -62,6 +67,7 @@ export const region = {
     notice: '검사 영역을 확인하지 못했습니다. 검사 전에 프로젝트 설정을 확인하십시오.',
     see: '검사 영역 확인',
     compare: '가린 곳과 원본 비교',
+    noPass: '가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보냅니다.',
     masked: '판정 전 입력 · 회색 부분은 모델이 볼 수 없습니다.',
     original: '원본 · 가린 곳도 직접 확인하십시오.',
   },
@@ -135,6 +141,7 @@ export const region = {
         : checkDefects(test)
           ? '시험 사진의 불량 이름표를 확인하십시오. 시험에 불량 사진이 없으면 불량 사진을 포함해 다시 학습하십시오.'
           : '원본 사진과 모델 저장 상태를 확인한 뒤 다시 평가하십시오.',
+    hiddenTitle: '자동 합격 없음 · 가린 곳이 있습니다',
     heldTitle: '자동 합격 보류 중 · 운영 모델을 다시 평가하십시오',
     evaluated: (model: string, revision: number) =>
       `운영 모델 ${josa(model, '은/는')} 지금 검사 영역(판 ${n(revision)})으로 평가되었습니다.`,
@@ -211,6 +218,8 @@ export const region = {
       '모델은 이곳도 봅니다. 이곳에서만 불량 후보를 찾으면 불합격 대신 재검으로 보내 사람이 확인합니다. 불량을 놓칠 위험을 줄이기 위한 기본 설정입니다.',
     mask: '학습과 판정 전에 이곳을 회색으로 칠해 모델이 보지 못하게 합니다. 이곳의 불량은 검사하지 않으므로 사유를 남겨야 합니다.',
   },
+  hiddenNoPassTitle: '가린 곳이 있으면 자동 합격이 없습니다.',
+  hiddenNoPass: '합격 후보도 모두 재검으로 보내 사람이 확인합니다.',
   classificationNote:
     '양품/불량 분류 모델은 불량 위치를 알려 주지 않습니다. 가린 곳을 제외한 사진 전체를 함께 판정합니다.',
   sortingNote: '종류 분류 모델은 가린 곳을 제외한 사진 전체를 보고 종류를 정합니다.',
@@ -242,9 +251,13 @@ export const region = {
     '실시간 검사는 다음 사진부터 새 영역을 씁니다. 새 영역에서 종류가 맞게 분류되는지 확인하십시오.',
   saveEffect:
     '검사 영역의 모양이나 처리 방식을 바꾸면 이전 평가와 현장 근거를 쓸 수 없습니다. 현장 근거는 영역별로 따로 셉니다. 새 영역으로 평가할 때까지 자동 합격을 보류합니다. 실시간 검사는 다음 사진부터 새 영역을 씁니다.',
+  saveEffectHidden:
+    '가린 곳이 있는 동안 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보냅니다. 영역의 모양이나 처리 방식을 바꾸면 이전 평가와 현장 근거를 쓸 수 없습니다. 실시간 검사는 다음 사진부터 새 영역을 씁니다.',
   confirmMaskTitle: '가린 곳의 불량은 검사하지 않습니다',
   confirmMaskBody: (count: number) =>
-    `가리는 곳이 ${n(count)}곳 있습니다. 그곳에 생긴 불량은 모델이 볼 수 없어 합격으로 판정될 수 있습니다. 사유를 확인하고 저장하십시오.`,
+    `가리는 곳이 ${n(count)}곳 있습니다. 그곳의 불량은 모델이 볼 수 없으므로 자동 합격 없이 합격 후보를 모두 재검으로 보냅니다. 사유를 확인하고 저장하십시오.`,
+  confirmMaskSorting: (count: number) =>
+    `가리는 곳이 ${n(count)}곳 있습니다. 모델은 그곳을 보지 않고 종류를 정합니다. 사유를 확인하고 저장하십시오.`,
   confirmMaskOk: '가린 채로 저장',
   confirmMaskKeep: '돌아가 고치기',
   conflictTitle: '가린 곳과 겹치는 불량 표시가 있습니다',

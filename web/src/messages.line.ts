@@ -424,6 +424,26 @@ export const line = {
     skippedNames: (n: number) => `최근 건너뛴 파일 ${num(n)}개`,
     skippedVerdict: '건너뜀',
     skipRecords: '이 프로젝트에서 건너뛴 기록 보기',
+    replacedLabel: '검사하지 못함 (사진 없음)',
+    replaced: (n: number) => `검사하기 전에 바뀌거나 없어진 사진 ${num(n)}장`,
+    replacedNote:
+      '사본을 만들지 못한 사진이 같은 이름의 새 사진으로 바뀌거나 폴더에서 없어져 해당 부품을 검사하지 못했습니다. 합격이나 불합격으로 세지 않고 재검 수에 포함했습니다. 해당 부품을 다시 촬영해 검사하고, 부품마다 다른 이름으로 저장하도록 카메라를 설정하십시오.',
+    replacedNames: (n: number) => `최근 검사하지 못한 사진 ${num(n)}장`,
+    replacedLine: (
+      name: string,
+      received: string | null,
+      replaced: string | null,
+      removed = false,
+      cause: string | null = null,
+    ) =>
+      `${name} · 처음 확인 ${received ?? '시각 미확인'} · ${removed ? '없어짐' : '바뀜'} ${replaced ?? '시각 미확인'}${cause ? ` · ${cause}` : ''}`,
+    /** 서버가 사진의 사본을 만들지 못한 이유 (서버 코드) */
+    replacedCause: {
+      too_large: '사진이 너무 커서 사본을 만들지 못함',
+      no_space: '저장 공간이 부족해 사본을 만들지 못함',
+      read_failed: '사진을 읽지 못해 사본을 만들지 못함',
+      rewritten: '사본을 만드는 동안 사진이 바뀜',
+    } as Record<string, string>,
     queue: '검사 대기 중인 파일',
     queueNote: '검사 대기 수에는 안정화·재시도·판정을 기다리는 파일만 포함됩니다.',
     marker: '완료 표시 대기 (미접수)',
@@ -648,11 +668,12 @@ export const line = {
     /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
     settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
-    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 양품 의견 */
+    /** 판정에 반영하지 않는 사람의 의견: 사진이 해당 부품의 것임을 증명할 수 없는 라인 기록 */
     goodOpinion: '양품 의견 (판정에 반영하지 않음)',
+    settlementOpinion: '이견 정리 · 양품 의견',
     model: '모델',
     noActor: '작업자 기록 없음',
-    partCheck: (who: string, when: string) => `사진 없이 부품을 직접 확인함 · ${who} · ${when}`,
+    partCheck: (who: string, when: string) => `부품을 직접 확인함 · ${who} · ${when}`,
     noTime: '시각 기록 없음',
     unknownChange: '수정 내용 기록 없음',
     editOrder: (zone: string) => `수정한 순서대로 표시합니다. 시각은 ${zone} 기준입니다.`,

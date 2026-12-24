@@ -69,3 +69,20 @@ export function nextStep(
       return { text: H.resume.next[p.resumeAt], path: `${base}/${p.resumeAt}` };
   }
 }
+
+/**
+ * 다음 할 일이 비운영 검사를 여는지. 표시는 그 검사에 관한 것이므로 검사를 여는 줄에만 붙이고,
+ * 운영 모델을 지정한 뒤에는 프로젝트의 상태로 읽히므로 붙이지 않는다.
+ */
+export function opensTrial(
+  p: Parameters<typeof nextStep>[0] & Pick<ProjectSummary, 'activeModelId'>,
+  next: HomeState['next'],
+): boolean {
+  const entry = next.get(p.id);
+  return (
+    !!entry?.trial &&
+    !!entry.latestRunId &&
+    !p.activeModelId &&
+    nextStep(p, next).path.endsWith(`/operate/inspect/${entry.latestRunId}`)
+  );
+}

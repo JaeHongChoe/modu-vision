@@ -59,7 +59,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   // 오늘 검사는 결정 기록을 센 값이다
   const today = page.getByRole('region', { name: '오늘 검사' });
   await expect(today.locator('.op-stats > div')).toHaveCount(5);
-  await expect(today.getByText('검사', { exact: true })).toBeVisible();
+  await expect(today.getByText('운영 검사', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: '입력' })).toContainText(
     /라인 판정 오늘 마지막 요청 \d\d:\d\d/,
   );

@@ -6,6 +6,8 @@ history cannot be read as actions, what it showed stands, never as a pass: a pas
 """
 from __future__ import annotations
 
+import pytest
+
 import json
 
 from backend.api.v2 import carried, decision_records, inspection, store
@@ -16,6 +18,8 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, goodbad, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 def _line(db):

@@ -26,6 +26,8 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 
 # ------------------------------------------------------------------ both rules at an undo, the stricter one winning
 

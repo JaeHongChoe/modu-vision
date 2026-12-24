@@ -14,10 +14,11 @@ import pytest
 from PIL import Image
 
 from backend import kept_line_photos, team_restore
-from backend.api.v2 import decision_records, line_originals as photos, store
+from backend.api.v2 import (decision_records, lifecycle, line_inference, line_originals as photos, model_binding, pass_stops,
+                            store)
 from backend.tests.line_photos import damage, lose
 from backend.tests.test_api_v2 import png
-from backend.tests.test_line_originals import DAY, Line, fresh, line, outcome, sha  # noqa: F401
+from backend.tests.test_line_originals import DAY, GIB, Line, fresh, line, outcome, sha  # noqa: F401
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze, ledger, member_of
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
@@ -374,6 +375,85 @@ def test_an_automatic_pass_with_a_sample_nobody_can_read_keeps_its_photo_and_goe
     assert line.photo(held).status_code == 200 and line.photo(passed).status_code == 404
     lose(line.project, sha(png(62)))
     assert photos.lost(home) == [held["decisionId"]]
+
+
+@pytest.mark.parametrize("index", ("index", "index lost"))
+@pytest.mark.parametrize("missing", ("modelFingerprint", "designationRevision"))
+def test_a_pass_that_does_not_name_its_model_files_keeps_its_photo_and_is_no_decided_photo(line, missing, index):
+    """The model's own pass of an earlier version: every exit shows a re-check (``pass_stops.MODEL_FILES``)."""
+    held, passed = line.passed(png(62)), line.passed(png(63))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    home = store.v2_dir(line.project)
+    rewrite(line, held, **{missing: None})
+    with decision_records.connection(home) as db:
+        stops = pass_stops.Stops(line.project, store.metadata(line.project)[0], db)
+        files = next(one for one in pass_stops.CONDITIONS if one.name == pass_stops.MODEL_FILES)
+        said = [files.ask(stops, stops._given(ledger(line, one))) for one in (held, passed)]
+        assert said == [model_binding.UNCONFIRMED, None]
+        assert stops.reason(ledger(line, held)) not in (None, pass_stops.UNREADABLE)
+    if index == "index lost":
+        lose_index(line)
+    assert photos.left_out(home) == {sha(png(63))} and photos.lost(home) == []
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 1
+    assert line.photo(held).status_code == 200 and line.photo(passed).status_code == 404
+    assert line.status()["waitingPhotos"] == 1
+    assert line.api.get(line.base + "/field/line-photos").json()["items"] == []
+    assert ledger(line, held)["verdict"] == "합격", "the stop never writes the record again"
+    lose(line.project, sha(png(62)))
+    assert photos.lost(home) == [held["decisionId"]]
+
+
+def test_a_review_photo_is_kept_while_the_settings_cannot_be_read_and_nothing_goes_for_it(line):
+    """The limit is in the settings. The line is told to re-check then, and the person needs the photo."""
+    decided = line.confirmed(png(61))
+    assert photos.drain()
+    settings_are(SimpleNamespace(settings=store.v2_dir(line.project) / "catalog.sqlite"), "{")
+    waiting, passed = dict(decided, decisionId="waiting", photoHash=sha(png(62))), sha(png(63))
+    with decision_records.connection(store.v2_dir(line.project)) as db:
+        photos.keep_for_review(db, waiting, png(62))
+    assert photos.drain()
+    folder = store.v2_dir(line.project)
+    assert kept_line_photos.file_of(folder, sha(png(62))) and kept_line_photos.file_of(folder, sha(png(61)))
+    photos._writer.put(line.project, dict(decided, decisionId="passed", photoHash=passed), png(63), photos.PASSES)
+    assert photos.drain() and kept_line_photos.file_of(folder, passed) is None   # a pass takes no room nobody measured
+    line.monkeypatch.setattr(lifecycle, "capacity", lambda *_: (1000 * GIB, 1, 5 * GIB))
+    photos._measured.clear()
+    with decision_records.connection(folder) as db:
+        photos.keep_for_review(db, dict(waiting, decisionId="full", photoHash=sha(png(64))), png(64))
+    assert photos.drain() and kept_line_photos.file_of(folder, sha(png(64))) is None
+
+
+@pytest.mark.parametrize("place", ("file", "ledger"))
+def test_a_photo_that_was_read_once_is_read_again_only_after_another_write_of_it(line, monkeypatch, place):
+    """One source of the mark for each photo: the store that holds it."""
+    data, home = png(65), store.v2_dir(line.project)
+    item, read = line.send(data), []
+    assert photos.drain()
+    if place == "ledger":   # as an earlier version kept it
+        lose(line.project, sha(data))
+        with decision_records.connection(home) as db:
+            db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
+            db.execute("insert into mes.field_images values(?,?)", (sha(data), data))
+    real = line_inference.kept_photo
+    monkeypatch.setattr(line_inference, "kept_photo", lambda *args: read.append(1) or real(*args))
+
+    def bad():
+        with decision_records.connection(home) as db:
+            return line_inference.unreadable_photos(db, {item["photoHash"]})
+
+    def write(found):
+        if place == "file":
+            return damage(line.project, sha(data), found)
+        with decision_records.connection(home) as db:
+            db.execute("update mes.field_images set data=?", (found,))
+
+    assert (bad(), bad(), len(read)) == (set(), set(), 1)
+    keys = {key for key in line_inference._readable if key[:2] == (str(ledger_path(line)), sha(data))}
+    assert keys and all(len(key) == 4 and None not in key and key[3] == len(data) for key in keys)
+    write(bytes(len(data)))   # as long as the photo: only the mark tells
+    assert (bad(), bad(), len(read)) == ({sha(data)}, {sha(data)}, 3)
+    write(data)
+    assert (bad(), bad(), len(read)) == (set(), set(), 4)
 
 
 def test_no_room_is_made_while_a_record_cannot_be_read(line):

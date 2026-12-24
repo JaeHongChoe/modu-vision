@@ -136,7 +136,7 @@ def summarize(rows, baseline, limits):
     sorting = [r for r in rows if r.get("sorting")]
     sorted_by_person = sum(bool(r.get("humanVerdict")) and r["verdict"].startswith("분류 · ") for r in sorting)
     reviewed = [r for r in rows if not r.get("sorting") and r.get("humanVerdict") in ("OK", "NG")
-                and r.get("modelVerdict") in ("OK", "NG", "REVIEW")]
+                and not verdicts.passed_unproven(r) and r.get("modelVerdict") in ("OK", "NG", "REVIEW")]
     passes = [r for r in reviewed if r["modelVerdict"] == "OK"]
     pass_fail = [r for r in passes if r["humanVerdict"] == "NG"]
     fail_pass = [r for r in reviewed if r["modelVerdict"] == "NG" and r["humanVerdict"] == "OK"]
@@ -199,7 +199,7 @@ def day_rows(db, day, model, directory, modes, zone, checks=None):
         decision_records.restore_sorting(row, directory, modes)
         if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
             decision_records.show_verdict(row, checks or {})
-            row["humanVerdict"] = row["humanVerdict"] if row["verdict"] == "불합격" else None
+            row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
     return rows
 
 

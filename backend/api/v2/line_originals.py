@@ -152,11 +152,15 @@ def keep(project, item, data):
         _log.exception("A line photo could not be handed over for keeping")
 
 
-def keep_for_review(project, item, data):
-    """The photo of a pass that is taken back in this moment, sent again with the request that asks for the answer.
-    From this call on it can be read. Like ``keep``."""
+def keep_for_review(db, item, data):
+    """The photo of a record that waits for a person from this moment, whatever its first answer was: a pass that is taken
+    back or was not handed over, a reject that came after the answer. ``db`` has the project's ledger open. From this call
+    on the photo can be read. Like ``keep``; the one caller is ``carried.keep_line_photo``."""
     try:
-        if data and item.get("photoHash"):
+        directory = kept_line_photos.home_of(db)
+        if directory and data and item.get("photoHash"):
+            project = dict(project_dir=str(directory.parent))   # ``store.v2_dir``
+            at(project, directory)
             _writer.put(project, item, data, REVIEW)
     except Exception:
         _log.exception("A line photo could not be handed over for keeping")
@@ -544,9 +548,17 @@ def _make_room(project, db, need, group):
     if time.monotonic() < until:
         return reason
     directory = _home(project)
-    chosen_settings = settings(store.metadata(project)[0])
-    limit = limit_bytes(project, chosen_settings)
     total, free, minimum = capacity(project["project_dir"])
+    try:
+        chosen_settings = settings(store.metadata(project)[0])
+    except Exception:
+        if group == PASSES:
+            raise
+        # A line answer is a re-check while the project's settings cannot be read, and its photo is kept for the person
+        # who decides it. Nobody knows the limit now, so nothing goes for it: only the disk decides.
+        _log.warning("The limit of the line photos could not be read", exc_info=True)
+        return "disk_low" if need + reserve_bytes(group, total, minimum) > free else None
+    limit = limit_bytes(project, chosen_settings)
     share = pass_limit(chosen_settings, limit) if group == PASSES else limit
 
     def over_limit():
@@ -706,11 +718,20 @@ def _word(source, verdict, human, basis, repeats=None, held=None):
 
 def _held_sql():
     """Is this a stored pass that every page shows as a re-check, because its own record does not support it: the history
-    of a person's good (``history_entries``, the one reader), or the sample it was assigned to? It stays one until a
-    person decides the photo again."""
+    of a person's good (``history_entries``, the one reader), the sample it was assigned to, or the model files that gave
+    it? It stays one until a person decides the photo again."""
     from .field_evidence import ODD_ASSIGNMENT
     from .history_entries import UNSUPPORTED_GOOD
-    return f"case when json_extract(body,'$.verdict')='합격' then ({UNSUPPORTED_GOOD} or {ODD_ASSIGNMENT}) else 0 end"
+    return ("case when json_extract(body,'$.verdict')='합격' "
+            f"then ({UNSUPPORTED_GOOD} or {ODD_ASSIGNMENT} or {_UNNAMED_FILES}) else 0 end")
+
+
+# The model's own pass of an earlier version, which does not say which files gave it or under which designation: the entry
+# ``model_files`` of ``pass_stops`` stops it at every exit, and nothing fills that in later (``model_binding.UNCONFIRMED``).
+# What the project changed since is no fact of the record: such a pass keeps the period of a pass.
+_UNNAMED_FILES = """(json_extract(body,'$.humanVerdict') is null and json_extract(body,'$.carriedDecision') is null
+    and json_extract(body,'$.decisionSourceRun') is null
+    and (coalesce(json_extract(body,'$.modelFingerprint'),'')='' or json_extract(body,'$.designationRevision') is null))"""
 
 
 def _word_sql():

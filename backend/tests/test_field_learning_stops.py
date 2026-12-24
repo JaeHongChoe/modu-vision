@@ -19,6 +19,7 @@ from backend.tests.test_line_originals import Line
 from backend.tests.test_one_verdict_at_every_exit import (  # noqa: F401  (fixture: later_condition)
     PASS, REJECT, REVIEW, Case, _undo, as_on_screen, kept_truth, later_condition, passed_again, photo_example, photo_truth,
 )
+from backend.tests.test_operating_model import stand_in_weights
 from backend.tests.test_record_recovery_2026_12_23 import damage_live, spoil
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent
@@ -140,6 +141,7 @@ def frozen_with_a_candidate(case, monkeypatch, *, word=PASS, used=True, **said):
     with store.transaction(case.project) as state:
         store.add_job(state, "candidate", "training", last_state="done", manifestDigest=manifest(state),
                       **(dict(usedFieldCandidates=True) if used else {}))
+    stand_in_weights(case.project, "candidate")
     asked = []
 
     def predict(request, project, model, data, name, **kwargs):

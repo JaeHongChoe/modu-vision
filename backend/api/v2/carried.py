@@ -44,7 +44,7 @@ import threading
 import time
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
-from . import approval_revision, decision_records, history_entries, inspection_evidence, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, history_entries, inspection_evidence, line_stops, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
 
@@ -475,10 +475,32 @@ def _when(at):
     return found if found.tzinfo else None
 
 
+def _said_on_the_line(db, pixels, state):
+    """What people say on the line records of a picture, as ``deleted_reject`` compares it. A good on a photo that nothing
+    proves to be this part's is no word on the picture (``line_word``). A record speaks only when the one reader takes every
+    entry of its history (``history_entries.of_line``): any other could have been a newer reject, and ends nothing. Whether
+    the record itself is a pass is not asked: its author has spoken also while a second person is asked."""
+    from . import opinions
+
+    words = []
+    for body, in db.execute("select d.body from mes.line_words w join mes.decisions d on d.id=w.id where w.pixels=?", (pixels,)):
+        if (record := record_recovery.readable(body)) is None or record.get("trial"):
+            continue
+        history = record.get("overrideHistory")
+        if not isinstance(history, list) or not all(history_entries.of_line(entry, place) for place, entry in enumerate(history, 1)):
+            continue
+        try:
+            words += [(person, opinion, _when(at), False) for person, opinion, at in _people(opinions.reading(record, state))
+                      if opinion == "NG" or not verdicts.capture_unproven(record)]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return words
+
+
 def deleted_reject(db, pixels, deleted, state):
     """Does a person's reject of this very picture, given in an inspection that was deleted, still stand? It does until
-    that person says something else of the picture in a later inspection; nobody else's word ends it. Where they reject
-    it again, that reject is asked instead."""
+    that person says something else of the picture later, in an inspection or on a line record; nobody else's word ends
+    it. Where they reject it again, that reject is asked instead."""
     from . import opinions
 
     kept = [row for row in db.execute("select run,person,opinion,at from mes.deleted_words where pixels=?", (pixels,))
@@ -496,6 +518,7 @@ def deleted_reject(db, pixels, deleted, state):
             words += [(person, opinion, _when(at), False) for person, opinion, at in _people(opinions.reading(record, state or {}))]
         except (KeyError, TypeError, ValueError, AttributeError):
             continue   # neither does a record nobody can interpret, or a word without its time
+    words += _said_on_the_line(db, pixels, state or {})
     return any(opinion == "NG" and gone and not any(
         person is not None and person == other and at and later and later > at for other, _, later, _ in words)
         for person, opinion, at, gone in words)
@@ -682,6 +705,8 @@ def line_word(item, out):
     if out.get("humanVerdict") == "NG":
         return "reject"
     if out["verdict"] != "합격" and out["standing"]["human"]:
+        if verdicts.capture_unproven(item) and out.get("humanVerdict") == "OK":
+            return None   # a person's good on a photo nothing proves to be this part's says nothing against the picture
         return "review"   # also the first answer's reject an undo left (``verdicts`` rule 6)
     return None
 
@@ -957,12 +982,24 @@ def _save(db, project, item):
 
 # ------------------------------------------------------------------ line answers that repeated a decision
 
-def record_line_copy(db, item, row, check):
+def record_line_copy(db, item, row, check, data=None):
     """Inside the line record's transaction: this answer passed a part on a person's decision."""
     pid = row["pid"] if type(row["pid"]) is int and row["pid"] > 0 else None
     db.execute("insert or replace into mes.line_copies values(?,?,?,?,?,?,null,?)",
                (item["decisionId"], row["run"], pid, check.get("pixels"), item["carriedDecision"]["decision"],
                 CARRIED, item.get("time")))
+    keep_line_photo(db, item, data)
+
+
+def keep_line_photo(db, item, data):
+    """Kept so that a person can look at the photo if the record has to be decided again: a file beside this ledger, like
+    every other photo of a line (``line_originals``). The caller holds the project's lock, and nothing here waits for the
+    disk."""
+    if not data or not item.get("photoHash"):
+        return False
+    from . import line_originals
+    line_originals.keep_for_review(db, item, data)
+    return True
 
 
 def carries_pass(decision, sorting):
@@ -2062,8 +2099,9 @@ def ensure(project, *, stop=None, announce=False):
             with _guard:
                 _checking[key] = dict(done=done, total=total)
 
-    # One at a time, and no decision is written in the project while its inspections are being read.
-    with store.project_lock(project):
+    # One at a time, and no decision is written in the project while its inspections are being read. What is found can be a
+    # person's reject that the ledger lacks: a line answer recorded while this waits for the lock is no pass (``line_stops``).
+    with line_stops.writing(project), store.project_lock(project):
         if key in _built and key not in _stale:
             return
         with _guard:

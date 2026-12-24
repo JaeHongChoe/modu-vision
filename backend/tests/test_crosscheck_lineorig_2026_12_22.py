@@ -365,6 +365,7 @@ def test_project_roles_and_scope(line, team):
     assert line.api.get(other + paths[2]).json()["items"] == []
 
 
+@pytest.mark.usefixtures("line_passes")
 def test_backup_before_promotion(line, monkeypatch, tmp_path_factory):
     item = line_pass(line.project, monkeypatch, png(18), "original")
     assert photos.drain() and item["verdict"] == "합격"
@@ -385,6 +386,7 @@ def test_backup_before_promotion(line, monkeypatch, tmp_path_factory):
             raise Violation("Restored pending record lost the original before promotion")
 
 
+@pytest.mark.usefixtures("line_passes")
 def test_backup_reason_in_review_queue(line, monkeypatch):
     item = line_pass(line.project, monkeypatch, png(19), "returned")
     assert photos.drain()

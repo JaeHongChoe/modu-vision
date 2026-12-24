@@ -574,7 +574,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     import time
     from backend.api.v2 import inspection
     from backend.tests.test_api_v2 import create, png
-    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
     app, api = server
     project = create(api, task="detection")
@@ -600,6 +600,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
         pytest.fail(str(status))
 
     register_test_models(app, project, "a")
+    stand_in_weights(_project(app, project), "a")  # a pass names the files that judged it
     mark_designated(app.state.project_dir, project, "a")
     # Two parts. "stands": one person decided it, nobody disagrees. "disputed": two people disagree.
     stands, disputed = ("stands.png", png(20)), ("disputed.png", png(120))
@@ -631,6 +632,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     assert row["verdict"] == "REVIEW" and row["needsReview"] and row["decision"] is None
 
 
+@pytest.mark.usefixtures("line_passes")
 def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_too(server, monkeypatch):
     """The same combination for a line answer: a pass that repeats a person's decision but claims a release is held
     for a person, and then repeats nothing."""
@@ -652,7 +654,8 @@ def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_
             "fieldAssignment": dict(passAuthority="manager_release", automaticPass=True),
             "policy": {"passCriterion": {"facts": {"defects": 30, "missed": 0}}}}
     monkeypatch.setattr(line_inference, "still_carried", lambda *args: {"run": "run1"})
-    line_inference.record_line(project, item)
+    line_inference.record_line(project, item,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     assert item["verdict"] == "재검" and item["reasons"] == ["pass_candidate_held"]
     assert item["carriedDecision"] is None and item["decisionSourceRun"] is None
     assert not item["fieldAssignment"]["automaticPass"]

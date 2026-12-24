@@ -8,20 +8,31 @@ $cfg = Join-Path $env:ProgramData 'modu-line'
 $dest = Join-Path $env:ProgramFiles ("Modu " + [char]0xC2DC + [char]0xD5D8)
 if (!$env:GITHUB_ACTIONS -or (Test-Path -LiteralPath $cfg) -or (Test-Path -LiteralPath $dest) -or
     (Get-Service ModuLine,ModuCollector -ErrorAction SilentlyContinue)) { throw 'Expected an empty CI runner.' }
+# Another account gets one right on one path: the installation must refuse that path, name the account
+# and change nothing. The grant is taken back afterwards.
+function Assert-Refused([string]$Path, [string]$Grant, [string]$Interpreter, [string]$Target) {
+    & icacls.exe $Path /grant "*S-1-5-11:$Grant"
+    if ($LASTEXITCODE) { throw 'Cannot configure the ACL fixture.' }
+    try {
+        & "$windows\install.ps1" -Python $Interpreter -Wheels $Wheels -Destination $Target
+        throw "Accepted $Path with $Grant for another account."
+    } catch {
+        if (!$_.Exception.Message.EndsWith($Path) -or !$_.Exception.Message.Contains('(S-1-5-11)') -or
+            $_.ScriptStackTrace -notmatch 'Assert-LineItem') { throw }
+    } finally {
+        & icacls.exe $Path /remove:g '*S-1-5-11'
+    }
+    if (Test-Path -LiteralPath $Target) { throw 'A refused installation left a program folder.' }
+}
+
 # A writable interpreter folder must be rejected before the first Python probe.
 $unsafe = Join-Path $env:ProgramFiles 'Line ACL Fixture'
 if (Test-Path -LiteralPath $unsafe) { throw 'Expected an unused ACL fixture folder.' }
 New-Item -ItemType Directory -Path $unsafe | Out-Null
 $probe = Join-Path $unsafe 'python.exe'
 New-Item -ItemType File -Path $probe | Out-Null
-& icacls.exe $unsafe /grant '*S-1-5-11:W'
-if ($LASTEXITCODE) { throw 'Cannot configure the ACL fixture.' }
-try {
-    & "$windows\install.ps1" -Python $probe -Wheels $Wheels -Destination $dest
-    throw 'Accepted an unprotected interpreter.'
-} catch {
-    if (!$_.Exception.Message.EndsWith($unsafe) -or $_.ScriptStackTrace -notmatch "Assert-LineItem") { throw }
-} finally {
+try { Assert-Refused $unsafe 'W' $probe $dest }
+finally {
     Remove-Item -LiteralPath $probe
     Remove-Item -LiteralPath $unsafe
 }
@@ -33,6 +44,11 @@ Copy-Item -LiteralPath (Split-Path -Parent $Python) -Destination $base -Recurse 
 & icacls.exe $base /setowner '*S-1-5-32-544' /T /Q
 if ($LASTEXITCODE) { throw 'Cannot protect the test interpreter.' }
 $Python = Join-Path $base 'python.exe'
+# The same interpreter that is accepted below, with one grant too many: on the library folder, on the
+# executable, and an inherit-only one that would reach only files added later.
+Assert-Refused (Join-Path $base 'Lib') 'W' $Python $dest
+Assert-Refused $Python 'M' $Python $dest
+Assert-Refused $base '(OI)(CI)(IO)W' $Python $dest
 [IO.File]::AppendAllText($env:GITHUB_PATH, $base + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 
 # CI only. The following pytest step also needs the same cold-start policy.
@@ -66,10 +82,49 @@ try {
         if ($service.Status -ne 'Running' -or $service.StartType -ne 'Automatic') { throw $service.Name }
         $service.Dispose()
     }
+    # The commissioning tool restarts the gateway for one run and brings it back to production.
+    $control = 'import sys; sys.path.insert(0, sys.argv[1]); import commission_io; commission_io.service(''gateway'', ''restart'', *sys.argv[2:])'
+    $log = "$cfg\state\gateway.log"
+    foreach ($run in '0123456789abcdef', '') {
+        $length = (Get-Item -LiteralPath $log).Length
+        $arguments = @('-I', '-X', 'utf8', '-c', $control, "$dest\gateway") + @($run | Where-Object { $_ })
+        & "$dest\venv\Scripts\python.exe" @arguments
+        if ($LASTEXITCODE) { throw 'The commissioning tool cannot restart the gateway.' }
+        if ((Get-Service ModuLine).Status -ne 'Running') { throw 'The gateway does not run after a restart.' }
+        $reader = [IO.StreamReader]::new([IO.File]::Open($log, 'Open', 'Read', 'ReadWrite,Delete'), $utf8)
+        try {
+            [void]$reader.BaseStream.Seek($length, 'Begin')
+            $until = [DateTime]::UtcNow.AddSeconds(15)
+            $added = $reader.ReadToEnd()
+            # A commissioning start says so in the log; a production start must not.
+            while ($run -and !$added.Contains("commissioning mode run=$run") -and [DateTime]::UtcNow -lt $until) {
+                Start-Sleep -Milliseconds 250
+                $added += $reader.ReadToEnd()
+            }
+            if (!$run) { Start-Sleep -Seconds 3; $added += $reader.ReadToEnd() }
+        } finally { $reader.Dispose() }
+        if ($added.Contains('commissioning mode run=') -ne [bool]$run) { throw "Wrong mode after a restart with '$run'." }
+    }
     Stop-Service ModuLine
     Stop-Service ModuCollector
     $status = Get-Content -LiteralPath "$cfg\state\collector-status.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($status.camera -ne 'down') { throw 'Collector shutdown did not flush status.' }
+} finally {
+    & "$windows\uninstall.ps1"
+}
+if (Get-Service ModuLine,ModuCollector -ErrorAction SilentlyContinue) { throw 'Service removal failed.' }
+
+# An upgrade: a new program folder, and the configuration folder with everything the services left there.
+$before = [IO.File]::ReadAllText("$cfg\site.toml", $utf8)
+$next = "$dest 2"
+foreach ($path in $cfg, "$cfg\site.toml", "$cfg\state\spool") { Assert-Refused $path 'M' $Python $next }
+try {
+    & "$windows\install.ps1" -Python $Python -Wheels $Wheels -Destination $next
+    if ([IO.File]::ReadAllText("$cfg\site.toml", $utf8) -cne $before) { throw 'The upgrade changed the configuration.' }
+    foreach ($name in 'ModuLine','ModuCollector') {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if (!$svc.PathName.StartsWith("`"$next\venv\")) { throw "Wrong program folder for $name" }
+    }
 } finally {
     & "$windows\uninstall.ps1"
 }

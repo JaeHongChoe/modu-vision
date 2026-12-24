@@ -43,6 +43,7 @@ export function inputAlerts(
       const canSplit = kind === A.line && row.canResume && reason.endsWith(suffix);
       issues.push((canSplit && reason.slice(0, -suffix.length).trim()) || reason);
     }
+    if (row.activityIssue) issues.push(row.activityIssue);
     const frames = row.duplicateFrames;
     if (kind === A.watch && frames?.lastAlertAt) {
       issues.push(

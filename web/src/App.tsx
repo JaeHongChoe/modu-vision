@@ -126,7 +126,8 @@ function Shell() {
   const reached = new Set<JourneyStep>(['start', ...(project?.reached ?? [])]);
   if (currentTrainingLink === 'blocked') reached.delete('train');
   else if (currentTrainingLink) reached.add('train');
-  if (project?.access && !project.access.actions.includes('operate')) reached.delete('train');
+  const noTrain = !!project?.access && !project.access.actions.includes('operate');
+  if (noTrain) reached.delete('train');
   // 운영은 결과 확인까지 온 프로젝트에서 열린다. 운영 모델이 없으면 운영 현황이 다음 할 일을 알린다.
   const noOperate = project?.task === 'enhancement';
   if (reached.has('result') && !noOperate) reached.add('operate');
@@ -204,6 +205,7 @@ function Shell() {
               trainingRunning={running}
               hasProject={projectId !== undefined}
               noOperate={noOperate}
+              noTrain={noTrain}
               onNavigate={go}
             />
           )}

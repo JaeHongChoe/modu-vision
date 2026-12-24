@@ -207,6 +207,21 @@ describe('원본 해상도 조각', () => {
     ).toBe(true);
   });
 
+  it('보이는 조각이 64개를 넘어도 하나도 빼지 않습니다', () => {
+    const huge = { width: 16_000, height: 10_000, tileSize: 1024, maxLevel: 4 };
+    const screen = { width: 7680, height: 4320 };
+    const v = zoomTo(fitView(huge, screen), 0.501, { x: 3840, y: 2160 }, huge, screen);
+    const r = visibleRect(v, huge, screen);
+    const tiles = visibleTiles(v, huge, screen, 0);
+    expect(tiles.length).toBeGreaterThan(64);
+    const covered = tiles.reduce((sum, t) => {
+      const w = Math.min(t.x + t.w, r.x + r.w) - Math.max(t.x, r.x);
+      const h = Math.min(t.y + t.h, r.y + r.h) - Math.max(t.y, r.y);
+      return sum + w * h;
+    }, 0);
+    expect(covered / (r.w * r.h)).toBeCloseTo(1, 9);
+  });
+
   it('가장자리 조각은 사진 끝에서 잘립니다', () => {
     const v = zoomTo(fitView(photo, box), 1, { x: 1100, y: 620 }, photo, box);
     const tiles = visibleTiles(

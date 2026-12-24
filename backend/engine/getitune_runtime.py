@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from backend.engine.checkpoint_paths import trusted_job_dir
+from backend.engine.model_files import settings, stored, using
 
 
 def classifier(job_id, models_dir):
@@ -23,12 +24,22 @@ def classifier(job_id, models_dir):
 
 
 class Classifier:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, root):
         path = root / "classifier.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("ONNX 모델 파일을 찾을 수 없습니다.")
         self.root = root
-        self.metadata = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        self.metadata = settings(root / "model_meta.json")
+
+    def load_files(self, files):
+        """Judge from these bytes only: settings, scores and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.metadata = files.json("model_meta.json")
+        self.files = files
+        self.session = files.session("classifier.onnx")
+        self.enhancement = from_files(files, self.metadata)
 
     @cached_property
     def session(self):
@@ -71,10 +82,9 @@ class Classifier:
         (self.root / "validation_scores.json").write_text(json.dumps(scores), encoding="utf-8")
 
     def validation_scores(self):
-        path = self.root / "validation_scores.json"
-        if path.is_symlink() or not path.is_file():
-            return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        with using(self.files):
+            text = stored(self.root / "validation_scores.json")
+        return None if text is None else json.loads(text)
 
     def evaluate(self, source, *, rows=None):
         manifest = self.root / "getitune-input.json"

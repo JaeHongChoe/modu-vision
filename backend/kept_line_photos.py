@@ -12,9 +12,11 @@ reads only one of them takes a photo that is kept for one that is not: ``test_ke
 * ``kept_picture``: what the photo shows. The same picture saved again is another file with another digest: whoever asks
   whether two photos show the same compares pictures.
 * ``photo_states``: where a photo is, or what became of it.
+* ``mark_image_writes``: a number for each write of a photo that lies in the ledger itself.
 
 ``db`` is any open connection to a project's ``line-decisions.sqlite``: attached as ``mes``, or opened by itself, also
-read-only. Nothing is written, and every statement is read to its end, so the ledger can be detached afterwards.
+read-only. Nothing is written except by ``mark_image_writes``, and every statement is read to its end, so the ledger can
+be detached afterwards.
 
 Whether a person may decide a record on its photo is another question. ``fieldImageAvailable`` answers it
 (``line_inference.confirmation_basis``) and is written with the decision, before the photo reaches the disk: it does not
@@ -62,7 +64,7 @@ readers = threading.Lock()   # of the two above. No file is touched while it is 
 class Kept(NamedTuple):
     size: int
     # Another one after the file was written again: what was read under this mark still holds. For a photo in the
-    # ledger only its size, because the product never replaces one there.
+    # ledger only its size, which says too little: whoever remembers one of those asks ``mark_image_writes``.
     mark: tuple
 
 
@@ -147,6 +149,24 @@ def kept_picture(db, digest):
         return pixel_identity(data)
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
         return None
+
+
+def mark_image_writes(db):
+    """Let the ledger give a kept photo a new mark in every transaction that writes it or gives its name to other
+    bytes, whoever writes. Photos kept before get their first mark here, so none stays without one."""
+    if db.execute("select 1 from mes.sqlite_master where name='field_image_rewritten'").fetchall():
+        return
+    own = not db.in_transaction
+    db.execute("create table if not exists mes.field_image_writes(digest text primary key, n integer not null)")
+    db.execute("drop trigger if exists mes.field_image_updated")  # it did not see a change of the name alone
+    db.execute("""insert or ignore into mes.field_image_writes(digest,n) select digest,random() from mes.field_images
+                  where digest is not null""")
+    for event, name in (("insert", "field_image_added"), ("update of digest,data", "field_image_rewritten")):
+        db.execute(f"""create trigger if not exists mes.{name} after {event} on field_images begin
+            insert into field_image_writes values(new.digest,random())
+            on conflict(digest) do update set n=excluded.n; end""")
+    if own:
+        db.commit()
 
 
 def photo_states(db, digests):
@@ -234,6 +254,11 @@ def in_ledger(db, digests):
             found.update(db.execute(f"""select digest,length(data) from {ledger}.field_images
                                         where digest in ({",".join("?" * len(part))})""", part).fetchall())
     return found
+
+
+def home_of(db):
+    """The folder of the ledger this connection has open, or None in memory."""
+    return _home(db)[0]
 
 
 def _index_states(home, digests):

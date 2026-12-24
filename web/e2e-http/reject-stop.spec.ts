@@ -57,14 +57,34 @@ test('자동 불합격 중지 알림은 서버의 중지 당시 표본과 지금
   await expect(notice).not.toContainText('운영 모델 · 모델');
   await expect(notice).toContainText('자동 불합격 중지 · 운영 모델 ');
   await expect(notice).toContainText('표본 기록이 없습니다');
-  await expect(notice.getByRole('link', { name: '기준 다시 맞추기' })).toHaveCount(1);
+  // 기준을 다시 맞추기까지 모자란 두 수: 서버의 현재 수로 말하고, 다 차기 전에는 맞출 수 있다고 하지 않는다
+  const calibration = await api<{
+    available: boolean;
+    ready: boolean;
+    confirmed: number;
+    minimumPhotos: number;
+    confirmedRejectCandidates: number;
+    minimumRejectCandidates: number;
+  }>(`/projects/${project}/models/${model}/calibration`);
+  expect(calibration).toMatchObject({ available: true, ready: false, confirmed: 4 });
+  expect(calibration.confirmedRejectCandidates).toBe(4);
+  const needs = notice.getByTestId('reject-refit-needs');
+  await expect(needs).toHaveCount(1);
+  await expect(needs).toContainText(
+    `기준을 다시 맞추려면 확인한 사진이 ${calibration.minimumPhotos - calibration.confirmed}장 더 필요합니다.`,
+  );
+  await expect(needs).toContainText(
+    `모델이 불량으로 본 사진 가운데 확인한 사진이 ${calibration.minimumRejectCandidates - calibration.confirmedRejectCandidates}장 더 필요합니다.`,
+  );
+  await expect(notice.getByRole('link', { name: '기준 다시 맞추기' })).toHaveCount(0);
+  await expect(notice.getByRole('link', { name: '기준 맞춤 보기' })).toHaveCount(1);
   await expect(
     notice.locator('.warn').filter({ hasText: '운영 모델 아님' }).getByRole('link'),
   ).toHaveCount(0);
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const when = notice
     .locator('.warn')
-    .filter({ has: page.getByRole('link', { name: '기준 다시 맞추기' }) });
+    .filter({ has: page.getByRole('link', { name: '기준 맞춤 보기' }) });
   await expect(when).toContainText('자동 불합격 중지 · 운영 모델 ');
   await expect(when).toContainText(
     new RegExp(`중지 시각 .*\\d\\d:\\d\\d:${suspendedAt.slice(17, 19)}`),
