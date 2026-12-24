@@ -227,6 +227,7 @@ test('편집기: 제안은 점선으로 사람 박스와 구분하고 이름표�
     await expect(proposals).toHaveCount(n - 1);
   }
   await expect(page.getByRole('button', { name: /사진 확인 완료/ })).toBeVisible();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   // 확인하면 다음 사진이 열린다. 답은 돌아와서도 옆 칸에 있다.
   await expect(

@@ -594,6 +594,7 @@ for (const size of SIZES) {
           await look(page, 'folded-next');
         }
       }
+      await seen(page);
       await page.keyboard.press('c');
       await expect(toast).toHaveText(
         '불량 없음으로 저장하지 않았습니다. 이 사진의 사전 박스를 모두 제외했습니다. 불량이 없으면 편집 칸을 펼쳐 확인하거나 Shift+N을 누르십시오.',
@@ -616,6 +617,7 @@ for (const size of SIZES) {
         await page.keyboard.press(key);
         await expect(boxes).toHaveCount(2 - n);
       }
+      await seen(page);
       await page.keyboard.press('c');
       await expect(toast).toHaveText('2번 사진을 박스 2개로 확인했습니다.');
       await look(page, 'folded-boxes');

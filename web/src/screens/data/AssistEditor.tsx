@@ -361,7 +361,7 @@ export function AssistEditor({
               tabIndex={0}
               role="group"
               aria-label={M.stageAria}
-              aria-busy={early !== null}
+              aria-busy={(!image.ready && !image.failed) || early !== null}
               onPointerDown={(e) => {
                 refusedDrag.press(e, early);
                 if (blocked || !e.isPrimary || e.button !== 0) return;
