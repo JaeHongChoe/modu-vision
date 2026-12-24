@@ -673,6 +673,11 @@ span[role='alert']:not([class]) {
 .compare-feedback {
   scroll-margin-top: calc(2 * var(--header-h) + var(--s-3));
 }
+/* 모델 이름이 한 자씩 접히지 않게 한다. 넘치는 폭은 표의 틀 안에서 가로로 넘긴다. */
+.comparison-summary th:first-child {
+  min-width: 14em;
+  word-break: keep-all;
+}
 .comparison-summary th.num {
   word-break: keep-all;
   overflow-wrap: normal;

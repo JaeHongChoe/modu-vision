@@ -32,6 +32,7 @@ import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
 import { sortingCounts } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
+import { sfResult } from '../../messages.sfResult';
 
 const R2 = result2.designate;
 
@@ -583,7 +584,11 @@ function Body({
 
       <div className="field">
         <label className="flabel" htmlFor={reasonId}>
-          {needsReason ? M.dialog.reasonRequired : M.dialog.reason}
+          {needsReason
+            ? M.dialog.reasonRequired
+            : blocked
+              ? M.dialog.reason
+              : sfResult.reasonOptional}
         </label>
         <textarea
           ref={reasonField}
