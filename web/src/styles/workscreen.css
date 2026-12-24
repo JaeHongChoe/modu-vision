@@ -387,6 +387,8 @@ main:has(.inspection .review-grid) {
     padding-bottom: var(--s-2);
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* 키보드로 옮긴 초점이 스크롤 칸의 끝에 붙어 테두리가 잘리지 않게 한다 */
+    scroll-padding-block: var(--s-2);
     scrollbar-width: thin;
   }
   .review .review-info > * {
@@ -607,7 +609,6 @@ main:has(.inspection .review-grid) {
     line-height: 20px;
   }
   .review {
-    --side-pad: var(--s-4);
     gap: var(--s-2);
   }
   .review > .review-notes:not(:has(*)) {
@@ -637,7 +638,16 @@ main:has(.inspection .review-grid) {
     display: none;
   }
 }
+/* 영역 확인이 있는 사진: 파일 이름, 자동 판정, 재검 이유가 단축키 안내에 밀려 가려지지 않게 한다. */
+@media (max-height: 1000px) {
+  .review .review-side:has(> .carry-panel) > .review-key-help {
+    display: none;
+  }
+}
 @media (max-height: 800px) {
+  .review {
+    --side-pad: var(--s-4);
+  }
   /* 영역과 사유의 줄을 낮춘다. */
   .review .carry-panel > .stack {
     gap: var(--s-1);

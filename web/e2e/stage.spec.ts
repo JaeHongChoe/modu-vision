@@ -243,14 +243,27 @@ test.describe('실제 한 장씩 확인', () => {
       await confirmKey(page, 'f');
       await expect(page.locator('.review-last')).toContainText('확정해 서버에 기록했습니다.');
       await page.keyboard.press('z');
-      const toast = page.locator('.toast').first();
-      await expect(toast).toBeVisible();
-      const check = async () => {
-        const [note, photo, buttons] = await Promise.all([
-          rect(page, '.toast'),
-          rect(page, '.zs-viewport'),
-          rect(page, '.decide-buttons'),
-        ]);
+      // 충돌 안내(사진 번호와 까닭)만큼 긴 글: 알림은 크기가 바뀌면 자리를 다시 고른다
+      const words =
+        'No. 1234 · 다른 사람이 먼저 확정했거나 되돌려 이 판정은 기록하지 않았습니다. 지금 서버에 있는 판정과 확정한 사람, 시각을 확인한 뒤 필요하면 다시 확정하십시오.';
+      // 알림은 3.2초 뒤에 사라진다. 재고, 글을 바꾸고, 다시 재는 일을 페이지 안에서 한 번에 한다.
+      const measured = await page.evaluate(async (long) => {
+        const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+        const boxes = () => {
+          const [note, photo, buttons] = ['.toast', '.zs-viewport', '.decide-buttons'].map((s) => {
+            const r = document.querySelector(s)!.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+          });
+          return { note: note!, photo: photo!, buttons: buttons! };
+        };
+        for (let i = 0; i < 500 && !document.querySelector('.toast'); i++) await wait(20);
+        await wait(100);
+        const short = boxes();
+        document.querySelector('.toast')!.firstChild!.textContent = long;
+        await wait(100);
+        return [short, boxes()];
+      }, words);
+      for (const { note, photo, buttons } of measured) {
         const where = JSON.stringify({ note, photo, buttons });
         test.info().annotations.push({ type: 'boxes', description: where });
         expect(overlap(note, photo), where).toBe(0);
@@ -259,15 +272,11 @@ test.describe('실제 한 장씩 확인', () => {
         expect(note.top, where).toBeGreaterThanOrEqual(0);
         expect(note.right, where).toBeLessThanOrEqual(size.width);
         expect(note.bottom, where).toBeLessThanOrEqual(size.height);
-      };
-      await check();
-      // 충돌 안내(사진 번호와 까닭)만큼 긴 글로 바꾼다: 알림은 크기가 바뀌면 자리를 다시 고른다
-      await toast.evaluate((e) => {
-        e.firstChild!.textContent =
-          'No. 1234 · 다른 사람이 먼저 확정했거나 되돌려 이 판정은 기록하지 않았습니다. 지금 서버에 있는 판정과 확정한 사람, 시각을 확인한 뒤 필요하면 다시 확정하십시오.';
-      });
-      await page.waitForTimeout(100);
-      await check();
+      }
+      const [short, long] = measured.map(
+        ({ note }) => (note.right - note.left) * (note.bottom - note.top),
+      );
+      expect(long).toBeGreaterThan(short!);
     });
 });
 
@@ -600,10 +609,23 @@ test.describe('받지 못한 원본은 본 것이 아니다', () => {
       // 맞춤에서도 받지 못한 부분을 다시 청하고, 오지 않으면 그대로다
       await page.keyboard.press('0');
       await expect(again(page)).toBeEnabled();
+      const asked = () => net.asked!.length;
+      const first = asked();
+      let release!: () => void;
+      net.hold = new Promise((done) => (release = done));
       expect(await retry()).toBe(true);
+      await expect.poll(asked).toBeGreaterThan(first);
+      // 조각을 보이지 않게 받고 있으면 맞춤이 자리를 잡은 것이다. 그 전에 돌아가면 떠난 적이 없는 것이 된다.
+      if (way === 'tiles')
+        await expect(page.locator('img[src*="/tile-"]:not(.zs-tile)')).toHaveCount(4);
+      release();
+      net.hold = undefined;
       await expect(again(page)).toBeEnabled();
       expect((await values(page)).originalNotSeen).toBe('not-loaded');
+      const before = asked();
       await page.evaluate(() => window.bench.stage.goTo(1));
+      // 이 자리로 돌아오면 조각은 스스로 한 번 더 청한다. 그 요청이 나가고 답까지 온 뒤에 서버를 고친다.
+      if (way === 'tiles') await expect.poll(asked).toBeGreaterThan(before);
       await expect(again(page)).toBeEnabled();
       expect(await at100(page)).toEqual(notSeen);
 
@@ -877,6 +899,92 @@ test.describe('맞춤으로 본 사진에서 가려진 만큼 빠진다', () => 
       );
     });
 
+  // 찾기까지 몇 번 세는 크기다. 점을 옮기는 차례가 어디에 있든 셋 가운데 하나는 두 번 넘게 지나친 뒤에 찾는다.
+  // 찾기 전에 그 아래가 얻은 시간은 찾은 때에 되돌리므로 모이지 않는다.
+  test('같은 자리에서 0.5초마다 새것으로 바뀌는 작은 상자들 아래는 본 것이 되지 않는다', async ({
+    page,
+  }) => {
+    await openBench(page);
+    const stage = await rect(page, '.zs-viewport');
+    await page.evaluate(
+      ([left, top]) => {
+        const over = document.createElement('div');
+        over.id = 'over';
+        document.body.append(over);
+        const renew = () => {
+          const boxes = [
+            [440, 282],
+            [560, 234],
+            [686, 180],
+          ].map(([x, y]) => {
+            const box = document.createElement('div');
+            box.style.cssText = `position:fixed;left:${left + x!}px;top:${top + y!}px;width:64px;height:64px;background:#444`;
+            return box;
+          });
+          over.replaceChildren(...boxes);
+        };
+        renew();
+        window.setInterval(renew, 500);
+      },
+      [stage.left, stage.top] as const,
+    );
+    await open(page, 2);
+    await page.waitForTimeout(5_500);
+    const photo = await rect(page, '.zs-content');
+    const box = await rect(page, '#over > div');
+    expect(overlap(box, photo)).toBeCloseTo(size(box), 3);
+    const hidden = (3 * size(box)) / size(photo);
+    expect(await share(page)).toBeLessThanOrEqual(1 - hidden);
+    expect(await share(page)).toBeGreaterThan(1 - hidden - 0.03);
+    await page.evaluate(() => document.getElementById('over')!.remove());
+    await expect.poll(() => share(page)).toBe(1);
+  });
+
+  // 찾은 것의 상자에 가려진 곳이 들지 않는 것들. 점의 둘레를 빼므로 가린 것보다 점 사이의 거리의 반만큼 넓게 빠진다.
+  const boxless = {
+    '작은 것이 ::after로 그린 것':
+      '<style>#over i{position:fixed;left:430px;top:300px;width:4px;height:4px}#over i::after{content:"";position:absolute;left:0;top:0;width:300px;height:160px;background:#444}</style><i></i>',
+    '상자 밖으로 흐른 글':
+      '<p style="position:fixed;left:430px;top:300px;width:300px;height:4px;margin:0;font:40px/40px monospace;word-break:break-all;background:#444">MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM</p>',
+    '크기 없는 자리에 단 shadow root':
+      '<template><div style="position:absolute;width:300px;height:160px;background:#444"></div></template><span style="position:fixed;left:430px;top:300px;width:0;height:0"></span>',
+  };
+  for (const [name, html] of Object.entries(boxless))
+    test(name, async ({ page }) => {
+      await openBench(page);
+      const cover = await page.evaluate((code) => {
+        const over = document.createElement('div');
+        over.id = 'over';
+        over.innerHTML = code;
+        const host = over.querySelector('span');
+        host
+          ?.attachShadow({ mode: 'open' })
+          .append(over.querySelector('template')!.content.cloneNode(true));
+        document.body.append(over);
+        const text = over.querySelector('p');
+        const range = document.createRange();
+        if (text) range.selectNodeContents(text);
+        const r = text ? range.getBoundingClientRect() : new DOMRect(430, 300, 300, 160);
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }, html);
+      expect(size(cover)).toBeGreaterThan(280 * 150);
+      await open(page, 2);
+      await page.waitForTimeout(1_500);
+      const photo = await rect(page, '.zs-content');
+      const part = (grow: number) =>
+        overlap(photo, {
+          left: cover.left - grow,
+          top: cover.top - grow,
+          right: cover.right + grow,
+          bottom: cover.bottom + grow,
+        }) / size(photo);
+      expect(part(0)).toBeGreaterThan(0.07);
+      expect(await share(page)).toBeLessThanOrEqual(1 - part(0));
+      expect(await share(page)).toBeGreaterThan(1 - part(64) - 0.02);
+      await page.evaluate(() => document.getElementById('over')!.remove());
+      await expect.poll(() => share(page)).toBe(1);
+    });
+
   test('두 손가락으로 페이지를 키우면 화면에 남은 부분만 센다', async ({ page }) => {
     await openBench(page);
     const cdp = await page.context().newCDPSession(page);
@@ -914,7 +1022,7 @@ for (const ratio of [0.5, 1, 1.5])
       const counted = Math.min(1, ratio);
       await openBench(page);
       expect(await page.evaluate(() => devicePixelRatio)).toBe(ratio);
-      await page.keyboard.press('Shift+0');
+      await page.evaluate((scale) => window.bench.stage.goTo(scale), counted);
       await expect.poll(() => zoomOf(page)).toBeCloseTo(1, 3);
       await expect
         .poll(async () => (await values(page, counted)).shareSeenAtAskedScale!.share)
@@ -933,6 +1041,58 @@ for (const ratio of [0.5, 1, 1.5])
       await expect
         .poll(async () => (await values(page, 1)).shareSeenAtAskedScale!.share)
         .toBeGreaterThan(0.005);
+    });
+
+    test('도구 막대의 배율은 본 것으로 치는 배율이고, 100% 단추와 Shift+0은 goTo(1)과 같은 보기로 간다', async ({
+      page,
+    }) => {
+      const one = 1 / Math.min(1, ratio);
+      await openBench(page);
+      const label = page.locator('.zs-zoom');
+      const button = page.getByRole('button', { name: '100%', exact: true });
+      const place = () => rect(page, '.zs-content');
+      const fit = () => page.evaluate(() => window.bench.stage.fit());
+      const fitted = (await values(page)).scaleBrowserPixels!;
+      expect(await label.innerText()).toBe(`${Math.floor(fitted * 100)}%`);
+      await expect(button).toHaveAttribute(
+        'title',
+        `원본 픽셀 하나를 ${ratio < 1 ? '모니터' : '브라우저'} 픽셀 하나로 보기 (Shift+0)`,
+      );
+      await page.evaluate(() => window.bench.stage.goTo(1));
+      await expect(label).toHaveText('100%');
+      await expect(label).toHaveAttribute('aria-label', '배율 100%');
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      const wanted = await place();
+      expect(await zoomOf(page)).toBeCloseTo(one, 3);
+      for (const go of [() => button.click(), () => page.keyboard.press('Shift+0')]) {
+        await fit();
+        await expect(button).toHaveAttribute('aria-pressed', 'false');
+        await go();
+        await expect(label).toHaveText('100%');
+        expect(await place()).toEqual(wanted);
+      }
+      // 두 번 누르기도 같은 100%와 맞춤을 오간다
+      await fit();
+      await viewport(page).dblclick();
+      await expect(label).toHaveText('100%');
+      await viewport(page).dblclick();
+      await expect.poll(async () => (await values(page)).scaleBrowserPixels).toBeCloseTo(fitted, 6);
+      // 도구 막대가 150%라고 할 때까지 누른 사람은 1.5배로 본 것이다
+      await button.click();
+      await page.getByRole('button', { name: '확대', exact: true }).click();
+      await expect(label).toHaveText('150%');
+      expect((await values(page)).scaleBrowserPixels).toBeCloseTo(1.5, 6);
+      await expect
+        .poll(async () => (await values(page, 1.5)).shareSeenAtAskedScale!.share)
+        .toBeGreaterThan(0.002);
+      await page.keyboard.press('-');
+      await page.keyboard.press('-');
+      await expect(label).toHaveText('66%');
+      // 휠은 어느 배율에나 멈춘다: 100%에 조금 못 미친 배율을 100%라고 하지 않는다
+      await page.evaluate(() => window.bench.stage.goTo(0.996));
+      await expect(label).toHaveText('99%');
+      await page.evaluate(() => window.bench.stage.goTo(4 / 3));
+      await expect(label).toHaveText('133%');
     });
   });
 

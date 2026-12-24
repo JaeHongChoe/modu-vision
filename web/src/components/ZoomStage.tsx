@@ -366,6 +366,9 @@ export function ZoomStage({
 
   const fit = size && vp.width > 0 ? Z.fitScale(size, vp) : 1;
 
+  const dpr = usePixelRatio();
+  const dprRef = useRef(dpr);
+  dprRef.current = dpr;
   const zoomTo = useCallback(
     (scale: number, at?: Pt) => {
       const s = sizeRef.current;
@@ -382,7 +385,10 @@ export function ZoomStage({
       const v = viewRef.current;
       const s = sizeRef.current;
       if (!v || !s) return;
-      zoomTo(Z.stepScale(v.scale, direction, Z.fitScale(s, vpRef.current)), at);
+      // 도구 막대가 말하는 배율(본 것으로 치는 배율)이 100%, 150%처럼 딱 떨어지는 자리에 멈춘다
+      const one = V.countedScale(1, dprRef.current);
+      const fitted = Z.fitScale(s, vpRef.current) * one;
+      zoomTo(Z.stepScale(v.scale * one, direction, fitted) / one, at);
     },
     [zoomTo],
   );
@@ -393,14 +399,15 @@ export function ZoomStage({
     tour.current = null;
     setView(Z.fitView(s, vpRef.current));
   }, [setView]);
-  const toActual = useCallback((at?: Pt) => zoomTo(1, at), [zoomTo]);
-
   /* 화면과 키가 함께 쓰는 함수 */
   const knownRef = useRef(originalSizeKnown);
   knownRef.current = originalSizeKnown;
-  const dpr = usePixelRatio();
-  const dprRef = useRef(dpr);
-  dprRef.current = dpr;
+  /** 100%로 보는 보기의 배율: goTo(1)과 같다. 원본 크기를 모르면 미리 보기 픽셀 하나가 브라우저 픽셀 하나인 배율이다. */
+  const actualScale = useCallback(
+    () => (knownRef.current ? 1 / V.countedScale(1, dprRef.current) : 1),
+    [],
+  );
+  const toActual = useCallback((at?: Pt) => zoomTo(actualScale(), at), [zoomTo, actualScale]);
   const goTo = useCallback(
     (scale: number, area?: V.Box | null) => {
       const s = sizeRef.current;
@@ -632,7 +639,7 @@ export function ZoomStage({
   /* 보기에서 두 번 누르면 맞춤 ↔ 100% (편집기는 두 번 누르기를 쓰지 않는다) */
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (mode !== 'view' || ours(e.target) || !viewRef.current) return;
-    if (viewRef.current.scale < 1 - 1e-3) toActual(local(e));
+    if (viewRef.current.scale < actualScale() * (1 - 1e-3)) toActual(local(e));
     else toFit();
   };
 
@@ -833,7 +840,11 @@ export function ZoomStage({
     (size.width * view.scale > vp.width + 1 || size.height * view.scale > vp.height + 1),
   );
   const atFit = Boolean(view && Math.abs(view.scale - fit) < fit * 1e-3);
-  const atActual = Boolean(view && Math.abs(view.scale - 1) < 1e-3);
+  /** 도구 막대가 말하는 배율은 values()가 내주는 배율과 같다 */
+  const counted = view ? V.countedScale(view.scale, dpr) : 0;
+  /** 내림해서 말한다: 99.6%를 100%라고 하면 아직 100%로 본 것이 아닌데 그렇게 읽힌다 */
+  const said = Math.floor(counted * 100 + 1e-3) / 100;
+  const atActual = Boolean(view && Math.abs((originalSizeKnown ? counted : view.scale) - 1) < 1e-3);
   const filter = Z.filterOf(adjust);
   const canPan = (mode === 'view' || space) && zoomed;
 
@@ -902,6 +913,8 @@ export function ZoomStage({
 
   /** 사진 위에서 찾은 것. 보기가 바뀌어도 기억해, 같은 것을 다시 찾는 동안 그 아래를 세지 않는다. */
   const net = useRef(newNet());
+  /** 최근에 센 것들. 뒤늦게 찾은 것이 있으면 그 자리가 그동안 얻은 시간을 되돌린다. */
+  const recent = useRef<{ grid: V.SeenGrid; looks: (V.GivenLook | null)[] } | null>(null);
   useLayoutEffect(() => {
     const now = seen.current;
     const el = viewportRef.current;
@@ -910,6 +923,8 @@ export function ZoomStage({
     now.largest = Math.max(now.largest, counted);
     if (!sharp || !size) return;
     const nav = V.overviewBox(corner.current, V.overviewSize(size, vp), vp);
+    if (recent.current?.grid !== now.grid) recent.current = { grid: now.grid, looks: [] };
+    const past = recent.current;
     let last: (Look & { at: number }) | null = null;
     let total = 0;
     let timer = 0;
@@ -925,13 +940,21 @@ export function ZoomStage({
           ? lookAt(el, entries[entries.length - 1]!, zoomed ? [nav] : [], net.current)
           : null;
       if (!last || !next || last.key !== next.key) total = 0;
+      if (next && next.fresh.length > 0) {
+        past.looks = past.looks.map((g) => g && V.takeBack(now.grid, g, next.fresh));
+        setSeenTick((n) => n + 1);
+      }
+      let given: V.GivenLook | null = null;
       if (last && next && total <= V.SEEN_MS) {
         const ms = Math.min(at - last.at, LOOK_MAX_MS);
         const covers = last.key === next.key ? next.covers : [...last.covers, ...next.covers];
-        V.addLook(now.grid, view, vp, ms, V.common(last.shown, next.shown), covers, counted);
+        const shown = V.common(last.shown, next.shown);
+        given = { view, viewport: vp, ms, shown, covers, counted };
+        V.addLook(now.grid, view, vp, ms, shown, covers, counted);
         if (last.key === next.key) total += ms;
         if (total > V.SEEN_MS) setSeenTick((n) => n + 1);
       }
+      past.looks = V.remember(past.looks, next !== null, given);
       last = next && { ...next, at };
       window.clearTimeout(timer);
       // 이 자리를 다 센 뒤에는 드러난 부분이 달라지는지만 드물게 본다
@@ -1284,14 +1307,14 @@ export function ZoomStage({
               !view
                 ? undefined
                 : originalSizeKnown
-                  ? M.zoomValueAria(view.scale)
+                  ? M.zoomValueAria(said)
                   : S.timesFittedAria(view.scale / fit)
             }
           >
             {!view
               ? '—'
               : originalSizeKnown
-                ? M.zoomValue(view.scale)
+                ? M.zoomValue(said)
                 : atFit
                   ? S.fitted
                   : S.timesFitted(view.scale / fit)}
@@ -1320,7 +1343,13 @@ export function ZoomStage({
             size="sm"
             variant="ghost"
             aria-pressed={atActual}
-            title={originalSizeKnown ? S.actualTitle : S.previewActualTitle}
+            title={
+              !originalSizeKnown
+                ? S.previewActualTitle
+                : dpr < 1
+                  ? S.actualTitleSmall
+                  : S.actualTitle
+            }
             onClick={() => toActual()}
           >
             {originalSizeKnown ? M.zoomActual : S.previewActual}

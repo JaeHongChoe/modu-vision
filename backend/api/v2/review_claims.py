@@ -165,10 +165,43 @@ BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 �
 def photo_basis(state, jid, pid, revision):
     """``basis_of`` the latest second opinion on an inspected photo, up to decision ``revision`` (an undo can let an
     earlier decision stand). None without one."""
+    found = _latest_opinion(state, jid, pid, revision)
+    return found and basis_of(found)
+
+
+def agreed_by(db, state, jid, pid, revision, user):
+    """Whether the outcome ``agreed`` of the decision that stands rests on an agreement ``user`` gave as the second person.
+    The latest stored answer alone does not say so: it can be a reject that a settlement went past, or an agreement whose
+    author rejected the photo afterwards in the ordinary review. ``db``: the run; ``revision``: the photo's latest."""
+    results = state.get("reviewResults")
+    agreed = [number for number in range(revision, 0, -1)
+              if isinstance(results, dict)
+              and isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict)
+              and found.get("who") == user and found.get("action") == "agree"]
+    if not agreed or agreed[0] == revision:   # an agreement with the latest entry: nobody has said anything since
+        return bool(agreed)
+    from . import opinions, photo_history, verdicts
+    from .decision_records import ODD
+    from .inspection_evidence import read as details_of
+
+    try:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec)
+        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state))
+        mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
+        if mine is None or mine.act != verdicts.AGREE:
+            return False   # they said something else since, or took it back
+        # A settled pass rests on people's goods (``_settled_outcomes``), any other decision on the answer to itself.
+        return user in opinions.settled(events)[1] or mine.revision == (history.standing()["decision"] or {}).get("rev")
+    except ODD:
+        return False
+
+
+def _latest_opinion(state, jid, pid, revision):
     results = state.get("reviewResults")
     for number in range(revision, 0, -1) if isinstance(results, dict) else ():
         if isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict):
-            return basis_of(found)
+            return found
     return None
 
 
@@ -257,6 +290,27 @@ def take_answer_back(state, item, user, at):
     number = len(undone_answers(state, item)) + 1
     answer = results[f"{item}/{UNDONE}/{number}"] = dict(results.pop(item), undone=dict(who=user, at=at))
     return answer
+
+
+def took_back(state, jid, pid, revision, user):
+    """Whether ``user`` has taken back an agreement they gave while the photo had this number."""
+    prefix, results = f"second/inspection/{jid}-{pid}/", state.get("reviewResults")
+    return any(isinstance(answer, dict) and (answer.get("undone") or {}).get("who") == user
+               and answer.get("afterRevision") == revision
+               for key, answer in (results.items() if isinstance(results, dict) else ()) if key.startswith(prefix))
+
+
+def require_records(expected, kind):
+    """An undo whose sender said what they expect it to record (``undoRecords`` of the photo they were shown) records
+    that or nothing. ``kind``: what it would record. ``expected`` None: they did not say."""
+    from . import verdicts
+
+    if expected == "undo" and kind == verdicts.DISAGREE:
+        raise ApiV2Error(409, "undo_records_changed",
+                         "되돌릴 본인의 기록이 남아 있지 않아 아무것도 기록하지 않았습니다. 최신 판정을 확인하십시오.")
+    if expected == "disagreement" and kind != verdicts.DISAGREE:
+        raise ApiV2Error(409, "undo_records_changed",
+                         "마지막 기록이 본인의 것이어서 다른 의견으로 기록하지 않았습니다. 최신 판정을 확인하십시오.")
 
 
 # A pass whose second person has not confirmed it (or whose confirmation cannot be matched) is no pass yet:

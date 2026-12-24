@@ -267,6 +267,30 @@ for (const screen of SCREENS) {
     for (const area of [1, 2])
       for (const answer of ['불량 확인', '해제'])
         await wholly(page.getByRole('button', { name: `영역 ${area} ${answer}`, exact: true }));
+    // 이 사진의 옆 칸이 가장 붐빈다: 그래도 파일 이름, 자동 판정, 재검 이유는 스크롤하지 않고 읽는다
+    const told = page.locator('.review-info > *');
+    const lowest = screen[1] - 100 < 500;
+    for (let i = 0; i < (lowest ? 2 : 3); i++) await wholly(told.nth(i));
+    // 브라우저의 막대가 없는 높이에서도 같다
+    await page.setViewportSize({ width: screen[0], height: screen[1] });
+    for (let i = 0; i < 3; i++) await wholly(told.nth(i));
+    await wholly(p.photo);
+    await wholly(p.pass);
+    await wholly(page.getByRole('button', { name: '영역 2 해제', exact: true }));
+    // 두 번째 누름을 기다리는 안내는 다음 동작까지 남는다: 그동안에도 파일 이름과 자동 판정을 읽는다
+    await expect(p.pass).toBeEnabled();
+    await p.pass.click();
+    await wholly(p.armed);
+    for (let i = 0; i < 2; i++) await wholly(told.nth(i));
+    // 창을 줄이는 동안 사진이 잠시 창 밖에 걸치면 기다리던 두 번째 누름은 거두어진다: 그러면 다시 누른다
+    await size(page, screen);
+    await page.waitForTimeout(500);
+    await expect(p.pass).toBeEnabled();
+    if (!(await p.armed.isVisible())) await p.pass.click();
+    await wholly(p.armed);
+    for (let i = 0; i < (lowest ? 1 : 2); i++) await wholly(told.nth(i));
+    await wholly(p.photo);
+
     const at = [await place(p.pass), await place(p.reject)];
     // 영역이 없는 사진으로 옮겨도 확정 단추는 같은 자리다
     const no = await p.heading.innerText();

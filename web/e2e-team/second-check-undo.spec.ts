@@ -92,7 +92,7 @@ async function inspector(admin: Page) {
   await page.getByLabel('새 비밀번호 확인').fill(password);
   await page.getByRole('button', { name: '비밀번호 바꾸기' }).click();
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
-  return { page, context, id: user.value.id as string };
+  return { page, context, username, id: user.value.id as string };
 }
 
 const OWN_PASS = '앞서 직접 합격으로 판정하신 사진입니다.';
@@ -190,10 +190,27 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       const recorded = one.page.waitForResponse(
         (r) => r.request().method() === 'POST' && r.url().endsWith('/photos/1/decision'),
       );
+      // 확정한 줄 옆의 두 사람 확인 안내가 바뀔 때마다 적어 둔다: 한번 보인 상태가 다른 문구로 바뀌었다 돌아오지 않는다.
+      await one.page.evaluate(() => {
+        const seen: string[] = ((globalThis as unknown as { seen: string[] }).seen = []);
+        new MutationObserver(() => {
+          const text = document.querySelector('.decide-saved + .muted')?.textContent;
+          if (text && text !== seen.at(-1)) seen.push(text);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
       await confirmKey(one.page, 'p');
       expect((await recorded).status()).toBe(200);
       const waits = await stored(first.run);
       expect([waits.decision, waits.secondCheck]).toEqual(['REVIEW', 'pending']);
+      const status = review.locator('.decide-status');
+      await expect(status).toContainText(
+        `합격 의견을 냈습니다 · 두 번째 확인을 기다립니다 · ${one.username} · `,
+      );
+      await expect(status).not.toContainText('확정함');
+      await one.page.waitForTimeout(3_000); // 검사의 수를 다시 읽고 이 사진을 다시 대조하는 동안
+      expect(
+        await one.page.evaluate(() => (globalThis as unknown as { seen: string[] }).seen),
+      ).toEqual(['두 사람 확인 대기 · 다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.']);
       // 둘째 사진은 앞선 판정이 없는 합격이다.
       await look(one.page, other.run + '/photos/1');
       const passed = await send(one.page, other.run + '/photos/1/decision', 'POST', {
@@ -305,6 +322,18 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       const lead = await openPhoto(page, first.id);
       await expect(lead.getByText(BEFORE)).toBeVisible();
       await expect(lead.getByText(/앞서 직접/)).toHaveCount(0);
+    });
+
+    await test.step('동의한 본인에게만 본인의 동의라고 말한다', async () => {
+      const said = async (as: Page) =>
+        (await openPhoto(as, other.id)).locator('.decide-status').filter({ hasText: '확정함' });
+      await expect(await said(two.page)).toContainText(`이 판정에 동의했습니다 · ${two.username}`);
+      for (const reader of [one.page, page]) {
+        const status = await said(reader);
+        await expect(status).toContainText('다른 사람이 이 판정에 동의했습니다.');
+        await expect(status).toContainText(`확정함: 합격 · ${one.username}`);
+        await expect(status).not.toContainText(two.username);
+      }
     });
 
     const item = `blocked/${first.id}-1`; // 의견이 갈려 다시 기다리는 재검의 번호

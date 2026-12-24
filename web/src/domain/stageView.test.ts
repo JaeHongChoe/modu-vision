@@ -9,14 +9,20 @@ import {
   overviewCorner,
   overviewSize,
   placeOf,
+  probeGap,
   probePoints,
+  remember,
   seenGrid,
   shareSeen,
   stageValues,
+  takeBack,
   tourStops,
   viewAtPlace,
   viewAtScale,
+  type Box,
   type Corner,
+  type GivenLook,
+  type SeenGrid,
 } from './stageView';
 import { clampView, fitScale, fitView, NEUTRAL, toImage, type Size, type View } from './zoom';
 
@@ -103,6 +109,79 @@ describe('브라우저 확대와 배율', () => {
   });
 });
 
+describe('뒤늦게 찾은 것', () => {
+  const v = fitView(BIG, LOW);
+  const all = { x: 0, y: 0, w: LOW.width, h: LOW.height };
+  const late = { x: 300, y: 100, w: 120, h: 90 };
+  const next = { x: 380, y: 150, w: 100, h: 80 };
+  const look = (covers: Box[] = [], ms = 300): GivenLook => ({
+    view: v,
+    viewport: LOW,
+    ms,
+    shown: all,
+    covers,
+    counted: v.scale,
+  });
+  const add = (g: SeenGrid, l: GivenLook) =>
+    addLook(g, l.view, l.viewport, l.ms, l.shown, l.covers, l.counted);
+
+  it('그 자리가 얻은 시간을 되돌리면 처음부터 빼고 센 것과 같고, 겹치거나 다시 찾아도 두 번 빼지 않습니다', () => {
+    const [g, right] = [seenGrid(BIG), seenGrid(BIG)];
+    const nav = { x: 0, y: 0, w: 320, h: 120 };
+    // 먼저 본 시간은 그대로 남는다
+    for (const grid of [g, right]) add(grid, look([], 200));
+    add(g, look([nav]));
+    add(right, look([nav, late, next]));
+    expect(g.time).not.toEqual(right.time);
+    takeBack(g, takeBack(g, look([nav]), [late, next]), [late]);
+    expect(g.time).toEqual(right.time);
+    expect(shareSeen(g, v.scale)).toBeLessThan(1);
+    add(g, look([], 200));
+    expect(shareSeen(g, v.scale)).toBe(1);
+  });
+
+  it('다른 자리를 보던 때의 시간은 그때의 보기로 되돌립니다', () => {
+    const g = seenGrid(BIG);
+    const at = corner(BIG, LOW, 1, true, true);
+    const there = { ...look(), view: at, counted: 1 };
+    add(g, there);
+    add(g, look());
+    takeBack(g, there, [all]);
+    expect(Math.max(...g.time.get(Math.max(...g.time.keys()))!)).toBe(0);
+    expect(Math.min(...g.time.get(Math.min(...g.time.keys()))!)).toBe(300);
+  });
+});
+
+describe('최근에 센 것의 기억', () => {
+  const look: GivenLook = {
+    view: fitView(BIG, LOW),
+    viewport: LOW,
+    ms: 60,
+    shown: { x: 0, y: 0, w: LOW.width, h: LOW.height },
+    covers: [],
+    counted: fitView(BIG, LOW).scale,
+  };
+
+  it('점이 한 바퀴 도는 동안의 것만 남깁니다', () => {
+    let looks: (GivenLook | null)[] = [];
+    for (let ms = 1; ms <= 11; ms++) looks = remember(looks, true, { ...look, ms });
+    expect(looks.map((l) => l?.ms)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it('다른 창이 오래 열려 있었어도, 그 전에 얻은 시간을 되돌립니다', () => {
+    const g = seenGrid(BIG);
+    let looks: (GivenLook | null)[] = [];
+    for (let i = 0; i < 7; i++) {
+      addLook(g, look.view, LOW, look.ms, look.shown, [], look.counted);
+      looks = remember(looks, true, look);
+    }
+    expect(shareSeen(g, look.counted)).toBe(1);
+    for (let i = 0; i < 20; i++) looks = remember(looks, false, null);
+    for (const l of looks) if (l) takeBack(g, l, [look.shown]);
+    expect(Math.max(...[...g.time.values()].flatMap((t) => [...t]))).toBe(0);
+  });
+});
+
 describe('사진 위에 뜬 것을 찾는 점', () => {
   const whole = (vp: Size) => ({ x: 0, y: 0, w: vp.width, h: vp.height });
   const turns = (vp: Size, from: number, n: number) =>
@@ -118,6 +197,24 @@ describe('사진 위에 뜬 것을 찾는 점', () => {
         );
       }
     expect(probePoints({ x: 0, y: 0, w: 3, h: 400 }, 0)).toEqual([]);
+  });
+
+  it('안쪽 점의 둘레를 점 사이의 거리만큼 잡으면 드러난 부분을 빈틈없이 덮습니다', () => {
+    for (const vp of [LOW, HIGH, { width: 300, height: 40 }]) {
+      const gap = probeGap(whole(vp));
+      const inside = probePoints(whole(vp), 0).filter(
+        (p) => p.x > 2 && p.y > 2 && p.x < vp.width - 2 && p.y < vp.height - 2,
+      );
+      const xs = [...new Set(inside.map((p) => p.x))].sort((a, b) => a - b);
+      const ys = [...new Set(inside.map((p) => p.y))].sort((a, b) => a - b);
+      expect(xs.length * gap.w).toBeCloseTo(vp.width);
+      expect(ys.length * gap.h).toBeCloseTo(vp.height);
+      for (const [list, step] of [
+        [xs, gap.w],
+        [ys, gap.h],
+      ] as const)
+        for (let i = 1; i < list.length; i++) expect(list[i]! - list[i - 1]!).toBeCloseTo(step);
+    }
   });
 
   it('옆에서 들어온 얇은 띠는 첫 번에, 메뉴 크기의 것은 네 번 안에 닿습니다', () => {
