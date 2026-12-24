@@ -2116,6 +2116,8 @@ export type JobResponse = {
   projectId?: string | null;
   modelId?: string | null;
   waitReason?: string | null;
+  trainingsAhead?: number | null;
+  trainingsAheadSeconds?: number | null;
   createdBy?: string | null;
   createdAt?: string | null;
   startedAt?: string | null;
@@ -3617,6 +3619,8 @@ export type PrelabelJobResponse = {
   projectId?: string | null;
   modelId: string;
   waitReason?: string | null;
+  trainingsAhead?: number | null;
+  trainingsAheadSeconds?: number | null;
   createdBy?: string | null;
   createdAt?: string | null;
   startedAt?: string | null;
@@ -4827,6 +4831,9 @@ export type TrainingEstimateResponse = {
   trainingDevice?: TrainingDeviceState | null;
   estimatedSeconds: number | null;
   basis: { [key: string]: unknown } | null;
+  measuredTimes?: {
+    [key: string]: ModelTiming;
+  } | null;
   [key: string]: unknown;
 };
 
@@ -8176,6 +8183,7 @@ export interface Operations {
     };
     query: {
       speed?: "fast" | "precise";
+      measuredTimes?: boolean;
     };
     responses: {
       "200": TrainingEstimateResponse;
