@@ -33,6 +33,13 @@ def kept(data, path):
     return data / upgrade_return.KEPT / "data" / path
 
 
+def passes(path, *photos):
+    """The decision records of these photos, which every release with a ledger writes with the result and before any copy."""
+    sql(path, "create table if not exists decisions(id text primary key, at text, body text)", *[
+        ("insert into decisions values(?,'',?)", (f"{RUN}-{pid}", json.dumps({"decisionId": f"{RUN}-{pid}", "verdict": "합격"})))
+        for pid in photos])
+
+
 @pytest.fixture
 def moved(site):  # noqa: F811
     """After the switch: one copy went from the review folder to the pass folder, one is new, one was a pass before."""
@@ -41,6 +48,7 @@ def moved(site):  # noqa: F811
         sql(root / upgrade_changes.FOLDERS, ("insert into folders values('o','라인 A',null,?,0,null)", (OUT,)))
     old = [(1, "", "moved.png", "재검"), (2, "", "before.png", "합격"), (3, "", "reject.png", "불합격")]
     copies(kept(data, LEDGER), *old)
+    passes(kept(data, LEDGER), 2)
     copies(data / LEDGER, (1, "", "moved.png", "합격"), *old[1:], (4, SNAPSHOT, "4-new.png", "합격"))
     return data, checkout
 
@@ -85,6 +93,7 @@ def test_a_record_of_the_line_still_stops_that_return(moved):
 def test_a_previous_release_without_the_list_says_by_its_receipts_what_was_a_pass(moved):
     data, _ = moved
     sql(kept(data, LEDGER), "drop table copy_files")
+    passes(kept(data, LEDGER), 4)
     receipts = kept(data, f"projects/{FOLDER}/v2/inspections/{RUN}/run.sqlite")
     sql(receipts, "create table snapshots(pid integer, copied integer, copiedLabel text, copiedName text)",
         "insert into snapshots values(1,1,'재검','moved.png')", "insert into snapshots values(2,1,'합격','before.png')",
