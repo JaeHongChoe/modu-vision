@@ -624,7 +624,7 @@ Limit: while the server runs, the round passed by a project whose `project.json`
 
 ### The ledger and the inspections (JR1 to JR4)
 
-**While the server runs.** A pass stands only while the ledger follows the file of its inspection. The file is opened and its change mark compared with the one the ledger noted, once for each inspection in one question. A file that cannot be read gives `UNAVAILABLE`, another mark `BEHIND`: 재검 in both cases, and the comparison of the start is asked for, which reads the inspection again without a restart.
+**While the server runs.** A pass stands only while the ledger follows the file of its inspection. The file is opened and its change mark compared with the one the ledger noted, once for each inspection in one question. A file that cannot be read gives `UNAVAILABLE`, another mark `BEHIND`: 재검 in both cases on every list, photo and file (a sum and a filter go by the stored word until point (d)), and the comparison of the start is asked for, which reads the inspection again without a restart.
 
 **How it stays quiet in ordinary work.** The two files are written in one transaction and read one after the other, so a decision between the two readings looks like a difference. A difference is therefore looked at again after 0.02 s and after 0.1 s; when many inspections differ, only the first waits. A file that is locked is being written by this server and is no difference. A connection that writes the inspection accepts the mark from before its own transaction. A comparison is asked for once for each difference, so one that stays does not start it again and again. The first opening of an inspection after an upgrade changes its mark only when it held a photo.
 
@@ -1160,7 +1160,7 @@ They found two faults that the re-check does not name, repaired in `c85d4c61b`: 
 | `pass_stops` (both places) | the pass is held with `record_unavailable`, and the first of them names the inspection |
 | `inspection`, opening one (`file_error`) | 503 for this inspection alone |
 | `inspection.resume_inspections` | it does not resume; the loop resumes it when it opens |
-| `inspection`, the lists; `home_summary` | it is left out of the list and the counts, and `stoppedProjects` and the operation status name it from the round of the loop that finds it |
+| `inspection`, the lists; `home_summary` | it is left out of the list and of the counts of `지금 할 일` (the sums of the day and the trends still count its machine passes: see J4-W below), and `stoppedProjects` and the operation status name it from the round of the loop that finds it |
 | `second_check_raise`, `live_copies` | its copies go by the list in the ledger, whose passes are held: the files leave the pass folder and come back when it opens. Where a copy is moved, a file that is there and does not open raises until the loop has waited for it (`live_copies._damaged`). When the ledger cannot be read either, nobody knows its files, and the message of the project sends a person to the folder |
 | `operations_status`, the watched folders; `carried.unlinked_rejects` | the inspection is left out of the watched folders, and a reject in it is shown as one that cannot be opened now; the status names the inspection |
 
@@ -1189,7 +1189,7 @@ A person rejects a picture, its inspection is deleted, and the same person passe
 
 A settlement that somebody's defect opinion held at first is stored with no decision after it. It is signed all the same, since its act says what it was: it stands once that opinion no longer counts.
 
-Forms of earlier versions that are taken by name: an entry without `act` (before 2026-12-19), and on a line record an undo that is a disagreement (2026-12-19).
+Forms of earlier versions that are taken by name: an entry without `act` (before 2026-12-19); an undo that is a disagreement, on a line record and on a photo (2026-12-19 to 2026-12-22, J5-9); and on a line record the reject of a recovery with its `event` (2026-12-23, J5-1).
 
 `decision_records.legible` asks for the ledger's own verdict, `opinions.whole` for whoever lets a reject go for a word, `opinions` before it reads an entry as an action, and the queries ask the same function, registered in SQLite as `history_unread`, so SQL has no twin that could say something else. An entry that is not taken says nothing for passing: where it is a reject it stays one, otherwise it is a dispute. The other half of what a pass rests on, the sample assignment, has one rule as well: `field_evidence.complete`, with its query `ODD_ASSIGNMENT`; `countable` is the same rule.
 
@@ -1219,7 +1219,7 @@ A request that is sent again for a line record whose last entry has a time that 
 | one decision each | 3.05 | 2.19 |
 | three entries each | 3.32 | 3.20 |
 
-**The generated test.** `test_history_entries_2026_12_24.py` with its parts `_b_` and `_c_` (one test in three files, so that they run side by side) takes every key of every entry in four stories (a settled pass, a reject its author changed, a repeat that the server took back, a decision that ends the reject of a deleted inspection) and every key that a version wrote into an assignment. Each gets thirteen values in turn: absent, null, an empty text, a blank, 0, -1, 1.0, true, "1", an empty list, an empty object, 2 to the 80th, and a text that is no time; with the two-person check on and off. For each case every page that says the verdict, and the reader in Python and in SQL, have to say the same, and 합격 only where the reader takes the record. A value that is taken on purpose stands in the test by name with its reason. `test_history_entries_line_2026_12_24.py` does it for a line record, with the list and what a request that is sent again is answered by (`carried.derive_line`).
+**The generated test, as it was at `35a2aed79`** (what it is now: the fifth cross-check, below). `test_history_entries_2026_12_24.py` with its parts `_b_` and `_c_` (one test in three files, so that they run side by side) takes every key of every entry in four stories (a settled pass, a reject its author changed, a repeat that the server took back, a decision that ends the reject of a deleted inspection) and every key that a version wrote into an assignment. Each gets thirteen values in turn: absent, null, an empty text, a blank, 0, -1, 1.0, true, "1", an empty list, an empty object, 2 to the 80th, and a text that is no time; with the two-person check on and off. For each case every page that says the verdict, and the reader in Python and in SQL, have to say the same, and 합격 only where the reader takes the record. A value that is taken on purpose stands in the test by name with its reason. `test_history_entries_line_2026_12_24.py` does it for a line record, with the list and what a request that is sent again is answered by (`carried.derive_line`).
 
 **`opinions.whole` asks the same reader.** Its two callers are those that let a reject go for a word: `carried.deleted_reject` (does a later word end a deleted reject) and `carried.words_of` (what a deleted inspection leaves). Both ask `unsupported` beside it: `whole` says whether the words can be read, which a reject needs too; `unsupported` says whether a good may count.
 
@@ -1242,6 +1242,62 @@ A request that is sent again for a line record whose last entry has a time that 
 Tests: `test_deleted_reject_2026_12_23.py`, from `test_a_good_without_its_number_ends_no_reject_also_below_a_later_decision` on (five kinds of damage in a middle entry, a good whose own inspection is deleted, a later reject without its number, a reject and the good in one inspection, the file name).
 
 **What it costs people.** One entry that no version wrote, anywhere in a history, holds the pass until a person decides the photo again, also when it says nothing against the part. A start leaves such a record in the ledger as it is when the inspection says the same word with as many entries; the decision of a person writes it again.
+
+### The fifth cross-check (J5-1 to J5-9)
+
+The rulings are of 2026-12-24; the reviewer's report and tests are in `1dee2b33e`, as written.
+
+| Point | What holds now | Test |
+| --- | --- | --- |
+| J5-1, the reject that a start writes into a damaged line record was read as an entry nobody can read, so the pass of one person ended it | `record_recovery.line_record` writes the reject in the form of a line entry: no `event`. The form that a start has written since 17fa023ab (2026-12-23) is taken by name (`history_entries._recovered`: the first entry, `event` `decision`, nobody's, a reject). It is a reject of nobody: the pass of one or more people over it is a different opinion, the picture stays held for every other part, and a manager's settlement ends it. Every start derives the records with that entry again (`carried.LINE_RECOVERED`), so a pass that an earlier head gave over one is a re-check from then on | `test_line_reject_written_by_recovery` (mark removed); `test_a_reject_that_a_start_wrote_is_a_reject_of_nobody_in_both_forms`, which asks after a plain start and after a comparison that derives every line record again; `test_a_pass_an_earlier_head_gave_over_such_a_reject_waits_from_the_next_start_on` |
+| J5-2, the row of a later record is gone from the ledger | row R105 below | the two marks stay and name the row |
+| J5-3, a stored row with `lastEntryOnly` | row R106 below | the mark stays and names the row |
+| J5-4, keys of an assignment that only some versions write were not asked for their kind | `field_evidence.complete` and `ODD_ASSIGNMENT` ask each key that `summarize` and the recount read, or that the program shows: absent, or of the kind the program writes. An assignment that fails is none | `test_assignment_recount_on_a_change_of_settings` (mark removed); the assignment cases of the generated test, with `config.dense`, `config.driftHeld` and `config.goodOnly` |
+| J5-5, J5-6, J5-7, the generated lists were shorter than what the product writes | Added: ten keys of the assignment and three of its settings, the line keys `visibleMs` and `restored`, the line kinds disagree and settle, the entries of the recovery, the older undo. `listed()` collects the keys and kinds that the writing paths of the numbering tests really leave in the ledger, and fails for one the generated lists do not have; the other way round, what is listed and not written by those paths is named with its reason. The assignment cases ask the sample recount as well, and so does every other case on a photo | `test_no_path_that_writes_a_history_leaves_a_gap_in_its_numbers`, `test_no_path_of_a_line_record_leaves_a_gap_in_its_numbers`, `test_the_list_of_the_assignment_holds_what_is_written` |
+| J5-8, with the check off a good whose record nobody can read counted as a confirmed good | What the one reader does not take gives no favourable evidence; a reject still counts. The counts get the reader's own answer for the whole row: `history_entries.supports_good` in Python, and the same function registered for SQL (`good_unsupported`). There is no twin. The table below has every place | `test_what_a_recount_takes_for_a_confirmed_good` (mark removed); every case of the generated test |
+| J5-9, an undo of another person's decision under its older name | `history_entries._undo_of_another` takes it by name: `event` `undo`, `act.kind` `disagree`, `via` `undo`, nothing standing after it, and the disputed decision in both places. It is read as a different opinion and takes nothing back | `test_photo_undo_as_a_disagreement_before_the_name_changed` (mark removed); the story `undone by another` for a photo and for a line record; `test_an_undo_of_another_person_in_its_old_form_takes_nothing_back` |
+
+**What the writers wrote (J5-9).** `inspection.py` is the same on the three heads of 2026-12-20 to 2026-12-22 that still wrote this form. `via` was always written. The target was the number of the action, with one exception: where the disputed decision was a repeated one, which is no action of that photo, the target was empty, and the ledger leaves an empty value out. So an entry without a target is taken too, but only when it is not the first of its history. A line record had `event` `undo` with the same act; that form was taken already.
+
+**A return without its reason.** It could be stored: between ed5946357 and c227d0cf3 (2026-12-22) the ledger did not keep the reason of a return, while the inspection always did. Such a photo is a re-check now, also where a person has passed it since, and a start leaves it so: a row with as many entries and the same word as its inspection is not written again. The next decision of a person writes the row from the inspection, with the reason, and the pass stands. It is not taken by name, on purpose: a return ends a repeated reject only when its reason says so, and a missing reason read as that would release a reject. Careful side, and only a ledger that ran one of the heads of those hours can have it. `test_a_return_of_the_afternoon_that_did_not_keep_its_reason` shows all three steps.
+
+**What a recovery writes, and how each is read.**
+
+| Entry | Where | Read as |
+| --- | --- | --- |
+| a reject without a person (`decision`, `decide`, NG) | a photo that the index holds as rejected and neither file says by whom | a reject of nobody: a pass over it waits for a settlement |
+| the same without `event`, and in the older form with `event` `decision` | a line record | the same |
+| a return by the server with the reason that the record fell behind (`undo`, `return`) | a photo whose inspection does not hold the last word, a good | the good is taken back; the photo waits |
+| an entry nobody could read (`undo`, `legacy`) | an inspection that is older than the ledger | a wait that the next decision ends |
+| the entries of the ledger that can be believed, as they were | the same | as they were |
+
+Each is a story of its own in the generated tests (`recovered`, `behind`, `beyond`; for the line `recovered` and `recovered before`), and a path of the numbering tests, which ask the one reader for every entry.
+
+**Sentences of this report that claimed more than the code does, corrected here.** The table of J4-W, third row: the trends and the day do **not** show a machine pass of a closed inspection as 재검, they count it as 합격; the row has the ledger and the search only, and a second row says so. The same table, first row: the numbers without that inspection are those of the list. The table of J3-13, the row of the lists and `home_summary`: the counts are those of `지금 할 일`. Section 22, "While the server runs": 재검 is what lists, photos and files say; a sum and a filter go by the stored word.
+
+**Where a person's good is counted or sent (point 2 of the ruling).** The question for each: can a record that the ledger holds as a re-check because of its history count there as a confirmed good?
+
+| Place | Before | Now |
+| --- | --- | --- |
+| `field_evidence._assignments`, `summarize` (the counts of a rule, `confirmedGood`) | yes, with the check off | no: the photo waits there like one nobody has looked at. This also makes the sentence about `summarize` above true for both settings |
+| the stored count of a rule (`mes.field_summary`) | yes, until the next change of the rule | made again at each start for every rule that holds such a good (`recount_unsupported`) |
+| `field_evidence.stop_notice` and `_deleted_review`, the audit photos that wait too long | the photo was not named as waiting | it is named |
+| `field_evidence.confirmed`, `pending_run_review` | no for a photo: `needs_second_check` keeps the inspection back in both settings | no; a sampled reject that somebody called good waits as well |
+| `field_evidence.refresh`, the notice of a miss | asks for a reject only | unchanged |
+| `field_evidence.prior_field_inputs`, whether the unit of a photo was seen before | such a good marks the unit as used | unchanged: the careful side, a used unit gives no new evidence |
+| `field_reviews._rebuild`, `_check` | with the check on it waits; with the check off there is no row, and the count above took it | the count above does not take it |
+| `calibration.confirmed_rows` | no for a photo; **yes for a line record** | no for both |
+| `calibration._reject_counts`, sampled rejects that turned out good | it counted as a reject that was wrong, which stops the automatic reject earlier | it waits, and is counted among the provisional ones |
+| `calibration._conflict_details` | shows, counts nothing | unchanged |
+| `field_learning`, photos that leave for training and for the frozen evaluation set | a new one no (`_unsettled`); a photo frozen earlier yes, with the check off | no in both settings (`_unsettled_truth`) |
+| `drift.day_rows` | no (`pass_held`) | unchanged |
+| the review list, for a line record that is stored as a pass | the record was a re-check on every page and nobody was asked for it | it is in the list. Each start derives it again |
+
+One held reject still counts, in `confirmed_rows` towards the automatic reject: that is row R77.
+
+**Found by the longer lists and repaired.** On a line record a settlement as good stands when two people outweigh the reject. The other person's good was counted there also when its entry did not say when it was given; for a photo it never was. `verdicts._signed` asks every good behind a settlement for its author and its time now.
+
+**The generated tests as they are now.** Four files for a photo (`test_history_entries_2026_12_24.py` with its parts `_b_`, `_c_` and `_d_`), nine stories, 34 cases, and one file for the line with nine stories. Two more values, `false` and a time that looks right and has no offset, so fifteen. What the pages have to say, the sums of the inspection, of the day, of the trends and of the search of the project among them, stands there by hand (`ALONE`, `PAGES`, `BESIDE`) and is no longer taken from the pages themselves. The numbering tests ask the one reader for every record, a line record too (`of_line`); the skip for `source == "api"` is gone. The line cases ask the review list for every key of every entry, once with a value that is refused and once with one that is taken. For a line story that ends with a settlement, the history before the settlement is asked as well: no value of any key makes a pass of it.
 
 ### A decided line record that nobody could change (J4-A)
 
@@ -1269,9 +1325,10 @@ The same holds **before the first answer**, because it goes through `current_ans
 
 | Page, while the file or the folder of one inspection is closed | Manager, administrator | Inspector | Viewer |
 | --- | --- | --- | --- |
-| The list of what to confirm and its summary, `오늘` | every item of the other inspections, the line and the photos; none of this one, and the numbers are without it | the same, for what they may take | as before: what the role may read |
+| The list of what to confirm and its summary, `오늘` | every item of the other inspections, the line and the photos; none of this one, and the numbers of this list are without it | the same, for what they may take | as before: what the role may read |
 | `오늘`, the notice; the operation status | the project is named with the reason `inspections_unreadable`, from the round of the loop that finds it; the status has the number of the inspection | the same | the same |
-| The ledger, the search, the trends, the day | its records, every pass among them as 재검 | the same | the same |
+| The ledger, the search | its records, every pass among them as 재검. The filter of the search goes by the stored word: a machine pass of this inspection is found under `합격`, and its row says 재검 | the same | the same |
+| The trends (`/operation-trends`) and the day (`/decision-summary`, the card `오늘 검사`) | **they still count a machine pass of this inspection as 합격**, by its stored word, so these sums are larger than the passes the ledger shows. The notice on the same page names the inspection. That stays so until point (d) of the locks series, which is about every sum that counts a held pass by its stored word (row S154) | the same | the same |
 | Opening the inspection, its photos and its report | 503 with the sentence to the administrator | the same | the same |
 
 A photo that waits there is therefore in no list until the file opens. The notice is what says so.
@@ -1313,6 +1370,8 @@ Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` 
 | R88, a person's pass on a line record without a kept photo whose assignment is damaged stays a re-check. Closes it: `confirmation_basis` and `BASIS_SQL` accept a record that a person has decided, and `store_line` takes the assignment out there too | beside R81: the small branch after the merge of the branch for the line |
 | R82 (J4-9), a fault of the program inside `inspection.status` still asks for a restore of one inspection. Closes it: mark the inspection only when the file itself fails (`damage(exc)`, or its reading does), otherwise the new reason | the first item of the small branch after the merge |
 | R91 (J4-7), another program writes into the ledger while the server runs, and a reject that is lost that way is not missed until the next start. Closes it: the server notices such a write (for example by `PRAGMA data_version`) and compares before the next pass leaves. `limits.md`, section 3, item 4 | the small branch after the merge; the three cases keep the strict mark, which names the row |
+| R105 (J5-2), the row of a later record is gone from the ledger while the index of the pictures still has it (`carried.standing`, the comparison by name): the pass of that later record ends the reject of a photo with the same name, though nobody can ask any more what the pass rested on. Only after damage in the ledger; the next comparison writes the row again from its inspection. Closes it: tell "there is no row" from "the row is a reject", and leave a later pass whose row is not found out of the comparison by name | the small branch after the merge; its two cases keep the strict mark, which names the row |
+| R106 (J5-3), a stored row that carries the key `lastEntryOnly`, which no version writes, is read by its last entry alone in Python and as a whole in SQL (`history_entries.whole`, `decision_records`). Closes it: the mark is an argument of the one call that reads a last entry alone, and never a key of a row | the small branch after the merge; its case keeps the strict mark, which names the row |
 | R83, an older settlement over a damaged assignment: when the author of the defect opinion says good later, the settlement stands and has no mark, so the photo waits for one more decision. Careful side, very rare | the small branch after the merge |
 | R84, `carried.store_line` has `decided=True` as its default, so a program caller that says nothing would end the wait of a damaged assignment. On this branch every such caller says `decided=False`; the three calls in `line_answers.py` of the branch for the line get it at its merge. After that the default becomes `decided=False`, the two calls of a person say `decided=True`, and one test asks that a caller who says nothing keeps the wait | the small branch after the merge |
 | `calibration.confirmed_rows` on the branch for regions: `needs_second_check` stays the question for leaving a record out. `awaits_second` alone would let a damaged pass in as confirmed; it only names the photo, with `sample_unreadable` beside it | that branch's merge |
@@ -1322,6 +1381,10 @@ Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` 
 
 | Test | What changed | Why |
 | --- | --- | --- |
+| `test_crosscheck_join_recheck_5_2026_12_24.py` | the marks of J5-1 and J5-4 to J5-9 removed; the marks of J5-2 and J5-3 name rows R105 and R106. **One set-up changed**, in `test_line_kinds_the_generated_cases_reach`: it built the entries of each story with `line_action`, which writes no settlement and no recovery. The stories name their entries themselves now, and the generated test compares each history with them. No assertion changed | J5-7 |
+| `test_field_evidence.py` (`inspect`, `confirm`), `test_day_one_calibration.py`, `test_day_one_routing.py`, `test_alert_mail.py`, `test_polish_safety.py` | preparation: a decision is written by one helper (`say`) with a whole entry, and a photo has a number. Four expected values follow that number instead of a name | J5-8: a good without a whole entry is no evidence |
+| `test_day_one_calibration.py`, `test_ambiguous_duplicate_cannot_release_calibration[None]` | **expectation**: the confirmation without a time is the reject now, and the good has one. A good without a time is no confirmation, so that photo is counted as a conflict and not shown among the examples | J5-8 |
+| `test_day_one_calibration.py`, `_reviewed_photo(source="api")` | preparation: a line record gets the entries of a line record | asked for with J5-8 |
 | `test_crosscheck_join_recheck_4_2026_12_24.py`, `test_white_space_and_revision` | 2 to the 80th as the number of an entry is held with the check on and off; it was expected to be read with the check off. Its marks are gone where the case passes; the marks of J4-7 and J4-9 stay and name their rows | allowed beforehand: no version can write a number that is not the place of its entry |
 | `test_acceptance_disk_faults.py`, `test_a_sqlite_io_error_on_a_full_volume_is_refused_with_the_free_space_message` | its last step expected that the error is raised while the volume has room; it expects 503 `record_file_unreadable` now | below |
 | `test_waiting_pass_outputs_2026_12_22.py`, `test_webhook_retry_after_reject` | preparation: the two decisions of a person have the history every version writes; no assertion changed | below |

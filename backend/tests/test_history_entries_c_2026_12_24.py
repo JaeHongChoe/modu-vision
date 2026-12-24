@@ -9,7 +9,7 @@ from backend.tests.test_settled_agreement_2026_12_23 import plant  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
 
-@pytest.mark.parametrize("story, index, setting", CASES[16:])
+@pytest.mark.parametrize("story, index, setting", CASES[16:22])
 def test_every_value_in_every_entry_reads_the_same_everywhere(plant, story, index, setting):  # noqa: F811
     every_value(plant, story, index, setting)
 

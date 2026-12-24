@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
+from .history_entries import UNSUPPORTED_GOOD, supports_good
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -176,7 +177,9 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         history = item["overrideHistory"]
         event = history[-1]
-        pending = decision_records.needs_second_check(item, state)
+        # A good that its own record does not support is no confirmation: the record waits for a person, on a line too.
+        pending = decision_records.needs_second_check(item, state) or (
+            item["humanVerdict"] == "OK" and not supports_good(item))
         if not isinstance(event, dict) or event.get("decision") != item["humanVerdict"]:
             conflicts.add(key)
             if not pending and samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
@@ -329,7 +332,7 @@ def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good)."""
     n = k = pending = provisional = 0
     for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
-            c.check_id is not null and c.agreed_at is null
+            c.check_id is not null and c.agreed_at is null or {UNSUPPORTED_GOOD}
             from mes.decisions left join mes.field_checks c on c.check_id=id
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1

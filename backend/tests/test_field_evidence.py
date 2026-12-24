@@ -4,6 +4,7 @@ from threading import Barrier
 
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.api.v2.history_entries import timed
 
 
 def config(model="m", n=12, **extra):
@@ -24,15 +25,29 @@ def opened(db, state=None, prefix="!", **facts):
 
 def inspect(db, cfg, ident, *, group=None, digest=None, visual=None, excluded=False, passed=False, score=None):
     assignment = evidence.assign(db, cfg, digest or ident, group, "run", visual, excluded, passed, photo_score=score)
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=digest or ident,
-                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=ident)
+                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=number)
     ledger.save(db, item)
     return item
 
 
-def confirm(db, item, verdict):
-    item.setdefault("overrideHistory", []).append(dict(at=item["time"], decision=verdict))
+def say(item, verdict, at, revision=None):
+    """A person's decision as the product writes it: a good counts only where the whole history can be read. ``revision``:
+    how many entries there are then, the earlier ones decisions that were taken back."""
+    history = item.setdefault("overrideHistory", [])
+    entry = dict(pid=item.get("rowId", 1), event="decision", previous=None, decision=verdict, actor="first", at=at)
+    while revision and len(history) < revision - 1:
+        history.append(dict(entry, event="undo", revision=len(history) + 1, decision=None))
+    history.append(dict(entry, revision=len(history) + 1))
+    if item.get("source") == "api":   # an entry of a line record names no photo, and a decision has no ``event``
+        history[:] = [{key: value for key, value in entry.items() if key != "pid" and value != "decision"} for entry in history]
     item["humanVerdict"] = verdict
+    return item
+
+
+def confirm(db, item, verdict):
+    say(item, verdict, item["time"] if timed(item["time"]) else "2026-01-01T00:00:00Z")
     ledger.save(db, item)
 
 
@@ -133,7 +148,7 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
         confirm(db, newer, "NG")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 0
-        assert totals["waitingForReview"] == {"runId": "run", "rowId": "a", "decisionId": "a"}
+        assert totals["waitingForReview"] == {"runId": "run", "rowId": 1, "decisionId": "a"}
         confirm(db, older, "OK")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 1 and totals["waitingForReview"] is None
@@ -390,7 +405,7 @@ def test_audit_miss_notice_close_and_reopen(tmp_path):
         assert not evidence.permission(cfg,s)["reviewAllNormal"]
         notices = [json.loads(row[0]) for row in db.execute("select body from mes.field_notices order by id")]
         assert [n["type"] for n in notices] == ["field_gate_opened", "field_pass_miss", "field_gate_opened"]
-        assert notices[0]["runId"] == "run" and notices[0]["rowId"] == "000"
+        assert notices[0]["runId"] == "run" and notices[0]["rowId"] == "97"
         assert not notices[0]["goodOnlyUnverified"] and not notices[1]["goodOnlyFirstMiss"]
         assert notices[2]["previousGate"]["reviewAllNormal"] and not notices[2]["gate"]["reviewAllNormal"]
         assert db.execute("select count(*) from mes.outbox where json_extract(body,'$.type')='field_gate_opened'").fetchone()[0] == 2
@@ -743,7 +758,7 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         gate = evidence.permission(cfg, data)
         assert gate["reviewAllNormal"] and not gate["verified"]
         assert gate["reason"] == "unmeasured_pass_miss"
-        assert evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")["rowId"] == "x"
+        assert evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")["rowId"] == out["rowId"]
         confirm(db, out, "OK")
         assert not evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")
         assert evidence.permission(cfg, evidence.read(db, cfg["key"]))["verified"]
@@ -768,7 +783,7 @@ def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monk
     assert error.value.status == 409 and error.value.code == "limitation_changed"
     evidence.check_release(project, "replacement", {})
     with ledger.connection(tmp_path) as db:
-        assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["rowId"] == "original"
+        assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["rowId"] == item["rowId"]
         confirm(db, item, "OK")
     evidence.check_release(project, "m", {})
     with ledger.connection(tmp_path) as db:

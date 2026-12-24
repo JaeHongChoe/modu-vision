@@ -14,7 +14,7 @@ from PIL import Image
 
 from . import designation, drift_watch, field_reviews, inspection_region, review_claims, store
 from .field_reviews import sync as sync_reviews
-from .history_entries import BLANK, blank, says
+from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
 
@@ -285,8 +285,8 @@ def stop_notice(db, model, target, reason):
         # predate the stop rule and never produced a notification.
         overdue = reason == "overdue_audit"
         if overdue:
-            predicate = """json_extract(body,'$.fieldAssignment.stream')='audit'
-                and (json_extract(body,'$.humanVerdict') is null
+            predicate = f"""json_extract(body,'$.fieldAssignment.stream')='audit'
+                and (json_extract(body,'$.humanVerdict') is null or {UNSUPPORTED_GOOD}
                      or id in (select check_id from mes.field_checks where agreed_at is null))
                 and (coalesce(json_extract(body,'$.fieldAssignment.auditDeadline'),
                               json_extract(body,'$.fieldAssignment.assignedAt')+86400,0)<=?
@@ -446,8 +446,20 @@ _COUNTED = frozenset(("stream", "bundle", "group", "excluded", "wouldPass"))   #
 _STREAMS = ("audit", "held", "unsampled", REJECTED_STREAM)
 
 
+# What the count reads of some only, since a later version began to write it, and what the versions write there: whether the
+# unit is only as good as the photo, what the model said and was let do, how a reject was drawn, and an input taken back.
+_FLAGS = ("approximate", "automaticPass", "newBundle", "rejected", "sampled", "withdrawn",
+          "config.dense", "config.driftHeld", "config.goodOnly")
+
+
 def _number(value):
     return type(value) in (int, float)
+
+
+def _optional(found, name):
+    """The value at ``name`` where it is there, and True where it is not."""
+    where, _, inner = name.rpartition(".")
+    return (found[where] if where else found).get(inner, True)
 
 
 def complete(found):
@@ -461,8 +473,11 @@ def complete(found):
             and says(found["bundle"]) and isinstance(found["group"], str | None)
             and all(type(found[name]) is bool for name in ("excluded", "wouldPass"))
             and isinstance(found.get("linkedBundles", []), list) and all(map(says, found.get("linkedBundles", [])))
+            and all(type(_optional(found, name)) is bool for name in _FLAGS)
             and all(_number(found.get(name, 0)) for name in ("assignedAt", "receivedAt"))
-            and (found.get("auditDeadline") is None or _number(found["auditDeadline"])))
+            and all(found.get(name) is None or _number(found[name]) for name in ("auditDeadline", "photoScore"))
+            and all(found.get(name) is None or says(found[name]) for name in ("reason", "passAuthority"))
+            and isinstance(found.get("reentryEvidence"), dict | None))
 
 
 def _type(name):
@@ -484,7 +499,11 @@ ODD_ASSIGNMENT = f"""(coalesce(json_type(body,'$.fieldAssignment'),'null')!='nul
     or exists(select 1 from json_each(body,'$.fieldAssignment.linkedBundles') where type!='text' or trim(value,{BLANK})='')
     or coalesce({_type('assignedAt')},'real') not in ('integer','real')
     or coalesce({_type('receivedAt')},'real') not in ('integer','real')
-    or coalesce({_type('auditDeadline')},'null') not in ('integer','real','null')))"""
+    or {" or ".join(f"coalesce({_type(name)},'true') not in ('true','false')" for name in _FLAGS)}
+    or {" or ".join(f"coalesce({_type(name)},'null') not in ('integer','real','null')" for name in ("auditDeadline", "photoScore"))}
+    or {" or ".join(f"coalesce({_type(name)},'null')!='null' and {blank('body', f'$.fieldAssignment.{name}')}"
+                    for name in ("reason", "passAuthority"))}
+    or coalesce({_type('reentryEvidence')},'null') not in ('object','null')))"""
 
 
 def countable(a):
@@ -498,12 +517,13 @@ def assignments(db, key):
 
 
 def _assignments(db, key):
-    return (json.loads(row[0]) for row in db.execute("""select json_object(
+    return (json.loads(row[0]) for row in db.execute(f"""select json_object(
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'driftReviewHeld',coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0),
         'photoHash',json_extract(body,'$.photoHash'),
         'humanVerdict',json_extract(body,'$.humanVerdict'),
+        'unsupportedGood',{UNSUPPORTED_GOOD},
         'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),
         'carriedDecision',json_extract(body,'$.carriedDecision'),
         'runId',json_extract(body,'$.runId'),'rowId',json_extract(body,'$.rowId'),
@@ -826,7 +846,11 @@ def _deleted_review(db, model, key, field, state):
             and json_extract(body,'$.humanVerdict') is null
             and json_extract(body,'$.decisionSourceRun') is null
             and json_extract(body,'$.carriedDecision') is null""", (model,))
-        if any(deleted(run) for run, in pending):
+        # (A good that its own record does not support waits like one nobody has given.)
+        unsupported = db.execute(f"""select json_extract(body,'$.runId') from mes.decisions
+            where json_extract(body,'$.fieldAssignment.key')=? and {_REQUIRES_REPLAY}
+            and json_extract(body,'$.fieldAssignment.stream')='audit' and {UNSUPPORTED_GOOD}""", (key,))
+        if any(deleted(run) for rows in (pending, unsupported) for run, in rows):
             return True
     if audits or field.get("secondChecksPending"):
         # A later change in the two-person policy may cover an older decision.
@@ -866,6 +890,10 @@ def summarize(rows, *, complete_good=False):
             if at:
                 totals["lastChange"] = max(totals["lastChange"] or at, at)
         truth = row.get("humanVerdict") if history else None
+        if truth == "OK" and row.get("unsupportedGood"):
+            # The record is a re-check: its history does not support the good (``history_entries.supports_good``). The photo
+            # waits for a person like one nobody has looked at. A reject counts, whatever became of its history.
+            truth = None
         if a["config"].get("dense") and (a.get("photoScore") is None or type(a.get("wouldPass")) is not bool):
             bundle["excluded"] = True
         miss = truth == "NG" and bool(a["wouldPass"])
@@ -884,7 +912,7 @@ def summarize(rows, *, complete_good=False):
             if miss:
                 bundle["driftMiss"] = True
         bundle["passMiss"] |= miss and (bool(drift) or (a["stream"] != "held" and (
-            a["stream"] == "audit" or a["automaticPass"])))
+            a["stream"] == "audit" or a.get("automaticPass", True))))   # (the very first version did not say it)
         b = bundle["streams"].setdefault(a["stream"], dict(good=False, defect=False, missed=False, pending=False))
         b["good"] |= truth == "OK"
         b["defect"] |= truth == "NG"
@@ -1036,6 +1064,15 @@ def recount_withdrawals(db, affected):
             persist_policy(db, json.loads(raw), read(db, key))
 
 
+def recount_unsupported(db):
+    """At each start: the stored count of a rule is made again when it holds a person's good that its own record does not
+    support, or one whose assignment is no evidence. What damaged the record wrote no count."""
+    recount_withdrawals(db, {key: {} for key, in db.execute(f"""select distinct json_extract(body,'$.fieldAssignment.key')
+        from mes.decisions where {_REQUIRES_REPLAY} and json_type(body,'$.fieldAssignment.key')='text'
+        and json_extract(body,'$.humanVerdict')='OK' and ({UNSUPPORTED_GOOD} or {ODD_ASSIGNMENT})""").fetchall()
+        if _names_a_model(key)})
+
+
 def refresh(db, item, previous, *, reviewed_at=None):
     a = item["fieldAssignment"]
     from .calibration import refresh_safety
@@ -1091,7 +1128,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
                    (at, item["decisionId"]))
     closed = now["reviewAllNormal"] and not prior["reviewAllNormal"]
     kinds = ["field_gate_opened"] if opened else []
-    if closed or (new_miss and (a["stream"] == "audit" or (a["config"]["goodOnly"] and a["automaticPass"])
+    if closed or (new_miss and (a["stream"] == "audit" or (a["config"].get("goodOnly") and a.get("automaticPass", True))
                                 or a["config"].get("driftHeld") or item.get("driftReviewHeld"))):
         kinds.append("field_pass_miss" if new_miss else "field_gate_closed")
     if kinds:

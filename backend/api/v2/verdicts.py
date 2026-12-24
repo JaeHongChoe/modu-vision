@@ -548,7 +548,7 @@ def line_events(item):
             # No version wrote this (``history_entries``). Where it is a reject it stays one, of its author if it names
             # one; otherwise it is an entry that cannot be read.
             event.update(rev=index + 1, actor=entry["actor"] if history_entries.says(entry.get("actor")) else None)
-            events.append(dict(event, kind=DECIDE, verdict="NG") if entry.get("decision") == "NG" and entry.get("event") in (None, "settlement")
+            events.append(dict(event, kind=DECIDE, verdict="NG") if entry.get("decision") == "NG" and entry.get("event") in (None, "decision", "settlement")
                           else dict(event, kind=LEGACY, state=None))
             continue
         kind = entry.get("event")
@@ -631,11 +631,14 @@ def line(item, *, source_stands=True, contradicted=False):
 
 
 def _signed(standing):
-    """Does a person's pass that stands on a line record say who gave it and when, and who agreed and when?"""
+    """Does a person's pass that stands on a line record say who gave it and when, and who agreed and when? A settled one
+    rests on the other goods as well: two people outweigh a reject (rule 12)."""
     from .history_entries import says, timed
 
-    return all(says(event.get("actor")) and timed(event.get("at"))
-               for event in (standing["decision"], standing["agreed"]) if event is not None)
+    behind = [event for event in (standing["decision"], standing["agreed"]) if event is not None]
+    if behind and behind[0]["kind"] == SETTLE:
+        behind += [event for event in standing["events"] if says_good(event) and event["rev"] not in standing["undone"]]
+    return all(says(event.get("actor")) and timed(event.get("at")) for event in behind)
 
 
 CAPTURE_FIELD = "capture"   # what ``capture_unproven`` reads, for a query that loads single fields of a record
