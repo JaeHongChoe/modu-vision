@@ -183,3 +183,6 @@ R4 (the assistant's card after an agreement was taken back) goes with row R49, n
 | `test_secondcheck_undo_2026_12_24.py` (with the three new cases), `test_crosscheck_resultcounts_2026_12_22.py` | 51483191613 | 50 passed, 2 expected failures, 12 skipped (the skipped ones need modules that are not in this branch) |
 | Page checks: typecheck, lint, unit tests, build | 51483895509 | passed |
 | Team walk `second-check-undo.spec.ts` | 51484827289 | 1 passed |
+
+**After the acceptance of `4c1eb8729`** (`e60fa800d`): `agreed_by` asks which tables the inspection's file has, as `_settled_outcomes` does, and answers False when the file cannot be read that way, so it can no longer fail the list of photos. By reading, no file of an earlier version reaches that part without a table: without `status_items` or `decisions` no photo has the outcome `agreed`, and the list reads `run` before any photo; only a damaged table could have raised an error there.
+`test_an_agreement_a_settled_pass_rests_on_stays_its_authors` now also asks copies of its file without each of these tables, and a file whose tables have another form. Hosted run 51488015261: 26 passed.

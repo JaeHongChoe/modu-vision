@@ -17,7 +17,7 @@ from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, history_entries, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -1077,8 +1077,10 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
                             decision_id=decision_id, checked=rests == "part", note=body.note.strip(), unreadable=unreadable)
         if event.get("secondCheck") in ("agreed", "disagreed"):
             said = [entry for entry in history if isinstance(entry, dict)]
-            event["firstOpinionHidden"] = unaware(state, actor, next(
-                (entry for entry in reversed(said) if entry.get("actor") == waiting.get("first")), {}), said)
+            # An entry nobody can read could name anybody: what was displayed before cannot be said then.
+            event["firstOpinionHidden"] = all(
+                history_entries.of_line(entry, place) for place, entry in enumerate(history, 1)) and unaware(state, actor, next(
+                    (entry for entry in reversed(said) if entry.get("actor") == waiting.get("first")), {}), said)
         if basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격" and rests is None:
             if not shown.part_check_allowed(state):
                 raise ApiV2Error(422, "part_check_off", shown.PART_OFF)

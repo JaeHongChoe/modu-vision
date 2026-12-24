@@ -390,6 +390,43 @@ def test_a_photo_says_that_somebody_rejected_it_before_and_never_who(reviewers):
     assert all(set(row["rejectedBefore"] for row in (rows[pid],)) <= {True, False} for pid in rows)
 
 
+def set_action(project, run, pid, revision, body):
+    """What the inspection's file keeps beside one row of a photo's history, as no version of the program writes it."""
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        assert db.execute("update decision_actions set body=? where pid=? and revision=?", (body, pid, revision)).rowcount == 1
+
+
+def test_a_reject_counts_as_one_before_whatever_its_action_says(reviewers):  # noqa: F811
+    """As ``opinions`` reads it: a reject stays one, also where a pass took it over and nothing else says so."""
+    api, other, base, project = reviewers
+    run = upload(api, base, ["a.png", "b.png"])
+    summary = terminal(api, run)
+    for pid in (1, 2):
+        decide(api, run, summary, pid, "NG" if pid == 1 else "OK", 0).raise_for_status()
+        decide(api, run, summary, pid, "OK", 1, override=True).raise_for_status()
+        set_action(project, run, pid, 1, json.dumps(dict(kind="estimate", verdict="NG" if pid == 1 else "OK")))
+    for reader in (api, other):
+        rows = {row["id"]: row for row in reader.get(run + "/photos").raise_for_status().json()["items"]}
+        assert {pid: (row["decision"], row["rejectedBefore"]) for pid, row in rows.items()} == {1: ("OK", True), 2: ("OK", False)}
+
+
+def test_an_action_that_is_no_json_does_not_end_the_list_of_photos(reviewers):  # noqa: F811
+    """With the two-person check off, where nothing else of the list reads the action of somebody else's decision."""
+    api, other, base, project = reviewers
+    percent(api, base, 0)
+    run = upload(api, base, ["a.png", "b.png", "c.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "NG", 0).raise_for_status()
+    decide(api, run, summary, 2, "OK", 0).raise_for_status()
+    decide(other, run, summary, 3, "NG", 0).raise_for_status()   # the reader's own, taken back: the photo waits
+    other.delete(f"{run}/photos/3/decision", params=dict(revision=1, policyRevision=summary["policyRevision"])).raise_for_status()
+    for pid in (1, 2, 3):
+        set_action(project, run, pid, 1, "{")
+    rows = other.get(run + "/photos").raise_for_status().json()["items"]
+    assert [(row["decision"], row["rejectedBefore"], row["ownEarlierVerdict"]) for row in rows] == [
+        ("NG", True, None), ("OK", False, None), (None, True, None)]
+
+
 def test_a_person_is_told_their_own_earlier_verdict_and_nobody_elses(floor):  # noqa: F811
     percent(floor.api, floor.base, 100)
     part = floor.copied("sorted")

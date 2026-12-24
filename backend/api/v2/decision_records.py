@@ -8,6 +8,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import re
 from pathlib import Path
 import secrets
@@ -24,8 +25,9 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, notice_body, record_recovery, review_claims, routes, store
+from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store
 from .errors import ApiV2Error
+from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
 from .decision_reasons import DecisionReason, reason_details
 from .display_names import TRIAL_NOTICE, display_zone, model_number, model_reference, saved_model_name
@@ -220,9 +222,8 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("insert or ignore into mes.drift_dirty select ?,? where exists(select 1 from mes.hook) or exists(select 1 from mes.mail_route)",
                    (item["time"][:10],item["modelId"]))
     previous = {}
-    if item.get("fieldAssignment") is not None and not field_evidence.assigned(item):
-        item["fieldAssignment"] = None   # what nobody can interpret is no evidence of the record that is written now
-    if item.get("fieldAssignment"):
+    sampled = field_evidence.countable(field_evidence.assigned(item))
+    if sampled:
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
         previous = (record_recovery.readable(old[0]) if old else None) or {}
         for key in ("fieldOpenedAt", "fieldReviewPolicy", "driftReviewHeld"):
@@ -245,8 +246,11 @@ def save(db, item, *, field_state=None, notice_after=0):
         db.execute("delete from mes.unlinked_words where id=? and run is null", (item["decisionId"],))
     db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"],item["time"],body))
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
-    if item.get("fieldAssignment"):
+    if sampled:
         field_evidence.refresh(db, item, previous)
+    elif kept := db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],)).fetchone():
+        db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
+        field_evidence.recount_withdrawals(db, {kept[0]: {}})
     from . import operation_trends
     operation_trends.record(db, item)
     return queued
@@ -376,7 +380,7 @@ def restore_sorting(record, directory, modes):
             return
         root = directory / "inspections" / run
         path = root / "run.sqlite"
-        if root.parent.is_symlink() or root.is_symlink() or path.is_symlink() or not path.is_file():
+        if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -396,8 +400,8 @@ def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
 
 
 # What a photo's record keeps of each action (``photo_history``): its kind, what it was aimed at, what it says.
-RESTORING = ("undo", "disagreement")   # a last row after which an earlier decision can stand (``checked_entry``)
-ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded")
+# ``sampleUnreadable``: the sample assignment of the photo said nothing any more when the person decided (``derive``).
+ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded", "sampleUnreadable")
 
 
 def derive(db, root, project_id, spec, pid, data=None):
@@ -423,10 +427,10 @@ def derive(db, root, project_id, spec, pid, data=None):
     digest = previous.get("photoHash")
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
-    elif not digest and (root / str(pid)).is_file():
+    elif not digest and store.file_there(root / str(pid)):
         with (root / str(pid)).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    history = []
+    history, acts = [], {}
     if db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
         history = [dict(row) for row in db.execute("select * from main.decisions where pid=? order by revision",(pid,))]
         if has_decision_notes(db):
@@ -434,7 +438,6 @@ def derive(db, root, project_id, spec, pid, data=None):
             for event in history:
                 if event["revision"] in notes:
                     event["closureReason"] = notes[event["revision"]]
-        acts = {}
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
             acts = {revision: json.loads(body) for revision, body in db.execute(
                 "select revision,body from main.decision_actions where pid=? and revision>0", (pid,))}
@@ -452,8 +455,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if isinstance(meta.get("visibleMs"), int):
                 # How long the photo was on the reviewer's screen, as recorded with the action (absent: unmeasured).
                 event["visibleMs"] = meta["visibleMs"]
-            if meta.get("partChecked"):
-                event.update(partChecked=True, note=meta.get("note"))   # a pass given on the part itself
+            if meta.get("partChecked") is True and isinstance(meta.get("note"), str):
+                event.update(partChecked=True, note=meta["note"])   # a pass given on the part itself
         if history and history[-1]["event"] in RESTORING and item.get("decision") is not None:
             # An undo brought an earlier decision back, or a pass that disputes a settled reject was what the
             # settlement waited for (verdicts rule 2). That decision is what stands and what a second person
@@ -465,11 +468,19 @@ def derive(db, root, project_id, spec, pid, data=None):
                 for event in history:
                     if event["revision"] == top["rev"] and event["event"] in ("decision", "settlement"):
                         event["stands"] = True
+    if unusable(item) and item.get("decision") is not None:
+        # Nobody can say any more what an earlier word was asked for, an ordinary photo or one of a sample: the record
+        # keeps the damaged assignment and waits (``sample_unreadable``), whoever writes it. Only the decision a person
+        # gave knowing of it ends that, for as long as it is the one that stands; the record is no evidence then.
+        from . import photo_history
+        standing = photo_history.History(db, pid, raw, details, spec).standing()
+        if any((acts.get(act["rev"]) or {}).get("sampleUnreadable") for act in (standing.get("decision"), standing.get("top")) if act):
+            item = dict(item, fieldAssignment=None)
     facts = spec.get("policy") or {}
-    assignment = item.get("fieldAssignment")
-    if assignment and assignment.get("reentryEvidence"):
-        facts = dict(facts, automaticPassSuspended=assignment["suspended"], fieldReason=assignment["reason"],
-                     reentryEvidence=assignment.get("reentryEvidence"), passAuthority=assignment["passAuthority"])
+    assignment = field_evidence.assigned(item)
+    if assignment.get("reentryEvidence"):
+        facts = dict(facts, automaticPassSuspended=assignment.get("suspended", True), fieldReason=assignment.get("reason"),
+                     reentryEvidence=assignment["reentryEvidence"], passAuthority=assignment.get("passAuthority"))
     if criterion := item.get("passCriterion"):
         facts = dict(facts, passCriterion=criterion)
         if criterion["rule"] == "held":
@@ -890,8 +901,9 @@ def uninterpreted(row):
     name = row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}"
     if name not in _uninterpreted and len(_uninterpreted) < NAMED:
         _uninterpreted.add(name)
-        logging.getLogger(__name__).warning("The two-person check of the decision record %s cannot be interpreted; its pass "
-                                            "is held", name, exc_info=sys.exc_info()[0] is not None)
+        logging.getLogger(__name__).warning("The %s of the decision record %s cannot be interpreted; its pass is held",
+                                            "sample assignment" if sample_unreadable(row) else "two-person check", name,
+                                            exc_info=sys.exc_info()[0] is not None)
     return "unmatched"
 
 
@@ -910,52 +922,48 @@ def current_check(row, state):
 
 
 def legible(row):
-    """Can what the present verdict of this record rests on be read: every entry of its history (``shown_history`` marks
-    one that cannot), who gave the good that stands (a category can be called OK), and the sample it was assigned to?"""
-    history = row.get("overrideHistory")
-    return (history is None or isinstance(history, list) and all(
-        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
-            row, history) and (row.get("fieldAssignment") is None or bool(field_evidence.assigned(row)))
+    """Can what the present verdict of this record rests on be believed: its whole history and who gave the good that stands
+    (``history_entries``, the one reader of an entry), and the sample it was assigned to? A person's reject rests on their
+    word alone, whatever became of the sample (J3-12)."""
+    return history_entries.legible(row) and (row.get("humanVerdict") == "NG" or not sample_unreadable(row))
 
 
-def _good_is_signed(row, history):
-    """A person's good stands on an entry that says who gave it and, for a decision, which one it was and when. (A record
-    without any history, or one that repeats another record, is asked about elsewhere.)"""
-    if (row.get("humanVerdict") != "OK" or row.get("sorting") or not history or row.get("decisionSourceRun")
-            or row.get("carriedDecision")):
-        return True
-    said = checked_entry(history)
-    return (isinstance(said.get("actor"), str) and bool(said["actor"].strip())
-            and (said.get("event") != "decision" or bool(said.get("at") and said.get("revision"))))
+def unusable(item):
+    """Is a sample assignment there of which nothing can be counted? What a person decides on such a photo says so
+    (``sampleUnreadable`` of its act)."""
+    return item.get("fieldAssignment") is not None and not field_evidence.countable(field_evidence.assigned(item))
 
 
-# The same for a query over ``mes.decisions``. SQLite 3.45 finds no column of the outer query in the ORDER BY of a
-# subquery ("no such column: body"), so the entry is found by its key.
-ILLEGIBLE = f"""((json_type(body,'$.overrideHistory') is not null and json_type(body,'$.overrideHistory')!='null' and
-    (json_type(body,'$.overrideHistory')!='array' or exists(
-        select 1 from json_each(body,'$.overrideHistory') where type!='object')
-     or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.sorting') is not 1
-        and json_extract(body,'$.decisionSourceRun') is null
-        and json_extract(body,'$.carriedDecision') is null and (
-        select json_type(value,'$.actor') is not 'text' or trim(json_extract(value,'$.actor'))=''
-               or json_extract(value,'$.event')='decision' and (
-                   coalesce(json_extract(value,'$.at'),'')='' or coalesce(json_extract(value,'$.revision'),0)=0)
-        from json_each(body,'$.overrideHistory') where type='object' and key=coalesce(
-            case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement') then (
-                select max(key) from json_each(body,'$.overrideHistory')
-                where case when type='object' then json_extract(value,'$.stands') end) end,
-            (select max(key) from json_each(body,'$.overrideHistory') where type='object')))))
-    or {field_evidence.ODD_ASSIGNMENT})"""
+def sample_unreadable(row):
+    """J3-12. Is the sample assignment of this record there, and does it not say what every version writes into one? Its
+    pass is a re-check then (``unmatched``), and nobody's second word ends that, since it is no question of who agreed.
+    The next decision a person gives on the photo ends it: the record gets its assignment again from the inspection, or
+    none where the inspection has no whole one either (``derive``), and the two-person check of that decision runs as
+    always. No other writer of the record ends it (J3-14)."""
+    return row.get("fieldAssignment") is not None and not field_evidence.complete(row["fieldAssignment"])
+
+
+# The same for a query over ``mes.decisions``: the same function for the history, and the twin of ``complete`` for the sample.
+ILLEGIBLE = f"""({history_entries.UNREAD}
+    or json_extract(body,'$.humanVerdict') is not 'NG' and {field_evidence.ODD_ASSIGNMENT})"""
 
 
 def unmatched(row, state):
     """Is this the pass of an inspected photo that its own record cannot support: an entry of its history cannot be read
-    (it could have been anything, a reject too), nobody signed the good that stands, or the second person's word cannot be matched with the decision? It is
-    no pass, with the two-person check on or off, until a person decides again: their decision writes the history anew
-    from the inspection (``photo_history``), and the entry that could not be read is gone.
+    (it could have been anything, a reject too), nobody signed the good that stands, its sample assignment says nothing
+    (``sample_unreadable``), or the second person's word cannot be matched with the decision? It is no pass, with the
+    two-person check on or off, until a person decides again: their decision writes the history and the assignment anew
+    from the inspection (``photo_history``, ``derive``), and what could not be read is gone.
     ``state``: the project's catalogue state, or a function that reads it."""
     if row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("verdict") not in ("합격", "OK"):
         return False
+    return unsupported(row, state)
+
+
+def unsupported(row, state):
+    """The question of ``unmatched``, whatever the verdict of the record is now: does the ledger itself not let stand what
+    people decided on this inspected photo? No good of such a record ends anybody's reject either (J4-1:
+    ``carried.deleted_reject`` and ``carried.words_of``)."""
     if not legible(row):
         uninterpreted(row)
         return True
@@ -1014,22 +1022,16 @@ def _current_check(row, state):
 def opinion_basis(row, state):
     """Whether the first person's name and opinion were displayed to the account that gave the latest second opinion
     on the record, as stored with it (``access.unaware``); ``unknown`` for one stored before this was recorded; None
-    without a second opinion."""
+    without a second opinion. ``row``: the record as it is kept. An entry that ``history_entries`` does not take says
+    nothing certain (``unknown``); the opinion on a photo is found by the place of the entry, which is its number."""
     history = row.get("overrideHistory") or []
     if row.get("source") == "api":
-        found = next((event for event in reversed(history) if isinstance(event, dict)
-                      and event.get("secondCheck") in ("agreed", "disagreed")), None)
-        return found and review_claims.basis_of(found)
-    if not history:
+        for place, event in reversed([*enumerate(history, 1)]):
+            if isinstance(event, dict) and event.get("secondCheck") in ("agreed", "disagreed"):
+                return review_claims.basis_of(event) if history_entries.of_line(event, place) else "unknown"
         return None
-    results = state.get("reviewResults")
-    if not isinstance(results, dict):
-        return None
-    for event in reversed(history):
-        found = results.get(f"second/inspection/{row['decisionId']}/{event.get('revision')}") if isinstance(event, dict) else None
-        if isinstance(found, dict):
-            return review_claims.basis_of(found)
-    return None
+    run, _, photo = row["decisionId"].rpartition("-")
+    return review_claims.photo_basis(state, run, photo, len(history))
 
 
 def settled_check(row, state):
@@ -1065,17 +1067,6 @@ def _whole(row):
     return dict(row, decisionId=row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
 
 
-def checked_entry(history):
-    """The history entry a second person checks: the person's decision that stands. That is the last entry,
-    or, when the last one let an earlier decision stand, that decision (marked ``stands`` by ``derive``)."""
-    if not history:
-        return None
-    last = history[-1]
-    if isinstance(last, dict) and last.get("event") in RESTORING:
-        return next((event for event in reversed(history) if isinstance(event, dict) and event.get("stands")), last)
-    return last
-
-
 SECOND_CHECK_PENDING = "second_check_pending"
 
 
@@ -1085,7 +1076,8 @@ def unconfirmed_pass(source, run, identifier, prior, carried, latest, human, sta
     if source not in ("run", "watch") or not photo.isdecimal():
         return False
     row = dict(source=source, runId=run or identifier.rpartition("-")[0], rowId=int(photo), decisionSourceRun=prior,
-               carriedDecision=carried, overrideHistory=[latest] if latest else [], humanVerdict=human)
+               carriedDecision=carried, overrideHistory=[latest] if latest else [], humanVerdict=human,
+               **{history_entries.LAST_ONLY: True})
     return current_check(row, state) in review_claims.UNCONFIRMED
 
 
@@ -1182,8 +1174,15 @@ def _stands_now(row, state):
 
 
 def needs_second_check(row, state):
-    """A run's direct verdict is still provisional until the required second reviewer agrees."""
-    return unmatched(row, state) or current_check(row, state) not in (None, "agreed")
+    """A run's direct verdict is still provisional until the required second reviewer agrees (``awaits_second``), or until
+    a person decides again (``unmatched``). A caller that says which of the two it is, or names the photo, asks
+    ``awaits_second`` and ``sample_unreadable``."""
+    return unmatched(row, state) or awaits_second(row, state)
+
+
+def awaits_second(row, state):
+    """Is the word of a second person missing? Asked of what people said alone, not of the sample assignment."""
+    return current_check(dict(row, fieldAssignment=None), state) not in (None, "agreed")
 
 
 def audit_pending(row):
@@ -1213,18 +1212,29 @@ def unanswered_regions(regions, reader):
 def part_check(history, photo=None):
     """Who checked the part itself instead of the photo, for the decision that stands after ``history``: the one
     the photo names (``reviewer``, ``reviewedAt``), or for a line record its last entry. An undo can leave an
-    earlier decision standing; its basis is then the one to show."""
+    earlier decision standing; its basis is then the one to show. The history of a line record is given as it is kept: of
+    a last entry that ``history_entries`` does not take, nobody can say what stands after it."""
     last = history[-1] if history else None
     if photo is not None:
         stands = dict(actor=photo.get("reviewer"), at=photo.get("reviewedAt")) if photo.get("decision") else None
+    elif history_entries.of_line(last, len(history or [])):
+        stands = last.get("restored")
     else:
-        stands = last.get("restored") if isinstance(last, dict) else None
+        return None
     if photo is not None or stands:
-        last = next((e for e in reversed(history or []) if stands and isinstance(e, dict) and e.get("event") != "undo"
+        last = next((e for e in reversed(history or []) if stands and isinstance(e, dict) and e.get("partChecked")
                      and (e.get("actor"), e.get("at")) == (stands.get("actor"), stands.get("at"))), None)
     if isinstance(last, dict) and last.get("partChecked") and isinstance(last.get("note"), str):
         return dict(by=last.get("actor"), at=last.get("at"), note=last["note"])
     return None
+
+
+def kept_part_check(value):
+    """The part check that a photo's record keeps (``derive``), as every screen and file can show it. A value without its
+    text is none, and a name or a time that is no text is not known: one damaged record takes no list from the others."""
+    if not isinstance(value, dict) or not isinstance(value.get("note"), str):
+        return None
+    return dict({key: value[key] if isinstance(value.get(key), str) else None for key in ("by", "at")}, note=value["note"])
 
 
 def photo_part_checks(db, photos):
@@ -1320,19 +1330,20 @@ def decision_response(request, project, rows, limit, format):
     stops = _stops(project, rows, modes)
     for row in rows:
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
-        if "overrideHistory" in row:
-            row["overrideHistory"] = shown_history(row["overrideHistory"])
+        row["overrideHistory"] = shown_history(row.get("overrideHistory"))   # one damaged record takes no list from the others
+        # Both of the entries as they are kept, like ``ended``.
+        basis = opinion_basis(row, review_state)
+        checked = part_check(row["overrideHistory"]) if row.get("source") == "api" else kept_part_check(row.get("partCheck"))
         show_verdict(row, review_state)
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
         for key in OWN_FACTS:
             row.pop(key, None)
-        if row.get("source") == "api":
-            row.pop("partCheck", None)
-            if checked := part_check(row.get("overrideHistory")):
-                row["partCheck"] = checked
-        if basis := opinion_basis(row, review_state):
+        row.pop("partCheck", None)
+        if checked:
+            row["partCheck"] = checked
+        if basis:
             row["secondOpinionBasis"] = basis
         if reader:
             for event in row.get("overrideHistory") or []:
@@ -1351,10 +1362,10 @@ def decision_response(request, project, rows, limit, format):
             for key in SAID_FIRST:
                 row.pop(key, None)
         assignment = field_evidence.assigned(row)
-        if row.get("fieldAssignment") and (not assignment or assignment.get("withdrawn")):
-            row["fieldAssignment"] = None
-        elif assignment.get("stream") == "audit" and audit_pending(row):
+        if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
+        if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
+            row["fieldAssignment"] = None
         stop = stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None
         if stop:
             pass_stops.put(row, stop)
@@ -1952,7 +1963,7 @@ def _published(directory, notice):
     if carried.checking(project) or not lock.acquire(timeout=NOTICE_HOLD_SECONDS):
         return None   # a long change of the project does not keep the notices of the others waiting
     lock.release()
-    if not carried.ready(project):
+    if not lost and not carried.ready(project):
         # The check of the service start failed or was interrupted: it is done before a pass is compared with it.
         try:
             carried.ensure(_manifest(directory))

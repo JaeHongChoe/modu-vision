@@ -97,7 +97,7 @@ def registered_job(project, jid):
 def protect_deletion(project):
     recover_staging(project)
     for p in home(project).glob("[!.]*"):
-        if (p / "run.sqlite").is_file() and registered_job(project, p.name)["state"] in (
+        if (store.run_file(p) or unstarted.does_not_open(p)) and registered_job(project, p.name)["state"] in (
             "accepted",
             "running",
             "stopping",
@@ -161,7 +161,8 @@ def receipt(project, jid, *, archives=None, read_only=False):
     # Missing receipts and project-wide lists still recover staging under the lock.
     if not read_only and not root.exists():
         recover_staging(project)
-    if root.is_symlink() or not (root / "run.sqlite").is_file():
+    if root.is_symlink() or not store.run_file(root):
+        unstarted.require_opening(root)
         raise not_found("검사 작업")
     # A repeated decision in this inspection whose basis has changed is returned before anything reads it.
     if read_only:
@@ -613,6 +614,8 @@ def resume_after(app, waiting):
             if app.state.inspection_shutdown.is_set():
                 return
             try:
+                if check.failure is not None:
+                    raise check.failure
                 resume_inspections(app, project_request(app, project), project)
                 unstarted.started(project)
             except Exception as exc:
@@ -634,7 +637,7 @@ def resume_inspections(app, request, project):
             "SELECT id,state FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],)))
     deleted = deleted_run_ids(unstarted.settings(project))
     for root in home(project).glob("[!.]*"):
-        if root.name in deleted or root.is_symlink() or (root / "run.sqlite").is_symlink() or not (root / "run.sqlite").is_file():
+        if root.name in deleted or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
             continue
         if root.name not in registered:
             app.state.unlinked_inspections.setdefault(project["project_dir"], set()).add(root.name)
@@ -1790,7 +1793,7 @@ def list_inspections(project_id: str, request: Request,
             if category == "deleted":
                 if "summary" not in info:
                     continue
-            elif root.is_symlink() or not (root / "run.sqlite").is_file():
+            elif root.is_symlink() or not store.run_file(root):
                 continue
             try:
                 # The job only records the first designation. Apply the filter before
@@ -1820,11 +1823,11 @@ def list_inspections(project_id: str, request: Request,
                     launch(request, project, root)
                     summary = status(root, project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
             except ApiV2Error:
-                if (root / "run.sqlite").is_file():
+                if store.run_file(root):
                     raise
                 continue
             except unstarted.UNREADABLE as exc:
-                if (root / "run.sqlite").is_file():
+                if store.run_file(root):
                     if unstarted.passing(exc):
                         raise
                     unstarted.inspection_unreadable(project, jid, exc)   # the others are listed; the operation page names it
@@ -1956,13 +1959,15 @@ def attach_settlements(db, request, jid, items):
                                            and events[-1]["rev"] == top[1])
 
 
+# A row that decided a reject is one whatever its action says, also an action of a kind that no version wrote
+# (``opinions``) or one that is no JSON (``ACTION`` asks first: such a row must not end the list of photos).
 # A row of an earlier version (without ``kind``) that decided and left no decision was a second person's disagreement.
-REJECTED_BEFORE = f"""json_extract(a.body,'$.kind') in ('{verdicts.DISAGREE}','{verdicts.SETTLE}')
-    or json_extract(a.body,'$.kind')='{verdicts.DECIDE}' and json_extract(a.body,'$.verdict')='NG'
-    or json_extract(a.body,'$.kind')='{verdicts.CARRIED}' and d.decision='NG'
-    or json_extract(a.body,'$.kind') is null and (d.event='disagreement'
-       or d.event='decision' and coalesce(d.decision,'NG')='NG')
-    or json_extract(a.body,'$.kind')='{verdicts.LEGACY}' and json_extract(a.body,'$.state.decision')='NG'"""
+ACTION = "case when json_valid(a.body) then json_extract(a.body,'$.{}') end".format
+REJECTED_BEFORE = f"""d.event='decision' and d.decision='NG'
+    or {ACTION("kind")} in ('{verdicts.DISAGREE}','{verdicts.SETTLE}')
+    or {ACTION("kind")}='{verdicts.DECIDE}' and {ACTION("verdict")}='NG'
+    or {ACTION("kind")} is null and (d.event='disagreement' or d.event='decision' and d.decision is null)
+    or {ACTION("kind")}='{verdicts.LEGACY}' and {ACTION("state.decision")}='NG'"""
 
 
 def attach_earlier(db, request, jid, items):
@@ -1999,9 +2004,12 @@ def attach_earlier(db, request, jid, items):
         if pid not in spoke or not waits:
             continue
         state = store.metadata(routes._project(request))[0] if state is None else state
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
-                                        photo_recipe(db, spec, pid), tables=tables)
-        said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state)))
+        try:
+            history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
+                                            photo_recipe(db, spec, pid), tables=tables)
+            said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state)))
+        except decision_records.ODD:
+            continue   # an action nobody can read: nothing is told as the person's own word
         own = next((word for word in said.opinions if word.person == user), None)
         if own is not None and own.stated and own.act != verdicts.REGION:
             item["ownEarlierVerdict"] = own.opinion
@@ -2778,6 +2786,8 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
                 else "decision" if decision is not None or disagreement else "undo")
         if visible_ms is not None and (decision is not None or disagreement):
             meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
+        if name != "undo" and decision_records.unusable(row):
+            meta["sampleUnreadable"] = True   # decided knowing of it: the photo no longer waits for that (``derive``)
         history.append(current + 1, name, stood, out["decision"], user, at, meta)
         deleted = lambda: deleted_run_ids(store.metadata(project)[0])  # noqa: E731 (read only when needed)
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, current + 2, at)
