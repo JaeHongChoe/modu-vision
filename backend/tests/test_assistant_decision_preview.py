@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -9,6 +10,7 @@ from fastapi import HTTPException
 from backend.api.v2 import inspection
 from backend.assistant import decision_preview
 from backend.assistant.runtime import approval_target
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png
 from backend.tests.test_assistant_product_journeys import API, respond, session, start_journey, wait
 from backend.tests.test_inspection_runs import terminal
@@ -63,6 +65,21 @@ def approve(client, initiated, *, changed=False):
         assert provider.calls == [event["tool"], "final"]
 
 
+def test_review_approval_records_the_screen_time_instead_of_tool_arguments(session, inspection_project):
+    _, client = session
+    args, path, policy = inspection_project
+    approve(client, pending(session, "review_inspection", dict(args, body=dict(decision="NG"))))
+    look(client, path, 1)
+    rid, _, event = pending(session, "review_inspection", dict(args, body=dict(
+        decision="OK", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
+    assert all(row["path"] != "body.visibleMs" for row in event["writeValues"]["rows"])
+    time.sleep(.5)  # the card has to have been open for the time that is reported
+    respond(client, rid, "approval", event, approve=True, visibleMs=471)
+    assert wait(client, rid, "done", "failed")["state"] == "done"
+    row, = client.get(path.split("/inspections/")[0] + "/decisions").json()["items"]
+    assert row["overrideHistory"][-1]["visibleMs"] == 471
+
+
 def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspection_project):
     _, client = session
     args, path, policy = inspection_project
@@ -87,6 +104,7 @@ def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspec
     assert current()["decision"] == "NG"
     undo = pending(session, "undo_inspection", dict(args, policyRevision=policy, revision=1))
     assert undo[-1]["target"]["review"]["previous"] == "NG"
+    assert undo[-1]["target"]["review"]["recordedAs"] == "undo"   # the same person's own decision
     assert undo[-1]["target"]["policyRevision"] == policy
     approve(client, undo)
     assert current()["decision"] is None and current()["decisionRevision"] == 2
@@ -114,7 +132,7 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
         assert target["review"]["region"] == {
             "count": 1, "bounds": [1, 2, 8, 3], "previous": None, "inherited": False,
             "imageSize": [64, 64], "points": [[1, 2], [9, 2], [9, 5], [1, 5]],
-            "evidenceHash": fingerprint,
+            "evidenceHash": fingerprint, "endsPass": False,
         }
     writes = []
 
@@ -123,6 +141,7 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
             client.put(path + "/photos/1/regions/0/decision",
                        json=dict(evidenceHash=fingerprint, decision="confirm")).raise_for_status()
         else:
+            look(client, path, 1)
             client.post(path + "/photos/1/decision",
                         json=dict(decision="OK", revision=0, policyRevision=policy)).raise_for_status()
         writes.append(tool)
@@ -177,6 +196,24 @@ def test_invalid_decisions_never_reach_approval(tool, params):
         approval_target(tool, {**args, **params})
 
 
+@pytest.mark.parametrize("said", [dict(partChecked=True, note="부품을 직접 확인했습니다."), dict(partChecked=True),
+                                  dict(note="부품을 직접 확인했습니다.")], ids=["statement", "box", "note"])
+def test_no_card_says_that_the_part_of_an_inspected_photo_was_checked(session, inspection_project, said):
+    _, client = session
+    args, path, _ = inspection_project
+    look(client, path, 1)
+    target = dict(args, body=dict(decision="OK", **said))
+    with pytest.raises(HTTPException) as refused:
+        approval_target("review_inspection", {**target, "jid": args["jid"]})
+    assert (refused.value.status_code, refused.value.detail) == (422, decision_preview.PART_STATEMENT)
+    rid, _ = start_journey(session, "판정을 확인하십시오.", [("review_inspection", target), ("final", {"text": "확인했습니다."})],
+                           project=args["project_id"])
+    view = wait(client, rid, "approval", "done", "failed")
+    assert view["state"] != "approval" and all(event["type"] != "approval" for event in view["events"]), view
+    row, = client.get(path + "/photos").json()["items"]
+    assert row["decision"] is None and row["decisionRevision"] == 0
+
+
 def test_line_approval_includes_undo_effect_but_not_operator_identity():
     target = approval_target("confirm_line", {"project_id": "p", "decision_id": "c" * 32,
                                               "body": {"revision": 1, "verdict": None}})
@@ -188,7 +225,10 @@ def test_line_approval_includes_undo_effect_but_not_operator_identity():
     assert view["previous"] == "NG" and view["initial"] == "REVIEW"
     assert view["photoName"] == "재검.png" and view["revision"] == 1 and view["imageAvailable"]
     assert "담당자" not in str(view)
-    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None}):
+    # Which line records can be decided is the confirmation route's rule: a kept photo is enough without a
+    # field assignment, and a record with neither a kept photo nor an assignment cannot be decided.
+    assert decision_preview._from_line(json.dumps({**item, "fieldAssignment": None}), target)["imageAvailable"]
+    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None, "fieldImageAvailable": False}):
         with pytest.raises(HTTPException, match="422"):
             decision_preview._from_line(json.dumps({**item, **broken}), target)
     for changed in ({"overrideHistory": []}, {"humanVerdict": None}):
@@ -209,6 +249,10 @@ def test_sorting_label_ok_is_not_an_accept_and_a_failed_photo_never_passes(monke
     monkeypatch.setattr(inspection.carry, "read", lambda *_: {})
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("create table run(spec text)")
+        # As a run file, or the copy of an older one that a card reads, always has them.
+        db.execute("create table evidence(pid integer primary key, details text)")
+        db.execute("""create index invalidated_model_ids on evidence(pid)
+                      where json_extract(details,'$.modelInputIssue')=1""")
         db.execute("insert into run values(?)", (json.dumps(spec),))
         view = decision_preview._from_inspection(db, target, "review_inspection")
         assert view["mode"] == "sorting" and view["initial"] == "REVIEW"
@@ -258,6 +302,7 @@ def test_claim_or_unverifiable_photo_never_writes(session, inspection_project, m
     proposal = {**args, "body": {"decision": "OK"}}
     before = client.get(path + "/photos").json()["items"][0]
     assert before["decision"] is None and before["decisionRevision"] == 0
+    look(client, path, 1)
 
     def interfere():
         if change == "claim":
@@ -291,7 +336,8 @@ def test_claim_or_unverifiable_photo_never_writes(session, inspection_project, m
                 return await invoke(run, name, params)
 
             monkeypatch.setattr(runtime, "invoke", race)
-        respond(client, rid, "approval", event, approve=True)
+        time.sleep(.5)
+        respond(client, rid, "approval", event, approve=True, visibleMs=450)
 
     view = wait(client, rid, "failed", "done", "approval")
     end = view["events"][-1]

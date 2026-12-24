@@ -125,7 +125,7 @@ def _run(project, user, name, target, state):
     archive = state.get("archivedInspections", {}).get(jid)
     _require(not (archive and archive.get("deletedAt")))
     root = inspection.receipt(project, jid)
-    status = inspection.status(root)
+    status = inspection.status(root, check_state=state)
     watch = status.get("watch")
     running = ledger().get(jid).state in ("accepted", "running")
     if name == "watch_control":
@@ -172,6 +172,8 @@ def operation_preview(core, user, name, target):
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
     project = core.state.context_registry.local_project(target["project_id"], request)
     try:
+        from backend.api.v2 import carried
+        carried.require_ready(project)  # as every route of the project: not during the check after an upgrade
         state = store.metadata(project)[0]
         access.require_action(access.role(state, user), access.ROUTES[name])
         if name == "revoke_inference_key":
@@ -179,7 +181,7 @@ def operation_preview(core, user, name, target):
 
             return line_keys.review(core.state.project_dir, target["project_id"], target["kid"])
         if name == "start_watch":
-            _require(target["model_id"] == state.get("activeModelId"), NOT_ACTIVE)
+            _require("designationHistory" in state and target["model_id"] == state.get("activeModelId"), NOT_ACTIVE)
         info = {}
         if name in RUNS:
             info["inspection"] = _run(project, user, name, target, state)
@@ -198,12 +200,12 @@ def guard_retirement(name, target, revision):
     if name not in RETIRE:
         yield
         return
-    from backend.api.v2 import routes, store
+    from backend.api.v2 import approval_revision, store
     from backend.api.v2.errors import ApiV2Error
 
     def check(project, state):
         try:
-            if (project.get("id") == target["project_id"] and routes._approval_revision(state) == revision
+            if (project.get("id") == target["project_id"] and approval_revision.revision(state) == revision
                     and _run(project, None, name, target, state) == target["inspection"]):
                 return
         except HTTPException:
@@ -219,11 +221,13 @@ def guard_retirement(name, target, revision):
 
 @contextmanager
 def guard_folders(name, target):
-    if name not in FOLDERS:
+    if name not in FOLDERS and name != "import_labels_folder":
         yield
         return
     from backend.api.v2.inspection_folders import approved_folders
 
+    if not target or (name == "import_labels_folder" and not target.get("inputRevision")):
+        raise HTTPException(412, CHANGED)
     revisions = {kind: target[kind + "Revision"] for kind in ("input", "output") if kind + "Revision" in target}
     token = approved_folders.set(revisions)
     try:

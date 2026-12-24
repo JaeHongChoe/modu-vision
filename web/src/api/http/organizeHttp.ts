@@ -44,7 +44,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
     http.json<PhotoSearchPage>(`${base(projectId)}/photo-search`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, order: 'name' }),
       ...(signal ? { signal } : {}),
     });
   return {
@@ -59,6 +59,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
             filter,
             cursor,
             limit: withPhotos ? PAGE : 0,
+            order: 'name',
             withIds: first,
           }),
           ...(signal ? { signal } : {}),

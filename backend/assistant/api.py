@@ -10,13 +10,16 @@ from typing import Literal
 from uuid import uuid4
 
 import httpx
+from backend.api.v2 import approval_revision
 from backend.member_allowances import charge, local_slot
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
+from backend.api.v2.errors import ApiV2Error
+
 from .catalogue import policy
 from .replies import InvalidReply, require_text, stored_event
-from . import responses as output, usage as token_usage
+from . import approval_delivery, intent, responses as output, usage as token_usage
 from .local_provider import (MODEL_PATTERN, LocalProvider, LocalProviderError, check_ca, check_url,
                              networks as local_networks, normalize_url)
 from .provider import KEY_ENV, MODELS, OpenAIProvider
@@ -51,7 +54,8 @@ class Attach(BaseModel):
 
 class Decision(BaseModel):
     requestId: str
-    approve: bool
+    approve: bool = Field(strict=True)
+    visibleMs: int | None = Field(default=None, strict=True, ge=0, le=86_400_000)
 
 
 class Settings(BaseModel):
@@ -126,7 +130,7 @@ def local_ready(cfg):
 
 def install(app, core, data, origin):
     # Assistant routes belong to the team app. Use the same v2-only storage exception mapping as the core.
-    for error in (OSError, sqlite3.OperationalError):
+    for error in (OSError, sqlite3.OperationalError, sqlite3.DatabaseError):
         app.add_exception_handler(error, core.exception_handlers[error])
     rt = Runtime(core, data / "assistant")
     router = APIRouter(prefix="/api/v2/assistant")
@@ -139,21 +143,23 @@ def install(app, core, data, origin):
         from backend.api.v2.access import visible
         try:
             selected = core.state.context_registry.local_project(project, Request({**request.scope, "app": core}))
-        except HTTPException:
+            with approval_revision.scope("access", {}, preview=True):
+                return visible(selected, actor(request))
+        except (HTTPException, ApiV2Error):
             return False
-        return visible(selected, actor(request))
 
     def require_upload_access(request, project, purposes):
         """Use the underlying operation's current action before staging or binding any bytes."""
         from pathlib import Path
 
-        from backend.api.v2 import access, store
-        from backend.api.v2.photo_pages import connection, metadata
+        from backend.api.v2 import access, store, unstarted
 
         user = actor(request)
         scoped = Request({**request.scope, "app": core})
         if project is None:
-            if not access.may_create_project(scoped, user):
+            with approval_revision.scope("access", {}, preview=True):
+                may_create = access.may_create_project(scoped, user)
+            if not may_create:
                 reject(403, access.CREATE_DENIAL)
             assigned = "admin" if user["administrator"] else "manager"
         else:
@@ -163,9 +169,8 @@ def install(app, core, data, origin):
                 reject(404)
             if not store.is_v2_project(Path(selected["project_dir"])):
                 reject(404)
-            with connection(selected) as db:
-                state, _ = metadata(db)
-            assigned = access.role(state, user)
+            with approval_revision.scope("access", {}, preview=True):
+                assigned = access.role(unstarted.settings(selected), user)
             if not assigned:
                 reject(404)
         actions = access.allowed_actions(assigned)
@@ -537,33 +542,78 @@ def install(app, core, data, origin):
                 ):
                     reject(409)
 
-        from backend.api.v2.display_names import display_zone
-
         headers = {
             "Cookie": "__Host-mv-session=" + request.state.account_session_token,
             "Origin": origin,
             "X-CSRF-Token": request.headers["x-csrf-token"],
         }
-        zone = display_zone(request)
-        if zone is not None:
-            headers["X-Modu-Timezone"] = zone.key
 
         def can_create():
             from backend.api.v2.access import may_create_project
 
             # Keep only the caller identity and project registry for the live role check.
             scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
-            return may_create_project(scoped, user)
+            with approval_revision.scope("access", {}, preview=True):
+                return may_create_project(scoped, user)
 
         def check_operation(name, target):
             from .operation_preview import operation_preview
 
             return operation_preview(core, user, name, target)
 
+        def check_label_source(project_id, name):
+            from .label_preview import check_label_folder
+
+            return check_label_folder(core, user, project_id, name)
+
         def check_decision(name, target):
             from .decision_preview import decision_preview
 
             return decision_preview(core, user, name, target)
+
+        def check_model(project_id, model_id):
+            from backend.api.v2 import model_version
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            if not isinstance(model_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", model_id):
+                return None  # the tool's own check refuses it
+            return model_version.version(project, model_id)
+
+        def check_threshold(project_id, changes, state=None):
+            from backend.api.v2 import read_form, routes, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            with read_form.collecting():
+                return routes.default_review_threshold(project, state or store.read_state(project), changes)
+
+        def model_ids(project_id):
+            from backend.api.v2 import store
+            from backend.api.v2.display_names import trained_models
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            return trained_models(store.preview_state(core.state.context_registry.local_project(project_id, scoped)))
+
+        def check_prelabel(project_id, body):
+            from backend.api.v2 import prelabel, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            if body.get("budget") is None:
+                return None
+            found = prelabel.target_photos(project, store.preview_state(project), body.get("photoIds"))
+            return len(found), prelabel.target_digest(found)
+
+        def check_waiting(project_id, percent=None, state=None):
+            from .settings_preview import waiting_checks
+
+            return waiting_checks(core, user, project_id, percent, state)
+
+        def check_rules(name, target):
+            from .decision_preview import rules_now
+
+            return rules_now(core, user, name, target)
 
         def check_deletion(name, target):
             if name == "delete_project":
@@ -573,13 +623,32 @@ def install(app, core, data, origin):
 
             return deletion_preview(core, user, name, target)
 
+        def check_class_change(name, args):
+            from .photo_edits import class_change_preview
+
+            return class_change_preview(core, user, name, args)
+
+        def check_write(name, args, upload=None):
+            from .write_preview import preview
+
+            return preview(core, user, name, args, upload)
+
         run = dict(
             id=run_id,
+            check_class_change=check_class_change,
+            check_write=check_write,
             destination=revision,
             check_destination=check_destination,
             check_deletion=check_deletion,
             check_decision=check_decision,
+            check_rules=check_rules,
+            check_threshold=check_threshold,
+            check_waiting=check_waiting,
+            check_prelabel=check_prelabel,
+            model_ids=model_ids,
+            check_model=check_model,
             check_operation=check_operation,
+            check_label_source=check_label_source,
             check_creation=can_create,
             session_hash=session_hash(request),
             actor=user["id"],
@@ -589,15 +658,19 @@ def install(app, core, data, origin):
             handles=handles,
             project=body.project,
             message=message,
+            # Decided once from the person's own words, before the provider sees them (XS-4).
+            intent=intent.classify(message),
             history=[],
             labels={},
             state="running",
             usage=0,
         )
         rt.event(run, "plan", "요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.",
-                 bind_uploads=bind_uploads)
+                 before_commit=bind_uploads)
+        from backend.api.v2 import shown
+
         run["client"] = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app), base_url=origin, headers=headers
+            transport=httpx.ASGITransport(shown.assistant_app(app)), base_url=origin, headers=headers
         )
         rt.tasks[run["id"]] = run
         run["task"] = asyncio.create_task(rt.loop(run))
@@ -658,6 +731,19 @@ def install(app, core, data, origin):
                 (rid, max(0, after)),
             ).fetchall()
         events = [stored_event(json.loads(body)) for _, body in rows]
+        response.headers["Cache-Control"] = "no-store"
+        # Only the page containing this complete, still-open card can count as delivery.
+        # Never include file names or transcription text in durable events or provider context.
+        private = {}
+        run = rt.tasks.get(rid)
+        if (row[1] == "approval" and run and run["state"] == "approval"
+                and (delivery := run.get("pending_delivery")) and not run["wait"].done()
+                and rows and rows[-1][0] == delivery.seq):
+            session = session_hash(request)
+            if delivery.attachment and session == run["session_hash"]:
+                require_upload_access(request, run["project"], [delivery.attachment.tool])
+            if preview := delivery.show(run, session, events[-1]):
+                private["pendingTranscript" if delivery.transcript else "pendingFiles"] = preview
         for event in events:
             event.update(token_usage.snapshot(event))
         if current := rt.tasks.get(rid, {}).get("destination"):
@@ -667,6 +753,7 @@ def install(app, core, data, origin):
             state=row[1],
             message=row[2],
             events=events,
+            **private,
             labelChoices=rt.tasks.get(rid, {}).get("labels", {})
             if row[1] == "question"
             else {},
@@ -728,7 +815,7 @@ def install(app, core, data, origin):
 
         message = ("사용자가 사진과 이름표 자료를 첨부했습니다." if purpose == "import_labels"
                    else "사용자가 사진을 첨부했습니다.")
-        rt.event(run, "attached", message, count=len(handles), bind_uploads=bind_uploads)
+        rt.event(run, "attached", message, count=len(handles), before_commit=bind_uploads)
         run["handles"].update(dict.fromkeys(handles,purpose))
         run["wait"].set_result(handles)
         return {"accepted":True}
@@ -742,16 +829,26 @@ def install(app, core, data, origin):
         run["check_destination"]()
         answer = clean(body.answer, run["cfg"]["allow_filenames"])
         rt.event(run, "answer", "사용자가 답변했습니다.", answer=answer)
+        # Keep only answers supplied through the user's session. A provider question is never an opt-in.
+        run.setdefault("user_answers", []).append(answer)
+        run["intent"] = intent.after_answer(run.get("intent"), answer)
         run["wait"].set_result(answer)
         return {"accepted": True}
 
     @router.post("/runs/{rid}/approval", responses={200: {"model": output.AssistantApproval}}, openapi_extra=policy("direct"))
     async def approve(request: Request, rid: str, body: Decision):
-        return await on_run(request, rid, record_decision, body)
+        return await on_run(request, rid, record_decision, body, session_hash(request))
 
-    async def record_decision(run, body):
+    async def record_decision(run, body, session):
         pending(run, "approval", body.requestId)
         event = run["pending_event"]
+
+        def verify(db):
+            delivery = run.get("pending_delivery")
+            if not delivery:
+                reject(409, approval_delivery.NOT_SHOWN)
+            delivery.authorize(db, run, session)
+
         if body.approve:
             run["check_destination"]()
         grant = uuid4().hex if body.approve else None
@@ -762,8 +859,10 @@ def install(app, core, data, origin):
             "작업을 승인했습니다." if body.approve else "작업을 거절했습니다.",
             requestId=body.requestId,
             approved=body.approve,
+            before_commit=verify if body.approve else None,
         )
         run["grant"] = (grant, event["digest"]) if body.approve else None
+        run["approval_visible_ms"] = body.visibleMs
         run["wait"].set_result(grant)
         if grant and event.get("tool") == "delete_project":
             # The approver may immediately lose access to the project and its history.

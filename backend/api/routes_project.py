@@ -96,7 +96,19 @@ def _activate_project(request: Request, project: Dict[str, Any]) -> Dict[str, An
         return _activate_project_locked(request, project)
 
 
+def _reconcile_pass_policy(project: Dict[str, Any]) -> None:
+    """A project opened or restored may come from an earlier version: without a record of its operating model, with
+    automatic-pass releases, or with a looser target."""
+    try:
+        from backend.api.v2 import designation
+        designation.migrate(project)
+        designation.reconcile_pass_policy(project)
+    except Exception:
+        logging.getLogger(__name__).exception("Pass policy reconciliation failed for %s", project.get("id"))
+
+
 def _activate_project_locked(request: Request, project: Dict[str, Any]) -> Dict[str, Any]:
+    _reconcile_pass_policy(project)
     account=getattr(request.state,'account_user',None)
     accounts=getattr(request.app.state,'accounts',None)
     local_registry=getattr(request.app.state,'local_projects',None)

@@ -2,10 +2,11 @@
 
 import json
 import socket
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from statistics import median
+
+from . import read_form
 
 
 def basis(request, project, state, speed, profile):
@@ -34,9 +35,7 @@ def basis(request, project, state, speed, profile):
 
 
 def _db(request):
-    db = sqlite3.connect(
-        Path(request.app.state.project_dir) / ".v2-training-times.sqlite"
-    )
+    db = read_form.connect(Path(request.app.state.project_dir) / ".v2-training-times.sqlite")
     db.execute(
         "CREATE TABLE IF NOT EXISTS durations(job PRIMARY KEY,project,basis,seconds)"
     )

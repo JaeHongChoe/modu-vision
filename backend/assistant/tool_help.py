@@ -4,9 +4,12 @@ AREAS = {
     "projects": {
         "v2_capabilities": "Check whether the server offers a bundled practice project.",
         "list_projects": "List projects accessible in this run and return their IDs and task types.",
-        "create_project": "Create a project with a user-supplied name and a task type, and return its ID.",
+        "create_project": ("Create a project with the user's name and requested task. Leave unspecified choices at "
+                           "their defaults, including viewer access and direction display off. Only propose a "
+                           "non-default setting if the user explicitly named that value. Ask if unsure."),
         "get_project": "Get project readiness, photo counts, and the latest model and job IDs.",
-        "patch_project": "Change project settings such as the normal class or review threshold after approval.",
+        "patch_project": ("Change only the requested project settings after approval. Omit unrequested options. "
+                          "A rename alone never enables direction display."),
         "delete_project": "Delete this project and its contents after approval by a user with project management permission.",
         "home_summary": "List accessible projects with their next action and pending review counts.",
     },
@@ -57,9 +60,9 @@ AREAS = {
         "create_smart_proposal": "Generate an unconfirmed mask from pixel point or box prompts for a photo.",
         "get_smart_proposal": "Get metadata for an unconfirmed mask without transferring mask pixels.",
         "propagate_smart_prompt": "Draft a mask for a target photo using confirmed seed photo IDs.",
-        "start_embeddings": "Precompute smart-label features for the project after approval and return the job ID.",
+        "start_embeddings": "Submit a smart-label feature job for the project after approval. Check embedding_status before reporting completion.",
         "embedding_status": "Get the state and photo counts of a smart-label feature job.",
-        "cancel_embeddings": "Request cancellation of the specified smart-label feature job after approval.",
+        "cancel_embeddings": "Request cancellation of the specified running smart-label feature job after approval. Check embedding_status before reporting it stopped.",
         "generate_synthetic_preview": "Generate a local synthetic defect preview from an eligible training photo.",
         "synthetic_asset": "Get a server-only handle for a synthetic preview image or mask.",
     },
@@ -77,15 +80,26 @@ AREAS = {
         "cancel_job": "Request cancellation of the specified background job after approval.",
         "project_models": "List completed model IDs, types, and recorded quality metrics.",
         "search_models": "Train at most the approved candidate count and rank models by validation evidence.",
-        "compare_models": "Compare recorded model scores on their frozen cohorts. State label mismatches and rank only when rankingAllowed is true.",
-        "activate_model": "Designate the operating model after approval. A reason is required when the preview warns.",
+        "compare_models": (
+            "After approval compare the models on their frozen test photos, or validation photos only if no test set exists. "
+            "This can evaluate previously unopened test photos. For validation-only requests use project_models instead. "
+            "State label mismatches and rank only when rankingAllowed is true. For classifiers give each "
+            "model's defects and misclassifiedDefects (불량을 양품으로 오분류) first, then missed "
+            "(저장한 판정 기준에서 놓친 불량, pass candidates before any hold). A positive first count "
+            "and zero missed means those errors go to review. Unknown is not zero."
+        ),
+        "activate_model": "Designate the operating model after approval. The card shows the recorded evaluation. A reason is required when the preview warns.",
         "designations": "List who designated which operating model, when, why, and with what validation counts.",
         "designation_preview": "Show what designating a model changes and its validation counts next to the current model's.",
         "describe_model": "Change a model's display name or memo.",
         "delete_model": "Delete a model's files after administrator approval.",
         "model_results": (
-            "Summarize the model's recorded evaluation. Identify legacy records. Report evaluationFacts.missed "
-            "out of evaluationFacts.defects first, with its split. Missed locations and overcalls are separate. "
+            "Open results only when requested. This can run a candidate's first test evaluation. "
+            "Use project_models for recorded metrics or validation-only questions. Identify legacy records. Give the split and "
+            "evaluationFacts.defects. If available, report evaluationFacts.misclassifiedDefects "
+            "(불량을 양품으로 오분류) first, then evaluationFacts.missed (저장한 판정 기준에서 놓친 불량, "
+            "pass candidates before any hold). If the first is positive and the second zero, explain "
+            "that the criterion routes those errors to review. Missed locations and overcalls are separate. "
             "Unknown is not zero. Use mistakeCount for all mistakes. The list contains at most 100 examples."
         ),
         "evaluation_charts": "Read the model's validation score distribution with missed defects, over-rejections and review counts at each threshold, and the photo IDs behind each confusion cell.",
@@ -108,22 +122,28 @@ AREAS = {
         "start_watch": "Start continuous inspection of a registered input folder with a frozen model and policy after approval.",
         "watch_control": "Pause or resume a specified watch inspection after approval.",
         "list_inspections": "List inspection runs and their current states.",
-        "inspection_status": "Get counts, progress, and the state of a single inspection run.",
+        "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
+                             "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
+                             "A person who decides photos and manages nothing does not receive those two fields.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
         "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
         "acceleration_check": "Read one accelerated-runtime equivalence check report.",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
-        "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes.",
+        "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
+                              "current one; recordedVerdict is what was said at the time of a pass that is a "
+                              "re-check now (reasonCode says why). Never report recordedVerdict as the verdict.",
         "inspection_image": "Get a server-only handle for an inspected photo and optional overlay.",
-        "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. This does not decide the photo.",
+        "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo.",
         "review_inspection": "Record the human's explicit photo decision after approval. Use the photo's decisionRevision and the run's policyRevision together. Never infer a pass.",
-        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together.",
+        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. It takes back only what the user said: their decision, their agreement as the second person (the first decision stays and waits for a second person again; the result has tookBack \"agreement\") or their own opinion in a disagreement (tookBack \"opinion\"). On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so. records (undo or disagreement) is what the request is to record. Leave it out: the approved card's word is sent.",
         "copy_inspection": "Copy inspected photos by verdict to the approved registered output folder.",
-        "decision_summary": "Count current production verdicts and direct confirmations for a local day. Use start inclusive and end exclusive with time zones. Trials are separate.",
+        "operation_day": "Read today's inspection date on the server and its inclusive start and exclusive end in UTC.",
+        "decision_summary": "Count production verdicts and direct confirmations. For today use start and end from operation_day. Trials are separate.",
         "decisions": (
             "Read decision records including trials, or prepare an authenticated CSV or JSONL download. "
             "These are paged files. The user must click to download each page. "
-            "Do not claim a file was saved, read or delivered."
+            "Do not claim a file was saved, read or delivered. verdict is the current one; recordedVerdict is what was "
+            "said at the time of a pass that is a re-check now. Never report recordedVerdict as the verdict."
         ),
     },
     "exports": {
@@ -161,27 +181,32 @@ AREAS = {
         "get_field_settings": "Read the audit sample floor and the good-only model starting mode.",
         "field_settings": "Change the sample floor and unverified-pass mode after manager approval.",
         "confirm_line": "Record or revert the human reviewer's explicit line verdict at the specified revision after approval.",
-        "get_review_settings": "Read the percentage of work sampled for second-person review.",
-        "review_settings": "Change the percentage of work sampled for second-person review after approval.",
+        "get_review_settings": "Read whether the two-person check is on (secondCheckPercent 100: every person's pass waits for a second person who agrees) or off (0).",
+        "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100) or off (0). No other value is accepted. Turning it off makes a pass that waited one person's final pass; it is recorded as the manager's act.",
         "flag_expert": "Flag one photo for expert review with a reason after approval.",
         "disagreements": "List second-review disagreements and their item IDs.",
-        "review_action": "After approval, claim or release an item or record the user’s explicit review decision. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",
         "label_quality": "Summarise blind second-label agreement per defect class, rejection reasons and each labeller's workload.",
         "defect_book": "Read the project's defect definitions, criteria and reference photo list per class.",
-        "result_heatmap": "Create a server-only handle for a model's explanation image on a validation or test photo.",
+        "result_heatmap": "Read whether a map of where a classification model looked is available for one validation or test photo, or the plain reason it is not. The map shows where the model looked, not where a defect is.",
     },
     "field": {
-        "drift_report": "Read the project's field drift summary and thresholds.",
+        "drift_report": "Read the project's field drift summary by server calendar day and its thresholds.",
+        "drift_watch_status": (
+            "Read the operating model's drift watch: state, measurement gaps, pending alerts, the measures "
+            "against the designation reference, window size and the hold history. Only a manager releases a hold, on screen."
+        ),
         "operation_trends": (
-            "Read production counts and rates by local calendar day and for the entire period, excluding trials. "
+            "Read production counts and rates by installation server calendar day and for the entire period, excluding trials. "
             "No figures while preparing. If partial, only report known failures and pending counts as minima. "
             "Yield excludes pending photos. "
             "Review rate includes every initially routed photo. A null rate is unmeasured. "
             "Pareto lists the top 20 defect aliases (one photo may count in several). "
             "Hold compares confirmed outcomes for would-pass photos. Never infer safety from zero misses."
         ),
-        "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first.",
+        "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first. "
+                            "verdict is the current one; recordedVerdict is history.",
         "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits.",
         "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval.",
         "field_summary": "Read the counts of field candidates and whether retraining is suggested.",
@@ -190,8 +215,10 @@ AREAS = {
     },
     "administration": {
         "project_access": "List project role assignments by user ID and preview the IDs that would lose access.",
-        "set_access": "Change project access mode after approval using the exact losingAccess IDs returned by project_access.",
-        "assign_role": "Set or clear one user's project role after approval using a user ID returned by project_access.",
+        "set_access": ("Change only explicitly requested project access using the exact losingAccess IDs from "
+                       "project_access. The user must name the sharing scope and any new team default role."),
+        "assign_role": ("Set or clear a project role after approval using a user ID from project_access. "
+                        "The user must specify both the account and the role or removal. Ask if unsure."),
         "configure": "Replace or clear a configured webhook URL after approval. First-time signing key setup takes place in the admin screen.",
         "get_gpu_settings": "Read the server GPU allowlist and concurrency limits.",
         "set_gpu_settings": "Change the server GPU allowlist and concurrency limits after administrator approval.",

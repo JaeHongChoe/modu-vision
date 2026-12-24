@@ -43,7 +43,7 @@ def inventory(leases):
 
 
 def settings(db, gpu_count):
-    db.execute("create table if not exists gpu_settings(id integer primary key, settings text not null)")
+    # The table is made with the store (shared_scheduler.ResourceLeases), not by whoever reads the settings first.
     row = db.execute("select settings from gpu_settings where id=1").fetchone()
     return json.loads(row[0]) if row else dict(allowedGpuIndices=None, maxConcurrentJobs=gpu_count)
 

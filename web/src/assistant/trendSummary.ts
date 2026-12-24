@@ -40,7 +40,7 @@ export function trendLines(r: Record<string, unknown>) {
   const dates = `${r.start} ~ ${r.end} · ${r.timeZone}`;
   if (r.preparing === true)
     return {
-      lines: [dates, T.preparing.title + '. 정리가 끝난 뒤 확인하십시오.'],
+      lines: [dates, T.preparing.title + '. 운영 현황을 열어 정리가 끝난 뒤 확인하십시오.'],
       warningLines: [1],
     };
   if (count(r.uncertainRecords) && r.uncertainRecords > 0) {

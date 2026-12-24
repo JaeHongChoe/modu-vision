@@ -1,14 +1,17 @@
-"""Assistant trends use the operator's calendar and the whole period, even at the year boundary."""
+"""Assistant trends use the installation's calendar and the whole period, even at the year boundary."""
 
 from datetime import datetime, timedelta, timezone
 import json
+import time
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.api.v2 import decision_records, operation_trends
+from backend.api.v2 import carried, decision_records, notice_follow, operation_trends
 from backend.tests.test_assistant_product_journeys import API, result, session, start_journey, wait
 from backend.tests.test_assistant_project_removal import project_path
+from backend.tests.test_crosscheck_verdict import project_of
+from backend.tests.test_quiet_ledger_2026_12_23 import rounds
 from backend.tests.test_v2_operation_trends import line
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -39,12 +42,14 @@ def read(session, pid, days, zone="UTC"):
                  and e["operationId"].startswith("operation_trends_"))
     assert len(history) == 1
     view = event["result"]
-    assert view.get("timeZone") == zone
+    expected_zone = operation_trends.zone_name(operation_trends.server_zone())
+    assert view.get("timeZone") == expected_zone
     assert "timeZone" not in history[0] and zone not in json.dumps(history[0])
+    assert expected_zone not in json.dumps(history[0])
     return history[0], view
 
 
-def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, project):
+def test_the_whole_period_uses_server_midnight_and_no_private_values(session, project, monkeypatch):
     pid, path = project
     instant = datetime.now(timezone.utc).replace(hour=23, minute=56, second=0, microsecond=0) - timedelta(days=3)
     with decision_records.connection(path) as db:
@@ -56,8 +61,9 @@ def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, p
         decision_records.save(db, line("old", "불합격", model_verdict="NG",
                                        when=(instant - timedelta(days=320)).isoformat()))
 
-    for length, zone in [(7, "UTC"), (7, "Etc/GMT-9"), (366, "Etc/GMT-9")]:
-        data, view = read(session, pid, length, zone)
+    for length, zone, reader in [(7, "UTC", "Etc/GMT-9"), (7, "Etc/GMT-9", "UTC"), (366, "Etc/GMT-9", "UTC")]:
+        monkeypatch.setenv("TZ", zone)
+        data, view = read(session, pid, length, reader)
         expected = session[1].get(f"{API}/{pid}/operation-trends?days={length}").json()
         assert data["start"] == expected["start"] and data["end"] == expected["end"]
         assert data["periodDays"] == view["periodDays"] == length
@@ -71,6 +77,32 @@ def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, p
         assert day["yieldRate"] == .5 and day["reviewRate"] == 1 / 3
         assert "확인" not in json.dumps(data, ensure_ascii=False)
         assert any(row["type"] and row["type"].startswith("label_") for row in data["pareto"])
+
+
+def test_only_the_operator_receives_the_server_zone_name(session, project, monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Seoul")
+    pid, _ = project
+    _, api = session
+    api.headers["X-Modu-Timezone"] = "America/New_York"
+    history = {}
+
+    def capture(ctx):
+        for name in ("operation_day", "drift_report"):
+            history[name] = result(ctx, name)
+        return {"text": "날짜를 확인하십시오."}
+
+    rid, _ = start_journey(session, "오늘의 검사 날짜와 변화 감지를 확인하십시오.", [
+        ("operation_day", dict(project_id=pid)), ("drift_report", dict(project_id=pid, days=1)), ("final", capture),
+    ], project=pid)
+    page = wait(api, rid, "done", "failed")
+    assert page["state"] == "done", page["events"][-1]
+    for name in history:
+        event = next(e for e in page["events"] if e["type"] == "result"
+                     and e["operationId"].startswith(name + "_"))
+        assert event["result"]["timeZone"] == "Asia/Seoul"
+    day = api.get(f"{API}/{pid}/operation-day").json()
+    assert history["operation_day"] == {k: day[k] for k in ("day", "start", "end")}
+    assert "timeZone" not in json.dumps(history) and "Asia/Seoul" not in json.dumps(history)
 
 
 def test_unmeasured_yield_and_unreadable_trends_are_distinct(session, project):
@@ -130,3 +162,28 @@ def test_hold_omits_individual_evidence_and_mismatched_totals_are_refused():
         with pytest.raises(HTTPException) as exc:
             summary({**report, **patch}, lambda _: "label")
         assert exc.value.status_code == 502
+
+
+def test_a_reading_counts_earlier_records_without_storing_the_index(session, project):
+    """화면에서 추이를 연 적이 없는 프로젝트도 도우미가 집계합니다. 집계표는 저장하지 않습니다."""
+    pid, path = project
+    when = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    with decision_records.connection(path) as db:
+        decision_records.save(db, line("one", "합격", when=when))
+    # The first request of any kind makes the server compare the project's records with its inspections once
+    # (``carried.compare``), and its delivery loop then compares them once for the receivers (``notice_follow``). Both
+    # are stored and are not the reading's: they are over before the bytes are taken.
+    session[1].get(f"{API}/{pid}").raise_for_status()
+    kept = project_of(session[0].state.core, pid)
+    assert carried.ready(kept)
+    until = time.monotonic() + 30
+    while not all(notice_follow.first_start(path, change) for change in notice_follow.CHANGES):
+        assert time.monotonic() < until
+    rounds(kept)
+    with decision_records.connection(path) as db:
+        for table in ("trend_facts", "trend_totals", "trend_ready"):
+            db.execute(f"delete from mes.{table}")
+    before = (path / decision_records.FILE).read_bytes()
+    data, _ = read(session, pid, 7)
+    assert data["totals"]["passed"] == 1
+    assert (path / decision_records.FILE).read_bytes() == before

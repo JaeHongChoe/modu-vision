@@ -7,9 +7,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import decision_records
+from backend.api.v2 import decision_records, project_removal, shown
+from backend.assistant.approval_delivery import NOT_SHOWN
+from backend.tests.photo_shown import look
 from backend.tests.test_assistant_decision_preview import inspection_project, pending
 from backend.tests.test_assistant_product_journeys import API, BASE, session, wait
+from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_team_server import ORIGIN, login
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -31,10 +34,16 @@ def test_two_sessions_can_confirm_only_one_removal(session):
     rid, provider, event = pending(session, "delete_project", dict(project_id=pid))
     url = f"{BASE}/runs/{rid}/approval"
     body = dict(requestId=event["requestId"], approve=True)
-    peers = [TestClient(app, base_url=ORIGIN) for _ in range(2)]
+    peers = [TestClient(app, base_url=ORIGIN) for _ in range(3)]
     for peer in peers:
         peer.headers.update(login(peer, "admin"))
+    unseen = peers.pop()
     try:
+        # Only a login session that received the whole card may approve it.
+        refused = unseen.post(url, json=body)
+        assert refused.status_code == 409 and refused.json()["detail"] == NOT_SHOWN, refused.text
+        for peer in peers:
+            assert peer.get(f"{BASE}/runs/{rid}/events").json()["state"] == "approval"
         with ThreadPoolExecutor(2) as pool:
             replies = list(pool.map(lambda peer: peer.post(url, json=body), peers))
         assert [r.json() for r in replies if r.is_success] == [
@@ -45,7 +54,7 @@ def test_two_sessions_can_confirm_only_one_removal(session):
         assert client.get(f"{API}/{pid}").status_code == 404
         assert provider.calls == ["delete_project"]
     finally:
-        for peer in peers:
+        for peer in [*peers, unseen]:
             peer.close()
 
 
@@ -60,7 +69,8 @@ def test_project_removal_shows_archived_runs_and_delivery_counts_before_approval
                    (8, "backup_failed", "{}", "2026-01-01T00:00:00Z", 10))
     rid, _, event = pending(session, "delete_project", {"project_id": pid})
     assert event["target"] == dict(project_id=pid, projectName="판정 점검",
-                                   removal=dict(inspections=1, decisions=1, pending=1, failed=1))
+                                   removal=dict(photos=0, excluded=0, models=0, snapshots=0, trainingOriginals=0,
+                                                inspections=1, decisions=1, pending=1, failed=1))
     assert removal(client, rid, event, False) == {"accepted": True}
     assert wait(client, rid, "failed")["events"][-1]["status"] == 403
     assert client.get(path).is_success
@@ -113,9 +123,40 @@ def test_no_project_removal_after_a_concurrent_change(session, inspection_projec
     assert len(client.get(f"{API}/{pid}/decisions").json()["items"]) == 1
     item = client.get(path + "/photos").json()["items"][0]
     if change == "photo":
-        assert item["decision"] == "NG"
+        assert item["decision"] == "NG", item
     if change == "region":
-        assert item["regionDecisions"][0]["decision"] == "confirm"
+        assert item["regionDecisions"][0]["decision"] == "confirm", item
+
+
+def test_a_lock_that_the_server_makes_meanwhile_does_not_refuse_the_removal(session, inspection_project):
+    """The first delivery of a project's notices makes its lock file whenever the service gets to it."""
+    app, client = session
+    pid = inspection_project[0]["project_id"]
+    folder = project_path(app, pid) / "v2"
+    project = project_of(app.state.core, pid)
+    rid, _, event = pending(session, "delete_project", dict(project_id=pid))
+    before = project_removal.preview(project).files
+    for number, name in enumerate(("alert-delivery.lock", "alert-mail.lock", "inspections/new.lock")):
+        (folder / name).write_bytes(b"0" * (number % 2))   # one byte on Windows
+    assert project_removal.preview(project).files == before
+    kept = folder / "inspections/kept.lock"
+    kept.write_text("기록")
+    assert project_removal.preview(project).files != before
+    kept.unlink()
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True))
+    assert client.get(f"{API}/{pid}").status_code == 404
+
+
+def test_a_photo_that_somebody_opens_meanwhile_does_not_refuse_the_removal(session, inspection_project):
+    """The server notes which photo it sent to whom. That is no record of the project (``shown``)."""
+    app, client = session
+    target, path, _ = inspection_project
+    pid = target["project_id"]
+    rid, _, event = pending(session, "delete_project", dict(project_id=pid))
+    look(client, path, 1)
+    assert (project_path(app, pid) / "v2" / shown.FILE).is_file()
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True))
+    assert client.get(f"{API}/{pid}").status_code == 404
 
 
 @pytest.mark.parametrize("leftover", [False, True])
