@@ -1229,6 +1229,14 @@ def part_check(history, photo=None):
     return None
 
 
+def kept_part_check(value):
+    """The part check that a photo's record keeps (``derive``), as every screen and file can show it. A value without its
+    text is none, and a name or a time that is no text is not known: one damaged record takes no list from the others."""
+    if not isinstance(value, dict) or not isinstance(value.get("note"), str):
+        return None
+    return dict({key: value[key] if isinstance(value.get(key), str) else None for key in ("by", "at")}, note=value["note"])
+
+
 def photo_part_checks(db, photos):
     """The same for inspected photos read from their own run: ``{photo: {by, at, note}}``."""
     if not photos or not db.execute(
@@ -1325,7 +1333,7 @@ def decision_response(request, project, rows, limit, format):
         row["overrideHistory"] = shown_history(row.get("overrideHistory"))   # one damaged record takes no list from the others
         # Both of the entries as they are kept, like ``ended``.
         basis = opinion_basis(row, review_state)
-        checked = part_check(row["overrideHistory"]) if row.get("source") == "api" else row.get("partCheck")
+        checked = part_check(row["overrideHistory"]) if row.get("source") == "api" else kept_part_check(row.get("partCheck"))
         show_verdict(row, review_state)
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"

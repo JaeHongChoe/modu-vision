@@ -9,6 +9,8 @@ import pytest
 from backend.api.v2 import carried, decision_records, field_evidence, history_entries, store
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as line_cases
+from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger, run_id
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import PASS, agreed, views, write
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
@@ -124,6 +126,8 @@ def test_agreement_without_a_time_on_a_line(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
     percent(api, base, 100)
+    keep_line_photo(project, line_cases.LINE, png(dot=0))
+    look_line(other, base, line_cases.LINE)   # the second person agrees on the photo only (``shown.require``)
     for index, (who, verdict) in enumerate(((api, "OK"), (api, None), (api, "OK"), (other, "OK"))):
         line_cases.act_on(who, url, index, verdict)
     original = stored(project, line_cases.LINE)

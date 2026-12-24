@@ -1,6 +1,8 @@
 """Where the rules of the hidden first opinion meet the one reader of an entry (``history_entries``), the damaged sample
 assignment (J3-12, J3-14) and the inspection that does not open (J4-W)."""
 from copy import deepcopy
+import csv
+import io
 import json
 
 import pytest
@@ -132,6 +134,45 @@ def test_a_damaged_entry_of_one_line_record_takes_the_list_from_nobody(agreed):
                     act=dict(kind="undo", target=2), restored=restored)
         write(dict(record, overrideHistory=[*record["overrideHistory"], undo]))
         assert shown()["overrideHistory"][2]["restored"] == restored
+
+
+def test_a_damaged_part_check_of_one_photo_takes_no_list_from_the_others(plant):  # noqa: F811
+    """The record of a photo keeps who checked the part itself (written before ``shown.refuse_part``). What cannot be read
+    there is left out, in the list and in both files."""
+    base = plant.base
+    first, second = (inspected(plant, ("first", "OK")) for _ in range(2))
+    row = stored(plant.project, key(first))
+    assert "partCheck" not in row
+
+    def answers(value):
+        with book(plant.project) as db:
+            db.execute("update mes.decisions set body=? where id=?", (json.dumps(dict(row, partCheck=value)), key(first)))
+        given = {name: plant.manager.get(base + "/decisions", params=dict(limit=1000, format=name)) for name in ("json", "jsonl", "csv")}
+        assert {name: answer.status_code for name, answer in given.items()} == dict.fromkeys(given, 200), value
+        table = csv.DictReader(io.StringIO(given["csv"].content.decode("utf-8-sig")))
+        return ({item["decisionId"]: item for item in given["json"].json()["items"]},
+                {item["decisionId"]: item for item in map(json.loads, given["jsonl"].text.splitlines())},
+                {item["판정 번호"]: item for item in table})
+
+    whole = dict(by="first", at="2026-12-20T00:00:00+00:00", note="checked")
+    before = answers(whole)
+    assert all({key(first), key(second)} <= rows.keys() for rows in before)
+    assert [rows[key(first)].get("partCheck") for rows in before[:2]] == [whole, whole]
+    assert before[2][key(first)]["부품 직접 확인"].startswith("checked (first · 2026-12-20 ")
+    for value, taken, cell in (
+            *((value, None, "") for value in (None, "x", 7, True, [], ["x"], {}, dict(note=7), dict(whole, note=None))),
+            (dict(whole, by=7), dict(whole, by=None), "checked ( · 2026-12-20 "),
+            (dict(whole, at=7), dict(whole, at=None), "checked (first · "), (dict(whole, at=[]), dict(whole, at=None), "checked (first · ")):
+        now = answers(value)
+        for rows, was in zip(now, before):
+            shown, kept = rows.pop(key(first)), dict(was)
+            whole_row = dict(kept.pop(key(first)))
+            assert rows == kept, value   # the others are whole
+            for name in ("partCheck", "부품 직접 확인"):
+                whole_row.pop(name, None)
+            found = shown.pop("partCheck", None), shown.pop("부품 직접 확인", cell)
+            assert found[0] == (None if rows is now[2] else taken) and (found[1].startswith(cell) if cell else not found[1]), value
+            assert shown == whole_row, value
 
 
 def test_the_basis_of_an_opinion_on_a_photo_is_found_by_the_place_of_its_entry():
