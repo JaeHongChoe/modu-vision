@@ -57,6 +57,11 @@ WHAT CANNOT BE TOLD is not done, not gone and not nothing to do; it stays on rec
   goes only in the folder it was put in. In the pass folder of another folder a file with the bytes of the photo is taken
   out into the folder of its verdict beside it, any other stays (``FOREIGN``); the copy itself stays due.
 - Nothing new is put into an output folder that is not the registered one: its mark says so (``inspection_folders.MARK``).
+- A file with the name of a copy and OTHER BYTES than the photo that was judged leaves the pass folder with the verdict all the
+  same: whoever reads that folder reads names. It gets a name that says where it came from, never goes back by itself and is
+  never deleted, a person is told where it lies (``REPLACED``), and the copy counts as not found. (It is the copy of no other
+  record: each name begins with the number of its photo, and of its inspection or in a folder of its own.) Where the bytes of
+  the photo are not on record, or the folder may not be the one of the copy, nothing is concluded.
 - Whatever could not be read, looked into or compared stays due, is asked again in each round, and is shown until it is
   done (``open_questions``).
 - The registration of an output folder can be released. The server may not open the folder then: a pass that was taken
@@ -127,15 +132,21 @@ NAME_TAKEN = "name_taken"
 # What the file that would go into the pass folder holds is not the photo that was judged, or nothing on record says what
 # that photo held. It stays where it is.
 OTHER_FILE, NOT_COMPARABLE = "other_file", "not_comparable"
+# What the pass rests on changed right before the rename (``may_appear``): its verdict is read again.
+PASS_CHANGED = "pass_changed"
 # Followed by the folder: the file has left its folder for that one, and the drive has not said yet that it has the move.
 NOT_FLUSHED = "not_flushed:"
 # No rename into the pass folder was tried: the file is where it was.
-_NOT_TRIED = (PLACE_CHANGED, NOT_SHOWN, RELEASED, NAME_TAKEN, OTHER_FILE, NOT_COMPARABLE)
+_NOT_TRIED = (PLACE_CHANGED, NOT_SHOWN, RELEASED, NAME_TAKEN, OTHER_FILE, NOT_COMPARABLE, PASS_CHANGED)
 # ``kind`` of a finding (``mes.copy_findings``): ``FOUND``, or the file of a pass that lies in another folder.
 ELSEWHERE = "elsewhere"
 # A file with the name of a copy lies in the pass folder of a folder that is not the registered one, and its bytes are not
 # those of the photo: it is left there.
 FOREIGN = "foreign"
+# The file that left the pass folder under the name of a copy does not hold the photo that was judged. It is told where it
+# lies; the list does not say that the copy lies there. Also the ``detail`` of that copy's row (``GONE``), whose own file was
+# not found.
+REPLACED = "replaced"
 # A per-verdict copy that is on no record of this project has files in its pass folder.
 UNLISTED = "unlisted"
 _BY_HAND = (RELEASED, PLACE_UNKNOWN)  # FAILED, and off the screen when a person states that the file was taken out
@@ -169,6 +180,7 @@ _mover = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pass-copy")
 _passes = {}  # project store -> the pass over its queue that is running, and whether to go round again
 _left = {}    # project store -> the files ``out_by_receipts`` could not take out of the pass folder
 _late = []    # the threads of renames into a pass folder that outlasted ``LOCKED_SECONDS``
+_question = threading.local()   # ``last``: what ``_into`` asks right before a rename into the pass folder (``may_appear``)
 _stuck = {}   # output folder -> the thread still inside a move that did not come back in time
 
 
@@ -454,10 +466,37 @@ def _own(*files):
             os.close(file)
 
 
-def show(output_fd, folder, stage, snapshot, late=None):
-    """The one rename that makes a per-verdict copy visible, with the project lock held."""
+class PassesChanged(ApiV2Error):
+    """What was to be copied as a pass is none any more."""
+
+    def __init__(self):
+        super().__init__(409, "copy_results_changed",
+                         "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
+
+
+def may_appear(output, opened, rests=None):
+    """THE LAST QUESTION before a file becomes visible in an output folder, and the one place that asks it. Whoever makes the
+    rename asks it right before that, in the same thread: ``show``, ``StagedCopy._appear`` and, for a move into the pass
+    folder, ``_into``. It raises, and nothing becomes visible.
+
+    ``output``: the handle the rename goes through. ``opened``: the registered folder as it was opened (None: the caller has
+    none, and nothing is asked of it): its mark still says the same (``inspection_folders.still_marked``). ``rests``: what the
+    passes among the files rest on and no lock keeps as it was (``pass_stops.Stops.rests``; None: no pass is among them),
+    asked once for all of them. What is changed by hand between this answer and the rename is not seen; the comparison that
+    follows takes the file out again."""
+    from . import inspection_folders
+
+    if opened is not None:
+        inspection_folders.still_marked(opened, output)
+    if rests is not None and rests():
+        raise PassesChanged()
+
+
+def show(output_fd, folder, stage, snapshot, late=None, opened=None, rests=None):
+    """The one rename that makes a per-verdict copy visible, with the project lock held. ``opened``, ``rests``: ``may_appear``."""
     def work():
         with _own(output_fd) as (output,):
+            may_appear(output, opened, rests)
             os.rename(stage, snapshot, src_dir_fd=output, dst_dir_fd=output)
 
     in_time(folder, work, late)
@@ -705,11 +744,15 @@ class StagedCopy:
     ``publish`` is called with the project lock held, and waits for the folder no longer than ``LOCKED_SECONDS`` at a time.
     What waits for the drive is done without the lock: ``flush`` before, ``confirm`` after. A drive that takes its time does
     not hold up a decision. ``label`` and ``name``: where the file was put. No other file is replaced: a pass whose name
-    another file has in the pass folder is put into the review folder, and waits there as any pass does (``NAME_TAKEN``)."""
+    another file has in the pass folder is put into the review folder, and waits there as any pass does (``NAME_TAKEN``).
 
-    def __init__(self, project, db, root, pid, output_fd, *, folder=None):
+    ``opened``: the registered folder that ``output_fd`` belongs to. ``rests``: whoever answers ``verdict`` puts here what the
+    answer rests on (``inspection.watch_copy_label``). Both are asked right before the rename (``may_appear``)."""
+
+    def __init__(self, project, db, root, pid, output_fd, *, folder=None, opened=None):
         self.project, self.db, self.root, self.pid, self.output_fd = project, db, root, pid, output_fd
         self.folder = folder if project is not None else None   # None: no list is kept (a copy that only sorts by class)
+        self.opened, self.rests = opened, None
         self.stage = "." + uuid4().hex
         self.flushed = self.published = self.late = False
         self.label = self.name = None
@@ -764,6 +807,8 @@ class StagedCopy:
                 return False
         try:
             in_time(key, self._appear, late=self.folder and (lambda: settle(self.project, retry=True, wait=0)))
+        except PassesChanged:
+            return False
         except FileNotFoundError:
             if self.folder is None:
                 raise
@@ -792,6 +837,7 @@ class StagedCopy:
         from . import inspection
 
         with _own(self.output_fd) as (output,), inspection.child_directory(output, self.label) as dest:
+            may_appear(output, self.opened, self.rests if self.label == PASS else None)
             os.replace(self.stage, self.name, src_dir_fd=output, dst_dir_fd=dest)
 
     def __exit__(self, *_):
@@ -1085,10 +1131,11 @@ class Now:
     pixels: str | None = None
 
 
-def verdict_now(project, db, state, run, pid, *, stops=None, body=None):
+def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=None):
     """The current verdict of a ledger record, as every list shows it: the stored word, and for a pass the second
     person (``decision_records.pass_held``) and every condition of ``pass_stops``. What cannot be read is no pass.
-    The record outlives its inspection, so the copies of a deleted one follow too. ``db`` has the ledger attached."""
+    The record outlives its inspection, so the copies of a deleted one follow too. ``db`` has the ledger attached.
+    ``asker``: gets what a pass rests on, as ``asker.rests`` (``pass_stops.Stops.rests``)."""
     from . import pass_stops, verdicts
 
     if body is None:
@@ -1106,7 +1153,10 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None):
     held = decision_records.pass_held(record, state)
     if held is not None:
         return Now(REVIEW, next(iter(held), SECOND_CHECK_PENDING), depends=True, pixels=pixels)
-    why = (stops or pass_stops.Stops(project, state, db)).reason(record)
+    stops = stops or pass_stops.Stops(project, state, db)
+    why = stops.reason(record)
+    if asker is not None:
+        asker.rests = stops.rests()
     label = pass_stops.current(PASS, why)
     return Now(label, why, depends=True,
                quiet=bool(why) and why not in (verdicts.CONFLICT, verdicts.DELETED_REJECT, pass_stops.NOT_CARRIED), pixels=pixels)
@@ -1121,17 +1171,18 @@ def _rejected_since(body, stops):
         return False
 
 
-def _standing(project, db, root, state, run, pid):
+def _standing(project, db, root, state, run, pid, *, asker=None):
     """The same for one photo, where its inspection is there to be asked as well: a file goes into the pass folder, or
     stays in it, only while the inspection and the ledger both say pass."""
     from . import inspection, pass_stops
 
-    now = verdict_now(project, db, state, run, pid)
+    now = verdict_now(project, db, state, run, pid, asker=asker)
     if now.label != PASS or root is None:
         return now
     if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone():
         spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
-        label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project)
+        label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project,
+                                            asker=asker)
         if label == PASS:
             return now
         return replace(now, label=label if label in FOLDERS else REVIEW, why=pass_stops.UNREADABLE, depends=True)
@@ -1377,7 +1428,7 @@ def _queue(db, copy, now, reason, actor, *, upgrade=False, leaving=False, again=
         db.execute(f"update mes.live_copy_returns set target=? where {_ROW} and target is not ?", (now.label, *_key(copy), now.label))
         db.execute("update mes.copy_files set depends=? where run=? and pid=? and snapshot=?", (int(now.depends), *_key(copy)))
         return False
-    if state == MISSING:
+    if state == MISSING or (state, detail) == (GONE, REPLACED):   # reported: only looked for again
         return bool(again and db.execute(f"update mes.live_copy_returns set recheck=1 where {_ROW}", _key(copy)).rowcount)
     _put(db, copy, copy["label"], now, published=copy["published"], entering=copy["entering"])
     at = datetime.now(timezone.utc).isoformat()
@@ -1746,7 +1797,8 @@ def _into(parent, name, places, target):
     for the review folder, and stays on record as not moved yet.
 
     No file is lost: when another file (other bytes) has the name in that folder already, that one stays and the moved one
-    gets a name that says where it came from (``_other_name``). The pass folder gets no second file: the move waits. The
+    gets a name that says where it came from (``_other_name``). The pass folder gets no second file: the move waits. And it
+    gets none before ``_question.last`` was asked, which whoever moves a file there has to set. The
     last value of the answer: folder the file came from -> the name it has now."""
     from . import inspection
 
@@ -1764,6 +1816,8 @@ def _into(parent, name, places, target):
                             if folder == PASS:
                                 return FAILED, NAME_TAKEN, place, names
                             goes = _other_name(dest, name, place)
+                        if folder == PASS:
+                            _question.last()
                         os.replace(name, goes, src_dir_fd=source, dst_dir_fd=dest)
                         names[place] = goes
                         if (left := _entry(source, name)) and (kept := _entry(dest, name)) and os.path.samestat(left, kept):
@@ -1807,7 +1861,12 @@ def _move(project, row, known_pass):
     ``row["passes"]``: the record says pass. A file in another folder than the list says is not moved then (``ELSEWHERE``),
     unless it leaves the pass folder, is where it was to go, or lies where an earlier move put it that the drive has not
     confirmed (``NOT_FLUSHED``). That is an answer only in the output folder the file was put in. In one that is not that, or
-    cannot be shown to be, the move stays due."""
+    cannot be shown to be, the move stays due.
+
+    ``row["rests"]``: for a move into the pass folder, what the pass rests on (``may_appear``). ``row["tells"]``: whoever asked
+    records what is found, so that a file with other bytes than the photo is told (``_replaced``)."""
+    from . import inspection_folders
+
     name, target = row["name"], row.get("target")
     if not plain(name) or row.get("snapshot") and not plain(row["snapshot"]):
         return FAILED, "invalid_name", None
@@ -1840,6 +1899,8 @@ def _move(project, row, known_pass):
                 # What a later attempt can decide waits for it. What was never recorded nobody but a person can say.
                 unsure = PLACE_CHANGED if original is False or row.get("inside") else PLACE_UNKNOWN
                 if places == [target] and row.get("label") != target and _strange(project, row, fd, target, name):
+                    if original and row.get("detail") == NOT_FLUSHED + target and _replaced(project, row, fd, target, name, {PASS: name}):
+                        return MISSING, REPLACED, None
                     places = []   # a file with other bytes is no proof of a move
                 if not places:
                     if original is False or not original and risky:
@@ -1891,9 +1952,14 @@ def _move(project, row, known_pass):
                         return FAILED, "timeout", None   # the locks this rename needs are not held any more
                     if time.monotonic() - began > MOVE_SECONDS and _locate(project, dict(row)):
                         return FAILED, RELEASED, None  # released while the folder did not answer
+                    if target == PASS:
+                        _question.last = partial(may_appear, output, opened, row["rests"])
                     *moved, names = _into(fd, name, places, target)
                     moved = tuple(moved)
-                    if moved[2] != PASS and set(names.values()) - {name}:
+                    if original and moved[2] not in (None, PASS) and _replaced(project, row, fd, moved[2], name, names):
+                        if not row["seen"].get("name"):
+                            return MISSING, REPLACED, None
+                    elif moved[2] != PASS and set(names.values()) - {name}:
                         _two_files(project, row, fd, moved[2], name, names)
                 if risky and not original:
                     # Taken out of a folder that is not known to be the original: that one may hold the file as well.
@@ -1904,6 +1970,10 @@ def _move(project, row, known_pass):
             finally:
                 if fd != output:
                     os.close(fd)
+    except PassesChanged:
+        return FAILED, PASS_CHANGED, None
+    except inspection_folders.FolderNotConfirmed:
+        return FAILED, PLACE_CHANGED, None
     except ApiV2Error as exc:
         return FAILED, exc.code, None
     except _NotFlushed as exc:
@@ -1980,6 +2050,55 @@ def _two_files(project, row, fd, folder, name, names):
         project["id"], row["run"], name, folder, mine, other)
 
 
+def _replaced(project, row, fd, folder, name, names):
+    """Does the file that has just left the pass folder for ``folder`` hold something else than the photo that was judged? Then
+    it gets a name that says where it came from (the name of the copy is not left on it, where it would be taken for the copy
+    later), and ``row["seen"]["replaced"]`` says what a person is to be told: the folder, the name there, the name before.
+    ``row["seen"]["name"]``: the copy itself was in another folder and lies beside it now. ``names``: as ``_into`` answers.
+
+    It is compared after the move, not before: a file whose photo is no pass leaves the pass folder first."""
+    came = next((place for place in names if place == PASS or row.get("detail") == NOT_FLUSHED + place), None)
+    digests = _digests(_root(project, row), row["pid"]) if came and row.get("tells") else None
+    if not digests or _holds(fd, folder, names[came], digests) is not False:
+        return False
+    beside = [other for place, other in names.items() if place != came] + [name] * (names[came] != name)
+    mine = next((other for other in beside if _same_file(fd, folder, other, digests)), None)
+    went = names[came]
+    if went == name:
+        directory = os.open(folder, _DIRECTORY, dir_fd=fd)
+        try:
+            free = _other_name(directory, name, PASS)
+            os.replace(name, free, src_dir_fd=directory, dst_dir_fd=directory)
+            went = free
+            _flush(directory)
+        except (OSError, ApiV2Error):   # it is out of the pass folder all the same, and is told under the name it has
+            logging.getLogger(__name__).exception("A file that is not the copied photo kept the name of the copy")
+        finally:
+            os.close(directory)
+    row["seen"]["replaced"] = folder, went, name
+    if mine:
+        row["seen"]["name"] = mine
+    return True
+
+
+def _holds(parent, folder, name, digests):
+    """``_same_file``, where None says that the file could not be read: what cannot be told is not another file."""
+    try:
+        directory = os.open(folder, _DIRECTORY, dir_fd=parent)
+    except OSError:
+        return None
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory), "rb") as stream:
+            return file_digest(stream, "sha256").hexdigest() in digests
+    except OSError:
+        return None
+    finally:
+        os.close(directory)
+
+
 def _root(project, row):
     from . import inspection
 
@@ -2041,12 +2160,12 @@ def _bounded(project, row, known_pass, seconds=None):
                     MOVE_SECONDS if seconds is None else seconds)
 
 
-def _into_pass_folder(project, row, known_pass):
-    """The one rename that is made with the locks held, and for no longer than ``LOCKED_SECONDS``. One that lands after
+def _into_pass_folder(project, row, known_pass, rests):
+    """The one rename that is made with the locks held, and for no longer than ``LOCKED_SECONDS``. ``rests``: ``may_appear``. One that lands after
     that asks for the verdict again by itself (JR12): a person may have rejected the part meanwhile, and could not move
     the file while the folder did not answer."""
     given_up = threading.Event()
-    target = {**row, "target": PASS, "given_up": given_up}
+    target = {**row, "target": PASS, "given_up": given_up, "rests": rests}
     return _in_time(row.get("open") or row["folder"], lambda: _move(project, target, known_pass), LOCKED_SECONDS, given_up,
                     lambda moved: _landed_late(project, dict(row), moved, known_pass))
 
@@ -2117,7 +2236,7 @@ def _settle_file(project, row):
     with _open(project, row["run"], listed=listed) as (db, root):
         now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
         place_unknown = row["label"] is None and (row["earlier"] or row["actor"] in (None, "server")) and _no_place(db, root, row)
-    known_pass, row["seen"], row["passes"] = row["label"] == PASS, {}, now.depends
+    known_pass, row["seen"], row["passes"], row["tells"] = row["label"] == PASS, {}, now.depends, True
     blocked = _locate(project, row)
     if row["label"] is None and row["earlier"] and not blocked:
         lies = _bounded(project, {**row, "target": None}, known_pass)
@@ -2177,6 +2296,8 @@ def _record(project, db, root, row, moved, known_pass):
     """Under the locks: compare once more, publish into the pass folder, and say what became of the file."""
     from . import pass_stops
 
+    if replaced := (row.get("seen") or {}).pop("replaced", None):
+        _tell_replaced(project, db, row, *replaced)
     queued = db.execute(f"select state,detail,place,ackAt from mes.live_copy_returns where {_ROW}", _key(row)).fetchone()
     if queued is None:
         return False
@@ -2212,7 +2333,7 @@ def _record(project, db, root, row, moved, known_pass):
         if isinstance(entered, bool):
             return entered
         state, detail, place = entered
-    at, reported = datetime.now(timezone.utc).isoformat(), queued[0] == MISSING
+    at, reported = datetime.now(timezone.utc).isoformat(), queued[0] == MISSING or queued[:2] == (GONE, REPLACED)
     if state == MISSING and now.quiet:
         body = db.execute("select body from mes.decisions where id=?", (f"{row['run']}-{row['pid']}",)).fetchone()
         now = replace(now, quiet=not (body and _rejected_since(body[0], pass_stops.Stops(project, settings or {}, db))))
@@ -2228,7 +2349,8 @@ def _record(project, db, root, row, moved, known_pass):
         _lies(project, db, root, row, PASS, now)
     if state == MISSING and detail == NO_PASS_FOLDER and now.quiet and not reported:
         state = FAILED   # the drive may come back with the file: it waits, and then leaves the pass folder
-    if state == MISSING and not reported and (held or row["label"] not in (None, PASS)):
+    told = detail == REPLACED and bool(row["published"])   # a person sees where the file went that had its name: that is one line
+    if state == MISSING and not reported and (held or row["label"] not in (None, PASS) or told):
         state = GONE
         # The list keeps a file that was taken as the pass it was, also while the project holds that pass: when a person
         # rejects the part later, or its picture elsewhere, the file is reported.
@@ -2253,7 +2375,8 @@ def _record(project, db, root, row, moved, known_pass):
     if reported and state in (MISSING, FAILED) and not (placed and detail == RELEASED and not queued[3]):
         # Reported before: the report, its acknowledgement and its time stay as they are.
         db.execute(f"update mes.live_copy_returns set recheck=?,detail=? where {_ROW}",
-                   (int(state == FAILED), detail if state == MISSING else queued[1], *_key(row)))
+                   (int(state == FAILED), detail if state == MISSING and REPLACED not in (detail, queued[1]) else queued[1],
+                    *_key(row)))
         return False
     if state == queued[0] == FAILED and (
             tuple(queued[1:3]) == (detail, path) and placed
@@ -2303,12 +2426,13 @@ def _enter(project, db, root, row, known_pass, now):
         db.execute("begin immediate")
     else:
         _begin(project, db, root)
-    now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
+    given = SimpleNamespace(rests=None)
+    now = _standing(project, db, root, _settings(project), row["run"], row["pid"], asker=given)
     enters = _enters(project)
     if now.label != PASS or not enters:
         _put(db, row, row["label"], now)
         return enters
-    moved = _into_pass_folder(project, row, known_pass)
+    moved = _into_pass_folder(project, row, known_pass, given.rests)
     if moved[0] == ELSEWHERE:   # somebody moved it since the look
         return _stays_elsewhere(project, db, root, row, moved[2], now)
     if moved[0] == PENDING or moved[0] == FAILED and moved[1] not in _NOT_TRIED:
@@ -2316,7 +2440,7 @@ def _enter(project, db, root, row, known_pass, now):
         return False if moved[0] == PENDING else moved
     if moved[2] is None:
         _put(db, row, row["label"], now)
-    return moved
+    return moved[1] == PASS_CHANGED or moved   # True: the file is where it was, and its verdict is read again
 
 
 def _tell_apart(project, db, row, kind, went, name, other):
@@ -2332,6 +2456,19 @@ def _tell_apart(project, db, row, kind, went, name, other):
         "Project %s, inspection %s: another folder is connected in the place of the output folder %s; the file %s in its %s %s",
         project["id"], row["run"], row["folder"], row["name"], PASS,
         f"is the photo and was moved to {_file(name, row['snapshot'], went)}" if kind == FOUND else "is not the photo and was left there")
+
+
+def _tell_replaced(project, db, row, folder, went, name):
+    """A person is to see once that the file taken out of the pass folder under this name is not the photo that was judged."""
+    # A look may have found the same file there (``FOUND``): this says more about it.
+    db.execute(f"update mes.copy_findings set settledAt=? where {_ROW} and {_NOT_MOVED}",
+               (datetime.now(timezone.utc).isoformat(), *_key(row)))
+    number = _finding(db, REPLACED, dict(row, name=went), went=folder, reason=row.get("reason"))
+    db.execute("update mes.copy_findings set other=?,movedAt=? where id=?",
+               (name, datetime.now(timezone.utc).isoformat(), number))
+    logging.getLogger(__name__).warning(
+        "Project %s, inspection %s: the file %s was moved from %s to %s: it does not hold the photo that was judged",
+        project["id"], row["run"], _file(name, row["snapshot"], PASS), PASS, _file(went, row["snapshot"], folder))
 
 
 def _lies(project, db, root, row, place, now):
@@ -3155,7 +3292,8 @@ def _carry_out(project, retry):
                     from mes.live_copy_returns q left join mes.copy_files c
                       on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
                     where q.state in ({marks}) and not (q.state='{FAILED}' and q.detail is '{PLACE_UNKNOWN}' and q.ackAt is not null)
-                       or q.state='{MISSING}' and (q.recheck=1 or ? and q.detail='{NO_PASS_FOLDER}') order by q.at""",
+                       or q.state='{MISSING}' and (q.recheck=1 or ? and q.detail='{NO_PASS_FOLDER}')
+                       or q.state='{GONE}' and q.detail='{REPLACED}' and q.recheck=1 order by q.at""",
                     (*states, int(retry)))]
     for row in rows:
         # One inspection that cannot be read keeps its file on record and stops no other.
@@ -3348,7 +3486,7 @@ _SHOWN_AS = f"""case when q.ackAt is not null and (q.state in ('{MISSING}','{UNC
                     when q.state='{FAILED}' and q.detail='{RELEASED}' then 'released'
                     when q.state='{FAILED}' and q.detail='{PLACE_UNKNOWN}' then 'unconfirmed'
                     when q.state in ('{FAILED}','{PENDING}') then 'waiting' else q.state end"""
-_FOR_A_PERSON = (MISSING, "released", "unconfirmed", UNCLEAR, FOUND, ELSEWHERE, FOREIGN, UNLISTED)
+_FOR_A_PERSON = (MISSING, "released", "unconfirmed", UNCLEAR, FOUND, ELSEWHERE, FOREIGN, REPLACED, UNLISTED)
 # The findings of a look that are shown. One whose file is on the list and was not moved yet is shown as what waits.
 _OPEN_FINDINGS = "f.settledAt is null and f.ackAt is null and f.went is not null"
 
@@ -3371,7 +3509,8 @@ def issues(project, *, paths=False, offset=0):
     someone answerable for the project acknowledges them. They come before the ones the server tries again by itself, and
     ``next`` is where the list goes on. So do the findings of a look into the folders (``mes.copy_findings``), each with its
     number (``finding``): a file that was in the pass folder without a pass on record (``FOUND``; ``place``: where it was
-    moved, the pass folder: not yet, None: it was gone), and the file of a pass that lies elsewhere. A copy that waits says
+    moved, the pass folder: not yet, None: it was gone), the file of a pass that lies elsewhere, and a file that was taken out
+    of the pass folder under the name of a copy and is not its photo (``REPLACED``; ``other``: the name it had there). A copy that waits says
     where it lies (``place``, None: not known) and where it belongs (``target``). So does one whose publication a stop left
     open and that could not be compared since. ``paths``: also say where the folder a person has to look into is on the
     server. ``settingsUnreadSince``: the files of every pass were moved to the review folder, because the settings are lost.

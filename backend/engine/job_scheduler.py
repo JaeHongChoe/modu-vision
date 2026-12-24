@@ -24,6 +24,8 @@ from backend.engine.job_store import JobRef, JobStore, QuotaExceeded, StaleFenci
 from backend.engine.shared_scheduler import ResourceLeases
 
 _END_EVENTS = {'completed': 'complete', 'failed': 'fail', 'aborted': 'abort', 'interrupted': 'interrupt'}
+# Ledger kinds that train a model on the server's device (imports, inspections and backups also have ledger rows).
+_TRAINING_KINDS = ('training', 'engine_run', 'specialist_training')
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,19 @@ class JobScheduler:
                          'wait_reason': row['wait_reason'] or 'priority',
                          'budget': json.loads(row['budget_json']) if row['budget_json'] else None})
         return rows
+
+    def trainings_ahead(self, job_id: str) -> Optional[list[dict]]:
+        """The trainings of every project that a waiting job comes after: those that hold the device now, then the
+        queued ones before it in claim order. None when the job does not wait. The rows name other projects and
+        people, so a caller passes on numbers only."""
+        rows = self.store.active()
+        queued = self._ordered(row for row in rows if row['state'] == 'queued')
+        position = next((index for index, row in enumerate(queued) if row['id'] == job_id), None)
+        if position is None:
+            return None
+        reserved = {row['job_id'] for row in self.leases.list() if row['host'] == 'local-compute'}
+        holding = [row for row in rows if row['state'] != 'queued' and row['id'] in reserved]
+        return [row for row in holding + queued[:position] if row['kind'] in _TRAINING_KINDS]
 
     # --- Claim -------------------------------------------------------------------------------------------
     def _blocked_reason(self, blocking: list[dict]) -> str:

@@ -393,7 +393,7 @@ def test_every_value_in_every_entry_reads_the_same_everywhere(plant, story, inde
 FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", "stream", "excluded", "wouldPass", "suspended",
          "percent")   # what the first version wrote (2026-12-03) and every one since
 SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
-         "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
+         "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
 DRAWN = "how the photo was drawn: read again only for the next photo of its unit, which asks for a whole draw (``_linkable``)"
 NUMBERS = dict.fromkeys(("0", "-1", "1.0", "2^80"), "a number")
@@ -409,7 +409,8 @@ SAMPLE = {
     "receivedAt": {ABSENT: LATER, **NUMBERS},
     "auditDeadline": {ABSENT: LATER, "null": "a photo that is no audit sample", **NUMBERS},
     "photoScore": {ABSENT: LATER, "null": "a photo without a score, or one whose input was taken back", **NUMBERS},
-    **{name: EITHER for name in ("approximate", "automaticPass", "newBundle", "rejected", "sampled", "withdrawn", *SETTINGS)},
+    **{name: EITHER for name in ("approximate", "automaticPass", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
+                                 *SETTINGS)},
     **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority")},
     "reentryEvidence": {ABSENT: LATER, "null": "no model came back", "{}": "it is shown, and asked for only at the draw"},
     **{name: dict.fromkeys(VALUES, DRAWN) for name in ("scope", "visual", "seed", "draw", "suspended", "percent")},
@@ -599,9 +600,9 @@ NOT_WALKED = {
 
 
 def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
-    """A photo that passes and one that is a reject while the pass is held, by the function that draws both, and an input
-    that is taken back."""
-    from backend.api.v2 import decision_records
+    """A photo that passes and one that is a reject while the pass is held, by the function that draws both, an input that is
+    taken back, and a pass that a line was not given."""
+    from backend.api.v2 import decision_records, line_answers
 
     counts_as_evidence(plant)
     record = stored(plant.project, key(inspected(plant, ("first", "OK"))))
@@ -615,6 +616,9 @@ def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
     taken_back = decision_records._withdrawn_assignment(record, dict(inputIssue="unreadable"))
     assert field_evidence.complete(taken_back), taken_back
     written |= {("sample", name) for name in taken_back}
+    withheld = line_answers.not_passed(dict(modelVerdict="OK", verdict="합격", fieldAssignment=dict(found, automaticPass=True)), "timeout")
+    assert field_evidence.complete(withheld["fieldAssignment"]), withheld
+    written |= {("sample", name) for name in withheld["fieldAssignment"]}
     assert listed(written, "sample") == set()
 
 

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import errno
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -56,6 +57,7 @@ class FolderRoute(APIRoute):
         return change
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/server/inspection-folders", route_class=FolderRoute)
 
 
@@ -333,10 +335,26 @@ def keep_mark(request, identifier, mark):
         db.execute("insert or ignore into output_marks select id,? from folders where id=?", (mark, identifier))
 
 
+class FolderNotConfirmed(ApiV2Error):
+    """``mark``: what the mark of the output folder says (``_mark_state``). Nothing new is put there."""
+
+    def __init__(self, mark):
+        super().__init__(409, "copy_folder_" + mark, MARK_ISSUES[mark])
+        self.mark = mark
+
+
 def confirmed(opened):
     """For new copies: raise unless ``opened`` is the registered output folder."""
     if opened.mark != CONFIRMED:
-        raise ApiV2Error(409, "copy_folder_" + opened.mark, MARK_ISSUES[opened.mark])
+        raise FolderNotConfirmed(opened.mark)
+
+
+def still_marked(opened, fd):
+    """Right before a file becomes visible in ``opened``: its mark is read once more, through ``fd``, the handle that the
+    rename uses. Raises as ``confirmed`` does when it says something else than when the folder was opened."""
+    now = _mark_state(opened.marks, fd)
+    if now != opened.mark:
+        raise FolderNotConfirmed(now)
 
 
 def overlap(source, dest):
@@ -608,6 +626,7 @@ def registry(request, *, migrate=True, preview=False):
                 source.backup(db)
         db.row_factory = sqlite3.Row
         db.execute("begin immediate")
+        first = not db.execute("select 1 from sqlite_schema where name='folders'").fetchone()
         db.execute("""create table if not exists folders(id text primary key, name text unique,
                    input text, output text, legacy integer not null)""")
         if "outputName" not in {col["name"] for col in db.execute("pragma table_info(folders)")}:
@@ -617,6 +636,12 @@ def registry(request, *, migrate=True, preview=False):
         # A finished inspection keeps the name its copies were sorted under.
         db.execute("create table if not exists former_names(name text not null, folder_id text not null, at real not null)")
         db.execute("create table if not exists migration(id integer primary key)")
+        # Which folders the photos of a project were imported from, by the identity of the folder. Imports before
+        # ``training_recorded.at`` were not recorded. Every import opens this registry, so a new one has missed none.
+        db.execute("""create table if not exists training_inputs(project text not null, identity text not null,
+                   at real not null, primary key(project, identity))""")
+        db.execute("create table if not exists training_recorded(id integer primary key, at real not null)")
+        db.execute("insert or ignore into training_recorded values(1,?)", (0 if first else time.time(),))
         db.execute("""create table if not exists audit(at real, actor text, event text,
                    folder_id text, previous text, current text)""")
         db.execute("""create table if not exists roots(id text primary key, path text unique not null,
@@ -852,6 +877,26 @@ def _check_label_input(projects, path, opened, saved):
         raise ApiV2Error(412, "folder_changed", "등록한 입력 폴더가 바뀌었습니다. 이름표를 가져오려면 경로를 확인하고 다시 등록하십시오.")
 
 
+def record_import(request, project, options, jid):
+    """Photos of this project now come from this folder. Called while the import still claims the registration, after
+    ``label_input`` has compared the opened folder with its saved identity; also when the import raised after it had
+    stored its photos. The stored job tells how many it added. Never changes how the import ends."""
+    from . import store
+    if request is None:
+        return      # an upload
+    try:
+        try:
+            if not store.job_entry(project, jid).get("added"):
+                return      # no photo was added, as by labels for photos the project had
+        except ApiV2Error:
+            return      # a preview, or an import that stored nothing
+        with registry(request) as db:
+            db.execute("""insert or ignore into training_inputs select ?, l.identity, ? from label_inputs l
+                       join folders f on f.id=l.folder_id where f.name=?""", (project["id"], time.time(), options.folder))
+    except (ApiV2Error, OSError, sqlite3.Error):
+        logger.exception("The folder of a finished import could not be recorded")
+
+
 @contextmanager
 def label_input(request, project, name, *, preview=False):
     """Open the same scoped source for a direct import or either assistant approval.
@@ -887,6 +932,7 @@ class OpenedFolder(tuple):
     registered one (``_mark_state``)."""
     registration = None
     mark = None
+    marks = None   # what the mark is compared with (``_marks``)
 
 
 @contextmanager
@@ -919,7 +965,7 @@ def registered(request, kind, name, *, db=None, preview=False, use=None, former=
                                                                       own=own_folders(request))))
         opened.registration = row["id"]
         if marks is not None:
-            opened.mark = _mark_state(marks, opened[1])
+            opened.marks, opened.mark = marks, _mark_state(marks, opened[1])
             if opened.mark == CONFIRMED and marks[0] is None and db is None and not preview:
                 keep_mark(request, row["id"], read_mark(opened[1]))
         expected = approved_folders.get()

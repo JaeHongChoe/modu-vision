@@ -363,12 +363,13 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
         plant.restarted(lambda: None)
         begin = len(rounds)
         until(lambda: len(rounds) >= begin + 3, 60)
-        until(lambda: plant.folder(odd) == REVIEW and receiver.verdicts(odd.run)[-1] == "재검", 30)
+        # ``moved`` notes a file after it has moved, so the folder alone does not say that the note is written.
+        until(lambda: moves and plant.folder(odd) == REVIEW and receiver.verdicts(odd.run)[-1] == "재검", 30)
         plant.refused(odd, unstarted.START)
     plant.works(plant.other)
     assert set(moves) == {REVIEW} and receiver.verdicts(odd.run)[before:] == ["재검"], (moves, rounds)
     broken.clear()
-    until(lambda: plant.folder(odd) == PASS and receiver.verdicts(odd.run)[-1] == "합격", 30)
+    until(lambda: len(moves) > 1 and plant.folder(odd) == PASS and receiver.verdicts(odd.run)[-1] == "합격", 30)
     assert moves == [REVIEW, PASS] and receiver.verdicts(odd.run)[before:] == ["재검", "합격"]
     plant.works(odd)
 

@@ -79,6 +79,7 @@
 | `PUT /api/v2/projects/{project_id}/inference-keys/{kid}` | 직접 사용 | destructive | — | 구성원 | manage | 생산 라인 이름과 사진 도착 감시는 작업자가 직접 설정합니다. |
 | `POST /api/v2/projects/{project_id}/inference-keys/{kid}/resume` | 직접 사용 | direct | — | 구성원 | manage | 운영 모델을 확인한 후 담당자가 라인 입력을 재개합니다. |
 | `GET /api/v2/projects/{project_id}/inspection-folders` | `inspection_folders` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/inspection-folders/photos` | 직접 사용 | read | — | 구성원 | read | 검사를 시작하기 전에 고른 폴더의 사진 수는 시작 화면이 직접 읽습니다. |
 | `GET /api/v2/projects/{project_id}/inspection-region` | `inspection_region` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/inspection-region` | 직접 사용 | direct | — | 구성원 | manage | 검사 영역과 가릴 영역은 담당자가 사진 위에 직접 그리고 사유를 적습니다. |
 | `GET /api/v2/projects/{project_id}/inspections` | `list_inspections` | read | — | 구성원 | read | — |
@@ -93,6 +94,7 @@
 | `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/decision` | `review_inspection` | write | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/explanation` | 직접 사용 | read | — | 구성원 | read | 검사자가 재검 화면에서 모델이 본 곳의 지도를 켭니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/explanation.png` | 직접 사용 | read | — | 구성원 | read | 검사자가 재검 화면에서 모델이 본 곳의 지도 그림을 겹쳐 봅니다. |
+| `POST /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/handled` | 직접 사용 | direct | — | 구성원 | inspect | 사진이 없어 판정할 수 없는 기록입니다. 부품을 어떻게 처리했는지 아는 사람이 화면에서 직접 닫습니다. |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/image` | `inspection_image` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/pixels/{bx}/{by}.png` | 직접 사용 | read | — | 구성원 | read | 작업자가 화면의 사진 보기에서 포인터 아래 픽셀 값을 읽습니다. |
 | `PUT /api/v2/projects/{project_id}/inspections/{jid}/photos/{pid}/regions/{index}/decision` | `review_region` | write | 필수 | 구성원 | inspect | — |
@@ -126,6 +128,7 @@
 | `POST /api/v2/projects/{project_id}/labels` | `create_label` | write | 필수 | 구성원 | label | — |
 | `DELETE /api/v2/projects/{project_id}/labels/{label}` | 직접 사용 | destructive | — | 구성원 | operate | 도우미는 이름표를 쿼리로 받는 delete_label을 사용합니다. |
 | `PATCH /api/v2/projects/{project_id}/labels/{label}` | 직접 사용 | write | — | 구성원 | label | 도우미는 이름표를 쿼리로 받는 rename_label을 사용합니다. |
+| `POST /api/v2/projects/{project_id}/line-answers/not-delivered` | 직접 사용 | direct | — | 구성원 | operate | 생산 장비가 전용 키로 합격 답을 제어기에 전달하지 못했다고 알립니다. |
 | `POST /api/v2/projects/{project_id}/line-commissioning` | 직접 사용 | direct | — | 구성원 | operate | 라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation` | `confirm_line` | verdict | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo` | 직접 사용 | read | — | 구성원 | read | 작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다. |
@@ -135,7 +138,7 @@
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
 | `PATCH /api/v2/projects/{project_id}/models/{model_id}` | `describe_model` | write | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration` | `acceleration_status` | read | — | 구성원 | read | — |
-| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 가속 실행의 적용과 해제는 프로젝트 담당자가 확인 결과를 보고 화면에서 직접 정합니다. |
+| `PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration` | 직접 사용 | write | — | 구성원 | manage | 이전 버전에서 남은 가속 실행 적용 기록은 프로젝트 담당자가 화면에서 직접 지웁니다. |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks` | 직접 사용 | direct | — | 구성원 | operate | 동등성 확인은 서버의 처리 장치를 오래 쓰므로 작업자가 화면에서 직접 시작합니다. |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}` | `acceleration_check` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks/{check_id}/cancel` | 직접 사용 | direct | — | 구성원 | operate | 진행 중인 동등성 확인은 작업자가 화면에서 직접 취소합니다. |
@@ -293,5 +296,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 288개 중 도구 178개.
+전체 291개 중 도구 178개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

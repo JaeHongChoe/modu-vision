@@ -55,6 +55,7 @@ it('찾지 못한 사본이 함께 있으면 그 제목을 두고 두 사실을 
 const TITLE = {
   withdrawn: '합격을 거둔 사진의 사본을 확인하십시오',
   found: '합격 폴더에 합격 기록이 없는 사본이 있었습니다',
+  replaced: '합격 폴더에 판정한 사진과 내용이 다른 파일이 있었습니다',
   unlisted: '합격 폴더에 기록과 맞지 않는 파일이 있습니다',
   unclear: '합격 사본이 만들어졌는지 확인하십시오',
   elsewhere: '합격 사진의 사본이 합격 폴더에 없습니다',
@@ -68,6 +69,7 @@ const FINDINGS = [
   ['released', TITLE.withdrawn],
   ['unconfirmed', TITLE.withdrawn],
   ['found', TITLE.found],
+  ['replaced', TITLE.replaced],
   ['unlisted', TITLE.unlisted],
   ['foreign', TITLE.unlisted],
   ['unclear', TITLE.unclear],
@@ -129,6 +131,34 @@ it('폴더를 확인하다가 찾은 사본은 어디에서 어디로 옮겼는�
   expect(rows[2]).toContain('옮기기 전에 합격 폴더에서 없어짐');
   expect(rows[3]).toContain('지금 불합격 폴더, 기록에는 합격 폴더');
   expect(rows[3]).toContain('불합격/part.png');
+});
+
+it('사본의 이름으로 있던 다른 파일은 옮긴 자리와 합격 폴더에서 쓰던 이름을 말하고, 담당자가 기록할 수 있다', () => {
+  const shown = show({
+    replaced: 1,
+    items: [
+      {
+        run: 'abcdef0123',
+        photoId: 3,
+        name: 'part.png',
+        folder: 'out',
+        at: '',
+        state: 'replaced',
+        finding: 1,
+        place: '불합격',
+        file: '불합격/합격에서_옮김-part.png',
+        other: 'part.png',
+      },
+    ],
+  });
+  expect(shown).toContain('합격 폴더에 있던 파일 1개는 내용이 판정한 사진과 다릅니다.');
+  const row = shown.split('<li>')[1];
+  expect(row).toContain('판정한 사진과 내용이 다른 파일');
+  expect(row).toContain('합격 폴더에서 불합격 폴더로 옮김');
+  expect(row).toContain('불합격/합격에서_옮김-part.png');
+  expect(row).toContain('합격 폴더에서의 이름: part.png');
+  expect(row).not.toContain('둘 다 남겼습니다');
+  expect(row).toContain('확인 내용 기록');
 });
 
 it('비교하지 못한 폴더와 검사는 언제부터인지와 까닭, 할 일을 말한다', () => {

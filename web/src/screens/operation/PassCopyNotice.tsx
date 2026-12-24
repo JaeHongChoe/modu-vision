@@ -23,6 +23,7 @@ const STATE: Record<PassCopyIssue['state'], string> = {
   found: M.stateFound,
   elsewhere: M.stateElsewhere,
   foreign: M.stateForeign,
+  replaced: M.stateReplaced,
   unlisted: M.stateUnlisted,
 };
 /** 서버가 옮길 수 없어, 사람이 꺼냈다고 밝혀야 기록할 수 있는 사본 */
@@ -34,7 +35,7 @@ const byHand = (item: PassCopyIssue) =>
 const whereabouts = (item: PassCopyIssue) =>
   item.state === 'foreign' || item.state === 'unlisted'
     ? null
-    : item.state === 'found'
+    : item.state === 'found' || item.state === 'replaced'
       ? item.place === '합격'
         ? M.foundInPlace
         : item.place
@@ -47,27 +48,29 @@ const whereabouts = (item: PassCopyIssue) =>
           : null;
 /**
  * 제목은 사람이 가장 먼저 처리해야 할 일을 말한다. 합격을 거둔 부품이 넘어갔을 수 있는 것, 합격 기록 없이 합격 폴더에
- * 있던 것, 기록에 없는 합격 사본, 합격 사본이 만들어졌는지 모르는 것, 합격 사본이 다른 폴더에 있는 것, 서버가 다시 옮기는
- * 것, 아직 비교하지 못한 것의 순서다.
+ * 있던 것, 사본의 이름으로 합격 폴더에 있던 다른 파일, 기록에 없는 합격 사본, 합격 사본이 만들어졌는지 모르는 것, 합격
+ * 사본이 다른 폴더에 있는 것, 서버가 다시 옮기는 것, 아직 비교하지 못한 것의 순서다.
  */
 export const passCopyTitle = (issues: PassCopyIssues) =>
   issues.missing || issues.released || issues.unconfirmed
     ? M.title
     : issues.found
       ? M.titleFound
-      : issues.foreign || issues.unlisted
-        ? M.titleUnlisted
-        : issues.unclear
-          ? M.titleUnclear
-          : issues.elsewhere
-            ? M.titleElsewhere
-            : issues.waiting
-              ? M.titleWaiting
-              : issues.settingsUnreadSince
-                ? M.titleUnread
-                : issues.notCompared
-                  ? M.titleNotCompared
-                  : M.titleWaiting;
+      : issues.replaced
+        ? M.titleReplaced
+        : issues.foreign || issues.unlisted
+          ? M.titleUnlisted
+          : issues.unclear
+            ? M.titleUnclear
+            : issues.elsewhere
+              ? M.titleElsewhere
+              : issues.waiting
+                ? M.titleWaiting
+                : issues.settingsUnreadSince
+                  ? M.titleUnread
+                  : issues.notCompared
+                    ? M.titleNotCompared
+                    : M.titleWaiting;
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
 /** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있고, 한 사본에 확인할 일이 둘일 수 있다 */
@@ -173,9 +176,18 @@ export function PassCopyNotice({
   const found = issues.found ?? 0;
   const elsewhere = issues.elsewhere ?? 0;
   const foreign = issues.foreign ?? 0;
+  const replaced = issues.replaced ?? 0;
   const unlisted = issues.unlisted ?? 0;
   const forPerson =
-    issues.missing + released + unsure + unclear + found + elsewhere + foreign + unlisted;
+    issues.missing +
+    released +
+    unsure +
+    unclear +
+    found +
+    elsewhere +
+    foreign +
+    replaced +
+    unlisted;
   const notCompared = issues.notCompared;
   const shown = forPerson + issues.waiting;
   const unread = issues.settingsUnreadSince;
@@ -188,6 +200,7 @@ export function PassCopyNotice({
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
       {found > 0 && <p>{M.found(found)}</p>}
+      {replaced > 0 && <p>{M.replaced(replaced)}</p>}
       {unlisted > 0 && <p>{M.unlisted(unlisted)}</p>}
       {foreign > 0 && <p>{M.foreign(foreign)}</p>}
       {unclear > 0 && <p>{M.unclear(unclear)}</p>}
@@ -248,7 +261,11 @@ export function PassCopyNotice({
                 item.place && (
                   <div className="small folder-path">
                     {M.lies(folder(item), item.file)}
-                    {item.other && <div>{M.other(item.other)}</div>}
+                    {item.other && (
+                      <div>
+                        {item.state === 'replaced' ? M.wasNamed(item.other) : M.other(item.other)}
+                      </div>
+                    )}
                   </div>
                 )
               : (byHand(item) || item.state === 'unclear' || ofExport(item)) &&

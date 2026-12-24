@@ -99,7 +99,7 @@ TLS를 처리하는 역방향 프록시 뒤에서 `deploy/run --behind-proxy`로
 
 설치 시 `deploy/install-runtime auto`가 장치와 실행 환경을 확인합니다. `운영` → `모델` → `검사 실행 가속`에서 실제 판정 장치와 GPU를 쓸 수 없는 이유를 확인합니다. 학습용 GPU를 선택한 것만으로 검사도 GPU에서 실행된다고 판단하지 마십시오.
 
-CPU로 판정하도록 정한 설치는 `MV_INSPECTION_DEVICE=cpu`를 사용합니다. 장치가 바뀌면 이전 판정을 이어받지 못할 수 있습니다. [가속 전후의 판정 비교](administrator.md#검사-실행-가속)를 확인한 뒤 작업을 재개하십시오.
+CPU로 판정하도록 정한 설치는 `MV_INSPECTION_DEVICE=cpu`를 사용합니다. 장치가 바뀌면 이전 판정을 이어받지 못할 수 있습니다. [실행 방식에 따른 판정 비교](administrator.md#검사-실행-가속)를 확인한 뒤 작업을 재개하십시오.
 
 원문 위치 · `docs/deploy.md` → 검사 판정 장치(GPU)
 

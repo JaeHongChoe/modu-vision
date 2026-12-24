@@ -100,6 +100,7 @@ import {
   emptyDataset,
   extraPhotos,
 } from './sampleData';
+import { fakeInputs, withOwnOutput } from './folders';
 import { FOLDERS, FakeInspections, fakePackageBlob } from './inspection';
 import {
   buildFakeSegmentationResults,
@@ -480,6 +481,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             target: '합격',
             finding: 3,
           },
+          {
+            ...copy('replaced', 'run-live-3', 44, 'cam2-000044.png', '2026-12-01T05:13:00Z'),
+            file: '불합격/run-live-3-44-합격에서_옮김-cam2-000044.png',
+            place: '불합격',
+            other: 'run-live-3-44-cam2-000044.png',
+            finding: 4,
+          },
         ]
       : [];
     return [...few, ...many, ...found].filter((item) => !acknowledgedCopies.has(passCopyKey(item)));
@@ -498,6 +506,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       found: count('found'),
       elsewhere: count('elsewhere'),
       foreign: count('foreign'),
+      replaced: count('replaced'),
       unlisted: count('unlisted'),
       moved: 2,
       acknowledged: acknowledgedCopies.size,
@@ -2663,7 +2672,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           output: ['2라인 입고'],
           outputNames: { '2라인 입고': '출하 검사 결과' },
         };
-      return { input: [...FOLDERS.input], output: [...FOLDERS.output] };
+      const { input, output } = FOLDERS;
+      return {
+        input: [...input],
+        inputs: fakeInputs(input, output, access.role === 'admin'),
+        output: [...output],
+      };
     },
     async startInspection(projectId, source) {
       const r = rec(projectId);
@@ -2696,7 +2710,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       );
     },
     async getInspection(projectId, runId) {
-      return inspections.status(projectId, runId);
+      return withOwnOutput(await inspections.status(projectId, runId), FOLDERS.output);
     },
     async cancelInspection(projectId, runId) {
       return inspections.cancel(projectId, runId);
@@ -2715,6 +2729,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         inspections.decideElsewhere(projectId, runId, rowId, 'NG');
       }
       return inspections.decide(projectId, runId, rowId, decision, guard);
+    },
+    async closeInspectionRecord(projectId, runId, rowId, note) {
+      await sleep(80 / opts.speedUp);
+      return inspections.close(projectId, runId, rowId, note);
     },
     async settleInspection(projectId, runId, rowId, decision, reason, guard) {
       await sleep(80 / opts.speedUp);

@@ -30,8 +30,9 @@ import { confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConf
 
 type Verdict = LineConfirmation['verdict'];
 type Change = { item: QueueItem; body: LineConfirmation };
-/** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다. */
-type Outcome = 'pending' | 'disagreed' | 'open' | null;
+/** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다.
+ *  저장한 양품 의견으로 판정이 바뀌지 않는 기록은 의견(또는 부품 확인)만 남는다. */
+type Outcome = 'pending' | 'disagreed' | 'open' | 'opinion' | 'checked' | null;
 
 /** 라인 사진은 검사 묶음의 행 번호가 없다. 배정과 판정은 같은 결정 번호로 다시 대조한다. */
 export function LineReview({ project, decisionId }: { project: Project; decisionId: string }) {
@@ -81,11 +82,16 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       // 방금 확정한 사진은 대기 목록에서 사라진다. 되돌릴 때에는 저장된 판정의 번호를 쓴다.
       const latest = result.overrideHistory.at(-1);
       // 다른 사람의 불합격이 남아 있는 기록의 합격도 확정이 아니라 다른 의견으로 기록된다.
-      const outcome: Outcome = result.reasons.includes('second_check_pending')
-        ? 'pending'
-        : latest?.secondCheck === 'disagreed' || latest?.event === 'disagreement'
+      const outcome: Outcome =
+        latest?.secondCheck === 'disagreed' || latest?.event === 'disagreement'
           ? 'disagreed'
-          : null;
+          : body.verdict === 'OK' && latest?.opinion === 'OK'
+            ? latest.partChecked
+              ? 'checked'
+              : 'opinion'
+            : result.reasons.includes('second_check_pending')
+              ? 'pending'
+              : null;
       setSaved(
         body.verdict
           ? { item, outcome, body: { ...body, revision: result.overrideHistory.length } }
@@ -465,7 +471,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                           ? M.savedDisagreed
                           : saved.outcome === 'open'
                             ? carryNotice.recheckReason.settlement_open
-                            : M.saved(saved.body.verdict === 'OK')}
+                            : saved.outcome === 'opinion'
+                              ? M.savedOpinion
+                              : saved.outcome === 'checked'
+                                ? M.savedCheck
+                                : M.saved(saved.body.verdict === 'OK')}
                     </strong>
                   ) : null}
                 </div>

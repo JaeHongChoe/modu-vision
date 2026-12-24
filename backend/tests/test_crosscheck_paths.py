@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from backend.api.v2 import decision_records, field_evidence, inspection, line_inference, live_copies, store
+from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -30,6 +30,8 @@ from backend.tests.test_crosscheck_verdict import (
     terminal, upload)
 from backend.tests.test_getitune_journey import daemon, trained  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 # What a person states to pass a line record whose photo was not kept.
 PART_CHECKED = dict(partChecked=True, note="부품을 꺼내 직접 확인했습니다.")
@@ -610,12 +612,13 @@ def field(server, monkeypatch):  # noqa: F811
     """A detection project whose stand-in model has a frozen field configuration (as the product freezes it)."""
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_inspection_carry import held_worker, register_test_models
-    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_operating_model import mark_designated, stand_in_weights
 
     cfg = config("field")
     api, inspect, ledger_rows, directory, _ = held_worker(server, monkeypatch, cfg)
     base = "/api/v2/projects/" + directory.parent.name.rsplit("-", 1)[-1]
     register_test_models(server[0], base.rsplit("/", 1)[1], "field")
+    stand_in_weights({"models_dir": directory.parent / "models"}, "field")  # a pass names the files that judged it
     mark_designated(server[0].state.project_dir, base.rsplit("/", 1)[1], "field")
 
     def open_stream():
@@ -772,10 +775,24 @@ def test_disagreement_after_the_operating_model_changed_still_returns_the_photo_
 
 # ------------------------------------------------------------------ line: a resend after a person's reversal
 
+def sent_by_the_only_line(project):
+    """The line records written directly (``line_pass``) name the project's one line key as the input they came from, as
+    every record of a request does: a record that names none cannot be handed out again."""
+    from backend.api.v2 import line_keys
+
+    with line_keys.connect(Path(project["project_dir"]).parent) as db:
+        (key,), = db.execute("select id from keys where project=?", (project["id"],)).fetchall()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        for table, column in (("decisions", "body"), ("line_requests", "decision")):
+            db.execute(f"update mes.{table} set {column}=json_set({column},'$.lineKey',json_object('id',?,'name','')) "
+                       f"where json_extract({column},'$.source')='api'", (key,))
+
+
 def line_pass(project, monkeypatch, data, key):
     """One line request that the product answered with an automatic pass under open field evidence."""
     from backend.api.v2 import designation, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -785,14 +802,18 @@ def line_pass(project, monkeypatch, data, key):
         seed_catches(db, cfg, 97)
     digest = hashlib.sha256(data).hexdigest()
     fingerprint = json.dumps(["operating", "part.png", digest, 5.0])
-    assert line_inference.reserve(project, key, fingerprint) is None
+    taken = line_answers.take_request(project, key, fingerprint, None, owner="test", decision_id="line-pass", unproven=False,
+                                      only_key=lambda: True)
+    assert taken == (None, "line-pass", False)
     item = dict(decisionId="line-pass", source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                 modelId="model", modelVersion=None, policyVersion=None, name="part.png", photoHash=digest,
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
-                               rule_revision=state.get("passRuleRevision", 0))
+                               rule_revision=state.get("passRuleRevision", 0),
+                               region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,
+                               answering=False)
     return item
 
 
@@ -805,6 +826,7 @@ def test_line_resend_answers_the_current_decision_after_a_person_rejected_it(tea
     first = line_pass(project, monkeypatch, data, "part-1")
     assert first["verdict"] == "합격" and first["fieldAssignment"]["automaticPass"], (first["verdict"], first["reasons"])
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
 
     def resend():
         return api.post(base + "/models/operating/infer", files={"file": ("part.png", data, "image/png")},
@@ -824,14 +846,15 @@ def test_line_resend_answers_the_current_decision_after_a_person_rejected_it(tea
     assert answer["reasons"] == ["operator_decision"]
     assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격"
     assert answer["changedAfterFirstReply"]["firstReasons"] == ["OK"]
-    assert answer["changedAfterFirstReply"]["changedAt"] == answer["overrideHistory"][-1]["at"]
+    # A line is told that the answer changed, and not when a person changed it (ruling R3 of 2026-12-23).
+    assert changed.json()["overrideHistory"][-1]["at"] and answer["changedAfterFirstReply"]["changedAt"] is None
     # The person takes the reject back. A part that a person rejected does not return to the model's own
     # pass through an undo: the record waits for a person, and the resend says so.
     undone = api.put(base + "/line-decisions/line-pass/confirmation", json={"revision": 1, "verdict": None})
     assert undone.status_code == 200 and undone.json()["verdict"] == "재검", undone.text
     third = resend().json()
     assert third["verdict"] == "재검" and third["reasons"] == ["REVIEW"]
-    assert third["changedAfterFirstReply"]["firstVerdict"] == "합격" and len(third["overrideHistory"]) == 2
+    assert third["changedAfterFirstReply"]["firstVerdict"] == "합격" and "overrideHistory" not in third
     # A person looks at the part and passes it: that decision is the answer.
     # No photo of it was kept, so the pass states that the part itself was checked.
     bare = api.put(base + "/line-decisions/line-pass/confirmation", json={"revision": 2, "verdict": "OK"})
@@ -855,6 +878,7 @@ def test_line_resend_after_an_undone_reject_waits_for_a_person_once_someone_else
     data = png(dot=0)
     line_pass(project, monkeypatch, data, "part-1")
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
     confirmation = base + "/line-decisions/line-pass/confirmation"
 
     def resend():
@@ -877,7 +901,7 @@ def test_line_resend_after_an_undone_reject_waits_for_a_person_once_someone_else
     # The line is not told to pass a part that another person's reject still stands against.
     assert answer["decisionId"] == "line-pass" and answer["verdict"] == "재검"
     assert answer["reasons"] == ["REVIEW"] and answer["reasonDetails"]
-    assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격" and len(answer["overrideHistory"]) == 2
+    assert answer["changedAfterFirstReply"]["firstVerdict"] == "합격" and "overrideHistory" not in answer
 
     def stored():
         with decision_records.connection(store.v2_dir(project)) as db:

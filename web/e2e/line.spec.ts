@@ -9,6 +9,7 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   // 세 가지 방식이 모두 문장으로 설명된다
   await expect(page.getByText(/크기와 수정 시각이 정해진 시간 동안 바뀌지 않고/)).toBeVisible();
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();

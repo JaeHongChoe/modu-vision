@@ -1160,6 +1160,13 @@ export interface Api {
     decision: Exclude<InspectionVerdict, 'REVIEW'> | string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
+  /** 사진 없이 남은 기록을 부품 처리 내용과 함께 닫는다. 판정이 아니며 되돌릴 확정도 생기지 않는다. */
+  closeInspectionRecord(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    note: string,
+  ): Promise<InspectionRow>;
   /**
    * 담당자의 이견 정리: 이견이 있는 사진에 남길 판정과 그 사유를 기록한다. 판정과 사유는 판정 이력에 남는다.
    * 정리할 이견이 없으면 ApiError('nothing_to_settle').
