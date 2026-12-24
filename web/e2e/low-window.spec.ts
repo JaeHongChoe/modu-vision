@@ -322,6 +322,13 @@ for (const screen of SCREENS) {
     await wholly(settle.getByLabel('정리 사유'));
     await wholly(settle.getByRole('button', { name: '이견 정리 기록' }));
     await wholly(settle.getByRole('radio', { name: '합격', exact: true }));
+    // 마감한 사진의 이견이어서 마감 칸도 함께 있다. 브라우저의 막대가 없는 높이에서도 두 칸이 다 보인다
+    await page.setViewportSize({ width: screen[0], height: screen[1] });
+    await wholly(settle.getByRole('button', { name: '이견 정리 기록' }));
+    await wholly(settle.getByRole('radio', { name: '합격', exact: true }));
+    await wholly(page.getByRole('button', { name: '불합격으로 마감' }));
+    await wholly(parts(page).photo);
+    await size(page, screen);
     await settle.getByRole('radio', { name: '합격', exact: true }).check();
     await settle.getByLabel('정리 사유').fill('표면 얼룩으로 판단합니다.');
     await wholly(parts(page).photo);
@@ -332,3 +339,262 @@ for (const screen of SCREENS) {
     await wholly(settle.getByLabel('정리 사유'));
   });
 }
+
+/**
+ * 같은 자리를 다시 눌러 다른 판정이 되지 않는다(S166). 보통 사진에서 '합격으로 확정'이 놓이는 자리에는, 옆 칸이 어떤
+ * 상태이든 합격을 주는 단추 말고는 아무 단추도 겹치지 않는다. 기록하거나 되돌리는 단추를 하나하나 적지 않고 옆 칸과
+ * 마침 안내의 모든 단추를 모으므로, 나중에 생긴 단추도 함께 본다. 화면은 브라우저의 막대가 있을 때와 없을 때,
+ * 그 밖에 흔한 두 크기, 낮은 창의 경계 바로 위, 위아래로 쌓은 배치에서 잰다.
+ */
+const WINDOWS = [
+  ...SCREENS.flatMap(([w, h]) => [[w, h] as const, [w, h - 100] as const]),
+  [1440, 900],
+  [1600, 900],
+  [1366, 801],
+  [1000, 900],
+  [820, 1180],
+] as const;
+
+interface Spot {
+  name: string;
+  kind: 'pass' | 'choice' | 'other';
+  box: [number, number, number, number];
+}
+type Spots = Record<string, Spot[]>;
+
+/** 창의 크기마다 옆 칸과 마침 안내의 단추가 보이는 자리 (문서 기준: 왼쪽, 위, 오른쪽, 아래) */
+async function spots(page: Page): Promise<Spots> {
+  const before = page.viewportSize()!;
+  const out: Spots = {};
+  for (const [width, height] of WINDOWS) {
+    await page.setViewportSize({ width, height });
+    out[`${width}×${height}`] = await page.evaluate(async () => {
+      // 창에 맞춘 높이가 자리 잡을 때까지
+      for (let same = 0, last = ''; same < 6;) {
+        await new Promise(requestAnimationFrame);
+        const now = [
+          ...document.querySelectorAll('.review-image, .review-side, .review-side button'),
+        ]
+          .map((n) => JSON.stringify(n.getBoundingClientRect()))
+          .join();
+        same = now === last ? same + 1 : 0;
+        last = now;
+      }
+      const found = document.querySelectorAll<HTMLButtonElement>(
+        '.review-side button, .review-done button',
+      );
+      return [...found].flatMap((button) => {
+        const b = button.getBoundingClientRect();
+        let [left, top, right, bottom] = [b.left, b.top, b.right, b.bottom];
+        // 스크롤 칸 밖으로 잘린 부분은 누를 수 없다
+        for (let p = button.parentElement; p && p !== document.body; p = p.parentElement) {
+          if (getComputedStyle(p).overflowY === 'visible') continue;
+          const c = p.getBoundingClientRect();
+          left = Math.max(left, c.left);
+          top = Math.max(top, c.top);
+          right = Math.min(right, c.right);
+          bottom = Math.min(bottom, c.bottom);
+        }
+        if (right - left < 1 || bottom - top < 1) return [];
+        const settle = button.closest('.settle-form');
+        const pass =
+          button.matches('.decide-btn.pass') ||
+          (button.type === 'submit' &&
+            !!settle?.querySelector<HTMLInputElement>('input[value="OK"]')?.checked);
+        return [
+          {
+            name: (button.getAttribute('aria-label') ?? button.innerText).replace(/\s+/g, ' '),
+            kind: pass
+              ? ('pass' as const)
+              : button.matches('.kind')
+                ? ('choice' as const)
+                : 'other',
+            box: [left, top + scrollY, right, bottom + scrollY].map(
+              (n) => Math.round(n * 10) / 10,
+            ) as [number, number, number, number],
+          },
+        ];
+      });
+    });
+  }
+  await page.setViewportSize(before);
+  return out;
+}
+
+/** 목록을 처음까지, 그다음 끝까지 넘기며 찾는다 (확정하면 목록에서의 자리가 바뀔 수 있다) */
+async function seek(page: Page, found: () => Promise<boolean>) {
+  for (const key of ['[', ']'])
+    for (let i = 0; i < 40 && !(await found()); i++) await page.keyboard.press(key);
+  expect(await found()).toBe(true);
+}
+
+/** state에서 passes의 합격 자리와 겹친 단추. 하나도 없어야 한다. */
+function onPass(state: string, now: Spots, passes: Spots): string[] {
+  return Object.entries(now).flatMap(([size, list]) => {
+    const pass = passes[size]!.find((s) => s.kind === 'pass');
+    if (!pass) return [`${size} ${state}: 보통 사진에 합격 단추가 없다`];
+    const [l, t, r, b] = pass.box;
+    return list
+      .filter((s) => s.kind === 'other')
+      .filter(
+        ({ box }) =>
+          Math.min(r, box[2]) - Math.max(l, box[0]) > 1 &&
+          Math.min(b, box[3]) - Math.max(t, box[1]) > 1,
+      )
+      .map((s) => `${size} ${state}: ${s.name} ${s.box.join(',')} / 합격 ${pass.box.join(',')}`);
+  });
+}
+
+const names = (now: Spots) => Object.values(now).map((list) => list.map((s) => s.name).join('|'));
+
+test('합격의 자리: 마감 칸, 되돌리기, 마침 안내의 단추가 겹치지 않는다', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await startRun(page, '&record=auto-pass-open');
+  await page.getByRole('button', { name: '확인 시작' }).first().click();
+  const p = parts(page);
+  const reason = page.getByLabel('처리 불가 사유');
+  const undo = page.getByRole('button', { name: /^확정 되돌리기/ });
+  await reason.waitFor();
+  const failed = await p.heading.innerText();
+  const closure = await spots(page);
+  for (const list of names(closure)) expect(list).toContain('불합격으로 마감');
+
+  await toOrdinaryPhoto(page);
+  const ordinary = await spots(page);
+  const found = onPass('마감 칸', closure, ordinary);
+
+  const back = (no: string) => seek(page, async () => (await p.heading.innerText()) === no);
+  // 아직 확정하지 않은 보통 사진
+  const pending = () =>
+    seek(page, async () => (await p.pass.isVisible()) && (await undo.count()) === 0);
+  await back(failed);
+  await reason.fill('파일 손상');
+  await page.getByRole('button', { name: '불합격으로 마감' }).click();
+  await expect(p.last).toContainText(`${failed} · `);
+  // 마감한 직후의 보통 사진: 방금 확정 줄의 되돌리기가 있다
+  await seek(page, () => p.pass.isVisible());
+  found.push(...onPass('방금 확정 줄', await spots(page), ordinary));
+
+  // 마감한 사진을 다시 열면 판정 단추가 없다: 방금 확정 줄이 있을 때와 닫은 뒤
+  await back(failed);
+  await undo.waitFor();
+  found.push(...onPass('마감한 사진', await spots(page), ordinary));
+  await p.last.getByRole('button', { name: '닫기' }).click();
+  await undo.waitFor();
+  const closed = await spots(page);
+  for (const list of names(closed)) expect(list).toContain('확정 되돌리기');
+  found.push(...onPass('마감한 사진, 방금 확정 줄 없음', closed, ordinary));
+
+  // 불합격으로 확정한 사진을 다시 연다
+  await pending();
+  const rejected = await p.heading.innerText();
+  await confirmKey(page, 'f');
+  await expect(p.last).toContainText(`${rejected} · `);
+  await p.last.getByRole('button', { name: '닫기' }).click();
+  await back(rejected);
+  await undo.waitFor();
+  found.push(...onPass('확정한 사진', await spots(page), ordinary));
+
+  // 마침 안내
+  const done = page.locator('.review-done');
+  await pending();
+  for (let i = 0; i < 40 && !(await done.isVisible()); i++) {
+    const now = await p.heading.innerText();
+    await page.locator('.review[data-confirm-photo]').waitFor();
+    if (await reason.isVisible()) {
+      await reason.fill('파일 손상');
+      await page.getByRole('button', { name: '불합격으로 마감' }).click();
+    } else await confirmKey(page, 'f');
+    await expect(p.last).toContainText(`${now} · `);
+  }
+  await expect(done).toBeVisible();
+  found.push(...onPass('마침 안내', await spots(page), ordinary));
+  expect(found).toEqual([]);
+});
+
+test('합격의 자리: 표시된 영역과 이견 정리의 단추가 겹치지 않는다', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await startRun(page, ',decided-elsewhere');
+  await page.getByRole('button', { name: '확인 시작' }).first().click();
+  await page.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
+  await page.getByRole('button', { name: '불합격으로 마감' }).click();
+  await toOrdinaryPhoto(page);
+  const ordinary = await spots(page);
+  await page.keyboard.press('Escape');
+
+  // 다른 사람이 확정한 사진에 다른 의견을 기록하면 정리할 이견이 된다
+  await page
+    .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
+    .getByRole('button')
+    .click();
+  const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
+  await record.waitFor();
+  const found = onPass('다른 사람이 확정한 사진', await spots(page), ordinary);
+  await record.click();
+  found.push(...onPass('다른 의견의 두 번째 누름', await spots(page), ordinary));
+  await record.click();
+  const settle = page.getByRole('form', { name: '이견 정리' });
+  await settle.getByLabel('정리 사유').fill('표면 얼룩으로 판단합니다.');
+  for (const choice of ['불합격', '합격']) {
+    await settle.getByRole('radio', { name: choice, exact: true }).check();
+    const now = await spots(page);
+    for (const list of names(now)) expect(list).toContain('이견 정리 기록');
+    found.push(...onPass(`이견 정리, ${choice}`, now, ordinary));
+  }
+  await settle.getByRole('radio', { name: '불합격', exact: true }).check();
+  await settle.getByRole('button', { name: '이견 정리 기록' }).click();
+  await settle.waitFor({ state: 'detached' });
+  found.push(...onPass('이견을 정리한 뒤', await spots(page), ordinary));
+
+  // 두 번째 검사의 표시된 영역
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await startRun(page, '');
+  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: /^자동 검사 후/ }).waitFor();
+  await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
+  await page.getByRole('button', { name: /^9번 / }).click();
+  const areas = page.getByRole('button', { name: '영역 2 해제', exact: true });
+  await areas.waitFor();
+  const marked = await spots(page);
+  for (const list of names(marked)) expect(list).toContain('영역 2 해제');
+  // 같은 검사의 사진이므로 이 사진의 합격 자리와, 영역이 없는 앞 검사의 합격 자리에 함께 견준다
+  found.push(...onPass('표시된 영역', marked, marked), ...onPass('표시된 영역', marked, ordinary));
+  expect(found).toEqual([]);
+});
+
+test('합격의 자리: 종류를 고르는 검사에서 종류가 넷이든 열둘이든 다른 단추가 겹치지 않는다', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await startRun(page, '&record=auto-pass-open');
+  await page.getByRole('button', { name: '확인 시작' }).first().click();
+  await toOrdinaryPhoto(page);
+  const ordinary = await spots(page);
+
+  // 방금 확정 줄의 되돌리기까지 함께 있는, 단추가 가장 많은 때를 잰다
+  await confirmKey(page, 'f');
+  await page.getByRole('button', { name: /^확정 되돌리기/ }).waitFor();
+  await toOrdinaryPhoto(page);
+  const found: string[] = [];
+  for (const count of [4, 12]) {
+    // 종류를 고르는 검사의 단추 묶음과 같은 모양으로 바꾸어 자리만 잰다 (예시 자료에는 그런 검사가 없다)
+    await page.locator('.decide-buttons').evaluate((group, n) => {
+      const [first] = group.querySelectorAll('button');
+      while (group.children.length < n) group.append(first!.cloneNode(true));
+      [...group.querySelectorAll('button')].forEach((button, i) => {
+        button.className = 'btn decide-btn kind';
+        button.setAttribute('aria-label', `종류 확정 · 불량 종류 ${i + 1}`);
+        button.querySelector('span')!.textContent = `분류 · 불량 종류 ${i + 1}`;
+      });
+    }, count);
+    const now = await spots(page);
+    for (const list of names(now)) expect(list).toContain('불량 종류 4');
+    found.push(...onPass(`종류 ${count}`, now, ordinary));
+  }
+  expect(found).toEqual([]);
+});

@@ -348,6 +348,8 @@ main:has(.inspection .review-grid) {
   --side-w: 340px;
   --side-pad: var(--s-5);
   --done-h: 188px;
+  /* 확정 단추 한 줄의 높이 이상 */
+  --decide-h: 64px;
 }
 @media (min-width: 1061px), (min-width: 600px) and (max-height: 600px) {
   main:has(.inspection .review-grid) {
@@ -443,6 +445,19 @@ main:has(.inspection .review-grid) {
     flex: none;
     /* 두 번째 누름을 기다리는 단추의 바깥 테두리가 잘리지 않게 */
     overflow: visible;
+  }
+  /* 확정 단추도 마감 칸도 없는 사진(이미 마감한 사진): 그 자리를 비워 두어 되돌리기 단추가 합격의 자리로 내려오지 않는다. */
+  .review
+    .review-side:has(> .review-info)
+    > .review-decide:not(
+      .review-check,
+      :has(> .decide-buttons),
+      :has(> form:not(.settle-form))
+    )::after {
+    content: '';
+    order: 8;
+    flex: none;
+    height: var(--decide-h);
   }
   /* 종류를 고르는 검사: 종류가 아주 많으면 단추 묶음 안에서 스크롤한다 */
   .review .review-side:has(> .review-info) > .review-decide > .decide-buttons:has(.kind) {
@@ -576,6 +591,17 @@ main:has(.inspection .review-grid) {
   .review-side:has(> .review-info) > .review-decide {
     order: -3;
   }
+  /* 이미 마감한 사진: 여기서는 확정 단추의 자리가 맨 위다 */
+  .review-side:has(> .review-info)
+    > .review-decide:not(
+      .review-check,
+      :has(> .decide-buttons),
+      :has(> form:not(.settle-form))
+    )::before {
+    content: '';
+    display: block;
+    height: var(--decide-h);
+  }
   .review-side:has(> .review-info) > .review-last,
   .review-side > .carry-panel {
     order: -2;
@@ -609,6 +635,7 @@ main:has(.inspection .review-grid) {
     line-height: 20px;
   }
   .review {
+    --decide-h: 48px;
     gap: var(--s-2);
   }
   .review > .review-notes:not(:has(*)) {
@@ -638,6 +665,50 @@ main:has(.inspection .review-grid) {
     display: none;
   }
 }
+/* 처리하지 못한 사진의 마감: 창의 크기와 관계없이 단추는 오른쪽, 곧 다른 사진에서 '불합격으로 확정'이 있는 쪽에 있다.
+   왼쪽에 두면 같은 자리를 다시 누를 때 다음 사진이 합격이 된다. */
+.review .review-decide > form:not(.settle-form) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.review .review-decide > form:not(.settle-form) > :not(.field, .field + div) {
+  grid-column: 1 / -1;
+}
+/* 이견 정리: 마감 칸과 함께 있어도 단추까지 스크롤하지 않고 보이도록 사유와 단추를 한 줄에 둔다. */
+@media (max-height: 1100px) {
+  .review .settle-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: var(--s-1) var(--s-2);
+  }
+  .review .settle-form > :not(.field, .field + div, .form-error + div) {
+    grid-column: 1 / -1;
+  }
+  .review .settle-form .field {
+    gap: var(--s-1);
+  }
+  .review .settle-form textarea {
+    height: 40px;
+    min-height: 0;
+    padding-block: var(--s-1);
+  }
+  .review .settle-form > p.muted,
+  .review .settle-form .field > .muted {
+    display: none;
+  }
+  .review .settle-form fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .review .settle-form legend {
+    float: left;
+    padding: 0;
+  }
+}
 /* 영역 확인이 있는 사진: 파일 이름, 자동 판정, 재검 이유가 단축키 안내에 밀려 가려지지 않게 한다. */
 @media (max-height: 1000px) {
   .review .review-side:has(> .carry-panel) > .review-key-help {
@@ -658,36 +729,16 @@ main:has(.inspection .review-grid) {
   .review .carry-panel .review-regions > li {
     padding-block: var(--s-1);
   }
-  .review :is(.review-decide > form, .settle-form) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
+  .review .review-decide > form:not(.settle-form) {
     gap: var(--s-1) var(--s-2);
   }
-  .review :is(.review-decide > form, .settle-form) > :not(.field, .field + div, .form-error + div) {
-    grid-column: 1 / -1;
-  }
-  .review :is(.review-decide > form, .settle-form) .field {
+  .review .review-decide > form:not(.settle-form) .field {
     gap: var(--s-1);
   }
-  .review :is(.review-decide > form, .settle-form) textarea {
+  .review .review-decide > form:not(.settle-form) textarea {
     height: 40px;
     min-height: 0;
     padding-block: var(--s-1);
-  }
-  .review .settle-form > p.muted,
-  .review .settle-form .field > .muted {
-    display: none;
-  }
-  .review .settle-form fieldset {
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  .review .settle-form legend {
-    float: left;
-    padding: 0;
   }
 }
 /* 더 낮은 창(화면 배율 125%와 150%): 순서 설명은 위치 표시(이전·다음 사이)의 풀이말로 남고, 경고는 그대로 보인다. */
