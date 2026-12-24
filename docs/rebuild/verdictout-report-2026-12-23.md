@@ -1511,6 +1511,8 @@ All four marks of the corpus (F1 to F4) and the marks of J6-1, J6-4, J6-5, J6-6,
 
 **The difference on purpose is gone, as you preferred.** I see no reason against it. An entry nobody can read is a word of nobody against passing. One person's good is a different opinion about it, and a settlement with two people's good ends it. The generated line test found one case the first commit had left open: a reject with a damaged key was still the word of the person it names, so that person could take it back alone. `3da79af0f` makes it nobody's as well. The author then needs a manager, which costs a step only where a record is damaged.
 
+**The stricter form of the line branch is taken** (`8d335fffb`, seven lines of `test_the_later_recovery_preserves_a_known_line_reject`, as they are): the ledger is asked as well, before the request is sent again. All three cases pass on this head. After the recovery and one person's good both the ledger and the request sent again say 재검. No further repair was needed, so the line branch can drop its mark when it takes this head.
+
 ### One count at the end of a start, and what a decision changes (R117, J21)
 
 `summarize(rows)` stays the definition of the count: a function of all records of a rule. `field_tally.py` keeps the same count by its parts: what the count reads of a record, the photos that make one unit (their bundle and the ones it is linked with, the same bytes, the same lot), what a unit counts for, and the sums. A decision changes its record, the unit of that record and the sums.
@@ -1590,7 +1592,11 @@ Lane, head and counts. Every failure was looked at; each is named here with the 
 | server | before `a03a0ca72` | opinions, agreements, re-check 5, the second cross-check | 214 passed, 3 expected failures, 1 failed: `test_failed_source_read_is_not_evidence_of_a_standing_pass`, ended by `a03a0ca72` |
 | server | `88dd78c25` | the generated line test, whole, and the case of `test_field_evidence.py` | 27 passed |
 | hosted 51519867121 | `b5977664a` | the list of the round, 45 files | 1,843 passed, 56 expected failures, 12 skipped, 22 failed |
+| server | `b1fb51849` | the five cases that `5611de701` and `091f629dc` end, and the others of those two tests | 44 passed |
+| server | `8d335fffb` | re-check 6, whole, with the stricter form | 20 passed, 5 expected failures |
+| server | `a03a0ca72` | the files whose tests replace a function this round changed, and the one file the hosted lane leaves out (5 passed) | stopped by its time limit of 50 minutes at 364 of 443, none failed; the rest is in the last hosted run |
+| hosted 51531954445 | `b1fb51849` | the list of the round and the files above, 51 files | no result: the hosted machine was shut down after 73 minutes; repeated in two parts, see below |
 
-The 22 of the hosted run: 15 of the generated line test (its set-up and expectations, `3da79af0f` and `88dd78c25`), the case of `test_field_evidence.py` (`88dd78c25`), `test_failed_source_read_is_not_evidence_of_a_standing_pass` (`a03a0ca72`), three cases of the enumeration (`091f629dc`), and two of `test_every_value_in_the_assignment_reads_the_same_everywhere`. Those two were a fault of the new code: a look for the records of a name that is no rule's raised (`5611de701`). In the product the count only takes names of rules, so I found no way there without a caller like that test.
+The 22 of the hosted run 51519867121: 15 of the generated line test (its set-up and expectations, `3da79af0f` and `88dd78c25`), the case of `test_field_evidence.py` (`88dd78c25`), `test_failed_source_read_is_not_evidence_of_a_standing_pass` (`a03a0ca72`), three cases of the enumeration (`091f629dc`), and two of `test_every_value_in_the_assignment_reads_the_same_everywhere`. Those two were a fault of the new code: a look for the records of a name that is no rule's raised (`5611de701`). In the product the count only takes names of rules, so I found no way there without a caller like that test.
 
 The final run of the whole list is named in the last paragraph of this section.
