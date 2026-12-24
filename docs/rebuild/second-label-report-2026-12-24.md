@@ -1,14 +1,14 @@
 # The second person for labels, and the request to change a label (2026-12-24)
 
-Branch `JaeHongChoe/fx-secondlabel-1`, on top of `JaeHongChoe/ft-labelask-1` at 665c57706. First half (sections 1 to 5, at 8b383f74c): rows S283, S284, S286, S287, S288, S297 and S298. After the examiner's entry: section 6. Second half (sections 7 to 12): rows S193, S289, S295, S296, S299 and the expert's answer of S297. Nothing was merged or pushed to `main`.
+Branch `JaeHongChoe/fx-secondlabel-1`, on top of `JaeHongChoe/ft-labelask-1` at 665c57706. First half (sections 1 to 5, at 8b383f74c): rows S283, S284, S286, S287, S288, S297 and S298. After the examiner's entry: section 6. Second half (sections 7 to 11): rows S193, S289, S295, S296, S299 and the expert's answer of S297. After the examination of the second half: section 12, with rows S355 and S356; where it differs from an earlier section, section 12 counts. Nothing was merged or pushed to `main`.
 
 Two people look at a label in two places. In the *second check* (`두 사람 확인`) the second person marks the photo without seeing the first person's label, and then agrees or rejects. In a *label change request* (`이름표 변경 확인`) one person asks for a label to be changed and a different person settles it. Before this branch both could end with a defect that nobody had looked at closely, or with a found defect that disappeared without a word.
 
 ## 1. What changed, point by point
 
-**Point 1, the photo is shown as on the labelling page (S283).** `web/src/screens/access/SecondLabel.tsx:294` uses the photo stage of the other pages, with its percentage, zoom, brightness and overview. Heading, file name and instructions moved into the side column, so the photo has the width and height of the window. For the synthetic photo of 4,900 by 3,700 pixels the fitted scale is 13.78 % at 1366x768 (labelling page: 13.59 %) and 22.22 % at 1920x1080 (labelling page: 22.03 %). Above 2,048 pixels the page loads a preview first and then the photo at its own resolution, like the editors. The first person's marks stay hidden until mine are submitted. Test: the browser test `두 번째 확인` at both window sizes.
+**Point 1, the photo is shown as on the labelling page (S283).** `web/src/screens/access/SecondLabel.tsx:288` uses the photo stage of the other pages, with its percentage, zoom, brightness and overview. Heading, file name and instructions moved into the side column, so the photo has the width and height of the window. For the synthetic photo of 4,900 by 3,700 pixels the fitted scale is 13.78 % at 1366x768 (labelling page: 13.59 %) and 22.22 % at 1920x1080 (labelling page: 22.03 %). Above 2,048 pixels the page loads a preview first and then the photo at its own resolution, like the editors. The first person's marks stay hidden until mine are submitted. Test: the browser test `두 번째 확인` at both window sizes.
 
-**Point 2, two presses on a reduced photo (S283).** `web/src/screens/access/SecondLabel.tsx:206` and `web/src/screens/access/useSeenAtFullSize.ts:14`. The first press stores nothing and shows the sentence with `100%로 보기`; the second press submits. After the photo was at 100 % or more, the ordinary question is asked. Choices of mine:
+**Point 2, two presses on a reduced photo (S283).** `web/src/screens/access/SecondLabel.tsx:200` and `web/src/screens/access/useSeenAtFullSize.ts:15`. The first press stores nothing and shows the sentence with `100%로 보기`; the second press submits. After the photo was at 100 % or more, the ordinary question is asked. Choices of mine:
 
 - "At 100 %" counts only when the photo at its own resolution is loaded. While it is still loading, an enlarged preview shows no more than the reduced one, and the page then says that the original resolution is not loaded yet.
 - A second press within 0.7 seconds is ignored, and so is a held Enter key, so that a double click is not two decisions.
@@ -17,11 +17,11 @@ Test: the same browser test.
 
 **Point 3, outlines never cover the place (S298).** `web/src/screens/access/LabelCanvas.tsx:293` for boxes and `web/src/components/OutsideOutline.tsx:12` for areas. The outline is 2 screen pixels wide at every scale and lies outside the mark: the first person's dashed amber line with a gap of 3 pixels, mine in blue with a gap of 7. Areas are filled only with `영역 채우기`, which is off when the page opens. O hides and shows the outlines. A mark that is only a few pixels on the screen gets a finer dash (boxes) or a whole line (areas), because a long dash leaves only fragments around it. If the first person's area cannot be loaded, the page says so and neither decision can be taken. Test: the browser test compares the pixels inside the mark with and without the outline. It found one real fault while I worked: the gap of a dashed area outline was broken, so the line touched the defect. That is repaired.
 
-**Point 4, a rejected label is never lost (S284).** `backend/api/v2/label_quality.py:701`. A classification or anomaly photo that arrived with a confirmed label kept `reviewed` true after a rejection, so it counted as confirmed without a label and nobody was asked again. It now becomes false. A photo whose label was given in the product never had the field; there the field is removed, and the missing label speaks. An agreement with a photo without a label is refused (`label_missing`). Tests: `backend/tests/test_second_label_2026_12_24.py:63` (a photo from a server folder), `backend/tests/test_second_label_2026_12_24.py:116`, `backend/tests/test_second_label_2026_12_24.py:133`, and the browser test `종류 분류의 반려`, in which the first person's `오늘` lists the photo and the enlarged photo shows reason, comment and earlier label.
+**Point 4, a rejected label is never lost (S284).** `backend/api/v2/label_quality.py:665`. A classification or anomaly photo that arrived with a confirmed label kept `reviewed` true after a rejection, so it counted as confirmed without a label and nobody was asked again. It now becomes false. A photo whose label was given in the product never had the field; there the field is removed, and the missing label speaks. A photo without a label cannot be agreed with: it is no second check any more, and an agreement sent for it finds none (404). Tests: `backend/tests/test_second_label_2026_12_24.py:63` (a photo from a server folder), `backend/tests/test_second_label_2026_12_24.py:116`, `backend/tests/test_second_label_2026_12_24.py:133`, and the browser test `종류 분류의 반려`, in which the first person's `오늘` lists the photo and the enlarged photo shows reason, comment and earlier label.
 
-**Point 5, no highlighted button when the results differ (S287).** `web/src/screens/access/ReviewAssignment.tsx:617` and `web/src/screens/access/SecondLabel.tsx:520`. The sentence of the decision appears when the first person marked a defect that mine lack. `동의` is highlighted only when a result exists, reaches the threshold, and neither person has a mark that the other lacks; `반려…` never is. The warning of the opposite case stays. Test: `두 번째 확인`.
+**Point 5, no highlighted button when the results differ (S287).** `web/src/screens/access/ReviewAssignment.tsx:617` and `web/src/screens/access/SecondLabel.tsx:515`. The sentence of the decision appears when the first person marked a defect that mine lack. `동의` is highlighted only when a result exists, reaches the threshold, and neither person has a mark that the other lacks; `반려…` never is. The warning of the opposite case stays. Test: `두 번째 확인`.
 
-**Point 6, a defect only the second person found is kept or disowned (S288).** A new request, `POST /projects/{id}/review/label-check/agree` at `backend/api/v2/label_quality.py:603`, carries the answer `add` or `wrong`. The ordinary agreement is refused while such a defect is unanswered (`second_marks_unanswered`). `backend/api/v2/label_quality.py:648` adds the box or paints the area in the same transaction as the agreement. The added box carries the second person as its author; a mask stores no author for each area, so there the record of the check and `reviewedBy` name the person. The answer stays in the record of the check, and `이름표 품질` > `일치 점수` shows it; the file name there opens the photo (`web/src/screens/access/LabelQuality.tsx:267`). Choices of mine:
+**Point 6, a defect only the second person found is kept or disowned (S288).** A new request, `POST /projects/{id}/review/label-check/agree` at `backend/api/v2/label_quality.py:569`, carries the answer `add` or `wrong`. The ordinary agreement is refused while such a defect is unanswered (`second_marks_unanswered`). `backend/api/v2/label_quality.py:614` adds the box or paints the area in the same transaction as the agreement. The added box carries the second person as its author; a mask stores no author for each area, so there the record of the check and `reviewedBy` name the person. The answer stays in the record of the check, and `이름표 품질` > `일치 점수` shows it; the file name there opens the photo (`web/src/screens/access/LabelQuality.tsx:267`). Choices of mine:
 
 - An area is painted only on the background, so no pixel of the first person changes. If another kind already lies there, adding is refused (`marks_overlap`).
 - A label with an added mark was seen whole by one person only. It therefore waits for one more person, and the question says so.
@@ -30,7 +30,7 @@ Test: the same browser test.
 
 Tests: `test_an_agreement_adds_my_box_with_me_as_its_author`, `test_an_agreement_says_that_my_mark_was_wrong`, `test_there_is_nothing_to_answer_when_the_label_has_all_my_marks`, `test_only_the_person_who_took_the_check_can_answer`, `test_an_agreement_paints_my_area_and_keeps_every_pixel_of_the_first_person`, `test_an_area_on_a_different_kind_is_not_painted_over_the_first_person`, `test_each_area_is_compared_by_itself`, `test_a_comparison_stored_before_this_rule_asks_the_same_question`, `test_marks_are_not_added_while_a_request_to_correct_them_is_open` in the backend file, and both answers in the browser test.
 
-**Point 7, a request that deletes marks is settled on the marks, with a reason (S286).** `web/src/screens/access/removedMarks.tsx:97` opens the editor framed on the marks. Marks far apart are shown one at a time with `이전 표시` and `다음 표시`; some surroundings are always in the picture. The outline lies 4 screen pixels outside the mark and O hides it. `backend/api/v2/label_requests.py:736` refuses a confirmation that deletes marks without a reason of two characters (`correction_reason_required`), for `불량 없음` and for corrected marks that leave a place. On the page `변경 확정` is not highlighted in these cases (`web/src/screens/access/ReviewAssignment.tsx:320`). Tests: `backend/tests/test_second_label_2026_12_24.py:308`, `backend/tests/test_second_label_2026_12_24.py:330`, `test_areas_are_counted_as_deleted_only_when_nothing_of_them_is_left`, and the browser test `표시를 지우는 요청` for boxes and for areas.
+**Point 7, a request that deletes marks is settled on the marks, with a reason (S286).** `web/src/screens/access/removedMarks.tsx:91` opens the editor framed on the marks. Marks far apart are shown one at a time with `이전 표시` and `다음 표시`; some surroundings are always in the picture. The outline lies 4 screen pixels outside the mark and O hides it. `backend/api/v2/label_requests.py:774` refuses a confirmation that deletes marks without a reason of two characters (`correction_reason_required`), for `불량 없음` and for corrected marks that leave a place. On the page `변경 확정` is not highlighted in these cases (`web/src/screens/access/ReviewAssignment.tsx:315`). Tests: `backend/tests/test_second_label_2026_12_24.py:342`, `backend/tests/test_second_label_2026_12_24.py:364`, `test_areas_are_counted_as_deleted_only_when_nothing_of_them_is_left`, and the browser test `표시를 지우는 요청` for boxes and for areas.
 
 *Keys while such a request is open.* The marks are locked until the decision, because a moved mark changes the photo and would void the request. In the browser and on the captures taken after the keys were pressed: C, a number key, the arrow keys, Delete, the space bar, a click and a drag change no mark, and Shift+N (`불량 없음`) stores nothing. In the box editor `불량 없음` is greyed out. In the area editor Shift+N shows the usual sentence that a photo with painted areas cannot be saved as without defects. The request stays open and the revision of the photo stays the same; the test reads both from the server.
 
@@ -69,18 +69,18 @@ Every hunk in the two editors. All act only while a claimed `불량 없음` requ
 
 | Place | What it does |
 | --- | --- |
-| `web/src/screens/data/DetectionEditor.tsx:73`} | Imports the hook. |
+| `web/src/screens/data/DetectionEditor.tsx:73` | Imports the hook. |
 | `web/src/screens/data/DetectionEditor.tsx:208` | Gives the hook the boxes in photo pixels. |
 | `web/src/screens/data/DetectionEditor.tsx:236` | Locks the boxes until the decision. |
-| `web/src/screens/data/DetectionEditor.tsx:733`} | Opens the stage on the marks and puts the steps between marks into its toolbar (`key`, `initialFrame`, `toolbarEnd`). |
+| `web/src/screens/data/DetectionEditor.tsx:733` | Opens the stage on the marks and puts the steps between marks into its toolbar (`key`, `initialFrame`, `toolbarEnd`). |
 | `web/src/screens/data/DetectionEditor.tsx:755` | Does not reuse or store the remembered view of the editor. |
 | `web/src/screens/data/DetectionEditor.tsx:760` | Adds the class that draws the outlines outside the boxes and hides the handles. |
-| `web/src/screens/data/MaskCanvas.tsx:16`} | Four imports. |
+| `web/src/screens/data/MaskCanvas.tsx:16` | Four imports. |
 | `web/src/screens/data/MaskCanvas.tsx:168` | Renames the received `disabled`, so that the lock can be added to it. |
 | `web/src/screens/data/MaskCanvas.tsx:223` | Traces the stored areas for the hook, locks painting and decides whether outlines replace the paint. |
 | `web/src/screens/data/MaskCanvas.tsx:251` | Traces the mask when it is loaded. |
 | `web/src/screens/data/MaskCanvas.tsx:275` and `web/src/screens/data/MaskCanvas.tsx:294` | Draw the canvas again when the stage is opened anew. |
-| `web/src/screens/data/MaskCanvas.tsx:729`} | Opens the stage on the marks, as in the box editor. |
+| `web/src/screens/data/MaskCanvas.tsx:729` | Opens the stage on the marks, as in the box editor. |
 | `web/src/screens/data/MaskCanvas.tsx:740` | Does not reuse or store the remembered view. |
 | `web/src/screens/data/MaskCanvas.tsx:748` | Names the outlines, not the paint, when O has hidden them. |
 | `web/src/screens/data/MaskCanvas.tsx:785` | Shows no paint while the outlines are drawn. |
@@ -88,7 +88,7 @@ Every hunk in the two editors. All act only while a claimed `불량 없음` requ
 
 **Run again `web/e2e-team/second-label.spec.ts` after fx-labeledit-1 is in, and once more after fx-stage-1 is in.** The stage is rewritten there, so look at the first frame of a request that deletes marks again. One percentage in the browser test is read from the text of `.zs-zoom` (the photo there has a known size).
 
-**One function answers "was the photo shown at 100 %?".** It is `web/src/screens/access/useSeenAtFullSize.ts:14`, with one caller in the first half (two now, see section 8), `web/src/screens/access/SecondLabel.tsx:165`. Today it reads the attribute `data-zoom`, asks that the original has arrived (the class `ready` on `.zs-detail`, or the loaded photo when there is no separate original), and gives back `scale`, `seen` and `showActual` (Shift+0). After fx-stage-1 is in, only its inside has to change to the values of the stage: `largestScaleBrowserPixels >= 1` and `originalNotSeen === null`. It does not ask how much of the photo was on the screen.
+**One function answers "was the photo shown at 100 %?".** It is `web/src/screens/access/useSeenAtFullSize.ts:15`, with one caller in the first half (two now, see section 8), `web/src/screens/access/SecondLabel.tsx:159`. Today it reads the attribute `data-zoom`, asks that the original has arrived (the class `ready` on `.zs-detail`, or the loaded photo when there is no separate original), and gives back `scale`, `seen` and `showActual` (Shift+0). After fx-stage-1 is in, only its inside has to change to the values of the stage: `largestScaleBrowserPixels >= 1` and `originalNotSeen === null`. It does not ask how much of the photo was on the screen.
 
 **Keys bound by these pages.** Second check, before submitting: 1 to 9 choose the kind of defect (and change the kind of the chosen mark), Delete and Backspace remove the chosen mark or the last corner, Enter closes an area, Escape drops an unfinished drawing and the choice. Comparison: O shows and hides the outlines. The only letter is O; N, L and G are not bound. The two editors bind no new key, and nothing was changed in the enlarged photo of the photo board.
 
@@ -96,7 +96,6 @@ Every hunk in the two editors. All act only while a claimed `불량 없음` requ
 
 ## 4. Left for later
 
-- **Photos rejected before this branch.** A sorted photo rejected earlier still has no label and `reviewed` true. It can no longer be agreed with, but it is still offered as a second check and is not offered to its first person. The rule is in `review_claims.needs_label`, which other branches are changing. The repair: in `backend/api/v2/review_queue.py`, both places that ask `needs_label`, add `or (project["task"] in ("classification", "anomaly") and photo.get("label") is None)`, and the same in the claim rule of `review_claims.py`.
 - The rule of two presses covers boxes and areas, as decided. A second check with one label for the whole photo (classification, anomaly) can still be submitted from the reduced photo.
 - In the second check with one label for the whole photo, a second person without the right to export receives only the preview of a photo above 2,048 pixels. `100%` then enlarges the preview and shows no finer detail. The checks of boxes and areas are not affected: they load the photo at its own resolution for everybody.
 - For a request to correct marks (`불량 표시 고치기`) the marks to be deleted are not known when the page opens, so the ordinary editor opens. The reason is asked for after the server has counted the deleted marks.
@@ -135,16 +134,16 @@ The six points came first, each in its own commit.
 
 | Point | Commit | What it does now |
 | --- | --- | --- |
-| 1. No mark goes that was never shown | f93fa5092 | `변경 확정` stores nothing while a mark of the request was not shown. The press opens the next mark that was not shown and the line says how many are left. After the last one it says `지울 표시를 모두 보았습니다. 확정하려면 다시 누르십시오.`, and the next press confirms. `web/src/screens/access/ReviewAssignment.tsx:320`, `web/src/screens/access/removedMarks.tsx:29` |
-| 2. An open area is not lost | 60f2949b5 | `내 표시 제출` with one corner or more stores nothing, keeps the corners and names their number. Enter with fewer than three corners no longer drops them; only Esc does. `web/src/screens/access/SecondLabel.tsx:447` |
+| 1. No mark goes that was never shown | f93fa5092 | `변경 확정` stores nothing while a mark of the request was not shown. The press opens the next mark that was not shown and the line says how many are left. After the last one it says `지울 표시를 모두 보았습니다. 확정하려면 다시 누르십시오.`, and the next press confirms. `web/src/screens/access/ReviewAssignment.tsx:315`, `web/src/screens/access/removedMarks.tsx:30` |
+| 2. An open area is not lost | 60f2949b5 | `내 표시 제출` with one corner or more stores nothing, keeps the corners and names their number. Enter with fewer than three corners no longer drops them; only Esc does. `web/src/screens/access/SecondLabel.tsx:440` |
 | 4. A box that is too small | 47548b66e | A drag that ends below 4 screen pixels says so and advises to zoom in. |
 | 5. Lock and new revision | 6ed483fa5 | Shift+N in the area editor says `이 사진의 표시를 지우는 요청이 열려 있습니다. 요청을 먼저 결정하십시오.` A new test, `test_my_marks_are_not_added_to_a_label_that_changed_meanwhile`, shows that `agree` with `add` is refused after a new revision, for boxes and areas. |
-| 6. From a defect to the good label | 5d59afa0d | Refused without a reason of two characters, with the same code `correction_reason_required` (`backend/api/v2/label_requests.py:711`). `변경 확정` is not highlighted before the reason is there. An agreement against my own 불량 is as before. |
+| 6. From a defect to the good label | 5d59afa0d | Refused without a reason of two characters, with the same code `correction_reason_required` (`backend/api/v2/label_requests.py:749`). `변경 확정` is not highlighted before the reason is there. An agreement against my own 불량 is as before. |
 | 3. Browser tests and captures | 456f5b63a | `web/e2e-team/second-label-marks.spec.ts`; the tools shared with `second-label.spec.ts` moved to `web/e2e-team/small-defect.ts`. |
 
-**What counts as shown.** The whole frame of the mark (the mark with its surroundings) lies inside the photo area, at no less than nine tenths of the scale it was opened with, with the photo loaded at its own resolution, for 700 ms without a break. The time is one constant, `READ_FIRST` (`web/src/screens/access/useSeenAtFullSize.ts:7`); the two presses on a reduced photo use the same one. If the original cannot be loaded and the page says so, the photo that is on the screen counts. A mark passed over with `다음 표시` stays unseen. Presses closer together than 700 ms and a held Enter are not acts of their own, so they neither walk on nor confirm.
+**What counts as shown.** The whole frame of the mark (the mark with its surroundings) lies inside the photo area, at no less than nine tenths of the scale it was opened with, with the photo loaded at its own resolution, for 700 ms without a break. The time is one constant, `READ_FIRST` (`web/src/screens/access/useSeenAtFullSize.ts:7`); the two presses on a reduced photo use the same one. If the original cannot be loaded and the page says so, the photo that is on the screen counts. A mark passed over with `다음 표시` stays unseen. A press within 700 ms of the last accepted one and a held Enter are not acts of their own, so they neither walk on nor confirm (the time runs from the accepted press, section 12).
 
-**A fault found by the new test.** At 1366x768 the photo area of the box editor becomes lower after the photo is opened (the bar above grows). The frame of the first mark was then cut, and the mark was never counted. The mark is now opened once more in the lower area, in commit bb8b2ba9b (`web/src/screens/access/removedMarks.tsx:139`).
+**A fault found by the new test.** At 1366x768 the photo area of the box editor becomes lower after the photo is opened (the bar above grows). The frame of the first mark was then cut, and the mark was never counted. The mark is now opened once more in the lower area, in commit bb8b2ba9b (`web/src/screens/access/removedMarks.tsx:134`).
 
 **The change 2배 to 100%.** `web/e2e/label-quality.spec.ts`, first half: old, the button `2배` is pressed and has `aria-pressed` true; new, the button `100%` is pressed, with the same check.
 
@@ -157,11 +156,11 @@ The six points came first, each in its own commit.
 - (e) Both warnings stand one above the other, at both sizes in view without scrolling.
 - I also changed the colour of the line `지울 표시를 모두 보았습니다`: it was red like a refusal and is now plain.
 
-One thing I saw and left: a request for one label per photo opens the enlarged photo, whose own row still has `정상으로 이동`. The button is active for the person who settles the request. I did not press it; by the code a change of the label there asks no reason and makes the request void. The row belongs to the photo board. Whether it should wait for the request is a decision for you.
+A request for one label per photo opens the enlarged photo, whose own row still has `정상으로 이동`. The server now refuses that button while the request is open (section 12, S355).
 
 ## 7. Second half
 
-**S193, an imported label is not the importer's confirmation.** `backend/api/v2/label_quality.py:746` decides it: a photo with `labelSource` and without `reviewedAt`. `이름표 품질` > `사람별 작업량` counts it as `가져온 이름표 n` under the number of confirmed photos (`web/src/screens/access/LabelQuality.tsx:469`). The time of a first confirmation is empty for it and the existing fallback is used. The model report has a line of its own, `가져온 이름표` / `가져온 사람: …`, and the importer is no longer among `학습 데이터 검토자`; a training that starts now stores `importedBy` beside `reviewedBy` (`backend/api/v2/label_quality.py:752`). A training recorded before keeps the names it has. Tests through the routes, with an import whose confirmation is ticked: `test_an_import_with_the_confirmation_ticked_counts_apart_and_no_importer_is_a_reviewer` (table per person, model report, table file) and `test_a_model_trained_on_imported_labels_alone_names_no_reviewer`.
+**S193, an imported label is not the importer's confirmation.** `backend/api/v2/label_quality.py:710` decides it: a photo with `labelSource` and without `reviewedAt`. `이름표 품질` > `사람별 작업량` counts it as `가져온 이름표 n` under the number of confirmed photos (`web/src/screens/access/LabelQuality.tsx:473`). The time of a first confirmation is empty for it and the existing fallback is used. The model report has a line of its own, `가져온 이름표` / `가져온 사람: …`, and the importer is no longer among `학습 데이터 검토자`; a training that starts now stores `importedBy` beside `reviewedBy` (`backend/api/v2/label_quality.py:723`). A training recorded before keeps the names it has. Tests through the routes, with an import whose confirmation is ticked: `test_an_import_with_the_confirmation_ticked_counts_apart_and_no_importer_is_a_reviewer` (table per person, model report, table file) and `test_a_model_trained_on_imported_labels_alone_names_no_reviewer`.
 
 **S289, the switch says what it does to labels.** Below the text of `두 사람 확인` the settings say `켜면 이름표도 확인한 사람과 다른 사람이 한 번 더 확인합니다.` and how many labels will wait, and how many of them were imported, before the switch is touched (`web/src/screens/access/LabelChecksWaiting.tsx:19`, `GET /label-quality/waiting`). When it is on, the line says how many wait now. Test: the number told before is the number that waits after (`test_the_labels_that_would_wait_are_told_before_the_check_is_on`).
 
@@ -169,17 +168,17 @@ One thing I saw and left: a request for one label per photo opens the enlarged p
 
 - *오늘* of the asker shows `내가 물은 내용의 답`: project, photo, answer, who answered and when, the question, `사진 열기` and `확인했습니다`. The answer leaves `오늘` when the asker has marked it as read; it stays with the photo (`web/src/screens/access/ExpertAnswers.tsx:10`).
 - *On the photo* the open question stands above the photo with the name of the asker and the time, for everybody who opens it; an answer the asker has not read stands in the same place, and earlier answers are folded (`web/src/screens/access/PhotoQuestions.tsx:55`).
-- *Confirming while a question is open: the page asks plainly.* I chose the question over waiting, because the person who labels may have found the answer, and a lock would stop the work until the 담당자 has time. The question names the asker and the text; `답을 기다리기` is the safe answer (Esc does the same) and leaves the photo unconfirmed, `답 없이 확인` confirms. Drawn boxes and areas are kept in both cases. One place asks for every way of confirming in the product's pages (`web/src/screens/access/AskedPhotoGuard.tsx:32`): boxes, areas, moving one or many photos to a label, and the confirmation of proposals. The person who holds the question is not asked. It is a question of the page: the server does not refuse a confirmation while a question is open.
-- *The page of the 담당자* names the asker and the time. A photo with marks opens on the marks, like a request that deletes marks; a photo without marks opens at 100 %. An answer of two characters is required (`답 (필수)`, `답 보내기`). On a photo not yet seen at 100 % the first press only warns (`useSeenAtFullSize` and `useSecondPress`, the same two functions as in the second check). After sending, `오늘` says that the answer was sent and to whom.
+- *Confirming while a question is open: the page asks plainly.* I chose the question over waiting, because the person who labels may have found the answer, and a lock would stop the work until the 담당자 has time. The question names the asker and the text; `답을 기다리기` is the safe answer (Esc does the same) and leaves the photo unconfirmed, `답 없이 확인` confirms. Drawn boxes and areas are kept in both cases. One place asks for every way of confirming in the product's pages (`web/src/screens/access/AskedPhotoGuard.tsx:33`): boxes, areas, moving one or many photos to a label, and the confirmation of proposals. The person who holds the question is not asked. It is a question of the page: the server does not refuse a confirmation while a question is open.
+- *The page of the 담당자* names the asker and the time. A photo with marks opens on the marks, like a request that deletes marks; a photo without marks opens fitted (section 12, point 3). An answer of two characters is required (`답 (필수)`, `답 보내기`). On a photo not yet seen at 100 % the first press only warns (`useSeenAtFullSize` and `useSecondPress`, the same two functions as in the second check). After sending, `오늘` says that the answer was sent and to whom.
 - An installation used by one person keeps its memo as it was: nobody answers there.
 
-New module `backend/api/v2/expert_questions.py:70` with three requests: `GET /review/questions`, `GET /review/questions/answers`, `POST /review/questions/read`. The questions and answers themselves are stored where they were. Tests: `test_the_answer_reaches_the_person_who_asked_with_who_and_when`, `test_answers_of_every_project_come_in_one_request_and_none_of_a_closed_one`, `test_an_unknown_photo_has_no_questions`, and `web/e2e-team/second-label-answers.spec.ts`.
+New module `backend/api/v2/expert_questions.py:69` with three requests: `GET /review/questions`, `GET /review/questions/answers`, `POST /review/questions/read`. The questions and answers themselves are stored where they were. Tests: `test_the_answer_reaches_the_person_who_asked_with_who_and_when`, `test_answers_of_every_project_come_in_one_request_and_none_of_a_closed_one`, `test_an_unknown_photo_has_no_questions`, and `web/e2e-team/second-label-answers.spec.ts`.
 
 *A limit.* C pressed within about 0.4 seconds after a box was drawn is saved together with the box; the photo then stays unconfirmed without the question.
 
 **S296, one name.** The request is called `이름표 확인 요청` everywhere in `web/src/messages.labelRequests.ts`: the button on a wrong result, the heading and the button of the dialog, the message after sending, the name on the page that settles it, the tab in `이름표 품질` and its empty text. The question to the 담당자 is called `전문가 확인 요청` on its button too (it was `확인 요청`). Held files that still have an old name are listed under "At the merge".
 
-**S299, small areas: see section 9.**
+**S299, small areas:** the rule is out again, see section 9.
 
 ## 8. At the merge, second half
 
@@ -189,10 +188,10 @@ Small hunks in files that waiting branches change too:
 
 | Place | What it does |
 | --- | --- |
-| `backend/api/v2/routes.py:2185` and `backend/api/v2/routes.py:2199` | A training stores reviewers and importers apart. |
+| `backend/api/v2/routes.py:2191` and `backend/api/v2/routes.py:2205` | A training stores reviewers and importers apart. |
 | `backend/api/v2/report_tables.py:128` | The line of the importer in the model report and its table file. |
-| `web/src/screens/access/ProjectSettings.tsx:52`} and `web/src/screens/access/ProjectSettings.tsx:1455` | The sentence at the switch. |
-| `web/src/screens/StartScreen.tsx:10`} and `web/src/screens/StartScreen.tsx:231` | The answers in `오늘`. |
+| `web/src/screens/access/ProjectSettings.tsx:52` and `web/src/screens/access/ProjectSettings.tsx:1455` | The sentence at the switch. |
+| `web/src/screens/StartScreen.tsx:10` and `web/src/screens/StartScreen.tsx:231` | The answers in `오늘`. |
 | `web/src/screens/access/ProjectRoute.tsx:108` | The question before a confirmation wraps the pages of a project; the same file passes the marks of a request to the bar. |
 | `web/src/screens/data/SegmentationEditor.tsx:273`, `web/src/screens/data/SegmentationEditor.tsx:348` | Shift+N names the open request. |
 | `web/src/screens/data/SegmentationEditor.tsx:326`, `web/src/screens/data/SegmentationEditor.tsx:355` | The message after a saved area while a question is open; no message `불량 없음` for a photo that was not confirmed. |
@@ -200,13 +199,13 @@ Small hunks in files that waiting branches change too:
 
 **fx-labeledit-1.**
 
-- *Lock.* Boxes are safe: `confirmBoxes` and `markNoDefect` ask `locked`, which contains `removed.on`. Areas are not. The lock sits in `MaskCanvas` only, and the new C there (`confirmPhoto` in `SegmentationEditor.tsx`) asks `reviewable`. On a photo that is not confirmed yet, C would confirm it, raise the revision and void the open request. Give C, Shift+N and the button the same lock: `if (marksHeld) return toast(RM.decideFirst);`. Add one case: an open request on an unconfirmed photo, C, Shift+N and the button, then the revision and the state of the request read from the server.
+- *Lock.* Boxes are safe: `confirmBoxes` and `markNoDefect` ask `locked`, which contains `removed.on`. Areas are not. The lock sits in `MaskCanvas` only, and the new C there (`confirmPhoto` in `SegmentationEditor.tsx`) asks `reviewable`. On a photo that is not confirmed yet, C would confirm it, raise the revision and void the open request. Give C, Shift+N and the button the same lock (the exact line is below, under the send-back round). Add one case: an open request on an unconfirmed photo, C, Shift+N and the button, then the revision and the state of the request read from the server.
 - *Question.* That branch rewrites the saving in `SegmentationEditor.tsx`, so the trial merge conflicts there. In its `confirmPhoto` an answer `답을 기다리기` comes back as a photo that is not confirmed; it must then say `Q.savedOpen`, not `S.emptyMask`. Its own drawing no longer confirms, so the question then comes only at the confirmation.
 - `web/e2e-team/second-label-marks.spec.ts` and `web/e2e-team/second-label-answers.spec.ts` run again, too.
 
 **Run again after fx-labeledit-1 is in, and once more after fx-stage-1 is in:** `web/e2e-team/second-label.spec.ts`, `second-label-marks.spec.ts`, `second-label-answers.spec.ts`.
 
-**fx-stage-1.** `useSeenAtFullSize` now has two callers, `web/src/screens/access/SecondLabel.tsx:165` and `web/src/screens/access/ReviewAssignment.tsx:121`. `removedMarks.tsx` reads the stage itself, too, because it asks about one place in the photo and not about the photo: `.zs-viewport` with `data-zoom`, `.zs-content`, `.zs-photo`, `.zs-detail` with `ready`, `.zs-status.warn` (`web/src/screens/access/removedMarks.tsx:29`). If that branch renames one of these, the marks would never count as shown; `second-label-marks.spec.ts` shows it at once.
+**fx-stage-1.** `useSeenAtFullSize` now has two callers, `web/src/screens/access/SecondLabel.tsx:159` and `web/src/screens/access/ReviewAssignment.tsx:131`. `removedMarks.tsx` reads the stage itself, too, because it asks about one place in the photo and not about the photo: `.zs-viewport` with `data-zoom`, `.zs-content`, `.zs-photo`, `.zs-detail` with `ready`, `.zs-status.warn` (`web/src/screens/access/removedMarks.tsx:30`). If that branch renames one of these, the marks would never count as shown; `second-label-marks.spec.ts` shows it at once.
 
 **Old names in files I may not change.** `web/src/messages.access.ts`: `queue.kinds.correction` is `이름표 변경 확인` (the name in `오늘`) and has to become `이름표 확인 요청`; `expertCheck.send`, `확인 요청`, is no longer used and can go. The browser tests of this branch accept both names in `오늘`. A comment in `TodayQueue.tsx:24` carries the old name.
 
@@ -214,178 +213,76 @@ Small hunks in files that waiting branches change too:
 
 **Generated files and lists.** Both generators, and `docs/rebuild/assistant-coverage.md`, after the last merge.
 
-**Photos rejected before this branch.** They are still offered as a second check, and not to their first person. Not in this half. The exact change, checked on the development server: the test below passes with it and fails without it (it fails at the kind of the row, `second` in place of `photo`).
+
+**The send-back round adds these hunks.**
+
+*Held files of the server*, ten changed lines or fewer each:
+
+| File | Lines | What |
+| --- | --- | --- |
+| `backend/api/v2/review_claims.py` | 8 added, 5 removed | `backend/api/v2/review_claims.py:43`: a sorted photo without a label needs one, whatever `reviewed` says; the claim rule passes the task |
+| `backend/api/v2/review_queue.py` | 6 added, 4 removed | both callers of `needs_label` pass the task; `imported` on the row of a second check |
+| `backend/api/v2/photo_pages.py` | 1 | the claim rule gets the task |
+| `backend/api/v2/routes.py` | 10 added, 2 removed | `refuse_open` in `_record_corrections` and `_put_annotation`, `standing` and `follow` in `_rename_label`, the task for `training_label_checks` |
+
+*Small hunks of the open request (S355)*, all one call of `backend/api/v2/label_requests.py:220` or of `backend/api/v2/label_requests.py:246`: `segmentation.py` 2 lines, `smartlabel.py` 2, `prelabel.py` 3, `label_drafts.py` 7 (one more conflict code), `photo_work.py` 3, `backend/assistant/photo_edits.py` 2.
+
+*The page:* `DetectionEditor.tsx` 2 lines (`web/src/screens/data/DetectionEditor.tsx:236` and `web/src/screens/data/DetectionEditor.tsx:268`), `MaskCanvas.tsx` 1 line (`web/src/screens/data/MaskCanvas.tsx:224`), `SegmentationEditor.tsx` 4 lines (two imports, Shift+N, `confirmPhoto`), `TodayQueue.tsx` 3 lines (the name of an imported label). `ClassificationBoard.tsx` is unchanged: the sentence of the server reaches its message and the enlarged photo.
+
+**fx-labeledit-1** (e5ff977a3) conflicts in both generated files, `MaskCanvas.tsx` and `SegmentationEditor.tsx`.
+
+- `MaskCanvas.tsx`: one line. Take `rememberKey={removed.framed ? undefined : tools.viewKey({ width, height })}`.
+- `SegmentationEditor.tsx`: keep `marksHeld` and `awaits` beside the new hooks. The lock comes first in `markNoDefect` and in the new `confirmPhoto`: `if (marksHeld) return toast(OM.decideFirst);`, with `OM` the group `openRequest` of `messages.secondlabel.ts` and `useMarksHeld` from `../access/useOpenRequest` (`web/src/screens/data/SegmentationEditor.tsx:363`). The server refuses the confirmation too since S355, so a forgotten line shows the sentence of the server instead of voiding the request.
+- In the callback of the new `confirmPhoto`, the line `if (!mask.reviewed || !hasAreas(mask)) return toast(S.emptyMask(cur + 1));` becomes two: no areas says `S.emptyMask`; areas but not confirmed, with `awaits`, says `Q.savedOpen`.
+- In its `markNoDefect` the callback keeps the check of this branch in the new form: `(mask) => { if (!mask.reviewed) return; …`. A photo that was not confirmed gets no message `불량 없음`.
+- *The reading times,* as the examiner lists them, with the places on this branch: `web/src/screens/access/removedMarks.tsx:157` takes `MIN_DWELL_MS`; `useSecondPress` (`web/src/screens/access/useSeenAtFullSize.ts:75`) and `web/src/screens/access/ReviewAssignment.tsx:320` take `QUESTION_READ_MS`. `READ_FIRST` (`web/src/screens/access/useSeenAtFullSize.ts:7`) goes, with its imports in `web/src/screens/access/ReviewAssignment.tsx:48` and `web/src/screens/access/removedMarks.tsx:10` and the comment `700 ms` in `web/e2e-team/second-label-marks.spec.ts:31`. The pause of 1.2 s there is enough for both, and the test of the presses holds for both (0, 0.6 and 1.1 s).
+
+**fx-labelio-1** (24f9bb8bd) has no conflict and must go in together with this branch.
+
+- *The refusal of an import under an open request is there already.* `plan` in its `label_exchange.py` (869 to 871, used at 898) collects the photos with an open request that is not outdated and protects them as `label_request`, before `label_pairing.refusal` is asked and under the lock of the project; the claimant gets no exception, and `backend/tests/test_v2_label_io_round_trip.py` has the case. `refusal` itself needs no hunk, because this is its only caller.
+- *One hunk is needed*, because `needs_label` now takes the task. Without it an import still takes a sorted photo that was rejected earlier for a confirmed one and keeps it as it is:
 
 ```diff
-diff --git a/backend/api/v2/photo_pages.py b/backend/api/v2/photo_pages.py
-index 2d6ca4235..32b391db9 100644
---- a/backend/api/v2/photo_pages.py
-+++ b/backend/api/v2/photo_pages.py
-@@ -200,7 +200,7 @@ def replace(db, project, state):
- def write_metadata(db, project, state):
-     from .routes import _counts, _duplicates
- 
--    review_claims.reconcile_label_claims(db, state)
-+    review_claims.reconcile_label_claims(db, state, project["task"])
-     from .label_requests import settle
-     settle(db, state)
-     counts = _counts(state, project)
-diff --git a/backend/api/v2/review_claims.py b/backend/api/v2/review_claims.py
-index ed65f014c..5ab151b50 100644
---- a/backend/api/v2/review_claims.py
-+++ b/backend/api/v2/review_claims.py
-@@ -40,12 +40,15 @@ def may_confirm(first, actor):
-     return two_people(first, actor)
- 
- 
--def needs_label(photo):
--    """Same completion rule for the queue and its exclusive editing claim."""
--    return not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))
-+def needs_label(photo, task=None):
-+    """Same completion rule for the queue and its exclusive editing claim.
- 
-+    A sorted photo rejected before 2026-12-24 kept ``reviewed`` without a label: it needs one again."""
-+    return (not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))
-+            or (task in ("classification", "anomaly") and photo.get("label") is None))
- 
--def reconcile_label_claims(db, state):
-+
-+def reconcile_label_claims(db, state, task=None):
-     """End only finished editing claims, in the catalogue transaction that saves the label.
- 
-     Previously a completed task disappeared from the manager's list but still blocked corrections
-@@ -66,7 +69,7 @@ def reconcile_label_claims(db, state):
-             else:
-                 row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
-                 photo = json.loads(row[0]) if row else None
--            if photo is None or not needs_label(photo):
-+            if photo is None or not needs_label(photo, task):
-                 del claims[item]
-         elif kind == "proposal":
-             from .prelabel import batches_for
-diff --git a/backend/api/v2/review_queue.py b/backend/api/v2/review_queue.py
-index 9596ce5af..38a857aac 100644
---- a/backend/api/v2/review_queue.py
-+++ b/backend/api/v2/review_queue.py
-@@ -308,7 +308,7 @@ def _run_photo(identifier):
-     return run, photo
- 
- 
--def training_label_checks(state, request):
-+def training_label_checks(state, request, task=None):
-     """Current project totals, including labels the person starting training cannot review themselves."""
-     percent = review_claims.percent(state)
-     actor = getattr(request.state, "team_actor", None)
-@@ -318,7 +318,7 @@ def training_label_checks(state, request):
-     decided = state.get("reviewResults", {})
-     agreements = state.get("labelAgreements", {})
-     for pid, photo in state["photos"].items():
--        if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo):
-+        if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo, task):
-             continue
-         key = review_claims.second_key("photo", pid, photo.get("revision", 0), percent)
-         if key is None:
-@@ -485,7 +485,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
-             if p.get("inputIssue"):
-                 continue
-             fields = dict(photoId=pid, photoName=p.get("file"))
--            if review_claims.needs_label(p):
-+            if review_claims.needs_label(p, project["task"]):
-                 rejection = label_quality.active_rejection(state, pid, p)
-                 yield row("photo", pid, **fields, **({"rejection": rejection} if rejection else {}))
-             else:
-diff --git a/backend/api/v2/routes.py b/backend/api/v2/routes.py
-index 504ae5846..2e568ef32 100644
---- a/backend/api/v2/routes.py
-+++ b/backend/api/v2/routes.py
-@@ -1886,7 +1886,7 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
-     from . import review_queue, training_device
-     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
-     device = training_device.problem(request) if project["task"] in ("classification", "detection", "segmentation", "anomaly") else None
--    checks = review_queue.training_label_checks(state, request) if project["task"] in (
-+    checks = review_queue.training_label_checks(state, request, project["task"]) if project["task"] in (
-         "classification", "anomaly", "detection", "segmentation") else {}
-     from . import duplicate_labels
-     init = initialization(project["task"])
-diff --git a/backend/tests/test_second_label_2026_12_24.py b/backend/tests/test_second_label_2026_12_24.py
-index edb536809..93ecd8f18 100644
---- a/backend/tests/test_second_label_2026_12_24.py
-+++ b/backend/tests/test_second_label_2026_12_24.py
-@@ -147,6 +147,26 @@ def test_nobody_agrees_with_a_photo_without_a_label(team):
-     assert refused.status_code == 409 and refused.json()["code"] == "label_missing"
- 
- 
-+def test_a_photo_rejected_before_this_rule_returns_to_its_first_person(team):
-+    app, client = team
-+    path, photo = setup(app, client, "classification", labels=("scratch", "정상"), size=(64, 64))
-+    as_user(client, "member")
-+    client.patch(f"{path}/photos/{photo['id']}", json={"label": "scratch", "revision": 0}).raise_for_status()
-+    project, _ = stored(app, path)
-+    with store.project_lock(project), moves.journaled(project), store.transaction(project) as state:
-+        store.move_photo(project, state, photo["id"], None)
-+        state["photos"][photo["id"]]["reviewed"] = True
-+    for name in ("admin", "member"):
-+        as_user(client, name)
-+        rows = [i for i in client.get(path + "/review").json()["items"] if i.get("photoId") == photo["id"]]
-+        assert [i["kind"] for i in rows] == ["photo"], name
-+    # The claim to label it again outlives the next stored change of the project.
-+    act(client, path, rows[0]["id"], "claim").raise_for_status()
-+    client.post(path + "/labels", json={"name": "dent"}).raise_for_status()
-+    kept = [i for i in client.get(path + "/review").json()["items"] if i.get("photoId") == photo["id"]]
-+    assert kept[0]["claimedBy"] == "member"
-+
-+
- # ---------------------------------------------------------------- a defect only the second person found (S288)
+--- a/backend/api/v2/label_exchange.py
+@@ plan, line 877
+-        confirmed = not review_claims.needs_label(photo)
++        confirmed = not review_claims.needs_label(photo, task)
+@@ line 1057
+-            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]]) else kept).add(path)
++            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]], task) else kept).add(path)
+@@ line 1096
+-                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]])
++                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]], task)
 ```
+
+- *One case for the merged tree:* labels imported with the confirmation ticked onto photos the project already has are counted as imported.
+
+**fx-stage-1** (fafbafe41) conflicts in the generated files only. Then replace what this branch reads from the page by the values of the stage (`entry/fx-stage-1.md`, section "Delta (985dea39b)", part 4):
+
+- `web/src/screens/access/useSeenAtFullSize.ts:29`: take the scale from the stage's own `values()` through `stageRef` (`scaleBrowserPixels`, `originalNotSeen`), as `countedScale(scale, dpr)` of `domain/stageView.ts` counts it, which is the same rule as here: the scale times the pixel ratio of the browser, never more than the scale. Compare it with 1. The listeners for `data-zoom` and `resize` go.
+- `web/src/screens/access/removedMarks.tsx:30` keeps `data-zoom`: it calculates places on the screen, and there the scale in browser pixels is right. It waits only for `.zs-detail`. If the editors ever get the tiles (`.zs-tile`), a mark would count as shown before its tiles have arrived; `originalNotSeen === null` is the safe question.
+- `web/e2e-team/second-label.spec.ts:50`: the bar may show the scale rounded or rounded down until then. After the merge only `Math.floor` is right.
+- Until that merge, `100%로 보기` in a browser window shrunk below 100 % sets `data-zoom` 1, which counts as less. The person then has to zoom further, and the sentence says so with the counted scale. On that branch Shift+0 goes to the counted 100 %.
+
+**ds-simple-1** (330018d93) conflicts in `backend/api/v2/routes.py:1895`: keep its line `device = …` and the third argument `project["task"]` of this branch.
+
+**fx-undokeys-1, fx-stagepages-1, fx-lowwindow-1, fx-secondcheck-1, rc-guard-1** conflict in the import line of `review_queue.py` (keep the names of both sides), in one entry of `tool_help.py` (keep their new text of `review_action` and the entries of the label requests beside it) and in one paragraph of `docs/rebuild/api-v2.md` (keep their first line and the lines about label requests). All three come from the base ft-labelask-1; they need no knowledge of this branch.
+
+**Callers of `useSeenAtFullSize`** are still two; `web/src/screens/access/ReviewAssignment.tsx:131` now also covers a request that turns a defect into the good label.
+
+**Old names, comments only:** those in `ReviewAssignment.tsx` and `labelQuality.css` are corrected (753b29771); `TodayQueue.tsx:25` still has one.
+
+**Manual, more places:** `docs/manual/labelling-guide.md` 104 and `docs/manual/glossary.md` 26 speak of the first confirmer: for an imported label there is none, only the person who brought it in. New text is needed for: a photo under an open request cannot be changed until the request is answered or taken back; the button `요청 취소` above the photo; the first press on a reduced photo warns before a defect becomes good.
+
+**Trial merges** of the code of this round (`git merge-tree`, no test ran on a merged tree), conflicts besides the two generated files: fx-labeledit-1 (e5ff977a3) `MaskCanvas.tsx`, `SegmentationEditor.tsx`; ds-simple-1 (330018d93) `routes.py`; rc-guard-1 (e9e2f3991), fx-secondcheck-1 (b4e72033c), fx-undokeys-1 (0cd99977f), fx-stagepages-1 (2d114d2f1) and fx-lowwindow-1 (a5e16bf17) the three files named above; xg-join-1 (6f4953473) the import line of `review_queue.py`; rc-astra-1 (ebff228a2) the same three and `assistant-coverage.md`; vw-join-1 (67548ede4) `assistant-coverage.md`. None: fx-stage-1 (fafbafe41), fx-labelio-1 (24f9bb8bd), fx-classboard-1 (0fdf5cb0d), fx-proposals-1 (b9d584cb8), fx-signin-1 (7deef2497), fx-smallrows-1 (6b84cd7c2), fx-rounds-1 (4b4fe937f).
 
 ## 9. Small areas (S299)
 
-**The rule.** An area of the first person and an area of the second that meet each other and nothing else, both at most 32 pixels long, count as the same mark when neither reaches further than 2 pixels outside the other. For long marks (longer than about 7/4 of their thickness) and marks less than 4 pixels thick it is 1 pixel, and for a line of one pixel 0. The pixels in which the two outlines differ then count as agreed. Everything else is compared as before. The table of the page keeps the painted pixels, and a sentence says that the rule was used. It is `outline_only` in `backend/api/v2/label_quality.py:336`, the last commit of the code, ce0da43f4, alone; only this report was committed after it, because it names the commit. `git revert ce0da43f4` takes the rule out without a conflict.
+**The rule is out.** `git revert` of ce0da43f4, commit ac635e412. The two-person comparison counts areas as before the second half, and row S299 stays open.
 
-**Numbers** from 32 pairs of my own drawing, 4 to 30 pixels, limit 50 %. The overlap is the score of today.
+The pair that decided it was found by the examiner: a dot of 6x6 with a scratch of 1x10 one free pixel beside it. One person paints one area over both, the other marks only the dot. Without the rule the score is 45 % and the page warns. With the rule it was 100 %, and nothing was counted as missed, although the second person has no mark on the scratch.
 
-| Two people outlined the same defect | Overlap | Today | With the rule |
-| --- | --- | --- | --- |
-| Dot of 4, 1 px off | 39.1 % | below | same |
-| Dot of 4, tight and 1 px loose | 44.4 % | below | same |
-| Dot of 4, tight and 2 px loose | 25.0 % | below | same |
-| Dot of 5, 2 px off | 42.9 % | below | same |
-| Dot of 6, 2 px off both ways | 26.3 % | below | same |
-| Dot of 6, tight and 2 px loose | 31.6 % | below | same |
-| Dot of 8, 2 px off both ways | 40.5 % | below | same |
-| Dot of 10, outline and a dab 2 px off | 46.7 % | below | below |
-| Dot of 12, outline and dab | 61.6 % | reached | reached |
-| Scratch of 14x2, 1 px off | 33.3 % | below | same |
-| Scratch of 20x3, slanted, two strokes | 17.5 % | below | below |
-| Spot of 15, 3 px off | 54.2 % | reached | reached |
-| Spot of 20, outline and dab | 62.6 % | reached | reached |
-| Spot of 24, 4 px off | 58.9 % | reached | reached |
-| Spot of 28 and dab of 27, 10 px off (the case of the row) | 29.2 % | below | below |
-| Spot of 30, outline and dab | 71.8 % | reached | reached |
-
-| Two defects beside each other, each person marked one | Overlap | Today | With the rule |
-| --- | --- | --- | --- |
-| Dots of 4, 1 px apart: tight / 1 px loose / 2 px loose | 0 / 9.1 / 23.1 % | below | below |
-| Dots of 4, 2 px apart, 2 px loose | 14.3 % | below | below |
-| Dots of 4, corner to corner, 2 px loose | 14.3 % | below | below |
-| Dots of 6, 1 px apart, 2 px loose | 17.6 % | below | below |
-| Dots of 9, 1 px apart, dabs of 28 and 27 | 47.3 % | below | below |
-| Scratches of 14x1, 2 px apart, 1 px loose | 20.0 % | below | below |
-| Scratches of 20x1, 3 px apart, 2 px loose | 25.0 % | below | below |
-| Dots of 8, 2 px apart, 2 px loose | 9.1 % | below | below |
-| Dots of 12, 2 px apart, dabs of 24 | 26.3 % | below | below |
-| Dot of 4 inside the dab of 12 of another | 6.0 % | below | below |
-| Scratches of 14x1, 2 px apart, 2 px loose | 42.9 % | below | below |
-| Scratches of 6x1, 2 px apart, 2 px loose | 42.9 % | below | below |
-| Specks of 1x1 up to 4x1, 2 px apart, 2 px loose | 42.9 % | below | **same** |
-
-**Your condition is not met in one case, please decide.** The last line: two specks one pixel wide and at most 4 pixels long, with one free pixel between them, each marked 2 pixels loose. The two marks have exactly the shape of two outlines of one dot of 5 pixels that are 2 pixels off, so no rule can refuse the one and accept the other. Each of the two marks covers both specks, so no defect is without a mark, but two defects are recorded as one. For marks drawn evenly around their defects this is the only kind of case, because two defects with a free pixel between them lie at most 2 pixels from each other, middle to middle, only when they are one pixel wide. With marks drawn very unevenly, each reaching from its own defect right up to the other one, it can also happen with wider dots; from marks of about 12 pixels on, the limit of today already accepts that. If you read your condition without any exception, drop the commit; everything else stays. An earlier form of the rule also accepted the long scratches of the table (14x1); long marks now get 1 pixel, and no pair of the first table was lost by it.
-
-**What it does not solve.** The case that raised the question stays below the limit. A dab and an outline 10 pixels apart have the same geometry as the marks of two dots of 9 pixels beside each other (the line with 47.3 %, which even overlaps more). No rule that looks only at the two marks can accept the first and refuse the second.
-
-**Rules I tried and dropped**, on the first 28 pairs: the middle of each mark lies in the other (accepts the dots of 9 pixels beside each other); an overlap that allows 2 pixels at the edge (accepts 9 of the 12 different pairs); the same with a third of the smaller mark in common (accepts 4); 2 pixels for thin marks too (accepts scratches 2 pixels apart).
-
-**Boxes** are unchanged. The score of two boxes is limited in the same way for tiny ones; the row speaks of areas only.
+No rule that looks at the two marks alone can tell this pair from one defect outlined loosely, so I propose none. What stays for the person: two outlines of one small defect can score below the limit; the page then warns, and the second person can still agree.
 
 ## 10. Changed expectations of existing tests
 
@@ -400,6 +297,27 @@ index edb536809..93ecd8f18 100644
 | `web/e2e-team/second-label.spec.ts` | the row in `오늘` is looked for in the first five rows | the whole list is opened first | other cases on the same server fill the list; no change of the product |
 
 No test was removed, skipped or marked as an expected failure.
+
+**The send-back round.**
+
+| Test | Old | New | Why |
+| --- | --- | --- | --- |
+| `test_label_requests.py::test_an_edit_after_the_request_makes_it_outdated` | an edit under the open request goes through and the request is outdated | the edit is refused, 409 `label_request_open`; the outdated state is made directly in the store | S355 |
+| `test_label_requests.py::test_marks_saved_for_a_request_that_cannot_be_read_never_count_as_confirmed` | the person who asked edits without a claim | the member claims the request first and then edits | S355 |
+| `test_crosscheck_labelask_2026_12_22.py::test_outdated_request_is_not_in_open_page` | the label is changed under the open request | that change is refused; the outdated state is made in the store | S355 |
+| `test_crosscheck_labelask_2026_12_22.py::test_model_switch_and_stale_claim_do_not_authorize_edits` | the claimant may change the label, which ends as `찍힘` | refused, the label stays `NG` | S355 |
+| `test_crosscheck_labelask_2026_12_22.py::test_miss_stays_in_the_denominator`, the cases `clear` and `bulk-clear` | refused with `label_confirmation_required` | refused with `label_request_open`; the label and the counts afterwards are unchanged | S355 |
+| `test_second_label_2026_12_24.py::test_nobody_agrees_with_a_photo_without_a_label` (mine) | a photo that lost its label is offered as a second check, and agreeing is refused with `label_missing` | the check is taken while the label is there; the label goes; agreeing finds no such check (404 `not_found`), and the photo waits for a label. The branch `label_missing` in `check_decision` could no longer be reached and is gone | point 4 |
+| `test_missed_evidence.py::test_withdrawing_a_correction_puts_the_marks_back` | the person who asked edits without a claim | the member claims and edits, the administrator takes the request back | S355 |
+| `web/e2e-http/label-confirmation.spec.ts` 140 | a direct change under the open request is refused with `label_confirmation_required` | refused with `label_request_open`; the label and its revision stay, as before | S355 |
+| `web/e2e-http/label-quality.spec.ts` 315 | `확인자 기록 없이 가져온 이름표는 제외` above the table per person | `가져온 사람의 기록이 없으면 제외` | point 2: the sentence was rewritten |
+| `web/e2e-team/second-label-marks.spec.ts` (mine) | `이 사진의 표시를 지우는 요청이 열려 있습니다. 요청을 먼저 결정하십시오.`; a defect becomes the good label with a reason at any scale | `이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.`; the first press on a reduced photo warns | S355, S356 |
+| `web/e2e-team/second-label-marks.spec.ts` (mine), `표시 여럿을 지우는 요청` | twelve quick presses, about 1.2 s, confirm nothing | quick presses within half a second confirm nothing | the press rule decided in this round |
+| `web/e2e-team/second-label.spec.ts` (mine) | the bar and the notice show `Math.round` of the scale | the notice shows `Math.floor`; the bar may show either until the stage is merged | point 8 |
+| `web/e2e-team/second-label-answers.spec.ts` (mine) | an asked photo without marks opens at 100 % | it opens fitted, warns, and is answered after zooming to the dot | point 3 |
+| `test_second_label_answers_2026_12_24.py`, one tuple (mine) | `(200, 100, False)` | `(200, 100)` | the field `marked` was needed only for the jump to 100 % |
+
+`test_small_mark_agreement_2026_12_24.py` went with the rule of S299 (the revert). No other test was removed, and none was skipped or marked as an expected failure.
 ## 11. Second half: runs, and what was not run
 
 **Development server** (project's own port range, never the team demo; one run at a time):
@@ -408,7 +326,7 @@ No test was removed, skipped or marked as an expected failure.
 |---|---|---|
 | 1 | generators; `test_second_label_answers_2026_12_24.py`, `test_label_quality.py`, `test_api_v2_reports.py`, `test_review_claims.py` | 60 passed, 1 failed (`test_the_labels_that_would_wait_are_told_before_the_check_is_on`) |
 | 2 | the examiner's six points: four backend files; team specs | 165 passed, 1 failed; specs 16 passed, 6 failed |
-| 3 | generators, `tsc`, `eslint`; `test_second_label_answers_2026_12_24.py` and the test of point 6; the repair of section 8; team specs of marks and answers | generators no difference, `tsc` and `eslint` clean, 8 passed; repair test 1 passed with the patch and 1 failed without it; specs 17 passed, 4 failed |
+| 3 | generators, `tsc`, `eslint`; `test_second_label_answers_2026_12_24.py` and the test of point 6; the repair for photos rejected earlier; team specs of marks and answers | generators no difference, `tsc` and `eslint` clean, 8 passed; repair test 1 passed with the patch and 1 failed without it; specs 17 passed, 4 failed |
 | 4 | the same specs and their neighbours, 29 cases | 26 passed, 3 failed |
 | 5 | `test_small_mark_agreement_2026_12_24.py` and `test_label_quality.py`; `tsc`, `eslint`; seven team specs: second-label-marks, second-label-answers, second-label, label-confirmation, label-correction, photo-work, label-quality | 35 passed; clean; **42 passed**, 0 failed |
 | 6, final code | the ten backend files that name the agreement; `tsc`, `eslint`; second-label, second-label-answers, label-quality | 1501 passed; clean; **16 passed**, 0 failed |
@@ -435,7 +353,7 @@ After run 5 the code changed in three places: the call of `training_importers` i
 The one failure is `test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`: `deploy/install` ends with 1 on the hosted machine, also when the file runs alone. On the development server the class passes (9 passed, code before the last change of S299). This branch changes nothing under `deploy/` or `scripts/`. I did not look for the cause and did not run it on the base commit there.
 
 
-**Not run.** The whole backend suite, no model training on a graphics card, no engine lane, no Windows or macOS lane, and nothing on this Mac. The patch of section 8 for photos rejected earlier was tested on the development server alone and is not in the branch. The hosted lanes web, browser and http were not repeated after the last commit became stricter (that change is in one function of the backend and its test). The team lane on the hosted machine was not used in this half.
+**Not run.** The whole backend suite, no model training on a graphics card, no engine lane, no Windows or macOS lane, and nothing on this Mac. The patch for photos rejected earlier was tested on the development server alone and was not in the branch then; it is now (section 12). The hosted lanes web, browser and http were not repeated after the last commit became stricter (that change is in one function of the backend and its test). The team lane on the hosted machine was not used in this half.
 
 **Trial merges** (`git merge-tree`, no test ran on a merged tree). Compared with the first half, the second half adds one conflict: fx-labeledit-1 (6559b919b) in `web/src/screens/data/SegmentationEditor.tsx`. ds-simple-1 conflicts in `web/src/api/generated.ts` only, which is generated. No new conflict with fx-stage-1 (ff9088e9c), ft-lineorig-1 (246223e77), fx-labelio-1 (24f9bb8bd), rc-guard-1 (d2cfe0b3a), fx-secondcheck-1 (132c329ee), ft-evalsheet-1 (35a9233fe), ft-resultcounts-1 (23885b822), au-copy-1 (101758927), fx-classboard-1 (1583b0e5d), fx-proposals-1 (b9d584cb8), fx-evalinput-1 (1f7a000df), fx-evalsplit-1 (5adefef90), rc-explain-1 (705511fc7), fx-smallrows-1 (c203356b2), fx-signin-1 (6436fadea).
 
@@ -447,3 +365,98 @@ The one failure is `test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::
 **Letters my pages bind.** Only `O` (outlines on and off). Besides it 1 to 9 (kind), Delete and Backspace (remove a mark), Enter (close an area) and Escape. N, L and G are free.
 
 **Processes.** Every server and browser of my runs ended with its run. Nothing of mine runs on the development server or on the Mac; I stopped no process.
+
+## 12. After the examination of the second half (737f20992)
+
+One commit per point.
+
+| Point | Commit | What it does now | Test |
+| --- | --- | --- | --- |
+| 1. The rule for small areas (S299) | ac635e412 | Out, by revert. See section 9. | the tests of the rule went with it |
+| 2. An imported label has no first confirmer | 61050c2c0 | `두 사람 확인` says `가져온 이름표 (가져온 사람 …)` in `오늘`, on the page and in the list of recent checks. The importer is left out of `확인받음`, `반려받음` and `받은 평균 점수`, and the sentence above the table says so. `backend/api/v2/label_quality.py:716` | `test_an_imported_label_has_no_first_confirmer_in_the_check_and_in_the_numbers`; browser `가져온 이름표` at both sizes |
+| 3. The 담당자 never answers about a place that was not shown | 49cb60484 | A photo without marks opens fitted, so the warning of the reduced photo comes. The answer goes after the photo was seen at 100 %. | browser `질문과 답`: the dot is on the screen before the answer goes |
+| 4. Sorted photos rejected earlier | 5cbb69377 | They return to their first person, are no second check, and are counted nowhere as confirmed, also in the number of the switch and in the requests. | `test_a_photo_rejected_before_this_rule_returns_to_its_first_person`, with the number of `/label-quality/waiting` |
+| 5. Open questions that cannot be read | ea0d8e842 | The label is not confirmed and the page says why. Drawn boxes and areas are kept, unconfirmed. `web/src/screens/access/AskedPhotoGuard.tsx:84` | browser `이름표 옮기기` and `질문과 답` |
+| 6. `확인했습니다` without the label right | 332251aff | The person who asked can mark the answer as read. | `test_a_person_who_asked_and_lost_the_label_right_can_mark_the_answer_as_read` |
+| S355. One photo, one open request | d6ebda8f8 | See below. | `test_open_request_2026_12_24.py`; browser `확인 요청이 열린 사진`, for boxes, areas and sorted photos |
+| S356. A defect becomes good on a reduced photo | bf428654d | The first press only warns, with the scale and `100%로 보기`; `web/src/screens/access/ReviewAssignment.tsx:128` uses the same two functions as the 담당자's page. | browser `불량을 양품으로 바꾸는 요청` |
+| 8. The scale in a shrunken window | 8abe60674 | Full size counts monitor pixels at a browser zoom below 100 %, and the sentences round down. `removedMarks.tsx` keeps `data-zoom`. | browser `브라우저를 50%로 줄인 화면` |
+| A press that came too soon | 38667741d | It is refused and leaves the time of the last accepted press as it was, so a person who presses a little too fast still gets on. `web/src/screens/access/ReviewAssignment.tsx:321` | browser `너무 빨라 받지 않은 누르기`: the clock of the page stands still and the presses come at 0, 0.6 and 1.1 s, so that the same case holds for 700 and for 1,000 ms |
+| Comments | 753b29771 | The one name of the request in three comments. | none needed |
+
+**S355 in detail.** `backend/api/v2/label_requests.py:220` refuses, on the server, every change of the label or the marks of a photo under an open request: `이 사진의 이름표 확인 요청이 열려 있습니다. 요청을 먼저 결정하십시오.` (409, `label_request_open`). When many photos are moved and some have a request, none moves, and the sentence names them. If photos with a defect that a model missed are among them, the refusal of before comes first, because its dialog says which photos wait already and offers to move the others. It is asked where one or many photos are moved (the empty label included), where boxes and areas are saved, where drawings of the assistant, model proposals and drafts are accepted, where a second check rejects a label or adds a mark, and before the assistant shows a card.
+
+- The one exception: for `불량 표시 고치기` the person who has claimed the request edits the marks, because that is the answer.
+- The person who asked can take the request back. The act existed on the server and in the list; `요청 취소` now stands above the photo too (`web/src/screens/access/OpenRequest.tsx:16`).
+- Two ordinary ways around it are closed as well: renaming the class, and excluding and restoring the photo, raised its revision and made the request outdated. The request now follows both.
+- The editors show the request above the photo and lock the marks. The photo board is unchanged; it shows the sentence of the server.
+
+*In an installation used by one person* nobody can settle a request, so the photo stays as it is until that person takes the request back above the photo.
+
+*What stays possible:* deleting or excluding the photo; changing its part key, which is no label. A damaged request blocks nothing. `backend/api/v2/photo_pages.py:203` passes the task to the claim rule, but the reading path `metadata(db)` in the same file has no project at hand and still asks without it.
+
+**What I looked at,** full size at 1366x768 and 1920x1080, from the browser runs on the development server:
+
+- An imported label: the row in `오늘`, the page of the second check, the list of recent checks and the table per person after a rejection.
+- The page of the 담당자: fitted with the warning (9 % and 17 %), then above 100 % with the dot in view before the answer goes. Fitted, the dot is one or two screen pixels: a person sees it only when they know where to look, which is why the warning comes.
+- The refusal while open questions cannot be read; `다시 저장` stands below it.
+- An open request in the box editor and in the area editor, for the person who asked (with `요청 취소`) and for others; in the enlarged photo; and the message on the photo board. In the enlarged photo the sentence appears twice after a refused move: in the notice and in the line of the refusal.
+- A defect that becomes good: the warning on the reduced photo and the page after zooming. At 1366x768 the button `100%로 보기` was cut off at the lower edge of the enlarged photo's bar. In low windows the warning now stands on one line, and the browser test asks that the button is whole.
+
+**Each new test fails without its repair.** On the development server I took the repairs out one at a time and ran the tests that belong to them:
+
+| Taken out | Failed |
+| --- | --- |
+| point 2, the importer left out | 1 of 1 |
+| point 4, a sorted photo without a label needs one | 1 of 1 |
+| point 6, the right to mark the answer as read | 1 of 1 |
+| S355 where one or many photos are moved | 9 of 19 |
+| S355 where boxes are saved; where areas are saved | 2 of 4; 2 of 4 |
+| S355 for drafts; for a proposal; for a pre-drawn box | 1 of 1 each |
+| S355 where a second check rejects; where it adds a mark | 1 of 1; 1 of 3 |
+| S355 before a card of the assistant | 3 of 3 |
+| S355 after a class is renamed; after a photo is restored | 1 of 1 each |
+| the page: point 3, point 5, S356, the shrunken window (one of the two sizes each) | 1 of 1 each |
+| the page: the name of an imported label on the page of the second check | 1 of 1 |
+| the page: a press that came too soon starts the time again | 2 of 2 (both sizes); with 1,000 ms in place of 700 the case passes, 2 of 2 |
+| the page: the lock on the marks under an open request | 2 of 2. The first form of this test passed without the lock, because the server refuses the change anyway; it now also asks that nothing moves or is painted on the screen |
+
+**Runs.**
+
+Development server, one run at a time:
+
+| What | Result |
+| --- | --- |
+| The 11 backend files closest to the changes | 249 passed, 7 failed. All seven were my tests: the old refusal code (2), a photo without the field `revision` (3), a photo that is no second check any more (1), and a missing first confirmer (1). Repaired, see section 10 |
+| The files of those seven, final backend code | 50 passed |
+| The three team specs, 36 cases | 32 passed, 4 failed: two steps of new cases, a dialog not answered and a photo not chosen. Repaired; then 4, 2 and 8 cases passed in three shorter runs |
+| The press rule: the cases of several marks, both sizes | 8 passed on the final code |
+| Both generators, `tsc`, `eslint`, the format check | no difference in the generated files, all clean |
+
+Hosted machine. After the runs marked *before*, the product code changed in two places: the order of two refusals when many photos are moved (`routes.py`), and the press that came too soon (`ReviewAssignment.tsx`). The rest of the difference is tests and one paragraph of `docs/rebuild/api-v2.md`.
+
+| Lane | Run | Result |
+| --- | --- | --- |
+| web (typecheck, lint, unit tests, build) | 51496144181, before | passed |
+| web | 51516073846, final product code | passed |
+| pytest, 81 files that name the changed modules, first half | 51498907428, before | 2,289 passed, 1 failed, 3 expected failures, 17 skipped |
+| pytest, second half | 51503337935, before | 961 passed, 0 failed, 33 expected failures, 2 skipped |
+| browser, the 14 specs of section 11 | 51509765990, before | 130 passed, 24 skipped |
+| team: second-label, second-label-marks, second-label-answers, label-confirmation, label-correction, label-quality, photo-work | 51496617586, before | 47 passed, 2 errors: my new case chose a label before the page had enabled it. Repaired |
+| team, the same seven | 51513906918, before | 49 passed |
+| http, the 11 specs of section 11 | 51510376110, before | 82 passed, 2 failed, 4 skipped: the two expectations of section 10 |
+| http, those two specs | 51513259731, before | 3 passed, 1 failed. This was a fault of the product: with an open request among many photos the dialog that offers to move the others no longer came. Repaired in `routes.py`; test `test_moving_many_still_names_the_missed_photos_so_that_the_others_can_go` |
+| http: label-confirmation, label-quality, photo-work, organize | 51516632605, final product code | 39 passed |
+| pytest, the 11 files closest to the last two changes | 51517536854, final product code | 296 passed |
+| team: second-label, second-label-marks, second-label-answers, label-correction | 51521183155, final product code | 39 passed, 1 error: the case with twelve quick presses, see below. Repaired in the test |
+| team, the same four | 51523800343, final code | 40 passed, 0 failed, 0 errors |
+
+**What the new press rule changes.** The time now runs from the last press that was accepted, so somebody who presses quickly and without a pause goes on once in every reading time, and in the end confirms. Every mark has been shown for the reading time before that, and no press is accepted sooner after another than before. Until now such a series never went on. The old test pressed twelve times in about 1.2 seconds and expected no confirmation; on the slower hosted machine it ran into its time limit at the end. The report of that run does not name the step; the explanation that fits is that the series lasted long enough to confirm, so that the button for the next press was gone. The test now keeps its quick presses inside half a second. A held Enter key is still one press only.
+
+The first hosted backend run (81 files in one call, 51492555113) ended because the machine was shut down; nothing was counted, and the files ran again in two halves. The one failure, `test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`, fails on hosted machines only (section 11).
+
+**Not run:** the whole backend suite, the engine lane, model training on a graphics card, Windows or macOS lanes, and any test on a merged tree. Nothing ran on this Mac.
+
+**Processes.** Every server and browser of my runs ended with its run, I stopped no process, and my working copy on the development server is removed.
+
+**Open.** Row S299. `metadata(db)` in `photo_pages.py` asks for the claim rule without the task. The old name of the request in `messages.access.ts` and in a comment of `TodayQueue.tsx`. The places of the manual named in section 8.

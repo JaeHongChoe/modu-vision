@@ -282,6 +282,11 @@ g.lq-mark {
   font-weight: 600;
 }
 
+/* 확정 단추 아래의 한 줄: 단추 곁에 두면 나타나고 사라질 때 단추가 옮겨 간다 */
+.lq-press {
+  flex: 1 0 100%;
+}
+
 /* --- 맡은 항목 막대의 점수와 반려 --- */
 .lq-claim-score {
   display: flex;

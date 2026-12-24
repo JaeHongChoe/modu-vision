@@ -111,9 +111,10 @@ export function ReviewAssignment({
   const [asking, setAsking] = useState(false);
   // 사유 없이 누른 단추 (이름표 확인 요청)
   const [unexplained, setUnexplained] = useState<'keep' | 'remove' | null>(null);
-  // 보지 않은 표시가 남은 채 확정을 누른 뒤: 안내를 보이고, 이어진 빠른 누르기는 따로 한 확정으로 치지 않는다.
-  const [stopped, setStopped] = useState(false);
-  const pressedAt = useRef(-Infinity);
+  // 표시 여럿을 지우는 확정이 기록되지 않은 까닭: 보지 않은 표시가 남았거나, 앞의 누르기에 이어 눌렀다.
+  const [stopped, setStopped] = useState<'unseen' | 'soon' | null>(null);
+  // 마지막으로 받은 누르기와, 받지 않은 것까지 친 마지막 누르기
+  const presses = useRef({ taken: -Infinity, last: -Infinity });
   const toast = useToast();
   // 질문에 답하는 사람도 줄여 본 사진으로 답하지 않는다 (팀 서버). 메모는 자기 것이라 묻지 않는다.
   // 표시가 없는 사진은 전체를 보이며 연다. 가운데를 100%로 열면 물은 자리가 화면에 없어도 본 것이 된다.
@@ -312,19 +313,19 @@ export function ReviewAssignment({
       : toGood || (save.error as { code?: string } | null)?.code === 'correction_reason_required'),
   );
   const shortNote = note.trim().length < AM.minReason;
-  const confirmChange = () => {
+  const confirmChange = ({ timeStamp }: { timeStamp: number }) => {
     if (deletes && shortNote) return setUnexplained('remove');
     if (removing && marks && marks.total > 1) {
-      // 보지 않은 표시를 여는 누르기는 확정하지 않는다. 빠르게 이어 누르면 모두 지나쳐 확정되지 않게 한다.
-      // 너무 빨라 받지 않은 누르기는 시간을 다시 재지 않는다. 다시 재면 조금 빠르게 누르는 사람은 끝내 넘어가지 못한다.
-      const quick = performance.now() - pressedAt.current < READ_FIRST;
-      if (!quick) pressedAt.current = performance.now();
-      if (marks.unseen) {
-        setStopped(true);
-        if (!quick) marks.openNext();
-        return;
-      }
-      if (quick) return;
+      // 다음 표시로 넘어가는 누르기는 마지막으로 받은 누르기에서 잰다. 받지 않은 것까지 재면 조금 빠르게 누르는
+      // 사람은 끝내 넘어가지 못한다. 기록하는 누르기는 모든 누르기에서 잰다. 이어 누른 끝이 확정이 되지 않는다.
+      // 처리한 때가 아니라 누른 때로 잰다. 화면이 멈춘 동안 쌓인 누르기도 이어 누른 것이다.
+      const { taken, last } = presses.current;
+      const goesOn = Boolean(marks.unseen);
+      const soon = timeStamp - (goesOn ? taken : last) < READ_FIRST;
+      presses.current = { taken: soon ? taken : timeStamp, last: timeStamp };
+      setStopped(goesOn ? 'unseen' : soon ? 'soon' : null);
+      if (goesOn && !soon) marks.openNext();
+      if (goesOn || soon) return;
     }
     if (toGood) return second.press(() => save.mutate({ action: 'agree' }));
     save.mutate({ action: 'agree' });
@@ -661,8 +662,12 @@ export function ReviewAssignment({
         </FormError>
       )}
       {stopped && marks && marks.unseen !== null && (
-        <p className={marks.unseen ? 'small lq-miss' : 'small'} role="alert">
-          {marks.unseen ? removal.unseen(marks.unseen, marks.total) : removal.allSeen}
+        <p className={marks.unseen ? 'small lq-press lq-miss' : 'small lq-press'} role="alert">
+          {marks.unseen
+            ? removal.unseen(marks.unseen, marks.total)
+            : stopped === 'soon'
+              ? removal.tooSoon
+              : removal.allSeen}
         </p>
       )}
       {save.error && <FormError>{save.error.message}</FormError>}

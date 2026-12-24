@@ -30,6 +30,10 @@ const APART = [{ x: 500, y: 420, w: 12, h: 12 }, { x: 2500, y: 1800, w: 14, h: 1
 const boxes = APART.map((spot) => ({ cls: '긁힘', ...spot }));
 /** 표시 하나를 보았다고 치는 시간(700 ms)보다 넉넉한 틈 */
 const LOOK = 1_200;
+/** 화면의 읽는 시간 (useSeenAtFullSize.ts READ_FIRST). 멈춘 시계의 누르는 간격은 모두 이 값에서 나온다 */
+const READ = 700;
+const TOO_SOON =
+  '지울 표시를 모두 보았습니다. 이어서 빠르게 누른 것은 확정으로 받지 않습니다. 확정하려면 잠시 뒤 한 번 더 누르십시오.';
 
 /** 원본 픽셀 자리를 차례로 눌러 영역의 꼭짓점을 찍는다 */
 async function corners(page: Page, points: [number, number][]) {
@@ -154,14 +158,7 @@ for (const size of SIZES) {
         // 첫 표시로 돌아가 다시 누르면, 이미 본 표시를 지나 남은 표시를 연다
         await previous.click();
         await expect(steps).toContainText('지울 표시 1/3');
-        // 읽는 시간 안에서 이어 누른 것은 한 번으로 친다
-        await confirm.evaluate(async (button: HTMLButtonElement) => {
-          const start = performance.now();
-          while (performance.now() - start < 500) {
-            button.click();
-            await new Promise((resolve) => setTimeout(resolve, 60));
-          }
-        });
+        await confirm.click();
         await expect(steps).toContainText('지울 표시 3/3');
         await untouched();
         await expect(next).toBeDisabled();
@@ -236,61 +233,138 @@ for (const size of SIZES) {
     }
   });
 
-  test(`표시 여럿을 지우는 요청 ${at}: 너무 빨라 받지 않은 누르기는 시간을 다시 재지 않는다`, async ({
-    page,
-    browser,
-  }) => {
-    test.setTimeout(120_000);
-    const errors: string[] = [];
-    const { context, second, userId } = await twoPeople(page, browser, size, errors);
-    const bar = second.locator('.claim-bar');
-    try {
-      const plateOf = await plateProject(page, userId, 'detection', boxes, 0, { spots: APART });
-      const { revision } = await stored(page, plateOf);
-      await send(page, plateOf.project + '/label-requests', 'POST', {
-        photos: [{ photoId: plateOf.photo, revision }],
-        proposal: { kind: 'no_defect' },
-        reason: '조명 반사로 보임',
-      });
-      await claim(second, plateOf.name, /^이름표 (변경 확인|확인 요청)/);
-      const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
-      const steps = second.locator('.removal-steps');
-      const look = async () => {
-        await expect(second.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
-        await second.waitForTimeout(LOOK);
-      };
-      await expect(confirm).toBeEnabled();
-      await bar.getByLabel('의견 (필수)').fill('확대하여 보니 반사광임');
-      await look();
-      await steps.getByRole('button', { name: '다음 표시' }).click();
-      await look();
-      // 화면의 시계를 멈추고 0, 0.6, 1.1초에 누른다. 읽는 시간이 0.7초일 때와 1초일 때 모두 두 번째만 받지 않는다.
-      await second.evaluate(() => {
-        const start = performance.now();
-        const page = window as unknown as { later: number };
-        page.later = 0;
-        performance.now = () => start + page.later;
-      });
-      const wait = (later: number) =>
-        second.evaluate((ms) => {
-          (window as unknown as { later: number }).later = ms;
-        }, later);
-      await confirm.click();
-      await expect(steps).toContainText('지울 표시 3/3');
-      await look();
-      await wait(600);
-      await confirm.click();
-      await expect(bar.getByRole('alert')).toContainText('1개를 아직 보지 않아');
-      await wait(1_100);
-      await expect(bar).toContainText('지울 표시를 모두 보았습니다.');
-      expect((await stored(page, plateOf)).revision).toBe(revision);
-      await confirm.click();
-      await expect(second.locator('.toast')).toContainText('이름표 변경을 확정했습니다.');
-      expect((await stored(page, plateOf)).revision).toBeGreaterThan(revision);
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
-    }
+  /**
+   * 표시 셋을 지우는 요청을 맡아, 화면의 시계를 멈추고 같은 자리를 누른다. 포인터는 단추 위에 그대로 있다.
+   * 누를 때마다 단추가 제자리에 있는지, 읽는 중인 표시가 몇째인지, 결정이 서버로 갔는지 본다.
+   */
+  const held = (
+    title: string,
+    run: (on: {
+      page: Page;
+      second: Page;
+      /** 시계를 맞추고 한 번 누른 뒤 몇째 표시인지 돌려준다. handled는 화면이 늦게 처리한 때 */
+      press: (ms: number, handled?: number) => Promise<string>;
+      /** 결정을 보낸 누르기의 때 */
+      sent: number[];
+      alert: ReturnType<Page['locator']>;
+      revision: () => Promise<number>;
+    }) => Promise<void>,
+  ) =>
+    test(`표시 여럿을 지우는 요청 ${at}: ${title}`, async ({ page, browser }) => {
+      test.setTimeout(180_000);
+      const errors: string[] = [];
+      const { context, second, userId } = await twoPeople(page, browser, size, errors);
+      const bar = second.locator('.claim-bar');
+      try {
+        const plateOf = await plateProject(page, userId, 'detection', boxes, 0, { spots: APART });
+        const { revision } = await stored(page, plateOf);
+        await send(page, plateOf.project + '/label-requests', 'POST', {
+          photos: [{ photoId: plateOf.photo, revision }],
+          proposal: { kind: 'no_defect' },
+          reason: '조명 반사로 보임',
+        });
+        await claim(second, plateOf.name, /^이름표 (변경 확인|확인 요청)/);
+        const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
+        const steps = second.locator('.removal-steps');
+        // 표시를 연 뒤 사진 칸이 낮아져 다시 여는 동안(1.5초)까지 기다린다
+        const settle = async () => {
+          await expect(second.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
+          await second.waitForTimeout(1_800);
+        };
+        await expect(confirm).toBeEnabled();
+        await bar.getByLabel('의견 (필수)').fill('확대하여 보니 반사광임');
+        await settle();
+        await second.evaluate(() => {
+          const start = Math.ceil(performance.now());
+          const page = window as unknown as { pressed: number; handled: number };
+          page.pressed = page.handled = 0;
+          performance.now = () => start + page.handled;
+          Object.defineProperty(Event.prototype, 'timeStamp', {
+            get: () => start + page.pressed,
+          });
+        });
+        const box = (await confirm.boundingBox())!;
+        await second.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        const sent: number[] = [];
+        let now = 0;
+        second.on('request', (request) => {
+          const body = request.method() === 'POST' ? (request.postData() ?? '') : '';
+          if (body.includes('"action":"agree"')) sent.push(now);
+        });
+        let mark = '1/3';
+        const press = async (ms: number, handled = ms) => {
+          now = ms;
+          await second.evaluate(
+            ([pressed, handled]) => Object.assign(window, { pressed, handled }),
+            [ms, handled],
+          );
+          // 보았는지는 0.1초마다 살핀다
+          await second.waitForTimeout(250);
+          expect(sent, `${ms} ms 앞의 누르기가 기록했다`).toEqual([]);
+          expect(await confirm.boundingBox(), `${ms} ms의 단추 자리`).toEqual(box);
+          await second.mouse.down();
+          await second.mouse.up();
+          await second.waitForTimeout(200);
+          if (sent.length) return mark;
+          const shown = /[1-3]\/3/.exec((await steps.textContent()) ?? '')![0];
+          if (shown !== mark) await settle();
+          expect(await confirm.boundingBox(), `${ms} ms 뒤의 단추 자리`).toEqual(box);
+          return (mark = shown);
+        };
+        await run({
+          page,
+          second,
+          press,
+          sent,
+          alert: bar.getByRole('alert'),
+          revision: async () => (await stored(page, plateOf)).revision - revision,
+        });
+        await expect(second.locator('.toast')).toHaveText(
+          'plate.png: 이름표 변경을 확정했습니다. 불량 표시 3개를 삭제했습니다.',
+        );
+        expect((await stored(page, plateOf)).boxes).toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+
+  held('이어서 빠르게 누른 끝은 확정이 되지 않는다', async (on) => {
+    const marks: string[] = [];
+    for (let ms = 0; ms <= 5_000; ms += 100) marks.push(await on.press(ms));
+    // 읽는 시간마다 한 표시씩 넘어간다
+    const opened = ['2/3', '3/3'].map((mark) => marks.indexOf(mark) * 100);
+    expect(opened).toEqual([0, READ]);
+    expect(marks.at(-1)).toBe('3/3');
+    await expect(on.alert).toHaveText(TOO_SOON);
+    await capture(on.second, 'apart-too-soon');
+    // 화면이 멈춘 동안 쌓였다가 늦게 처리된 누르기도 이어 누른 것이다
+    await on.press(5_100, 9_000);
+    expect(on.sent).toEqual([]);
+    await expect(on.alert).toHaveText(TOO_SOON);
+    expect(await on.revision()).toBe(0);
+    // 쉬었다가 한 번 누르면 확정한다
+    await on.press(9_000 + READ);
+    await expect.poll(() => on.sent).toEqual([9_000 + READ]);
+  });
+
+  held('읽는 시간을 두고 누르면 더 누르지 않아도 확정한다', async (on) => {
+    const apart = READ + 50;
+    expect(await on.press(0)).toBe('2/3');
+    expect(await on.press(apart)).toBe('3/3');
+    await on.press(2 * apart);
+    await expect.poll(() => on.sent).toEqual([2 * apart]);
+  });
+
+  held('조금 빠르게 누르면 두 번에 한 번 넘어가고, 쉬었다 눌러야 확정한다', async (on) => {
+    const apart = READ - 200;
+    const marks: string[] = [];
+    for (let i = 0; i < 10; i++) marks.push(await on.press(i * apart));
+    expect(marks).toEqual(['2/3', '2/3', ...Array<string>(8).fill('3/3')]);
+    await expect(on.alert).toHaveText(TOO_SOON);
+    expect(await on.revision()).toBe(0);
+    await on.press(9 * apart + READ);
+    await expect.poll(() => on.sent).toEqual([9 * apart + READ]);
   });
 
   test(`그리다 만 영역 ${at}: 제출하지 않고 점을 남기며, 두 사람이 하나씩 놓치면 둘 다 알린다`, async ({
