@@ -133,6 +133,21 @@ test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉�
         expect(over).toBeLessThanOrEqual(0);
         if (process.env.MV_CAPTURE_DIR)
           await p.screenshot({ path: `${process.env.MV_CAPTURE_DIR}/team-${kind}-${w}.png` });
+        const save = p.locator('.save-line[role="status"]');
+        await expect(save).toHaveText(
+          kind === 'mask'
+            ? '칠한 뒤 사진을 넘기거나 Ctrl+S를 누르면 저장합니다.'
+            : '변경하면 자동으로 저장합니다.',
+        );
+        await expect(save).toBeInViewport({ ratio: 1 });
+        const clipped = await save.evaluate((e) => ({
+          width: e.scrollWidth - e.clientWidth,
+          height: e.scrollHeight - e.clientHeight,
+          extraHeight: e.clientHeight - e.parentElement!.querySelector('button')!.clientHeight,
+        }));
+        expect.soft(clipped.width, `${kind} ${w} 저장 안내 너비`).toBe(0);
+        expect.soft(clipped.height, `${kind} ${w} 저장 안내 높이`).toBe(0);
+        expect.soft(clipped.extraHeight, `${kind} ${w} 이동 줄 높이`).toBeLessThanOrEqual(0);
       }
       // 학습·운영은 편집기보다 본문 폭이 좁다. 도우미를 켜도 짧은 프로젝트 이름을 온전히 읽는다.
       for (const route of ['train', 'operate']) {

@@ -95,14 +95,14 @@ export function inspectionBlock(reading: ReadingGate): 'pretrainedFile' | 'recal
 /**
  * 운영 모델 지정은 사전 학습 기록으로 판단한다. 다음 할 일이 위치 확인이나 오검출 정리여도 마찬가지다.
  * 결과 화면의 "이 모델을 쓸 수 있는가"는 이 경우 불량을 잘 찾았더라도 "지정할 수 있다"고 하지 않는다.
- * 운영 모델 지정이 막혀도 시험 검사 가능 여부는 위치 검증 결과에 따라 다르다.
+ * 운영 모델 지정이 막혀도 비운영 검사 가능 여부는 위치 검증 결과에 따라 다르다.
  */
 export const pretrainedForbids = (reading: ReadingGate): boolean =>
   (reading?.pretrained != null && reading.pretrained !== 'used') ||
   reading?.next === 'pretrainedFile' ||
   reading?.next === 'pretrainedServer';
 
-/** 처음부터 학습했어도 위치 검증·파일 제한으로 검사 금지일 때는 시험 검사를 권하지 않는다. */
+/** 처음부터 학습했어도 위치 검증·파일 제한으로 검사 금지일 때는 비운영 검사를 권하지 않는다. */
 export const serverTrialOnly = (reading: ReadingGate): boolean =>
   pretrainedForbids(reading) && inspectionBlock(reading) === null;
 

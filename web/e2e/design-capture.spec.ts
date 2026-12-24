@@ -80,9 +80,9 @@ const STATES: State[] = [
     ready: h1('프로젝트 설정'),
     prep: async (p) => {
       await open('두 사람 확인')(p);
-      await p.getByLabel('다시 확인할 비율').fill('30');
-      await p.getByRole('button', { name: '비율 적용' }).click();
-      await expect(p.getByText(/30%로 적용했습니다/)).toBeVisible();
+      await p.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+      await p.getByRole('button', { name: '설정 적용' }).click();
+      await expect(p.getByText(/두 사람 확인을 켰습니다/)).toBeVisible();
       await expect(p.getByText(/판정이 갈린 사진이 없습니다/)).toBeVisible();
     },
   },

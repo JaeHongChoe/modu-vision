@@ -29,6 +29,7 @@ import {
   mappingOf,
   mergedGroups,
   rowsFromPreview,
+  visibleSpelling,
   sameOptions,
   reservedMaskName,
   type MappingRow,
@@ -243,6 +244,10 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   }, [clippedApplied]);
   // 적용한 뒤에는 미리보기를 닫는다 (같은 자료를 두 번 가져오는 단추가 남지 않게).
   const p = applied ? undefined : report?.preview;
+  // 같게 보이는 철자 중 미리보기 때 매핑하지 않은 것. 사람이 정하기 전에는 가져오지 않는다 (서버도 거절한다).
+  const lookalikes = Object.entries(p?.classCollisions ?? {}).filter(
+    ([s, e]) => s !== e && !(s in (report?.options.mapping ?? {})),
+  );
   const match = p ? matchLevel(p) : 'ok';
   const changed = report !== null && !fresh;
   const mappingChanged =
@@ -553,7 +558,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   <tbody>
                     {Object.entries(rows).map(([name, row]) => (
                       <tr key={name}>
-                        <th scope="row">{name}</th>
+                        <th scope="row">{visibleSpelling(name)}</th>
                         <td>
                           {M.mapCount(
                             baseline.current?.sourceLabelsPerClass?.[name] ??
@@ -575,7 +580,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                                   ? 'exchange-name-error'
                                   : undefined
                             }
-                            aria-label={M.mapTarget(name)}
+                            aria-label={M.mapTarget(visibleSpelling(name))}
                             onChange={(e) =>
                               setRows({ ...rows, [name]: { ...row, target: e.target.value } })
                             }
@@ -586,7 +591,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                             type="checkbox"
                             checked={row.skip}
                             disabled={busy}
-                            aria-label={M.mapSkipAria(name)}
+                            aria-label={M.mapSkipAria(visibleSpelling(name))}
                             onChange={(e) =>
                               setRows({ ...rows, [name]: { ...row, skip: e.target.checked } })
                             }
@@ -603,7 +608,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               {eligible > 0 && !invalid && Object.keys(mergedNote).length > 0 && (
                 <p className="small">
                   {Object.entries(mergedNote)
-                    .map(([target, from]) => `${from.join(', ')} → ${target}`)
+                    .map(([target, from]) => `${from.map(visibleSpelling).join(', ')} → ${target}`)
                     .join(' · ')}
                 </p>
               )}
@@ -621,12 +626,30 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </div>
               )}
 
-              {!mappingChanged &&
-                Object.entries(p.classCollisions).map(([s, e]) => (
-                  <p key={s} className="small">
-                    {M.collision(s, e)}
+              {lookalikes.length > 0 && (
+                <div role="alert">
+                  <p className="small">
+                    <b>{M.spellingBlocked}</b>
                   </p>
-                ))}
+                  {lookalikes.map(([s, e]) => (
+                    <p key={s} className="small">
+                      {M.spelling(
+                        visibleSpelling(s),
+                        p.sourceLabelsPerClass?.[s] ?? 0,
+                        visibleSpelling(e),
+                      )}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {!mappingChanged &&
+                Object.entries(p.classCollisions)
+                  .filter(([s, e]) => s === e || s in (report?.options.mapping ?? {}))
+                  .map(([s, e]) => (
+                    <p key={s} className="small">
+                      {M.collision(visibleSpelling(s), e)}
+                    </p>
+                  ))}
               <FileWarning text={M.unmatched(p.unmatchedFiles.length)} files={p.unmatchedFiles} />
               {(p.boxesClipped > 0 || p.boxesDropped > 0) && (
                 <div className="exchange-geometry" role="note">
@@ -704,7 +727,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </Button>
                 <Button
                   variant={match === 'none' || changed || !eligible ? 'default' : 'primary'}
-                  disabled={!fresh || busy || !eligible}
+                  disabled={!fresh || busy || !eligible || lookalikes.length > 0}
                   onClick={runImport}
                 >
                   {duplicatePolicy === 'attach'
